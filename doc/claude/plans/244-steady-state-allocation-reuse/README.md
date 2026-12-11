@@ -23,7 +23,7 @@ lower allocation count.
 
 Bring Loft's runtime, compiler hoisting passes, and published libraries to the pragmatic
 **near-NASA steady state** ([PERFORMANCE.md § Reuse allocations from a sensible
-default](../PERFORMANCE.md#reuse-allocations-from-a-sensible-default-grow-only-at-a-new-high-water-mark)):
+default](../../PERFORMANCE.md#reuse-allocations-from-a-sensible-default-grow-only-at-a-new-high-water-mark)):
 start working buffers and stores with a sensible default capacity, reuse high-water-mark
 allocations across iterations and calls, and claim OS memory only on the rare step that crosses a
 new high-water mark — retiring steady-state OS `malloc`/`realloc` churn across the remaining
@@ -39,143 +39,14 @@ way.
 
 ## The ten NASA/JPL rules, and the part this plan measures
 
-The bar is JPL's ten rules for safety-critical code ("The Power of Ten").  The whole set is
-listed so that the scope is a choice a reader can see; **this plan evaluates Rule 3 only, and
-only by running the routine** — a routine's verdict is what its memory did in a measured
-window, never what its source suggests.  A source that reads clean can still hold a closure
-that claims memory on every call; only a run shows it.
+The bar is JPL's ten rules for safety-critical code ("The Power of Ten").  **This plan
+evaluates Rule 3 only, and only by running the routine** — a routine's verdict is what its
+memory did in a measured window, never what its source suggests.  The whole standard, how it
+is held against our loft code (annotated deviations, read by the compiler), what the owner
+ruled for each of the ten rules and what a read of our code found are in
+[coding-standard.md](coding-standard.md).
 
-| # | The rule | Loft's reading | Evaluated here |
-|---|---|---|---|
-| 1 | Simple control flow: no `goto`, no `setjmp`/`longjmp`, no direct or indirect recursion | Recursion is **allowed**; **unbounded** recursion is not | Memory side only: a recursive routine is measured like any other, so its claims must settle at its prior high-water depth.  Proving a depth bound is static work, outside this plan |
-| 2 | Every loop has a fixed upper bound | A property of the source | No |
-| 3 | No dynamic memory allocation after initialisation | Never imposed on the surface; the engine and the shipped libraries target the **near-NASA steady state** — claim at a new high-water mark, reuse older allocations below it | **Yes — the subject of this plan** |
-| 4 | No function longer than one printed page (about 60 lines) | A property of the source | No |
-| 5 | At least two assertions per function, on average | A property of the source | No |
-| 6 | Every data object declared at the smallest possible scope | A property of the source | No |
-| 7 | A caller checks every non-void return value; a callee checks its parameters | A property of the source | No |
-| 8 | The preprocessor only includes headers and defines simple macros | Applies to the C runtime only | No |
-| 9 | Pointers restricted: one level of dereference, no function pointers | Applies to the C runtime only | No |
-| 10 | All warnings on from the first day, zero warnings, a static analyser run daily | A property of the project's gates | No |
-
-**Out of scope, on purpose:** static analysis of rules 1, 2 and 4–10, and a claim of full
-coverage — which routines no benchmark exercises is not a question this plan answers.  Both
-can be taken up later without changing what is measured here.
-
-**Where this leads (owner): the full standard is held against loft and its libraries as
-annotated deviations, not as a rule to adhere to.**  A place that does not meet one of the ten
-rules is not rewritten for it; it is ANNOTATED, and the annotation carries the mitigation — what
-keeps the deviation safe (a recursion whose depth its input bounds, a claim that only happens at
-a new high-water mark, a loop a store's size ends).
-
-**The annotations live in the source of the routine, and nowhere else.**  There is no separate
-register to keep in step with the code: the annotation sits on the routine it speaks for — a
-loft routine, a C runtime function, a Rust one — moves with it, is reviewed in the diff that
-changes it, and is deleted with it.  A listing of every deviation is GENERATED from the source
-when someone wants one; it is never edited.  The precedent is `@no-split: <why>`: a marker in
-the source that a guard reads.
-
-**A validation points out where an annotation is missing.**  For each rule it can detect a
-deviation from, it reports three things: a deviating routine with no annotation, an annotation
-with no mitigation text, and an annotation on a routine that no longer deviates (a stale one
-reads as a risk that is not there).  It can only ask for what it can detect: a static rule's
-deviations come from the source, and Rule 3's come from the measurement in this plan — so for
-Rule 3 a missing annotation is reported for the routines a benchmark runs, and a routine nothing
-measures is not flagged.
-
-**Why annotate instead of gate:** the annotations are read when the need arises.  When a
-routine turns out to be the source of a problem, they say at once which rules it deviates from
-and what was relied on to keep that safe — so the choice between replacing it with a better
-implementation and strengthening its mitigations is made from what is written down, not from a
-fresh audit.  Two requirements follow: the lookup is **by routine** (one query lists a routine's
-annotations and those of what it calls), and a mitigation is written to be judged later — it
-names the condition it relies on, so a reader can tell whether the problem at hand broke that
-condition.
-
-**Who is held to it, and how far (owner, 2026-12-11).**  The libraries, the loft-in-loft
-code and our own projects are held to one standard, so every deviation from any of the ten
-rules carries its annotation in all of them — a recursion with no depth bound above all, which
-says so.  A `--ship` build is given no limit for any of it: *"we do not stop a running game,
-never."*  So Rule 1's development stop at `limits::MAX_CALL_DEPTH` stays a development aid,
-and what keeps a shipped recursion from ending the program is the growable stack (@PLN177),
-not a check.
-
-**Rule 2, as ruled (owner, 2026-12-11).**  The standard is about how we build our own
-routines, not about what loft can express.  A loop with no end of its own — a `while`, an
-open range, a custom iterator, a `for` over what its body grows — is annotated with what ends
-it; one that is meant never to end (a game's main loop) is annotated as that.  The obvious
-case has a spelling that is easy to write.  A `for` that ends is not a deviation and carries
-nothing.
-
-**Rule 3, as ruled (owner, 2026-12-11).**  It is judged per routine: a routine is in the
-measured set, or it is added to it because it is worth measuring, or it carries an annotation
-that says measuring it is unnecessary.  The set this plan measures is the current one, not
-the limit — a game and our own compiler can be measured the same way.
-
-**Rule 4, as ruled (owner, 2026-12-11).**  The bar is 100 lines, the one Rust's
-`clippy::too_many_lines` already holds, for a loft routine as for a Rust one: a routine over
-it carries its reason in the source, and one without is reported.  It is a simple check, so
-it is added.
-
-**Rule 5, as ruled (owner, 2026-12-11).**  Loft's typing is stricter than the ANSI C the
-standard was written for, so fewer assertions are needed and no count per routine is held.
-What states an assumption is counted as what it is: `e!` (`(N-Present)`), a record's own
-validations (a field's `limit(…)`, a field's `assert(…)` checked on every write, a `const`
-field, a narrow type) and `assert`.  A loop with no end of its own carries an annotation or
-assertions.  More diagnostics may move to the warning tier.  The Rust source is left as it
-is, its `debug_assert!`s included: the standard is held against loft code.
-
-**Rule 6, as ruled (owner, 2026-12-11).**  A record or collection parameter its routine never
-writes says `const`; one that does not is a warning, by the test a `&` nothing replaces is held
-to.  The count is taken first.  A user's project can switch this warning off quickly; a
-library and our own code cannot.
-
-**Rule 7, as ruled (owner, 2026-12-11).**  A call whose result is dropped is a warning; the
-result is dropped on purpose with `_ = …`.
-
-**Rule 8, as ruled (owner, 2026-12-11).**  Loft code has no preprocessor and meets the rule.
-Of the C runtime, the skin @PLN243 leaves in hand-written C is held to the standard, with
-annotations; the rest is left as it is until @PLN243 rewrites it, and a routine arrives in loft
-already meeting the standard.  Vendored BearSSL is third-party code and the emitted C is
-generated: neither is held to it.
-
-**Rule 9, as ruled (owner, 2026-12-11).**  The pointer half is met: `&` is the permission to
-override and a link is made of a local, a part or a link (@PLN236), and a `reference<T>` is
-one level.  The function-pointer half is answered in the language and not by an annotation: a
-function type lists what the function it holds may do, as `iterator<T[…]>` lists what a
-cursor keeps (`(I-Keep)`), a plain function type means *only computes*, and the check is made
-where the function is handed over.  A parameter states the ceiling; no effect variable.  The
-properties named so far: it writes something it captured, it reaches a host capability, it
-may call back into the routine it is handed to.  Memory stays with rule 3's measurement.  A
-lambda written at its call needs nothing.
-
-**Rule 10, as ruled (owner, 2026-12-11).**  Warnings are denied wherever our own loft code is
-built — `selfhost/` and our projects' own builds, as for the libraries.  The blanket
-`.allow_warnings` file goes; in its place is the opt-out of one named warning, which a user's
-project may use and a library and our own code may not.  The validation that lists missing
-annotations runs on the nightly schedule with the other checks.
-
-### The rules held against our loft code — what was found
-
-Read on `tuxedo-main-next` at `d82d3e7b`, 2026-12-11; counts are text counts over `lib/` and
-`selfhost/src` unless said, tests apart, and the probes ran on the interpreter and `--native`
-of `tuxedo-loft2` at `a3d38b08`, which agree.
-
-| # | What holds today | What does not | Asked by the ruling |
-|---|---|---|---|
-| 1 | No `goto` in the language.  A development build stops a call chain at 10,000 frames, direct or mutual, naming the function | A ship build has no stop and crashes (CAVEATS.md); no routine says what bounds its depth; only a self tail call runs as a loop | an annotation on every recursive routine; @PLN177 for the ship build |
-| 2 | 9,738 `for` loops against 729 `while` (49 `while true`): the bounded form is nine in ten | nothing tells a `while` that ends from one that does not; a `for` over what a call grows runs on (probe: stopped by its own `break` at 100,000) | an annotation or assertions on every loop with no end of its own |
-| 3 | 229 routines measured, all clean; the census gates in `make ci` | the measured set is the benchmarks': `lib/` has 4,934 routines, `selfhost/src` 7,014; no project is measured per frame | per routine: measured, or annotated as not needing it |
-| 4 | Rust: `too_many_lines` at 100 gates, 247 functions carry a reason | no check on a loft routine: 321 are over 100 lines (100 in `lib/`, 221 in `selfhost/src`; 810 over 60), none says why.  A brace-matching script's count | the same bar and the same reason for a loft routine |
-| 5 | `e!` is written 13,230 times, 1.1 a routine; a read past the end, a division by zero and a value past a narrow type answer null or the default and cannot corrupt (probe) | a relation between values has no check (`mid(v, 2, 0)` answers `2`); 3 of 729 `while` loops have an assertion near them; a field's `limit(…)` is written 10 times and a field `assert` relating two fields nowhere; a step past a narrow type is an advice | no count; loops annotated or asserted; the advice reconsidered for the warning tier |
-| 6 | A local ends with its block (`local-out-of-scope`), nothing mutable sits at file level, a constant is not assigned (probe) | `const` is written on 5 parameters of 11,948 routines here; a read-only record parameter that does not say so is reported by nothing.  The refusal of an assignment to a constant reads *"Not implemented operation = for type integer"* | the warning above |
-| 7 | A parameter's validity is its type's and its record's validations (rule 5).  `_ = f()` drops a result on purpose | a dropped result is reported by nothing: a plain value, a record whose `ok` is false, an absent optional, a false status and a failed `delete` all pass, and the program prints `done` (probe).  The standard library's file operations answer a `FileResult` nothing makes a caller read | the warning above; its count needs a line in the compiler |
-| 8 | Loft code has no macro, no token pasting and no conditional compilation; `#rust` bodies (387) are confined to the standard library | the C runtime: 632 `#define` (172 function-like), 596 conditionals, 4 token-pasting and 8 variadic macros in 42 headers.  The six skin files @PLN243 keeps hold 114 conditionals, 3 variadic macros and 70 function-like macros in 1,659 lines today; the 482 conditionals of the part it rewrites follow the target-specific line into the skin | the skin annotated: a conditional names its target, a variadic or multi-line macro says why a function would not do |
-| 9 | No pointer arithmetic, no pointer to a pointer; 6 `reference<T>` fields; no `interface` is declared in `lib/`, `selfhost/src` or the libraries read.  A function type already takes a capability suffix (`f: fn(text) -> boolean fs#update` compiles; what it enforces there was not checked), and whether a closure writes a capture is decided where it is compiled (P17-R1) | about 83 parameters or fields are typed `fn(…)` (`loft-libs-core` 38, `loft-libs-world` 23, `lib/` 17, `loft-libs-graphics` 4, `selfhost/src` 1).  A function value may write what it captured and may call back into the routine it was handed to, and no signature says so (probes) | the function type's list, above |
-| 10 | Warnings are denied in the published libraries' CI and in `make test-packages` for `lib/`, where no package carries `.allow_warnings`; `miri`, the library and consumer health runs and the switch comparison run nightly, CodeQL weekly | no gate denies warnings for `selfhost/`; `dryopea` and `crawler` set no deny; `moros` sets it and switches it off with `.allow_warnings` in five of its packages; the 22 advice codes never gate.  How many warnings our own packages draw was not measured | the rulings above; the projects' part is reported to their streams |
-
-That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
-plan contributes is Rule 3's measured half: a routine whose verdict is **none** is one the
+What this plan contributes to that is Rule 3's measured half: a routine whose verdict is **none** is one the
 validation will ask an annotation for, and `--sites` names the line the mitigation has to speak
 to.  A row of `alloc_steady.raised.tsv` answers another question — whether a PR may raise a
 count — and is no mitigation.
@@ -193,7 +64,7 @@ both behave as intended, and the plan lists only what does not.
 **Not measured, on purpose: churn inside the runtime.**  A routine can be **clean** and still
 mint and free many recycled store slots or pooled texts per op.  That costs time, not OS
 memory: it is a speed question, shown by the performance portal's ratio and worked under
-[@PLN210](210-c-worst-to-2x/README.md), and no count of it is part of this plan.
+[@PLN210](../210-c-worst-to-2x/README.md), and no count of it is part of this plan.
 
 ## Probed baseline and single-home invariant
 
@@ -226,10 +97,10 @@ the list at all.
 
 | # | Family (runtime path) | Calls/op | MB/op | Routines | What takes the memory |
 |---|---|---:|---:|---:|---|
-| F1 | Split table index — `loft_stab_fill` | `128,051` | `36.1` | `7` | A `text.split(c)` read by index or length is a table local to the function ([`loft_rt.h`](../../../src/c/loft_rt.h)); its index (`16` slices, `256 B`) is `realloc`ed on the first fill of every call.  `hex_form/form_read` (`89,117`, in `nth_word`), `hex_body/rig_read` (`36,160`), `markdown/render` (`650`), `markdown/extract_headings`, `13_stdlib_text/split`, `arguments/parse` |
+| F1 | Split table index — `loft_stab_fill` | `128,051` | `36.1` | `7` | A `text.split(c)` read by index or length is a table local to the function ([`loft_rt.h`](../../../../src/c/loft_rt.h)); its index (`16` slices, `256 B`) is `realloc`ed on the first fill of every call.  `hex_form/form_read` (`89,117`, in `nth_word`), `hex_body/rig_read` (`36,160`), `markdown/render` (`650`), `markdown/extract_headings`, `13_stdlib_text/split`, `arguments/parse` |
 | F2 | Small text that outlives its pool — `loft_tp_take`, `<= 4 KiB` | `99,965` | `3.1` | `2` | `19_stdlib_par/par_text`: each element's text (`32 B`) is made in a worker and handed to the caller, so it never returns to the worker's pool.  `22_expr/expr_render`: more texts alive at once than the pool keeps |
 | F3 | C string for a native call — `loft_cstr_own` | `50,001` | `4.2` | `2` | A `#c` call that takes a `text` copies it with a NUL (`crypto/sha256_small`, `65 B` each; `sha256_1m`, `1 MiB`) |
-| F4 | Parser frame stack — `loft_pr_struct` | `4,159` | `6.0` | `1` | Parsing a struct from text takes its stack of `8` frames (`1,472 B`) from the heap per struct ([`loft_parse.h`](../../../src/c/loft_parse.h)): `map_json` |
+| F4 | Parser frame stack — `loft_pr_struct` | `4,159` | `6.0` | `1` | Parsing a struct from text takes its stack of `8` frames (`1,472 B`) from the heap per struct ([`loft_parse.h`](../../../../src/c/loft_parse.h)): `map_json` |
 | F5 | Text past the pool's limit — `loft_tp_take`, `> 4 KiB` | `2,177` | `38.4` | `17` | A text that grows past `4 KiB` climbs by doubling and is freed on drop.  `crypto/base64_to_bytes` (`2,000`), `html/escape_html_blob`, `07_string_build`, `glb/save_*`, `13_stdlib_text/{format_num,replace,join}`, `text2d/wrap`, `zttext/{seg,patch}` and others |
 | F6 | `par` setup — `loft_par_job_init`, `loft_par_run`, `loft_par_push*` | `1,566` | `26.5` | `6` | Each `par` loop builds its jobs, store tables, thread ids and result buffers and frees them at the join: `par_small` (`1,536`), the other five (`6` each) |
 | F7 | Prepend scratch — `loft_vec_prepend` | `299` | `0.0` | `1` | A prepend rotates the vector through a heap copy of the moved bytes (`53 B`): `zttext/invert` |
@@ -321,7 +192,7 @@ performance portal's question.
 ## The measurement and the gate (A0)
 
 Every benchmark routine brackets its timed loop `for r in 0..n` with `t0 = ticks()` and
-`ticks() - t0`.  [`alloc_steady.py`](../../../bench/portal/alloc_steady.py) builds each bench
+`ticks() - t0`.  [`alloc_steady.py`](../../../../bench/portal/alloc_steady.py) builds each bench
 as the ship lane does, links a probe between the unit and libc, and runs it at `n = 2, 6, 14`.
 The counts are the program's own: two runs, the debug and the release compiler, and gcc and
 clang all give the same table.
@@ -340,7 +211,7 @@ A call stack is **initial** or **later** by one test: its count is the same at `
 calls and `--warm N` those behind its initial ones, with the runtime routines the call went
 through; a closure inside an otherwise clean routine is listed at its own line.
 
-- The probe ([`alloc_probe.c`](../../../bench/portal/alloc_probe.c)) stands between the ship
+- The probe ([`alloc_probe.c`](../../../../bench/portal/alloc_probe.c)) stands between the ship
   lane's unchanged unit and libc, so no runtime header carries a hook.
 - The line comes from the unit's debug information, inlined frames included: the unit is
   written with `loft --emit-c <out.c> --emit-c-lines`, which adds `#line` markers and changes
@@ -366,11 +237,11 @@ that is not **clean** — so a rename does not launder a row.
 | Where | Command | Base |
 |---|---|---|
 | `make alloc-census`, and inside `make ci` | `alloc_steady.py --check --ratchet-vs origin/main` | the table on `origin/main` |
-| loft PR, Linux `corpus` leg ([`ci.yml`](../../../.github/workflows/ci.yml)), under a minute | `alloc_steady.py --check`, and on a PR `--ratchet-vs` its base branch | the table on the base branch |
-| library PR ([`library-ci-reusable.yml`](../../../.github/workflows/library-ci-reusable.yml)), a package with `bench/bench.loft` | `alloc_steady.py --no-suite --package P --against <base checkout>/P` | the same bench, measured on the PR's base |
+| loft PR, Linux `corpus` leg ([`ci.yml`](../../../../.github/workflows/ci.yml)), under a minute | `alloc_steady.py --check`, and on a PR `--ratchet-vs` its base branch | the table on the base branch |
+| library PR ([`library-ci-reusable.yml`](../../../../.github/workflows/library-ci-reusable.yml)), a package with `bench/bench.loft` | `alloc_steady.py --no-suite --package P --against <base checkout>/P` | the same bench, measured on the PR's base |
 
 - `--check` fails when a measured row differs from
-  [`alloc_steady.tsv`](../../../bench/portal/alloc_steady.tsv) in any figure, so the table is
+  [`alloc_steady.tsv`](../../../../bench/portal/alloc_steady.tsv) in any figure, so the table is
   always what the tree measures; `make alloc-census-bless` rewrites it.
 - `--ratchet-vs REF` then compares that table with the one at `REF`.  A row that must rise
   is given in `bench/portal/alloc_steady.raised.tsv` — lane, routine, the `S` and `L` it may
@@ -399,7 +270,7 @@ that is not **clean** — so a rename does not launder a row.
 | routines with `L > 0` | `4` | `0` |
 
 - **One helper for C1** (`loft_scratch`, `loft_scratch_grow`, `loft_scratch_end` in
-  [`loft_text.h`](../../../src/c/loft_text.h)): the split table holds `32` pieces in itself,
+  [`loft_text.h`](../../../../src/c/loft_text.h)): the split table holds `32` pieces in itself,
   the struct parse `8` frames in its own frame, a prepend `256 B`, a `#c` text argument
   `512 B` (`loft_cstr_in`, emitted by both writers).  Past the room the helper takes a kept
   block.  As predicted: `form_read`, `rig_read`, `map_json`, `sha256_small` clean,
@@ -442,10 +313,10 @@ that is not **clean** — so a rename does not launder a row.
   worker's store table and the row buffers are taken from the starter's keep store
   (`loft_par_alloc`) and given back at the join, so a loop that runs again takes the same blocks.
 - **A worker's allocators outlive it in the starter** (`loft_cx_alloc` in
-  [`loft_cx.h`](../../../src/c/loft_cx.h)): at the job's end the worker's text pool, kept
+  [`loft_cx.h`](../../../../src/c/loft_cx.h)): at the job's end the worker's text pool, kept
   blocks and arena block are saved into the starter's `par_wsave[k]`, and the worker that starts
   in place `k` of the next loop gets them back.  They hold no value, so `@FR-C-Own` and
-  `@FR-C-Adopt` still hold; [formal/concurrency.md](../formal/concurrency.md) says so in
+  `@FR-C-Adopt` still hold; [formal/concurrency.md](../../formal/concurrency.md) says so in
   `(C-Adopt)`.  Only the outermost loop saves (`par_sharing == 0`): a nested loop's workers
   belong to a worker that is itself saved.
 - **A row's text result is copied into a slab the context keeps** (`loft_par_text_in`, emitted
@@ -529,7 +400,7 @@ axes so optimizing steady-state allocations never lowers an existing project bar
    `loft_cx_end` (Valgrind/LSan), bounded RSS under `LOFT_MEMORY_LIMIT`, and no small-input Tier
    A/B wall-clock regression on `gcc` or `clang` (`bench/stats.py --lanes rust,c,cship`).
 5. **`(Perf-Cure)` & `(Perf-Teach)` teaching-corpus integrity:** per
-   [formal/performance.md](../formal/performance.md), allocation churn is closed in the **engine**
+   [formal/performance.md](../../formal/performance.md), allocation churn is closed in the **engine**
    first (C runtime high-water retention, `(R-LazySplit)`, `(R-WorkBuffer)`, `(R-Destination)`),
    never by polluting public library signatures with manual scratch parameters or private
    hand-written "fast passes"; any source-level rewrite in a library requires a matching compiler
@@ -544,7 +415,7 @@ axes so optimizing steady-state allocations never lowers an existing project bar
 | **A2 — C2: settled buffers kept by their context** | M | Kept large text blocks with capacity adoption in `src/c/loft_text.h` (F5), kept arena spill blocks (F8), a taken-and-given scratch for the ordered hash walk (F10), parking for frame-local record arrays (F11), and the large remainder of F1 and F3; every one bounded and off under `LOFT_TP_OFF`.  First: the F5 reason census, so that a rewrite takes the sites it can. | `07_string_build`, `html/escape_html_blob`, `crypto/base64_to_bytes`, `13_stdlib_text/{format_num,replace,join}`, `zttext/flow_layout_full`, `15_stdlib_keyed/hash_walk` and `catalog_churn` become **clean**; a `@falsified-at` use-after-free probe still faults under `--poison`; `live_bytes(n=64) == live_bytes(n=2)`. | Done ([§ What A1 and A2 built](#what-a1-and-a2-built)) |
 | **A3 — C3: `par` state built once per context** | M | A worker pool, job tables and result buffers kept on the starter's `loft_cx` (F6, `src/c/loft_keyed.h`), preserving `@FR-C-Own`; a job-owned buffer for a worker's text results (F2), after its design question is answered. | The six `par` routines become **clean**; `tests/par_contexts.rs` (TSan + `no_state_is_a_thread_local`) passes. | Done ([§ What A3 built](#what-a3-built)) |
 | **A4 — What is left** | S | Re-measure; for each routine still **none** (F12, `expr_render`, whatever the cures missed) either a cure from the same three rules or the annotation with its mitigation. | No routine reads **none** without an annotation at its site. | Done ([§ What A4 built](#what-a4-built)) |
-| **A6 — Mid-plan & closing validation pass + standing `M-perf-pass` bar** | S | Run the five-gate bar-preservation audit twice — as a mid-plan checkpoint after **A2** and as a closing gate after **A4** — and wire `alloc_steady.py --check` into `M-perf-pass` ([RELEASE.md](../RELEASE.md)) so new stdlib and library routines cannot silently lower the bar after `@PLN244` closes. | All five validation gates below pass on `gcc` and `clang` with zero loosened `(Perf-Weight)` / `alloc_steady.tsv` thresholds, zero Valgrind/ASan/TSan leaks or masked UAFs, and zero un-advised `(Perf-Teach)` library rewrites. | Mid-plan run but gate 4 ([§ The mid-plan checkpoint](#the-mid-plan-checkpoint)); closing pass after A4 |
+| **A6 — Mid-plan & closing validation pass + standing `M-perf-pass` bar** | S | Run the five-gate bar-preservation audit twice — as a mid-plan checkpoint after **A2** and as a closing gate after **A4** — and wire `alloc_steady.py --check` into `M-perf-pass` ([RELEASE.md](../../RELEASE.md)) so new stdlib and library routines cannot silently lower the bar after `@PLN244` closes. | All five validation gates below pass on `gcc` and `clang` with zero loosened `(Perf-Weight)` / `alloc_steady.tsv` thresholds, zero Valgrind/ASan/TSan leaks or masked UAFs, and zero un-advised `(Perf-Teach)` library rewrites. | Mid-plan run but gate 4 ([§ The mid-plan checkpoint](#the-mid-plan-checkpoint)); closing pass after A4 |
 
 ## Validation pass — keeping every bar intact during and after `@PLN244`
 
@@ -562,7 +433,7 @@ Run at the **mid-plan checkpoint** (after **A0–A2**) and in full before **clos
    bytes still-allocated past `loft_cx_end`), and the memory-capped test suite (`LOFT_MEMORY_LIMIT`)
    so idle high-water caps stay within small-host budgets.
 3. **`(Perf-Cure)` / `(Perf-Teach)` teaching-corpus review:** audit every `.loft` diff across
-   `default/` and `loft-libs-*` against [formal/performance.md](../formal/performance.md) — refuse
+   `default/` and `loft-libs-*` against [formal/performance.md](../../formal/performance.md) — refuse
    any change that added scratch-buffer noise to a public library signature or introduced a private
    source workaround without an engine fix or compiler `advice` diagnostic.
 4. **Full `229`-routine `gcc` + `clang` `(Perf-Weight)` & `(Perf-Like)` audit:** run
@@ -608,7 +479,7 @@ Run at the **mid-plan checkpoint** (after **A0–A2**) and in full before **clos
 
 ## Cross-arc dependencies
 
-- **[@PLN210](210-c-worst-to-2x/README.md) (Worst C ship routines to 2× Rust):** A2 and A3
+- **[@PLN210](../210-c-worst-to-2x/README.md) (Worst C ship routines to 2× Rust):** A2 and A3
   attack three of `@PLN210`'s remaining `OVER` rows where the cost is OS heap churn
   (`zttext/flow_layout_full` `2.62×`, `11_par` `2.37×`, and `map_json` `2.12×`).  The rows whose
   cost is churn inside the runtime (`stage/compose`, `pluginabi/request`) are `@PLN210`'s alone.
@@ -618,7 +489,7 @@ Run at the **mid-plan checkpoint** (after **A0–A2**) and in full before **clos
 - **[@PLN158](https://github.com/loft-lang/plans/issues/158) (Release performance pass):** A0's
   `alloc_steady.py` complements `bench/stats.py` by guarding steady-state allocation counts
   (machine-independent!) alongside wall-clock ratios.
-- **[@PLN243](243-c-runtime-in-loft.md) (C runtime rewritten in Loft):** the high-water retention
+- **[@PLN243](../243-c-runtime-in-loft.md) (C runtime rewritten in Loft):** the high-water retention
   invariants settled in A2–A4 carry straight into `@PLN243`'s Wave 3/4 Loft collection and
   allocator ports.
 
@@ -641,8 +512,8 @@ Run at the **mid-plan checkpoint** (after **A0–A2**) and in full before **clos
 ## See also
 
 - [loft-lang/plans#244](https://github.com/loft-lang/plans/issues/244) (`@PLN244`)
-- [PERFORMANCE.md § Reuse allocations from a sensible default](../PERFORMANCE.md#reuse-allocations-from-a-sensible-default-grow-only-at-a-new-high-water-mark)
-- [GOALS_PERFORMANCE.md](../GOALS_PERFORMANCE.md) — legible cost and near-NASA steady-state goal
-- [formal/performance.md](../formal/performance.md) — `(Perf-Like)`, `(Perf-Weight)`, `(Perf-Cure)`, and `(Perf-Teach)` rules
-- [THREADING.md § Each thread's own state](../THREADING.md#each-threads-own-state) — `@FR-C-Own` cost-placement rule
-- [plans/210-c-worst-to-2x/README.md](210-c-worst-to-2x/README.md) — `@PLN210` `cship` 2× bar worklist
+- [PERFORMANCE.md § Reuse allocations from a sensible default](../../PERFORMANCE.md#reuse-allocations-from-a-sensible-default-grow-only-at-a-new-high-water-mark)
+- [GOALS_PERFORMANCE.md](../../GOALS_PERFORMANCE.md) — legible cost and near-NASA steady-state goal
+- [formal/performance.md](../../formal/performance.md) — `(Perf-Like)`, `(Perf-Weight)`, `(Perf-Cure)`, and `(Perf-Teach)` rules
+- [THREADING.md § Each thread's own state](../../THREADING.md#each-threads-own-state) — `@FR-C-Own` cost-placement rule
+- [plans/210-c-worst-to-2x/README.md](../210-c-worst-to-2x/README.md) — `@PLN210` `cship` 2× bar worklist
