@@ -1532,7 +1532,7 @@ impl Parser {
         // The body's own answer is its block's TAIL: the `return` around it comes later.
         if let Value::Block(bl) = &mut code
             && let Some(last) = bl.operators.last_mut()
-            && !matches!(last, Value::Return(_) | Value::Insert(_))
+            && !matches!(last.unspan(), Value::Return(_) | Value::Insert(_))
             && !Self::is_owned_local(last, vars)
         {
             let x = std::mem::replace(last, Value::Null);
@@ -1546,6 +1546,9 @@ impl Parser {
         self.data.definitions[inst as usize].code = code;
     }
 
+    /// A local of the instance's own, which its answer hands up as it is; any other answer is
+    /// copied (`@FR-B-Copy`).
+    // @FR-O-Proxy asks copy — chooses copy-vs-alias for the answer; authorises no free.
     fn is_owned_local(x: &Value, vars: &Function) -> bool {
         matches!(x.unspan(), Value::Var(v)
             if !vars.is_argument(*v) && vars.tp(*v).depend().is_empty())
