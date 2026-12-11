@@ -131,7 +131,7 @@ message when they differ.
 
 ## Open design questions
 
-The rulings are in [validation.md § Rulings](validation.md#rulings-the-owner-makes) (`Q1`–`Q5`)
+The rulings are in [validation.md § Rulings](validation.md#rulings-the-owner-makes) (`Q1`–`Q5`, `Q10`)
 and [comments.md § Rulings](comments.md#rulings-the-owner-makes) (`Q6`–`Q9`), each with a
 recommendation.  One is structural and belongs here:
 
