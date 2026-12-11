@@ -10122,6 +10122,112 @@ fn c_run(name: &str, src: &str, flags: &[&str], args: &[&str]) -> (String, Strin
     )
 }
 
+/// plans/244 C2's sanitizer clause: the context's kept blocks (`loft_keep_take` /
+/// `loft_keep_give`, `loft_text.h`) are off wherever a read of a freed buffer must be reported —
+/// under AddressSanitizer, `-DLOFT_POISON`, `-DLOFT_NO_TEXT_POOL` and `-DLOFT_NO_KEEP` — so a
+/// block given back is freed, not held for the next taker.  The plain build is the positive
+/// control: there the block is kept and the next take is served by it.  Under ASan a read of
+/// the given-back block must be reported as a heap use after free.
+///
+/// @falsified-at: 5dd6a246bd + this change — by hand: with `LOFT_KEEP_OFF` no longer defined
+/// under `LOFT_TP_OFF` (the sanitizer and poison builds), the test fails at its first switched
+/// build: `-DLOFT_POISON: kept 1 same 1`.
+#[test]
+fn a_kept_block_is_freed_where_a_read_after_free_must_be_reported() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let mut c = String::new();
+    for part in [
+        include_str!("../src/c/loft_os.h"),
+        include_str!("../src/c/loft_width.h"),
+        include_str!("../src/c/loft_cc.h"),
+        include_str!("../src/c/loft_cx.h"),
+        include_str!("../src/c/loft_text.h"),
+        include_str!("../src/c/loft_store.h"),
+        include_str!("../src/c/loft_rt.h"),
+    ] {
+        c.push_str(part);
+    }
+    c.push_str(
+        r#"
+static void loft_init(loft_cx *cx) { (void) cx; }
+
+int main(int argc, char **argv) {
+    (void) argv;
+    loft_cx *cx = &loft_main_cx;
+    size_t got = 0;
+    char *a = (char *) loft_keep_take(cx, 8192, &got);
+    memset(a, 'x', got);
+    loft_keep_give(cx, a, got);
+    unsigned kept = cx->keep_n;
+    if (argc > 1) {
+        /* the read a sanitizer build must report */
+        volatile char ch = a[100];
+        printf("read %d\n", (int) ch);
+        return 0;
+    }
+    char *b = (char *) loft_keep_take(cx, 8192, &got);
+    printf("kept %u same %d\n", kept, b == a);
+    loft_keep_give(cx, b, got);
+    loft_keep_end(cx);
+    return 0;
+}
+"#,
+    );
+    let dir = scratch("keep-off");
+    let src = dir.join("keep.c");
+    fa::write(&src, &c).expect("write C");
+    let build = |name: &str, flags: &[&str]| {
+        let exe = dir.join(name);
+        let cc = loft::platform::process::harness_command("cc")
+            .args(["-std=c11", "-O1", "-g", "-Wno-unused-function", "-pthread"])
+            .args(flags)
+            .arg(&src)
+            .arg("-o")
+            .arg(&exe)
+            .arg("-lm")
+            .output()
+            .expect("run cc");
+        assert!(
+            cc.status.success(),
+            "cc rejected the {name} build:\n{}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        exe
+    };
+    let answer = |exe: &std::path::Path| {
+        let run = loft::platform::process::harness_command(exe)
+            .output()
+            .expect("run");
+        assert!(run.status.success(), "{}", exe.display());
+        String::from_utf8_lossy(&run.stdout).trim().to_string()
+    };
+    assert_eq!(answer(&build("plain", &[])), "kept 1 same 1", "the control");
+    for (name, flag) in [
+        ("poison", "-DLOFT_POISON"),
+        ("nopool", "-DLOFT_NO_TEXT_POOL"),
+        ("nokeep", "-DLOFT_NO_KEEP"),
+    ] {
+        let out = answer(&build(name, &[flag]));
+        assert!(out.starts_with("kept 0 "), "{flag}: {out}");
+    }
+    if have_asan(&dir) {
+        let exe = build("asan", &["-fsanitize=address", "-fno-omit-frame-pointer"]);
+        let run = loft::platform::process::harness_command(&exe)
+            .arg("read")
+            .env("ASAN_OPTIONS", "detect_leaks=0")
+            .output()
+            .expect("run asan");
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            !run.status.success() && err.contains("heap-use-after-free"),
+            "ASan did not report the read of a given-back block:\n{err}"
+        );
+    }
+}
+
 /// plans/244 C1 and C2: a call's scratch is in its frame up to a bound — a split table's 32
 /// pieces, a struct parse's 8 frames, a prepend's 256 bytes, a `#c` text argument's 512 — and a
 /// buffer past it comes from the context's kept blocks, at the block's real size.  Each case
