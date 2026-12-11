@@ -33,6 +33,24 @@ pub struct Ctx {
   pub own: integer,
   pub sites: vector<opt_vr_layout::VSite>,
   pub sp: vector<boolean>,
+  // `d`'s binds (`binds_of_body`), read by `local_surely_present`.
+  pub binds: Binds,
+}
+
+// A body's binds, in walk order: `v[i]` is bound to `rhs[i]` (a `null` declaration aside).
+// Collected once per context, so the body is walked once rather than once per local asked
+// about (loft#2222).
+pub struct Binds {
+  pub v: vector<integer>,
+  pub rhs: vector<ir::Node>,
+}
+
+pub fn binds_of_body(b: ir::Bundle, d: integer) -> Binds {
+  out = Binds { };
+  if d >= 0 && d < len(b.data.definitions) && len(b.data.definitions[d]!.code) > 0 {
+    collect_binds(b.data.definitions[d]!.code[0]!, out);
+  }
+  out
 }
 
 pub fn def_name(b: ir::Bundle, d: integer) -> text {
@@ -498,23 +516,28 @@ pub fn local_surely_present(c: Ctx, v: integer, seen: vector<integer>) -> boolea
   }
   binds = 0;
   present = true;
-  sp_binds(c, c.b.data.definitions[c.d]!.code[0]!, v, seen, binds, present);
+  for i in 0..len(c.binds.v) {
+    if c.binds.v[i]! == v {
+      binds += 1;
+      present = present && surely_present(c, c.binds.rhs[i]!, seen);
+    }
+  }
   binds > 0 && present
 }
 
-fn sp_binds(c: Ctx, n: ir::Node, v: integer, seen: vector<integer>, binds: &integer, present: &boolean) {
+fn collect_binds(n: ir::Node, out: Binds) {
   u = loop_shape::unspan(n);
   match u {
     NdSet { var, inner } => {
-      if var == v && !(loop_shape::unspan(inner) is NdNull) {
-        binds += 1;
-        present = present && surely_present(c, inner, seen);
+      if !(loop_shape::unspan(inner) is NdNull) {
+        out.v += [var];
+        out.rhs += [inner];
       }
     },
     _ => {},
   }
   for k in kids(u) {
-    sp_binds(c, k, v, seen, binds, present);
+    collect_binds(k, out);
   }
 }
 
@@ -552,7 +575,7 @@ pub fn surely_present_fns(b: ir::Bundle, ops: own::Ops, admitted: vector<integer
         continue;
       }
       d = s#index;
-      c = Ctx { b: b, ops: ops, d: d, admitted: admitted, params: params, locals: no_locals, own: d, sites: sites, sp: sp };
+      c = Ctx { b: b, ops: ops, d: d, admitted: admitted, params: params, locals: no_locals, own: d, sites: sites, sp: sp, binds: binds_of_body(b, d) };
       body = b.data.definitions[d]!.code[0]!;
       present = frame_loop_tail(body) || surely_present(c, body, []);
       if present {
