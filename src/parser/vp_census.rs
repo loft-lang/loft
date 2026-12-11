@@ -36,7 +36,7 @@ impl Parser {
             if !declared || self.is_hidden_param(v) {
                 return None;
             }
-            return Some(if matches!(self.vars.tp(v), Type::RefVar(_)) {
+            return Some(if matches!(self.vars.tp(v).base(), Type::RefVar(_)) {
                 "linkparam"
             } else {
                 "param"
@@ -84,7 +84,7 @@ impl Parser {
                 .iter()
                 .find(|a| !a.hidden && a.name == name)
         {
-            let link = matches!(a.typedef, Type::RefVar(_));
+            let link = matches!(a.typedef.base(), Type::RefVar(_));
             return Some((
                 if link { "linkparam" } else { "param" },
                 self.vars.var(a.var_name()),
@@ -156,7 +156,7 @@ impl Parser {
     pub(super) fn vp_amp_collection(&self, var: u16) -> bool {
         crate::vp_census::on()
             && self.vars.exists(var)
-            && matches!(self.vars.tp(var), Type::RefVar(inner) if crate::data::is_collection(inner))
+            && matches!(self.vars.tp(var).base(), Type::RefVar(inner) if crate::data::is_collection(inner))
     }
 
     /// A `&` parameter never written whole: `amp-same:parts` for a record, which the advice

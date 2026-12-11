@@ -7,7 +7,7 @@ Usage: census_count.py OUT.tsv...  Prints, per kind, the sites (distinct file:li
 programs they are in, split into REAL code and TESTS (a path under tests/, a suite rule cell,
 doc programs), then the status counts.  A site is counted once even when two entry files reach
 it."""
-import collections, re, sys
+import collections, os, re, sys
 
 TEST = re.compile(r"/(tests?|loft-suite[^/]*|falsified|probes|examples)/|/doc/")
 
@@ -24,6 +24,9 @@ def main(paths):
             if len(f) < 6 or f[1] != "VPCENSUS":
                 continue
             prog, kind, at = f[0], f[2], f[5]
+            if not at.startswith("/"):  # loft names the file it was handed relative to its cwd
+                base = prog if os.path.isdir(prog) else os.path.dirname(prog)
+                at = os.path.normpath(os.path.join(base, at))
             where = "tests" if TEST.search(at) else "real"
             sites[(kind, where)].add(at)
             progs[(kind, where)].add(prog)
