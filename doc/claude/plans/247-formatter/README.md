@@ -167,6 +167,7 @@ recommendation.  One is structural and belongs here:
 ## See also
 
 - [FORMATTER.md](../../FORMATTER.md) — what the formatter does now.
-- [validation.md](validation.md), [comments.md](comments.md) — phase V.
+- [validation.md](validation.md), [comments.md](comments.md) — phase V;
+  [q1-statement-blocks.md](q1-statement-blocks.md) — a ruling prepared with its alternatives.
 - `scripts/fmt_census.py` — the census.
 - [plans/91-self-host/1a-parser.md](../91-self-host/1a-parser.md) — the syntax tree T reads.
