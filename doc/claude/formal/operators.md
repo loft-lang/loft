@@ -119,7 +119,12 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                `date_time`; an all-capital run is one word, `HTTPRequest` → `http_request`; a
                digit stays with the word before it, `Vec2` → `vec2`), and the definition answers
                exactly T.  T is one of the six base types or a non-generic struct or enum; a
-               generic instance and a narrowed integer have no `to_` name.  The one exception to
+               generic instance and a narrowed integer have no `to_` name.  `x as σ` into a
+               narrowed integer σ (a regime file's `integer`, an `i32`, a `u8`, a `limit`) is
+               `operator to_integer(x)`, the conversion to the 64-bit integer, crossing at the
+               file's width (W-Call), then narrowed as (I-Narrow) narrows any integer: a bare
+               `as σ` is refused where the value may not fit, `as σ?` and `as σ ?? v` are
+               checked.  A regime file declares that conversion `-> i64`.  The one exception to
                (Op-Home): a conversion INTO a type of this source may take a foreign `self`
                (`operator to_date_time(self: text) -> DateTime`), so no two packages claim one
                conversion.  `x as text` of a value that is not a text IS `"{x}"` — (F-Render), or
