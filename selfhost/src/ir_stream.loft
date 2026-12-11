@@ -564,7 +564,8 @@ fn producer_not_local(b: ir::Bundle, ops: Ops, prod: ir::Node, r: integer, store
 }
 
 // port: stream.rs fn fuse_list — every pattern in `list` whose parts pass, fused.
-fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list: vector<ir::Node>, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>) -> vector<ir::Node> {
+fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list_in: vector<ir::Node>, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>) -> vector<ir::Node> {
+  list = list_in;
   at = 0;
   while true {
     st = statements(list);
@@ -1119,9 +1120,9 @@ fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vec
     out += [place_source(renamed(s, map, scope), p, src)];
   }
   copy = ir::NdBlock { block: [ir_pass_tree::block("Inline", out, def.returned[0]!, scope)] };
-  counts: vector<integer> = [];
-  count_all(copy, counts);
-  copy = rewrite(b, ops, f, copy, fresh, fname, c, counts, scope);
+  copy_counts: vector<integer> = [];
+  count_all(copy, copy_counts);
+  copy = rewrite(b, ops, f, copy, fresh, fname, c, copy_counts, scope);
   fused = false;
   for t in map {
     if t >= 0 && walk_fused(copy, t) {

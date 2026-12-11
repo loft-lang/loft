@@ -175,7 +175,8 @@ fn walk(v: const CV) -> integer {
 }
 
 // A reader that writes its plain parameter after reading it.
-fn touch(m: CV, key: text) -> text {
+fn touch(m_in: CV, key: text) -> text {
+  m = m_in;
   r = pa_text(m, key);
   m = CInt { value: 3 };
   match m { CInt { value } => "{r}{value}", _ => r }

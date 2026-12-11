@@ -151,8 +151,7 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
 
 ```
   (F-ParamScalar)  a scalar parameter (integer/float/single/boolean/character) is bound to a
-                   COPY of the argument.  `p = e` inside the body is a local update; the caller's
-                   value is UNCHANGED.
+                   COPY of the argument: nothing the callee does changes the caller's value.
   (F-ParamText)    a `text` parameter is bound to the argument's VALUE at the call, whatever the
                    argument is read from: `f(w, w.rs[0].name)` hands `f` the name as it was, and
                    a callee that grows, rewrites or frees the store the field lives in — through
@@ -182,11 +181,16 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    shared store and the CALLER SEES THEM, at every container kind (vector,
                    hash, sorted, index) and with no `&`.  `&` is not what makes a callee able
                    to GROW its argument; nothing does, because the argument was never copied.
-  (F-ParamRebind)  a WHOLE-VALUE reassignment of a heap parameter — `p = [..]`, `p = other` —
-                   rebinds p LOCALLY (a fresh backing); it does NOT write back to the caller
-                   (@PLN87 P2.4).  The distinction is mutate-through (visible) vs replace (local),
-                   and it is the WHOLE distinction: replace is the one thing `&` adds
-                   (F-ParamRef), and it is the only local one.
+  (F-ParamNoAssign) a parameter that is not `&` — plain or `const`, of every type — is never
+                   the target of `=` in its body: the program gives the new value a name of its
+                   own (`next = …`), or declares the parameter `&T` to replace the caller's value
+                   (F-ParamRef).  A tuple member (`(p, q) = …`) is a target too.  `⊕=` and a write
+                   to a part stay (F-ParamHeap, F-ParamGrow, operators.md Op-Compound): the
+                   distinction is mutate-through (visible) vs replace, and replace is the one
+                   thing `&` adds.
+  (F-ParamRebind)  a plain heap parameter handed to a `&` parameter the callee writes whole is
+                   replaced in the FORWARDER only: the caller two frames up keeps its value, and
+                   the forwarder reads the new one for the rest of its body (@C188; below).
   (F-ParamTuple)   a by-value TUPLE parameter is bound to the argument's VALUE, every member
                    included: a tuple is a value (tuples.md `T-Record` is its layout), so a write
                    to a member (`t.1 = v`, `t.0 = r`) and a write THROUGH a heap member
@@ -226,15 +230,15 @@ copied — the callee can never change the caller's number. A **struct/vector** 
 this is deliberate (no deep copy on every call, and it is how a mod "manages the entities it is
 given"). Growing or shrinking it is the same kind of act on the same store, so `v += [x]`,
 `v.remove(0)` and `v.clear()` are visible too. But **replacing** the whole value (`v = [1,2]`)
-only rebinds the callee's local name; the caller keeps its value. To get write-back on a
-whole-value assignment, the parameter must be declared `&T` ([binding.md](binding.md)) — that is
-the one explicit channel. (Verified: `e.h=99` in a callee ⇒ caller sees `99`; `n=n+1` on a scalar
-⇒ caller unchanged; `v=[9,9]` on a plain vector param ⇒ caller unchanged.)
+is refused on a plain parameter: the callee gives the new value a name of its own, or declares
+the parameter `&T` ([binding.md](binding.md)) — the one explicit channel that writes it back.
+(Verified: `e.h=99` in a callee ⇒ caller sees `99`; `n=n+1` and `v=[9,9]` on a plain parameter
+are refused, `v: &vector` gives the caller `[9,9]`.)
 
-**A rebind need not be WRITTEN in the body it is local to.** `(F-ParamRebind)` is about the
-binding, not about the spelling: a plain heap parameter handed to a `&` parameter is rebound by
-the CALLEE's write-back, and the rule reads the same — the caller two frames up keeps its value,
-and the frame the write-back landed in sees the fresh one for the rest of its body.  Under
+**A plain parameter handed to a `&` parameter.** `(F-ParamNoAssign)` refuses the whole write in
+the body; a plain heap parameter handed to a `&` parameter is replaced by the CALLEE's
+write-back instead (`(F-ParamRebind)`) — the caller two frames up keeps its value, and the frame
+the write-back landed in sees the fresh one for the rest of its body.  Under
 `(F-ParamRef)`'s write-into (@C185) the callee writes INTO the record its link names, which for a
 plain parameter is the caller's, so the forwarder copies the parameter into a local of its own
 at the statement that holds its first such hand-off, and the write fills the copy (@C188).  The
@@ -643,35 +647,15 @@ measurement that closed it — is the companion [calls-history.md](calls-history
 - **Arity (`F-Arity`)** — `f(1)` for `fn f(a, b: integer)` (no default) → "missing argument for
   parameter 'b' … too few arguments"; `f(1, 2, 3)` for a 2-param `f` → "Too many parameters"; a
   `b = 5` default or a `b: integer?` nullable parameter may be omitted.
-- **Scalar copy (`F-ParamScalar`)** — `fn inc(n){ n=n+1 }` leaves the caller's `x==5`.
+- **Scalar copy (`F-ParamScalar`)** — `fn inc(n){ m = n; m += 1 }` leaves the caller's `x==5`.
 - **Heap mutate-through (`F-ParamHeap`)** — `fn mut(e: E){ e.h=99 }` makes the caller's `o.h==99`;
   `fn f(v){ v[0]=99 }` makes the caller's `orig[0]==99`.
-- **Heap reassign is local (`F-ParamRebind`)** — `fn re(v){ v=[9,9] }` leaves the caller's
-  `o[0]==1`; only a `&`-param would write back. The rule names two spellings, so the oracle
-  crosses the RIGHT-HAND SIDE with the type: {struct, struct-enum} × {literal, call, another
-  local}, both backends, in
-  `loft-suite/attic/scripts/1290-a-heap-parameter-rebind-is-local-in-every-spelling.loft`, with a FIELD
-  write (`F-ParamHeap`), a `&` parameter (`F-ParamRef`) and a plain LOCAL as the controls.
-  The VECTOR kind's `p = other` spelling is in neither oracle (D-call-14): `loft-suite/rules/ownership/O-Proxy/a-vector-taken-from-another-variable-leaves-its-source.loft`
-  crosses it with a returned rebind, a rebind through a value branch, a double one, a loop and a
-  read ahead of the rebind, with the mutate-through, a self arm and a `&` parameter as the
-  controls.  The COLLECTION half is
-  `loft-suite/attic/scripts/1294-a-keyed-parameter-rebind-is-local.loft` — all five keyed kinds
-  (`hash`, `sorted`, `index`, `spatial`, `trie` are what `is_keyed` names) crossed with the
-  same right-hand sides plus the empty literal, a CONDITIONAL rebind and a double one, with
-  the vector kind and an append (`F-ParamGrow`) as its controls. Its whole row wrote back to
-  the caller: a keyed `=` lowers to `OpReplaceKeyed`, which deep-copies into the store the
-  target's slot names, and for a parameter that is the CALLER's (loft#1294).  The NULLABLE
-  row is `loft-suite/attic/scripts/1295-a-nullable-parameter-rebind-has-an-owner.loft`, and it moves a
-  different channel: the caller's VALUE was right there all along and the store the callee
-  minted had no owner, one orphaned record per call (loft#1295).  `τ?` and `τ` share sentinel
-  storage, so a nullable parameter is still a parameter.
-  ⚠ **That cross is what this line was missing, and `OPEN: 0` read green over it for a year.**
-  The one-cell oracle above asked only `p = [<literal>]`, which was the one spelling with a
-  lowering: `p = other` — named in the rule's own text — wrote back to the caller on BOTH
-  backends, `p = call()` on the interpreter, and three of the six cells DISAGREED between the
-  backends against `(O-NoDiverge)` (loft#1290). A register is only as strong as the oracle
-  under it; re-measure before trusting a zero.
+- **A parameter is not assigned (`F-ParamNoAssign`)** — `p = e` on a plain or `const`
+  parameter of every type is refused, the message naming both cures; `p = e` on a `&` parameter
+  writes the caller's place (`F-ParamRef`).  Guard
+  `loft-suite/rules/calls/F-ParamNoAssign/a-parameter-is-not-the-target-of-an-assignment-refused.loft`,
+  both backends; the oracles that measured the local rebind this replaced are in
+  [calls-history.md](calls-history.md#the-heap-reassign-oracles-while-a-parameter-could-be-assigned).
 - **The `&` write-back leaves the CALLER owning its store (`F-ParamRef` × `B-Copy` ×
   `O-Owner`)** — the rule above says a `&` parameter's whole-value `p = e` writes through; what
   it installs is [binding.md](binding.md)'s question, and `(B-Copy)` answers it: a plain heap

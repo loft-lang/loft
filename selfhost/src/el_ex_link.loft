@@ -249,7 +249,8 @@ pub fn text_value_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Ty
 // `T` is linked (`OpCreateStack`), and a local that is itself a `&T` link is forwarded as it is
 // (a link to the link would point at this frame's slot).  A place — a field, an element, a tuple
 // member — a narrow or collection local and any other value are refused by name.
-pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT, reason: text = "convert_store_as") -> ir::Node? {
+pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::TypeT, pt: ir::TypeT, reason: text = "convert_store_as") -> ir::Node? {
+  arg = arg_in;
   inner = match pt {
     TyRefVar { inner } => inner,
     _ => pt
@@ -1413,7 +1414,8 @@ fn create_stack_var_of(e: el::El, val: ir::Node) -> integer {
   }
 }
 
-pub fn wrap_slot_place_call(e: el::El, vars: el_vars::Vars, call: ir::Node, param_idx: integer, ret_tp: ir::TypeT, pre_ops: vector<ir::Node>) -> Ex {
+pub fn wrap_slot_place_call(e: el::El, vars: el_vars::Vars, call_in: ir::Node, param_idx: integer, ret_tp: ir::TypeT, pre_ops: vector<ir::Node>) -> Ex {
+  call = call_in;
   sd = binds::out_of_line_def(e.b, ret_tp);
   if sd == null {
     return ex(call, ret_tp);

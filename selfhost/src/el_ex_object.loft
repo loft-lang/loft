@@ -1987,6 +1987,8 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     for pl in places {
       pnm = match e.p.nodes[pl] { SName { name: pn } => pn, _ => "" };
       pre_vars += [binding_var(e, vars, pnm)];
+      // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
+      el_ex_assign::refuse_param_assign(e, vars, e.at, pl);
     }
   }
   outer_boxed = vars.boxed_tuple_at;

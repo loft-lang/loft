@@ -55,10 +55,23 @@ pub fn author_spelling(name: text) -> text {
 // "param", "linkparam", "loopvar" or "capture"; "" for a local, a hidden parameter and anything
 // the compiler made.  A capture's variable is one the compiler names for the program's binding,
 // so it is asked before the compiler-made test.
-pub fn binder(e: el::El, vars: el_vars::Vars, v: integer) -> text {
-  if e.context < 0 || v < 0 || v >= len(vars.vars) {
+// `Parser::vp_declared`: the variable the program declared for `v`.  A written text parameter is
+// read through its owned shadow `__tp_<name>` from the first write on (`promote_text_param`),
+// and the shadow is the parameter as far as the program can tell.
+pub fn declared(vars: el_vars::Vars, v: integer) -> integer {
+  for sh in vars.promoted_shadows {
+    if sh == v {
+      return vars.promoted_params[sh#index];
+    }
+  }
+  v
+}
+
+pub fn binder(e: el::El, vars: el_vars::Vars, v_in: integer) -> text {
+  if e.context < 0 || v_in < 0 || v_in >= len(vars.vars) {
     return "";
   }
+  v = declared(vars, v_in);
   if vars.pattern_captures.contains(v) {
     return "capture";
   }
@@ -90,7 +103,7 @@ pub fn here(e: el::El) -> ir::Position {
 
 // `Parser::vp_report_at`: one census line at `at`, naming variable `v` as the author wrote it.
 pub fn report_var(e: el::El, vars: el_vars::Vars, kind: text, v: integer, at: ir::Position, detail: text) {
-  name = if v >= 0 && v < len(vars.vars) { author_spelling(el_vars::written_name_of(vars, v)) } else { "" };
+  name = if v >= 0 && v < len(vars.vars) { author_spelling(el_vars::written_name_of(vars, declared(vars, v))) } else { "" };
   report(kind, fn_name(e), name, at, detail);
 }
 
@@ -115,7 +128,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, op: text, target:
   } else {
     "assign:{b}:{if op == "=" { "set" } else { "compound" }}"
   };
-  report_var(e, vars, kind, v, el::pos_at(e, at), el_dispatch::source_type_name(e, el_vars::tp(vars, v)));
+  report_var(e, vars, kind, v, el::pos_at(e, at), el_dispatch::source_type_name(e, el_vars::tp(vars, declared(vars, v))));
 }
 
 // `parse_primary`'s census at an admitted `&` operand: a link made of a binder.

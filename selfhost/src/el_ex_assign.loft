@@ -404,7 +404,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           // `@FR-H-Drop` (loft#2861) — a fresh value no structure owns dies at the end of the
           // statement that discarded it: bound to a hidden local in a block of its own, marked
           // as a name the user wrote, so the bind's own release runs there (`Parser::parse_block`).
-          if el_types::type_owns(e, t, []) && discards_a_fresh_value(e, x.code, [])
+          if el_types::type_owns(e, t, []) && discards_a_fresh_value(e, x.code)
               && (env_variable("LOFT_NO_DISCARD_SCOPE") ?? "") == "" {
             // A construction's deps name only its own work ref, which the bind takes over.
             construction = match el_ir::unspan(x.code) { NdBlock { block: cb } => len(cb) > 0 && cb[0].name == "Object", _ => false };
@@ -1119,9 +1119,40 @@ fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: inte
   }
 }
 
+// port: parser/param_assign.rs refuse_param_assign — a parameter is never the target of `=`
+// (`@FR-F-ParamNoAssign`, @PLN236 VP-R1); the message names the cures: a name of its own, or `&`.
+pub fn refuse_param_assign(e: el::El, vars: el_vars::Vars, at: integer, target: integer) {
+  if e.first_pass {
+    return;
+  }
+  name = match e.p.nodes[target] { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
+  if name == "" {
+    return;
+  }
+  named = el_vars::var(vars, name);
+  if el_vp_census::binder(e, vars, named) != "param" {
+    return;
+  }
+  // A written text parameter arrives as its shadow; the message names the parameter.
+  v = el_vp_census::declared(vars, named);
+  shown = el_vp_census::author_spelling(name);
+  if vars.vars[v].value_const {
+    el::diag_error(e, at, "`{shown}` is a `const` parameter and is not assigned: give the new value a name of its own (`next = …`)");
+  } else if starts_with(el::def(e, e.context).name, "n___lambda") {
+    // A lambda's parameter is typed by the call it is handed to, which takes no `&`.
+    el::diag_error(e, at, "`{shown}` is a parameter and is not assigned: give the new value a name of its own (`next = …`)");
+  } else {
+    tp = el_dispatch::source_type_name(e, el_vars::tp(vars, v));
+    el::diag_error(e, at, "`{shown}` is a parameter and is not assigned: give the new value a name of its own (`next = …`), or declare `{shown}: &{tp}` to replace the caller's value");
+  }
+}
+
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
   // @PLN236 value-or-place census: `=` / `⊕=` on a binder, a `&` parameter re-pointed.
   el_vp_census::assignment(e, vars, at, op, target, rhs);
+  if op == "=" {
+    refuse_param_assign(e, vars, at, target);
+  }
   // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.)
   fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
@@ -1571,7 +1602,8 @@ pub fn assign_existing_var(e: el::El, vars: el_vars::Vars, v: integer, target: i
   assignment_inner(e, vars, 0, false, "=", target, rhs, var_override: v)
 }
 
-fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?, var_override: integer = -1) -> Ex {
+fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
+  target = target_in;
   via_link = -1;
   v = -1;
   written = "";
@@ -4011,7 +4043,12 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
 // value on every path (`(H-Move)`'s first position): a call that is no projection, a
 // construction, a variable the value's own blocks set from a fresh value, an `if` whose arms
 // are.  Any other shape answers no and keeps the plain `drop` (loft#2861).
-fn discards_a_fresh_value(e: el::El, n: ir::Node, set_fresh: vector<integer>) -> boolean {
+fn discards_a_fresh_value(e: el::El, n: ir::Node) -> boolean {
+  set_fresh: vector<integer> = [];
+  fresh_on_every_path(e, n, set_fresh)
+}
+
+fn fresh_on_every_path(e: el::El, n: ir::Node, set_fresh: &vector<integer>) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr } => {
       nm = el::def(e, def_nr).name;
@@ -4026,19 +4063,19 @@ fn discards_a_fresh_value(e: el::El, n: ir::Node, set_fresh: vector<integer>) ->
       if bl.name == "Object" { true } else { fresh_through(e, bl.operators, set_fresh) }
     },
     NdInsert { items } => fresh_through(e, items, set_fresh),
-    NdIf { t, f } => discards_a_fresh_value(e, t, set_fresh) && (el_ir::unspan(f) is NdNull || discards_a_fresh_value(e, f, set_fresh)),
+    NdIf { t, f } => fresh_on_every_path(e, t, set_fresh) && (el_ir::unspan(f) is NdNull || fresh_on_every_path(e, f, set_fresh)),
     _ => false
   }
 }
 
-fn fresh_through(e: el::El, ops: vector<ir::Node>, set_fresh: vector<integer>) -> boolean {
+fn fresh_through(e: el::El, ops: vector<ir::Node>, set_fresh: &vector<integer>) -> boolean {
   if len(ops) == 0 {
     return false;
   }
   for op in ops[0..len(ops) - 1] {
     match el_ir::unspan(op) {
       NdSet { var, inner } => {
-        if discards_a_fresh_value(e, inner, set_fresh) {
+        if fresh_on_every_path(e, inner, set_fresh) {
           set_fresh += [var];
         } else {
           set_fresh = [for y in set_fresh if y != var { y }];
@@ -4047,5 +4084,5 @@ fn fresh_through(e: el::El, ops: vector<ir::Node>, set_fresh: vector<integer>) -
       _ => {}
     }
   }
-  discards_a_fresh_value(e, ops[len(ops) - 1], set_fresh)
+  fresh_on_every_path(e, ops[len(ops) - 1], set_fresh)
 }

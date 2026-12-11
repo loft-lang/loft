@@ -2528,7 +2528,8 @@ fn held_on_first_pass(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 // `iterator`'s keyed arm: a walk over a hash, sorted or index from its first record
 // (`OpIterate(c, on, arg, keys, 0, 0)` into `x#iter_state`), each step `OpStep` — the record,
 // borrowing what the collection does, or the null sentinel past the last.
-pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean = false) -> Ex {
+pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: boolean = false) -> Ex {
+  x = x_in;
   // (`unordered_iterator`, taken here once: it cannot reach the next walk.)
   unordered = vars.unordered_walk;
   vars.unordered_walk = false;

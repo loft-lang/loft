@@ -18,6 +18,7 @@ impl Parser {
         if self.context == u32::MAX || !self.vars.exists(v) {
             return None;
         }
+        let v = self.vp_declared(v);
         // A capture's variable is one the compiler names (`mv_<field>`) for the program's
         // binding, so it is asked before the compiler-made test.
         if self.vars.pattern_captures.contains(&v) {
@@ -27,12 +28,13 @@ impl Parser {
             return None;
         }
         if self.vars.is_argument(v) {
-            let declared = self
-                .data
-                .def(self.context)
-                .attributes()
-                .iter()
-                .any(|a| !a.hidden && self.vars.var(a.var_name()) == v);
+            let declared = self.data.def(self.context).attributes().iter().any(|a| {
+                let named = self.vars.var(a.var_name());
+                // From a text parameter's first write on, its name reads as the shadow.
+                !a.hidden
+                    && (named == v
+                        || (self.vars.exists(named) && self.vars.promoted_from(named) == v))
+            });
             if !declared || self.is_hidden_param(v) {
                 return None;
             }
@@ -45,6 +47,18 @@ impl Parser {
         self.vars.is_active_loop_var(v).then_some("loopvar")
     }
 
+    /// The variable the program declared for `v`: a written text parameter (and a tuple one
+    /// carrying text) is read through its owned shadow `__tp_<name>` from the first write on
+    /// (`promote_text_param`), and the shadow is the parameter as far as the program can tell.
+    pub(super) fn vp_declared(&self, v: u16) -> u16 {
+        let promoted = self.vars.promoted_from(v);
+        if promoted != u16::MAX && self.vars.exists(promoted) {
+            promoted
+        } else {
+            v
+        }
+    }
+
     /// One census line at the parser's current position, naming variable `v`.
     pub(super) fn vp_report(&self, kind: &str, v: u16, detail: &str) {
         let pos = *self.lexer.pos();
@@ -54,7 +68,7 @@ impl Parser {
     /// One census line at `at`, naming variable `v` (none when `v` is no variable).
     pub(super) fn vp_report_at(&self, kind: &str, v: u16, at: &Position, detail: &str) {
         let name = if self.vars.exists(v) {
-            crate::variables::author_spelling(self.vars.written_name(v))
+            crate::variables::author_spelling(self.vars.written_name(self.vp_declared(v)))
         } else {
             String::new()
         };

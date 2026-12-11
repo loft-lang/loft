@@ -6004,7 +6004,7 @@ use a separate collection or add after the loop"
                 "assign:{binder}:{}",
                 if op == "=" { "set" } else { "compound" }
             );
-            let tp = self.vars.tp(tv).source_name(&self.data);
+            let tp = self.vars.tp(self.vp_declared(tv)).source_name(&self.data);
             self.vp_report(&kind, tv, &tp);
         }
         // loft#2441 — a field the variants lay out at different offsets is READ through the
@@ -11053,6 +11053,7 @@ use a separate collection or add after the loop"
         for (i, constant) in constants.iter().enumerate().take(members) {
             let mut target = Value::Null;
             let mut parent_tp = Type::Unknown(0);
+            let member_at = *self.lexer.pos();
             let f_type = self.parse_operators(&Type::Unknown(0), &mut target, &mut parent_tp, 0);
             let (read, elem_tp) =
                 self.place_destructure_read(tmp, i, &elems, ref_def_nr, constant.as_ref());
@@ -11065,6 +11066,7 @@ use a separate collection or add after the loop"
                 self.vars.defined(v);
             }
             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
+            self.refuse_param_assign(&to, &member_at);
             self.preset_rhs = Some((read, elem_tp));
             self.parse_assign_op(&mut target, "=", &f_type, &to, parent_tp, var_nr, false);
             self.preset_rhs = None;
@@ -11975,6 +11977,18 @@ use a separate collection or add after the loop"
                     Level::Error,
                     "Tuple destructuring requires plain variable names"
                 );
+            }
+            // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
+            for nr in &var_nrs {
+                self.refuse_param_assign(&Value::Var(*nr), &stmt_start_pos);
+                if !self.first_pass
+                    && crate::vp_census::on()
+                    && let Some(binder) = self.vp_binder(*nr)
+                    && binder != "linkparam"
+                {
+                    let tp = self.vars.tp(*nr).source_name(&self.data);
+                    self.vp_report_at(&format!("assign:{binder}:set"), *nr, &stmt_start_pos, &tp);
+                }
             }
             let mut rhs = Value::Null;
             let destr_rhs_pos = *self.lexer.pos();
@@ -12959,6 +12973,9 @@ use a separate collection or add after the loop"
                 } else {
                     false
                 };
+                if op == "=" {
+                    self.refuse_param_assign(&to, &stmt_start_pos);
+                }
                 let forms_before = self.lexer.call_forms;
                 let result =
                     self.parse_assign_op(code, op, &f_type, &to, parent_tp, var_nr, f2_hoisted);

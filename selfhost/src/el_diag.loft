@@ -780,7 +780,8 @@ fn walk_fn_syn_diags(
         ci = find_const_bind(st.consts, root_nm);
         if ci >= 0 {
           cb = st.consts[ci]!;
-          if !(is_plain_rebind && cb.kind == "param" && !cb.scalar) {
+          // A plain rebind of a parameter is refused where it is parsed (`@FR-F-ParamNoAssign`).
+          if !(is_plain_rebind && cb.kind == "param") {
             emit_const_modify_err(cx, at, cb);
           }
         }

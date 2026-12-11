@@ -176,7 +176,7 @@ impl Parser {
     /// binding and not of the route.  Held inside a route, the guard is only as complete as
     /// that route's target-shape test, and the shapes it declines fall through unchecked.
     pub(crate) fn guard_const_write(&mut self, nr: u16, op: &str) {
-        if !self.const_write_blocked(nr, op) {
+        if !self.const_write_blocked(nr, op) || self.param_assign_refused(nr, op) {
             return;
         }
         self.report_const_write(nr);

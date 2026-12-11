@@ -5879,7 +5879,6 @@ impl Function {
         self.variables[shadow as usize].promoted_from = original;
     }
 
-    #[allow(dead_code)]
     pub fn promoted_from(&self, v: u16) -> u16 {
         self.variables[v as usize].promoted_from
     }

@@ -4408,7 +4408,8 @@ fn scalar_place_read_to_field(e: el::El, n: ir::Node) -> ir::Node {
   }
 }
 
-fn finalize_place_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rt: ir::TypeT) -> ir::Node {
+fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rt: ir::TypeT) -> ir::Node {
+  code = code_in;
   bl = match code { NdBlock { block } => block[0], _ => return code };
   if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
     tail_tp = bl.result[0] ?? (vars.tail_tp[0] ?? rt);

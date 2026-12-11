@@ -980,6 +980,11 @@ place-returning call.  **`LOFT_NO_LITERAL_MEMBER_VIEW=1`** (`@FR-H-Drop`, `@FR-H
 skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
 frame `_par_ex` slot, leaving minted tuple member copies as unrooted call temporaries.
 
+## Lowering: a write through a shared name
+
+The switches of a write to a name that stands for a place — a concatenation into a `&vector`,
+a compound write, `=` on a parameter: [BOTH_BACKEND_PLACE_SWITCHES.md](BOTH_BACKEND_PLACE_SWITCHES.md).
+
 ## Walks
 
 Which walks the walk table registers, and how each walk it leaves out follows the moves that
