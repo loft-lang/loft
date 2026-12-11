@@ -100,9 +100,9 @@ release waits for the frame.
 struct Log { n: integer }
 fn bump(l: Log) -> iterator<integer> { yield l.n; yield l.n; }
 fn main() {
-  lg = Log { n: 5 };  h = bump(lg);  a = next(h);
-  lg.n = 6;                          b = next(h);   // 6 — a mutation of the shared value
-  lg = Log { n: 50 };                c = next(h);   // 6 — the frame keeps what it was handed
+  lg = Log { n: 5 };  h = bump(lg);  a = h#next;  
+  lg.n = 6;                          b = h#next;     // 6 — a mutation of the shared value
+  lg = Log { n: 50 };                c = h#next;     // 6 — the frame keeps what it was handed
 }
 ```
 

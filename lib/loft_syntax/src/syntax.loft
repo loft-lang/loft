@@ -1858,6 +1858,8 @@ fn member_step(p: Syntax) -> integer? {
     [Dot, Ident { name }] => add(p, SMember { at: at, e: null, name: name, args: [], call: false }),
     [Quest] => add(p, SPostfix { at: at, op: "?", e: null }),
     [Bang] => add(p, SPostfix { at: at, op: "!", e: null }),
+    // `h.g#next`, `v[i]#next` (`@FR-I-Cursor`, C23-R9): the step of a cursor kept in a place.
+    [Hash, "next"] => add(p, SPostfix { at: at, op: "#next", e: null }),
     _ => null
   }
 }

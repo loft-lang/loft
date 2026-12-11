@@ -285,6 +285,8 @@ impl Parser {
         // but only when recording: `Position` holds a `String`, so an unconditional
         // clone would tax every field access on a normal compile.
         let field_pos = self.record_resolutions.then(|| *self.lexer.peek_pos());
+        // Where the member name stands: a step written `c.next()` is refused there (C23-R9).
+        let name_at = *self.lexer.peek_pos();
         let Some(field) = self.lexer.has_identifier() else {
             // `.<digits>` is the TUPLE spelling and nothing else (`@FR-T-Proj`), so reaching
             // here with one means the receiver is not a tuple — a fact only this site knows,
@@ -805,7 +807,10 @@ impl Parser {
                         && let Some(step) = self.cursor_step(&t)
                         && self.lexer.has_token("(")
                     {
-                        // `@FR-I-Cursor` — `it.next()` steps a bound cursor: the bound's stub.
+                        // `@FR-I-Cursor` (C23-R9) — the step is `it#next`: `it.next()` is
+                        // refused, typed as the bound's step.
+                        let receiver = code.clone();
+                        self.refuse_step_by_name(&receiver, &name_at, true);
                         return self.parse_method(code, step, t.clone());
                     } else if crate::data::Data::is_operator_form_name(&field)
                         && self.has_bound_for_method(
@@ -849,7 +854,10 @@ impl Parser {
                         && let Some(step) = self.cursor_step(&recv)
                         && self.lexer.has_token("(")
                     {
-                        // `@FR-I-Cursor` — `c.next()` is the method spelling of the step form.
+                        // `@FR-I-Cursor` (C23-R9) — the step is `c#next`: `c.next()` is
+                        // refused, typed as the step.
+                        let receiver = code.clone();
+                        self.refuse_step_by_name(&receiver, &name_at, true);
                         return self.parse_method(code, step, t.clone());
                     }
                     if (field == "next" || field == "peek")
@@ -862,10 +870,19 @@ impl Parser {
                         self.lexer.token(")");
                         let at = *self.lexer.pos();
                         let receiver = code.clone();
+                        if field == "next" {
+                            // `@FR-I-Cursor` (C23-R9) — the step is `g#next`: refused, and
+                            // still lowered as the step.
+                            self.refuse_step_by_name(&receiver, &name_at, true);
+                            let list = [receiver];
+                            return self
+                                .generator_step(code, &list, std::slice::from_ref(&recv))
+                                .unwrap_or(Type::Unknown(0));
+                        }
                         return self.dispatch_call(
                             code,
                             u16::MAX,
-                            if field == "peek" { "peek" } else { "next" },
+                            "peek",
                             &[receiver],
                             std::slice::from_ref(&recv),
                             &[],

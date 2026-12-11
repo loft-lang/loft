@@ -224,6 +224,80 @@ impl Parser {
         (d != u32::MAX && self.data.def(d).operator_form()).then_some(d)
     }
 
+    /// `@FR-I-Cursor` (C23-R9) — does a value of type `tp` step: a generator, or a type with
+    /// `operator next` (a generic's bound that declares it included)?
+    pub(super) fn is_cursor(&self, tp: &Type) -> bool {
+        matches!(tp.peel_link().base(), Type::Iterator(..)) || self.cursor_step(tp).is_some()
+    }
+
+    /// `@FR-I-Cursor`, `@FR-Op-Name` (C23-R9) — a cursor's step is `#next` after the place
+    /// that holds it (`c#next`, `h.g#next`, `v[i]#next`): `next(c)` and `c.next()` are refused,
+    /// on a type's `operator next` and on a generator alike, so the step has one spelling.
+    /// `receiver` is the call's cursor argument, `at` where `next` is written, and `method`
+    /// says the call was spelled `c.next()`.  The caller still types the call as the step, so
+    /// this refusal is the one thing said.  The edit is offered for `c.next()` on any receiver
+    /// and for `next(c)` on a variable; `loft fix` checks the text it replaces and the program
+    /// it makes, so another spacing, or a receiver that is no place, is left alone.
+    pub(super) fn refuse_step_by_name(
+        &mut self,
+        receiver: &crate::data::Value,
+        at: &crate::lexer::Position,
+        method: bool,
+    ) {
+        if self.first_pass {
+            return;
+        }
+        let name = match receiver {
+            crate::data::Value::Var(v) => Some(self.vars.written_name(*v).to_string()),
+            _ => None,
+        };
+        let shown = name.as_deref().unwrap_or("…");
+        let written = if method {
+            format!("{shown}.next()")
+        } else {
+            format!("next({shown})")
+        };
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Error,
+            code = "step-written-as-call",
+            "`{written}` is not the step: a cursor steps with `#next` after the place that holds \
+             it, `{shown}#next`"
+        );
+        let width = |s: &str| u32::try_from(s.chars().count()).unwrap_or(0);
+        let edit = if method {
+            // `….next()` → `…#next`: the `.next()` that `at` starts one past.
+            Some(crate::diagnostics::Edit {
+                line: at.line,
+                col: at.pos.saturating_sub(1),
+                len: width(".next()"),
+                text: "#next".to_string(),
+            })
+        } else {
+            name.as_ref().map(|n| crate::diagnostics::Edit {
+                line: at.line,
+                col: at.pos,
+                len: width(&written),
+                text: format!("{n}#next"),
+            })
+        };
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: if edit.is_some() {
+                crate::diagnostics::FixKind::Mechanical
+            } else {
+                crate::diagnostics::FixKind::Conditional
+            },
+            title: "step the cursor with `#next`".to_string(),
+            condition: edit
+                .is_none()
+                .then(|| "write `#next` after the place `next(…)` was given".to_string()),
+            edit,
+            concept: "custom iterators",
+            concept_ref: "@F32",
+        });
+    }
+
     /// The refusal of a call by name of the operator form `name`, naming the form to write;
     /// `d` is the operator definition when known (a conversion names its target type).
     pub(super) fn operator_by_name_message(&self, name: &str, d: Option<u32>) -> String {

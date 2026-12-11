@@ -524,6 +524,12 @@ const CODES: &[(&str, &str)] = &[
         "struct H { n: integer }\nfn OpDrop(self: H) { print(\"d{self.n}\"); }\n\
          fn main() { h = H { n: 1 }; print(\"{h.n}\"); }",
     ),
+    // `@FR-I-Cursor` (C23-R9) — a cursor's step written as a call is refused, naming `c#next`.
+    (
+        "step-written-as-call",
+        "fn gen() -> iterator<integer> { yield 1; }\n\
+         fn main() { g = gen(); a = next(g); print(\"{a}\"); }",
+    ),
     // `Disp-Ambiguous` — two definitions take the call and neither is more specific: an
     // integer converts into either `float` or `single` (loft#1925).
     (

@@ -3866,6 +3866,13 @@ impl Parser {
         {
             let link = self.lexer.link();
             self.lexer.has_token("#");
+            if self.lexer.peek_token("next")
+                || matches!(self.lexer.peek().has, crate::lexer::LexItem::Identifier(ref s) if s == "next")
+            {
+                // `@FR-I-Cursor` (C23-R9) — `h.g#next`, `v[i]#next`: the step of a cursor kept in
+                // a field or an element, the call `next(place)` lowers to on that same place.
+                return self.place_step(code, &t);
+            }
             if self.lexer.has_token("break") {
                 if !self.first_pass {
                     diagnostic!(
@@ -3882,6 +3889,35 @@ impl Parser {
             self.lexer.revert(link);
         }
         t
+    }
+
+    /// `@FR-I-Cursor` (C23-R9) — `place#next`, with the lexer on `next`: one step of the
+    /// cursor `place` holds (its type `tp`; a variable `c#next` too) — the type's
+    /// `operator next` or its bound's stub, or a generator's built-in step — with the place
+    /// itself as the receiver, so the cursor in the field or element is the one that moves.
+    pub(crate) fn place_step(&mut self, code: &mut Value, tp: &Type) -> Type {
+        let at = *self.lexer.peek_pos();
+        self.lexer.has_keyword("next");
+        let list = [code.clone()];
+        let types = [tp.clone()];
+        if let Some(stepped) = self.generator_step(code, &list, &types) {
+            return stepped;
+        }
+        if let Some(d) = self.cursor_step(tp) {
+            return self.call_nr(code, d, &list, &types, true, &[at], None);
+        }
+        if !self.first_pass && !tp.is_unknown() && !matches!(tp.base(), Type::Never) {
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Error,
+                "`#next` steps a cursor — a generator, or a type with `operator next` — and `{}` \
+                 is neither",
+                tp.base().source_name(&self.data)
+            );
+        }
+        *code = Value::Null;
+        Type::Unknown(0)
     }
 
     /// T1.5: parse a `.N` element index on a `&(T1, T2, ...)` reference-tuple.

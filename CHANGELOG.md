@@ -77,6 +77,13 @@ on the interpreter and in a compiled build — before, a compiled build could ru
 that marks no test runs every zero-parameter function, whatever its name, so mark your tests:
 write `#test` on the line before each one.  `loft new` writes its smoke test with the mark.
 
+**A cursor steps with `#next`.**  `c#next` takes one item from a cursor — a generator, or a
+value of a type with `operator next` — and answers null past the end; `h.g#next` and
+`tasks[i]#next` step a cursor kept in a field or an element, and a generic steps its parameter
+through a bound the same way.  `next(c)` and `c.next()` are refused, naming `c#next`; `loft fix
+--apply` makes the edit.  A function of your own named `next` is unchanged, and `peek(g)` and
+`exhausted(g)` stay as they are.
+
 **A hook is an `operator`.**  The three definitions the compiler calls on its own are written
 `operator drop(self: T)`, `operator copy(self: T)` and `operator lit(self: T, s: text)` /
 `operator hole_<kind>(self: T, v: τ)`.  None is called by name — `t.drop()`, `t.OpDrop()` and

@@ -737,9 +737,24 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       return ex(ir::NdCall { def_nr: pf, args: [ir::NdVar { n: fv }] }, el::def(e, pf).returned[0] ?? ir::TyUnknown { n: 0 });
     }
   }
-  // (`x#after` likewise: a text walk's position past `x`, the loop's own local `x#next`.  A
-  // `x#next` is refused by `el_diag`, naming `#after`.)
+  // (`x#after` likewise: a text walk's position past `x`, the loop's own local `x#next`.)
+  // `@FR-I-Cursor` (C23-R9): `c#next` steps the cursor `c` holds — a generator, or a type with
+  // `operator next` (through a bound too); on anything else `el_diag` refuses it, naming `#after`.
   if attr == "next" && arg == null && tp == null {
+    lv = el_vars::var(vars, var);
+    if lv >= 0 {
+      vt = el_vars::tp(vars, lv);
+      if el_types::base(el_types::peel_link(vt)) is TyIterator || cursor_step(e, vt) >= 0 {
+        el_vars::in_use(vars, lv, true);
+        return step_of(e, vars, at, ex(ir::NdVar { n: lv }, vt));
+      }
+    }
+    // (A local whose value an earlier refusal left untyped — `it = rev(1..) as iterator<T>` — is
+    // no position either: that refusal is the one said.)
+    lt = if lv >= 0 { el_types::base(el_vars::tp(vars, lv)) } else { ir::TyUnknown { n: 0 } };
+    if !e.first_pass && !el_types::is_unknown(lt) && !(lt is TyNever) && !(lt is TyNull) && !(lt is TyVoid) {
+      el::diag_error(e, at, "`{var}#next` is no longer a position: the byte offset after the item last taken is `{var}#after` (`t[{var}#index..{var}#after]`); `#next` is kept for the step of a cursor");
+    }
     return ex(ir::NdInt { n: 0 }, count_type(e));
   }
   if (attr == "index" || attr == "after") && arg == null && tp == null {
@@ -848,6 +863,21 @@ pub fn counted(e: el::El, cnt: integer, x: Ex) -> Ex {
 // it is a local.  The subject's fault-prone operation is made nullable first.
 pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: integer?) -> Ex {
   if pe == null {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  // `Parser::place_step` (C23-R9): `h.g#next`, `v[i]#next` — the step of a cursor kept in a field
+  // or an element.
+  if op == "#next" {
+    x = el_ex_assign::expression(e, vars, pe!);
+    if el_types::is_unknown(x.tp) {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    if el_types::base(el_types::peel_link(x.tp)) is TyIterator || cursor_step(e, x.tp) >= 0 {
+      return step_of(e, vars, at, x);
+    }
+    if !e.first_pass && !(el_types::base(x.tp) is TyNever) {
+      el::diag_error(e, at, "`#next` steps a cursor — a generator, or a type with `operator next` — and `{el_convert::source_type_name(e, el_types::base(x.tp))}` is neither");
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if op == "?" {
@@ -1328,6 +1358,27 @@ fn operator_def(e: el::El, d: integer, form: text, lt: ir::TypeT, arity: integer
     return -1;
   }
   d
+}
+
+// `Parser::place_step` / the `#next` word (`@FR-I-Cursor`, C23-R9): one step of the cursor `x`
+// holds, the call a written `next(x)` lowers to, on that same place.
+pub fn step_of(e: el::El, vars: el_vars::Vars, at: integer, x: Ex) -> Ex {
+  quiet = e.stepping;
+  e.stepping = true;
+  r = el_ex_object::method_call_on(e, vars, at, x, -1, "next", []);
+  e.stepping = quiet;
+  r
+}
+
+// `Parser::refuse_step_by_name` (C23-R9): a cursor's step is `#next` after its place; a written
+// `next(c)` / `c.next()` is refused, and still typed as the step.
+pub fn refuse_step_by_name(e: el::El, vars: el_vars::Vars, at: integer, recv: ir::Node, method: boolean) {
+  if e.first_pass || e.stepping {
+    return;
+  }
+  shown = match el_ir::unspan(recv) { NdVar { n } => el_vars::written_name_of(vars, n), _ => "…" };
+  written = if method { "{shown}.next()" } else { "next({shown})" };
+  el::diag_error_coded(e, "step-written-as-call", at, "`{written}` is not the step: a cursor steps with `#next` after the place that holds it, `{shown}#next`");
 }
 
 // `Parser::cursor_step` (`@FR-I-Cursor`): the `operator next` definition or bound stub for `tp`, or -1.

@@ -96,15 +96,15 @@ fn nums_p219() -> iterator < integer > {
 fn main() {
   // --- CO1.3: next() advances generator ---
   gen = count();
-  a = next(gen);
-  b = next(gen);
-  c = next(gen);
+  a = gen#next;
+  b = gen#next;
+  c = gen#next;
   assert(a + b + c == 60, "sequence sum: {a}+{b}+{c}");
 
   // --- CO1.6: exhausted() after all yields consumed ---
   g = one_val();
-  next(g);
-  next(g);
+  g#next;
+  g#next;
   done = exhausted(g);
   assert(done, "exhausted after last yield");
 

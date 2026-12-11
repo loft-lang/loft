@@ -2883,6 +2883,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if source < 0 && len(types) == 1 && el_types::base(el_types::peel_link(first)) is TyIterator && (name == "next" || name == "exhausted" || name == "peek") {
+    if name == "next" {
+      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, false);
+    }
     return iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
   }
   // `@FR-Disp-Select`: a name that is an overload set reaches the member its argument types
@@ -2915,6 +2918,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   if d < 0 && source < 0 && name == "next" && len(types) == 1 {
     d = el_ex_null::cursor_step(e, types[0]!);
+    if d >= 0 {
+      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, false);
+    }
   }
   if d < 0 && source < 0 && name == "size" && len(types) == 1 {
     sz = size_call(e, list, first);
@@ -4015,6 +4021,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return ic;
   }
   if len(list) == 1 && el_types::base(el_types::peel_link(x.tp)) is TyIterator && (name == "next" || name == "exhausted" || name == "peek") {
+    if name == "next" {
+      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, true);
+    }
     ibc = iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
     return if e.first_pass { ibc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ibc.code }, ibc.tp) };
   }
@@ -4062,6 +4071,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // counts an `index`'s entries — is the call spelling's, `x.m()` being `m(x)`.)
   if d < 0 && name == "next" && len(list) == 1 {
     d = el_ex_null::cursor_step(e, types[0]!);
+    if d >= 0 {
+      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, true);
+    }
   }
   if d < 0 {
     brt = by_receiver_type(e, name, list, x.tp);

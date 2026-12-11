@@ -122,7 +122,7 @@ languages:
    ([LOFT_CONTROL.md](LOFT_CONTROL.md)).
 2. **PEG in the matcher** — `match` patterns that read like grammar notation, never regex, and
    never the only way to read data (@C89, @PLN35).
-3. **The flexible iterator** — a cursor is a place every holder shares: a `for` and `next(c)`
+3. **The flexible iterator** — a cursor is a place every holder shares: a `for` and `c#next`
    step it, a function handed it takes its parts (`-abc`, `--file <name>`), `c#break` from that
    function ends the caller's loop, and the cursor's type says what it keeps
    (`iterator<T[#count, #break]>`) — `formal/iteration.md` `(I-Cursor)`, `(I-Break)`,
