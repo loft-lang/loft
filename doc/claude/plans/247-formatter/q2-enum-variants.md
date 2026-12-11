@@ -24,8 +24,8 @@ Each is one function, `render_enum`, called for the `{` that follows `enum Name`
 | **D** | the whole definition on one line when it fits and holds no comment; otherwise A |
 | **E** | on one line when it has at most *N* variants, each with at most *M* fields, holds no comment and no variant that spans lines, and fits; otherwise A |
 
-E is the owner's shape for an inline rule ([validation.md § Rulings](validation.md#rulings-the-owner-makes)):
-what the container holds and how many, and then that it fits — never that it fits alone.
+E is the owner's shape for this definition ([validation.md § Rulings](validation.md#rulings-the-owner-makes)):
+what it holds and how many, and then that it fits — not that it fits alone.
 It was built with *N* and *M* as parameters and run at three settings.  A variant that is
 more than one line by nature breaks the definition whatever the bounds say: `enum E { A { x:
 integer, // why ⏎ y: integer }, B }` comes out one variant per line under D and E alike.
@@ -139,7 +139,7 @@ The lines an alternative writes for all the definitions of a tree:
 
 ## Recommendation
 
-**E at 3 and 2: an enum of at most three variants, each of at most two fields, with no
+**Ruled (owner, 2026-12-11): E, with the bounds at 3 and 2: an enum of at most three variants, each of at most two fields, with no
 comment, stays on one line when it fits; every other enum is one variant per line.**  It
 leaves 180 of the 254 definitions as written, against 107 for A and 170 for D, and it is the
 only alternative that is right for both trees: the large and the commented enums of the code

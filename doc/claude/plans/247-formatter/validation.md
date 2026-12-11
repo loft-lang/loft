@@ -92,19 +92,18 @@ stated.  `Q1` and `Q2` are prepared this way; `Q3`, `Q4` and the comment rulings
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
-**An inline rule names what the container holds and how many, and then that it fits
-(owner, 2026-12-11).**  "It stays on one line when it fits" is never the whole rule: a rule
-that keeps something inline states the kind of element, a bound on their number, and the
-width last.  `Q1` as ruled has that shape (a block that holds one value and no statement).
-Every alternative prepared for `Q2`–`Q4` and `Q10` that keeps something inline is stated
-that way, with the bounds read from how the trees are written.
+**Two rules the owner set for an enum definition (2026-12-11), each to be tried on the
+structure a later ruling is about — neither is a standing rule for all of them.**
 
-**An element that is more than one line by nature breaks what holds it (owner,
-2026-12-11).**  A definition with a variant or field that spans lines — it carries a
-comment, or is itself broken — is written one element per line; no bound keeps it inline.
-For a definition this holds in every alternative of `Q2` (an enum whose variant spans lines
-is never on one line).  For an expression the formatter does not follow it: `D7` is where
-that is a defect under any reading, `Q11` where it is a ruling.
+1. *Kind, count, then fit.*  "It stays on one line when it fits" is not the whole rule:
+   what keeps a definition inline is the kind of element it holds, a bound on their number,
+   and the width last.
+2. *An element that is more than one line by nature breaks what holds it.*  A variant that
+   carries a comment, or is itself broken, puts the definition one variant per line; no
+   bound keeps it inline.
+
+Each later ruling (`Q3`, `Q4`, `Q10`, `Q11`) builds an alternative in this shape beside the
+others and reports whether the two rules fit that structure.
 
 - **`Q1` — a block of one statement: on one line, or broken?**  The formatter joins
   `if k == 88 { break; }`; the tree writes it on three lines 11,932 times.
@@ -116,15 +115,13 @@ that is a defect under any reading, `Q11` where it is a ruling.
   [q1-statement-blocks.md](q1-statement-blocks.md).  The owner's rule *simple content does
   not take a line for itself* then holds for values and data, not for statements.
 - **`Q2` — the variants of an enum: one per line, packed to the width, or on one line?**
-  *Recommended: an enum of at most three variants, each of at most two fields, with no
-  comment, stays on one line when it fits; every other enum is one variant per line.*  It
-  leaves 180 of the 254 definitions in the trees as written, against 107 for one per line
-  always and 170 for "one line when it fits".  The code that is not a test keeps its large
-  and commented enums one per line, a test keeps its scaffolding enum on a line, and three
-  enums of the standard library and the libraries move to one line.  The first
+  **Ruled (owner, 2026-12-11): an enum stays on one line when it holds at most three
+  variants, each of at most two fields, no comment and no variant that spans lines, and it
+  fits; every other enum is one variant per line.**  The shape is the owner's, the bounds
+  are the ones measured: it leaves 180 of the 254 definitions in the trees as written,
+  against 107 for one per line always and 170 for "one line when it fits".  The first
   recommendation here, to pack variants without fields like scalars, rested on one enum
-  (`Tok`, `selfhost/src/lex.loft:12`, 92 variants in 32 lines) and is withdrawn: packing
-  changes more definitions than it keeps.  The alternatives measured:
+  (`Tok`, `selfhost/src/lex.loft:12`) and is withdrawn.  The alternatives measured:
   [q2-enum-variants.md](q2-enum-variants.md).
 - **`Q3` — a vector that holds struct literals: always one per line?**  The rule turns
   `args: [buf, ir::NdInt { n: 0 }]` into four lines inside a literal that is itself nested
@@ -147,8 +144,8 @@ that is a defect under any reading, `Q11` where it is a ruling.
   stay on the opening line?**  `walk(code, fn(n: ir::Node) {⏎ … ⏎});`, `[for v in values {⏎
   … ⏎}]`, `args: [⏎ … ⏎] }`.  The formatter writes 592 of these in the four trees (148 with
   one element, 444 with the last of several; 364 of them a call) beside 19,968 containers it
-  breaks one element per line; the trees as written hold 341.  The owner's rule read
-  strictly breaks them all, and a call that ends in a closure then takes four more lines;
+  breaks one element per line; the trees as written hold 341.  Rule 2 above, tried on
+  these, breaks them all, and a call that ends in a closure then takes four more lines;
   `rustfmt` keeps the call on the opening line when the last argument is the only one that
   spans lines.  Not yet prepared.
 
