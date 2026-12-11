@@ -686,6 +686,10 @@ pub struct ClosureKeep {
   pub capture_records: vector<integer>,
   pub capture_offsets: vector<ir::Node>,
   pub capture_locals: vector<integer>,
+  // `captured_fn_slots` as two parallel lists: the record, and the offset node of its slot that
+  // captures a fn-ref (`OpSetDbRef(r, off, OpFnRefClosure(…))`).
+  pub fn_slot_records: vector<integer>,
+  pub fn_slot_offsets: vector<ir::Node>,
   pub targets: vector<scope_scan::VarList>,
   pub links: vector<integer>,
   // Keyed `v * 65536 + r` -> `h` (`kept_k`, `kept_h`).
@@ -696,7 +700,7 @@ pub struct ClosureKeep {
 pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
-    capture_records: [], capture_offsets: [], capture_locals: [], targets: [], links: [], kept_k: [], kept_h: []
+    capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [], targets: [], links: [], kept_k: [], kept_h: []
   }
 }
 
@@ -922,10 +926,11 @@ fn keep_targets(n: ir::Node, records: vector<integer>, database: integer, target
 
 fn keep_captures(b: ir::Bundle, n: ir::Node, k: ClosureKeep) {
   set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
-  keep_captures_walk(n, set_dbref, k);
+  fn_closure = if env_variable("LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN") == null { scope_fn::def_nr(b, "OpFnRefClosure") } else { -1 };
+  keep_captures_walk(n, set_dbref, fn_closure, k);
 }
 
-fn keep_captures_walk(n: ir::Node, set_dbref: integer, k: ClosureKeep) {
+fn keep_captures_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, k: ClosureKeep) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => if def_nr == set_dbref && len(args) > 2 {
@@ -935,12 +940,22 @@ fn keep_captures_walk(n: ir::Node, set_dbref: integer, k: ClosureKeep) {
         k.capture_records += [r];
         k.capture_offsets += [args[1]!];
         k.capture_locals += [x];
+      } else if r >= 0 && fn_closure >= 0 && scope_fn::has(k.records, r) {
+        // A slot capturing a fn-ref: a record that holds another record through it keeps that
+        // record from being rebuilt in place (`closure_keep_detach`).
+        match scope_fn::unspan(args[2]!) {
+          NdCall { def_nr: c } => if c == fn_closure {
+            k.fn_slot_records += [r];
+            k.fn_slot_offsets += [args[1]!];
+          },
+          _ => {}
+        }
       }
     },
     _ => {}
   }
   for ch in scope_fn::children(u) {
-    keep_captures_walk(ch, set_dbref, k);
+    keep_captures_walk(ch, set_dbref, fn_closure, k);
   }
 }
 
@@ -1057,7 +1072,7 @@ pub fn closure_keep_detach(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functio
   except: vector<integer> = if target >= 0 { [target] } else { [] };
   holders = closure_keep_live(s, except);
   holders += links;
-  if len(holders) == 0 && len(k.links) == 0 {
+  if len(holders) == 0 && len(k.links) == 0 && len(k.fn_slot_records) == 0 {
     return [];
   }
   out: vector<ir::Node> = [];
@@ -1078,9 +1093,25 @@ pub fn closure_keep_detach(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functio
       }
     }
     detach += [scope_fn::v_set(r, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+    // A record whose fn slot holds `r` (a closure that captured the fn-ref bound to `r`) keeps it
+    // too: then `r` lets go of it and the build mints a new one.
+    body: ir::Node = ir::NdNull;
+    for si in 0..len(k.fn_slot_records) {
+      big = k.fn_slot_records[si]!;
+      if big == r {
+        continue;
+      }
+      slot = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: big }, k.fn_slot_offsets[si]!] };
+      check = ir::NdIf {
+        cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: r }, slot] },
+        t: body,
+        f: ir::NdInsert { items: detach }
+      };
+      body = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: big }] }, t: check, f: ir::NdNull };
+    }
     out += [ir::NdIf {
       cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: r }] },
-      t: closure_keep_unless_shared(s, ir::NdVar { n: r }, holders, [], ir::NdNull, ir::NdInsert { items: detach }),
+      t: closure_keep_unless_shared(s, ir::NdVar { n: r }, holders, [], body, ir::NdInsert { items: detach }),
       f: ir::NdNull
     }];
   }

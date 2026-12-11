@@ -1568,7 +1568,7 @@ fn returned_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   sources: vector<integer> = [];
   body = s.def_code;
   delivered: vector<ir::Node> = [body];
-  returned_walk(s, body, sources, out);
+  returned_walk(s, body, sources, out, delivered);
   hoisted: vector<integer> = [];
   for t in sources {
     if t < scope_fn::count(f) && scope_fn::name(f, t).starts_with("__ret_") {
@@ -1614,18 +1614,26 @@ fn returned_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   out
 }
 
-// Every `return`: its sources, and the records its subtree builds (a `FnRef` naming one).
-fn returned_walk(s: scope_scan::Scopes, n: ir::Node, sources: vector<integer>, out: vector<integer>) {
+// Every `return`: its sources, and its value, read in RESULT position like the tail
+// (`delivered`).  `@FR-L-CapOwn` — only a closure in the result position escapes the frame (a
+// direct `return fn() { … }`, an `if`/`match` arm, a block tail): a synchronous callback argument
+// in `return run(fn(x) { … })` does not.  `LOFT_NO_EXPLICIT_RETURN_DELIVERED=1` takes every
+// record the `return`'s subtree builds instead.
+fn returned_walk(s: scope_scan::Scopes, n: ir::Node, sources: vector<integer>, out: vector<integer>, delivered: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
     NdReturn { inner } => {
       scope_free_vars::collect_return_sources(s, inner, sources);
-      fnref_records(inner, out);
+      if env_variable("LOFT_NO_EXPLICIT_RETURN_DELIVERED") != null {
+        fnref_records(inner, out);
+      } else {
+        delivered += [inner];
+      }
     },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    returned_walk(s, c, sources, out);
+    returned_walk(s, c, sources, out, delivered);
   }
 }
 

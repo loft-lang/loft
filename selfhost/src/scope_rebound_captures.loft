@@ -236,7 +236,7 @@ fn built_backing(rhs: ir::Node, database: integer, get_field: integer) -> intege
 // port: rebound_captures.rs fn rebound_facts
 fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> Rebound? {
   rebound: vector<integer> = [];
-  scope_capture_builds::captures_rebound_in_a_loop(code, ops.set_dbref, rebound);
+  scope_capture_builds::captures_rebound_in_a_loop(code, ops.set_dbref, -1, rebound);
   if len(rebound) == 0 {
     return null;
   }
