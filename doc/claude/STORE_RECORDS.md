@@ -599,6 +599,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 `keys.rs`):
 
 - `LOFT_NO_HELD_FN_SKIP_FREE` — a captured fn-ref's record released by the cascade and the frame.
+- `LOFT_NO_FIELD_WRITE_RELEASE` — a fn field written again leaves the record it replaces unreleased (a leak).
 - `LOFT_NO_BORROWED_DISPLACED_STRIP` — a borrowing record keeps its parse-time displaced release.
 - `LOFT_NO_NULL_SLOT_GENERATION` — two builds over one null local never group; both own it.
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.

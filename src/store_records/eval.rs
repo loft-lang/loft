@@ -71,6 +71,76 @@ impl Run<'_> {
         clippy::many_single_char_names,
         reason = "one arm per Value variant, each binding its fields by the IR's own short names"
     )]
+    /// loft#2884, `@FR-L-CapOwn` — an assignment's capturing write into a fn field builds the
+    /// new closure record in the field's own slot (`___clos_N = OpChildRec(…)`), over the record
+    /// the field held.  That record is released by its cascade, bound first as `___oldrec_N`
+    /// (`parser::closures`); a rebuild with no such bind leaves whatever the record owned —
+    /// built by another call, or another lambda — with no release.
+    ///
+    /// And `@FR-H-FreeTwice`: the build's release of the store a slot displaces
+    /// (`OpFreeRefIfDistinct(OpGetDbRef(…, off), p)`) where the capture is a PARAMETER `p` frees
+    /// what that slot held on an earlier call — the caller's store then, which the caller
+    /// still names (`scopes::capture_adoption` strips that release).
+    fn field_write_releases_displaced(&mut self, ops: &[Value]) {
+        let function = self.data.def(self.d_nr).variables();
+        let (free_if, get_dbref) = (
+            self.data.def_nr("OpFreeRefIfDistinct"),
+            self.data.def_nr("OpGetDbRef"),
+        );
+        for op in ops {
+            let Value::If(_, then, _) = op.unspan() else {
+                continue;
+            };
+            let first = match then.unspan() {
+                Value::Insert(xs) => xs.first().map_or(&Value::Null, Value::unspan),
+                t => t,
+            };
+            if let Value::Call(d, args) = first
+                && *d == free_if
+                && let [held, fill] = args.as_slice()
+                && matches!(held.unspan(), Value::Call(g, _) if *g == get_dbref)
+                && let Value::Var(p) = fill.unspan()
+                && function.is_argument(*p)
+            {
+                let name = self.var_name(*p);
+                self.find(
+                    "wrong-end",
+                    u32::MAX,
+                    format!(
+                        "the fn field write that captures parameter `{name}` frees what its slot \
+                         held: on the call that wrote it, that was the caller's store"
+                    ),
+                );
+            }
+        }
+        let mut bound = false;
+        for op in ops {
+            let Value::Set(x, rhs) = op.unspan() else {
+                continue;
+            };
+            let name = function.name(*x);
+            if name.starts_with("___oldrec") {
+                bound = true;
+            } else if name.starts_with("___clos_")
+                && matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpChildRec")
+            {
+                if !bound {
+                    let name = self.var_name(*x);
+                    self.find(
+                        "leak",
+                        u32::MAX,
+                        format!(
+                            "the fn field write that builds `{name}` replaces the closure record \
+                             the field held without its release: what that record owned is \
+                             never freed"
+                        ),
+                    );
+                }
+                return;
+            }
+        }
+    }
+
     fn eval_node(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
         self.steps += 1;
         if self.steps > STEP_BUDGET {
@@ -88,7 +158,15 @@ impl Run<'_> {
                 self.in_walk_switch -= 1;
                 out
             }
-            Value::Block(b) if matches!(b.name, "fn_ref_field_reset" | "fn_ref_field_set") => {
+            Value::Block(b)
+                if matches!(
+                    b.name,
+                    "fn_ref_field_reset" | "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE
+                ) =>
+            {
+                if b.name == crate::parser::FN_FIELD_REPLACE {
+                    self.field_write_releases_displaced(&b.operators);
+                }
                 self.in_field_reset += 1;
                 let out = self.seq(&b.operators, st);
                 self.in_field_reset -= 1;

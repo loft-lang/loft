@@ -3734,6 +3734,15 @@ pub fn borrowed_displaced_strip() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_BORROWED_DISPLACED_STRIP"))
 }
 
+/// `LOFT_NO_FIELD_WRITE_RELEASE=1` — a capturing lambda written into a fn field binds no
+/// `___oldrec` for the record it replaces, so nothing releases what that record owned
+/// (`parser::closures`, loft#2884).
+#[must_use]
+pub fn field_write_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_FIELD_WRITE_RELEASE"))
+}
+
 /// `LOFT_NO_HELD_FN_SKIP_FREE=1` — a closure record's cascade releases a captured fn-ref's record
 /// through `__held_fn` and again at that local's scope end, as it did before (`definitions.rs`).
 #[must_use]

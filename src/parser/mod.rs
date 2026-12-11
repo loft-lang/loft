@@ -836,6 +836,10 @@ pub struct Parser {
     /// holds its old value while the loop runs — see
     /// [`Parser::comprehension_reads_target`].
     pub(crate) assign_target: u16,
+    /// `@FR-L-CapOwn` (loft#2884) — the fn-field write being parsed REPLACES the closure the
+    /// field held (an assignment, `h.f = …`), so the displaced record is released; a struct
+    /// literal's initialising write displaces nothing.
+    pub(crate) fn_field_displaces: bool,
     /// Whether [`Parser::assign_target`] is being REPLACED (`=`) rather than appended to.
     /// Meaningless while `assign_target` is `u16::MAX`.
     pub(crate) assign_replaces: bool,
@@ -2320,6 +2324,7 @@ mod call_args;
 mod calls;
 mod closure_flow;
 mod closures;
+pub(crate) use closures::FN_FIELD_REPLACE;
 mod compare;
 mod condition_facts;
 mod contract;
@@ -2559,6 +2564,7 @@ impl Parser {
             eq_rhs_at: None,
             eq_amp_left: None,
             assign_target: u16::MAX,
+            fn_field_displaces: false,
             assign_replaces: false,
             build_snapshot_len: 0,
             rebind_lowered: u16::MAX,

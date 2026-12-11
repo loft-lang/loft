@@ -1498,7 +1498,7 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
           }
         } else if el_types::base(at) is TyFunction && el_ex_object::closure_lambda_at(e, vars, fe!) >= 0 {
           // A capturing lambda: its closure record is built in the field's child slot.
-          cw = el_ex_object::closure_field_write(e, vars, d, fname, r, el_ex_object::closure_lambda_at(e, vars, fe!), x.code, at);
+          cw = el_ex_object::closure_field_write(e, vars, d, fname, r, el_ex_object::closure_lambda_at(e, vars, fe!), x.code, at, false);
           if cw == null {
             el::refuse(e, "a function-valued field given something other than a named function");
             return null;

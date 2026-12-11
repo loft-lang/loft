@@ -606,6 +606,14 @@ fn strip_displaced(b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Func
         kept = [for op in block[0]!.operators if !releases_slot(ops, op, slots) { op }];
         out = respan(n, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, kept)] });
       }
+    } else if block[0]!.name == "fn_ref_field_set" || block[0]!.name == "fn_ref_field_replace" {
+      // loft#2884 — a fn field's write: its leading ops read the record IN the field, and the
+      // release there is `{ free; detach }`; a borrowed slot keeps both.
+      offs = field_set_slots(b, f, block[0]!.operators, borrowed);
+      if len(offs) > 0 {
+        kept = [for op in block[0]!.operators if !releases_field_slot(ops, op, offs) { op }];
+        out = respan(n, ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, kept)] });
+      }
     },
     _ => {}
   }
@@ -646,6 +654,56 @@ fn displaced_slots(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, borrow
     _ => {}
   }
   out
+}
+
+// The borrowed slot offsets of the record a fn field's write builds (`___clos_N = OpChildRec(…)`).
+fn field_set_slots(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, borrowed: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  for op in ops {
+    w = match scope_fn::unspan(op) {
+      NdSet { var, inner } => match scope_fn::unspan(inner) { NdCall { } => var, _ => -1 },
+      _ => -1
+    };
+    if w < 0 || w >= scope_fn::count(f) || !starts_with(scope_fn::name(f, w), "___clos_") {
+      continue;
+    }
+    match scope_fn::base(scope_fn::tp(f, w)) {
+      TyReference { n: r } => for p in borrowed {
+        if p / 65536 == r {
+          off = scope_handles::position(b, b.data.definitions[r]!.known_type, b.data.definitions[r]!.attributes[p % 65536]!.name);
+          if off != 65535 {
+            out += [off];
+          }
+        }
+      },
+      _ => {}
+    }
+    return out;
+  }
+  out
+}
+
+// `if _ { OpFreeRefIfDistinct(OpGetDbRef(_, off), _) … }` for one of `offs`, whatever record it reads.
+fn releases_field_slot(ops: scope_scan::Ops, op: ir::Node, offs: vector<integer>) -> boolean {
+  match scope_fn::unspan(op) {
+    NdIf { t } => {
+      first = match scope_fn::unspan(t) { NdInsert { items } => items[0] ?? t, _ => t };
+      match scope_fn::unspan(first) {
+        NdCall { def_nr: d, args } => if d == ops.free_if_distinct && len(args) > 0 {
+          match scope_fn::unspan(args[0]!) {
+            NdCall { def_nr: g, args: ga } => if g == ops.get_dbref && len(ga) > 1 {
+              o = ir_pass_tree::int_of(ga[1]!);
+              return o != null && scope_fn::has(offs, o!);
+            },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  false
 }
 
 // `if _ { OpFreeRefIfDistinct(OpGetDbRef(w, off), _) }` for one of `slots`.

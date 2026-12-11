@@ -2549,7 +2549,9 @@ impl Parser {
                         }
                         ops.push(self.cl("OpClearKeyed", &[field, tp_val]));
                     }
+                    let displaces = std::mem::replace(&mut self.fn_field_displaces, true);
                     let write = self.set_field(d_nr, f_nr, 0, host, val.clone());
+                    self.fn_field_displaces = displaces;
                     if ops.is_empty() {
                         return write;
                     }

@@ -368,7 +368,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     host_d = match el_ir::unspan(fargs[0]!) { NdVar { n: hv } => struct_ref(e, el_types::base(el_vars::tp(vars, hv))), _ => -1 };
     if cld >= 0 {
       fname2 = match e.p.nodes[target] { SMember { name: mn } => mn, SName { member: sm } => sm, _ => "" };
-      cw2 = if host_d >= 0 && fname2 != "" { el_ex_object::closure_field_write(e, vars, host_d, fname2, fargs[0]!, cld, fx.code, p.tp) } else { null };
+      cw2 = if host_d >= 0 && fname2 != "" { el_ex_object::closure_field_write(e, vars, host_d, fname2, fargs[0]!, cld, fx.code, p.tp, true) } else { null };
       if cw2 == null {
         el::refuse(e, "a function-valued field given something other than a named function");
         return ex(ir::NdNull, ir::TyVoid);

@@ -454,7 +454,11 @@ fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)
             Value::Block(b) if b.name == "fn_ref_with_closure" => rhs.unspan(),
             _ => return Vec::new(),
         },
-        Value::Block(b) if b.name == "fn_ref_field_set" => op.unspan(),
+        Value::Block(b)
+            if matches!(b.name, "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE) =>
+        {
+            op.unspan()
+        }
         _ => return Vec::new(),
     };
     let set_dbref = data.def_nr("OpSetDbRef");

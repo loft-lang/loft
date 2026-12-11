@@ -36,6 +36,53 @@ struct ValSeqOut {
   vals: vector<Val>,
 }
 
+// port: eval.rs fn field_write_releases_displaced (loft#2884, `@FR-L-CapOwn`) — an assignment's
+// capturing write into a fn field rebuilds the record in the field's own slot; the record it
+// replaces is released by its cascade, bound first as `___oldrec_N`.  A rebuild with no such
+// bind leaves what that record owned unreleased; a release of a slot whose capture is a
+// PARAMETER frees what was the caller's store on the call that wrote it (`@FR-H-FreeTwice`).
+fn field_write_releases_displaced(r: Run, ops: vector<ir::Node>) {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  for op in ops {
+    match binds::unspan_node(op) {
+      NdIf { t: rt } => {
+        first = match binds::unspan_node(rt) { NdInsert { items } => binds::unspan_node(items[0] ?? ir::NdNull), _ => binds::unspan_node(rt) };
+        match first {
+          NdCall { def_nr: fd, args: fa } => if fd >= 0 && fd < len(r.b.data.definitions) && r.b.data.definitions[fd]!.name == "OpFreeRefIfDistinct" && len(fa) == 2 {
+            held_get = match binds::unspan_node(fa[0]!) { NdCall { def_nr: gd } => gd >= 0 && gd < len(r.b.data.definitions) && r.b.data.definitions[gd]!.name == "OpGetDbRef", _ => false };
+            p = match binds::unspan_node(fa[1]!) { NdVar { n: pv } => pv, _ => -1 };
+            if held_get && p >= 0 && p < len(f.variables) && f.variables[p]!.argument {
+              add_finding(r, "wrong-end", UMAX, "the fn field write that captures parameter `{var_name(r, p)}` frees what its slot held: on the call that wrote it, that was the caller's store");
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  bound = false;
+  for op in ops {
+    match binds::unspan_node(op) {
+      NdSet { var: x, inner: rhs } => {
+        if x < 0 || x >= len(f.variables) {
+          continue;
+        }
+        nm = f.variables[x]!.name;
+        if starts_with(nm, "___oldrec") {
+          bound = true;
+        } else if starts_with(nm, "___clos_") && match binds::unspan_node(rhs) { NdCall { def_nr: cn } => cn >= 0 && cn < len(r.b.data.definitions) && r.b.data.definitions[cn]!.name == "OpChildRec", _ => false } {
+          if !bound {
+            add_finding(r, "leak", UMAX, "the fn field write that builds `{var_name(r, x)}` replaces the closure record the field held without its release: what that record owned is never freed");
+          }
+          return;
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
 fn find_var_idx(f: ir::Function, nm: text) -> integer {
   for vr in f.variables {
     if vr.name == nm {
@@ -1869,7 +1916,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     NdBlock { block } => {
       bl = block[0]!;
       op_nids = child_nids(r.sub_size, nid, len(bl.operators));
-      if bl.name == "fn_ref_field_reset" || bl.name == "fn_ref_field_set" {
+      if bl.name == "fn_ref_field_reset" || bl.name == "fn_ref_field_set" || bl.name == "fn_ref_field_replace" {
+        if bl.name == "fn_ref_field_replace" {
+          field_write_releases_displaced(r, bl.operators);
+        }
         r.in_field_reset += 1;
         out = seq_ops(r, bl.operators, op_nids, st_in);
         r.in_field_reset -= 1;

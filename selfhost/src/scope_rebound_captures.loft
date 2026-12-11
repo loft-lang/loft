@@ -504,7 +504,7 @@ fn slots_written_by(op: ir::Node, rb: Rebound) -> vector<SlotLocal> {
       },
       _ => {}
     },
-    NdBlock { block } => if block[0]!.name == "fn_ref_field_set" {
+    NdBlock { block } => if block[0]!.name == "fn_ref_field_set" || block[0]!.name == "fn_ref_field_replace" {
       build = u;
     },
     _ => {}

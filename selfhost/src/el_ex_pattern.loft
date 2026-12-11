@@ -3146,7 +3146,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             // build records it: the field's layout splits by it.)
             fld = el_ex_object::closure_lambda_at(e, vars, fe!);
             if fld >= 0 && d >= 0 {
-              el_ex_object::closure_field_write(e, vars, d, fname, ir::NdNull, fld, ir::NdNull, at);
+              el_ex_object::closure_field_write(e, vars, d, fname, ir::NdNull, fld, ir::NdNull, at, false);
             } else {
               el_ex_object::fn_number_write(e, vars, ir::NdNull, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }, at);
             }
