@@ -1761,7 +1761,7 @@ typedef struct loft_par_buf { loft_par_slot *rows; int64_t n; uint16_t *more; ui
 /* The rows' buffer and the arrays a loop builds come from the context's kept blocks and go
  * back to them (plans/244 C3): `n` rows of `size` bytes, zeroed, the block's real size in
  * `*got`. */
-static void *loft_par_alloc(loft_cx *cx, int64_t n, size_t size, size_t *got) {
+static void *loft_par_alloc(loft_cx *cx, loft_word n, size_t size, size_t *got) {
     size_t bytes = (size_t) (n > 0 ? n : 1) * size;
     void *p = loft_keep_take(cx, bytes, got);
     memset(p, 0, bytes);
@@ -2507,8 +2507,8 @@ static int loft_pool_here(void) {
  * caller's table travelling in through `cx->par_caller` and back, so a growth of it in one
  * worker's adoption is seen by the next; then its table back to the kept blocks, and the slab it
  * filled on top of this context's, given back when the rows' buffer is dropped. */
-static void loft_par_jobs_done(loft_cx *cx, loft_par_job *jobs, int64_t from, int64_t t, loft_par_adopt adopt, void *ctx) {
-    for (int64_t k = from; k < t; k++) {
+static void loft_par_jobs_done(loft_cx *cx, loft_par_job *jobs, loft_word from, loft_word t, loft_par_adopt adopt, void *ctx) {
+    for (loft_word k = from; k < t; k++) {
         loft_par_job *j = &jobs[k];
         if (adopt && j->kept) {
             cx->par_caller = cx->stores;
