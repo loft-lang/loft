@@ -989,7 +989,25 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     _ => {}
   }
   if el_types::is_unknown(inner) {
-    if !el_types::is_unknown(x.tp) {
+    // C132: `[…]` belongs to the built-in collections — a program's type, a type variable or a
+    // scalar indexed is the program's error naming the cure (fields.rs); anything else keeps the
+    // refusal.
+    bt = el_types::base(x.tp);
+    td = match bt { TyReference { n: rd } => rd, TyEnum { n: ed } => ed, _ => -1 };
+    tv = el_types::type_var(e, bt);
+    msg = if tv >= 0 {
+      tvn = el_dispatch::source_type_name(e, bt);
+      "generic type {tvn}: `[…]` belongs to the built-in collections — bound `{tvn}` by an interface with a method that reads an element, and call it"
+    } else if td >= 0 && (el::def(e, td).def_type == el::DT_STRUCT || el::def(e, td).def_type == el::DT_ENUM || el::def(e, td).def_type == el::DT_ENUM_VALUE) {
+      "`{el::def(e, td).name}` cannot be indexed: `[…]` belongs to the built-in collections — give `{el::def(e, td).name}` a method that reads an element, and call it"
+    } else if bt is TyInteger || bt is TyFloat || bt is TySingle || bt is TyBoolean || bt is TyCharacter {
+      "a value of type {el_convert::source_type_name(e, bt)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
+    } else { "" };
+    if msg != "" {
+      if !e.first_pass {
+        el::diag_error(e, -1, msg);
+      }
+    } else if !el_types::is_unknown(x.tp) {
       el::refuse(e, "an index into something other than a vector: {type_kind(x.tp)}");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
