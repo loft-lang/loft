@@ -89,7 +89,7 @@ argument.
 
 ## Recommendation
 
-**C.**  A call keeps its opening line around a last argument that spans lines when the
+**Ruled (owner, 2026-12-11): C.**  A call keeps its opening line around a last argument that spans lines when the
 arguments before it fit on that line; a vector or a struct literal keeps it around an only
 element; anything else that holds a spanning element is one element per line.  It is how
 the code writes calls and vectors (315 of 318), it is `rustfmt`'s rule, and it takes 937
