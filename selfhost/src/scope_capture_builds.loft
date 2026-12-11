@@ -465,7 +465,7 @@ fn has_list(m: vector<scope_scan::VarList>, c: integer) -> boolean {
 
 // port: capture_builds.rs fn capture_is_adopted — would `mark_borrowed_captures` ADOPT the capture
 // named by local `c`, asked through the first record attribute that captures it?
-fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer) -> boolean {
+pub fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer) -> boolean {
   nm = scope_fn::name(f, c);
   for w in 0..scope_fn::count(f) {
     if !is_record_local(f, w) {
@@ -522,6 +522,17 @@ pub fn join_capture_witness(b: ir::Bundle, f: ir::Function, builds: CaptureBuild
     }
   }
   -1
+}
+
+// port: capture_builds.rs fn captured_adopter_released — is captured local `w`, which adopted a
+// literal's work-ref outside a join, released by the closure record that adopted it
+// (`@FR-L-CapOwn`, loft#2766)?  The work-ref then frees only where it holds another store.  The
+// conditions of `join_capture_witness`: assigned once before the build, not rebuilt in a loop, and
+// adopted by its record.
+pub fn captured_adopter_released(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, w: integer) -> boolean {
+  env_variable("LOFT_NO_CAPTURED_ADOPTER_PAIR") == null && w < scope_fn::count(f) && scope_fn::is_captured(f, w)
+    && !scope_fn::has(builds.rebuilt_in_loop, w) && !scope_fn::has(builds.reassigned_after_build, w)
+    && capture_is_adopted(b, f, builds, w)
 }
 
 // port: capture_builds.rs fn lift_viewed_capture — the captured local that VIEWS `v` on some path

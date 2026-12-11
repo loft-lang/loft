@@ -967,7 +967,9 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
       i += 1;
       continue;
     }
-    released_here = scope_fn::has(rebound_params, pw);
+    // loft#2766 — a CAPTURED adopter is released by the closure record that adopted it
+    // (`@FR-L-CapOwn`), so the buffer releases only where it holds another store.
+    released_here = scope_fn::has(rebound_params, pw) || scope_capture_builds::captured_adopter_released(b, f, s.capture_build_backing, pw);
     for op in ls {
       if frees_var(s, op, pw) {
         released_here = true;
