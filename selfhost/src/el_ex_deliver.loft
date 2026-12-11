@@ -3022,20 +3022,57 @@ pub fn lambda_ref_pass1(e: el::El, vars: el_vars::Vars, code: ir::Node, result: 
   if views_cap {
     mw = el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] });
     if !(tail is NdVar) {
-      ga = el::attribute(el_vars::name_of(vars, mw), el_types::without_deps(el_types::base(result)));
-      ga.name_made = el_vars::made(vars, mw);
-      ga.hidden = true;
-      e.b.data.definitions[d].attributes += [ga];
-      el_vars::become_argument(vars, mw);
-      gi = len(el::def(e, d).attributes) - 1;
-      gret = el::def(e, d).returned[0];
-      if !el_types::deps(gret).contains(gi) {
-        e.b.data.definitions[d].returned = [el_types::with_deps(gret, el_types::deps(gret) + [gi])];
-      }
+      grow_work_ref(e, vars, mw, result);
     }
     return;
   }
   lambda_grow(e, vars, code, result);
+}
+
+// `RetPromotion::Grow` of the work ref `mw`: it becomes the lambda's hidden parameter, the
+// result borrowing it.
+fn grow_work_ref(e: el::El, vars: el_vars::Vars, mw: integer, result: ir::TypeT) {
+  d = e.context;
+  ga = el::attribute(el_vars::name_of(vars, mw), el_types::without_deps(el_types::base(result)));
+  ga.name_made = el_vars::made(vars, mw);
+  ga.hidden = true;
+  e.b.data.definitions[d].attributes += [ga];
+  el_vars::become_argument(vars, mw);
+  gi = len(el::def(e, d).attributes) - 1;
+  gret = el::def(e, d).returned[0];
+  if !el_types::deps(gret).contains(gi) {
+    e.b.data.definitions[d].returned = [el_types::with_deps(gret, el_types::deps(gret) + [gi])];
+  }
+}
+
+// `materialize_view_return` then `RetPromotion::Grow` (pass 1) for a lambda whose record tail the
+// selector copies (`classify_reference_delivery=MaterializeView`): with no buffer yet, the work
+// ref the copy lands in is grown into its hidden parameter, which the second pass copies the
+// tail into (`view_tail`).  A bare variable tail grows none (`lambda_ref_pass1`).  True where
+// the lambda's buffer is such a grown work ref — grown here, or by `lambda_ref_pass1` before.
+pub fn lambda_view_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> boolean {
+  d = e.context;
+  if hidden_buffer_held(e, d) {
+    for a in el::def(e, d).attributes {
+      if a.hidden && starts_with(a.name, "__ref_") && heap_def(el_types::base(a.typedef[0] ?? ir::TyVoid)) >= 0 {
+        return true;
+      }
+    }
+    return false;
+  }
+  if attr_nr(el::def(e, d), "__retbuf") >= 0 {
+    return false;
+  }
+  bl = match code { NdBlock { block } => block[0], _ => return false };
+  if len(bl.operators) == 0 || el_ir::unspan(bl.operators[-1]) is NdVar {
+    return false;
+  }
+  td = heap_def(el_types::base(result));
+  if td < 0 {
+    return false;
+  }
+  grow_work_ref(e, vars, el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] }), result);
+  true
 }
 
 fn var_bound_from_capture_p1(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, v: integer) -> boolean {

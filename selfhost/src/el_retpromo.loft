@@ -23,6 +23,7 @@ use el_trace;
 use el_length;
 use el_ex_base;
 use el_expressions;
+use binds;
 
 // `RetSite`: where the candidate's value leaves the function.
 pub const BLOCK_TAIL = 0;
@@ -1046,8 +1047,17 @@ fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, en
     ctx.site = BLOCK_TAIL;
     ctx.tail_syn = syn;
     ctx.tail_ir = tail ?? ir::NdNull;
-    for mr in materialize_routes(e, vars, ctx) {
+    // A lambda's first pass has no buffer (`materialize_view_return`'s buffer-less road): only
+    // the leaves that own nothing are copied, `materialize_view_arms`; the work ref they land in
+    // is no attribute yet, and the ladder grows it (`Grow`).
+    lambda_p1 = e.first_pass && !ctx.is_plain_fn && el_vars::var(vars, "__retbuf", el_vars::Made) < 0 && el_ex_base::attr_nr(el::def(e, e.context), "__retbuf") < 0;
+    for mr in (if lambda_p1 { ir_view_arms(e, vars, ctx.tail_ir, []) } else { materialize_routes(e, vars, ctx) }) {
       eprintln("state {pass1} {pos.line}:{pos.pos} route materialize_return_into={mr}");
+    }
+    // (The port's lowering grew it already: the ladder starts without that attribute.)
+    ba1 = buffer_attr(e);
+    if lambda_p1 && w >= 0 && ba1 >= 0 && el::def(e, e.context).attributes[ba1]!.name == el_vars::name_of(vars, w) {
+      ctx.names[ba1] = "";
     }
     if w >= 0 {
       ctx.site_value = w;
@@ -1466,6 +1476,12 @@ fn last_literal_ref(vars: el_vars::Vars) -> integer {
 // leave (holds a `return`), whose arm is `null`, descending into each arm; `whole` for a leaf.
 // The second pass reads the lowered value, the first its syntax.
 fn materialize_routes(e: el::El, vars: el_vars::Vars, ctx: Ctx) -> vector<text> {
+  // A vector `match` at the tail is read off its lowered `vector_match` block on the first pass
+  // too: its arms are a chain of slice tests the syntax does not show.
+  vm_p1 = e.first_pass && ctx.site == BLOCK_TAIL && match el_ir::unspan(ctx.tail_ir) { NdBlock { block: vmb } => vmb[0].name == "vector_match", _ => false };
+  if vm_p1 {
+    return ir_materialize(e, vars, ctx.tail_ir, []);
+  }
   // A mid-body `return`'s IR is this port's delivery already (its copy and null tests): its
   // verdicts are read off the returned value's syntax, on both passes.
   if e.first_pass || ctx.site == MID_RETURN {
@@ -1475,6 +1491,38 @@ fn materialize_routes(e: el::El, vars: el_vars::Vars, ctx: Ctx) -> vector<text> 
   // are not what Rust's verdicts walk.
   src = if ctx.site == BLOCK_TAIL && !(vars.ret_src is NdNull) { vars.ret_src } else { ctx.tail_ir };
   ir_materialize(e, vars, src, [])
+}
+
+// `materialize_view_arms`, the buffer-less return's copy: the tail is walked through its branch
+// arms and blocks with no level of its own, and each leaf `return_leaf_is_owned_or_null` does not
+// hold is copied whole (`materialize_return_into` of a leaf).
+fn ir_view_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, out: vector<text>) -> vector<text> {
+  r = out;
+  match el_ir::unspan(n) {
+    NdReturn { inner } => { return ir_view_arms(e, vars, inner, r); },
+    NdDrop { inner } => { return ir_view_arms(e, vars, inner, r); },
+    NdIf { cond: _, t: a, f: b } => { return ir_view_arms(e, vars, b, ir_view_arms(e, vars, a, r)); },
+    NdBlock { block } => { return if len(block[0].operators) > 0 { ir_view_arms(e, vars, block[0].operators[-1]!, r) } else { r }; },
+    NdInsert { items } => { return if len(items) > 0 { ir_view_arms(e, vars, items[-1]!, r) } else { r }; },
+    _ => {}
+  }
+  if !leaf_owned_or_null(e, vars, n) {
+    r += ["whole"];
+  }
+  r
+}
+
+// `return_leaf_is_owned_or_null`: a leaf a `-> S?` return may hand up as it is — a `null`, a
+// parameter, a local that views neither a local nor a parameter, or a call that mints its own
+// store.  Anything else (a projection, a keyed lookup) cannot be shown to own what it yields.
+fn leaf_owned_or_null(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdNull => true,
+    NdVar { n: v } => v < 0 || v >= len(vars.vars) || vars.vars[v].argument || !(el_expressions::ls_views_local(e, vars, [v]) || el_ex_copy::views_an_argument(vars, v)),
+    NdCall { def_nr, args } => (el::def(e, def_nr).name == "OpNullRefSentinel" && len(args) == 0) || (binds::is_loft_defined(el::def(e, def_nr)) && binds::return_adopts_fresh_store(el::def(e, def_nr))),
+    NdBlock { block } => len(block[0].operators) > 0 && leaf_owned_or_null(e, vars, block[0].operators[-1]!),
+    _ => false
+  }
 }
 
 // One verdict per level `materialize_return_into` descends: `arms` where it copies a branch arm
