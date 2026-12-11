@@ -127,8 +127,9 @@ others and reports whether the two rules fit that structure.
 - **`Q3` — a vector that holds struct literals: always one per line?**  The rule turns
   `args: [buf, ir::NdInt { n: 0 }]` into four lines; it leaves 13 of the 3,189 such vectors
   in the code that is not a test as written and writes four times their lines.
-  *Recommended: the vector, and a struct literal that holds a struct literal, stays on one
-  line when no element spans lines and it fits; otherwise one element per line.*  The
+  **Ruled (owner, 2026-12-11): the vector, and a struct literal that holds a struct literal,
+  stays on one line when no element spans lines and it fits; otherwise one element per
+  line.**  The
   owner's two rules tried here: rule 2 fits; rule 1 finds no bound — 2,614 of the 2,616
   vectors that fit a line are written on one, at every count and size, so a bound only
   rewrites them (the enum's bounds 492, four elements of four fields 72, a 60-column vector
