@@ -59,7 +59,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "api_diff", "api_surface", "arena", "base64", "bound_append", "btree", "build_phase",
         "byte_copy", "c_libs", "c_shim", "c_signature", "cache", "cache_gc", "calc",
         "call_frames", "cargo_layout", "compact", "components", "const_eval", "coroutine_host",
-        "coroutine_layout", "crash_report", "data", "data_ref", "data_store", "database",
+        "coroutine_layout", "crash_report", "cs_census", "data", "data_ref", "data_store", "database",
         "debug_token", "develop", "diagnostic_render", "diagnostics", "doc_catalogue",
         "doc_construct", "doc_render", "documentation", "engine_host", "exit_record",
         "exit_vector", "fault_log", "ffi_deliver", "file_access", "fixpoint", "fnref",
