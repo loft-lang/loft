@@ -13,10 +13,12 @@
 //
 // Written at exit to the file `LOFT_ALLOC_PROBE_OUT` names:
 //   I <interval> <calls> <bytes> <live blocks at its end, less at its start> <its length in
-//     microseconds, as the program computes one from the same two readings>
+//     microseconds, as the program computes one from the same two readings> <live bytes at
+//     its end, less at its start: the blocks' usable sizes, as the allocator reports them>
 //   S <interval> <calls> <bytes> <return address>...     one line per distinct call stack
 #define _GNU_SOURCE
 #include <execinfo.h>
+#include <malloc.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -57,6 +59,7 @@ typedef struct {
     uint64_t calls, bytes;
     int64_t live_delta;
     int64_t us;
+    int64_t live_bytes_delta;
 } interval_t;
 
 typedef struct {
@@ -70,6 +73,8 @@ static stack_t_ stacks[SLOTS];
 static uint32_t cur;
 static int64_t live;
 static int64_t live_at_start;
+static int64_t live_bytes;
+static int64_t live_bytes_at_start;
 static int64_t us_at_start;
 static uint64_t dropped;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -83,10 +88,11 @@ static void dump(void) {
     FILE *f = fopen(path, "w");
     if (!f) return;
     intervals[cur].live_delta = live - live_at_start;
+    intervals[cur].live_bytes_delta = live_bytes - live_bytes_at_start;
     for (uint32_t i = 0; i <= cur; i++)
-        fprintf(f, "I %u %llu %llu %lld %lld\n", i, (unsigned long long) intervals[i].calls,
+        fprintf(f, "I %u %llu %llu %lld %lld %lld\n", i, (unsigned long long) intervals[i].calls,
                 (unsigned long long) intervals[i].bytes, (long long) intervals[i].live_delta,
-                (long long) intervals[i].us);
+                (long long) intervals[i].us, (long long) intervals[i].live_bytes_delta);
     for (uint32_t s = 0; s < SLOTS; s++) {
         if (!stacks[s].calls) continue;
         fprintf(f, "S %u %llu %llu", stacks[s].interval, (unsigned long long) stacks[s].calls,
@@ -141,29 +147,39 @@ done:
     busy = 0;
 }
 
+static void live_add(void *p) {
+    __atomic_add_fetch(&live, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&live_bytes, (int64_t) malloc_usable_size(p), __ATOMIC_RELAXED);
+}
+
 void *__wrap_malloc(size_t n) {
     void *p = __real_malloc(n);
-    if (p) __atomic_add_fetch(&live, 1, __ATOMIC_RELAXED);
+    if (p) live_add(p);
     record(n);
     return p;
 }
 
 void *__wrap_calloc(size_t a, size_t b) {
     void *p = __real_calloc(a, b);
-    if (p) __atomic_add_fetch(&live, 1, __ATOMIC_RELAXED);
+    if (p) live_add(p);
     record(a * b);
     return p;
 }
 
 void *__wrap_realloc(void *old, size_t n) {
+    int64_t was = old ? (int64_t) malloc_usable_size(old) : 0;
     void *p = __real_realloc(old, n);
     if (!old && p) __atomic_add_fetch(&live, 1, __ATOMIC_RELAXED);
+    if (p) __atomic_add_fetch(&live_bytes, (int64_t) malloc_usable_size(p) - was, __ATOMIC_RELAXED);
     record(n);
     return p;
 }
 
 void __wrap_free(void *p) {
-    if (p) __atomic_sub_fetch(&live, 1, __ATOMIC_RELAXED);
+    if (p) {
+        __atomic_sub_fetch(&live, 1, __ATOMIC_RELAXED);
+        __atomic_sub_fetch(&live_bytes, (int64_t) malloc_usable_size(p), __ATOMIC_RELAXED);
+    }
     __real_free(p);
 }
 
@@ -188,8 +204,10 @@ int __wrap_clock_gettime(clockid_t c, struct timespec *t) {
         pthread_mutex_lock(&lock);
         intervals[cur].live_delta = live - live_at_start;
         intervals[cur].us = us - us_at_start;
+        intervals[cur].live_bytes_delta = live_bytes - live_bytes_at_start;
         if (cur + 1 < MAX_INTERVALS) cur++;
         live_at_start = live;
+        live_bytes_at_start = live_bytes;
         us_at_start = us;
         pthread_mutex_unlock(&lock);
     }

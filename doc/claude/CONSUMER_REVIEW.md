@@ -97,7 +97,11 @@ reading.  Settle any non-obvious candidate with a small probe on both backends (
   context structs (now eligible for `par` on native threads and `--html` Web Workers).
 - **Outcome.**  Drop the hand rewrite when the natural form meets the bar; file a performance
   defect (`@C136`) if a natural form exceeds `3x`; add a `PERF_PORTAL` bench row (`@PLN158`) when
-  a real hot shape has no coverage yet.
+  a real hot shape has no coverage yet.  A hand rewrite kept to avoid allocating — a scratch passed in
+  by the caller, a buffer reused by hand — is dropped when the natural form reads `clean` in
+  `make alloc-census` (`bench/portal/alloc_steady.py`, the allocation census of
+  [@PLN244](plans/244-steady-state-allocation-reuse.md)): the runtime keeps what an op gives
+  back, so the rewrite buys nothing a reader should copy.
 
 ### 4 — `reinvented`: existing routines and C-shim target parity
 
