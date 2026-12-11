@@ -27,16 +27,16 @@
 <pre><code><span class="kw">struct</span> <span class="en">Item</span> { val: <span class="ty"><a href="stdlib-types.html">integer</a></span> }
 <span class="kw">struct</span> <span class="en">Box</span> { items: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Item</span>&gt; }</code></pre>
 <h2 id="a-scalar-argument-is-copied">A scalar argument is copied</h2>
-<p>The callee gets its own number.  Nothing it does can reach the caller, and the compiler flags the unread reassignment (<code>warning[dead-assignment]</code>), naming <code>n: &amp;integer</code> as the cure when the caller was meant to see it.</p>
-<pre><code><span class="kw">fn</span> <span class="fn-call">bump</span>(n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) { n = n + <span class="nm">1</span>; }</code></pre>
+<p>The callee gets its own number, and nothing it does can reach the caller. A parameter is not assigned (<code>n = n + 1</code> is refused): the new number takes a name of its own, or the parameter is declared <code>n: &amp;integer</code> when the caller is meant to see it.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">bump</span>(n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> { next = n + <span class="nm">1</span>; next }</code></pre>
 <h2 id="a-struct-or-collection-argument-is-shared">A struct or collection argument is SHARED</h2>
 <p>No annotation needed.  Writing a field, writing an element, appending, removing and clearing are all done to the caller's value.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">set_first</span>(b: <span class="en">Box</span>) { b.items[<span class="nm">0</span>].val = <span class="nm">7</span>; }
 <span class="kw">fn</span> <span class="fn-call">add_one</span>(b: <span class="en">Box</span>) { b.items += [<span class="en">Item</span> { val: <span class="nm">1</span> }]; }
 <span class="kw">fn</span> <span class="fn-call">empty_it</span>(b: <span class="en">Box</span>) { b.items.<span class="fn-call"><a href="stdlib-collections.html">clear</a></span>(); }</code></pre>
 <h2 id="what-adds-replacement">What <code>&amp;</code> adds: REPLACEMENT</h2>
-<p>Assigning the whole binding — <code>b = ...</code> — is the one operation that does NOT reach the caller through a plain parameter.  It rebinds the callee's own name and the caller keeps what it had.  Declaring the parameter <code>&amp;</code> turns that assignment into a write-back, and that is all <code>&amp;</code> does.  The compiler reports the plain spelling below: the value <code>b</code> came in with is never read (<code>warning[never-read]</code>), and neither is the one it is given (<code>warning[dead-assignment]</code>), each with <code>b: &amp;Box</code> as the cure.</p>
-<pre><code><span class="kw">fn</span> <span class="fn-call">replace_plain</span>(b: <span class="en">Box</span>) { b = <span class="en">Box</span> { items: [<span class="en">Item</span> { val: <span class="nm">99</span> }] }; }
+<p>Assigning the whole binding — <code>b = ...</code> — is the one operation a plain parameter does not take: the compiler says <code>b</code> is a parameter and is not assigned, and names the two spellings that are.  A new value takes a name of its own, and the caller keeps what it had.  Declaring the parameter <code>&amp;</code> makes the assignment a write-back, and that is all <code>&amp;</code> does.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">replace_plain</span>(b: <span class="en">Box</span>) -&gt; <span class="en">Box</span> { next = <span class="en">Box</span> { items: [<span class="en">Item</span> { val: b.items[<span class="nm">0</span>].val + <span class="nm">98</span> }] }; next }
 <span class="kw">fn</span> <span class="fn-call">replace_ref</span>(b: &amp;<span class="en">Box</span>) { b = <span class="en">Box</span> { items: [<span class="en">Item</span> { val: <span class="nm">99</span> }] }; }</code></pre>
 <h2 id="forwarding">Forwarding</h2>
 <p>A <code>&amp;</code> parameter can be handed to another function that also takes <code>&amp;</code>. The reference is forwarded rather than dereferenced, so the innermost function's replacement still reaches the outermost caller, at any depth.</p>
@@ -54,8 +54,7 @@
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="a-scalar-is-copied">A scalar is copied</h2>
 <pre><code>  n = <span class="nm">1</span>;
-  <span class="fn-call">bump</span>(n);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(n == <span class="nm">1</span>, <span class="st">"a scalar argument is copied"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">bump</span>(n) == <span class="nm">2</span> &amp;&amp; n == <span class="nm">1</span>, <span class="st">"a scalar argument is copied"</span>);</code></pre>
 <h2 id="a-struct-or-collection-is-shared-no-required">A struct or collection is shared — no <code>&amp;</code> required</h2>
 <pre><code>  shared = <span class="en">Box</span> { items: [<span class="en">Item</span> { val: <span class="nm">0</span> }] };
   <span class="fn-call">set_first</span>(shared);
@@ -67,8 +66,8 @@
 <p>This is the half people assume is the other way round.  <code>&amp;</code> is NOT the permission you need in order to append to a vector parameter — a plain parameter already grows the caller's vector.</p>
 <h2 id="replacement-is-the-one-thing-that-needs">Replacement is the one thing that needs <code>&amp;</code></h2>
 <pre><code>  keep = <span class="en">Box</span> { items: [<span class="en">Item</span> { val: <span class="nm">1</span> }] };
-  <span class="fn-call">replace_plain</span>(keep);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(keep.items[<span class="nm">0</span>].val == <span class="nm">1</span>, <span class="st">"a plain parameter cannot replace the whole value"</span>);
+  made = <span class="fn-call">replace_plain</span>(keep);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(keep.items[<span class="nm">0</span>].val == <span class="nm">1</span> &amp;&amp; made.items[<span class="nm">0</span>].val == <span class="nm">99</span>, <span class="st">"a plain parameter's new value has a name of its own"</span>);
   swap = <span class="en">Box</span> { items: [<span class="en">Item</span> { val: <span class="nm">1</span> }] };
   <span class="fn-call">replace_ref</span>(swap);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(swap.items[<span class="nm">0</span>].val == <span class="nm">99</span>, <span class="st">"a `&amp;` parameter can"</span>);</code></pre>
@@ -124,10 +123,11 @@ struct Item { val: integer }
 struct Box { items: vector&lt;Item&gt; }
 
 // ## A scalar argument is copied
-// The callee gets its own number.  Nothing it does can reach the caller, and
-// the compiler flags the unread reassignment (`warning[dead-assignment]`),
-// naming `n: &amp;integer` as the cure when the caller was meant to see it.
-fn bump(n: integer) { n = n + 1; }
+// The callee gets its own number, and nothing it does can reach the caller.
+// A parameter is not assigned (`n = n + 1` is refused): the new number takes a
+// name of its own, or the parameter is declared `n: &amp;integer` when the caller
+// is meant to see it.
+fn bump(n: integer) -&gt; integer { next = n + 1; next }
 
 // ## A struct or collection argument is SHARED
 // No annotation needed.  Writing a field, writing an element, appending,
@@ -137,14 +137,12 @@ fn add_one(b: Box) { b.items += [Item { val: 1 }]; }
 fn empty_it(b: Box) { b.items.clear(); }
 
 // ## What `&amp;` adds: REPLACEMENT
-// Assigning the whole binding — `b = ...` — is the one operation that does
-// NOT reach the caller through a plain parameter.  It rebinds the callee's
-// own name and the caller keeps what it had.  Declaring the parameter `&amp;`
-// turns that assignment into a write-back, and that is all `&amp;` does.  The
-// compiler reports the plain spelling below: the value `b` came in with is
-// never read (`warning[never-read]`), and neither is the one it is given
-// (`warning[dead-assignment]`), each with `b: &amp;Box` as the cure.
-fn replace_plain(b: Box) { b = Box { items: [Item { val: 99 }] }; }
+// Assigning the whole binding — `b = ...` — is the one operation a plain
+// parameter does not take: the compiler says `b` is a parameter and is not
+// assigned, and names the two spellings that are.  A new value takes a name
+// of its own, and the caller keeps what it had.  Declaring the parameter `&amp;`
+// makes the assignment a write-back, and that is all `&amp;` does.
+fn replace_plain(b: Box) -&gt; Box { next = Box { items: [Item { val: b.items[0].val + 98 }] }; next }
 fn replace_ref(b: &amp;Box) { b = Box { items: [Item { val: 99 }] }; }
 
 // ## Forwarding
@@ -170,8 +168,7 @@ fn set_val(b: Box, val: integer) {
 fn main() {
   // ## A scalar is copied
   n = 1;
-  bump(n);
-  assert(n == 1, "a scalar argument is copied");
+  assert(bump(n) == 2 &amp;&amp; n == 1, "a scalar argument is copied");
 
   // ## A struct or collection is shared — no `&amp;` required
   shared = Box { items: [Item { val: 0 }] };
@@ -187,8 +184,8 @@ fn main() {
 
   // ## Replacement is the one thing that needs `&amp;`
   keep = Box { items: [Item { val: 1 }] };
-  replace_plain(keep);
-  assert(keep.items[0].val == 1, "a plain parameter cannot replace the whole value");
+  made = replace_plain(keep);
+  assert(keep.items[0].val == 1 &amp;&amp; made.items[0].val == 99, "a plain parameter's new value has a name of its own");
   swap = Box { items: [Item { val: 1 }] };
   replace_ref(swap);
   assert(swap.items[0].val == 99, "a `&amp;` parameter can");

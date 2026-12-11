@@ -4,6 +4,8 @@
 // gives the local the new values, so this file guards a local rebind's stores: every one
 // released once, the caller's never.  The parameter form it was written for, with its
 // receipts, is `tests/fixtures/239-a-rebound-parameter-owns-its-store.loft`.
+// @falsified-at: none — the receipts measured the parameter form; they stay with it in the
+//   fixture, which runs under `LOFT_NO_VP_PARAM_ASSIGN=1`.
 // The parameter form (@PLN239 P4 S2 and S2b): a heap parameter rebound in the body to a store
 // of the callee's own is released through its entry witness, which OWNS that store
 // (`opt::param_rebind`): null at entry, set after each rebind, and every guard

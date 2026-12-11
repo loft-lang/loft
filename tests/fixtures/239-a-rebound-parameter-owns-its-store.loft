@@ -3,6 +3,15 @@
 // Kept here from tests/scripts/: `=` on a parameter, which the rebind lowering below serves,
 // is refused since @PLN236 VP step 3 (`@FR-F-ParamNoAssign`).  This file runs under
 // `LOFT_NO_VP_PARAM_ASSIGN=1` (tests/answer_guards.rs pins its IR) until the lowering and the switch go together.
+// @falsified-by: tests/falsified/239-a-rebound-parameter-owns-its-store.patch — interpret exit 1 -> 0, interpret leaked kt=104 Canvas×61, kt=20 main_vector<integer>×4, kt=107 hash<E[k]>×3, kt=105 Sq×2 -> clean, native exit 1 -> 0, native leaked kt=104 Canvas×61, kt=20 main_vector<integer>×4, kt=107 hash<E[k]>×3, kt=105 Sq×2 -> clean
+//   CHANNEL: leak, and the exit code it sets, on both backends.  The patch drops the
+//   witness's save after each rebind, so the plain frees release null.
+//   ARMED: LOFT_STRICT_STORES=1 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1
+//   WITNESS: the control leaks every rebound store: Canvas×61 (r1 4, r2 4, r3 2, r4 10, r5 8,
+//   r6 8, r7 8, r8 2, r10 3, k1 4, k2 4, r11 4 over the four calls), r9's vector×4, r14's
+//   hash×3 and r13's Sq×2.
+//   HOLDS: every assertion passes on both trees.  A rebind to another variable is a copy
+//   (`@C181`), so k1's and k2's stores are the callee's own, and the control leaks them.
 // @PLN239 P4 S2 and S2b, `@FR-F-ParamRebind`: a heap parameter rebound in the body to a store
 // of the callee's own is released through its entry witness, which OWNS that store
 // (`opt::param_rebind`): null at entry, set after each rebind, and every guard

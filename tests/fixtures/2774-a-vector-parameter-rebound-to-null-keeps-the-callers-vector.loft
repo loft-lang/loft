@@ -3,6 +3,15 @@
 // Kept here from tests/scripts/: `=` on a parameter, which the rebind lowering below serves,
 // is refused since @PLN236 VP step 3 (`@FR-F-ParamNoAssign`).  This file runs under
 // `LOFT_NO_VP_PARAM_ASSIGN=1` (run it by hand under the switch) until the lowering and the switch go together.
+// @catches: LOFT_NO_NULL_VECTOR_PARAM_DETACH
+//
+// @falsified-by: tests/falsified/2774-a-vector-parameter-rebound-to-null-keeps-the-callers-vector.patch — interpret exit 1 -> 0, native exit 1 -> 0, native leaked kt=20 main_vector<integer>×2 -> clean
+//   CHANNEL: the exit code on both backends: the interpreter's re-free of the caller's vector
+//   (strict stores), and C's leak.  The patch turns the cure off.
+//   ARMED: LOFT_STRICT_STORES=1 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1
+//   WITNESS: the interpreter frees the caller's vector `a` at n1's, n2's and n3's null rebind;
+//   C leaks n4's two literals (t = 2, 3), which the bare bind to null leaves unfreed.
+//   HOLDS: every assertion passes on both trees; the control fails on the store checks only.
 // loft#2774, `@FR-F-ParamRebind`: a vector parameter rebound to `null` rebinds the callee's
 // name only.  The caller's vector stays the caller's, and nothing frees it in the callee
 // (`Parser::rebind_local_heap_param` detaches the bind and witnesses it, as for every heap

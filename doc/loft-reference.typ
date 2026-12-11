@@ -2019,8 +2019,8 @@ fn append_one_v(v: vector<integer>, x: integer) {
 ```rust
 fn replace_all_plain(v: vector<integer>) -> integer {
   old = v[0] ?? 0;
-  v = [7, 7];
-  old + (v[0] ?? 0)
+  next = [7, 7];
+  old + (next[0] ?? 0)
 }
 ```
 
@@ -2163,7 +2163,7 @@ A SLICE is a different thing again. 'v\[2..5\]' builds a FRESH vector holding co
   append_one_v(grown, 4);
   assert(len(grown) == 4, "…and so does an append, with no '&' needed");
   kept: vector<integer> = [1, 2, 3];
-  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1 then rebound [7, 7]");
+  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1, then its own [7, 7]");
   assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
   swapped: vector<integer> = [1, 2, 3];
   replace_all(swapped);
@@ -4801,7 +4801,7 @@ Used by the parameter section below: what a callee does to a collection it is GI
 
 ```rust
 fn appended_by_callee(v: vector<integer>)     { v += [4]; }
-fn replaced_by_callee(v: vector<integer>)     { v = [7, 7]; }
+fn replaced_by_callee(v: vector<integer>) -> vector<integer> { next = [7, 7]; next }
 fn replaced_through_ref(v: &vector<integer>)  { v = [7, 7]; }
 ```
 
@@ -5064,7 +5064,7 @@ A guarded arm like `Red if cond =\> ...` does not count as handling the `Red` va
 
 A struct or collection PARAMETER is a shared view of the caller's value — nothing is copied when you call. So everything the function does to the contents is visible to the caller once it returns: writing an element, appending, removing, clearing. None of that needs `&`.
 
-`&` buys exactly one thing: replacing the WHOLE value. `v = \[7, 7\]` inside a plain parameter gives that function a different vector and leaves the caller's alone (when neither the incoming nor the replacement value is read, loft flags `warning\[never-read\]` and `warning\[dead-assignment\]`); through a `&vector\<T\>` the caller sees the new vector. So `&` means "I may replace this", not "I may add to it".
+`&` buys exactly one thing: replacing the WHOLE value. `v = \[7, 7\]` on a plain parameter is refused — the new vector takes a name of its own, and the caller keeps its vector; through a `&vector\<T\>` the caller sees the new vector. So `&` means "I may replace this", not "I may add to it".
 
 A plain BIND is the opposite, and the pair is what catches people: `d = self.data` COPIES, so `d += \[x\]` leaves `self.data` at its old length (and mutating that copy without reading it back triggers `warning\[lost-write\]`). Identical-looking lines, opposite outcomes, decided by whether the name came from a parameter or from an assignment.
 
@@ -5073,8 +5073,8 @@ A plain BIND is the opposite, and the pair is what catches people: `d = self.dat
   appended_by_callee(shared);
   assert(len(shared) == 4, "a plain parameter grew the CALLER's vector: {len(shared)}");
   kept = [1, 2, 3];
-  replaced_by_callee(kept);
-  assert(len(kept) == 3, "…while replacing the whole value stayed local: {len(kept)}");
+  made = replaced_by_callee(kept);
+  assert(len(kept) == 3 && len(made) == 2, "…while a new whole value has a name of its own: {len(kept)}");
   swapped = [1, 2, 3];
   replaced_through_ref(swapped);
   assert(swapped[0] == 7, "…and `&` is what makes a replacement reach back");
@@ -7141,10 +7141,10 @@ struct Box { items: vector<Item> }
 
 === A scalar argument is copied
 
-The callee gets its own number.  Nothing it does can reach the caller, and the compiler flags the unread reassignment (`warning\[dead-assignment\]`), naming `n: &integer` as the cure when the caller was meant to see it.
+The callee gets its own number, and nothing it does can reach the caller. A parameter is not assigned (`n = n + 1` is refused): the new number takes a name of its own, or the parameter is declared `n: &integer` when the caller is meant to see it.
 
 ```rust
-fn bump(n: integer) { n = n + 1; }
+fn bump(n: integer) -> integer { next = n + 1; next }
 ```
 
 === A struct or collection argument is SHARED
@@ -7159,10 +7159,10 @@ fn empty_it(b: Box) { b.items.clear(); }
 
 === What `&` adds: REPLACEMENT
 
-Assigning the whole binding — `b = ...` — is the one operation that does NOT reach the caller through a plain parameter.  It rebinds the callee's own name and the caller keeps what it had.  Declaring the parameter `&` turns that assignment into a write-back, and that is all `&` does.  The compiler reports the plain spelling below: the value `b` came in with is never read (`warning\[never-read\]`), and neither is the one it is given (`warning\[dead-assignment\]`), each with `b: &Box` as the cure.
+Assigning the whole binding — `b = ...` — is the one operation a plain parameter does not take: the compiler says `b` is a parameter and is not assigned, and names the two spellings that are.  A new value takes a name of its own, and the caller keeps what it had.  Declaring the parameter `&` makes the assignment a write-back, and that is all `&` does.
 
 ```rust
-fn replace_plain(b: Box) { b = Box { items: [Item { val: 99 }] }; }
+fn replace_plain(b: Box) -> Box { next = Box { items: [Item { val: b.items[0].val + 98 }] }; next }
 fn replace_ref(b: &Box) { b = Box { items: [Item { val: 99 }] }; }
 ```
 
@@ -7199,8 +7199,7 @@ fn main() {
 
 ```rust
   n = 1;
-  bump(n);
-  assert(n == 1, "a scalar argument is copied");
+  assert(bump(n) == 2 && n == 1, "a scalar argument is copied");
 ```
 
 === A struct or collection is shared — no `&` required
@@ -7221,8 +7220,8 @@ This is the half people assume is the other way round.  `&` is NOT the permissio
 
 ```rust
   keep = Box { items: [Item { val: 1 }] };
-  replace_plain(keep);
-  assert(keep.items[0].val == 1, "a plain parameter cannot replace the whole value");
+  made = replace_plain(keep);
+  assert(keep.items[0].val == 1 && made.items[0].val == 99, "a plain parameter's new value has a name of its own");
   swap = Box { items: [Item { val: 1 }] };
   replace_ref(swap);
   assert(swap.items[0].val == 99, "a `&` parameter can");
