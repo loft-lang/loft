@@ -262,6 +262,11 @@ through; a closure inside an otherwise clean routine is listed at its own line.
 - A row is paired with its loop by time: the interval between two clock readings is as long
   as the time the row printed, since both come from the same two readings.
 - Every run gets one hash seed (`LOFT_HASH_SEED`): a hash table's growth depends on its seed.
+- The program's clock and temp directory are the probe's, so the table depends on the program
+  alone.  The monotonic clock advances a fixed `1 ms` per reading: the elapsed time a row
+  prints is a text, and its length decides what the text pool and the kept blocks hold when
+  the next routine starts.  `TMPDIR` is a fresh empty directory with a name of fixed length,
+  and so is the directory holding the executable, whose path the program keeps as a text.
 - `--whole-process` makes the probe the process's own `malloc` (glibc), so the calls libc
   and a library's shared native part make are counted too.  Over the `229` routines it moves
   no `S` and no `L`; two routines' `I` rise by `4` (`glb/save_glb`, `glb/save_scene_glb`).  It

@@ -139,9 +139,17 @@ def build(pkg_dir, bench, a, out):
 def run(exe, n, out, cwd):
     """The rows the bench printed, in order, and the probe's intervals and call stacks."""
     trace = os.path.join(out, f"probe_{n}.txt")
-    p = subprocess.run([exe, "--n", str(n)], capture_output=True, text=True, timeout=600,
-                       cwd=cwd, env={"LOFT_HASH_SEED": "1", **os.environ,
-                                     "LOFT_ALLOC_PROBE_OUT": trace})
+    # The program's temp directory is its own, empty and named at a fixed length: a routine
+    # that builds a path under it, or lists it, would otherwise count what the caller's
+    # TMPDIR is (`make ci` sets one; a runner has another).
+    scratch = tempfile.mkdtemp(prefix="loft-alloc-", dir="/tmp")
+    try:
+        p = subprocess.run([exe, "--n", str(n)], capture_output=True, text=True, timeout=600,
+                           cwd=cwd, env={"LOFT_HASH_SEED": "1", **os.environ,
+                                         "TMPDIR": scratch, "LOFT_TMPDIR": scratch,
+                                         "LOFT_ALLOC_PROBE_OUT": trace})
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     if p.returncode != 0:
         raise Skip(f"--n {n} exited {p.returncode}: {(p.stderr or p.stdout)[-200:]}")
     rows = [(l.split("\t")[0], int(l.split("\t")[2])) for l in p.stdout.splitlines()
@@ -260,7 +268,8 @@ def fmt(x):
 
 
 def measure(pkg_dir, bench, a):
-    out = tempfile.mkdtemp(prefix="alloc_steady_")
+    # A fixed-length path, not the caller's TMPDIR: the program holds its own path as a text.
+    out = tempfile.mkdtemp(prefix="alloc_steady_", dir="/tmp")
     try:
         exe = build(pkg_dir, bench, a, out)
         r2, r6, r14 = (run(exe, n, out, pkg_dir) for n in RUNS)

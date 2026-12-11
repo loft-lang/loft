@@ -68,10 +68,10 @@ lane	routine	I	S	W	kB_op	L	verdict
 18_consumer_crawler	build_vis	0	0	0	0.0	0	clean
 18_consumer_crawler	hydro_pitfill	10	0	10	0.0	0	clean
 18_consumer_crawler	talus_relax	0	0	0	0.0	0	clean
-18_consumer_crawler	slice_shrink	23	0	23	0.0	0	clean
+18_consumer_crawler	slice_shrink	22	0	22	0.0	0	clean
 18_consumer_crawler	char_roundtrip	0	0	0	0.0	0	clean
 18_consumer_crawler	quadratic_out	16	0	16	0.0	0	clean
-18_consumer_crawler	binary_read	16	8	0	1.2	0	none
+18_consumer_crawler	binary_read	16	8	0	1.1	0	none
 18_consumer_crawler	binary_map	10	5	0	0.6	0	none
 18_consumer_crawler	sort_floats	0	0	0	0.0	0	clean
 18_consumer_crawler	format_specs	0	0	0	0.0	0	clean

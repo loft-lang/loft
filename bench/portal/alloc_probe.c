@@ -167,8 +167,21 @@ void __wrap_free(void *p) {
     __real_free(p);
 }
 
+// The program's monotonic clock advances by a fixed step per reading, not with the wall
+// clock.  A bench prints each routine's elapsed time, and the length of that text decides
+// what the text pool and the kept blocks hold when the next routine starts: on a loaded box
+// a longer number moved one call of `slice_shrink` into its loop.  A fixed step makes every
+// run print the same texts, so the counts depend on the program alone.
+#define PROBE_STEP_US 1000
+
 int __wrap_clock_gettime(clockid_t c, struct timespec *t) {
     int r = __real_clock_gettime(c, t);
+    if (c == CLOCK_MONOTONIC) {
+        static int64_t clock_us;
+        int64_t now = __atomic_add_fetch(&clock_us, PROBE_STEP_US, __ATOMIC_RELAXED);
+        t->tv_sec = now / 1000000;
+        t->tv_nsec = (now % 1000000) * 1000;
+    }
     if (c == CLOCK_MONOTONIC && ready && !busy) {
         // The reading as the runtime's `loft_now_us` turns it into microseconds.
         int64_t us = (int64_t) t->tv_sec * 1000000 + t->tv_nsec / 1000;
