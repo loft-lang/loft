@@ -288,6 +288,45 @@ witness at 2,698 sites in real code and 701 in tests; a written statement asks f
 counts return buffers, and what step 3 removes from @PLN239's reason R3 is those 16 and
 their tests — to be re-attributed there.
 
+### Every kind, by the census in the compiler (step 0)
+
+Step 0 put the census in the compiler (`src/vp_census.rs` names each kind and the step it
+serves) and ran it on `firewall02-pln239-variants` at `8e3e67c161` (2026-12-11) with
+`probes/value-or-place/census_corpus.sh`: 7,814 single programs (the suite at
+`loft-suite-pln241`, this repository's tests and doc programs; 6,058 compile) and 120
+package entries, every tree on a copy.  The C23 steps moved the language ahead of the
+libraries' `main`, so the libraries are read with their C23 branches merged
+(`c23-test-marks`, `c23-file-position`, `c23-operator-drop-test-marks`) and the consumers at
+their December branches (`dryopea` and `tile-world-game` at `loft-2026-12-tests-run`,
+`crawler` at `loft-2026-12-upgrade`), which resolve their libraries as published.  96
+entries compile.
+
+| Kind (step) | Real code: sites |
+|---|---|
+| `=` on a parameter (3) | the self-host 25, `tile-world-game` 8, `dryopea` 1 — the first run's 41 statements, less the ones rewritten since |
+| `=` on a capture, a loop variable (4) | the self-host 6 and 1 |
+| a link made of a plain parameter (8) | the self-host 1 |
+| a write through a disturbed view (6) | the self-host 3, each a local view; no loop variable |
+| `-> const &T` (10) | `dryopea` 4, `loft-libs-graphics` 3, `loft-libs-core` 2 (`loft-libs-plugins` was not read) |
+| a closure writing a captured parameter (9) | `lib/` 29, the self-host 11 — all appends and parts, which the body may write too; no `=` |
+| a `&` re-pointed, a `&` stored in a `reference<T>` field (9, 10) | none |
+| a `&` the program would mean the same without (10a, 10b) | parts only: the self-host 31, `lib/` 2; a collection never written whole: the self-host 120, `lib/` 32, 4 in the libraries |
+
+The tests, the suite and the doc programs hold the rest: `=` on a parameter at 205 sites in
+73 programs, on a loop variable 64 in 31, on a capture 10 in 6; a link made of a binder 138
+in 64; a re-pointed `&` parameter 118 in 81; `-> const &T` 45 in 22; a closure's `=` on a
+captured binder 31 in 12.  `census_count.py` prints the whole table from the run's output.
+
+**Not read.**  Crawler's top-level tools stop on `Library 'region' not found` (they are run
+with a `--lib` of crawler's own); the self-host's five `bench` drivers stop on a library they
+do not declare (`cgen_names`, `ir`, `lex`), as on the first run; dryopea's `loft_repros` and
+two of its `probe/` packages stop as the repros they are.  Two refusals are loft's, both on
+`main` too (today's release refuses them alike): `loft-libs-graphics/graphics` stops on
+`copy-of-droppable` at `mesh3d-0.1.6`'s `self.materials += [smat]`, a struct of a text and
+floats — `mesh3d` alone compiles, and the same function in a program of its own answers; and
+`selfhost/crt`'s own check stops because it defines `store_verify`, a standard-library name,
+which as a dependency it may.
+
 ## The eight rulings against the rule
 
 | Ruling | Under the rule | Why |
