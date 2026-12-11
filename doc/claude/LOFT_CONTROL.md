@@ -360,13 +360,18 @@ changes between two steps.  A generic over a cursor bounds on
 
 `c#break` ends the loop that walks the cursor `c`.  Inside that loop it is `break`.  A function
 handed `c` can write it too: the function returns at once, and the caller leaves its
-`for x in c` right after the call.  This is how a handler that reads ahead ends the walk:
+`for x in c` right after the call — here at `3`, before the `<` that follows the call:
 
+<!-- from loft-suite/rules/iteration/I-Break/a-break-ends-the-loop-walking-the-cursor.loft -->
 ```loft
-fn take_value(args: Args, flag: text) {
-  if flag == "--" { args#break; }      // the rest is not ours: stop the caller's loop
+fn stop_at(c: Cd, x: integer) { if x == 3 { c#break; } }
+#test
+fn test_a_callee_ends_the_callers_loop() {
+  c = Cd { n: 5 };
+  s = "";
+  for x in c { s += " {x}"; stop_at(c, x); s += "<"; }
+  assert(s == " 5< 4< 3" and c.n == 2, "callee: {s} | {c.n}");
 }
-for a in args { if a.starts_with("-") { take_value(args, a); } }
 ```
 
 The break passes through any depth of calls that hand `c` on.  Inside a package the compiler
