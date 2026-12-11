@@ -960,7 +960,8 @@ pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir:
 fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text, w: ir::Node, val: ir::Node, tp: ir::TypeT, n: integer, f: Fmt) -> boolean {
   o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
   od = el::def(e, o);
-  // (An instance of a generic struct keys its members on the template, `method_family`, P5-G1.)
+  // (An instance of a generic struct keys its members on the template, `method_family`, P5-G1;
+  // the hook found is kept when it takes `o`, `@FR-Op-Hook`.)
   fam = el::method_family(e, o);
   kn = el::def(e, fam).name;
   tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(kn)}{kn}_#to_text"), o, -1);
