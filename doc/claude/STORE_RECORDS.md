@@ -359,6 +359,10 @@ it still names the store (a loop drops the per-assignment claimant, `tuple_claim
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple
 whose member it claims; `LOFT_NO_CLAIMANT_ORDER=1` keeps the scope's registration
 order, which released a literal member's `__kvb_N` ahead of its tuple and freed the store twice.
+A keyed walk's snapshot release (`OpFreeScratch`) is a use of the store the snapshot names, and
+the scope sweep releases every snapshot before anything else it frees; `LOFT_NO_SCRATCH_FIRST=1`
+keeps the registration order, which freed a walked `__lift_N` ahead of its snapshot on a `return`
+out of the walk and in a format walk.
 A nullable slot read off a call's answer (`f().0` of a `(S?, …)`) binds the call to a
 function-scope work ref the view names, and a binding of that view is guarded by it as by a
 lifted call; `LOFT_NO_SLOT_CALL_OWNER=1` leaves the call inline, where its lifted

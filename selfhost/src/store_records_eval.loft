@@ -1458,7 +1458,6 @@ fn call_expr(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_
     || nm == "OpStoreLive"
     || nm == "OpRefIsNull"
     || nm == "OpConvBoolFromRef"
-    || nm == "OpFreeScratch"
     || (d == r.ops.distinct && identity_test_no_use());
 
   arg_out: ValSeqOut? = if has_sum {

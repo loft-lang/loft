@@ -259,6 +259,14 @@ impl Scopes<'_> {
         // it standing, `--native` nulls `store_nr`), so a guard placed after it would decline on
         // one and double-free on the other.
         let mut guarded: Vec<Value> = Vec::new();
+        // A keyed walk's snapshot (`_hash_scratch_N`, `@FR-I-Snapshot`) lives in the store of
+        // the collection it walks when the two share one, and its release reads that store
+        // (`@FR-H-Read`: only a live one), so it goes before every release of the sweep.  The
+        // scope registers a walked `__lift_N` after its snapshot, so in registration order a
+        // `return` out of the walk, or a format walk, freed the collection first.
+        // `LOFT_NO_SCRATCH_FIRST=1` keeps the registration order.
+        let mut scratches: Vec<Value> = Vec::new();
+        let scratch_first = !crate::env_once!(std::env::var_os("LOFT_NO_SCRATCH_FIRST").is_some());
         // The owners whose drop a conditional release below already carries — one hook per
         // store, on the FIRST release of it (a view and its backing free one store).
         let mut guarded_hooks: std::collections::HashSet<u16> =
@@ -449,7 +457,11 @@ impl Scopes<'_> {
             // the var on the complete/break paths, so the two never double-free.
             // (expose-iteration-scratch.md Open question A.)
             if function.name(v).contains("hash_scratch") {
-                ls.push(call("OpFreeScratch", v, data));
+                if scratch_first {
+                    scratches.push(call("OpFreeScratch", v, data));
+                } else {
+                    ls.push(call("OpFreeScratch", v, data));
+                }
                 continue;
             }
             // T1.3: tuple scope exit — free owned elements in reverse index order.  A tuple
@@ -1515,6 +1527,10 @@ impl Scopes<'_> {
         if !guarded.is_empty() {
             guarded.append(&mut ls);
             ls = guarded;
+        }
+        if !scratches.is_empty() {
+            scratches.append(&mut ls);
+            ls = scratches;
         }
         self.pair_literal_buffers(&mut ls, data, function, return_sources);
         ls.extend(pass_records.into_iter().map(|r| v_set(r, Value::Null)));

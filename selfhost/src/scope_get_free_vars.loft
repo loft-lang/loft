@@ -34,6 +34,12 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   // loft#2835 — the record slots a pass's guarded frees read, cleared after them: the record is
   // held by the fn-ref the build bound, and the next pass asks of its own.
   pass_records: vector<integer> = [];
+  // A keyed walk's snapshot (`@FR-I-Snapshot`) lives in the store of the collection it walks when
+  // the two share one, and its release reads that store (`@FR-H-Read`: only a live one), so it
+  // goes before every release of the sweep.  `LOFT_NO_SCRATCH_FIRST=1` keeps the registration
+  // order, which freed a walked `__lift_N` first on a `return` out of the walk.
+  scratches: vector<ir::Node> = [];
+  scratch_first = env_variable("LOFT_NO_SCRATCH_FIRST") == null;
   vars = claimants_after_their_tuples(s, scope_scan::variables(s, to_scope));
   // loft#2145 — the view locals among them a `&` callee may have rebound.
   view_rebound: vector<integer> = [];
@@ -124,7 +130,11 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       continue;
     }
     if scope_fn::name(f, v).contains("hash_scratch") {
-      ls += [ir::NdCall { def_nr: scope_fn::def_nr(b, "OpFreeScratch"), args: [ir::NdVar { n: v }] }];
+      if scratch_first {
+        scratches += [ir::NdCall { def_nr: scope_fn::def_nr(b, "OpFreeScratch"), args: [ir::NdVar { n: v }] }];
+      } else {
+        ls += [ir::NdCall { def_nr: scope_fn::def_nr(b, "OpFreeScratch"), args: [ir::NdVar { n: v }] }];
+      }
       continue;
     }
     bt = scope_fn::base(t);
@@ -219,6 +229,11 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     guarded += ls;
     ls.clear();
     ls += guarded;
+  }
+  if len(scratches) > 0 {
+    scratches += ls;
+    ls.clear();
+    ls += scratches;
   }
   pair_literal_buffers(s, b, f, ls, delivered.sources);
   for r in pass_records {

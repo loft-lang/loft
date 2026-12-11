@@ -1109,12 +1109,7 @@ impl Run<'_> {
             self.user_call_args(args, st)?
         } else if matches!(
             self.data.def(d).name(),
-            "OpEqRef"
-                | "OpNeRef"
-                | "OpStoreLive"
-                | "OpRefIsNull"
-                | "OpConvBoolFromRef"
-                | "OpFreeScratch"
+            "OpEqRef" | "OpNeRef" | "OpStoreLive" | "OpRefIsNull" | "OpConvBoolFromRef"
         ) || (d == self.ops.distinct && identity_test_no_use())
         {
             // A reference COMPARISON reads the two references, never the stores they name:
@@ -1122,9 +1117,10 @@ impl Run<'_> {
             // identity test (`OpDistinctStore`, `a.store_nr != b.store_nr`) too.  So are the
             // tests of a reference itself — null, naming a record — and the liveness test
             // (`@FR-L-CapOwn`'s guard), which exists to be asked of a store that may be freed.
-            // So is a walk's snapshot release: the runtime declines it once its store is gone
-            // (`Stores::free_iteration_scratch`), as a `return` out of the walk frees the
-            // collection first.
+            // A walk's snapshot release is NOT one of these: it reads the store the snapshot
+            // lives in, so the scope sweep releases it before the collection it walks
+            // (`get_free_vars`, `LOFT_NO_SCRATCH_FIRST`), and a release after that is a use
+            // after the store's end.
             let mut s = st;
             let mut vals = Vec::with_capacity(args.len());
             for a in args {
