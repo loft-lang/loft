@@ -16,21 +16,22 @@
 //! - through an absent name it is no step (`(H-WriteNull)`): the operator is not called and
 //!   the name stays absent.
 //!
+//! A struct-enum parameter written so takes no place typed as one of its variants: the answer
+//! may be another variant (ruling QR on VP-Q1, as `&Shape` refuses that argument).
+//!
 //! `LOFT_NO_VP_COMPOUND_PLACE=1` rebinds the name again (the first bisect step).
 
 use crate::data::{Type, Value};
 use crate::database::Parts;
+use crate::diagnostics::diagnostic_format;
 use crate::parser::Parser;
 
 impl Parser {
     /// Is `p ⊕= …` on variable `nr`, whose composed answer has type `composed`, a write into
     /// the place `nr` stands for?  A record answer, through a shared binder.
     ///
-    /// Not an enum PARAMETER: its argument may be a local typed as one variant (`s = Box { … }`),
-    /// and an answer of another variant written into it left the caller's `s` a `Dot` its type
-    /// calls a `Box` (`&Shape` refuses that argument).  Until that crossing is ruled (VP-Q1 in
-    /// value-or-place.md), such a parameter is rebound as before.  A loop variable or capture of
-    /// an enum is typed as the enum, and takes the write.
+    /// A struct-enum parameter takes the write too: a place typed as one variant is not handed
+    /// to it (`refuse_variant_for_compound_param`), so the answer's variant always fits.
     pub(crate) fn compound_writes_place(&self, nr: u16, composed: &Type) -> bool {
         if !matches!(
             composed.base(),
@@ -45,7 +46,9 @@ impl Parser {
             Type::Reference(..) => {
                 matches!(binder, Some("param" | "linkparam" | "loopvar" | "capture"))
             }
-            Type::Enum(_, true, _) => matches!(binder, Some("linkparam" | "loopvar" | "capture")),
+            Type::Enum(_, true, _) => {
+                matches!(binder, Some("param" | "linkparam" | "loopvar" | "capture"))
+            }
             _ => false,
         };
         shared && !crate::env_once!(std::env::var_os("LOFT_NO_VP_COMPOUND_PLACE").is_some())
@@ -54,6 +57,9 @@ impl Parser {
     /// The write of `answer`, the operator's composed record, into the place `nr` names:
     /// key fields kept, and no step when `nr` is absent.
     pub(crate) fn compound_into_place(&mut self, nr: u16, answer: Value) -> Value {
+        // The write reaches the caller's record: a use of the name, not a dead store
+        // (`never-read` read it as the target only).
+        self.var_usages(nr, true);
         let place_tp = self.vars.tp(nr).clone();
         let rec_tp = place_tp.peel_link().clone();
         let write = self.copy_keeping_keys(&Value::Var(nr), answer, &rec_tp);
@@ -106,5 +112,80 @@ impl Parser {
         }
         ls.push(self.copy_ref(place, &Value::Var(tmp), rec_tp));
         Value::Insert(ls)
+    }
+
+    /// First pass: `v ⊕= …` on a declared parameter `v` of the function being parsed is noted,
+    /// for the calls `refuse_variant_for_compound_param` checks.
+    pub(crate) fn note_compound_param(&mut self, v: u16, op: &str) {
+        if self.vp_binder(v) != Some("param") {
+            return;
+        }
+        let at = self
+            .data
+            .def(self.context)
+            .attributes()
+            .iter()
+            .position(|a| !a.hidden && self.vars.var(a.var_name()) == v);
+        if let Some(at) = at {
+            self.compound_place_params
+                .entry((self.context, at))
+                .or_insert_with(|| op.to_string());
+        }
+    }
+
+    /// `@FR-Op-Compound` (ruling QR on VP-Q1): a place typed as one variant (`s = Box { … }`)
+    /// handed to a struct-enum parameter the callee writes with `⊕=` is refused — the answer
+    /// may be another variant, which the place's type does not allow; `&Shape` refuses the same
+    /// argument.  A fresh value (a literal, a call's answer) is no place and is handed on.
+    pub(crate) fn refuse_variant_for_compound_param(
+        &mut self,
+        callee: u32,
+        param: usize,
+        arg: &Value,
+        arg_tp: &Type,
+        param_tp: &Type,
+        pos: &crate::lexer::Position,
+    ) {
+        if self.first_pass
+            || crate::env_once!(std::env::var_os("LOFT_NO_VP_COMPOUND_PLACE").is_some())
+        {
+            return;
+        }
+        let Type::Enum(e_nr, true, _) = param_tp.base() else {
+            return;
+        };
+        let Type::Reference(v_nr, _) = arg_tp.base() else {
+            return;
+        };
+        if self.data.def_type(*v_nr) != crate::data::DefType::EnumValue
+            || self.data.def(*v_nr).parent != *e_nr
+        {
+            return;
+        }
+        let Some(op) = self.compound_place_params.get(&(callee, param)).cloned() else {
+            return;
+        };
+        let place = match arg.unspan() {
+            Value::Var(_) => true,
+            Value::Call(d, _) => self.data.def(*d).name.starts_with("Op"),
+            _ => false,
+        };
+        if !place {
+            return;
+        }
+        let want = param_tp.base().source_name(&self.data);
+        let have = arg_tp.base().source_name(&self.data);
+        let original = self.data.def(callee).original_name();
+        let fname = crate::data::Data::form_of_key(&original).to_string();
+        let pname = self.data.def(callee).attributes()[param].name.clone();
+        crate::diagnostic_at!(
+            self.lexer,
+            pos,
+            crate::diagnostics::Level::Error,
+            "expected {want}, got {have} on argument {} of call to {fname}: `{fname}` writes \
+             `{pname}` with `{op}`, whose answer may be another {want}; declare the place as \
+             the enum (`x: {want} = …`)",
+            param + 1
+        );
     }
 }

@@ -98,7 +98,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                record takes the answer.  The place keeps its key fields: a record a collection
                keys on is written under the key it holds (Col-Assign).  Through an absent name
                it is no step: the operator is not called and the name stays absent
-               (H-WriteNull).
+               (H-WriteNull).  A place typed as one variant is not handed to a struct-enum
+               parameter written so: the answer may be another variant, which that place
+               cannot hold, and the call is refused as a `&` parameter refuses it.
 
   (Op-Eq)      `==` and `!=` are (E-Eq), structural, on every type at every depth, and no type
                defines them: `operator equals` is refused at the definition, naming the cure — a
@@ -179,11 +181,4 @@ saying so.  `a <=> b` is the comparison itself, the `Ordering` a field-by-field 
 
 ## Deviations
 
-**OPEN: 1.**  The closed entries are recorded in [operators-history.md](operators-history.md).
-
-**D-opr-2 OPEN — `(Op-Compound)` through an enum PARAMETER (@PLN236 VP-Q1).**  The answer is
-not written into the caller's record: the parameter is rebound, as before the rule, so the
-caller keeps its value and the record the rebind displaced is never freed.  Written into the
-place, a caller's local typed as one variant (`s = Box { … }`, handed to `s: Shape`) would hold
-an answer of another variant its type does not allow — the argument `&Shape` refuses.  Which
-of the two gives way is the open ruling (value-or-place.md, VP-Q1).
+**OPEN: 0.**  The closed entries are recorded in [operators-history.md](operators-history.md).

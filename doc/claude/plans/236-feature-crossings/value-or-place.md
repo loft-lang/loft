@@ -751,7 +751,9 @@ Each is the owner's; the first two decide how far the rule reaches.
    shows where that ends.  Under UP the three tiers of today become one advice, said
    wherever no path replaces — `a03` included — and the refusal of `a01` goes.
 
-13. **VP-Q1 — point 1's compound write through an enum PARAMETER.**  Found building step 2.  A
+13. **VP-Q1 — point 1's compound write through an enum PARAMETER.**  **Ruled (owner,
+   2026-12-11): QR** — no current code breaks: the step-0 census finds no compound write to a
+   struct-enum parameter in the corpus, the libraries or the consumers.  Built with step 2.  A
    caller's local typed as one variant (`s = Box { w: 1, h: 2 }`) is handed to `s: Shape`, and
    the program's `plus` answers another variant (`Dot { w: 7 }`).  Written into the place, the
    caller's `s` would hold a `Dot` its type does not allow; `&Shape` already refuses that

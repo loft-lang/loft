@@ -2696,6 +2696,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el::refuse(e, "a compound assignment to a place that is not a known local");
     return ex(ir::NdNull, ir::TyVoid);
   }
+  if e.first_pass {
+    note_compound_param(e, vars, v, op);
+  }
   // (Only where the variable IS the name written: a user's `s` can resolve to the compiler's
   // own `_mv_s_1` or `__tp_s`, which stays the compiler's.)
   if match e.p.nodes[target] { SName { name: tn } => el_vars::name_of(vars, v) == tn, _ => false } {
@@ -3113,20 +3116,37 @@ pub fn loft_call_reads(e: el::El, ops: vector<ir::Node>, rec: integer) -> boolea
 
 // `@FR-Op-Compound` (`Parser::compound_writes_place`): a compound write through a SHARED name — a
 // record parameter, a loop variable, a pattern capture — is written into the place the name was
-// handed, never a rebind of the name.  (A `&` parameter comes too, for the key fields.)  Not an
-// enum PARAMETER: a caller's local of one variant cannot take another (D-opr-2, VP-Q1).
+// handed, never a rebind of the name.  (A `&` parameter comes too, for the key fields.)  A
+// struct-enum parameter takes no place typed as one of its variants
+// (`el_ex_call::refuse_variant_for_compound_param`), so the answer's variant always fits.
 pub fn compound_writes_place(e: el::El, vars: el_vars::Vars, v: integer, composed: ir::TypeT) -> boolean {
   b = el_vp_census::binder(e, vars, v);
-  if struct_ref(e, composed) >= 0 && !el_convert::struct_enum(composed) {
-    return b == "param" || b == "linkparam" || b == "loopvar" || b == "capture";
+  if struct_ref(e, composed) < 0 && !el_convert::struct_enum(composed) {
+    return false;
   }
-  el_convert::struct_enum(composed) && (b == "linkparam" || b == "loopvar" || b == "capture")
+  b == "param" || b == "linkparam" || b == "loopvar" || b == "capture"
+}
+
+// `Parser::note_compound_param`: first pass, `v ⊕= …` on a declared parameter of the function.
+pub fn note_compound_param(e: el::El, vars: el_vars::Vars, v: integer, op: text) {
+  if el_vp_census::binder(e, vars, v) != "param" {
+    return;
+  }
+  for a in el::def(e, e.context).attributes {
+    if !a.hidden && el_vars::var(vars, a.name, el_vars::kind_of(a.name_made)) == v {
+      if len([for c in e.compound_params if c.d == e.context && c.site == a#index { 1 }]) == 0 {
+        e.compound_params += [el::StepOver { d: e.context, name: op, site: a#index }];
+      }
+    }
+  }
 }
 
 // `Parser::compound_into_place`: the operator's answer `answer` copied into the record local `v`
 // stands for, under the key fields the place holds (`copy_keeping_keys`); through an absent
 // name, no step (`@FR-H-WriteNull`).
 pub fn compound_into_place(e: el::El, vars: el_vars::Vars, v: integer, lk: ir::TypeT, answer: ir::Node) -> ir::Node {
+  // (The write reaches the caller's record: a use of the name, not a dead store.)
+  el_vars::in_use(vars, v, true);
   write = copy_keeping_keys(e, vars, ir::NdVar { n: v }, answer, el_types::base(lk));
   if lk is TyOptional {
     return el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: v }]), write, ir::NdNull);
