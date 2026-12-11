@@ -751,6 +751,24 @@ Each is the owner's; the first two decide how far the rule reaches.
    shows where that ends.  Under UP the three tiers of today become one advice, said
    wherever no path replaces — `a03` included — and the refusal of `a01` goes.
 
+13. **VP-Q1 — point 1's compound write through an enum PARAMETER.**  Found building step 2.  A
+   caller's local typed as one variant (`s = Box { w: 1, h: 2 }`) is handed to `s: Shape`, and
+   the program's `plus` answers another variant (`Dot { w: 7 }`).  Written into the place, the
+   caller's `s` would hold a `Dot` its type does not allow; `&Shape` already refuses that
+   argument.  Step 2 leaves an enum parameter rebound, as before the rule: the caller keeps
+   `Box {w:1,h:2}`, and the record the rebind displaced is never freed (`D-opr-2` in
+   operators.md; `m9` in step 2's probes).  A loop variable and a capture over an enum
+   collection are written, since their element type is the enum.
+
+   | | the caller's `s` | the leak |
+   |---|---|---|
+   | QR — refuse the argument | a variant-typed local handed to an enum parameter the callee writes with `⊕=` is refused, as `&Shape` refuses it; an enum-typed local is written | gone |
+   | QW — write and widen | the argument is refused only where the variant is used after the call | gone |
+   | QK — keep the rebind | `Box`, and point 1 does not hold for an enum parameter | stays: needs its own cure |
+
+   **Recommended: QR.**  It is the rule `&Shape` keeps already, and point 1 then holds for every
+   shared record without an exception.
+
 ## Crossings the rules already settle
 
 Two crossings of the rulings above were run and need no ruling (`n01`–`n05`, both
@@ -905,12 +923,12 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 |---|---|---|---|
 | VP-D1 | Defect (silent) | a whole write to a vector parameter or loop variable whose right side is a `+` with a vector on its left writes the place, against P4-R1 and against the warning on the same line | `e04` |
 | VP-D2 | Defect (port) | `fresh_through` removes from its `set_fresh` parameter with a whole write where the Rust original calls `retain` on a `&mut Vec`: after a removal the caller keeps the removed variable and loses every later add.  Read, not run: no failing program was built | `selfhost/src/el_ex_assign.loft:4036`; `e02` is its shape |
-| VP-D3 | Defect (store) | a compound write to a by-value record parameter through the program's operator ends with *"a store was freed twice"* on the interpreter under the store checks; `--native` answers.  P5-D1's cure covers the loop variable only | `e05` |
+| VP-D3 | Defect (store), **fixed by step 2**, loft#2894 | a compound write to a by-value record parameter through the program's operator ends with *"a store was freed twice"* on the interpreter under the store checks; `--native` answers.  P5-D1's cure covers the loop variable only | `e05` |
 | VP-D4 | Defect or rule | a text capture is a value of its own from a struct's field; from an enum variant's payload it is written through and not read through; LOFT_CONTROL.md § match states the view for both — [§ Still open](#still-open), point 6 | `b05`, `t01`, `t02` |
-| VP-D7 | Defect (silent) | a compound write with the program's operator on a keyed place (`c[k] += r`) leaves the element found under neither its old key nor the answer's | `k06` |
+| VP-D7 | Defect (silent), **fixed by step 2**, loft#2893 | a compound write with the program's operator on a keyed place (`c[k] += r`) leaves the element found under neither its old key nor the answer's | `k06` |
 | VP-D8 | Defect (leak) | a link to a record loop variable written whole leaves two stores unfreed at exit on the interpreter | `l03` |
 | VP-D9 | Defect (crash) | a closure that writes a scalar loop variable it captures: the interpreter panics (`fn_call_ref`), `--native` refuses the program as not carried | `f09` |
-| VP-D10 | Defect | point 1's compound write through an absent argument gives the name a record of its own, and the interpreter reports a store not freed | `n02` |
+| VP-D10 | Defect, **fixed by step 2** | point 1's compound write through an absent argument gives the name a record of its own, and the interpreter reports a store not freed | `n02` |
 | VP-D11 | Doc (@PLN239) | the inventory's row *"a parameter's rebind witness `__rbw_`"*, 316, counts the entry witness of promoted return buffers | [§ Measured by the compiler](#measured-by-the-compiler) |
 | VP-D6 | Doc | LOFT_DECLARATIONS.md says a plain bind of a `-> &T` call views the record and warns that changing `-> T` to `-> &T` turns callers' binds into views; the bind copies (@C181), as the rule's table needs | `r01` |
 | VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; that holds only where the variable is not used after it (`d10`).  Where it is, the variable is a copy from its bind and that write is lost too, as `(H-Materialise)` says | `d02`, `d03`, `d10` |

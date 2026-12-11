@@ -2341,6 +2341,7 @@ mod closure_flow;
 mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
 mod compare;
+mod compound_place;
 mod condition_facts;
 mod contract;
 mod convert;
