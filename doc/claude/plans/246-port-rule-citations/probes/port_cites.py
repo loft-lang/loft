@@ -9,6 +9,11 @@ the marker cites, one row per kind of citation (KINDS).  A Rust function the por
 counted once, against the union of what those functions cite.
 
     python3 doc/claude/plans/246-port-rule-citations/probes/port_cites.py [ROOT] [--list N]
+    python3 doc/claude/plans/246-port-rule-citations/probes/port_cites.py [ROOT] --files [--list N]
+
+`--files` is the per-file measure the plan's register is built on: each port file is given
+to the Rust file its comments name most, and a Rust file's rule citations (either spelling)
+are held against those of all its port files together.
 
 ROOT is a checkout (default: the current directory).  Read-only.  The function bounds are
 read from indentation, so a count is exact to a few functions, not to one.
@@ -72,10 +77,57 @@ def walk(root, sub, ext):
                 yield os.path.join(dp, name)
 
 
+def rules(text):
+    """The rules a file's comments cite, in either spelling."""
+    comments = "\n".join(COMMENT.findall(text))
+    return (set(KINDS["rule @FR-"].findall(comments))
+            | set(KINDS["rule (Name), unprefixed"].findall(comments)))
+
+
+def by_file(root, show):
+    rust = {os.path.relpath(p, root): "\n".join(read(p)) for p in walk(root, "src", ".rs")}
+    by_base = collections.defaultdict(list)
+    for path in rust:
+        by_base[os.path.basename(path)].append(path)
+    port, names, unmapped = {}, collections.defaultdict(collections.Counter), []
+    for sub in PORT:
+        for path in walk(root, sub, ".loft"):
+            rel = os.path.relpath(path, root)
+            port[rel] = "\n".join(read(path))
+            for name in RS_NAME.findall("\n".join(COMMENT.findall(port[rel]))):
+                found = [r for r in by_base.get(os.path.basename(name), [])
+                         if r.endswith("/" + name) or r == name]
+                if len(found) == 1:
+                    names[rel][found[0]] += 1
+            if not names[rel]:
+                unmapped.append(rel)
+    answers = collections.defaultdict(list)     # Rust file -> the port files it is the main source of
+    for rel, seen in names.items():
+        if seen:
+            answers[seen.most_common(1)[0][0]].append(rel)
+    rows = []
+    for rs, files in answers.items():
+        want = rules(rust[rs])
+        have = set().union(*[rules(port[f]) for f in files])
+        rows.append((len(want - have), len(want), rs, sorted(files), sorted(want - have)))
+    cited = sum(r[1] for r in rows)
+    lacking = sum(r[0] for r in rows)
+    print(f"port files\t{len(port)}\tnaming no Rust file that exists: {len(unmapped)}")
+    print(f"Rust files\t{len(rust)}\tthe main source of a port file: {len(rows)}")
+    print(f"rules cited by those Rust files, per file\t{cited}")
+    print(f"found in their port files / not found\t{cited - lacking}\t{lacking}")
+    print(f"Rust files whose port files lack nothing\t{sum(1 for r in rows if not r[0])}")
+    for n, total, rs, files, gone in sorted(rows, reverse=True)[:show]:
+        print(f"  {rs}: {n} of {total} not found in {len(files)} port files")
+
+
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    args = [a for a in sys.argv[1:] if not a.startswith("--") and not a.isdigit()]
     root = args[0] if args else "."
     show = int(sys.argv[sys.argv.index("--list") + 1]) if "--list" in sys.argv else 0
+    if "--files" in sys.argv:
+        by_file(root, show)
+        return
 
     rust = collections.defaultdict(list)        # basename -> [(relpath, lines, {fn: [line]})]
     total = {k: [collections.Counter(), collections.Counter()] for k in KINDS}
