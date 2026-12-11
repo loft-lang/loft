@@ -26,7 +26,7 @@ irreducible OS/syscall/ABI/macro skin in handwritten C.
 
 ## Held to the coding standard (owner, 2026-12-11)
 
-Two rules from [@PLN244 § The ten NASA/JPL rules](244-steady-state-allocation-reuse.md#the-ten-nasajpl-rules-and-the-part-this-plan-measures):
+Two rules from [@PLN244, the coding standard](244-steady-state-allocation-reuse/coding-standard.md):
 
 - **A routine arrives in loft already meeting the standard** — a loop with no end of its own
   annotated or asserted, a reason on a routine over 100 lines, `const` on a parameter it only

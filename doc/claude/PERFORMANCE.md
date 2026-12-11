@@ -213,7 +213,7 @@ step that crosses a new high-water mark**:
   than its row on the base branch; a library PR holds its own bench against the same bench on
   its base.  A row that must rise is written down with its reason
   ([plans/244 § The measurement and the
-  gate](plans/244-steady-state-allocation-reuse.md#the-measurement-and-the-gate-a0)).
+  gate](plans/244-steady-state-allocation-reuse/README.md#the-measurement-and-the-gate-a0)).
 
 ---
 
