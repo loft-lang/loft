@@ -411,7 +411,7 @@ pub fn callref_capture_blocks(s: scope_scan::Scopes, b: ir::Bundle, call: ir::No
   def = b.data.definitions[callee!]!;
   closure_attr = MAX;
   for a in def.attributes {
-    if a.name == "__closure" {
+    if own::attr_label(a) == "__closure" {
       closure_attr = a#index;
       break;
     }
@@ -689,8 +689,8 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
           jops = block[0].operators;
           if len(jops) > 0 {
             lw = match scope_fn::unspan(jops[len(jops) - 1]!) { NdVar { n } => n, _ => -1 };
-            is_lit_buf = (block[0].name == "Object" || block[0].name == "EnumUnitLit") && lw >= 0 && lw < scope_fn::count(f) && scope_fn::is_compiler_generated(f, lw) && scope_fn::name(f, lw).starts_with("__ref_") && !scope_fn::is_skip_free(f, lw);
-            if lw >= 0 && (block[0].name == "join-arm-owner" || (lw < scope_fn::count(f) && (binds::owns_literal_backing_store(scope_fn::name(f, lw)) || is_lit_buf))) {
+            is_lit_buf = (block[0].name == "Object" || block[0].name == "EnumUnitLit") && lw >= 0 && lw < scope_fn::count(f) && scope_fn::is_compiler_generated(f, lw) && scope_fn::fn_label(f, lw).starts_with("__ref_") && !scope_fn::is_skip_free(f, lw);
+            if lw >= 0 && (block[0].name == "join-arm-owner" || (lw < scope_fn::count(f) && (binds::owns_literal_backing_store(scope_fn::fn_label(f, lw)) || is_lit_buf))) {
               w = lw;
             }
           }
@@ -841,6 +841,25 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
         return reopt(bopt, ir::TyReference { n: n, dep: [] });
       },
       _ => {}
+    }
+  }
+  // `@FR-H-Free` — a plain value block whose TAIL is such a call (`vif({ mk(k) }, …)`): the
+  // callee's fresh record is the block's value, read inline, and owned by nothing.  Lifted
+  // whole, it is the bound spelling `x = { … }; vif(x, …)`, whose local the scope frees.  Only a
+  // call or another plain block is asked.  `LOFT_NO_BLOCK_TAIL_LIFT=1` leaves it inline.
+  if u is NdBlock && bname != "ncc" && bname != "ncr" && bname != "Object" && len(scope_fn::depend(bres)) == 0
+    && len(bops) > 0 && !env_set("LOFT_NO_BLOCK_TAIL_LIFT") {
+    last = bops[len(bops) - 1]!;
+    tail_asked = match scope_fn::unspan(last) {
+      NdCall => true,
+      NdBlock { block: inner } => inner[0].name != "ncc" && inner[0].name != "ncr" && inner[0].name != "Object",
+      _ => false
+    };
+    if tail_asked {
+      tail_tp = inline_struct_return(s, b, last, outer_call, f);
+      if tail_tp != null {
+        return tail_tp;
+      }
     }
   }
   // A `!` discharge of a loft call's record answer (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`).

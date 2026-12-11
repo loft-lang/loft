@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 5).
+// One place handed to a `const` parameter and to a writable one; the body writes the second
+// and reads the first.  A struct, then a vector.  (F-ParamHeap): the `const` one sees the write.
+// TODAY: 9 9 | 2 [1,9]
+struct Pos { x: integer }
+fn both(a: const Pos, b: Pos) -> integer { b.x = 9; a.x }
+fn bothv(a: const vector<integer>, b: vector<integer>) -> integer { b += [9]; len(a) }
+fn main() {
+  p = Pos { x: 1 }; r = both(p, p);
+  v = [1]; n = bothv(v, v);
+  println("{r} {p.x} | {n} {v}");
+}

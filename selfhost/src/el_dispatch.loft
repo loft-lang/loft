@@ -2137,6 +2137,8 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   c = el::add_def(e, key, pos, el::DT_FUNCTION);
   for t in declared {
     at = el::attribute("d{t#index}", t);
+    // (Every parameter of a dynamic dispatcher is the compiler's, C23-R7.)
+    at.name_made = true;
     all_const = true;
     for m in every {
       if !(visible_attr(e, m, t#index) ?? el::attribute("", ir::TyVoid)).value_const {
@@ -2158,6 +2160,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   for h in hidden {
     fw = el::attribute("__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid);
     fw.value = h.value;
+    fw.name_made = true;
     e.b.data.definitions[c].attributes += [fw];
   }
   if ret_ref {
@@ -2182,13 +2185,13 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   vars = el_vars::new_vars(key, pos.file);
   dv: vector<integer> = [];
   for t in declared {
-    v = el_vars::add_variable(vars, "d{t#index}", t);
+    v = el_vars::add_variable(vars, "d{t#index}", t, el_vars::Made);
     el_vars::become_argument(vars, v);
     dv += [v];
   }
   fwd: vector<integer> = [];
   for h in hidden {
-    v = el_vars::add_variable(vars, "__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid);
+    v = el_vars::add_variable(vars, "__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid, el_vars::Made);
     el_vars::become_argument(vars, v);
     fwd += [v];
   }
@@ -2334,12 +2337,13 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   self_t = if raw_self_t is TyRefVar { ir::TyRefVar { inner: base_self_t } } else { base_self_t };
   args: vector<el_definitions::Argument> = [el_definitions::Argument { name: "self", typedef: self_t, constant: false, dflt: ir::NdNull }];
   for a in visible[..common] {
-    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull }];
+    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull, name_made: a.name_made }];
   }
   // (The arms write into the caller's buffers: the first implementation's hidden ones are the
   // dispatcher's own parameters, a text result's `___tret_N` added as any text function's is.)
+  // C23-R7 — the parameters from here on are the compiler's names.
   for a in hidden {
-    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull }];
+    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull, name_made: true }];
   }
   pos = el::pos_at(e, len(e.p.src) - 1);
   key = el_definitions::fn_key(e, name, args);
@@ -2373,7 +2377,7 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   vars = el_vars::new_vars(name, pos.file);
   av: vector<integer> = [];
   for a in args {
-    v = el_vars::add_variable(vars, a.name, a.typedef);
+    v = el_vars::add_variable(vars, a.name, a.typedef, el_vars::kind_of(a.name_made));
     el_vars::become_argument(vars, v);
     av += [v];
   }
@@ -2398,7 +2402,7 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   // (The between-passes return-buffer sweep finds the forwarded `__retbuf` and marks it hidden,
   // as a signature's own is.)
   for a in el::def(e, fd).attributes {
-    if a.name == "__retbuf" {
+    if a.name_made && a.name == "__retbuf" {
       e.b.data.definitions[fd].attributes[a#index].hidden = true;
     }
   }

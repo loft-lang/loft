@@ -6,6 +6,15 @@
 answer and runs under `probes/p5-user-operators/one.sh`, a cell with `// TODAY:` records what
 the build answers where the right answer waits on the ruling below.
 
+**What "a release" means for the steps held here (owner, 2026-12-10).**  A daily release counts
+([RELEASE.md § Release cadence](../../RELEASE.md#release-cadence)): a step held "for the release
+after" or "until a release carries it" may go once a daily build carries the step before it.  The PR of 2026-12-10 is that daily
+build for C23: after it the libraries' direction is settled, and the held steps continue on
+2026-12-11 —
+C23-R9's second half (`c#next` steps), the old `fn` hook spelling with its
+`hook-written-as-fn` advice, the unmarked `test_*` fallback with its `test-by-name` advice,
+and the libraries and consumers taking `#test` and `operator drop`.
+
 ## The question
 
 The owner (2026-12-09): *"we currently leak an internal detail in the fn OpDrop people can

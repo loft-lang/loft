@@ -1274,11 +1274,25 @@ impl Run<'_> {
         if !st.shapes.active() {
             return;
         }
+        // A node `f` minted is the store of the path that answers it: on another alternative's
+        // path (a callee that may answer null, or an argument's store) nothing was made, so it
+        // ends there instead of standing live with no name on it
+        // (`LOFT_RECORDS_SHAPES_NO_ALT_MINT_END=1` keeps it in every alternative).
+        let keep_mints =
+            crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_ALT_MINT_END").is_some());
         self.shapes_map(st, |run, mut g| {
+            let before = g.nodes.len();
             let alts = f(run, &mut g);
             alts.into_iter()
                 .map(|t| {
                     let mut h = g.clone();
+                    if !keep_mints {
+                        for n in before..h.nodes.len() {
+                            if u16::try_from(n).map_or(true, |m| t != Tgt::Node(m)) {
+                                h.nodes[n].freed = FREED;
+                            }
+                        }
+                    }
                     h.names.insert(RESULT, t);
                     h
                 })

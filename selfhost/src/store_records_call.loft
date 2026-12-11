@@ -441,7 +441,7 @@ fn remint_ends_placed(r: Run, st: State, x: integer, kept: vector<Pt>) {
       for ve in st.vars {
         rv = ve.v;
         r_link = rv >= 0 && rv < len(vars) && (binds::base(vars[rv]!.type_def[0] ?? ir::TyVoid) is TyRefVar);
-        rnm = var_name(r, rv);
+        rnm = run_label(r, rv);
         if rv != x && pts_has(ve.pts, p_sk) && !r_link
             && (!rnm.starts_with("__") || rnm.starts_with("___ret_join_")) {
           gone = iset_add(gone, rv);
@@ -601,7 +601,9 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       if len(held_ks) == 1 && len(named) > 0 {
         p0 = pt_store(held_ks[0]!);
         one = true;
-        for p in held { if !pt_eq(p, p0) { one = false; } }
+        // A null fn-ref releases nothing: standing it down where it may be null changes nothing.
+        null_ok = !env_on("LOFT_RECORDS_NO_DETACH_NULL");
+        for p in held { if !pt_eq(p, p0) && !(null_ok && p.kind == PT_NULL) { one = false; } }
         for p in named { if !pt_eq(p, p0) { one = false; } }
       }
       same = len(held) > 0 && pts_eq(held, named);
@@ -885,7 +887,7 @@ fn native_answer(r: Run, call_nid: integer, d: integer, vals: vector<Val>, s: St
   deps = own::depend_of(ret);
   viewed: vector<integer> = [];
   for p in deps {
-    if p >= 0 && p < len(def.attributes) && !def.attributes[p]!.name.starts_with("__") {
+    if p >= 0 && p < len(def.attributes) && !own::attr_label(def.attributes[p]!).starts_with("__") {
       viewed += [p];
     }
   }
@@ -1135,7 +1137,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         for ve in s.vars {
           if ve.v != f_var && pts_has(ve.pts, p_rk) {
             is_refvar = ve.v < len(vars) && (binds::base(vars[ve.v]!.type_def[0] ?? ir::TyVoid) is TyRefVar);
-            is_rec_nm = ve.v < len(vars) && store_records_decide::is_record_name_str(vars[ve.v]!.name);
+            is_rec_nm = ve.v < len(vars) && store_records_decide::is_record_name_str(own::label_of(vars[ve.v]!));
             if ve.v >= len(vars) || iset_has(r.released_records, ve.v) || !(is_rec_nm || is_refvar) {
               other_holds = true;
             }
@@ -1418,7 +1420,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       relayed: integer? = null;
       f_me = r.b.data.definitions[r.d_nr]!.variables;
       if wv != null && wv! >= 0 && wv! < len(f_me.variables) && f_me.variables[wv!]!.argument {
-        wnm = f_me.variables[wv!]!.name;
+        wnm = own::label_of(f_me.variables[wv!]!);
         ok = if wnm == "__closure" {
           !env_on("LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM")
         } else {
@@ -1428,7 +1430,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       }
       if len(held) == 0 && relayed != null {
         off = const_offset(args, 1);
-        wnm = f_me.variables[relayed!]!.name;
+        wnm = own::label_of(f_me.variables[relayed!]!);
         pt = if off != null && wnm != "__closure" { pt_slot(relayed!, off!) } else { pt_param(relayed!) };
         Val { pts: [pt], corr: [] }
       } else if len(held) == 0 {

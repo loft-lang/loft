@@ -587,7 +587,9 @@ impl Parser {
                 }
                 // A name that is already a local keeps meaning that local in the body; a new
                 // one is bound, and counted read, so the recovery adds no lint of its own.
-                if !self.vars.name_exists(&pattern_name)
+                if !self
+                    .vars
+                    .name_exists(crate::variables::VarName::written(&pattern_name))
                     && let Some(v) = self.bind_root_capture(
                         &pattern_name,
                         &subject_val,
@@ -919,7 +921,7 @@ impl Parser {
                 let mut shared: std::collections::HashMap<String, (u16, Type)> = name_aliases
                     .iter()
                     .filter_map(|(name, _)| {
-                        let vn = self.vars.var(name);
+                        let vn = self.vars.var(crate::variables::VarName::written(name));
                         (vn != u16::MAX).then(|| (name.clone(), (vn, self.vars.tp(vn).clone())))
                     })
                     .collect();
@@ -1111,9 +1113,11 @@ impl Parser {
             // create its own alias for the same field name.
             for (name, old) in name_aliases.drain(..) {
                 if let Some(old_nr) = old {
-                    self.vars.set_name(&name, old_nr);
+                    self.vars
+                        .set_name(crate::variables::VarName::written(&name), old_nr);
                 } else {
-                    self.vars.remove_name(&name);
+                    self.vars
+                        .remove_name(crate::variables::VarName::written(&name));
                 }
             }
 
@@ -2284,7 +2288,7 @@ impl Parser {
         if self.context == u32::MAX {
             return u16::MAX;
         }
-        let before = self.vars.var(name);
+        let before = self.vars.var(crate::variables::VarName::written(name));
         // The variable's OWN name must differ from the spelling (`e#1`, never `e`): the arm's
         // end re-points the spelling, and a lookup by the variable's own name — the return
         // buffer a local becomes is a hidden attribute found by it — must still reach it.
@@ -2292,7 +2296,9 @@ impl Parser {
         if id == name {
             id = self.vars.loop_binding(name);
         }
-        let v = self.vars.loop_variable(&id, tp, &mut self.lexer);
+        let v =
+            self.vars
+                .loop_variable(crate::variables::VarName::written(&id), tp, &mut self.lexer);
         if v != u16::MAX {
             // A capture, not a bind: `@FR-B-Copy` leaves it out (`@FR-P-Cap-View`).
             self.vars.pattern_captures.insert(v);
@@ -2310,7 +2316,9 @@ impl Parser {
     /// Unrecorded, the first such write was recorded as the binding there and the read after
     /// the block was refused as out of scope (loft#2401).  Answers what the spelling named.
     pub(super) fn name_capture(&mut self, spelling: &str, v: u16) -> Option<u16> {
-        let before = self.vars.set_name(spelling, v);
+        let before = self
+            .vars
+            .set_name(crate::variables::VarName::written(spelling), v);
         self.record_binding(v);
         before
     }
@@ -2326,9 +2334,12 @@ impl Parser {
         for (name, before) in frame.into_iter().rev() {
             match before {
                 Some(v) => {
-                    self.vars.set_name(&name, v);
+                    self.vars
+                        .set_name(crate::variables::VarName::written(&name), v);
                 }
-                None => self.vars.remove_name(&name),
+                None => self
+                    .vars
+                    .remove_name(crate::variables::VarName::written(&name)),
             }
         }
     }
@@ -2344,6 +2355,21 @@ impl Parser {
     /// the tag) and an absent payload tested present, on both backends.  Any other field
     /// reads as `get_field` has it.
     pub(super) fn pattern_field_value(&mut self, d_nr: u32, attr: usize, subject: Value) -> Value {
+        // `@FR-L-FieldCall` — a pattern binding of a closure field is a second name for the
+        // record the struct or variant holds, as `g = h.f` is.
+        if !self.first_pass
+            && matches!(self.data.attr_type(d_nr, attr).base(), Type::Function(..))
+            && self.fn_ref_field_is_split(d_nr, attr)
+        {
+            let field = self.data.attr_name(d_nr, attr).clone();
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the closure in field `{field}` cannot be bound by a pattern: a binding would \
+                 outlive the record that holds it — match the field as `{field}: _` and call it \
+                 as `.{field}(…)` on the matched value"
+            );
+        }
         let mut read = self.get_field(d_nr, attr, subject);
         let mut slot_tp = self.data.attr_type(d_nr, attr);
         self.read_through_tag(&mut read, &mut slot_tp);

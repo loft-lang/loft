@@ -414,7 +414,7 @@ CI_LIVE_GATES = $$( n=0; seen=""; for f in .ci-running ../*/.ci-running; do [ -f
 # mostly contention), best of two runs, and prints what drifted.  `speed-discover`
 # is the wide parallel pass that finds which tests deserve an annotation.
 # Nothing here fails: correctness fails a build, speed is what you read.
-.PHONY: wide-ledger wide-ledger-bless c-sweep c-lint-census seed seed-check gate-census speed profile profile-corpus speed-gate interp-gap janitor-install reason-census rewrite-census rewrite-census-bless walk-census walk-census-bless decline-census speed-discover speed-bless sweep-scratch sweep-target claims fences sections
+.PHONY: wide-ledger wide-ledger-bless c-sweep c-lint-census seed seed-check gate-census speed profile profile-corpus speed-gate interp-gap janitor-install reason-census rewrite-census rewrite-census-bless alloc-census alloc-census-bless walk-census walk-census-bless decline-census speed-discover speed-bless sweep-scratch sweep-target claims fences sections
 
 sweep-scratch:  ## Reclaim loft's scratch: dead-process native artefacts, aged test caches, old sessions
 	@# What loft writes to a temp dir and what removes it — RUN_BOUNDS.md § Scratch hygiene.
@@ -476,6 +476,12 @@ worst:  ## The worst routines of the last complete runs (interp-gap, perf-portal
 rewrite-census-bless:  ## Record the current rewrite counts as the baseline (a deliberate decline)
 	cargo build --release --bin loft -q
 	python3 scripts/rewrite_census.py --bless
+alloc-census:  ## Fail when a bench routine asks more of the OS heap once warm than its row says, or than it did at BASE (default origin/main; ARGS="--libs" adds the library benches)
+	cargo build --release --bin loft -q
+	python3 bench/portal/alloc_steady.py --check --ratchet-vs $(or $(BASE),origin/main) $(ARGS)
+alloc-census-bless:  ## Record what every bench routine asks of the OS heap as the table (in-repo and library benches)
+	cargo build --release --bin loft -q
+	python3 bench/portal/alloc_steady.py --libs --bless
 walk-census:  ## Fail when a selfhost entry program leaves a loop on the walk table it did not before (R-WalkPlain; a PR step)
 	cargo build --release --bin loft -q
 	python3 scripts/walk_census.py
@@ -2161,6 +2167,8 @@ ci: ci-guard
 	./target/release/loft cache warm --from tests >> result.txt 2>&1 && \
 	./target/debug/loft cache warm --from tests >> result.txt 2>&1 && \
 	python3 scripts/rewrite_census.py >> result.txt 2>&1 && \
+	python3 bench/portal/alloc_steady.py --self-test >> result.txt 2>&1 && \
+	python3 bench/portal/alloc_steady.py --check --sites 0 --ratchet-vs origin/main >> result.txt 2>&1 && \
 	{ gates=$(CI_LIVE_GATES); jobs=$$(( $(CI_NPROC) / $${gates:-1} )); memjobs=$(CI_MEM_JOBS); [ -n "$$memjobs" ] && [ "$$memjobs" -lt "$$jobs" ] && jobs=$$memjobs; if [ $$jobs -lt 2 ]; then jobs=2; fi; export NEXTEST_TEST_THREADS=$$jobs; export LOFT_NATIVE_BACKEND=$(NATIVE_BACKEND); } && \
 	{ first=$$(scripts/nextest_priority.sh 2>>result.txt); echo "make ci: tests on $$jobs thread(s), $$gates gate(s) live$${first:+; the changed subjects run first}; stopping after $(CI_MAX_FAIL) failure(s)" >> result.txt; } && \
 	{ sel=$$(python3 scripts/gate_ledger.py plan 2>>result.txt); \

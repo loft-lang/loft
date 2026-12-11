@@ -18,6 +18,7 @@ use el;
 use el_ir;
 use el_types;
 use el_vars;
+use own;
 use opt_length;
 
 struct RefHoist {
@@ -567,7 +568,7 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
         for a in args {
           match el_ir::unspan(a) {
             NdVar { n: bv } => {
-              if bv >= 0 && bv < len(f.variables) && starts_with(f.variables[bv]!.name, "__ref") {
+              if bv >= 0 && bv < len(f.variables) && starts_with(own::var_label(f, bv), "__ref") {
                 walk_assigned(w, bv);
               }
             },
@@ -585,7 +586,7 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
 }
 
 fn ref_hidden(f: ir::Function, v: integer) -> boolean {
-  nm = f.variables[v]!.name;
+  nm = own::var_label(f, v);
   starts_with(nm, "__") || starts_with(nm, "_elm")
 }
 
@@ -804,7 +805,7 @@ fn value_home(e: el::El, f: ir::Function, val: ir::Node) -> integer {
       if !starts_with(el::def(e, def_nr).name, "Op") {
         for a in rev(args) {
           match el_ir::unspan(a) {
-            NdVar { n: bv } => if starts_with(f.variables[bv]!.name, "__ref") { return bv; },
+            NdVar { n: bv } => if starts_with(own::var_label(f, bv), "__ref") { return bv; },
             _ => {}
           }
         }
@@ -1017,7 +1018,7 @@ fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
     return;
   }
   buf = match el_ir::unspan(args[-1]!) { NdVar { n: bv } => bv, _ => -1 };
-  if buf < 0 || buf >= len(f.variables) || !starts_with(f.variables[buf]!.name, "__ref_") {
+  if buf < 0 || buf >= len(f.variables) || !starts_with(own::var_label(f, buf), "__ref_") {
     return;
   }
   ch_b: vector<integer> = [];
@@ -1150,7 +1151,7 @@ fn walk_call_holders(e: el::El, w: RefWalk, callee: integer, args: vector<ir::No
   for ha in args {
     i = ha#index;
     h = walk_root(e, ha);
-    if h < 0 || h >= len(f.variables) || starts_with(f.variables[h]!.name, "__ref_") {
+    if h < 0 || h >= len(f.variables) || starts_with(own::var_label(f, h), "__ref_") {
       continue;
     }
     for ma in args {
@@ -1335,7 +1336,7 @@ fn store_binds(e: el::El, vars: ir::Function, n: ir::Node, v: integer) -> intege
           NdCall { def_nr, args } => {
             if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
               match el_ir::unspan(args[0]!) {
-                NdVar { n: db } => { if starts_with(vars.variables[db]!.name, "__vdb_") { c += 1; } },
+                NdVar { n: db } => { if starts_with(own::var_label(vars, db), "__vdb_") { c += 1; } },
                 _ => {}
               }
             }
@@ -1429,7 +1430,7 @@ fn self_feeding_call(e: el::El, vars: el_vars::Vars, stmt: ir::Node) -> vector<i
       buf = -1;
       for a in args {
         match el_ir::unspan(a) {
-          NdVar { n: w } => { if vars.vars[w].caller_hidden_buf && starts_with(el_vars::name_of(vars, w), "__ref_") { buf = w; } },
+          NdVar { n: w } => { if vars.vars[w].caller_hidden_buf && starts_with(el_vars::label(vars, w), "__ref_") { buf = w; } },
           _ => {}
         }
       }
@@ -1503,7 +1504,7 @@ fn member_writes(e: el::El, code: ir::Node, p: integer, aliases: vector<integer>
   hit = match el_ir::unspan(code) {
     NdCall { def_nr, args } => {
       callee = el::def(e, def_nr);
-      if starts_with(callee.name, "n___lambda_") {
+      if starts_with(ir::def_label(callee), "n___lambda_") {
         return true;
       }
       first = opt_length::writes_first(callee.name);

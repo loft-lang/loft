@@ -567,6 +567,12 @@ fn epilogue(w: W, ind: integer) {
   for t in w.split_tabs {
     line(w, ind, "loft_stab_free(cx, &st{t.var});");
   }
+  // `(R-Transient)`: a site that marked the arena gives the mark back when it returns — the
+  // root's free, which the IR spells as its backing store's (`tr_frame_marked`).  A twin's
+  // answer is built after its own mark, so a twin keeps it.
+  if w.tr.any && !w.tr.builds && cgen_transient::has_roots(w.tr) {
+    line(w, ind, "loft_ta_back(cx, loft_tmf);");
+  }
   line(w, ind, EPILOGUE_MARK);
 }
 

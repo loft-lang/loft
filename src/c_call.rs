@@ -263,7 +263,7 @@ pub fn register(state: &mut crate::state::State, data: &crate::data::Data) {
         let loft_params: Vec<crate::data::Type> = def
             .attributes()
             .iter()
-            .filter(|a| !a.name.starts_with("__") && !a.name.starts_with('#'))
+            .filter(|a| !a.label().starts_with("__") && !a.name.starts_with('#'))
             .map(|a| a.typedef.clone())
             .collect();
         // A declaration whose shapes do not fit was already reported at the

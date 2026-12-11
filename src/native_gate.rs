@@ -63,7 +63,7 @@ pub fn scalar_dispatchable(data: &Data) -> HashSet<u32> {
                     .attributes()
                     .iter()
                     // skip synthetic / hidden params (`__closure`, work buffers, …)
-                    .filter(|a| !a.name.starts_with("__"))
+                    .filter(|a| !a.label().starts_with("__"))
                     .all(|a| is_scalar_type(&a.typedef))
         })
         .collect()

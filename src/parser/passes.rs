@@ -784,7 +784,7 @@ impl Parser {
 
     fn local_record_tuple_elems(&self, context: u32, local: &str) -> Option<Vec<Type>> {
         let vars = &self.data.def(context).variables;
-        let v = vars.var(local);
+        let v = vars.var(crate::variables::VarName::written(local));
         if v == u16::MAX {
             return None;
         }
@@ -884,7 +884,7 @@ impl Parser {
                 {
                     continue;
                 }
-                let (name, elems) = (attr.name.clone(), elems.clone());
+                let (name, kind, elems) = (attr.name.clone(), attr.name_kind(), elems.clone());
                 let linked = self.ref_var_type(Type::Tuple(elems));
                 let Type::RefVar(target) = &linked else {
                     continue;
@@ -895,7 +895,7 @@ impl Parser {
                 crate::typedef::lay_out_late(&mut self.data, &mut self.database, *t);
                 self.data.definitions[d as usize].attributes[a].typedef = linked.clone();
                 let vars = &mut self.data.definitions[d as usize].variables;
-                let v = vars.var(&name);
+                let v = vars.var(crate::variables::VarName::new(&name, kind));
                 if v != u16::MAX {
                     vars.set_type(v, linked);
                 }
@@ -978,7 +978,7 @@ impl Parser {
             let attrs = self.data.attributes(d);
             let harmful = before.iter().any(|&j| {
                 (j as usize) < attrs
-                    && !self.data.attr_name(d, j as usize).starts_with("__")
+                    && !self.data.attr_label(d, j as usize).starts_with("__")
                     && !after.contains(&j)
             });
             let def = self.data.def(d);
@@ -1285,7 +1285,7 @@ impl Parser {
                 || def.is_operator()
                 || !def.rust().is_empty()
                 || !def.native().is_empty()
-                || def.name().starts_with("n___lambda_")
+                || def.label().starts_with("n___lambda_")
             {
                 continue;
             }
@@ -1300,6 +1300,7 @@ impl Parser {
                 continue;
             }
             let name = vars.name(v).to_string();
+            let name_made = vars.made(v);
             if def.attr_names.contains_key(&name) {
                 continue;
             }
@@ -1307,6 +1308,7 @@ impl Parser {
                 .data
                 .add_attribute(&mut self.lexer, d, &name, buf_tp.clone());
             self.data.definitions[d as usize].attributes[a].hidden = true;
+            self.data.definitions[d as usize].attributes[a].name_made = name_made;
             let f = &mut self.data.definitions[d as usize].variables;
             f.mark_nullable_text_buffer(v);
             f.set_type(v, buf_tp.clone());
@@ -1371,7 +1373,7 @@ impl Parser {
                     continue;
                 }
                 let def = self.data.def(*caller);
-                if def.pub_visible || def.name().starts_with("n___lambda_") {
+                if def.pub_visible || def.label().starts_with("n___lambda_") {
                     continue;
                 }
                 let flag_name = format!("__brk_{param}");
@@ -1380,6 +1382,7 @@ impl Parser {
                     self.data
                         .add_attribute(&mut self.lexer, *caller, &flag_name, flag_tp.clone());
                 self.data.definitions[*caller as usize].attributes[a].hidden = true;
+                self.data.definitions[*caller as usize].attributes[a].name_made = true;
                 let f = &mut self.data.definitions[*caller as usize].variables;
                 let v = f.add_temp_var(&flag_name, &flag_tp);
                 if v != u16::MAX {
@@ -1472,7 +1475,7 @@ impl Parser {
                 def.returned().ret_promo_base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             );
-            if def.name().starts_with("n___lambda_")
+            if def.label().starts_with("n___lambda_")
                 && !self.adopted_ret_defs.contains(&d)
                 && !delivers_a_collection
                 && !delivers_a_record
@@ -1510,6 +1513,7 @@ impl Parser {
                 .data
                 .add_attribute(&mut self.lexer, d, "__retbuf", ret.clone());
             self.data.definitions[d as usize].attributes[a].hidden = true;
+            self.data.definitions[d as usize].attributes[a].name_made = true;
             let f = &mut self.data.definitions[d as usize].variables;
             let v = f.add_temp_var("__retbuf", &ret);
             if v != u16::MAX {
@@ -1596,11 +1600,12 @@ impl Parser {
             // and appended at the end.  Unrecognised, every `for (a, b) in v par(…)` stopped
             // the compiler with this assertion on both backends, while the `code!` harness,
             // which does not run H5, kept its tests green (loft#1802's matrix).
+            let label = self.data.def(d as u32).label();
             let lazy_par_wrapper = matches!(dt, DefType::Function)
-                && (name.starts_with("__par_destructure_w_")
-                    || name.starts_with("__par_nullable_w_")
-                    || name.starts_with("__par_linked_w_")
-                    || name.starts_with("__par_narrow_w_"));
+                && (label.starts_with("__par_destructure_w_")
+                    || label.starts_with("__par_nullable_w_")
+                    || label.starts_with("__par_linked_w_")
+                    || label.starts_with("__par_narrow_w_"));
             // The ninth: a function VALUE's twin of an out-of-line place return
             // (`Parser::fn_value_def`, `__pv_<fn>`) — pass-2-only by design: whether the callee
             // hands back a child's slot is decided where its body is parsed, which pass 1 may
@@ -1653,6 +1658,7 @@ impl Parser {
             if c2 > c1 {
                 for a in c1..c2 {
                     let n = self.data.attr_name(d as u32, a);
+                    let label = self.data.attr_label(d as u32, a);
                     // A heap RETURN buffer is NOT on this list, and #675 is why it does
                     // not need to be: `__ref_N` / `__retbuf` growth in pass 2 was a real
                     // divergence (`glb`'s `-> Vec3` is `Unknown` at pass-1 signature time,
@@ -1661,7 +1667,7 @@ impl Parser {
                     // the passes, where every type IS resolved.  This assert stayed strict
                     // through that fix, which is what proves the fix rather than a hole.
                     assert!(
-                        n == "__closure" || n.starts_with("__work_"),
+                        label == "__closure" || label.starts_with("__work_"),
                         "H5 two-pass contract: def `{}` (#{d}) grew a pass-2-only \
                          attribute `{n}` (pass1={c1}, pass2={c2}) that is not a \
                          documented lazy append — a real cross-pass divergence",
@@ -1676,7 +1682,7 @@ impl Parser {
                     // caller is already lowered iff it is this def itself or a def
                     // parsed before it, so that is the condition to reject.
                     assert!(
-                        !n.starts_with("__work_") || !self.h5_has_lowered_caller(d as u32),
+                        !label.starts_with("__work_") || !self.h5_has_lowered_caller(d as u32),
                         "H5 two-pass contract: def `{}` (#{d}) grew a pass-2-only \
                          work buffer `{n}` (pass1={c1}, pass2={c2}) AFTER a call to it \
                          had already been lowered — the call now passes {c1} arguments \
@@ -3140,7 +3146,7 @@ impl MemberWalk<'_> {
         let hit = match code.unspan() {
             Value::Call(fn_nr, args) => {
                 let def = self.data.def(*fn_nr);
-                if def.name().starts_with("n___lambda_") {
+                if def.label().starts_with("n___lambda_") {
                     return true;
                 }
                 let attrs = def.attributes();

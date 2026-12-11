@@ -16,6 +16,7 @@ use narrow;
 use el_convert;
 use el_definitions;
 use el_trace;
+use diagnostics;
 use binds;
 use types;
 
@@ -552,7 +553,7 @@ pub fn hidden_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
 pub fn hidden_ref_arg(vars: el_vars::Vars, args: vector<ir::Node>) -> integer {
   if len(args) > 0 {
     match el_ir::unspan(el_ir::last(args)) {
-      NdVar { n } => { if starts_with(el_vars::name_of(vars, n), "__ref_") { return n; } },
+      NdVar { n } => { if starts_with(el_vars::label(vars, n), "__ref_") { return n; } },
       _ => {}
     }
   }
@@ -566,7 +567,7 @@ pub fn rename_onto(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
   // (A lambda's late buffer, reserved between the passes, is never renamed onto a local: Rust's
   // `ref_return` ran on the first pass, when the lambda had no buffer, and its delivery keeps
   // `__retbuf` — an early literal returned as built, a capture copied in.)
-  if starts_with(el::def(e, d).name, "n___lambda_") {
+  if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
     la = attr_nr(el::def(e, d), "__retbuf");
     lrt = el::def(e, d).returned[0];
     if la >= 0 && !el_types::deps(lrt).contains(la) {
@@ -577,6 +578,7 @@ pub fn rename_onto(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
   a = attr_nr(el::def(e, d), "__retbuf");
   el_trace::retpromo(e, vars, v, "Rename");
   e.b.data.definitions[d].attributes[a].name = el_vars::name_of(vars, v);
+  e.b.data.definitions[d].attributes[a].name_made = el_vars::made(vars, v);
   vars.vars[rb].argument = false;
   el_vars::set_skip_free(vars, rb, "ref_return");
   el_vars::become_argument(vars, v);
@@ -1059,6 +1061,44 @@ pub fn same_expression(a: ir::Node, b: ir::Node) -> boolean {
   }
 }
 
+// `Value::is_place_read` (`@FR-F-ParamRef`, `@FR-B-Ref-Lvalue`): a variable, a field or element
+// read off one, or a call answering a place (`-> &T`), so the read names a place of the caller.
+// A constant's element (`OpConstRef` at its root), a call's record and a literal's element are
+// no place.  Everything not named here is a computed value, and none of those is a place.
+pub fn is_place_read(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar => true,
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref {
+        return true;
+      }
+      nm = el::def(e, def_nr).name;
+      (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef") && len(args) > 0 && is_place_read(e, args[0]!)
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || len(bl.operators) < 2 {
+        return false;
+      }
+      i = len(bl.operators) - 2;
+      while i >= 0 {
+        match el_ir::unspan(bl.operators[i]!) {
+          NdSet { inner: rhs } => {
+            r = el_ir::unspan(rhs);
+            if r is NdCall || r is NdCallRef {
+              return is_place_read(e, r);
+            }
+          },
+          _ => {}
+        }
+        i -= 1;
+      }
+      false
+    },
+    _ => false
+  }
+}
+
 // The variable a projection place reads into (`w` of `w.a[i].p`), through repeatable
 // projections only (`is_repeatable_place`), or -1.
 pub fn place_root(e: el::El, n: ir::Node) -> integer {
@@ -1359,6 +1399,16 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       // A struct-enum field is the place itself, at the enum's store type.
       if el_types::struct_enum_def(ft) >= 0 {
         return el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(ft)).known_type }]);
+      }
+      // A function-valued field (a variant's payload field reaches here, `enum_field`) reads as
+      // `member_inner`'s fn arm does: its number, and its closure half — the child record of a
+      // field a capturing lambda is assigned to, else the null sentinel (`fn_ref_field_read`).
+      if ft is TyFunction {
+        ld = def.attributes[a]!.assigned_lambda_d_nr;
+        split = !e.first_pass && ld != el::NONE && ld >= 0 && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE;
+        fpos = match pos { NdInt { n: fpn } => fpn, _ => 0 };
+        half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
+        return el_ir::v_block([el::cl(e, "OpGetInt4", [r, pos]), half], el_types::without_deps(def.attributes[a]!.typedef[0]), "fn_ref_field_read");
       }
       if op == "" {
         el::refuse(e, "a field read of this type");
@@ -1685,7 +1735,7 @@ pub fn interface_default_fn(e: el::El, child_nr: integer) -> integer {
     return -1;
   }
   method = tail[us + 1..len(tail)];
-  key = iface_default_fn_name(el::def(e, iface_nr).name, arity, method);
+  key = el::made_key(iface_default_fn_name(el::def(e, iface_nr).name, arity, method), true);
   src = el::def(e, iface_nr).source;
   d = el::source_nr(e, src, key);
   if d >= 0 { d } else { el::any_source_nr(e, key) }
@@ -2594,14 +2644,14 @@ pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::No
   params = len(vars.vars);
   out = code;
   for p in 0..params {
-    if !vars.vars[p]!.argument || starts_with(el_vars::name_of(vars, p), "__") || !(el_types::base(el_vars::tp(vars, p)) is TyText) {
+    if !vars.vars[p]!.argument || starts_with(el_vars::label(vars, p), "__") || !(el_types::base(el_vars::tp(vars, p)) is TyText) {
       continue;
     }
     if sets(out, p) == 0 && !creates_stack_of(e, out, p) {
       continue;
     }
     nm = el_vars::name_of(vars, p);
-    shadow = el_vars::add_variable(vars, "__tp_{nm}", ir::TyText { dep: [] });
+    shadow = el_vars::add_variable(vars, "__tp_{nm}", ir::TyText { dep: [] }, el_vars::Made);
     out = rename_var(out, p, shadow);
     match out {
       NdBlock { block } => {
@@ -2619,7 +2669,7 @@ fn is_record_param_leaf(vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: x } => {
       b = el_types::base(el_vars::tp(vars, x));
-      vars.vars[x]!.argument && !starts_with(el_vars::name_of(vars, x), "__") && (b is TyReference || el_types::struct_enum_def(b) >= 0)
+      vars.vars[x]!.argument && !starts_with(el_vars::label(vars, x), "__") && (b is TyReference || el_types::struct_enum_def(b) >= 0)
     },
     _ => false
   }
@@ -2914,8 +2964,12 @@ pub fn pattern_bind(vars: el_vars::Vars, name: text, tp: ir::TypeT, names: vecto
   // (A capture the return buffer was renamed onto on the first pass is that hidden parameter
   // now: the same variable, as Rust's function keeps its variables across passes.)
   existing = el_vars::var(vars, id);
-  bv = if existing >= 0 && vars.vars[existing]!.argument { existing } else { el_vars::loop_variable(vars, id, tp) };
+  bv = if existing >= 0 && vars.vars[existing]!.argument { existing } else { el_vars::loop_variable(vars, id, tp, el_vars::Written) };
   el_vars::set_defined(vars, bv);
+  // A capture, not a bind: `@FR-B-Copy` leaves it out (`@FR-P-Cap-View`).
+  if bv >= 0 && !vars.pattern_captures.contains(bv) {
+    vars.pattern_captures += [bv];
+  }
   names += [el_vars::VarName { name: name, nr: el_vars::var(vars, name) }];
   el_vars::set_name(vars, name, bv);
   bv
@@ -2973,7 +3027,7 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
   // `ended_spelling`: a spelling whose earlier binding has ended names that binding again once
   // the loop's body is read (`restore_loop_spelling`, in `pop_loop`).
   prior = el_vars::var(vars, src_id);
-  lv = el_vars::loop_variable(vars, id, t);
+  lv = el_vars::loop_variable(vars, id, t, el_vars::loop_kind(vars, id));
   if src_id != "_" && prior >= 0 && prior != lv && el_vars::binding_ended(vars, prior) {
     vars.loop_spellings += [el_vars::LoopSpelling { lv: lv, name: src_id, prior: prior }];
   }
@@ -3717,7 +3771,9 @@ pub fn has_bound_for_method(e: el::El, method: text, holder: integer, arity: int
 
 // `Parser::call_op_as`, the builtin-operator path: the first `Op<name>…` candidate whose
 // parameters take these arguments.
-pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+// `spelled` (`Parser::call_op_as`): the operator as the program wrote it, which a refusal names —
+// `+=` for a compound step that resolves `+`; empty for `op` itself.
+pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>, types: vector<ir::TypeT>, spelled: text = "") -> Ex {
   // An untyped operand is a callee the first pass has not met, or — on the second pass — a
   // construct already refused by name, which this refusal would only count again.
   for t in types {
@@ -3779,12 +3835,88 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   if e.first_pass && len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  written = if spelled == "" { op } else { spelled };
+  // `@FR-Op-Back` — a form on the program's own type is a call of its `operator` definition
+  // wherever that is written, and the first pass has not met the ones written further down;
+  // `@FR-Op-Def` checks a definition on the second pass.  So such a use is judged on the second
+  // pass, which knows every definition (`Parser::call_op_as`).
+  if e.first_pass && len(types) > 0 && programs_own_type(e, types[0]!) >= 0 {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  // An operand poisoned by a reported error: the error named the cause, and this would name a
+  // second one that is not there.
+  if len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 && diagnostics::error_count(e.diags) > 0 {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if len(types) == 2 || len(types) == 1 {
+    // `a > b` and `a >= b` are resolved as `b < a` and `b <= a`: the refusal names the
+    // operands in the order the author wrote them.
+    wt = if (written == ">" || written == ">=") && op != written && len(types) == 2 { [types[1]!, types[0]!] } else { types };
+    cure = operator_cure(e, written, wt);
+    on = if len(wt) == 2 { "'{el_convert::source_type_name(e, wt[0]!)}' and '{el_convert::source_type_name(e, wt[1]!)}'" } else { "'{el_convert::source_type_name(e, wt[0]!)}'" };
+    el::diag_error(e, -1, "No matching operator '{written}' on {on}{cure}");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   kinds = "";
   for t in types {
     kinds += if t#index > 0 { ", {type_kind(t)}" } else { type_kind(t) };
   }
   el::refuse(e, "an operator with no builtin candidate: {op} on {kinds}");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+// The form an operator spelled `spelled` on `n` operands backs (`@FR-Op-Back`); empty for none.
+fn operator_form_of(spelled: text, n: integer) -> text {
+  if n == 1 {
+    return if spelled == "-" { "negate" } else { "" };
+  }
+  if n != 2 {
+    return "";
+  }
+  match spelled {
+    "<" => "compare", "<=" => "compare", ">" => "compare", ">=" => "compare", "<=>" => "compare",
+    "+" => "plus", "+=" => "plus",
+    "-" => "minus", "-=" => "minus",
+    "*" => "times", "*=" => "times",
+    "/" => "divided_by", "/=" => "divided_by",
+    "%" => "remainder", "%=" => "remainder",
+    _ => ""
+  }
+}
+
+// A program's own type an operand names (a struct or an enum outside the standard library and
+// not a type variable's placeholder); -1 for any other.
+pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
+  d = match el_types::base(el_types::unlink(t)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+  if d < 0 || el::def(e, d).source == el::STD_SOURCE || el_types::is_type_var_placeholder(e, d) {
+    return -1;
+  }
+  d
+}
+
+// `Parser::operator_cure` (C132): what a program writes to give its own type the operator
+// `spelled`; empty when the left operand is not a program's type.
+fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
+  if len(types) == 0 || programs_own_type(e, types[0]!) < 0 {
+    return "";
+  }
+  t = el_convert::source_type_name(e, el_types::base(el_types::unlink(types[0]!)));
+  u = if len(types) > 1 { el_convert::source_type_name(e, el_types::base(el_types::unlink(types[1]!))) } else { t };
+  form = operator_form_of(spelled, len(types));
+  if form == "compare" && spelled != "<=>" {
+    return "; declare `operator compare(self: {t}, other: {u}) -> Ordering`";
+  }
+  if form == "negate" {
+    return "; declare `operator negate(self: {t}) -> …`";
+  }
+  if form != "" && form != "compare" {
+    return "; declare `operator {form}(self: {t}, other: {u}) -> …`";
+  }
+  // The reserved forms (@PLN182 Q10): a type will define these, and cannot yet.
+  if (len(types) == 2 && (spelled == "**" || spelled == "&" || spelled == "|" || spelled == "^" || spelled == "<<" || spelled == ">>")) || (len(types) == 1 && spelled == "~") {
+    return "; `{t}` cannot define '{spelled}' yet — call a named method";
+  }
+  ""
 }
 
 // `Parser::call_nr` for an operator candidate (`process_call_args` without a report): each
@@ -3794,7 +3926,7 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
 // `OpEqInt` / `OpNeInt` not for an enum beside an integer.
 pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
   def = el::def(e, d);
-  has_retbuf = len(def.attributes) == len(list) + 1 && def.attributes[-1]!.hidden && def.attributes[-1]!.name == "__retbuf";
+  has_retbuf = len(def.attributes) == len(list) + 1 && def.attributes[-1]!.hidden && def.attributes[-1]!.name_made && def.attributes[-1]!.name == "__retbuf";
   if len(def.attributes) != len(list) && !has_retbuf {
     return null;
   }

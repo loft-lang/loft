@@ -280,7 +280,7 @@ fn sr_collect_handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out:
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
         attrs = b.data.definitions[def_nr]!.attributes;
         for a in args {
-          if a#index < len(attrs) && attrs[a#index]!.name.starts_with("__retbuf") {
+          if a#index < len(attrs) && own::attr_label(attrs[a#index]!).starts_with("__retbuf") {
             vv = first_var([a], 0) ?? -1;
             if vv >= 0 && sr_handed_temp(f, vv) {
               res = iset_add(res, vv);

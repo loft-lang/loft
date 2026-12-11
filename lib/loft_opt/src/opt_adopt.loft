@@ -102,7 +102,7 @@ pub fn ret_adopt(b: ir::Bundle, d: integer) -> RetAdopt? {
           NdCall { def_nr, args } => {
             if def_name(b, def_nr) == "OpGetField" && len(args) > 0 && state[2]! < 0 {
               witness = loop_shape::var_of(loop_shape::unspan(args[0]));
-              if witness >= 0 && witness < len(f.variables) && f.variables[witness]!.name.starts_with("__vdb") && var < len(f.variables) && !f.variables[var]!.argument {
+              if witness >= 0 && witness < len(f.variables) && own::label_of(f.variables[witness]!).starts_with("__vdb") && var < len(f.variables) && !f.variables[var]!.argument {
                 state[2] = var;
                 state[3] = witness;
               }

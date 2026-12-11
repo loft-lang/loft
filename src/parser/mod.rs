@@ -1826,6 +1826,13 @@ pub struct Parser {
     // outer variable numbers captured by the most recently parsed lambda.
     // Consumed by try_fn_ref_call to mark them as read at call-injection time.
     pub(crate) last_closure_captured_vars: Vec<u16>,
+    /// `@FR-L-CapTuple` — per (pass, function, closure record local): the outer locals the
+    /// closure captured, so a tuple literal can tell two members that share one.
+    pub(crate) closure_captures: std::collections::HashMap<(bool, u32, u16), Vec<u16>>,
+    /// `@FR-L-CapFields` — per (function, host local): each closure field written and the shared
+    /// locals its closures captured, so a second field over one of them is refused.
+    pub(crate) field_closure_captures:
+        std::collections::HashMap<(u32, u16), Vec<(usize, Vec<u16>)>>,
     /// loft#1676 — per (function, local): how many closure builds captured it, and how many of
     /// those were yielded and took a copy (`yield_owned_closure`).  Equal counts mean the local
     /// is the generator's own again.
@@ -2770,6 +2777,8 @@ impl Parser {
             last_closure_work_var: u16::MAX,
             last_closure_alloc: None,
             last_closure_captured_vars: vec![],
+            closure_captures: std::collections::HashMap::new(),
+            field_closure_captures: std::collections::HashMap::new(),
             closure_capture_builds: std::collections::HashMap::new(),
             capture_records: std::collections::HashMap::new(),
             yield_copied_captures: std::collections::HashMap::new(),

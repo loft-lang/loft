@@ -70,13 +70,13 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
     el::refuse(e, why);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  root = el::lambda_root(el::def(e, e.context).name);
+  root = el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made);
   lk = el::lambda_take(e, root);
   nm = "n___lambda_{root}_{lk}";
   rec_nm = "__closure_{root}_{lk}";
   vars.lambdas += 1;
   vars.lambda_recs += [rec_nm];
-  if e.first_pass && el::def_nr(e, nm) < 0 {
+  if e.first_pass && el::made_nr(e, nm) < 0 {
     own: vector<text> = names;
     for pn in params {
       match e.p.nodes[pn] {
@@ -85,7 +85,7 @@ fn refuse_lambda(e: el::El, vars: el_vars::Vars, at: integer, params: vector<int
       }
     }
     cnames = captured_names(e, vars, body!, own);
-    ld = el::add_def(e, nm, el::pos_at(e, lambda_after(e, at, if ret != null { ret } else { ret_at }, body)), el::DT_FUNCTION);
+    ld = el::add_made_def(e, nm, el::pos_at(e, lambda_after(e, at, if ret != null { ret } else { ret_at }, body)), el::DT_FUNCTION);
     // Rust reads the refused lambda's body, so the lambdas nested in it are registered where they
     // are met, before this one's closure record (which follows the body's end).
     otyped: vector<el::Capture> = [];
@@ -158,7 +158,7 @@ fn first_pass_record(e: el::El, vars: el_vars::Vars, rec_nm: text, cnames: vecto
   rcaps: vector<el::Capture> = [];
   rwritten: vector<text> = [];
   for c in cnames {
-    cv = el_vars::var(vars, c);
+    cv = el_vars::program_var(vars, c);
     // (A name of an enclosing lambda's own: its parameter's declared type, which Rust's first
     // pass has; any other is untyped there too.)
     if cv < 0 {
@@ -240,8 +240,8 @@ fn register_nested_lambdas(e: el::El, vars: el_vars::Vars, n: integer, root: tex
               _ => {}
             }
           }
-          if e.first_pass && el::def_nr(e, nm) < 0 {
-            ld = el::add_def(e, nm, el::pos_at(e, lambda_after(e, lat, lret, lb)), el::DT_FUNCTION);
+          if e.first_pass && el::made_nr(e, nm) < 0 {
+            ld = el::add_made_def(e, nm, el::pos_at(e, lambda_after(e, lat, lret, lb)), el::DT_FUNCTION);
             register_nested_lambdas(e, vars, lb!, root, scope + own + scope_names(e, lb!), ntyped);
             ncap = names_captured_in(e, vars, lb!, own, scope);
             if len(ncap) > 0 {
@@ -260,7 +260,7 @@ fn register_nested_lambdas(e: el::El, vars: el_vars::Vars, n: integer, root: tex
                 e.b.data.definitions[ld].closure_record = rd;
               } else {
                 end = match e.p.nodes[lb!] { SBlock { end: be } => be, _ => 0 };
-                rd = el::add_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
+                rd = el::add_made_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
                 e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];
                 e.b.data.definitions[ld].closure_record = rd;
               }
@@ -301,7 +301,7 @@ fn names_captured_in(e: el::El, vars: el_vars::Vars, n: integer, own: vector<tex
   r: vector<text> = [];
   match e.p.nodes[n] {
     SName { name, member } => {
-      if member == "" && !own.contains(name) && ((el_vars::var(vars, name) >= 0 && !el_vars::binding_ended(vars, el_vars::var(vars, name))) || scope.contains(name)) {
+      if member == "" && !own.contains(name) && ((el_vars::program_var(vars, name) >= 0 && !el_vars::binding_ended(vars, el_vars::program_var(vars, name))) || scope.contains(name)) {
         r += [name];
       }
     },
@@ -364,7 +364,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       written: vector<text> = [];
       raw_caps = if e.context < 0 { [] } else { captured_names(e, vars, body!, own) };
       for c in raw_caps {
-        cv = el_vars::var(vars, c);
+        cv = el_vars::program_var(vars, c);
         oc: el::Capture? = if cv < 0 { outer_capture(e, c) } else { null };
         ct = if cv >= 0 { el_vars::tp(vars, cv) } else if oc != null { oc!.tp } else { ir::TyUnknown { n: 0 } };
         chd = -1;
@@ -415,11 +415,11 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if !boxable {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: written by it, of this type {type_kind(ct)}", ret_at: ret);
           }
-          withdrawn = e.first_pass && hidden_param(e, vars, cv) && !starts_with(c, "_") && match el_vars::tp(vars, cv) { TyRefVar { inner: wti } => el_types::base(wti) is TyText, _ => false };
+          withdrawn = e.first_pass && hidden_param(e, vars, cv) && !starts_with(el_vars::label(vars, cv), "_") && match el_vars::tp(vars, cv) { TyRefVar { inner: wti } => el_types::base(wti) is TyText, _ => false };
           if vars.vars[cv].argument && !withdrawn && (vars.vars[cv].value_const || el_vars::tp(vars, cv) is TyRefVar || hidden_param(e, vars, cv)) {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a parameter written by it", ret_at: ret);
           }
-          if starts_with(el::def(e, e.context).name, "n___lambda_") || starts_with(el::def(e, e.context).name, "__lambda_") {
+          if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a lambda's local written by a nested lambda", ret_at: ret);
           }
           written += [c];
@@ -456,7 +456,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
       // (`next_lambda_name`: numbered in the enclosing FUNCTION's sequence, a lambda inside a
       // lambda as its sibling — `__lambda_f_1` beside `__lambda_f_0`.)
-      root = if e.context < 0 { "" } else { el::lambda_root(el::def(e, e.context).name) };
+      root = if e.context < 0 { "" } else { el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made) };
       lk = el::lambda_take(e, root);
       nm = if root == "" { "__lambda_{lk}" } else { "__lambda_{root}_{lk}" };
       rec_nm = if root == "" { "__closure_{lk}" } else { "__closure_{root}_{lk}" };
@@ -474,9 +474,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.captures = caps;
       // (A lambda written into a fn field beside another shares that field's UNION record,
       // `unite_field_closure_records`: its captures are read at the union's positions.)
-      own_ld = el::def_nr(e, "n_{nm}");
+      own_ld = el::made_nr(e, "n_{nm}");
       united = if own_ld >= 0 && el::def(e, own_ld).closure_record != el::NONE { el::def(e, own_ld).closure_record } else { -1 };
-      e.closure_rec = if len(caps) > 0 && !e.first_pass { if united >= 0 { united } else { el::def_nr(e, rec_nm) } } else { -1 };
+      e.closure_rec = if len(caps) > 0 && !e.first_pass { if united >= 0 { united } else { el::made_nr(e, rec_nm) } } else { -1 };
       // `resolve_forward_captures`: a field pass 1 left `Unknown(0)` takes the capture's pass-2
       // type, and the record is laid out here, before the body reads it (`lay_out_late`).
       if e.closure_rec >= 0 {
@@ -501,13 +501,13 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         el_schema::lay_out_late(e, fr);
       }
       e.closure_var = -1;
-      key = el_definitions::parse_function(e, at, nm, params, ret, body, ret_const: ret_const, short_names: if short { names } else { [] }, hint: hint, short: short, ret_amp: ret_amp);
+      key = el_definitions::parse_function(e, at, nm, params, ret, body, made: true, ret_const: ret_const, short_names: if short { names } else { [] }, hint: hint, short: short, ret_amp: ret_amp);
       e.captures = saved_caps;
       e.closure_rec = saved_rec;
       e.closure_var = saved_var;
       e.context = ctx;
       e.type_vars = tvs;
-      d = if key == "" { -1 } else { el::def_nr(e, key) };
+      d = if key == "" { -1 } else { el::made_nr(e, key) };
       if d < 0 {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -547,7 +547,7 @@ fn rust_mutated_captures(e: el::El, d: integer, caps: vector<el::Capture>, body:
   cand: vector<text> = [for cc in caps { cc.name }];
   cp = -1;
   for x in f.variables {
-    if x.name == "__closure" {
+    if own::label_of(x) == "__closure" {
       cp = x#index;
     }
   }
@@ -654,14 +654,14 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   for c in caps {
     cells += [if written.contains(c.name) { el_cell::ensure_cell(e, c.tp, el::pos_at(e, end + 1)) } else { -1 }];
   }
-  rd = el::add_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
+  rd = el::add_made_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
   e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];
   for c in caps {
     ensure_tuple_defs(e, c.tp, el::pos_at(e, end + 1));
     ft = if cells[c#index]! >= 0 { ir::TyReference { n: cells[c#index]!, dep: [el_types::MARKER] } } else { closure_attr_type(e, c.tp) };
     // A text capture's field keeps the borrows (and nullability) of the local it was captured from.
-    if cells[c#index]! < 0 && el_types::base(c.tp) is TyText && el_vars::var(vars, c.name) >= 0 {
-      raw_ft = el_vars::tp(vars, el_vars::var(vars, c.name));
+    if cells[c#index]! < 0 && el_types::base(c.tp) is TyText && el_vars::program_var(vars, c.name) >= 0 {
+      raw_ft = el_vars::tp(vars, el_vars::program_var(vars, c.name));
       ft = match raw_ft { TyRefVar { inner: fri } => fri, _ => raw_ft };
     }
     e.b.data.definitions[rd].attributes += [el::attribute(c.name, ft)];
@@ -670,7 +670,7 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
     // RECORD beside its number, a hidden shared pointer.)
     if el_types::base(c.tp) is TyFunction {
       // (A local one capturing lambda was bound to shares that lambda's own record.)
-      fcv = el_vars::var(vars, c.name);
+      fcv = el_vars::program_var(vars, c.name);
       held_d = -1;
       if fcv >= 0 && !vars.vars[fcv].argument {
         for cb in vars.closure_bound {
@@ -738,7 +738,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     }
     return ex(ir::NdNull, lambda_value_type(e, d));
   }
-  rd = el::def_nr(e, rec_nm);
+  rd = el::made_nr(e, rec_nm);
   // (A fn field's union record stands in for the lambda's own.)
   if el::def(e, d).closure_record >= 0 && el::def(e, d).closure_record != el::NONE {
     rd = el::def(e, d).closure_record;
@@ -770,7 +770,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   for c in ordered_caps {
     cslot = capture_slot(e, d, rd, c.name);
     oslot = capture_slot(e, e.context, e.closure_rec, c.name);
-    cv = el_vars::var(vars, c.name);
+    cv = el_vars::program_var(vars, c.name);
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
     if (cv < 0 && !relayed) || cv == vars.assign_target {
       continue;
@@ -807,10 +807,12 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     cslot = capture_slot(e, d, rd, c.name);
     oslot = capture_slot(e, e.context, e.closure_rec, c.name);
     a = attr_nr(el::def(e, rd), cslot);
-    cv = el_vars::var(vars, c.name);
+    cv = el_vars::program_var(vars, c.name);
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
     if cv >= 0 {
       el_vars::set_captured(vars, cv, "emit_lambda_code_in");
+      vars.cap_of_w += [w];
+      vars.cap_of_v += [cv];
     }
     if relayed {
       oa = attr_nr(el::def(e, e.closure_rec), oslot);
@@ -903,7 +905,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   // The block itself lists every parameter but the closure record — a text answer's hidden
   // `&text` buffer too — as `fn_ref_with_closure` types it; the value keeps the visible ones.
   bt = match ft {
-    TyFunction { args: _, result, dep, consts } => ir::TyFunction { args: [for a in el::def(e, d).attributes if a.name != "__closure" { a.typedef[0] ?? ir::TyVoid }], result: result, dep: dep, consts: consts },
+    TyFunction { args: _, result, dep, consts } => ir::TyFunction { args: [for a in el::def(e, d).attributes if own::attr_label(a) != "__closure" { a.typedef[0] ?? ir::TyVoid }], result: result, dep: dep, consts: consts },
     _ => ft
   };
   ex(el_ir::v_block(ops, bt, "fn_ref_with_closure"), ft)
@@ -912,11 +914,11 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
 // `Parser::fn_record_def` (loft#1869): the record type a captured function value's closure half
 // is typed with when the lambda it holds is a run-time fact; it owns nothing.
 pub fn fn_record_def(e: el::El, pos: ir::Position) -> integer {
-  d = el::def_nr(e, "__fn_record");
+  d = el::made_nr(e, "__fn_record");
   if d >= 0 {
     return d;
   }
-  d = el::add_def(e, "__fn_record", pos, el::DT_STRUCT);
+  d = el::add_made_def(e, "__fn_record", pos, el::DT_STRUCT);
   e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
   d
 }
@@ -1005,7 +1007,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
   val = x.code;
   vt = x.tp;
   if op != "=" {
-    r = call_op(e, vars, op[..-1], [cur.code, x.code], [cur.tp, x.tp]);
+    r = call_op(e, vars, op[..-1], [cur.code, x.code], [cur.tp, x.tp], spelled: op);
     if el_types::is_unknown(r.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -1028,8 +1030,8 @@ fn forward_capture(e: el::El, vars: el_vars::Vars, c: text) -> boolean {
   if e.context < 0 {
     return false;
   }
-  froot = el::lambda_root(el::def(e, e.context).name);
-  rd = el::def_nr(e, "__closure_{froot}_{el::lambda_peek(e, froot)}");
+  froot = el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made);
+  rd = el::made_nr(e, "__closure_{froot}_{el::lambda_peek(e, froot)}");
   if rd < 0 {
     return false;
   }
@@ -1123,7 +1125,7 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
       // (`published_ret_type`: the closure is a borrow only where the tail READS it — a place,
       // or a join with a place arm, `tail_is_a_place` / `tail_joins_with_a_place`.)
       ptail = tail_place(e, def.code[0] ?? ir::NdNull);
-      kept = [for x in el_types::deps(result) if (def.attributes[x] == null && ptail || def.attributes[x] != null && !def.attributes[x]!.hidden && (def.attributes[x]!.name != "__closure" || ptail)) { x }];
+      kept = [for x in el_types::deps(result) if (def.attributes[x] == null && ptail || def.attributes[x] != null && !def.attributes[x]!.hidden && (own::attr_label(def.attributes[x]!) != "__closure" || ptail)) { x }];
       if len(kept) == len(el_types::deps(result)) {
         return t;
       }
@@ -1184,7 +1186,7 @@ pub fn closure_fn_type(e: el::El, d: integer) -> ir::TypeT {
     TyFunction { args, result, dep, consts } => {
       na = args;
       def = el::def(e, d);
-      if len(def.attributes) > 0 && def.attributes[-1]!.name == "__closure" && len(na) == len(def.attributes) {
+      if len(def.attributes) > 0 && own::attr_label(def.attributes[-1]!) == "__closure" && len(na) == len(def.attributes) {
         na = na[0..len(na) - 1];
       }
       ir::TyFunction { args: na, result: result, dep: dep, consts: consts }
@@ -1291,7 +1293,7 @@ pub fn rebind_split_unforced(e: el::El, vars: el_vars::Vars, old: integer, t: ir
 // as its value, its spelling taken over until the enclosing block ends.
 pub fn rebind_after_block(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer) -> integer {
   name = rebind_spelling(vars, old);
-  nv = el_vars::add_variable(vars, rebind_own(e, vars, old, tok), el_types::unrewritten(t));
+  nv = el_vars::add_variable(vars, rebind_own(e, vars, old, tok), el_types::unrewritten(t), el_vars::var_kind(vars, old));
   el_vars::set_defined(vars, nv);
   el_vars::set_name(vars, name, nv);
   if len(vars.rebind_frames) > 0 {
@@ -1383,7 +1385,7 @@ pub fn captured_names(e: el::El, vars: el_vars::Vars, n: integer, own: vector<te
   r: vector<text> = [];
   match e.p.nodes[n] {
     SName { name, member } => {
-      if member == "" && !own.contains(name) && ((el_vars::var(vars, name) >= 0 && !el_vars::binding_ended(vars, el_vars::var(vars, name))) || outer_capture(e, name) != null) {
+      if member == "" && !own.contains(name) && ((el_vars::program_var(vars, name) >= 0 && !el_vars::binding_ended(vars, el_vars::program_var(vars, name))) || outer_capture(e, name) != null) {
         r += [name];
       }
     },
@@ -1568,7 +1570,7 @@ pub fn null_local_slot(e: el::El, vars: el_vars::Vars, v_nr: integer) -> vector<
         return [];
       }
       home = deps[0]!;
-      if home < 0 || home >= len(vars.vars) || !starts_with(el_vars::name_of(vars, home), "__ref_") {
+      if home < 0 || home >= len(vars.vars) || !starts_with(el_vars::label(vars, home), "__ref_") {
         return [];
       }
       match el_types::base(el_vars::tp(vars, home)) {
@@ -1721,7 +1723,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
 pub fn captured_name(e: el::El, vars: el_vars::Vars, n: integer, own: vector<text>) -> text {
   match e.p.nodes[n] {
     SName { name, member } => {
-      if member == "" && !own.contains(name) && el_vars::var(vars, name) >= 0 {
+      if member == "" && !own.contains(name) && el_vars::program_var(vars, name) >= 0 {
         return name;
       }
     },

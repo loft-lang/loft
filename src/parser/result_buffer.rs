@@ -240,6 +240,7 @@ impl Parser {
             .add_attribute(&mut self.lexer, def_nr, &name, buf_tp);
         let attr = &mut self.data.definitions[def_nr as usize].attributes[attr_nr];
         attr.hidden = true;
+        attr.name_made = self.vars.made(buf);
         attr.work_buffer = true;
         self.vars.become_argument(buf);
         self.vars.retire_work_buffer_ref(buf);
@@ -307,7 +308,7 @@ pub(super) fn result_refs(def: &crate::data::Definition) -> Vec<u16> {
                 && !vars.is_argument(r)
                 && !vars.is_inline_ref(r)
                 && !vars.is_skip_free(r)
-                && vars.name(r).starts_with("__ref_")
+                && vars.label(r).starts_with("__ref_")
                 && !vars.tp(r).peel_optional().1
                 && matches!(vars.tp(r).base(), Type::Vector(_, deps) if deps.is_empty())
         })

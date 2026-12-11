@@ -599,7 +599,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     branch_terminals(el_ir::unspan(l[-1]), terms);
     work = len(terms) > 0;
     for v in terms {
-      nm = el_vars::name_of(vars, v);
+      nm = el_vars::label(vars, v);
       if !nm.starts_with("__ref_") && !nm.starts_with("__rref_") {
         work = false;
       }
@@ -853,7 +853,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SChar { c } => ex(el::cl(e, "OpConvCharacterFromInt", [ir::NdInt { n: c }]), ir::TyCharacter),
     SBool { b } => ex(ir::NdBoolean { b: b }, ir::TyBoolean),
     SNull => ex(ir::NdNull, ir::TyNull),
-    SName { name, member, via } => tuple_field_copy(e, vars, n, el_ex_name::name_expression(e, vars, name, member, n == vars.read_into, copy_into: if n == vars.copy_into { vars.assign_target } else { -1 }, via: via)),
+    SName { name, member, via, made } => tuple_field_copy(e, vars, n, el_ex_name::name_expression(e, vars, name, member, n == vars.read_into, copy_into: if n == vars.copy_into { vars.assign_target } else { -1 }, via: via, made: made)),
     SAssign { at, fixed, op, target, e: rhs } => {
       // `parts = [] as vector<text>` where it first binds the local: the empty literal
       // declared at that type (a store of its own), as `parts: vector<text> = []` is.
@@ -869,7 +869,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // `@FR-L-CapRebind` with `@FR-O-Detach`: a whole rebind of a keyed local a live closure
       // captured — whatever its value's spelling — is preceded by the detach guard.
       if !e.first_pass && op == "=" {
-        tv = match e.p.nodes[target] { SName { name: tn, member: tm } => if tm == "" { el_vars::var(vars, tn) } else { -1 }, _ => -1 };
+        tv = match e.p.nodes[target] { SName { name: tn, member: tm, made: tmade } => if tm == "" { el_vars::var(vars, tn, el_vars::node_kind(tmade)) } else { -1 }, _ => -1 };
         cg = if tv >= 0 && !vars.cap_guard_done { el_ex_tuple::cap_rebind_guard(e, vars, tv) } else { null };
         if cg != null {
           ab = ex(ir::NdInsert { items: [cg!, ab.code] }, ab.tp);
@@ -1120,7 +1120,7 @@ fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: inte
 
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
   // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.)
-  fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm } => if fbm == "" { el_vars::var(vars, fbn) } else { -2 }, _ => -2 };
+  fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
   if !e.first_pass && !first_bind && fb_known >= 0 {
     lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
@@ -1835,7 +1835,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       scalar_param = tvar >= 0 && vars.vars[tvar].argument && el_ex_bind::scalar_tuple(el_vars::tp(vars, tvar));
       if tvar >= 0 && (!vars.vars[tvar].argument || scalar_param) && tix >= 0 && tix < len(members) {
         mt = members[tix]!;
-        if !(is_scalar(el_types::base(mt)) || el_types::base(mt) is TyText) && (op != "=" || !starts_with(el_vars::name_of(vars, tvar), "__tp_")) && !vars.heap_member_written.contains(tvar) {
+        if !(is_scalar(el_types::base(mt)) || el_types::base(mt) is TyText) && (op != "=" || !starts_with(el_vars::label(vars, tvar), "__tp_")) && !vars.heap_member_written.contains(tvar) {
           vars.heap_member_written += [tvar];
         }
         // `a.0 += [k]`: the ordinary append over the member (`parse_append_vector`) — a `_vec_N`
@@ -1980,7 +1980,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           }
         }
         if op != "=" && el_convert::plain_scalar(mt) {
-          cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: tvar, idx: tix }, tx.code], [mt, tx.tp]);
+          cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: tvar, idx: tix }, tx.code], [mt, tx.tp], spelled: op);
           if !el_types::is_unknown(cx.tp) {
             // (`guard_declared_range`: a narrow member takes its default outside its range.)
             return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: el_convert::guard_range(e, cx.code, mt, ir::TyInteger { spec: i32_spec() }, false) }, ir::TyVoid);
@@ -3320,7 +3320,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       NdBlock { block: ovb } => ovb[0].name == "reduce",
       _ => false
     };
-    ov_has_backing = len([for ovp in el_types::deps(el_vars::tp(vars, v)) if ovp >= 0 && ovp < len(vars.vars) && (starts_with(el_vars::name_of(vars, ovp), "__vdb_") || starts_with(el_vars::name_of(vars, ovp), "__ref_")) { 1 }]) > 0;
+    ov_has_backing = len([for ovp in el_types::deps(el_vars::tp(vars, v)) if ovp >= 0 && ovp < len(vars.vars) && (starts_with(el_vars::label(vars, ovp), "__vdb_") || starts_with(el_vars::label(vars, ovp), "__ref_")) { 1 }]) > 0;
     if ov_call && ov_has_backing {
       ov_elm = match x.tp { TyVector { inner: ove } => ove, _ => ir::TyVoid };
       ov_rec = el_ex_vector::append_row(e, ov_elm);
@@ -3432,7 +3432,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     g = el_convert::guard_discharge(e, vars, x.code, slot);
     // (`@FR-P-Opt-Ty`: an optional group's capture of a narrow field keeps the field's whole
     // range beside its null; a local bound to it takes that type, so nothing is guarded.)
-    capture_bind = match el_ir::unspan(x.code) { NdVar { n: cbv } => el_vars::name_of(vars, cbv).starts_with("_mv_") && el_types::is_same(slot, x.tp), _ => false };
+    capture_bind = match el_ir::unspan(x.code) { NdVar { n: cbv } => el_vars::label(vars, cbv).starts_with("_mv_") && el_types::is_same(slot, x.tp), _ => false };
     // (`convert` first: an integer that may not fit a narrow `τ?` local is the checked cast of the
     // value as it is (`dn4cast`, the assignment seam), the slot's range guard around it.)
     if g == null && !capture_bind && slot is TyOptional && !(x.tp is TyNull) && el_convert::narrowing_store(el_types::base(x.tp), el_types::base(slot)) {
@@ -3550,7 +3550,7 @@ fn loop_rebind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT) -> in
     }
     el_vars::set_name(vars, name, nv);
   } else {
-    nv = el_vars::add_variable(vars, "{name}#b{ord}", t);
+    nv = el_vars::add_variable(vars, "{name}#b{ord}", t, el_vars::Written);
     el_vars::set_name(vars, name, nv);
     e.body_binds += [el::BodyBind { ctx: e.context, ord: ord, name: name, nr: nv }];
   }
@@ -3773,7 +3773,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
 }
 
 fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_vec: boolean, vec_link: boolean, rhs: integer) -> Ex? {
-  if e.p.nodes[rhs] is SVecLit && !el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) && !(starts_with(el_vars::name_of(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
+  if e.p.nodes[rhs] is SVecLit && !el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
     el_vars::drop_use(vars, v);
     app = el_ex_pattern::vector_append(e, vars, v, rhs);
     if e.first_pass {
@@ -3814,7 +3814,7 @@ fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_ve
     if el_types::base(x.tp) is TyVector {
       vinner = match vt0 { TyVector { inner: vi } => vi, _ => ir::TyVoid };
       src = match el_ir::unspan(x.code) { NdVar { n: sv } => sv, _ => -1 };
-      if vec_link && src >= 0 && !starts_with(el_vars::name_of(vars, v), "__vplace_") {
+      if vec_link && src >= 0 && !starts_with(el_vars::label(vars, v), "__vplace_") {
         snt = el_types::with_deps(el_types::without_deps(vt0), [src]);
         el_vars::set_var_type(vars, v, if el_vars::tp(vars, v) is TyOptional { ir::TyOptional { inner: snt } } else { snt });
       }

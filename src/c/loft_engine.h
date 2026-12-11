@@ -42,6 +42,28 @@ typedef struct { loft_eh_event *v; size_t head, n, cap; } loft_eh_queue;
 /* The authenticated seqs a receiver has taken: the highest, and which of the 63 below it. */
 typedef struct { loft_word hi; uint64_t seen; } loft_eh_replay;
 
+/* How much one pump reads from one peer, and how much the event queue holds before a pump reads
+ * no more (engine_host.rs `PeerBudget`): frames past either wait in the socket, where TCP's own
+ * window slows the peer that sends them. */
+#define LOFT_EH_PEER_FRAMES 64u
+#define LOFT_EH_PEER_BYTES ((size_t) 1 << 20)
+#define LOFT_EH_QUEUE_EVENTS 4096u
+#define LOFT_EH_QUEUE_BYTES ((size_t) 64 << 20)
+
+/* The payload bytes queue `q` holds. */
+static size_t loft_eh_queued(loft_cx *cx, const loft_eh_queue *q) {
+    size_t b = 0;
+    for (size_t i = q->head; i < q->n; i++) b += q->v[i].payload.len;
+    return b;
+}
+
+/* Whether a pump may read another frame from a peer that has given `frames` frames of `bytes`
+ * bytes so far, into queue `q` holding `queued` bytes. */
+static int loft_eh_room(loft_cx *cx, const loft_eh_queue *q, size_t queued, size_t frames, size_t bytes) {
+    return frames < LOFT_EH_PEER_FRAMES && bytes < LOFT_EH_PEER_BYTES && q->n - q->head < LOFT_EH_QUEUE_EVENTS
+        && queued < LOFT_EH_QUEUE_BYTES;
+}
+
 static void loft_eh_push(loft_cx *cx, loft_eh_queue *q, int64_t cid, int64_t kind, int64_t status, const char *p, size_t n) {
     if (q->head > 0 && q->head == q->n) q->head = q->n = 0;
     if (q->n == q->cap) {
@@ -1187,8 +1209,10 @@ static int64_t loft_kernel_pump(loft_cx *cx) {
         loft_eh_push(cx, &loft_ehk.events, (int64_t) cid, 0, 0, "", 0);
         added++;
     }
+    size_t queued = loft_eh_queued(cx, &loft_ehk.events);
     for (size_t cid = 0; cid < loft_ehk.nconns; cid++) {
-        while (loft_ehk.conns[cid].fd >= 0) {
+        size_t frames = 0, bytes = 0;
+        while (loft_ehk.conns[cid].fd >= 0 && loft_eh_room(cx, &loft_ehk.events, queued, frames, bytes)) {
             loft_text msg = { 0, 0, 0 };
             int got = loft_eh_read_frame(cx, loft_ehk.conns[cid].fd, &msg, 1);
             if (got == 0) {
@@ -1201,11 +1225,14 @@ static int64_t loft_kernel_pump(loft_cx *cx) {
                 added++;
                 break;
             }
+            frames++;
+            bytes += msg.len;
             if (msg.len >= 3 && memcmp(msg.p, "D!:", 3) == 0) {
                 loft_ehk_debug(cx, cid, msg.p + 3, msg.len - 3);
             } else if (loft_eh_is_sync(cx, msg.p, msg.len)) {
                 loft_eh_conflate_ws(cx, &loft_ehk.conns[cid].slots, msg.p, msg.len);
             } else {
+                queued += msg.len;
                 loft_eh_push(cx, &loft_ehk.events, (int64_t) cid, 1, 0, msg.p, msg.len);
                 added++;
             }
@@ -1651,7 +1678,8 @@ static int64_t loft_kernel_client_pump(loft_cx *cx) {
 #endif
     loft_eh_drain_http(cx, &loft_ehc.events);
 #if defined(LOFT_SOCKETS)
-    while (loft_ehc.alive && loft_ehc.conn >= 0) {
+    size_t queued = loft_eh_queued(cx, &loft_ehc.events), frames = 0, bytes = 0;
+    while (loft_ehc.alive && loft_ehc.conn >= 0 && loft_eh_room(cx, &loft_ehc.events, queued, frames, bytes)) {
         loft_text msg = { 0, 0, 0 };
         int got = loft_eh_read_frame(cx, loft_ehc.conn, &msg, 0);
         if (got == 0) {
@@ -1664,6 +1692,8 @@ static int64_t loft_kernel_client_pump(loft_cx *cx) {
             added++;
             break;
         }
+        frames++;
+        bytes += msg.len;
         int64_t seq;
         const char *body;
         size_t bl;
@@ -1672,6 +1702,7 @@ static int64_t loft_kernel_client_pump(loft_cx *cx) {
         } else if (loft_eh_is_sync(cx, msg.p, msg.len)) {
             loft_eh_conflate_ws(cx, &loft_ehc.slots, msg.p, msg.len);
         } else {
+            queued += msg.len;
             loft_eh_push(cx, &loft_ehc.events, 0, 1, 0, msg.p, msg.len);
             added++;
         }

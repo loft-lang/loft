@@ -38,6 +38,14 @@ rewrite, a feature round, a validated batch) waits for the next cycle, even a st
 owner asked to include earlier: every join brings join-only reds and restarts the gate, so a
 branch that keeps taking batches never ships.  A batch already joined and verified stays.
 
+**A staged language change counts a DAILY release as a release** (owner).  Some changes are
+ruled in steps: first the new spelling with the old one steered away from, the old one
+dropped "in the release after".  Here the step may follow once a daily build of `main`
+carries the step before it; it does not wait for the monthly release.  loft has little
+public use yet, so a language enhancement is not held for the month's end.  The owner may
+change this rule once outside programs depend on loft.  The promise in
+[COMPATIBILITY.md](COMPATIBILITY.md), which keeps a program working, is not affected.
+
 ### Documentation validation — required for EVERY release
 
 **No release is tagged until its documentation has been validated against the build it ships,

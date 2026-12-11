@@ -158,6 +158,12 @@ def defined_corpus(suite):
     lib_top = os.path.join(ROOT, "lib")
     if os.path.isdir(lib_top):
         for pkg in os.listdir(lib_top):
+            # A dot directory is no package: a test's scratch copy (`.loft_test_tmp_*`) links
+            # the package's own files, so its programs share their realpath — and with it their
+            # cached verdicts — with the real ones, and a run through the copy files its answer
+            # under the real program.
+            if pkg.startswith("."):
+                continue
             tdir = os.path.join(lib_top, pkg, "tests")
             if os.path.isdir(tdir):
                 for dp, _, fns in os.walk(tdir):

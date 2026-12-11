@@ -39,7 +39,7 @@ fn inline_literal_work_ref(rhs: ir::Node, f: ir::Function, database: integer) ->
   if av < 0 || av >= scope_fn::count(f) {
     return -1;
   }
-  nm = scope_fn::name(f, av);
+  nm = scope_fn::fn_label(f, av);
   if !nm.starts_with("__ref_") && !nm.starts_with("__rref_") {
     return -1;
   }
@@ -222,7 +222,7 @@ fn var_of(n: ir::Node?) -> integer {
 
 // port: capture_builds.rs fn is_record_local
 pub fn is_record_local(f: ir::Function, w: integer) -> boolean {
-  !scope_fn::is_argument(f, w) && scope_fn::name(f, w).starts_with("___clos_")
+  !scope_fn::is_argument(f, w) && scope_fn::fn_label(f, w).starts_with("___clos_")
 }
 
 // `data.attr(record, name)`: the attribute index, -1 for none.
@@ -277,7 +277,7 @@ pub fn has_owner_slot(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   for w in 0..scope_fn::count(f) {
     if is_record_local(f, w) {
       rec = reference_def(f, w);
-      if rec >= 0 && b.data.definitions[rec]!.name.starts_with("__closure_") && attr(b, rec, own_name) >= 0 {
+      if rec >= 0 && ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") && attr(b, rec, own_name) >= 0 {
         return true;
       }
     }
@@ -293,7 +293,12 @@ pub fn capture_adoption_owns_free(b: ir::Bundle, f: ir::Function, builds: Captur
     TyEnum { is_ref } => is_ref,
     _ => false
   };
+  // A `fn` local rebound in a loop names a new closure each pass, and a record that captured it
+  // adopted only the one it read: the local keeps its own release (`@FR-O-Latest`).
+  rebound_fn_in_loop = env_variable("LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN") == null
+    && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && scope_fn::has(builds.rebound_in_loop, v);
   !scope_fn::has(builds.reassigned_after_build, v)
+    && !rebound_fn_in_loop
     && !copied
     && ((scope_fn::is_captured(f, v) && !captured_only_by_confined(b, f, builds, v))
       || backs_an_adopted_capture(b, f, builds, v))
@@ -327,7 +332,7 @@ fn captured_only_by_confined(b: ir::Bundle, f: ir::Function, builds: CaptureBuil
     return false;
   }
   match scope_fn::base(scope_fn::tp(f, v)) {
-    TyReference { n: r } => if b.data.definitions[r]!.name.starts_with("__cell_") {
+    TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__cell_") {
       return false;
     },
     _ => {}
@@ -342,7 +347,7 @@ fn captured_only_by_confined(b: ir::Bundle, f: ir::Function, builds: CaptureBuil
       TyReference { n } => n,
       _ => -1
     };
-    if record < 0 || !b.data.definitions[record]!.name.starts_with("__closure_") || attr(b, record, nm) < 0 {
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") || attr(b, record, nm) < 0 {
       continue;
     }
     if !scope_fn::has(builds.pass_confined, record) {
@@ -369,7 +374,7 @@ pub fn escaping_record_holds(b: ir::Bundle, f: ir::Function, d_nr: integer, witn
       continue;
     }
     match scope_fn::tp(f, w) {
-      TyReference { n: record } => if b.data.definitions[record]!.name.starts_with("__closure_") {
+      TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
         a = attr(b, record, nm);
         if a >= 0 && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
           return true;
@@ -391,7 +396,7 @@ pub fn escaping_record_holds_buffer(s: scope_scan::Scopes, b: ir::Bundle, f: ir:
       continue;
     }
     match scope_fn::tp(f, record_var) {
-      TyReference { n: record } => if b.data.definitions[record]!.name.starts_with("__closure_") {
+      TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
         a = attr(b, record, scope_fn::name(f, capture));
         if a >= 0 && scope_capture_adoption::record_adopts_capture(b, f, builds, record, a) && scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
           return true;
@@ -465,7 +470,7 @@ fn has_list(m: vector<scope_scan::VarList>, c: integer) -> boolean {
 
 // port: capture_builds.rs fn capture_is_adopted — would `mark_borrowed_captures` ADOPT the capture
 // named by local `c`, asked through the first record attribute that captures it?
-fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer) -> boolean {
+pub fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer) -> boolean {
   nm = scope_fn::name(f, c);
   for w in 0..scope_fn::count(f) {
     if !is_record_local(f, w) {
@@ -475,7 +480,7 @@ fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: 
       TyReference { n } => n,
       _ => -1
     };
-    if record < 0 || !b.data.definitions[record]!.name.starts_with("__closure_") {
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
       continue;
     }
     for at in b.data.definitions[record]!.attributes {
@@ -524,6 +529,181 @@ pub fn join_capture_witness(b: ir::Bundle, f: ir::Function, builds: CaptureBuild
   -1
 }
 
+// port: capture_builds.rs fn captured_adopter_released — is captured local `w`, which adopted a
+// literal's work-ref outside a join, released by the closure record that adopted it
+// (`@FR-L-CapOwn`, loft#2766)?  The work-ref then frees only where it holds another store.  The
+// conditions of `join_capture_witness`: assigned once before the build, not rebuilt in a loop, and
+// adopted by its record.
+pub fn captured_adopter_released(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, w: integer) -> boolean {
+  env_variable("LOFT_NO_CAPTURED_ADOPTER_PAIR") == null && w < scope_fn::count(f) && scope_fn::is_captured(f, w)
+    && !scope_fn::has(builds.rebuilt_in_loop, w) && !scope_fn::has(builds.reassigned_after_build, w)
+    && capture_is_adopted(b, f, builds, w)
+}
+
+// port: capture_builds.rs fn lift_viewed_capture — the captured local that VIEWS `v` on some path
+// (`lift_viewers`, keyed by viewer) when its closure record adopts the store it names: `v`'s
+// scope-exit release then stands down by store identity against that capture (loft#2756,
+// `@FR-H-FreeTwice`).  The lowest such local, -1 for none.
+pub fn lift_viewed_capture(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, lift_viewers: vector<scope_scan::VarList>, v: integer) -> integer {
+  if env_variable("LOFT_NO_LIFT_VIEW_CAPTURE") != null {
+    return -1;
+  }
+  best = -1;
+  for e in lift_viewers {
+    c = e.v;
+    if c != v && scope_fn::has(e.items, v) && (best < 0 || c < best) && scope_fn::is_captured(f, c)
+      && !scope_fn::has(builds.rebuilt_in_loop, c) && !scope_fn::has(builds.reassigned_after_build, c)
+      && capture_is_adopted(b, f, builds, c) {
+      best = c;
+    }
+  }
+  best
+}
+
+// port: capture_builds.rs fn insert_lift_let_go — for each `(temp, captured local)` pair, let the
+// temp go with a null right after the build stores the local into the closure record adopting
+// it: the record releases that store from there on (loft#2756, `@FR-H-FreeTwice`).
+pub fn insert_lift_let_go(b: ir::Bundle, code: ir::Node, f: ir::Function, pairs: vector<integer>) -> ir::Node {
+  set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
+  null_op = scope_fn::def_nr(b, "OpNullRefSentinel");
+  out = code;
+  i = 0;
+  while i + 1 < len(pairs) {
+    v = pairs[i]!;
+    c = pairs[i + 1]!;
+    i += 2;
+    w = adopting_record(b, f, c);
+    if w < 0 {
+      continue;
+    }
+    let_go = scope_fn::v_set(v, ir::NdCall { def_nr: null_op, args: [] });
+    out = place_after(out, set_dbref, w, c, let_go).node;
+  }
+  out
+}
+
+// port: capture_builds.rs fn adopting_record — the closure-record local whose type holds `c` as a
+// capture, -1 for none.
+fn adopting_record(b: ir::Bundle, f: ir::Function, c: integer) -> integer {
+  nm = scope_fn::name(f, c);
+  for w in 0..scope_fn::count(f) {
+    if !is_record_local(f, w) {
+      continue;
+    }
+    record = match scope_fn::tp(f, w) {
+      TyReference { n } => n,
+      _ => -1
+    };
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
+      continue;
+    }
+    for at in b.data.definitions[record]!.attributes {
+      if capture_name(b, record, at#index) == nm {
+        return w;
+      }
+    }
+  }
+  -1
+}
+
+// Does `n` hold the build's store of capture `c` into record `w` (`OpSetDbRef(w, _, c)`)?
+fn holds_build(n: ir::Node, set_dbref: integer, w: integer, c: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => if def_nr == set_dbref && len(args) > 2
+      && var_of(args[0]) == w && var_of(args[2]) == c {
+      return true;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    if holds_build(ch, set_dbref, w, c) {
+      return true;
+    }
+  }
+  false
+}
+
+struct Placed {
+  node: ir::Node,
+  done: boolean
+}
+
+// port: capture_builds.rs fn place_after — insert `stmt` after the first statement holding the
+// build, in the innermost statement list holding it.
+fn place_after(n: ir::Node, set_dbref: integer, w: integer, c: integer, stmt: ir::Node) -> Placed {
+  match n {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops = place_in_list(bl.operators, set_dbref, w, c, stmt);
+      if ops != null {
+        return Placed { node: ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops!)] }, done: true };
+      }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      ops = place_in_list(bl.operators, set_dbref, w, c, stmt);
+      if ops != null {
+        return Placed { node: ir::NdLoop { block: [ir_pass_tree::with_operators(bl, ops!)] }, done: true };
+      }
+    },
+    NdInsert { items } => {
+      ops = place_in_list(items, set_dbref, w, c, stmt);
+      if ops != null {
+        return Placed { node: ir::NdInsert { items: ops! }, done: true };
+      }
+    },
+    NdIf { cond, t, f: e } => {
+      pt = place_after(t, set_dbref, w, c, stmt);
+      if pt.done {
+        return Placed { node: ir::NdIf { cond: cond, t: pt.node, f: e }, done: true };
+      }
+      pf = place_after(e, set_dbref, w, c, stmt);
+      if pf.done {
+        return Placed { node: ir::NdIf { cond: cond, t: t, f: pf.node }, done: true };
+      }
+    },
+    NdSet { var, inner } => {
+      pi = place_after(inner, set_dbref, w, c, stmt);
+      if pi.done {
+        return Placed { node: ir::NdSet { var: var, inner: pi.node }, done: true };
+      }
+    },
+    NdSpan { pos, inner } => {
+      pi = place_after(inner, set_dbref, w, c, stmt);
+      if pi.done {
+        return Placed { node: ir::NdSpan { pos: pos, inner: pi.node }, done: true };
+      }
+    },
+    _ => {}
+  }
+  Placed { node: n, done: false }
+}
+
+// The statement list with `stmt` placed after its first statement holding the build, null when
+// none holds it.
+fn place_in_list(ops: vector<ir::Node>, set_dbref: integer, w: integer, c: integer, stmt: ir::Node) -> vector<ir::Node>? {
+  for op in ops {
+    if !holds_build(op, set_dbref, w, c) {
+      continue;
+    }
+    i = op#index;
+    inner = place_after(op, set_dbref, w, c, stmt);
+    out: vector<ir::Node> = [];
+    for o in ops {
+      if o#index == i {
+        out += [if inner.done { inner.node } else { o }];
+        if !inner.done {
+          out += [stmt];
+        }
+      } else {
+        out += [o];
+      }
+    }
+    return out;
+  }
+  null
+}
+
 // port: capture_builds.rs fn reassigned_join_capture_slot — `join_capture_witness` for a capture
 // REASSIGNED after its build, witnessed by the one leaving record's capture slot: `record local *
 // 65536 + slot position`, -1 for none (loft#1725).
@@ -548,7 +728,7 @@ pub fn reassigned_join_capture_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir:
       TyReference { n } => n,
       _ => -1
     };
-    if record < 0 || !b.data.definitions[record]!.name.starts_with("__closure_") {
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
       continue;
     }
     if attr(b, record, nm) >= 0 {
@@ -575,7 +755,7 @@ pub fn rebound_capture_slots(b: ir::Bundle, f: ir::Function, builds: CaptureBuil
       continue;
     }
     match scope_fn::base(scope_fn::tp(f, w)) {
-      TyReference { n: record } => if b.data.definitions[record]!.name.starts_with("__closure_") && scope_fn::has(builds.pass_confined, record) && attr(b, record, nm) >= 0 {
+      TyReference { n: record } => if ir::def_label(b.data.definitions[record]!).starts_with("__closure_") && scope_fn::has(builds.pass_confined, record) && attr(b, record, nm) >= 0 {
         slots += [w * 65536 + scope_handles::position(b, b.data.definitions[record]!.known_type, nm)];
       },
       _ => {}
@@ -750,10 +930,11 @@ pub fn capture_build_backings(b: ir::Bundle, set_dbref: integer, f: ir::Function
     arm_written_joins(b, code, f, w, ctr);
   }
   w.at = 0;
-  captures_built_in_a_loop(code, set_dbref, false, out.rebuilt_in_loop);
-  captures_rebound_in_a_loop(code, set_dbref, out.rebound_in_loop);
+  fn_closure = if env_variable("LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN") == null { scope_fn::def_nr(b, "OpFnRefClosure") } else { -1 };
+  captures_built_in_a_loop(code, set_dbref, fn_closure, false, out.rebuilt_in_loop);
+  captures_rebound_in_a_loop(code, set_dbref, fn_closure, out.rebound_in_loop);
   out.pass_confined = scope_closure_keep::pass_confined_records(b, f, code);
-  captures_built_conditionally(code, set_dbref, false, out.built_conditionally);
+  captures_built_conditionally(code, set_dbref, fn_closure, false, out.built_conditionally);
   captures_of_displaced_records(f, code, set_dbref, out.built_conditionally);
   build_walk(b, set_dbref, f, code, out, w);
   out
@@ -1005,7 +1186,7 @@ fn branch_arm_stores(v: ir::Node, f: ir::Function, out: vector<integer>) {
       branch_arm_stores(t, f, out);
       branch_arm_stores(e, f, out);
     },
-    NdVar { n: x } => if scope_fn::name(f, x).starts_with("__") && !scope_fn::is_argument(f, x)
+    NdVar { n: x } => if scope_fn::fn_label(f, x).starts_with("__") && !scope_fn::is_argument(f, x)
       && !scope_fn::is_skip_free(f, x) && len(scope_fn::deps(f, x)) == 0
       && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, x))) != null {
       if !scope_fn::has(out, x) {
@@ -1020,6 +1201,10 @@ fn branch_arm_stores(v: ir::Node, f: ir::Function, out: vector<integer>) {
         tail = scope_fn::unspan(bl.operators[n - 1]!);
         if tail is NdIf {
           tail_if = true;
+          branch_arm_stores(tail, f, out);
+        } else if (tail is NdBlock || tail is NdVar) && env_variable("LOFT_NO_ARM_TAIL_STORES") == null {
+          // An arm's block whose tail is a block or a temp answers what that tail answers: a
+          // `??` inside an arm leaves its default arm's owner in the local (loft#2877).
           branch_arm_stores(tail, f, out);
         }
       }
@@ -1162,9 +1347,19 @@ fn last_set_walk(n: ir::Node, v: integer, f: ir::Function, get_field: integer, l
 }
 
 // The capture of an `OpSetDbRef(record, off, Var(c))` (-1 for another node).
-fn set_capture(n: ir::Node, set_dbref: integer) -> integer {
+fn set_capture(n: ir::Node, set_dbref: integer, fn_closure: integer) -> integer {
   match n {
     NdCall { def_nr, args } => if def_nr == set_dbref && len(args) > 2 {
+      // `capture_arg_var`: a local, or the fn-ref a captured `OpFnRefClosure(local)` reads
+      // (`fn_closure` -1: a local only).
+      if fn_closure >= 0 {
+        match scope_fn::unspan(args[2]!) {
+          NdCall { def_nr: fc, args: ca } => if fc == fn_closure && len(ca) > 0 {
+            return var_of(ca[0]);
+          },
+          _ => {}
+        }
+      }
       return var_of(args[2]);
     },
     _ => {}
@@ -1173,38 +1368,38 @@ fn set_capture(n: ir::Node, set_dbref: integer) -> integer {
 }
 
 // port: capture_builds.rs fn captures_built_conditionally
-fn captures_built_conditionally(node: ir::Node, set_dbref: integer, branched: boolean, out: vector<integer>) {
+fn captures_built_conditionally(node: ir::Node, set_dbref: integer, fn_closure: integer, branched: boolean, out: vector<integer>) {
   u = scope_fn::unspan(node);
   if branched {
-    c = set_capture(u, set_dbref);
+    c = set_capture(u, set_dbref, fn_closure);
     if c >= 0 {
       scope_scan::set_add(out, c);
     }
   }
   match u {
     NdIf { cond, t, f } => {
-      captures_built_conditionally(cond, set_dbref, branched, out);
-      captures_built_conditionally(t, set_dbref, true, out);
-      captures_built_conditionally(f, set_dbref, true, out);
+      captures_built_conditionally(cond, set_dbref, fn_closure, branched, out);
+      captures_built_conditionally(t, set_dbref, fn_closure, true, out);
+      captures_built_conditionally(f, set_dbref, fn_closure, true, out);
     },
     NdBlock { block } => {
       br = branched;
       for op in block[0].operators {
-        captures_built_conditionally(op, set_dbref, br, out);
+        captures_built_conditionally(op, set_dbref, fn_closure, br, out);
         br = br || subtree_has_return(op);
       }
     },
     NdInsert { items } => {
       br = branched;
       for op in items {
-        captures_built_conditionally(op, set_dbref, br, out);
+        captures_built_conditionally(op, set_dbref, fn_closure, br, out);
         br = br || subtree_has_return(op);
       }
     },
     _ => {
       lp = u is NdLoop;
       for ch in scope_fn::children(u) {
-        captures_built_conditionally(ch, set_dbref, branched || lp, out);
+        captures_built_conditionally(ch, set_dbref, fn_closure, branched || lp, out);
       }
     }
   }
@@ -1225,17 +1420,17 @@ fn subtree_has_return(n: ir::Node) -> boolean {
 }
 
 // port: capture_builds.rs fn captures_built_in_a_loop
-fn captures_built_in_a_loop(node: ir::Node, set_dbref: integer, in_loop: boolean, out: vector<integer>) {
+fn captures_built_in_a_loop(node: ir::Node, set_dbref: integer, fn_closure: integer, in_loop: boolean, out: vector<integer>) {
   u = scope_fn::unspan(node);
   inner = in_loop || u is NdLoop;
   if in_loop {
-    c = set_capture(u, set_dbref);
+    c = set_capture(u, set_dbref, fn_closure);
     if c >= 0 {
       scope_scan::set_add(out, c);
     }
   }
   for ch in scope_fn::children(u) {
-    captures_built_in_a_loop(ch, set_dbref, inner, out);
+    captures_built_in_a_loop(ch, set_dbref, fn_closure, inner, out);
   }
 }
 
@@ -1264,17 +1459,17 @@ struct ReboundWalk {
 }
 
 // port: capture_builds.rs fn captures_rebound_in_a_loop
-pub fn captures_rebound_in_a_loop(node: ir::Node, set_dbref: integer, out: vector<integer>) {
+pub fn captures_rebound_in_a_loop(node: ir::Node, set_dbref: integer, fn_closure: integer, out: vector<integer>) {
   u = scope_fn::unspan(node);
   if u is NdLoop {
     if !has_set_dbref(u, set_dbref) {
       return;
     }
     rw = ReboundWalk { at: 0, first_build: [], sets_v: [], sets_at: [] };
-    rebound_walk(u, set_dbref, rw);
+    rebound_walk(u, set_dbref, fn_closure, rw);
     branched: vector<integer> = [];
     for ch in scope_fn::children(u) {
-      captures_built_conditionally(ch, set_dbref, false, branched);
+      captures_built_conditionally(ch, set_dbref, fn_closure, false, branched);
     }
     for k in 0..len(rw.sets_v) {
       v = rw.sets_v[k]!;
@@ -1286,42 +1481,42 @@ pub fn captures_rebound_in_a_loop(node: ir::Node, set_dbref: integer, out: vecto
     }
   }
   for ch in scope_fn::children(u) {
-    captures_rebound_in_a_loop(ch, set_dbref, out);
+    captures_rebound_in_a_loop(ch, set_dbref, fn_closure, out);
   }
 }
 
-fn rebound_walk(n: ir::Node, set_dbref: integer, rw: ReboundWalk) {
+fn rebound_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, rw: ReboundWalk) {
   match n {
-    NdSpan { inner } => { rebound_walk(inner, set_dbref, rw); return; },
+    NdSpan { inner } => { rebound_walk(inner, set_dbref, fn_closure, rw); return; },
     _ => {}
   }
   rw.at += 1;
   match n {
     NdCall { def_nr } => if def_nr == set_dbref {
-      c = set_capture(n, set_dbref);
+      c = set_capture(n, set_dbref, fn_closure);
       if c >= 0 && scope_scan::get(rw.first_build, c) < 0 {
         scope_scan::put(rw.first_build, c, rw.at);
       }
     },
     NdSet { var: v, inner: rhs } => {
       rw.sets_v += [v];
-      rw.sets_at += [if builds_capture(rhs, set_dbref, v) { 2147483647 } else { rw.at }];
+      rw.sets_at += [if builds_capture(rhs, set_dbref, fn_closure, v) { 2147483647 } else { rw.at }];
     },
     _ => {}
   }
   for ch in scope_fn::children(n) {
-    rebound_walk(ch, set_dbref, rw);
+    rebound_walk(ch, set_dbref, fn_closure, rw);
   }
 }
 
 // Does `n` build a closure slot from `v` (`OpSetDbRef(_, _, Var(v))`)?
-fn builds_capture(n: ir::Node, set_dbref: integer, v: integer) -> boolean {
+fn builds_capture(n: ir::Node, set_dbref: integer, fn_closure: integer, v: integer) -> boolean {
   u = scope_fn::unspan(n);
-  if set_capture(u, set_dbref) == v {
+  if set_capture(u, set_dbref, fn_closure) == v {
     return true;
   }
   for ch in scope_fn::children(u) {
-    if builds_capture(ch, set_dbref, v) {
+    if builds_capture(ch, set_dbref, fn_closure, v) {
       return true;
     }
   }

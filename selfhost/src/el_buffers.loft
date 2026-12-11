@@ -16,6 +16,7 @@ use el_types;
 use el_expressions;
 use el_ex_call;
 use el_ex_base;
+use own;
 
 pub struct Pool {
   pub ctx: integer,
@@ -96,7 +97,7 @@ fn hands_result_buffer(e: el::El, n: ir::Node, vars: el_vars::Vars, in_container
           NdVar { n: r } => {
             at = el::def(e, def_nr).attributes[a#index];
             x = vars.vars[r];
-            if at != null && at!.hidden && !at!.work_buffer && x != null && !x!.argument && starts_with(x!.name, "__ref_") {
+            if at != null && at!.hidden && !at!.work_buffer && x != null && !x!.argument && starts_with(el_vars::label(vars, r), "__ref_") {
               match x!.type_def[0] ?? ir::TyVoid {
                 TyVector { inner } => {
                   if el_ex_call::scalar(inner) || in_container && inner is TyReference {
@@ -143,11 +144,11 @@ fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
 // `Definition::is_corpus_entry_point`: a program function with no authored parameter that
 // answers nothing, which a harness may call on its own.
 fn corpus_entry(def: ir::Definition) -> boolean {
-  if !starts_with(def.name, "n_") || starts_with(def.name, "n___lambda_") || starts_with(def.name, "n___dflt_") {
+  if !starts_with(def.name, "n_") || starts_with(ir::def_label(def), "n___lambda_") || starts_with(ir::def_label(def), "n___dflt_") {
     return false;
   }
   for a in def.attributes {
-    if !starts_with(a.name, "__work_") && !starts_with(a.name, "__ref_") {
+    if !starts_with(own::attr_label(a), "__work_") && !starts_with(own::attr_label(a), "__ref_") {
       return false;
     }
   }
@@ -262,7 +263,7 @@ fn promote_in(e: el::El, d: integer) -> integer {
 // `work_buffer_candidate`: a plain local `v: vector<scalar>` viewing one `__vdb_N`.
 fn candidate(vars: el_vars::Vars, v: integer) -> integer {
   x = vars.vars[v]!;
-  if x.argument || x.caller_hidden_buf || starts_with(x.name, "_") || starts_with(x.name, "__ref_") {
+  if x.argument || x.caller_hidden_buf || starts_with(el_vars::label(vars, v), "_") || starts_with(el_vars::label(vars, v), "__ref_") {
     return -1;
   }
   t = x.type_def[0] ?? ir::TyVoid;
@@ -273,7 +274,7 @@ fn candidate(vars: el_vars::Vars, v: integer) -> integer {
     TyVector { inner, dep } => {
       // (`is_scalar` asks the element's BASE: a `τ?` scalar is stored in `τ`'s own width,
       // `@FR-N-Shape`.)
-      if el_ex_call::scalar(el_types::base(inner)) && !(inner is TyVoid) && len(dep) == 1 && starts_with(el_vars::name_of(vars, dep[0]), "__vdb_") {
+      if el_ex_call::scalar(el_types::base(inner)) && !(inner is TyVoid) && len(dep) == 1 && starts_with(el_vars::label(vars, dep[0]), "__vdb_") {
         return dep[0];
       }
     },
@@ -607,6 +608,7 @@ fn promote_one(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, v: in
   t = el_vars::tp(vars, v);
   buf_tp = el_types::without_deps(t);
   a = el::attribute(el_vars::name_of(vars, v), buf_tp);
+  a.name_made = el_vars::made(vars, v);
   a.hidden = true;
   a.work_buffer = true;
   e.b.data.definitions[d].attributes += [a];
@@ -886,6 +888,7 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>) -> integer {
     }
     a = el::attribute(x.name, el_types::without_deps(t));
     a.hidden = true;
+    a.name_made = x.made;
     a.work_buffer = true;
     e.b.data.definitions[d].attributes += [a];
     el_vars::become_argument(vars, r);
@@ -982,7 +985,7 @@ fn result_refs(e: el::El, d: integer) -> vector<integer> {
   out: vector<integer> = [];
   for x in f.variables {
     r = x#index;
-    if !x.caller_hidden_buf || x.argument || x.skip_free || f.inline_refs.contains(r) || !starts_with(x.name, "__ref_") {
+    if !x.caller_hidden_buf || x.argument || x.skip_free || f.inline_refs.contains(r) || !starts_with(own::label_of(x), "__ref_") {
       continue;
     }
     match x.type_def[0] ?? ir::TyVoid {
@@ -1488,6 +1491,7 @@ fn rw_bind(e: el::El, vars: el_vars::Vars, w: ReadWalk, x: integer, rhs: ir::Nod
 // stash and the null road's mint in front of the statement that makes the call.
 fn promote_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, buf: integer, elem: ir::TypeT) -> ir::Node {
   a = el::attribute(el_vars::name_of(vars, buf), ir::TyVector { inner: elem, dep: [] });
+  a.name_made = el_vars::made(vars, buf);
   a.hidden = true;
   a.work_buffer = true;
   e.b.data.definitions[d].attributes += [a];

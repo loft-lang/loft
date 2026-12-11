@@ -5418,3 +5418,26 @@ the plan is finished, not parked; the table stays where the compiler cannot prov
 and no other structure is built in its place.  The crossing pass (P5) found loft#2840, a closure
 over the walked vector whose move no map saw.  The path and the measurements:
 [plans/241-walks-at-compile-time/finishing.md](plans/241-walks-at-compile-time/finishing.md).
+
+
+## C196 — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
+
+The question (@PLN239, "owed outside the phases"): RUNTIME_LIFETIME.md allows a run-time
+release only for a circumstance outside the program, and the fault-path unwind tables are not
+one.  Three mechanisms clean up after a fault's jump: the C test runner's store sweep, the lazy
+driver window's store sweep (C and interpreter), and the per-call text hold table
+(`LOFT_HALT_RELEASE`).  Measured 2026-12-10 on the emitted C of probe programs, each mechanism
+cut out in a copy:
+- driver sweep cut: 1000 contained faults left 1000 `Big` stores, 1 004 000 words, at exit;
+- hold table cut: LeakSanitizer reported 2000 texts (96 000 bytes) over the same 1000 faults;
+- test sweep cut: a test expected to fail left `Big×1`, reported after a passing suite;
+- a driver that inserts a row holding a vector and a text and then faults keeps the row:
+  `30400 1` on both backends with strict stores, the hand-computed value;
+- the hold table costs every call in a unit that binds a lazy collection: 0.35 s against
+  0.39 s on a 36-million-call recursion, five runs each, no overlap.
+
+Alternatives weighed: release nothing (leaks, measured above); a compiler-placed exit in every
+frame (the cleanup block @C80 refuses, and a cost on the plain path); a process per test (no
+`fork` on Windows or wasm, and no help for a driver fault inside a running program); the
+release at the abandoned call's end, recorded as teardown.  Ruled 2026-12-10 (owner): the last,
+for the two store sweeps; the hold table's per-call cost stays @PLN239 P8's.

@@ -362,7 +362,7 @@ fn caller_stores_stable(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Fun
   scope_value_struct::find_field_written_vars(b, code, fw);
   for v in 0..n {
     if scope_fn::is_argument(f, v) {
-      if !scope_fn::name(f, v).starts_with("__") && !scope_fn::has(hidden, v) && !is_scalar(scope_fn::tp(f, v)) && (written[v] ?? false) {
+      if !scope_fn::fn_label(f, v).starts_with("__") && !scope_fn::has(hidden, v) && !is_scalar(scope_fn::tp(f, v)) && (written[v] ?? false) {
         return false;
       }
     } else if (scope_fn::has(fw, v) || (handed[v] ?? false)) && reaches_argument(f, v, hidden) {
@@ -382,7 +382,7 @@ fn reaches_argument(f: ir::Function, v: integer, hidden: vector<integer>) -> boo
       continue;
     }
     seen += [d];
-    if scope_fn::is_argument(f, d) && !scope_fn::name(f, d).starts_with("__") && !scope_fn::has(hidden, d) {
+    if scope_fn::is_argument(f, d) && !scope_fn::fn_label(f, d).starts_with("__") && !scope_fn::has(hidden, d) {
       return true;
     }
     for x in scope_fn::deps(f, d) {

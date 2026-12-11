@@ -14,10 +14,10 @@ use super::insert_free::{
     any_text_return_buffer, expr_ends_in_return, free_copied_text_sources, text_return_buffer_for,
 };
 use super::returns::{
-    collect_return_sources, is_argument_text_view, is_heap_return_type, is_value_return_type,
-    last_non_free_result, move_join_hooks_into_arms, return_copies_view_holders,
-    return_copies_whole_local, return_has_non_source_arm, return_has_null_arm,
-    return_moved_holders, returned_var_null_unified,
+    collect_return_sources, collect_tuple_fn_members, is_argument_text_view, is_heap_return_type,
+    is_value_return_type, last_non_free_result, move_join_hooks_into_arms,
+    return_copies_view_holders, return_copies_whole_local, return_has_non_source_arm,
+    return_has_null_arm, return_moved_holders, returned_var_null_unified,
 };
 use super::{Scopes, call};
 use crate::data::{Data, Deps, Type, Value, v_if, v_set};
@@ -73,7 +73,11 @@ impl Scopes<'_> {
             return false;
         }
         let def = data.def(d_nr);
-        let Some(idx) = def.attributes().iter().position(|a| a.name == "__closure") else {
+        let Some(idx) = def
+            .attributes()
+            .iter()
+            .position(|a| a.label() == "__closure")
+        else {
             return false;
         };
         u16::try_from(idx).is_ok_and(|i| def.returned.depend().contains(&i))
@@ -178,7 +182,7 @@ impl Scopes<'_> {
                     let Type::Reference(rec_def, _) = function.tp(v) else {
                         continue;
                     };
-                    if !data.def(*rec_def).name.starts_with("__closure_")
+                    if !data.def(*rec_def).label().starts_with("__closure_")
                         || !record_store_leaves_frame(data, function, self.d_nr, v)
                         || link_delivered.contains(&v)
                     {
@@ -293,6 +297,9 @@ impl Scopes<'_> {
         let return_sources: HashSet<u16> = if is_return {
             let mut sources = Vec::new();
             collect_return_sources(expr, data, &mut sources);
+            if !super::returns::tuple_fn_delivery_off() {
+                collect_tuple_fn_members(expr, data, function, &mut sources);
+            }
             // A nullable return (`if b { Struct{} } else { null }`) leaves the
             // present arm's work-ref placeholder orphaned on the null path.  When
             // a null arm is reachable, do NOT SET-suppress a Reference/Enum work-
@@ -536,7 +543,7 @@ impl Scopes<'_> {
                     && joins_as_record(function.tp(v))
                 {
                     let n = function.name(v);
-                    if n != "__retbuf"
+                    if function.label(v) != "__retbuf"
                         && !collection_return
                         && let Some(&a) = data.def(self.d_nr).attr_names.get(n)
                         && data.def(self.d_nr).attributes()[a].hidden
@@ -1268,7 +1275,7 @@ impl Scopes<'_> {
             && matches!(expr.unspan(), Value::If(c, _, _)
                 if matches!(c.unspan(), Value::Insert(ops)
                     if ops.first().is_some_and(|o| matches!(o,
-                        Value::Set(v, _) if function.name(*v).starts_with("__lift_")))))
+                        Value::Set(v, _) if function.label(*v).starts_with("__lift_")))))
         {
             // @P378(b) — a heap-returning tail `If` whose CONDITION lifted a
             // ref-temp (`__lift_N = call()`; the branches were not unified to a

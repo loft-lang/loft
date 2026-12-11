@@ -773,7 +773,7 @@ pub fn op_append_character(s: state::State) {
 
 pub fn op_conv_int_from_character(s: state::State) {
   v1 = s.get_stack_char();
-  new_value: integer? = if v1 == 0 { null } else { v1 };
+  new_value: integer? = if v1 <= 0 || v1 > 1114111 || (v1 >= 55296 && v1 <= 57343) { null } else { v1 };
   s.put_stack_i64(new_value);
 }
 
@@ -4134,7 +4134,7 @@ pub fn run(s: state::State, end: integer) {
         ri0 = crt::peek_u32(base, sp - 8);
         sp -= 8;
         ip += 1;
-        nvi: integer? = if ri0 == 0 { null } else { ri0 };
+        nvi: integer? = if ri0 <= 0 || ri0 > 1114111 || (ri0 >= 55296 && ri0 <= 57343) { null } else { ri0 };
         crt::poke_i64(base, sp, nvi);
         sp += 8;
         continue;
@@ -6500,6 +6500,18 @@ pub fn run(s: state::State, end: integer) {
         base = crt::stack_base(stk);
         fd = s.depth;
         rp = -1;
+        continue;
+      }
+    }
+    134 => {
+      if sp >= 24 {
+        ri0 = crt::peek_i64(base, sp - 8);
+        ri1 = crt::peek_u32(base, sp - 24);
+        ri2 = crt::peek_u32(base, sp - 20);
+        ri3 = crt::peek_u32(base, sp - 16);
+        sp -= 24;
+        ip += 2;
+        crt::walk_onto(ri1, ri2, ri3, ri0 ?? 0);
         continue;
       }
     }

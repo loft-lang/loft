@@ -64,13 +64,18 @@ pub fn reached_capacity(db: &DbRef, elem_size: u32, stores: &[Store]) -> u32 {
 /// elements, rounded up to the word.  In 32 bits, as all store arithmetic is.
 #[inline]
 pub(crate) fn checked_vec_cap(count: u32, size: u32) -> u32 {
+    vec_cap_words(count, size)
+        .unwrap_or_else(|| panic!("Vector capacity overflow: count={count} size={size}"))
+}
+
+/// The words of [`checked_vec_cap`], or `None` when they do not fit 32 bits: a reservation
+/// asks with a count it was given, and a count no store can hold reserves nothing.
+#[inline]
+pub(crate) fn vec_cap_words(count: u32, size: u32) -> Option<u32> {
     count
         .checked_mul(size)
         .and_then(|bytes| bytes.checked_add(15))
-        .map_or_else(
-            || panic!("Vector capacity overflow: count={count} size={size}"),
-            |bytes| bytes / 8,
-        )
+        .map(|bytes| bytes / 8)
 }
 
 /// `@FR-Col-Capacity` — the room a vector that has none, or has run out, asks for: twice the
@@ -244,12 +249,16 @@ pub fn reserve_vector(db: &DbRef, count: i64, elem_size: u32, stores: &mut Alloc
     if db.is_null() || db.rec == 0 || db.pos == 0 {
         return;
     }
-    let Ok(count) = u32::try_from(count) else {
-        return; // negative or > u32: nothing to promise
+    // `@FR-Col-Capacity` — a reservation is a hint: a negative count, and one whose bytes no
+    // store can hold, reserve nothing, as a hash's reservation does.
+    let Some(words) = u32::try_from(count)
+        .ok()
+        .and_then(|c| vec_cap_words(c, elem_size))
+    else {
+        return;
     };
     let store = keys::mut_store(db, stores);
     // A reservation is exact (`@FR-Col-Capacity`): room for `count`, no more.
-    let words = checked_vec_cap(count, elem_size);
     let vec_rec = store.collection_rec(db.rec, db.pos);
     if vec_rec == 0 {
         let new_rec = store.claim(words);
@@ -286,7 +295,8 @@ pub fn reserve_more(db: &DbRef, extra: i64, elem_size: u32, stores: &mut Allocat
             && !store.is_locked()
             && let Ok(count) =
                 u32::try_from(i64::from(store.get_u32_raw(vec_rec, 4)).saturating_add(extra))
-            && *store.addr::<i32>(vec_rec, 0) >= checked_vec_cap(count, elem_size) as i32
+            && vec_cap_words(count, elem_size)
+                .is_none_or(|words| *store.addr::<i32>(vec_rec, 0) >= words as i32)
         {
             return;
         }

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 6).
+// The subject's text written by its own path inside the arm, then the capture read: the capture
+// keeps the text it was given, for an enum variant's payload and for a struct's field.
+// TODAY: ay a | ay a
+enum E { Holder { items: text }, Nil }
+struct S { items: text }
+fn main() {
+  e = Holder { items: "a" }; g1 = "";
+  match e { Holder { items } => { e.items += "y"; g1 = items; }, _ => { } }
+  s = S { items: "a" }; g2 = "";
+  match s { S { items } => { s.items += "y"; g2 = items; } }
+  println("{e.items} {g1} | {s.items} {g2}");
+}

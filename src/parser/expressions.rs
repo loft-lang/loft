@@ -1002,7 +1002,7 @@ impl Parser {
                     if self.vars.tp(v_nr).is_unknown()
                         && !self.vars.is_argument(v_nr)
                         && self.vars.is_defined(v_nr)
-                        && !self.vars.name(v_nr).starts_with('_')
+                        && !self.vars.label(v_nr).starts_with('_')
                     {
                         diagnostic!(
                             self.lexer,
@@ -1300,7 +1300,7 @@ impl Parser {
         let buf = args.iter().rev().find_map(|a| match a.unspan() {
             Value::Var(w)
                 if self.vars.is_caller_hidden_buf(*w)
-                    && self.vars.name(*w).starts_with("__ref_") =>
+                    && self.vars.label(*w).starts_with("__ref_") =>
             {
                 Some(*w)
             }
@@ -1911,9 +1911,11 @@ impl Parser {
         }
         for (name, old) in &while_is_aliases {
             if let Some(old_nr) = old {
-                self.vars.set_name(name, *old_nr);
+                self.vars
+                    .set_name(crate::variables::VarName::written(name), *old_nr);
             } else {
-                self.vars.remove_name(name);
+                self.vars
+                    .remove_name(crate::variables::VarName::written(name));
             }
         }
         self.forget_facts(while_facts);
@@ -2967,7 +2969,7 @@ use a separate collection or add after the loop"
                         if let Some(b) = args.iter().find_map(|a| match a.unspan() {
                             Value::Var(b)
                                 if self.vars.is_compiler_generated(*b)
-                                    && self.vars.name(*b).starts_with("__ref_")
+                                    && self.vars.label(*b).starts_with("__ref_")
                                     && matches!(self.vars.tp(*b).base(), Type::Vector(_, _)) =>
                             {
                                 Some(*b)
@@ -8037,7 +8039,7 @@ use a separate collection or add after the loop"
             )
             && !matches!(code.unspan(), Value::Block(bl) if bl.name != "reduce")
             && self.vars.tp(var_nr).depend().iter().any(|&d| {
-                let nm = self.vars.name(d);
+                let nm = self.vars.label(d);
                 nm.starts_with("__vdb_") || nm.starts_with("__ref_")
             }) {
             Some((**elm).clone())
@@ -8773,9 +8775,12 @@ use a separate collection or add after the loop"
             // identifier, so the prefix before `#b` is exactly what the program wrote.
             let bound = self.vars.name(var_nr).to_string();
             let name = bound.split("#b").next().unwrap_or(&bound).to_string();
-            var_nr = self
-                .vars
-                .body_local_binding(&name, var_nr, &s_type, &mut self.lexer);
+            var_nr = self.vars.body_local_binding(
+                crate::variables::VarName::new(&name, self.vars.name_kind(var_nr)),
+                var_nr,
+                &s_type,
+                &mut self.lexer,
+            );
             // Bound HERE, in this loop's body (`@FR-B-Scope`): without the record the new
             // binding never ended, and a later loop could not take the spelling for its
             // variable ("shadows a local still in scope").
@@ -9102,7 +9107,7 @@ use a separate collection or add after the loop"
                 .tp(v_nr)
                 .depend()
                 .into_iter()
-                .filter(|&d| self.vars.name(d).starts_with("__vdb_"))
+                .filter(|&d| self.vars.label(d).starts_with("__vdb_"))
                 .collect();
             let cleared = self
                 .vars
@@ -11315,7 +11320,7 @@ use a separate collection or add after the loop"
     pub(crate) fn promote_text_param(&mut self, var_nr: u16) -> u16 {
         let name = self.vars.name(var_nr).to_string();
         let shadow = self.vars.add_variable(
-            &format!("__tp_{name}"),
+            crate::variables::VarName::made(&format!("__tp_{name}")),
             &Type::Text(Deps::none()),
             &mut self.lexer,
         );
@@ -11330,7 +11335,10 @@ use a separate collection or add after the loop"
         if self.vars.is_const_binding(var_nr) {
             self.vars.set_const_binding(shadow);
         }
-        self.vars.remap_name(&name, shadow);
+        self.vars.remap_name(
+            crate::variables::VarName::new(&name, self.vars.name_kind(var_nr)),
+            shadow,
+        );
         shadow
     }
 
@@ -11351,9 +11359,11 @@ use a separate collection or add after the loop"
         }
         let name = self.vars.name(root).to_string();
         let tp = self.vars.tp(root).clone();
-        let shadow = self
-            .vars
-            .add_variable(&format!("__tp_{name}"), &tp, &mut self.lexer);
+        let shadow = self.vars.add_variable(
+            crate::variables::VarName::made(&format!("__tp_{name}")),
+            &tp,
+            &mut self.lexer,
+        );
         self.vars.set_promoted_from(shadow, root);
         // The promoted local inherits the const axis, so the const guard still
         // fires on it — the same pairing the text promotion keeps (@PLN40).
@@ -11363,7 +11373,10 @@ use a separate collection or add after the loop"
         if self.vars.is_const_binding(root) {
             self.vars.set_const_binding(shadow);
         }
-        self.vars.remap_name(&name, shadow);
+        self.vars.remap_name(
+            crate::variables::VarName::new(&name, self.vars.name_kind(root)),
+            shadow,
+        );
         Some(shadow)
     }
 
@@ -15513,7 +15526,7 @@ use a separate collection or add after the loop"
             return false;
         }
         let deps = self.vars.tp(var).depend();
-        deps.len() == 1 && self.vars.name(deps[0]).starts_with("__vdb_")
+        deps.len() == 1 && self.vars.label(deps[0]).starts_with("__vdb_")
     }
 
     /// Append one element `src` to the vector `var_nr` as a fresh record `elm_var`: the
@@ -15766,7 +15779,7 @@ pub(crate) fn buffer_exits(
     let buf = callee
         .hidden_return_buffer_attr()
         .and_then(|i| callee.attributes().get(i))
-        .map(|a| cvars.var(&a.name))
+        .map(|a| cvars.var(a.var_name()))
         .filter(|&v| v != u16::MAX)?;
     let Value::Block(body) = callee.code.unspan() else {
         return None;

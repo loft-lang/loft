@@ -19,6 +19,7 @@ use diagnostics;
 use el_walk_places;
 use el_walk_rec;
 use el_walk_replace;
+use own;
 
 struct WalkOpIds {
   valid: boolean,
@@ -316,7 +317,7 @@ fn record_param_or_capture_effect(
   }
   slot = -1;
   rest_steps: vector<el_walk_rec::PlaceStep> = [];
-  if el_walk_places::fn_var_name(f, place.root) == "__closure" {
+  if own::var_label(f, place.root) == "__closure" {
     if len(place.steps) == 0 || place.steps[0]!.kind != el_walk_places::STEP_FIELD {
       return false;
     }
@@ -774,7 +775,7 @@ fn store_bases(f: ir::Function, root: integer, ok: &boolean) -> vector<integer> 
 
 fn hidden_return_buffer_attr(def: ir::Definition) -> integer {
   for a in def.attributes {
-    if a.hidden && a.name.starts_with("__ret") && (el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+    if a.hidden && own::attr_label(a).starts_with("__ret") && (el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar) {
       return a#index;
     }
   }
@@ -1437,7 +1438,7 @@ fn scan_slice_bounds_in_stmt(f: ir::Function, node: ir::Node, lo_var: &integer, 
   u = el_ir::unspan(node);
   match u {
     NdSet { var: v } => {
-      nm = el_walk_places::fn_var_name(f, v);
+      nm = own::var_label(f, v);
       if lo_var < 0 && nm.starts_with("_slice_lo") {
         lo_var = v;
       } else if hi_var < 0 && nm.starts_with("_slice_hi") {
@@ -1510,7 +1511,7 @@ fn classify_vec_walk_loop(f: ir::Function, stmt: ir::Node, preceding: vector<ir:
   first = lp_ops[0]!;
   match el_ir::unspan(first) {
     NdSet { var: lhs } => {
-      if el_walk_places::fn_var_name(f, lhs).starts_with("_slice_elm") {
+      if own::var_label(f, lhs).starts_with("_slice_elm") {
         return no_walk_kind();
       }
     },
@@ -2320,7 +2321,7 @@ fn walked_chain(e: el::El, f: ir::Function, expr: ir::Node, env: FnWalkEnv, dept
   match u {
     NdInt { n: _ } => return u,
     NdVar { n: v } => {
-      is_vw = el_walk_places::fn_var_name(f, v).starts_with("_vector_") || el_walk_places::has_link_key(env.links, v);
+      is_vw = own::var_label(f, v).starts_with("_vector_") || el_walk_places::has_link_key(env.links, v);
       if is_vw && !el_walk_places::fn_is_arg(f, v) {
         defs = el_walk_places::definitions_of(env.code_snap, v);
         if len(defs) == 1 {

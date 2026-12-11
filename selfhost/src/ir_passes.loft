@@ -249,7 +249,7 @@ pub fn fact_rows(b: ir::Bundle, closed: ir::Bundle, from: integer) -> vector<tex
     if p.no_prefill != d.no_prefill {
       rows += ["{d.name}: no_prefill rust '{p.no_prefill}' loft '{d.no_prefill}'"];
     }
-    if d.name.starts_with("__closure_") && d.known_type >= 0 && d.known_type < len(b.types) && d.known_type < len(closed.types) {
+    if ir::def_label(d).starts_with("__closure_") && d.known_type >= 0 && d.known_type < len(b.types) && d.known_type < len(closed.types) {
       mine = field_layout(b, d.known_type);
       want = field_layout(closed, d.known_type);
       if mine != want {

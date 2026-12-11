@@ -4028,6 +4028,64 @@ fn a_shipped_program_recurses_past_the_development_cap_and_names_its_crash() -> 
     Ok(())
 }
 
+/// A read of a `file_map` vector past the end its file was shortened to ends the program with
+/// a bus error, on both backends; each names that cause, where a native report once named
+/// only a deep recursion.  The program maps 16 384 bytes, cuts the file to nothing and reads
+/// byte 12 000.  `file_map` trusts other programs not to do this (@C197), and the report is
+/// what keeps that trust visible.  A host that hands loft no fatal signal reports none
+/// (`platform::catches_fatal_signals`, whose doc names the Windows substitute).
+#[test]
+fn a_read_past_a_shortened_mapped_file_names_its_cause() -> std::io::Result<()> {
+    if !loft::platform::catches_fatal_signals() {
+        return Ok(());
+    }
+    let _guard = native_suite_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let dir = std::env::temp_dir().join(format!("loft_bus_{}", std::process::id()));
+    fa::create_dir_all(&dir)?;
+    let data = dir.join("mapped.bin");
+    let path = dir.join("bus.loft");
+    fa::write(
+        &path,
+        format!(
+            "fn main() {{\n\
+             \x20 p = \"{}\";\n\
+             \x20 w = file(p);\n\
+             \x20 big: vector<u8> = [for i in 0..16384 {{ (i & 255) as u8 }}];\n\
+             \x20 w += big;\n\
+             \x20 m = file_map(p) ?? [];\n\
+             \x20 println(\"mapped {{len(m)}} at 100 {{m[100]}}\");\n\
+             \x20 g = file(p);\n\
+             \x20 assert(g.set_file_size(0), \"shortened\");\n\
+             \x20 println(\"after the cut {{m[12000]}}\");\n\
+             }}\n",
+            data.display()
+        ),
+    )?;
+    for mode in ["--interpret", "--native"] {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .arg(mode)
+            .arg(&path)
+            .env("LOFT_TIMEOUT", "300")
+            .output()?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stdout.contains("mapped 16384 at 100 100") && !stdout.contains("after the cut"),
+            "{mode}: the read past the cut ends the program; stdout: {stdout} stderr: {stderr}"
+        );
+        assert!(
+            !out.status.success()
+                && stderr.contains("SIGBUS")
+                && stderr.contains("a file mapped with `file_map` that the file no longer holds"),
+            "{mode}: the bus error is named with its cause; stderr: {stderr}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+    Ok(())
+}
+
 /// Library packages whose tests do not compile or run under `--native`.
 const LIB_PKGS_NATIVE_SKIP: &[&str] = &[
     // (empty) An entry here names a package whose tests do not compile or run

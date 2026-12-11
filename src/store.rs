@@ -3229,9 +3229,19 @@ impl Store {
             MAX_STORE_WORDS,
             u64::from(MAX_STORE_WORDS) * 8
         );
-        // saturating_mul prevents u32 overflow when the store is very large
+        // saturating_mul prevents u32 overflow when the store is very large; the step never
+        // passes the word limit the request itself was held to.
         let inc = self.size.saturating_mul(7) / 3;
-        let size = if to_size > inc { to_size } else { inc };
+        let size = to_size.max(inc).min(MAX_STORE_WORDS);
+        // Where an address is 32 bits (wasm32, Tanmatsu), the bytes of a store this size do not
+        // fit one: refused before any `size as usize * 8` below can wrap to a smaller block than
+        // `size` claims (`loft_resize_store` refuses it the same way).
+        assert!(
+            (size as usize)
+                .checked_mul(8)
+                .is_some_and(|b| isize::try_from(b).is_ok()),
+            "store offset overflow: {size} words do not fit this target's address space"
+        );
         #[cfg(feature = "mmap")]
         if let Some(f) = &mut self.file {
             f.resize(size as usize * 8).expect("Resize");

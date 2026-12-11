@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 3).
+// d02 without the write after the call: the variable is not used after the growth, so it stays
+// a view and every write lands, the added element's included (heap.md H-Materialise).
+// TODAY: 1 1 1 501 4
+struct U { n: integer, grow: boolean }
+struct W { v: vector<U> }
+fn grow(w: W) { w.v += [U { n: 500, grow: false }]; }
+fn main() {
+  w = W { v: [U { n: 0, grow: false }, U { n: 0, grow: true }, U { n: 0, grow: false }] };
+  for u in w.v { u.n += 1; if u.grow && len(w.v) < 4 { grow(w); } }
+  println("{w.v[0].n} {w.v[1].n} {w.v[2].n} {w.v[3].n} {len(w.v)}");
+}

@@ -755,7 +755,7 @@ fn issue_682_closure_capture_ownership_marker() {
     // The lambdas are numbered in source order, so each closure record pairs with
     // the function above that defines it.
     let marker = |record: &str, capture: &str| -> bool {
-        let d_nr = p.data.def_nr(record);
+        let d_nr = p.data.made_nr(record);
         assert_ne!(d_nr, u32::MAX, "#682: {record} must exist");
         let a = p.data.attr(d_nr, capture);
         assert_ne!(
@@ -839,7 +839,7 @@ fn issue_685_mutated_scalar_param_is_boxed_like_a_local() {
         ("n_p685_arg", "__closure_p685_arg_0"),
         ("n_p685_loc", "__closure_p685_loc_0"),
     ] {
-        let rec = p.data.def_nr(record);
+        let rec = p.data.made_nr(record);
         assert_ne!(rec, u32::MAX, "#685: {record} must exist");
         let a = p.data.attr(rec, "n");
         assert_ne!(a, usize::MAX, "#685: {record} must carry the `n` capture");
@@ -859,7 +859,7 @@ fn issue_685_mutated_scalar_param_is_boxed_like_a_local() {
         let d_nr = p.data.def_nr(fname);
         assert_ne!(d_nr, u32::MAX, "#685: {fname} must be defined");
         let vars = &p.data.def(d_nr).variables;
-        let v = vars.var("n");
+        let v = vars.var(loft::VarName::written("n"));
         assert_ne!(v, u16::MAX, "#685: {fname} must bind the name `n`");
         assert!(
             matches!(vars.tp(v), loft::data::Type::Reference(d, _)
@@ -931,7 +931,7 @@ fn issue_687_mutated_text_capture_storage_is_per_binding() {
     );
 
     let is_cell = |record: &str, capture: &str| -> bool {
-        let rec = p.data.def_nr(record);
+        let rec = p.data.made_nr(record);
         assert_ne!(rec, u32::MAX, "#687: {record} must exist");
         let a = p.data.attr(rec, capture);
         assert_ne!(a, usize::MAX, "#687: {record} must carry `{capture}`");
@@ -1040,7 +1040,7 @@ fn issue_686_forward_declared_capture_is_typed_and_positioned() {
         p.diagnostics.lines()
     );
 
-    let rec = p.data.def_nr("__closure_q686_0");
+    let rec = p.data.made_nr("__closure_q686_0");
     assert_ne!(rec, u32::MAX, "#686: the closure record must exist");
     let a = p.data.attr(rec, "ch");
     assert_ne!(
@@ -1110,7 +1110,7 @@ fn issue_686_nameless_unknown_is_not_resolved_against_def_zero() {
     // Definition #0's return type is what the old resolution handed the field.  Whatever
     // it is, no capture may end up with it by accident.
     let def_zero_ret = p.data.def(0).returned().clone();
-    let rec = p.data.def_nr("__closure_s686_0");
+    let rec = p.data.made_nr("__closure_s686_0");
     assert_ne!(rec, u32::MAX, "#686: the closure record must exist");
     let a = p.data.attr(rec, "p");
     assert_ne!(a, usize::MAX, "#686: the record must carry the `p` capture");

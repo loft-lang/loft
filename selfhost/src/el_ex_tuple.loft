@@ -17,6 +17,8 @@ use el_types;
 use el_schema;
 use el_convert;
 use frame;
+use scope_fn;
+use scope_capture_takeover;
 use el_length;
 use el_par;
 use el_definitions;
@@ -50,6 +52,9 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   saved_expect = ex(ir::NdNull, vars.expect);
   items: vector<ir::Node> = [];
   tps: vector<ir::TypeT> = [];
+  // each member as elaborated, before a copy wraps it: what `@FR-L-CapTuple` reads (null for
+  // a member that is no closure — a call answering a plain value keeps nothing of its lambdas)
+  raws: vector<ir::Node> = [];
   for n in elems {
     if n#index < len(want_elems) && is_nullable_wrapper(e, want_elems[n#index]!) {
       tsyn = el_types::struct_enum_def(want_elems[n#index]!);
@@ -77,6 +82,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     saved_itm = vars.in_tuple_member;
     vars.in_tuple_member = !in_boxed_tail;
     x = el_ex_assign::expression(e, vars, n);
+    raws += [if el_types::base(x.tp) is TyFunction || el_types::base(x.tp) is TyTuple { x.code } else { ir::NdNull }];
     vars.in_tuple_member = saved_itm;
     vars.expect_node = saved_expect_node;
     vars.expect = saved_expect.tp;
@@ -191,8 +197,10 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if !e.first_pass && el_types::base(x.tp) is TyFunction {
-      items += [el_ex_match::widen_bare_fn_ref(x.code, el_types::base(x.tp))];
-      tps += [x.tp];
+      wx = ex(el_ex_match::widen_bare_fn_ref(x.code, el_types::base(x.tp)), x.tp);
+      fl = tuple_member_fn_local(e, vars, wx);
+      items += [(fl ?? wx).code];
+      tps += [(fl ?? wx).tp];
       continue;
     }
     // port: vectors.rs tuple_member_owned_copy (Type::Text leg)
@@ -205,7 +213,126 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     items += [x.code];
     tps += [x.tp];
   }
+  if !e.first_pass {
+    refuse_shared_capture_in_tuple(e, vars, raws);
+  }
   ex(ir::NdTuple { items: items }, ir::TyTuple { elems: tps })
+}
+
+// port: vectors.rs tuple_member_captures (`@FR-L-CapTuple`) — the outer locals a member's
+// closure shares with the frame; scalars are copied at the build and do not count.
+fn captures_of_record(vars: el_vars::Vars, w: integer, out: &vector<integer>) {
+  for cw in vars.cap_of_w {
+    if cw == w {
+      out += [vars.cap_of_v[cw#index] ?? -1];
+    }
+  }
+}
+
+fn fn_refs_in(n: ir::Node, vars: el_vars::Vars, out: &vector<integer>) {
+  match n {
+    NdFnRef { var: w } => if w >= 0 { captures_of_record(vars, w, out); },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    fn_refs_in(c, vars, out);
+  }
+}
+
+fn tuple_member_captures(e: el::El, vars: el_vars::Vars, m: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match el_ir::unspan(m) {
+    NdVar { n: f } => {
+      for cf in vars.clos_fn {
+        if cf == f {
+          captures_of_record(vars, vars.clos_w[cf#index] ?? -1, out);
+        }
+      }
+    },
+    NdCall { def_nr: d, args: cargs } => if el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyFunction {
+      for i in scope_capture_takeover::captured_params(e.b, d) {
+        match el_ir::unspan(cargs[i] ?? ir::NdNull) {
+          NdVar { n: x } => { out += [x]; },
+          _ => {}
+        }
+      }
+    } else {
+      fn_refs_in(m, vars, out);
+    },
+    _ => fn_refs_in(m, vars, out)
+  }
+  [for v in out if v >= 0 && v < len(vars.vars) && !scalar_capture(el_types::base(el_vars::tp(vars, v))) { v }]
+}
+
+fn scalar_capture(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+// port: vectors.rs refuse_shared_capture_in_tuple (`@FR-L-CapTuple`)
+fn refuse_shared_capture_in_tuple(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>) {
+  seen: vector<integer> = [];
+  for m in items {
+    caps = tuple_member_captures(e, vars, m);
+    for c in caps {
+      if scope_fn::has(seen, c) {
+        nm = vars.vars[c].name;
+        el::diag_error(e, -1, "two closures in one tuple capture `{nm}`: a tuple's members are released separately, so they cannot share it — return one closure that takes a selector argument, or a struct that holds `{nm}` with methods");
+        return;
+      }
+    }
+    for c in caps {
+      if !scope_fn::has(seen, c) {
+        seen += [c];
+      }
+    }
+  }
+}
+
+// port: vectors.rs tuple_member_fn_local — `@FR-L-CapKeep`, `@FR-T-Cons`: a fn member that brings
+// a closure record no local names (a copy of a field's closure, a call's closure) is bound to a fn
+// local first, `___tuple_fn_N`, which owns the record as `g = h.f` and `g = mkf()` do; the member
+// names that local.  Null for any other member (a lambda, a local, a field with no closure).
+fn tuple_member_fn_local(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
+  src = match el_ir::unspan(x.code) {
+    NdBlock { block } => {
+      if block[0].name != "fn_ref_field_read" {
+        return null;
+      }
+      cp = el_ex_object::copied_field_closure(e, vars, x);
+      copied = match el_ir::unspan(cp.code) {
+        NdBlock { block: cb } => len(cb[0].operators) == 2 && match el_ir::unspan(cb[0].operators[1]!) {
+          NdCall { def_nr: cd, args: _ } => el::def(e, cd).name == "OpCopyClosure",
+          _ => false
+        },
+        _ => false
+      };
+      if !copied {
+        return null;
+      }
+      cp.code
+    },
+    NdCall { def_nr: cd, args: _ } => {
+      if el::def(e, cd).def_type != el::DT_FUNCTION || !(el_types::base(el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 }) is TyFunction) {
+        return null;
+      }
+      x.code
+    },
+    _ => { return null; }
+  };
+  own = el_types::without_deps(x.tp);
+  w = el_vars::create_unique(vars, "__tuple_fn", own);
+  el_vars::set_defined(vars, w);
+  member = el_types::with_deps(own, [w]);
+  ex(el_ir::v_block([el_ir::v_set(w, src), ir::NdVar { n: w }], member, "tuple_member_copy"), member)
 }
 
 // port: vectors.rs tuple_member_owned_copy (Type::Text leg)
@@ -553,7 +680,7 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
   pre: vector<ir::Node> = [];
   if mt is TyText {
     held = match el_vars::tp(vars, w) { TyTuple { elems } => elems[tix] ?? mt, _ => mt };
-    borrows = len([for d in el_types::deps(held) if d < len(vars.vars) && !vars.vars[d].argument && !vars.vars[d].name.starts_with("__work_") { d }]) > 0;
+    borrows = len([for d in el_types::deps(held) if d < len(vars.vars) && !vars.vars[d].argument && !el_vars::label(vars, d).starts_with("__work_") { d }]) > 0;
     if borrows {
       wt = el_vars::work_text_p2(vars);
       pre += [el_ir::v_set(wt, val)];
@@ -666,6 +793,11 @@ pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp
 // refused by name.
 pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::Node, t: ir::TypeT) -> Ex? {
   b = el_types::base(t);
+  // A fn member read off a tuple is kept as the read: `tuple_member_fn_local` copies only a field
+  // read or a call's answer, and the scope pass's mirror names the record (`@FR-L-CapKeep`).
+  if b is TyFunction {
+    return ex(m, t);
+  }
   if is_scalar(b) || e.first_pass {
     if !is_scalar(b) && !(b is TyText) && !(b is TyReference) && !(b is TyVector) && !(b is TyTuple) && !keyed_kind(b) && !el_convert::struct_enum(b) {
       el::refuse(e, "a tuple bound whole with a member of this type: {type_kind(b)}");
@@ -674,7 +806,7 @@ pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::N
     return ex(m, t);
   }
   if b is TyText {
-    borrows = len([for d in el_types::deps(t) if d < len(vars.vars) && !vars.vars[d].argument && !vars.vars[d].name.starts_with("__work_") { d }]) > 0;
+    borrows = len([for d in el_types::deps(t) if d < len(vars.vars) && !vars.vars[d].argument && !el_vars::label(vars, d).starts_with("__work_") { d }]) > 0;
     if !borrows {
       return ex(m, t);
     }
@@ -1018,7 +1150,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
       // A member of a tuple that is itself a tuple's member (`n.0.1`), or a loft function's answer
       // (`pair().1`): the tuple held in a work ref first (`tuple_tmp`).
       tcall_subj = match el_ir::unspan(x.code) { NdCall { def_nr: tcd } => !starts_with(el::def(e, tcd).name, "Op"), _ => false };
-      if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyVector) || ((el_types::base(mt) is TyReference) && struct_ref(e, mt) >= 0)) {
+      if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyVector) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, mt) >= 0)) {
         tw = el_vars::work_ref(vars, x.tp);
         if !e.first_pass {
           el_vars::set_var_type(vars, tw, x.tp);
@@ -1115,6 +1247,27 @@ fn tuple_arg_size(elems: vector<ir::TypeT>) -> integer {
   total
 }
 
+// port: data.rs has_lifetime_concern — does a value of this type own or borrow a store: text, a
+// record, a collection, a struct enum, a `&`, through `?` and a nested tuple.  A fn value is not
+// one: a tuple of fns and scalars keeps the bare tuple ABI.
+pub fn has_lifetime_concern(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner } => has_lifetime_concern(inner),
+    TyText { dep: _ } => true,
+    TyReference { n: _, dep: _ } => true,
+    TyVector { inner: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    TySorted { n: _ } => true,
+    TyHash { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    TyRefVar { inner: _ } => true,
+    TyTuple { elems } => len([for m in elems if has_lifetime_concern(m) { 1 }]) > 0,
+    _ => false
+  }
+}
+
 // port: generics.rs tuple_return_rewrite
 pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boolean, pos: ir::Position) -> ir::TypeT {
   match returned {
@@ -1124,7 +1277,7 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
     },
     TyTuple { elems } => {
       clean = [for m in elems { el_types::without_deps(m) }];
-      has_lc = len([for m in clean if !el_convert::plain_scalar(el_types::base(m)) { 1 }]) > 0;
+      has_lc = len([for m in clean if has_lifetime_concern(m) { 1 }]) > 0;
       if !from_type_var {
         if !has_lc {
           return returned;
@@ -1472,7 +1625,7 @@ pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
 
 fn compound_answers_place(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
   match el_ir::unspan(v) {
-    NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::name_of(vars, x), "_"),
+    NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::label(vars, x), "_"),
     NdTupleGet { var: b } => b >= 0 && b < len(vars.vars),
     NdCall { def_nr: d } => projection_op(el::def(e, d).name),
     NdIf { t, f } => compound_answers_place(e, vars, t) || compound_answers_place(e, vars, f),

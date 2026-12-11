@@ -262,7 +262,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-GuardedChain)` | `R-GuardedChain` c · `/operators` c · `/versions` c |
 | `(R-HandOver)` | `/rotate` c |
 | `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c |
-| `(R-HostStore)` | `R-HostStore` ir |
+| `(R-HostStore)` | `R-HostStore` ir · `/static` parse |
 | `(R-HotInline)` | not counted — executor: #hot operators inlined into the lean loop |
 | `(R-InPlace)` | not counted — condition: the write test the header hoists ask; counted under them |
 | `(R-InPlaceLiteral)` | `R-InPlaceLiteral` parse · `/child` parse |
@@ -279,7 +279,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-LiteralAppend)` | `R-LiteralAppend` ir |
 | `(R-LiteralWalk)` | `R-LiteralWalk` parse |
 | `(R-LoopBuffer)` | `R-LoopBuffer` ir |
-| `(R-LoopRecord)` | `R-LoopRecord` ir · `/refill` ir |
+| `(R-LoopRecord)` | `R-LoopRecord` ir · `/literal` ir · `/refill` ir |
 | `(R-LoopSlot)` | `R-LoopSlot` interp |
 | `(R-MaskRange)` | `R-MaskRange` parse |
 | `(R-Mint)` | `R-Mint` c |
@@ -3170,7 +3170,11 @@ locals as arena structs (`lt_<group>`, one member per `(offset, kind)` the twins
 vectors of records as arena vectors; a producer answers a record or a `vector` of records (the
 latter through its `main_vector` record, whose field 0 the twin answers).  A ROOT SITE binds a
 local from a producer whose twin can be written.  The frame takes ONE arena mark at entry and
-gives it back at every root's bind and free: sound because each root is bound once, every read
+gives it back at every root's bind and free.  The IR frees a root's backing store, not the
+root, and a loft local lives until its function returns, so the free a site's writer sees is
+its RETURN: the epilogue of a site that marked gives the mark back, after its answer is held
+(guard `tests/c_emit.rs::a_site_gives_its_arena_back_when_it_returns`); a twin keeps it, its
+answer being built after its own mark.  Sound because each root is bound once, every read
 of it — and of a local derived from it, `v[i]?` included, whose miss reads a zero record nothing
 writes — lies in the block of its bind and after it, and the roots' spans from bind to last read
 are apart; a site that fails this keeps the store form.  A buffer the caller handed the
@@ -5191,8 +5195,10 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  `LOFT_NO_MOVE_CHILD=1`; guard
                  `loft-suite/rules/binding/B-OutOfLine/an-unlink-moves-and-a-literal-is-built-in-its-child.loft`.
 
-  (R-NoThreads)  a C unit that runs no `par` loop on threads (`loft_par_run`) and reaches no
-                 engine kernel — the two ways loft code runs on a second thread — is
+  (R-NoThreads)  a C unit that runs no `par` loop on threads (`loft_par_run`), reaches no
+                 engine kernel, and renders or typed-reads no type that nests (a deep walk
+                 continues on a fresh thread stack, `loft_deep_call`) — the three ways loft
+                 code runs on a second thread — is
                  compiled with `LOFT_NO_THREADS`: it starts no thread and links no thread
                  library (`LOFT_THREADS` stays undefined, `loft_cc.h`).  Its loft code runs on
                  one thread either way, so nothing observable changes.  Switch

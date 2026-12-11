@@ -12,6 +12,7 @@
 
 use ir;
 use scope_fn;
+use scope_tuple_fn_mirror;
 use scope_scan;
 use binds;
 use scope_capture_builds;
@@ -72,7 +73,7 @@ fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
     zeros_r += [0];
     zeros_ret += [0];
     zeros_w += [0];
-    n = scope_fn::name(f, v);
+    n = scope_fn::fn_label(f, v);
     if n.starts_with("__fkeep_") || n.starts_with("__fklink_") || (n.starts_with("__fdisp_") && env_variable("LOFT_NO_FDISP_KEEP_TEMP") == null) {
       keep += [v];
     }
@@ -122,7 +123,7 @@ fn settle_cwalk(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
 pub fn pass_confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
   any = false;
   for v in 0..scope_fn::count(f) {
-    if scope_fn::base(scope_fn::tp(f, v)) is TyFunction || scope_fn::name(f, v).starts_with("___clos_") {
+    if scope_fn::base(scope_fn::tp(f, v)) is TyFunction || scope_fn::fn_label(f, v).starts_with("___clos_") {
       any = true;
     }
   }
@@ -151,7 +152,7 @@ fn tail_var(v: ir::Node) -> integer {
 pub fn closure_build_lines(b: ir::Bundle, f: ir::Function, code: ir::Node) -> text {
   has_clos = false;
   for v in 0..scope_fn::count(f) {
-    if scope_fn::name(f, v).starts_with("___clos_") {
+    if scope_fn::fn_label(f, v).starts_with("___clos_") {
       has_clos = true;
     }
   }
@@ -266,7 +267,7 @@ pub fn closure_build_lines(b: ir::Bundle, f: ir::Function, code: ir::Node) -> te
     }
   }
   for se in w.sets {
-    if scope_fn::name(f, se.v).starts_with("___clos_") && !scope_fn::has(out_rec, se.v) {
+    if scope_fn::fn_label(f, se.v).starts_with("___clos_") && !scope_fn::has(out_rec, se.v) {
       scope_scan::set_add(rest, se.v);
     }
   }
@@ -314,7 +315,7 @@ pub fn one_holder_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vec
   out: vector<integer> = [];
   for v in 0..scope_fn::count(f) {
     nm = scope_fn::name(f, v);
-    if nm.starts_with("___clos_") {
+    if scope_fn::fn_label(f, v).starts_with("___clos_") {
       if lines.contains("  build {nm} class=Confined") || lines.contains("  build {nm} class=OneHolder") {
         out += [v];
       }
@@ -326,7 +327,7 @@ pub fn one_holder_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vec
 pub fn all_closure_build_lines(b: ir::Bundle) -> vector<text> {
   out: vector<text> = [];
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || len(d.variables.variables) == 0 || len(d.code) == 0 {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || len(d.variables.variables) == 0 || len(d.code) == 0 {
       out += [""];
     } else {
       out += [closure_build_lines(b, d.variables, d.code[0]!)];
@@ -498,7 +499,7 @@ fn holder_confined(w: CWalk, g: integer, lp: integer) -> boolean {
 }
 
 fn is_closure_record(b: ir::Bundle, record: integer) -> boolean {
-  record >= 0 && b.data.definitions[record]!.name.starts_with("__closure_")
+  record >= 0 && ir::def_label(b.data.definitions[record]!).starts_with("__closure_")
 }
 
 // port: closure_keep.rs fn ConfinementWalk::confined
@@ -686,6 +687,10 @@ pub struct ClosureKeep {
   pub capture_records: vector<integer>,
   pub capture_offsets: vector<ir::Node>,
   pub capture_locals: vector<integer>,
+  // `captured_fn_slots` as two parallel lists: the record, and the offset node of its slot that
+  // captures a fn-ref (`OpSetDbRef(r, off, OpFnRefClosure(…))`).
+  pub fn_slot_records: vector<integer>,
+  pub fn_slot_offsets: vector<ir::Node>,
   pub targets: vector<scope_scan::VarList>,
   pub links: vector<integer>,
   // Keyed `v * 65536 + r` -> `h` (`kept_k`, `kept_h`).
@@ -696,7 +701,7 @@ pub struct ClosureKeep {
 pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
-    capture_records: [], capture_offsets: [], capture_locals: [], targets: [], links: [], kept_k: [], kept_h: []
+    capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [], targets: [], links: [], kept_k: [], kept_h: []
   }
 }
 
@@ -745,6 +750,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     return out;
   }
   confined = pass_confined_records(b, f, code);
+  mirrored = false;
   for v in 0..scope_fn::count(f) {
     t = scope_fn::base(scope_fn::tp(f, v));
     if scope_fn::is_argument(f, v) {
@@ -755,8 +761,12 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
       continue;
     }
     match t {
-      TyFunction => if !scope_fn::is_compiler_generated(f, v) { out.holders += [v]; },
-      TyReference { n: r } => if scope_fn::name(f, v).starts_with("___clos_") {
+      // A tuple member's mirror is one of the frame's names for its record.
+      TyFunction => if scope_tuple_fn_mirror::is_mirror(f, v) {
+        out.holders += [v];
+        mirrored = true;
+      } else if !scope_fn::is_compiler_generated(f, v) { out.holders += [v]; },
+      TyReference { n: r } => if scope_fn::fn_label(f, v).starts_with("___clos_") {
         if scope_fn::has(confined, r) {
           out.confined_records += [v];
         } else {
@@ -767,7 +777,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     }
   }
   database = scope_fn::def_nr(b, "OpDatabase");
-  kw = KeepWalk { built_in_loop: false, shared: false, foreign: [] };
+  kw = KeepWalk { built_in_loop: false, shared: mirrored, foreign: [] };
   keep_walk(b, code, false, out, database, kw);
   loop_or_shared = (kw.built_in_loop && len(out.records) > 0) || (kw.shared && len(out.holders) > 0);
   plain_holder = false;
@@ -811,8 +821,9 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     return no_closure_keep();
   }
   keep_captures(b, code, out);
+  // A mirror owns what its tuple holds unless the tuple is a parameter's shadow.
   for h in out.holders {
-    if !scope_fn::has(kw.foreign, h) {
+    if !scope_fn::has(kw.foreign, h) || (scope_tuple_fn_mirror::is_mirror(f, h) && len(scope_fn::depend(scope_fn::tp(f, h))) == 0) {
       out.owning += [h];
     }
   }
@@ -922,10 +933,11 @@ fn keep_targets(n: ir::Node, records: vector<integer>, database: integer, target
 
 fn keep_captures(b: ir::Bundle, n: ir::Node, k: ClosureKeep) {
   set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
-  keep_captures_walk(n, set_dbref, k);
+  fn_closure = if env_variable("LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN") == null { scope_fn::def_nr(b, "OpFnRefClosure") } else { -1 };
+  keep_captures_walk(n, set_dbref, fn_closure, k);
 }
 
-fn keep_captures_walk(n: ir::Node, set_dbref: integer, k: ClosureKeep) {
+fn keep_captures_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, k: ClosureKeep) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => if def_nr == set_dbref && len(args) > 2 {
@@ -935,12 +947,22 @@ fn keep_captures_walk(n: ir::Node, set_dbref: integer, k: ClosureKeep) {
         k.capture_records += [r];
         k.capture_offsets += [args[1]!];
         k.capture_locals += [x];
+      } else if r >= 0 && fn_closure >= 0 && scope_fn::has(k.records, r) {
+        // A slot capturing a fn-ref: a record that holds another record through it keeps that
+        // record from being rebuilt in place (`closure_keep_detach`).
+        match scope_fn::unspan(args[2]!) {
+          NdCall { def_nr: c } => if c == fn_closure {
+            k.fn_slot_records += [r];
+            k.fn_slot_offsets += [args[1]!];
+          },
+          _ => {}
+        }
       }
     },
     _ => {}
   }
   for ch in scope_fn::children(u) {
-    keep_captures_walk(ch, set_dbref, k);
+    keep_captures_walk(ch, set_dbref, fn_closure, k);
   }
 }
 
@@ -1057,7 +1079,7 @@ pub fn closure_keep_detach(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functio
   except: vector<integer> = if target >= 0 { [target] } else { [] };
   holders = closure_keep_live(s, except);
   holders += links;
-  if len(holders) == 0 && len(k.links) == 0 {
+  if len(holders) == 0 && len(k.links) == 0 && len(k.fn_slot_records) == 0 {
     return [];
   }
   out: vector<ir::Node> = [];
@@ -1068,7 +1090,7 @@ pub fn closure_keep_detach(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functio
         continue;
       }
       bk = scope_scan::get(s.capture_build_backing.backing, k.capture_locals[ci]!);
-      if bk >= 0 && scope_fn::name(f, bk).starts_with("__vdb_") {
+      if bk >= 0 && scope_fn::fn_label(f, bk).starts_with("__vdb_") {
         captured = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: r }, k.capture_offsets[ci]!] };
         detach += [ir::NdIf {
           cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: bk }, captured] },
@@ -1078,9 +1100,25 @@ pub fn closure_keep_detach(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functio
       }
     }
     detach += [scope_fn::v_set(r, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+    // A record whose fn slot holds `r` (a closure that captured the fn-ref bound to `r`) keeps it
+    // too: then `r` lets go of it and the build mints a new one.
+    body: ir::Node = ir::NdNull;
+    for si in 0..len(k.fn_slot_records) {
+      big = k.fn_slot_records[si]!;
+      if big == r {
+        continue;
+      }
+      slot = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: big }, k.fn_slot_offsets[si]!] };
+      check = ir::NdIf {
+        cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: r }, slot] },
+        t: body,
+        f: ir::NdInsert { items: detach }
+      };
+      body = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: big }] }, t: check, f: ir::NdNull };
+    }
     out += [ir::NdIf {
       cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: r }] },
-      t: closure_keep_unless_shared(s, ir::NdVar { n: r }, holders, [], ir::NdNull, ir::NdInsert { items: detach }),
+      t: closure_keep_unless_shared(s, ir::NdVar { n: r }, holders, [], body, ir::NdInsert { items: detach }),
       f: ir::NdNull
     }];
   }
@@ -1187,7 +1225,7 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
           continue;
         }
         bk = scope_scan::get(s.capture_build_backing.backing, s.closure_keep.capture_locals[ci]!);
-        if bk >= 0 && scope_fn::name(f, bk).starts_with("__vdb_") {
+        if bk >= 0 && scope_fn::fn_label(f, bk).starts_with("__vdb_") {
           captured = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: r }, s.closure_keep.capture_offsets[ci]!] };
           release += [ir::NdIf {
             cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: bk }, captured] },
@@ -1283,7 +1321,7 @@ pub fn closure_keep_backing(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functi
     },
     _ => return []
   }
-  if bk < 0 || !scope_fn::name(f, bk).starts_with("__vdb_") {
+  if bk < 0 || !scope_fn::fn_label(f, bk).starts_with("__vdb_") {
     return [];
   }
   out: vector<ir::Node> = [];
@@ -1537,8 +1575,8 @@ fn walk_owner_slots(n: ir::Node, f: ir::Function, set_dbref: integer, sc: SlotCo
       w = ir_pass_tree::var_of(args[0]!);
       off = ir_pass_tree::int_of(args[1]!);
       x = ir_pass_tree::var_of(args[2]!);
-      if w != null && off != null && x != null && scope_fn::name(f, w!).starts_with("___clos_") {
-        xnm = scope_fn::name(f, x!);
+      if w != null && off != null && x != null && scope_fn::fn_label(f, w!).starts_with("___clos_") {
+        xnm = scope_fn::fn_label(f, x!);
         if xnm.starts_with("__own_") {
           cap = xnm[6..];
           found = false;
@@ -1739,7 +1777,7 @@ fn walk_adopted_detach(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n:
         holders: vector<integer> = [];
         bk = scope_scan::get(s.capture_build_backing.backing, x);
         if bk >= 0 {
-          if scope_fn::name(f, bk).starts_with("__vdb_") && scope_fn::has(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, bk), rec) {
+          if scope_fn::fn_label(f, bk).starts_with("__vdb_") && scope_fn::has(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, bk), rec) {
             holders = [bk];
           }
         } else if scope_fn::has(scope_capture_adoption::owning_record_locals(s, b, f, s.capture_build_backing, x), rec) {

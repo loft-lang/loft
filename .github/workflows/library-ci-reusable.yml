@@ -316,6 +316,21 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
+      # What the package's own bench asks of the OS heap once warm, held against the same
+      # bench on the PR's base: a routine that calls the heap on every op where it did not,
+      # or leaves more blocks behind, fails here with the loft line that makes the call
+      # (`bench/portal/alloc_steady.py`).  A row that must rise is given, with its reason, in
+      # the package's `bench/alloc_raised.tsv`.  The counts are the program's own, the same
+      # on every machine; about ten seconds.
+      - name: Allocation census — ${{ matrix.package }}
+        if: ${{ runner.os == 'Linux' && github.event_name == 'pull_request' && hashFiles(format('{0}/bench/bench.loft', matrix.package)) != '' && hashFiles('loft-src/bench/portal/alloc_steady.py') != '' }}
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          git worktree add --detach "$RUNNER_TEMP/alloc-base" FETCH_HEAD
+          python3 loft-src/bench/portal/alloc_steady.py --no-suite \
+            --package "${{ matrix.package }}" \
+            --against "$RUNNER_TEMP/alloc-base/${{ matrix.package }}"
+
       # The package as the interpreter adopts it (@PLN206 P5): its hosted C unit, built by
       # `loft build-native` on the C backend, then its tests run interpreted and adopted from
       # that unit with NO C compiler on the path (`hosted_suite.py --prebuilt`, which also runs

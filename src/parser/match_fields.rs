@@ -161,7 +161,7 @@ impl Parser {
         stmts.append(sub_binds);
         let mut copied: HashSet<String> = HashSet::new();
         for (name, _) in aliases.iter() {
-            let v_nr = self.vars.var(name);
+            let v_nr = self.vars.var(crate::variables::VarName::written(name));
             if v_nr == u16::MAX {
                 continue;
             }

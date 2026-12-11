@@ -473,6 +473,21 @@ static int loft_pw_primitive(loft_cx *cx, const loft_jv *v, uint16_t kind, loft_
 static int64_t loft_pw_out_of(loft_cx *cx, int32_t from, int64_t span) {
     return (int64_t) from + span + 1 <= INT32_MAX ? (int64_t) from + span + 1 : (int64_t) from - 1;
 }
+/* `Stores::narrow_fits`: whether `n` fits the narrow encoding of `t`.  A value read from a
+ * document has no author to name its fallback (`@FR-L-Narrow-Spare`), so a walker reads one that
+ * does not fit as a misfit, as it reads a string in that field.  The wide null fits every width. */
+static int loft_pw_fits(loft_cx *cx, const loft_ptype *t, loft_word n) {
+    if (n == INT64_MIN) return 1;
+    int narrow = n > INT32_MIN && n <= INT32_MAX;
+    switch (t->kind) {
+    /* The nullable byte spends its top code on null. */
+    case LOFT_P_BYTE: return narrow && n >= t->min && n <= (loft_word) t->min + (t->nullable ? 254 : 255);
+    case LOFT_P_SHORT: return narrow && n >= t->min && n <= (loft_word) t->min + 65534;
+    case LOFT_P_SHORTRAW: return narrow && n >= t->min && n <= (loft_word) t->min + 65535;
+    case LOFT_P_NINT: return narrow && n >= t->min;
+    default: return n >= t->min && n <= (loft_word) 0xFFFFFFFFu && !(t->nullable && n == (loft_word) 0xFFFFFFFFu);
+    }
+}
 static void loft_pw_narrow(loft_cx *cx, const loft_ptype *t, int64_t n, loft_ref to) {
     int wide = n != INT64_MIN && (n < INT32_MIN || n > INT32_MAX);
     int32_t v = n == INT64_MIN ? INT32_MIN : (int32_t) (uint32_t) (uint64_t) n;
@@ -643,7 +658,7 @@ static int loft_pw_walk(loft_cx *cx, loft_pw *w, const loft_jv *v, uint16_t tp, 
         return 1;
     }
     case LOFT_P_BYTE: case LOFT_P_SHORT: case LOFT_P_SHORTRAW: case LOFT_P_NINT: case LOFT_P_NINTRAW:
-        if (!loft_jv_i64(cx, v, &n)) return LOFT_PW_MISFIT(errs, at);
+        if (!loft_jv_i64(cx, v, &n) || !loft_pw_fits(cx, t, n)) return LOFT_PW_MISFIT(errs, at);
         loft_pw_narrow(cx, t, n, to);
         return 1;
     default: return LOFT_PW_MISFIT(errs, at);
@@ -958,6 +973,27 @@ static int loft_rd_value_wrapper(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs
     return 1;
 }
 
+/* One array element read one level deeper: `@FR-F-Render-Child` — every nesting a typed read
+ * recurses through passes an array, so this is where it moves to a fresh stack
+ * (`loft_deep_call`). */
+typedef struct {
+    loft_cx *cx;
+    loft_pw *w;
+    loft_jp *p;
+    loft_werrs *errs;
+    size_t next, at;
+    uint16_t content;
+    loft_ref res;
+    loft_jfault *f;
+    int ok;
+} loft_pr_nest;
+static void loft_pr_nest_run(void *a) {
+    loft_pr_nest *n = (loft_pr_nest *) a;
+    n->cx->deep_level++;
+    n->ok = loft_pr_into(n->cx, n->w, n->p, n->errs, n->next, n->content, n->content, 0xFFFF, n->res, n->at, n->f);
+    n->cx->deep_level--;
+}
+
 /* `read_array`: the `[` is at the cursor. */
 static int loft_pr_array(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, uint16_t tp, uint16_t content, uint16_t rec_tp,
                          uint16_t field, loft_ref to, size_t at, loft_jfault *f) {
@@ -971,7 +1007,20 @@ static int loft_pr_array(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, 
         size_t seen = errs->n;
         /* `@FR-F-Read-Ref` — an element's position is its segment of the path. */
         loft_rd_push_index(cx, idx);
-        if (!loft_pr_into(cx, w, p, errs, next, content, content, 0xFFFF, res, at, f)) return 0;
+        loft_pr_nest n;
+        n.cx = cx;
+        n.w = w;
+        n.p = p;
+        n.errs = errs;
+        n.next = next;
+        n.at = at;
+        n.content = content;
+        n.res = res;
+        n.f = f;
+        n.ok = 0;
+        if (loft_deep_turn(cx)) loft_deep_call(loft_pr_nest_run, &n);
+        else loft_pr_nest_run(&n);
+        if (!n.ok) return 0;
         loft_rd_pop(cx);
         /* The element itself did not fit when an error's path is still empty. */
         int misfit = 0;
@@ -1066,9 +1115,10 @@ static loft_ref loft_pr_child(loft_cx *cx, loft_pw *w, uint16_t elem, loft_ref s
 
 static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs, uint16_t tp, uint16_t rec_tp, uint16_t field,
                           loft_ref to, loft_jfault *f) {
+    /* The first eight frames in this call's own frame; a deeper nesting moves them to the heap. */
+    loft_pr_frame room[8];
     size_t cap = 8, depth = 1;
-    loft_pr_frame *st = (loft_pr_frame *) malloc(cap * sizeof *st);
-    if (!st) { fputs("loft: out of memory\n", stderr); abort(); }
+    loft_pr_frame *st = room;
     loft_pr_frame_open(cx, w, &st[0], p, tp, rec_tp, field, to, 0);
     int ok = 1;
     while (ok && depth > 0) {
@@ -1243,9 +1293,9 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
                 fr->seen = seen;
                 fr->hit = hit;
                 if (depth == cap) {
-                    cap *= 2;
-                    st = (loft_pr_frame *) realloc(st, cap * sizeof *st);
-                    if (!st) { fputs("loft: out of memory\n", stderr); abort(); }
+                    size_t got;
+                    st = (loft_pr_frame *) loft_scratch_grow(cx, st, room, cap * sizeof *st, 2 * cap * sizeof *st, &got);
+                    cap = got / sizeof *st;
                 }
                 loft_pr_frame_open(cx, w, &st[depth], p, body_tp, 0xFFFF, 0xFFFF, ch, wrap);
                 st[depth].wrap_start = wrap_start;
@@ -1272,7 +1322,7 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
         fr->more = r;
     }
     while (depth > 0) loft_pr_frame_close(cx, &st[--depth]);
-    free(st);
+    loft_scratch_end(cx, st, room, cap * sizeof *st);
     return ok;
 }
 
@@ -1732,7 +1782,7 @@ static void loft_jsv_vector(loft_cx *cx, loft_pw *w, loft_ref handle, uint16_t e
             else loft_pw_absent(cx, w, elem, 0xFFFF, 0xFFFF, elm);
             break;
         case LOFT_P_BYTE: case LOFT_P_SHORT: case LOFT_P_SHORTRAW: case LOFT_P_NINT: case LOFT_P_NINTRAW:
-            if (loft_jsv_long(cx, item, d, "vector", e->name, &l)) loft_pw_narrow(cx, e, l, elm);
+            if (loft_jsv_long(cx, item, d, "vector", e->name, &l) && loft_pw_fits(cx, e, l)) loft_pw_narrow(cx, e, l, elm);
             else loft_pw_absent(cx, w, elem, 0xFFFF, 0xFFFF, elm);
             break;
         case LOFT_P_ENUM:
@@ -1798,7 +1848,8 @@ static void loft_jsv_struct(loft_cx *cx, loft_pw *w, loft_ref dest, uint16_t kt,
             else loft_pw_absent(cx, w, fd->content, kt, f, slot);
             break;
         case LOFT_P_BYTE: case LOFT_P_SHORT: case LOFT_P_SHORTRAW: case LOFT_P_NINT: case LOFT_P_NINTRAW:
-            if (loft_jsv_long(cx, sub, d, t->name, fd->name, &l)) loft_pw_narrow(cx, c, l, slot);
+            /* A number the width cannot hold is absent, as one that is no number is. */
+            if (loft_jsv_long(cx, sub, d, t->name, fd->name, &l) && loft_pw_fits(cx, c, l)) loft_pw_narrow(cx, c, l, slot);
             else loft_pw_absent(cx, w, fd->content, kt, f, slot);
             break;
         case LOFT_P_RECORD:

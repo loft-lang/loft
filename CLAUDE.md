@@ -39,7 +39,8 @@ are often working in it concurrently, so a staged test file or a `git checkout` 
 else's uncommitted work. Verify a consumer-reported bug from a **scratchpad** package that points at
 their libs by path (`--lib <their>/lib`, or a `path =` dep) — note `loft test` inside their package
 is NOT read-only: it rebuilds `native-auto/`, writes `.loft/` caches, and a file-writing test can
-delete a tracked file of theirs. Report back in our docs, not in their files.
+delete a tracked file of theirs.  Even `loft --check` there resolves dependencies and rewrites
+their `loft.lock` files, `LOFT_NO_CACHE=1` or not: a census over their tree runs on a copy. Report back in our docs, not in their files.
 
 ## Key commands
 

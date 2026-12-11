@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 10).
+// b06's turn loop over a keyed collection, the dead unit replaced through a link by its key: the
+// element is replaced, its key kept (Col-Assign), the walk not disturbed, and every counter lands.
+// TODAY: 1 1 10
+struct Unit { name: text, hp: integer, turns: integer }
+struct World { units: hash<Unit[name]> }
+fn main() {
+  w = World { units: [Unit { name: "a", hp: 5, turns: 0 }, Unit { name: "b", hp: 0, turns: 0 }] };
+  for u in w.units { if u.hp == 0 { l = &w.units[u.name]; l = Unit { name: u.name, hp: 10, turns: u.turns }; } u.turns += 1; }
+  a = w.units["a"]; b = w.units["b"];
+  println("{a.turns} {b.turns} {b.hp}");
+}

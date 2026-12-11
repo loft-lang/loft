@@ -354,6 +354,19 @@ A store keeps a COVER: the variables that, on every path where it is live, name 
 under its key (an older generation stands for several).  A bind adds its name and a rebind drops
 it; a capture slot, a record field or a hand-over makes it unknown.  A certain free that empties
 it leaves the key not live: its names are all freed (`LOFT_RECORDS_NO_COVER=1`).
+A tuple value no tuple local takes (a function's answer, an argument) hands on what each member
+names, and a later free of one is a `wrong-end` (`@FR-L-CapOwn`).  The heap graphs do not follow
+a tuple's members (their value register reads unknown there), so they veto no finding about a
+store a handed tuple names.  The compiler's cure is a frame that delivers a returned tuple's
+closure members (`collect_tuple_fn_members`); `LOFT_NO_TUPLE_FN_DELIVERY=1` switches it off.
+A tuple whose fn members are lambdas, fn locals or fn answers answers the closure records it
+carries, and a tuple local bound from it holds them: a read of its fn member names what the
+tuple names, and a whole bind nothing releases is a `leak` (`@FR-L-CapKeep`).  The
+compiler's cure is a fn local per member, `__tfn_<t>_<i>`, that the frame's fn-local rules
+release (`tuple_fn_mirror`); `LOFT_NO_TUPLE_FN_MIRROR=1` switches it off, and
+`LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` reads such an answer as holding nothing.  A fn-ref that
+stands down (`OpFnRefDetachShared`) while null on some path stands down there too: a null
+fn-ref releases nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
 A tuple member's free retires every work-ref an assignment made that member's claimant, where
 it still names the store (a loop drops the per-assignment claimant, `tuple_claimants`);
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple
@@ -848,6 +861,9 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
+- **The loft-in-loft checker** (`selfhost/src/store_records_*.loft`) does not follow a callee's
+  fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`) nor the closure records a tuple answer carries
+  (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
 - **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
   - *A record linked into its holder through a helper* — cell `H-RefHome/2859-a-
@@ -893,6 +909,15 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
       file it under the call site's role, joined with pass one's freed store, and the identity
       test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
+  - *A closure record a callee built, released by the caller* — cell
+    `L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant`.  No switch
+    re-creates it (the cure is the enum's cascade dispatching to the variant,
+    `record_releases_members`); with a build of the commit before the cure,
+    `own_sweep.py --loft <that build> --cell <cell>` reads **MISS** (leak).  The captured
+    store was made by the callee that built the variant (`e = mk()`), and a callee's summary
+    names the store it answers, never what that store's records hold.  Owed: a summary of the
+    stores a callee's answer holds through its closure records, read at the call, and the
+    cell reading CAUGHT on that build.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.

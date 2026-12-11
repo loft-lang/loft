@@ -708,7 +708,7 @@ impl Parser {
                 .enumerate()
                 .filter(|(i, a)| {
                     !a.hidden
-                        && !a.name.starts_with("__")
+                        && !a.label().starts_with("__")
                         && types.get(*i).is_some_and(|t| {
                             matches!(
                                 t.base(),
@@ -1151,14 +1151,15 @@ impl Parser {
                 // position belongs to the template's own source, not this synthetic copy.
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: a.name_made,
             })
             .collect();
         // Which parameters are HIDDEN (a record return's `__retbuf`, a text return's buffer):
         // `Argument` carries no such flag, so it rides beside the list and is set below.
-        let tmpl_hidden: Vec<bool> = self.data.definitions[g_nr as usize]
+        let tmpl_hidden: Vec<(bool, bool)> = self.data.definitions[g_nr as usize]
             .attributes
             .iter()
-            .map(|a| a.hidden)
+            .map(|a| (a.hidden, a.name_made))
             .collect();
         let tmpl_vars = self.data.definitions[g_nr as usize].variables.clone();
         let tmpl_pos = self.data.definitions[g_nr as usize].position;
@@ -1227,7 +1228,7 @@ impl Parser {
         if !self.data.width32_source(self.data.def(g_nr).source) {
             self.data.mark_wide_instance(d_nr);
         }
-        for (a, hidden) in tmpl_attrs.iter().zip(&tmpl_hidden) {
+        for (a, (hidden, name_made)) in tmpl_attrs.iter().zip(&tmpl_hidden) {
             let a_nr = self
                 .data
                 .add_attribute(&mut self.lexer, d_nr, &a.name, a.typedef.clone());
@@ -1240,6 +1241,7 @@ impl Parser {
             // value record drops it, and a variant decision that forwards its leaves' hidden
             // buffers minted an undeclared one for the instance (@PLN165 B7).
             self.data.definitions[d_nr as usize].attributes[a_nr].hidden = *hidden;
+            self.data.definitions[d_nr as usize].attributes[a_nr].name_made = *name_made;
         }
         self.data.set_returned(d_nr, new_returned.clone());
         self.data.definitions[d_nr as usize].returned_ref = tmpl_ret_ref;
@@ -1391,7 +1393,7 @@ impl Parser {
     pub(crate) fn is_template_lambda(&self, d: u32) -> bool {
         (d as usize) < self.data.definitions.len()
             && self.data.def_type(d) == DefType::Generic
-            && self.data.def(d).name().starts_with("n___lambda_")
+            && self.data.def(d).label().starts_with("n___lambda_")
     }
 
     /// The instance of the template lambda `d` that belongs to the instance being filled
@@ -1404,11 +1406,12 @@ impl Parser {
         let bindings = self.instance_bindings.clone();
         let owner = self.data.def(self.context).name().to_string();
         let name = format!("{}_in_{owner}", self.data.def(d).name());
-        let mut inst = self.data.def_nr(&name);
+        let mut inst = self.data.made_nr(&name);
         let rec = self.data.def(d).closure_record();
         if inst == u32::MAX {
             let pos = self.data.definitions[d as usize].position;
-            let attrs: Vec<(String, Type, Value, bool, bool)> = self.data.definitions[d as usize]
+            let attrs: Vec<(String, Type, Value, bool, bool, bool)> = self.data.definitions
+                [d as usize]
                 .attributes
                 .iter()
                 .map(|a| {
@@ -1418,6 +1421,7 @@ impl Parser {
                         a.value.clone(),
                         a.value_const,
                         a.hidden,
+                        a.name_made,
                     )
                 })
                 .collect();
@@ -1427,7 +1431,7 @@ impl Parser {
             if !matches!(returned.base(), Type::Tuple(_)) {
                 returned = returned.with_deps(&crate::data::Deps::attrs(ret_deps));
             }
-            inst = self.data.add_def(&name, &pos, DefType::Function);
+            inst = self.data.add_made_def(&name, &pos, DefType::Function);
             self.data.definitions[inst as usize].synthetic = Some("lambda_instance");
             let rec_inst = if rec == u32::MAX {
                 u32::MAX
@@ -1435,7 +1439,7 @@ impl Parser {
                 self.instantiate_closure_record(rec, &owner, &bindings)
             };
             self.data.definitions[inst as usize].closure_record = rec_inst;
-            for (a_name, a_tp, a_value, a_const, a_hidden) in attrs {
+            for (a_name, a_tp, a_value, a_const, a_hidden, a_made) in attrs {
                 let a_tp = match a_tp.base() {
                     Type::Reference(r, _) if *r == rec && rec != u32::MAX => {
                         Type::Reference(rec_inst, crate::data::Deps::none())
@@ -1448,6 +1452,7 @@ impl Parser {
                 self.data.set_attr_value(inst, a_nr, a_value);
                 self.data.definitions[inst as usize].attributes[a_nr].value_const = a_const;
                 self.data.definitions[inst as usize].attributes[a_nr].hidden = a_hidden;
+                self.data.definitions[inst as usize].attributes[a_nr].name_made = a_made;
             }
             self.data.set_returned(inst, returned);
         }
@@ -1496,7 +1501,7 @@ impl Parser {
         loop {
             let def = &self.data.definitions[d as usize];
             let n = def.attributes.len();
-            let Some(ci) = def.attributes.iter().position(|a| a.name == "__closure") else {
+            let Some(ci) = def.attributes.iter().position(|a| a.label() == "__closure") else {
                 return;
             };
             if ci + 1 >= n {
@@ -1558,7 +1563,7 @@ impl Parser {
         bindings: &[(u32, Type)],
     ) -> u32 {
         let name = format!("{}_in_{owner}", self.data.def(rec).name());
-        let existing = self.data.def_nr(&name);
+        let existing = self.data.made_nr(&name);
         if existing != u32::MAX {
             return existing;
         }
@@ -1574,7 +1579,7 @@ impl Parser {
                 )
             })
             .collect();
-        let r = self.data.add_def(&name, &pos, DefType::Struct);
+        let r = self.data.add_made_def(&name, &pos, DefType::Struct);
         self.data.definitions[r as usize].synthetic = Some("closure_instance");
         self.data.definitions[r as usize].returned = Type::Reference(r, crate::data::Deps::none());
         for (f_name, f_tp, f_const) in fields {
@@ -2031,7 +2036,7 @@ impl Parser {
         let params = self.vars.count();
         for p in 0..params {
             if !self.vars.is_argument(p)
-                || self.vars.name(p).starts_with("__")
+                || self.vars.label(p).starts_with("__")
                 || !matches!(self.vars.tp(p).base(), Type::Text(_))
             {
                 continue;
@@ -2055,7 +2060,7 @@ impl Parser {
             }
             let name = self.vars.name(p).to_string();
             let shadow = self.vars.add_variable(
-                &format!("__tp_{name}"),
+                crate::variables::VarName::made(&format!("__tp_{name}")),
                 &Type::Text(Deps::none()),
                 &mut self.lexer,
             );
@@ -2111,7 +2116,7 @@ impl Parser {
         // `Function::is_overwritten_view` reads — and the template's `mv_field_origin` is gone
         // by now (it is per pass, cleared when the parse hands the table back).
         for v in 0..vars.count() {
-            if vars.name(v).starts_with("_mv_")
+            if vars.label(v).starts_with("_mv_")
                 && matches!(vars.tp(v).base(), Type::Text(_))
                 && vars.is_skip_free(v)
             {
@@ -2149,7 +2154,7 @@ impl Parser {
         self.closure_param = if self.data.def(d_nr).closure_record() == u32::MAX {
             u16::MAX
         } else {
-            self.vars.var("__closure")
+            self.vars.var(crate::variables::VarName::made("__closure"))
         };
         let outer_assign_target = std::mem::replace(&mut self.assign_target, u16::MAX);
         let before_work: std::collections::HashSet<u16> =
@@ -2241,7 +2246,7 @@ impl Parser {
         let vars = std::mem::replace(&mut self.vars, outer_vars);
         self.context = outer_context;
         self.data.definitions[d_nr as usize].code = code;
-        self.data.definitions[d_nr as usize].variables = vars;
+        self.data.set_body(d_nr, vars);
         // @PLN85 category A — engage the text-return promotion the parse-time
         // path skips for IR-substituted monomorphs, so a `-> text` monomorph
         // delivers through a hidden `&text` buffer (no orphaned owned String).
@@ -2402,7 +2407,7 @@ impl Parser {
     }
 
     pub(super) fn expand_deferred_par(&mut self, d_nr: u32, bindings: &[(u32, Type)]) {
-        let marker = self.data.def_nr(crate::parser::collections::PAR_MARKER_FN);
+        let marker = self.data.made_nr(crate::parser::collections::PAR_MARKER_FN);
         if marker == u32::MAX || self.par_deferred.is_empty() {
             return;
         }

@@ -9,6 +9,7 @@
 // vector.
 
 use ir;
+use own;
 use loop_shape;
 use opt_names;
 use opt_non_sentinel;
@@ -165,7 +166,7 @@ fn table_mentions(b: ir::Bundle, d: ir::Definition, node: ir::Node, v: integer, 
           return;
         }
         // An alias's one bind is `Set(alias, Var(table))`.
-        if loop_shape::var_of(to) >= 0 && vars[v]!.name.starts_with("_vector_") {
+        if loop_shape::var_of(to) >= 0 && own::label_of(vars[v]!).starts_with("_vector_") {
           m.binds += 1;
           return;
         }
@@ -173,7 +174,7 @@ fn table_mentions(b: ir::Bundle, d: ir::Definition, node: ir::Node, v: integer, 
         return;
       }
       if is_v(inner, v) {
-        if vars[var]!.name.starts_with("_vector_") {
+        if own::label_of(vars[var]!).starts_with("_vector_") {
           m.aliases += [var];
           return;
         }
@@ -333,7 +334,7 @@ pub fn split_tables(b: ir::Bundle, d: integer) -> vector<SplitTable> {
       NdSet { var, inner } => {
         separator = 0;
         buf = opt_lazy_split::split_call(b, def, inner, separator);
-        if buf >= 0 && var < len(vars) && !vars[var]!.argument && !vars[var]!.name.starts_with("_vector_") {
+        if buf >= 0 && var < len(vars) && !vars[var]!.argument && !own::label_of(vars[var]!).starts_with("_vector_") {
           text_vector = match vars[var]!.type_def[0]! {
             TyVector { inner: el, dep: _ } => is_text(el),
             _ => false,

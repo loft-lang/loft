@@ -151,6 +151,7 @@ impl Parser {
                     let a = self.data.add_attribute(&mut self.lexer, d, &name, buf_tp);
                     let attr = &mut self.data.definitions[d as usize].attributes[a];
                     attr.hidden = true;
+                    attr.name_made = self.vars.made(r);
                     attr.work_buffer = true;
                     self.vars.become_argument(r);
                     self.vars.retire_work_buffer_ref(r);
@@ -282,7 +283,7 @@ impl Parser {
         if self.data.is_drop_function(d) || def.name().ends_with(crate::data::Data::COPY_SUFFIX) {
             return Some("a drop or copy hook");
         }
-        if def.name().starts_with("n___lambda_") {
+        if def.label().starts_with("n___lambda_") {
             return Some("a lambda");
         }
         if addr_taken.contains(&d) {
@@ -393,7 +394,7 @@ impl Parser {
             return None;
         }
         // A compiler temporary is `_`-prefixed; a user local that is too gives the mint up.
-        if vars.name(v).starts_with('_') {
+        if vars.label(v).starts_with('_') {
             return None;
         }
         // A nullable vector local keeps its mint: null is a value the work buffer, which is
@@ -421,7 +422,7 @@ impl Parser {
         let [db] = vars.tp(v).depend()[..] else {
             return decline("not a view of one backing");
         };
-        if !vars.name(db).starts_with("__vdb_") {
+        if !vars.label(db).starts_with("__vdb_") {
             return decline("its backing is not a `__vdb_`");
         }
         Some(db)
@@ -483,6 +484,7 @@ impl Parser {
         let a = self.data.add_attribute(&mut self.lexer, d, &name, buf_tp);
         let attr = &mut self.data.definitions[d as usize].attributes[a];
         attr.hidden = true;
+        attr.name_made = self.vars.made(v);
         attr.work_buffer = true;
         self.vars.become_argument(v);
         // The rebound-parameter road for a null: the witness snapshots what the caller

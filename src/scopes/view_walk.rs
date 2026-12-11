@@ -210,7 +210,7 @@ fn trace_copy_verdicts(
     data: &Data,
     out: &HashMap<u16, Disturbance>,
 ) {
-    let d_nr = data.def_nr(&function.name);
+    let d_nr = data.fn_def_nr(function);
     let fname = if d_nr == u32::MAX {
         function.name.clone()
     } else {
@@ -220,7 +220,7 @@ fn trace_copy_verdicts(
         .iter()
         .filter(|(v, d)| {
             matches!(d.cause, ViewCause::Written | ViewCause::WrittenThrough)
-                && !function.name(**v).starts_with('_')
+                && !function.label(**v).starts_with('_')
         })
         .map(|(v, d)| {
             format!(
@@ -410,7 +410,7 @@ pub(super) fn copy_rule_locals(
 /// Not a `&` link, a loop variable (`@FR-I-Item`), a match capture (`@FR-P-Cap-View`) or
 /// anything else the lowering bound for itself.
 pub(super) fn plain_bind(f: &Function, v: u16, rhs: &Value) -> bool {
-    (f.author_binds.contains(&v) || !f.name(v).starts_with('_') && !f.is_compiler_generated(v))
+    (f.author_binds.contains(&v) || !f.label(v).starts_with('_') && !f.is_compiler_generated(v))
         && !matches!(f.tp(v).base(), Type::RefVar(_))
         && !is_place_link(f, v)
         && !f.is_amp_link(v)
@@ -479,9 +479,9 @@ pub(super) fn collect_views_to_materialise(
     }
     crate::rewrite_census::fired("R-WriteBack", spared.len());
     out.retain(|v, _| {
-        !function.name(*v).starts_with("_plink")
-            && !function.name(*v).starts_with("__vplace")
-            && !function.name(*v).starts_with("__ref_")
+        !function.label(*v).starts_with("_plink")
+            && !function.label(*v).starts_with("__vplace")
+            && !function.label(*v).starts_with("__ref_")
     });
     if crate::env_once!(std::env::var_os("LOFT_TRACE_COPY_VERDICT").is_some()) {
         trace_copy_verdicts(code, function, data, &out);
@@ -821,7 +821,7 @@ impl ViewWalk<'_> {
         } else {
             (HashMap::default(), HashMap::default())
         };
-        let d_nr = data.def_nr(&function.name);
+        let d_nr = data.fn_def_nr(function);
         let param_aliases: HashMap<u16, Vec<u16>> = (0..function.count())
             .filter(|&v| function.is_argument(v))
             .filter_map(|v| {
@@ -1053,7 +1053,7 @@ impl ViewWalk<'_> {
                     let mut payloads = Vec::new();
                     rhs.walk(&mut |n| {
                         if let Value::Set(p, _) = n
-                            && self.function.name(*p).starts_with("_mv_")
+                            && self.function.label(*p).starts_with("_mv_")
                         {
                             payloads.push(*p);
                         }
@@ -2520,7 +2520,7 @@ impl ViewWalk<'_> {
                 // of `items` saw the copy — `len(items)` answered 1 after `items += [121]` for a
                 // fused push into a variant's vector (the unfused append happened to be spared
                 // because its field NUMBER could not be placed on the enum's type).
-                let payload_view = self.function.name(*v).starts_with("_mv_");
+                let payload_view = self.function.label(*v).starts_with("_mv_");
                 if (self.function.is_amp_container_link(*v) || payload_view)
                     && let Some((place, false)) =
                         crate::use_analysis::view_source_place_indexed(self.data, rhs)
@@ -2534,6 +2534,7 @@ impl ViewWalk<'_> {
                 }
                 if places.is_empty() {
                     self.inherit_linked_view(*v, idx, rhs);
+                    self.open_const_view(*v, idx);
                 }
                 let mut deepest: Option<u8> = None;
                 let mut index = crate::use_analysis::root_element_index(self.data, rhs);
@@ -2562,6 +2563,22 @@ impl ViewWalk<'_> {
                     self.view_index.insert(*v, i);
                 }
                 self.note_plain_bind(*v, rhs);
+            }
+        }
+    }
+
+    /// `@FR-B-View-Base` — a value read out of a top-level constant (`p = PTS[0]`) is a
+    /// projection off a borrowed base, the constant store, and binds as any projection does.
+    /// Its IR root is the `OpConstRef` call, which names no variable, so no place reaches it;
+    /// the anchor its deps name (`Function::const_views`) stands for the base.  Nothing can
+    /// disturb a constant, so the copy rule's own events (a write through the bind, an identity
+    /// comparison) are the ones that reach such a view.
+    fn open_const_view(&mut self, v: u16, idx: usize) {
+        for anchor in self.function.tp(v).depend() {
+            if self.function.const_views.contains(&anchor)
+                && !self.open[idx].contains(&(v, anchor, ANY_FIELD))
+            {
+                self.open[idx].push((v, anchor, ANY_FIELD));
             }
         }
     }

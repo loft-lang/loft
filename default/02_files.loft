@@ -392,7 +392,10 @@ pub fn read_bytes(path: text) -> vector<u8> ?fs#read;
 /// as NULL, like read_bytes.  Every read works as on any vector<u8>; a slice is a view.
 /// The vector is `const`: a WRITE, to it or a slice, is refused when the program is
 /// compiled — copy first (`w = v`, a bind copies) to change bytes.  For a file read once and whole,
-/// read_bytes gives the same bytes at the cost of the copy.
+/// read_bytes gives the same bytes at the cost of the copy.  The mapping trusts other programs
+/// not to change the file while the vector lives: a rewrite shows through the vector, and a read
+/// past the end of a file another program shortened ends the program.  For a file others may
+/// change, use read_bytes.
 /// Example: @STD-010
 pub fn file_map(path: text) -> const vector<u8> ?fs#read;
 #rust"stores.fs_file_map(@path)"

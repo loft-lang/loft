@@ -1197,6 +1197,10 @@ struct Run<'a> {
     /// a fn-ref names them so a call through it reads them, but its own release frees its
     /// closure record, never them.
     factory_shared: BTreeSet<u32>,
+    /// The sites of the stores a tuple value hands on (`eval`'s `Value::Tuple`, no tuple local
+    /// taking it).  `@FR-L-CapOwn` — the heap graphs do not follow a tuple's members (the
+    /// value register reads unknown there), so they veto no finding about such a store.
+    tuple_handed: BTreeSet<u32>,
     /// `@FR-H-FreeTwice` — the findings the release of a frame stopped at a yield made
     /// (`Run::stop_at_yield`).  The heap graphs follow no such stop, so they veto none of them.
     stop_found: BTreeSet<Finding>,
@@ -1281,6 +1285,29 @@ impl Run<'_> {
         });
         self.site_of.insert(key, s);
         s
+    }
+
+    /// A finding the heap graphs may not veto, because they do not follow what it is about:
+    /// a store a factory's closure shares (@C180), one a tuple value handed on
+    /// (`tuple_handed`), or one the release of a frame stopped at a yield made.
+    fn unvetoable(&self, f: &Finding) -> bool {
+        self.factory_shared.contains(&f.site)
+            || self.stop_found.contains(f)
+            || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
+    }
+
+    /// `@FR-B-Name` — the label of the variable [`Self::var_name`] names (a followed tuple
+    /// member's holder for a member key): what a test of a compiler prefix reads, empty for a
+    /// name the program wrote and for the placeholder keys.
+    fn var_label(&self, v: u16) -> &str {
+        let vars = &self.data.def(self.d_nr).variables;
+        if v == FREED_NAME || v == FREED_NAME - 1 {
+            ""
+        } else if v >= MEMBER_BASE {
+            vars.label((v & !MEMBER_BASE) >> 4)
+        } else {
+            vars.label(v)
+        }
     }
 
     fn var_name(&self, v: u16) -> String {
@@ -1609,7 +1636,7 @@ fn run_fn<'a>(
         st.vars.insert(p, [Pt::Param(p)].into());
     }
     st.records = (0..def.variables.count())
-        .filter(|&v| def.variables.name(v).starts_with("___clos_"))
+        .filter(|&v| def.variables.label(v).starts_with("___clos_"))
         .collect();
     let plain_records = crate::scopes::closure_classes(data, &def.variables, &def.code)
         .into_iter()
@@ -1657,6 +1684,7 @@ fn run_fn<'a>(
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
         factory_shared: BTreeSet::new(),
+        tuple_handed: BTreeSet::new(),
         stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),
         fn_fresh_sites: BTreeSet::new(),
@@ -1779,7 +1807,7 @@ fn released_records(
             && *op == free_op
             && let Some(Value::Var(v)) = a.first().map(Value::unspan)
             && *v < vars.count()
-            && vars.name(*v).starts_with("___clos_")
+            && vars.label(*v).starts_with("___clos_")
         {
             out.insert(*v);
         }
@@ -1811,7 +1839,7 @@ fn standdown_drops(
             && let Some(Value::Call(cl, b)) = a.first().map(Value::unspan)
             && *cl == closure
             && let Some(Value::Var(f)) = b.first().map(Value::unspan)
-            && !(keep_drop_cascade() && *f < vars.count() && vars.name(*f).starts_with("__fkeep_"))
+            && !(keep_drop_cascade() && *f < vars.count() && vars.label(*f).starts_with("__fkeep_"))
         {
             Some(*f)
         } else {
@@ -1851,7 +1879,7 @@ fn closure_records(
     let child_rec = data.def_nr("OpChildRec");
     body.walk(&mut |n| {
         if let Value::Set(g, rhs) = n {
-            if vars.name(*g).starts_with("___clos_")
+            if vars.label(*g).starts_with("___clos_")
                 && matches!(rhs.unspan(), Value::Call(d, _) if *d == child_rec)
             {
                 leaving.insert(*g);
@@ -2009,14 +2037,13 @@ fn analyse_all(
                         let subject = f.detail.split('`').nth(1).unwrap_or_default();
                         // @C180 — not a store a factory's closure shares: the graphs do not
                         // follow a call's answer into the arguments it captured.
-                        let vetoed =
-                            if run.factory_shared.contains(&f.site) || run.stop_found.contains(f) {
-                                false
-                            } else if f.kind == "leak" {
-                                run.shape.vetoes_leak(f.site)
-                            } else {
-                                run.shape.vetoes(f.kind, subject, *line)
-                            };
+                        let vetoed = if run.unvetoable(f) {
+                            false
+                        } else if f.kind == "leak" {
+                            run.shape.vetoes_leak(f.site)
+                        } else {
+                            run.shape.vetoes(f.kind, subject, *line)
+                        };
                         if f.kind == "leak"
                             && run.shape.explain
                             && let Some(why) = run.shape.leak_kept_by(f.site)
@@ -2435,7 +2462,7 @@ mod tests {
                    fn main() { t(S2 { a: 2 }, true); }\n";
         let found = findings(src, "n_t", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let tp = Value::Int(i32::from(data.def(data.def_nr("S2")).known_type()));
             v_block(
                 vec![
@@ -2474,13 +2501,13 @@ mod tests {
                    fn main() { remint_q(); look(Bag { n: 2 }); }\n";
         let found = findings(src, "n_remint_q", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
             v_block(
                 vec![
                     call(data, "OpDatabase", vec![var("q"), bag.clone()]),
                     crate::data::v_set(
-                        vars.var("h"),
+                        vars.var(crate::variables::VarName::written("h")),
                         call(
                             data,
                             "OpGetField",
@@ -2515,12 +2542,12 @@ mod tests {
                    fn main() { b = Bag { m: [], n: 1 }; remint_b(b); }\n";
         let found = findings(src, "n_remint_b", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
             v_block(
                 vec![
                     crate::data::v_set(
-                        vars.var("h"),
+                        vars.var(crate::variables::VarName::written("h")),
                         call(
                             data,
                             "OpGetField",
@@ -2557,7 +2584,7 @@ mod tests {
                    fn main() { t(true); }\n";
         let found = findings(src, "n_t", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let tp = Value::Int(i32::from(data.def(data.def_nr("S1")).known_type()));
             v_block(
                 vec![

@@ -443,6 +443,16 @@ pub(crate) enum Keyed {
     Trie,
 }
 
+/// A plain enum's variant count, which a loaded image's bytes are held to; 0 for any other type.
+fn plain_enum_top(parts: &crate::database::Parts) -> usize {
+    match parts {
+        crate::database::Parts::Enum(values) if values.iter().all(|(v, _)| *v == u16::MAX) => {
+            values.len()
+        }
+        _ => 0,
+    }
+}
+
 impl<'a> Cx<'a> {
     /// Run one ATTEMPT of the writer — a form it may decline and then write the function again
     /// without (a transient twin or site, a positional consumer, a cold-exit plan) — so the
@@ -1537,8 +1547,9 @@ impl<'a> Cx<'a> {
             } else {
                 u8::from(self.stores.type_holds_file(tp))
             };
+            let enum_top = plain_enum_top(&t.parts);
             let row = format!(
-                "{}, {}, {keys}, {}, {file} }}",
+                "{}, {}, {keys}, {}, {file}, {enum_top} }}",
                 row.strip_suffix(" }").unwrap_or(&row),
                 u8::from(self.stores.type_owns_heap(tp)),
                 u8::from(self.stores.is_linked(tp))
@@ -3323,8 +3334,18 @@ fn unit_defines(
                 || r.starts_with("loft_rebuild_")
                 || r == "loft_live_flip"
         });
+    // `@FR-F-Render-Child` — a render or a typed read of a type that nests continues on a
+    // fresh thread stack every `LOFT_DEEP_SEGMENT` levels (`loft_deep_call`): the third way
+    // loft code runs on a second thread.
+    let deep = cx
+        .show_types
+        .borrow()
+        .iter()
+        .chain(cx.parse_types.borrow().iter())
+        .any(|&tp| type_nests(stores, tp));
     if !cx.threads.get()
         && !engine
+        && !deep
         && !crate::env_once!(std::env::var("LOFT_NO_THREAD_FACT").is_ok_and(|v| v != "0"))
     {
         out.push_str("#define LOFT_NO_THREADS 1\n");
@@ -4636,9 +4657,13 @@ fn c_binding(cx: &Cx, d: u32) -> Result<(String, String), String> {
         match arg {
             CArg::Scalar => args.push(format!("({ct}) a{i}")),
             CArg::TextPointer => {
-                let _ = writeln!(body, "    char *s{i} = loft_cstr_own(cx, a{i});");
+                // Up to 512 bytes in the call's frame (plans/244 C1, `loft_cstr_in`).
+                let _ = writeln!(
+                    body,
+                    "    char r{i}[512];\n    char *s{i} = loft_cstr_in(cx, a{i}, r{i}, sizeof r{i});"
+                );
                 args.push(format!("s{i}"));
-                frees.push(format!("    free(s{i});"));
+                frees.push(format!("    loft_cstr_end(cx, s{i}, r{i}, a{i});"));
             }
             // A vector crosses as its element pointer, and a count where the C signature has
             // one (@C107), exactly as the interpreter's `c_call` hands them.
@@ -6221,4 +6246,51 @@ fn emit_tests_shaped(
     // What nothing names is not written; then the split build's units, cut last (B1).
     let out = tidy::drop_unnamed(&out, RUNTIME_END);
     Ok(units::into_units(&out, RUNTIME_END))
+}
+
+/// Does a value of type `tp` hold, at some depth, another value of its own type?  Such data
+/// nests as deep as it is built or read, so walking it recursively needs more than one stack.
+/// A stored `reference<T>` is not followed: a render writes a marker for it, not its target.
+fn type_nests(stores: &crate::database::Stores, tp: u16) -> bool {
+    fn reaches(
+        stores: &crate::database::Stores,
+        tp: u16,
+        target: u16,
+        seen: &mut Vec<u16>,
+    ) -> bool {
+        use crate::database::Parts;
+        let Some(t) = stores.types.get(tp as usize) else {
+            return false;
+        };
+        let mut next: Vec<u16> = match &t.parts {
+            Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
+                fields.iter().map(|f| f.content).collect()
+            }
+            Parts::Enum(variants) => variants.iter().map(|(v, _)| *v).collect(),
+            Parts::Vector(c)
+            | Parts::Array(c)
+            | Parts::Sorted(c, _)
+            | Parts::Ordered(c, _)
+            | Parts::Hash(c, _)
+            | Parts::Index(c, _)
+            | Parts::Radix(c, _)
+            | Parts::Trie(c, _)
+            | Parts::ChildRec(c) => vec![*c],
+            _ => Vec::new(),
+        };
+        next.retain(|&c| c != u16::MAX);
+        for c in next {
+            if c == target {
+                return true;
+            }
+            if !seen.contains(&c) {
+                seen.push(c);
+                if reaches(stores, c, target, seen) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    reaches(stores, tp, tp, &mut Vec::new())
 }

@@ -76,6 +76,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                The right operand's type is never asked and no form is commuted; each operand
                is evaluated once, left to right.  A VARIANT on the left is its enum's member as
                it is for `a.m(b)` (C-Var), unless the variant declares the operator itself.
+               An operand reached through a `&` link is the type the link names (B-Ref-Uniform):
+               the `&` says how it is bound, so `p + d`, `-p`, `p += d` and `p as T` on `p: &τ`
+               are τ's forms.
 
   (Op-Order)   `a <=> b` IS the `compare` call, its `Ordering`, at the precedence of the order
                forms and like them not chained; the four order forms read that ONE call:

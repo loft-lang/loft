@@ -194,8 +194,9 @@ static uint32_t loft_pg_trie_find(loft_cx *cx, loft_pg *r, uint32_t root_rec, ui
 
 /* The copy (Stores::copy_flat_subrecord): a string or a vector of scalars — no pointers inside —
  * claimed as long as its LENGTH needs, never its source's spare capacity, its bytes from @4.
- * 0, an absent field, for a source the image does not hold whole or whose length runs past it. */
-static uint32_t loft_pg_copy_flat(loft_cx *cx, loft_pg *r, uint16_t store_nr, uint32_t src, uint32_t esize) {
+ * 0, an absent field, for a source the image does not hold whole or whose length runs past it,
+ * and for a `text` whose bytes are not UTF-8 (`@FR-S-Sound`, as the whole-image walk refuses it). */
+static uint32_t loft_pg_copy_flat(loft_cx *cx, loft_pg *r, uint16_t store_nr, uint32_t src, uint32_t esize, int text) {
     uint32_t ssz = loft_pg_record_extent(cx, r, src), len, want;
     if (ssz == 0) return 0;
     len = loft_pg_u32(cx, r, src, 4);
@@ -205,13 +206,17 @@ static uint32_t loft_pg_copy_flat(loft_cx *cx, loft_pg *r, uint16_t store_nr, ui
         uint64_t words = (8 + (uint64_t) len * esize + 7) / 8;
         if (words < ssz) want = (uint32_t) words;
     }
-    loft_store_t *s = &cx->stores[store_nr];
-    uint32_t nrec = loft_st_claim(cx, s, want < 2 ? 2 : want);
-    loft_zero_fill(cx, s, nrec);
     size_t body = want * 8 > 4 ? (size_t) want * 8 - 4 : 0;
     uint8_t *buf = (uint8_t *) malloc(body ? body : 1);
     if (!buf) { fputs("loft: out of memory\n", stderr); abort(); }
     loft_pg_read(cx, r, (uint64_t) src * 8 + 4, buf, body);
+    if (text && !loft_utf8_valid(cx, buf + 4, len)) {
+        free(buf);
+        return 0;
+    }
+    loft_store_t *s = &cx->stores[store_nr];
+    uint32_t nrec = loft_st_claim(cx, s, want < 2 ? 2 : want);
+    loft_zero_fill(cx, s, nrec);
     for (uint32_t at = 4; at + 4 <= want * 8; at += 4) {
         uint32_t w;
         memcpy(&w, buf + at - 4, 4);
@@ -244,17 +249,24 @@ static void loft_pg_relocate(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint1
                 loft_str_is_null(cx, loft_pg_text_at(cx, r, sub))) {
                 loft_set_u32(cx, &cx->stores[store_nr], dst_rec, at, 0);
             } else if (sub != 0) {
-                nrec = loft_pg_copy_flat(cx, r, store_nr, sub, ft->kind == LOFT_T_TEXT ? 1 : T[ft->elem].size);
+                nrec = loft_pg_copy_flat(cx, r, store_nr, sub, ft->kind == LOFT_T_TEXT ? 1 : T[ft->elem].size, ft->kind == LOFT_T_TEXT);
                 loft_set_u32(cx, &cx->stores[store_nr], dst_rec, at, nrec);
             }
         } else if (ft->kind == LOFT_T_STRUCT) {
             loft_pg_relocate(cx, r, T, store_nr, dst_rec, at, f->type);
+        } else if (ft->kind == LOFT_T_SCALAR && ft->enum_top) {
+            /* A plain enum's byte that names no variant reads as null (`@FR-S-Paged`). */
+            uint8_t *b = loft_at(cx, &cx->stores[store_nr], dst_rec, at);
+            if (*b != 255 && *b > ft->enum_top) *b = 0;
         } else if (ft->kind == LOFT_T_ENUM) {
             /* An enum: its tag byte (1 is the first variant, 0 null), and a struct-enum
-             * variant's payload at the same position, as `copy_claims` walks it. */
-            int e = (int) *loft_at(cx, &cx->stores[store_nr], dst_rec, at) - 1;
+             * variant's payload at the same position, as `copy_claims` walks it; a tag that
+             * names no variant reads as null. */
+            uint8_t *b = loft_at(cx, &cx->stores[store_nr], dst_rec, at);
+            int e = (int) *b - 1;
             if (e >= 0 && e < (int) ft->n && ft->variants[e] != 0xFFFF)
                 loft_pg_relocate(cx, r, T, store_nr, dst_rec, at, ft->variants[e]);
+            else if (*b != 255 && e >= (int) ft->n) *b = 0;
         } else if (ft->kind == LOFT_T_VECTOR) {
             sub = loft_u32(cx, &cx->stores[store_nr], dst_rec, at);
             if (sub != 0) {
@@ -268,7 +280,7 @@ static void loft_pg_relocate(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint1
 /* Stores::copy_vector_of_struct: the elements' bytes flat, then each element's pointers. */
 static uint32_t loft_pg_copy_vector(loft_cx *cx, loft_pg *r, const loft_tdesc *T, uint16_t store_nr, uint32_t src, uint16_t elem) {
     uint32_t esize = T[elem].size;
-    uint32_t nrec = loft_pg_copy_flat(cx, r, store_nr, src, esize);
+    uint32_t nrec = loft_pg_copy_flat(cx, r, store_nr, src, esize, 0);
     uint32_t length = loft_pg_u32(cx, r, src, 4);
     if (esize == 0 || nrec == 0) return nrec;
     for (uint32_t i = 0; i < length; i++) loft_pg_relocate(cx, r, T, store_nr, nrec, 8 + i * esize, elem);

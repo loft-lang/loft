@@ -417,8 +417,8 @@ fn a_const_parameter_survives_both_codecs() {
     let flags = |data: &loft::data::Data| {
         let vars = data.def(data.def_nr("n_f")).variables();
         (
-            vars.is_value_const(vars.var("sp")),
-            vars.is_value_const(vars.var("q")),
+            vars.is_value_const(vars.var(loft::VarName::written("sp"))),
+            vars.is_value_const(vars.var(loft::VarName::written("q"))),
         )
     };
     assert_eq!(

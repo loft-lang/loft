@@ -400,6 +400,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t14, "name", t5);
     db.field(t15, "name", t5);
     db.field(t15, "nr", 0);
+    db.field(t15, "made", t4);
     db.field(t16, "min", 0);
     db.field(t16, "max", 0);
     db.field(t16, "not_null", t4);
@@ -679,6 +680,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t76, "value_const", t4);
     db.field(t76, "work_buffer", t4);
     db.field(t76, "pub_field", t4);
+    db.field(t76, "name_made", t4);
     let vec_value = db.vector(t8);
     db.field(t76, "value", vec_value);
     let vec_check = db.vector(t8);
@@ -717,6 +719,10 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t77, "walk_scratch", t4);
     db.field(t77, "amp_link", t4);
     db.field(t77, "materialised", t4);
+    db.field(t77, "place_argument_link", t4);
+    db.field(t77, "pattern_capture", t4);
+    db.field(t77, "const_view", t4);
+    db.field(t77, "made", t4);
     let vec_viewed = db.vector(t0);
     db.field(t77, "viewed", vec_viewed);
     let vec_join_owners = db.vector(t0);
@@ -798,6 +804,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t80, "returned_ref", t4);
     db.field(t80, "store_facts", t5);
     db.field(t80, "test_mark", t4);
+    db.field(t80, "made", t4);
     let t134 = db.vector(t76);
     let _ = t134; // may be unused
     let t135 = db.vector(t79);

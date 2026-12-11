@@ -3,6 +3,7 @@
 bench/pitfalls/pitfalls.py	--help
 bench/pitfalls/run.py	--help
 bench/portal/ab.py	--help
+bench/portal/alloc_steady.py	--help
 bench/portal/analysis/gap-sweep/mechanisms.py	--help
 bench/portal/analysis/gap-sweep/summary.py	--help
 bench/portal/analysis/gap-sweep/sweep.sh	--help
@@ -75,6 +76,7 @@ doc/claude/plans/236-feature-crossings/probes/services/langs/hole.py
 doc/claude/plans/236-feature-crossings/probes/services/langs/hole_run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/services/langs/run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/services/langs/width.py	
+doc/claude/plans/236-feature-crossings/probes/value-or-place/param_census.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/densevar.py	--help

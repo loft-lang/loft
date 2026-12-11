@@ -423,8 +423,8 @@ impl Run<'_> {
                         && p.contains(&Pt::Store(k))
                         && !is_link(r)
                         && (record || (keyed && self.keyed_remint_container(x, r)))
-                        && (!self.var_name(r).starts_with("__")
-                            || self.var_name(r).starts_with("___ret_join_"))
+                        && (!self.var_label(r).starts_with("__")
+                            || self.var_label(r).starts_with("___ret_join_"))
                     {
                         gone.push(r);
                     }
@@ -545,7 +545,10 @@ impl Run<'_> {
             }
         }
         let function = &self.data.def(self.d_nr).variables;
-        let flag = function.var(&format!("__hoff_{}", function.name(v)));
+        let flag = function.var(crate::variables::VarName::made(&format!(
+            "__hoff_{}",
+            function.name(v)
+        )));
         if flag == u16::MAX || st.flags.get(&flag) != Some(&true) {
             return;
         }
@@ -596,7 +599,10 @@ impl Run<'_> {
         }
         // A value handed on (its hand-off flag may be true here) is freed bare: its lease went
         // with it to the structure that took it.
-        let flag = function.var(&format!("__hoff_{}", function.name(v)));
+        let flag = function.var(crate::variables::VarName::made(&format!(
+            "__hoff_{}",
+            function.name(v)
+        )));
         if flag != u16::MAX && st.flags.get(&flag) != Some(&false) {
             return;
         }
@@ -784,8 +790,12 @@ impl Run<'_> {
                 named.retain(|p| !matches!(p, Pt::Store(k) if self.borrowed_by(new, *k)));
             }
             let mut s = st;
+            // `old` may also be null on some path: a null fn-ref releases nothing, so standing it
+            // down there changes nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
+            let null_ok =
+                !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_NULL").is_some());
             let one = matches!(Self::stores_of(&held)[..], [k]
-                if held.iter().all(|p| *p == Pt::Store(k))
+                if held.iter().all(|p| *p == Pt::Store(k) || (null_ok && *p == Pt::Null))
                     && named.iter().all(|p| *p == Pt::Store(k))
                     && !named.is_empty());
             // …or several, where both names must-hold each of them (a copy `k = h` of a
@@ -1266,7 +1276,7 @@ impl Run<'_> {
                             && !self.fn_borrowed.get(&v).is_some_and(|b| b.contains(k))
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
-                                || !(super::decide::is_record_name(function.name(v))
+                                || !(super::decide::is_record_name(function.label(v))
                                     || matches!(
                                         function.tp(v).base(),
                                         crate::data::Type::RefVar(_)
@@ -1684,6 +1694,14 @@ impl Run<'_> {
                 .fn_fresh_calls
                 .contains(&(std::ptr::from_ref(node) as usize))
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some());
+        // `@FR-L-CapOwn` — so is a tuple's closure member a callee built and answers (`t = q()`):
+        // the tuple local's mirror releases it (`tuple_fn_mirror`), and without one nothing does.
+        // `LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` reads such an answer as holding nothing.
+        let tuple_fn_fresh = matches!(def.returned().base(), crate::data::Type::Tuple(ms)
+                if ms.iter().any(|m| matches!(m.base(), crate::data::Type::Function(..))))
+            && matches!(self.summaries.get(&d), Some(Summary::Fresh))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TUPLE_FN_FRESH").is_some());
+        let fn_fresh = fn_fresh || tuple_fn_fresh;
         if def.returned().heap_dep().is_none() && !fn_answer && !fn_fresh {
             if bodied {
                 self.call_write_backs(&mut s, d, args);
@@ -1717,7 +1735,7 @@ impl Run<'_> {
                 let relayed = Self::first_var(args, 0).filter(|&w| {
                     let frame = &self.data.def(self.d_nr).variables;
                     frame.is_argument(w)
-                        && (if frame.name(w) == "__closure" {
+                        && (if frame.label(w) == "__closure" {
                             !crate::env_once!(
                                 std::env::var_os("LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM").is_some()
                             )
@@ -1735,7 +1753,7 @@ impl Run<'_> {
                     // captures are relayed; another holder's slot names a record of its own.
                     let frame = &self.data.def(self.d_nr).variables;
                     let pt = match Self::const_offset(args.get(1)) {
-                        Some(off) if frame.name(w) != "__closure" => Pt::Slot(w, off),
+                        Some(off) if frame.label(w) != "__closure" => Pt::Slot(w, off),
                         _ => Pt::Param(w),
                     };
                     Val {
@@ -2057,7 +2075,7 @@ impl Run<'_> {
         let buffers: BTreeSet<SKey> = args
             .iter()
             .filter_map(|a| match a.unspan() {
-                Value::Var(b) if function.name(*b).starts_with("__ref_") => Some(*b),
+                Value::Var(b) if function.label(*b).starts_with("__ref_") => Some(*b),
                 _ => None,
             })
             .flat_map(|b| Self::stores_of(&Self::pts(&s, b)))

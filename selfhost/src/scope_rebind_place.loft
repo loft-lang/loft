@@ -315,11 +315,11 @@ fn admit_callee(b: ir::Bundle, fx: Facts, callee_nr: integer, args: vector<ir::N
     return -1;
   }
   buf_idx = hb!;
-  if callee.attributes[buf_idx]!.name != "__retbuf" || len(args) <= buf_idx {
+  if own::attr_label(callee.attributes[buf_idx]!) != "__retbuf" || len(args) <= buf_idx {
     return -1;
   }
   buf = match scope_fn::unspan(args[buf_idx]!) { NdVar { n } => n, _ => return -1 };
-  if !scope_fn::is_compiler_generated(fx.f, buf) || !scope_fn::name(fx.f, buf).starts_with("__ref_") {
+  if !scope_fn::is_compiler_generated(fx.f, buf) || !scope_fn::fn_label(fx.f, buf).starts_with("__ref_") {
     return -1;
   }
   buf_idx

@@ -1,0 +1,13 @@
+diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
+index 91f4153573..0c87cf52e7 100644
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -2461,7 +2461,7 @@ impl Parser {
+         };
+         // An instance of a generic struct (`Pair<T>`, `Pair<integer>`) is minted wherever it is
+         // first spelled; its home is its template's (`@FR-Op-Home`, @PLN236 P5-G1).
+-        let home = self.data.method_family(own);
++        let home = own;
+         if self.data.def(home).source != self.data.def(self.context).source {
+             diagnostic!(
+                 self.lexer,

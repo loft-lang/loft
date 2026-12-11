@@ -48,7 +48,7 @@ pub fn chain_buffer(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> in
   }
   for a in def.attributes {
     if a.hidden && el_types::base(a.typedef[0]) is TyReference {
-      if !starts_with(a.name, "__ref_") || starts_with(a.name, "__ref_p2_") || has_nullable_field(e, heap_def(a.typedef[0])) {
+      if !starts_with(own::attr_label(a), "__ref_") || starts_with(own::attr_label(a), "__ref_p2_") || has_nullable_field(e, heap_def(a.typedef[0])) {
         return -1;
       }
       w = el_vars::var(vars, a.name);
@@ -342,6 +342,25 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
       el_vars::set_skip_free(vars, cell, "slot_cell_argument");
       return ir::NdInsert { items: [el_ir::v_set(cell, el::cl(e, "OpSlotTag", [slot_field])), el::cl(e, "OpCreateStack", [ir::NdVar { n: cell }])] };
     }
+    // `Parser::call_args`' refusal (`@FR-F-ParamRef`, `@FR-H-WriteLocked-Static`): a `&`
+    // argument is a PLACE of the caller — a variable or what one reads into.  A literal, a
+    // call's answer, a projection off either, a branch and a constant or its element or field
+    // are not: the callee's write would land in a temporary, or in the read-only constant
+    // store.  A text is no exception (loft#2876): a text field or element read off a place is
+    // one, and a text literal, a call's text and a constant's text are refused.  A tuple
+    // parameter is refused by its own arm below.
+    tuple_param = match el_types::base(inner) { TyTuple => true, TyReference { n: tpn } => starts_with(el::def(e, tpn).name, "__tuple<"), _ => false };
+    // (A scalar field or element — `p.x`, a narrow one included — is a place when what it is
+    // read off is one: `is_amp_place`'s getter arm.)
+    get_base = match place { NdCall { def_nr: gbd, args: gba } => if starts_with(el::def(e, gbd).name, "OpGet") && len(gba) > 0 { el_ir::unspan(gba[0]!) } else { ir::NdNull }, _ => ir::NdNull };
+    // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the field `l` links.)
+    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0 || calls(e, get_base, "OpVarRef"));
+    if !tuple_param && !on_place && !is_place_read(e, place) && place_root(e, place) < 0 && !calls(e, place, "OpRefFromChildRec") {
+      if !e.first_pass {
+        el::diag_error(e, -1, "Cannot pass a literal or expression to a '&' parameter — assign to a variable first");
+      }
+      return arg;
+    }
     is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector");
     same = !el_types::is_unknown(at) && !(at is TyOptional) && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
     narrow = match el_types::base(at) { TyInteger { spec } => spec.forced_size > 0, _ => false };
@@ -388,6 +407,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
       wv = el_vars::work_ref(vars, if senum_opt_slot { el_types::base(at) } else { at });
       if !e.first_pass {
         el_vars::set_skip_free(vars, wv, reason);
+        // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
+        // one does not (P5-D2).
+        el_vars::set_place_argument_link(vars, wv);
       }
       return ir::NdInsert { items: [el_ir::v_set(wv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])] };
     }
@@ -510,7 +532,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
         // (`null_backing_home`: only a single `__ref_N` vector backing is pointed into first;
         // any other backed local is linked as it is.)
         nbd = el_types::deps(vt);
-        if len(nbd) == 1 && starts_with(el_vars::name_of(vars, nbd[0]!), "__ref_") && el_types::base(el_vars::tp(vars, nbd[0]!)) is TyVector {
+        if len(nbd) == 1 && starts_with(el_vars::label(vars, nbd[0]!), "__ref_") && el_types::base(el_vars::tp(vars, nbd[0]!)) is TyVector {
           el::refuse(e, "a nullable vector local backed by a call's buffer handed to a `&` parameter");
           return null;
         }
@@ -842,7 +864,7 @@ pub fn settle_parametric_amp_links(e: el::El, d: integer, tmpl_vars: ir::Functio
     code = unbox_tuple_amp_reads(e, vars, code, tvars, tdefs, dropped);
   }
   code = settle_amp_link_sets(e, vars, code, amp_vars, tvars, tdefs, dropped);
-  new_wrefs = [for wi in first_var..len(vars.vars) if starts_with(el_vars::name_of(vars, wi), "__ref_") { wi }];
+  new_wrefs = [for wi in first_var..len(vars.vars) if starts_with(el_vars::label(vars, wi), "__ref_") { wi }];
   if len(dropped) > 0 || len(new_wrefs) > 0 {
     code = match code {
       NdBlock { block } => {

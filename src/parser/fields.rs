@@ -134,6 +134,34 @@ impl Parser {
         }
     }
 
+    /// `@FR-L-FieldCall` — a closure read out of a struct field that can hold one is CALLED
+    /// where it is read, and nothing else: kept in a local, returned, yielded, passed on or
+    /// stored, it names the struct's record, which a rebind or an overwrite of the field
+    /// releases under it.  A field that only ever holds plain fns has no record and is free
+    /// to read; the field as an assignment target, and a test against `null`, keep nothing,
+    /// and `(h.f)(…)` is a call.
+    fn refuse_kept_field_closure(&mut self, d_nr: u32, f_nr: usize, tp: &Type) {
+        if self.first_pass
+            || f_nr == usize::MAX
+            || !matches!(tp.base(), Type::Function(..))
+            || !self.fn_ref_field_is_split(d_nr, f_nr)
+            || ["(", "=", "==", "!="]
+                .iter()
+                .any(|t| self.lexer.peek_token(t))
+            || self.lexer.peek_call_after_close()
+        {
+            return;
+        }
+        let field = self.data.attr_name(d_nr, f_nr).clone();
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "the closure in field `{field}` can only be called where it is read (`.{field}(…)`): \
+             kept, returned, yielded or passed on, it would outlive the record the struct holds \
+             it in — call it here, or pass the struct itself"
+        );
+    }
+
     /// `@FR-E-Field`: `code` is the receiver, already parsed, and stays ONE node of the
     /// result — the field read wraps it and never copies it, so the receiver is reduced once.
     #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -759,6 +787,7 @@ impl Parser {
                         Some(getter) => getter,
                         None => self.get_field(found_d_nr, found_fnr, recv),
                     };
+                    self.refuse_kept_field_closure(found_d_nr, found_fnr, &t);
                     self.data.attr_used(found_d_nr, found_fnr);
                     self.check_visibility("field", found_d_nr, found_fnr);
                     self.produced = Some(self.attr_fact_of(found_d_nr, found_fnr));
@@ -1129,6 +1158,7 @@ impl Parser {
                 t = t.depending(*nr);
             }
             *code = self.get_field(dnr, fnr, code.clone());
+            self.refuse_kept_field_closure(dnr, fnr, &t);
             // Plan-07 phase 4h — count this read for the
             // `not null` field-reminder hint.  Skip stdlib (the
             // suggestion target is user code), skip first pass

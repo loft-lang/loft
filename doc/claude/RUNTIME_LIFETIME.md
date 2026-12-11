@@ -49,6 +49,9 @@ A **decider** — code that, on each run, chooses whether or where a store is re
 A **check** does not: a detector that only reports a fault (`LOFT_STRICT_STORES`, `LOFT_POISON`,
 the `@FR-H-DropOnce` marks `OpDropEnter`/`OpDropLeave`, which run outside a production run and
 a shipped build) changes no release, and stays.
+**Teardown** does not either: when a fault jumps out of a test or a lazy driver call, every
+store that call made and did not free is released at the call's end, as a process exit releases
+everything.  It chooses no owner among holders, so it needs no § Allowed row (@C196).
 
 ## The register
 

@@ -231,7 +231,7 @@ pub(crate) fn admit(data: &Data, d: u32, pre_inline: bool) -> Result<Ctor, &'sta
     let fv = &def.variables;
     let mut params = Vec::new();
     for a in &def.attributes {
-        let v = fv.var(&a.name);
+        let v = fv.var(a.var_name());
         if v == u16::MAX || !fv.is_argument(v) || fv.is_captured(v) {
             return Err("a parameter without its variable");
         }

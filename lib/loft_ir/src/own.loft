@@ -111,10 +111,11 @@ fn join(a: Own, c: Own) -> Own {
 
 // ── the program's tables: `Data::def_nr`, `Function::name` / `tp` / `is_argument` ──
 
-// `Data::def_nr`: the definition named `name`, or `u32::MAX`, which no call names.
+// `Data::def_nr`: the definition named `name`, or `u32::MAX`, which no call names.  A definition
+// the compiler made is not found by name here (C23-R7, `Data::made_nr`).
 pub fn def_nr(b: ir::Bundle, name: text) -> integer {
   for d in b.data.definitions {
-    if d.name == name {
+    if d.name == name && !d.made {
       return d#index;
     }
   }
@@ -130,6 +131,25 @@ pub fn def_name(b: ir::Bundle, d: integer) -> text {
 pub fn var_name(f: ir::Function, v: integer) -> text {
   x = f.variables[v];
   if x == null { "??" } else { x.name }
+}
+
+// `@FR-B-Name` — src/variables/mod.rs fn label (C23-R7, C23-R12): what a test of a compiler
+// prefix (`__ref_`, `_elm_`, a bare `_`) or a compiler name (`__retbuf`) reads — the name when
+// the compiler made the variable, empty when the program wrote it.  A message reads the name.
+pub fn label_of(x: ir::Variable) -> text {
+  if x.made { x.name } else { "" }
+}
+
+// `Function::label(v)`: variable `v`'s label, empty out of range.
+pub fn var_label(f: ir::Function, v: integer) -> text {
+  x = f.variables[v];
+  if x == null { "" } else { label_of(x!) }
+}
+
+// `@FR-B-Name` — data.rs `Attribute::label`: a parameter's name when the compiler made it (a
+// hidden buffer, a dispatcher's), empty when the program declared it.
+pub fn attr_label(a: ir::Attribute) -> text {
+  if a.name_made { a.name } else { "" }
 }
 
 // src/variables/mod.rs:4104 fn is_argument.
@@ -385,7 +405,7 @@ fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
   if !is_skip_free(f, v) {
     return false;
   }
-  n = var_name(f, v);
+  n = var_label(f, v);
   n.starts_with("_mv_") || n.starts_with("__ncc_")
 }
 
@@ -394,7 +414,7 @@ pub fn is_loop_step_view(f: ir::Function, v: integer) -> boolean {
   if v < 0 || v >= len(f.variables) {
     return false;
   }
-  n = var_name(f, v);
+  n = var_label(f, v);
   n.starts_with("__cur_") && n.contains("#@")
 }
 
@@ -1166,7 +1186,7 @@ fn structural_arg_base(b: ir::Bundle, callee_d: integer, callee_base: integer, c
     return MAX;
   }
   at = def.attributes[callee_base]!;
-  if at.hidden && !is_synth_buffer(at.name) {
+  if at.hidden && !is_synth_buffer(attr_label(at)) {
     return MAX;
   }
   i = visible_index(def, callee_base);
@@ -1213,7 +1233,7 @@ pub fn variant_check_subject(b: ir::Bundle, then_arm: ir::Node, else_arm: ir::No
 fn closure_vars(f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   for x in f.variables {
-    if x.name == "__closure" {
+    if label_of(x) == "__closure" {
       out += [x#index];
     }
   }
@@ -1749,7 +1769,7 @@ pub fn caller_arg_base(b: ir::Bundle, st: St, callee_d: integer, callee_base: in
 // src/use_analysis.rs:2873 fn closure_capture_base.
 fn closure_capture_base(b: ir::Bundle, st: St, callee_d: integer, callee_base: integer, fn_var: integer, defs: Defs) -> integer {
   callee = b.data.definitions[callee_d]!;
-  if var_name(callee.variables, callee_base) != "__closure" {
+  if var_label(callee.variables, callee_base) != "__closure" {
     return MAX;
   }
   offs: vector<integer> = [];
@@ -2084,7 +2104,7 @@ pub fn render_own(own: Own, func: ir::Function, v: integer) -> text {
     Borrowed { base } => {
       if base == v {
         "Borrowed(caller-arg)"
-      } else if base != MAX && is_synth_buffer(var_name(func, base)) {
+      } else if base != MAX && is_synth_buffer(var_label(func, base)) {
         "Owned (backing={base_name(func, base)})"
       } else {
         "Borrowed(base={base_name(func, base)})"
@@ -2130,7 +2150,7 @@ fn heap_delivery_note(d: ir::Definition) -> text {
   }
   vars = d.variables;
   for dep in deps {
-    if dep != MAX && is_synth_buffer(var_name(vars, dep)) {
+    if dep != MAX && is_synth_buffer(var_label(vars, dep)) {
       return "materialised → return buffer";
     }
   }
@@ -2153,7 +2173,7 @@ pub fn ownership_report_ext(b: ir::Bundle, build_lines: vector<text>, ret_shows:
     dashes += "-";
   }
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if (!all_fns && is_stdlib(d.position.file)) || !own_fn_matches_filter(d.name, fn_filter) || len(d.variables.variables) == 0 {

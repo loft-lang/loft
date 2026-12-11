@@ -11,6 +11,11 @@ use super::{
     callee_param_rebinds_owned, diagnostic_format, find_written_vars, v_block, v_if, v_set,
 };
 
+/// `@FR-L-Escape` — the cure every refusal of a non-inline closure source into a fn-ref struct
+/// field names: the field owns the record a lambda written in place builds, and only that one.
+pub(crate) const FN_FIELD_CURE: &str = "write the lambda inline in the struct literal or the \
+     field assignment, or keep the state it needs in a field beside a plain fn";
+
 /// loft#2284 — wrap the releases of a replaced fn-field record: when the record is one an
 /// earlier build of this frame made (a record local of the same type as `w_var`'s, compared by
 /// identity), empty that local and release nothing — the frame's own conditional release is the
@@ -30,7 +35,7 @@ fn own_build_keeps_its_captures(
     let earlier: Vec<u16> = (0..p.vars.count())
         .filter(|&k| {
             k != w_var
-                && p.vars.name(k).starts_with("___clos_")
+                && p.vars.label(k).starts_with("___clos_")
                 && matches!(p.vars.tp(k).base(), Type::Reference(r, _) if *r == record)
         })
         .collect();
@@ -59,7 +64,7 @@ pub(super) fn displaced_union_captures(
     old: &Value,
 ) -> (Vec<Value>, Vec<i32>) {
     let record = p.data.def(lambda_d).closure_record();
-    if record == u32::MAX || !p.data.def(record).name.starts_with("__closure_u_") {
+    if record == u32::MAX || !p.data.def(record).label().starts_with("__closure_u_") {
         return (Vec::new(), Vec::new());
     }
     let set_dbref = p.data.def_nr("OpSetDbRef");
@@ -271,7 +276,7 @@ pub(super) fn emit_fn_ref_field_write(
                 false
             };
             let source_is_noncapturing =
-                matches!(p.vars.tp(v), Type::Function(..)) && p.vars.closure_var_of(v).is_none();
+                matches!(p.vars.tp(v), Type::Function(..)) && !p.fn_local_captures(v);
             if target_is_4b && source_is_noncapturing {
                 return p.cl("OpSetInt4", &[ref_code, pos_val, Value::FnRefDnr(v)]);
             }
@@ -288,9 +293,8 @@ pub(super) fn emit_fn_ref_field_write(
                 diagnostic!(
                     p.lexer,
                     Level::Error,
-                    "only inline lambda literals can be stored in fn-ref struct fields; \
-                     non-inline (variable / call) sources are not yet supported when the \
-                     source closure may capture (P215-deferred)"
+                    "a closure held in a variable cannot be stored in a struct field: {}",
+                    FN_FIELD_CURE
                 );
             }
             // Emit a no-op so the rest of construction proceeds.
@@ -303,8 +307,8 @@ pub(super) fn emit_fn_ref_field_write(
                 diagnostic!(
                     p.lexer,
                     Level::Error,
-                    "only inline lambda literals can be stored in fn-ref struct fields in this release; \
-                     bind the lambda directly inside the struct constructor"
+                    "a closure answered by a call cannot be stored in a struct field: {}",
+                    FN_FIELD_CURE
                 );
             }
             p.cl("OpSetInt4", &[ref_code, pos_val, Value::Int(0)])
@@ -322,20 +326,10 @@ pub(super) fn emit_fn_ref_field_write(
             // different arms of the same program.  The two spellings that WERE enumerated
             // got a diagnostic; the ones nobody thought of got the crash, which is the
             // difference this arm removes.
-            // loft#1869 — a closure record relaying a captured fn-ref from the record of the
-            // lambda it is built in: the d_nr half of that record's read lands here, and the
-            // closure half fills the `<name>__clos` capture beside it.
-            let relays_fn_ref = (d_nr as usize) < p.data.definitions.len()
-                && f_nr < p.data.def(d_nr).attributes().len()
-                && p.data
-                    .attr(d_nr, &format!("{}__clos", p.data.attr_name(d_nr, f_nr)))
-                    != usize::MAX;
             let d_nr_only = match other {
-                Value::Block(bl)
-                    if relays_fn_ref
-                        && bl.name == "fn_ref_field_read"
-                        && !bl.operators.is_empty() =>
-                {
+                // A fn read out of another struct's field: a plain one is four bytes, and one
+                // that can hold a closure was refused where it was read (`@FR-L-FieldCall`).
+                Value::Block(bl) if bl.name == "fn_ref_field_read" && !bl.operators.is_empty() => {
                     bl.operators[0].clone()
                 }
                 Value::FnRef(d, _, tp) => return p.fn_number_write(ref_code, pos_val, d, &tp),
@@ -350,10 +344,9 @@ pub(super) fn emit_fn_ref_field_write(
                         diagnostic!(
                             p.lexer,
                             Level::Error,
-                            "only inline lambda literals can be stored in fn-ref struct \
-                             fields; a non-inline source (a variable, a call, an \
-                             `if`/`match` arm) is not yet supported when the source \
-                             closure may capture (P215-deferred)"
+                            "a closure chosen by an `if`, `match` or `??` cannot be stored \
+                             in a struct field: {}",
+                            FN_FIELD_CURE
                         );
                     }
                     // Emit a no-op so the rest of construction proceeds, exactly as the
@@ -1038,12 +1031,12 @@ impl Parser {
         if ra == u32::MAX || rb == u32::MAX || ra == rb {
             return;
         }
-        let union = if self.data.def(ra).name.starts_with("__closure_u_") {
+        let union = if self.data.def(ra).label().starts_with("__closure_u_") {
             ra
         } else {
             let name = format!("__closure_u_{}", self.data.def(ra).name);
             let pos = *self.data.def(ra).position();
-            let u = self.data.add_def(&name, &pos, DefType::Struct);
+            let u = self.data.add_made_def(&name, &pos, DefType::Struct);
             self.merge_closure_attrs(u, ra, a);
             u
         };

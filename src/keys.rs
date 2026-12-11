@@ -4007,6 +4007,17 @@ pub fn join_backing_disarm() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_BACKING_DISARM"))
 }
 
+/// `LOFT_NO_ARM_TAIL_STORES=1` — the stores a captured local's join may hold stop at a branch
+/// arm whose tail is a block or a temp, as before loft#2877: the default arm's owner of a `??`
+/// inside the arm (`if p { f() ?? g() } else { h() }`) is not among them, so it is released
+/// plainly beside the closure record that adopted the same store
+/// (`scopes::capture_builds::branch_arm_stores`).
+#[must_use]
+pub fn arm_tail_stores() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ARM_TAIL_STORES"))
+}
+
 /// `LOFT_NO_LIFT_VIEW_CAPTURE=1` — a temp a captured local VIEWS on one path (a `?? return`
 /// chain's `_ncr_N`, the arm of the branch the local is bound from) releases its store and runs
 /// its hook at the frame's end even where the closure record adopted that store, as before

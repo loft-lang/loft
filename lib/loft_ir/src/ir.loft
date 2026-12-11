@@ -51,6 +51,8 @@ pub struct NameNr {
   // one Function.names entry (variable name -> var_nr)
   pub name: text,
   pub nr: integer, // u16
+  // C23-R7: the name is the compiler's (`Function::made_names`), not one the program wrote
+  pub made: boolean,
 }
 
 pub struct IntegerSpec {
@@ -174,6 +176,7 @@ pub struct Attribute {
   pub value_const: boolean, // C124 — a value-const field, or a `const` parameter read at every call
   pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
   pub pub_field: boolean, // @PLN187 — a field declared `pub`
+  pub name_made: boolean, // C23-R7 — the compiler made this parameter (`Attribute::label`)
   pub value: vector<Node>,
   pub check: vector<Node>,
   pub check_message: vector<Node>,
@@ -239,6 +242,19 @@ pub struct Variable {
   // `@FR-B-Copy` — the view walk materialised it: its projection binds copy
   // (`Function::is_materialised`): read by both backends' copy arms and the owner witness
   pub materialised: boolean,
+  // `@FR-B-Ref-Lvalue` — a work-ref that carries a place handed to a `&` parameter
+  // (`Function::is_place_argument_link`): its bind links the place, so the value-struct copy
+  // pass leaves it a view
+  pub place_argument_link: boolean,
+  // `@FR-P-Cap-View` — a pattern's capture (`Function::pattern_captures`): a view, never a plain
+  // bind, so the copy rule leaves it out; read by the scope pass
+  pub pattern_capture: boolean,
+  // `@FR-B-View-Base` — the anchor a read of a top-level constant depends on
+  // (`Function::const_views`): the copy rule's walk opens a bind of the constant against it;
+  // read by the scope pass
+  pub const_view: boolean,
+  // C23-R7 — the compiler made it (`Function::made`): a variable read back keeps its kind
+  pub made: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   pub viewed: vector<integer>,
@@ -331,6 +347,14 @@ pub struct Definition {
   pub store_facts: text,
   // @FR-F-Test (C23-R10) written `#test`: a zero-parameter function run as a test
   pub test_mark: boolean,
+  // C23-R7 the compiler made it (`Definition::made`): the name index files it under `#made`
+  pub made: boolean,
+}
+
+// C23-R7 — `Definition::label`: the name when the compiler made `d`, else "": what a test of a
+// compiler family's prefix (`n___lambda_`, `__closure_`, `__cell_`, ...) reads.
+pub fn def_label(d: Definition) -> text {
+  if d.made { d.name } else { "" }
 }
 
 // One retained import (src/data.rs::AppliedImport).  `rebuild_indices` can

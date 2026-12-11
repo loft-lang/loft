@@ -2684,6 +2684,9 @@ pub const STATUS_ACCESS_VIOLATION: i32 = 0xC000_0005_u32 as i32;
 pub struct Crash {
     pub what: String,
     pub memory: bool,
+    /// A Unix bus error: besides a stack overflow (macOS raises one so), a read of a mapped
+    /// file's page past the file's current end.
+    pub bus: bool,
     pub code: i32,
 }
 
@@ -2712,6 +2715,7 @@ pub fn crash_of(status: std::process::ExitStatus) -> Option<Crash> {
         Some(Crash {
             what,
             memory,
+            bus: sig == libc::SIGBUS,
             code: 128 + sig,
         })
     }
@@ -2726,6 +2730,7 @@ pub fn crash_of(status: std::process::ExitStatus) -> Option<Crash> {
         Some(Crash {
             what: what.to_string(),
             memory: true,
+            bus: false,
             code,
         })
     }

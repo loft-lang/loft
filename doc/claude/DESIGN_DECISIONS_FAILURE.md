@@ -189,3 +189,33 @@ per-function lints) and per instance in `src/parser/generics.rs`, `admit_frame` 
 `rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft`.
 **Catalogue:** `formal/rewrites.md` `(R-TailSelf)` · `formal/calls.md` `(F-ParamHeap)`,
 `(F-ParamRebind)` · COMPATIBILITY.md § The error surface is one-directional
+
+## C196 — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
+
+**Decision.** Two faults jump out of running code instead of answering null (@C80): a halt that
+ends a test, and an `assert`, `panic` or stack overflow inside a lazy collection's driver, which
+ends that driver call on every build while the program goes on.  The jump skips every
+scope-exit free of the frames it leaves.  At the abandoned call's end, every store made since
+the call began, and not freed by its frames before the fault, is released: the test runner's
+`loft_release_stores_since`, the driver window (`loft_lazy.h` after its `setjmp`, and
+`Stores::lazy_watch_end` on the interpreter).  This is teardown, as a process exit releases
+everything, and RUNTIME_LIFETIME.md's § What counts says so: it chooses no owner, so it needs no
+§ Allowed row.  A store made inside the call that the program keeps lives in a store made before
+the call — a row the driver inserted is in its collection's store — and stays.
+**Why.** Releasing nothing leaks: 1000 contained driver faults left 1000 stores (about 8 MB) in a
+shipped program, and a test expected to fail made a passing suite report a leak.  An exit
+placed in every frame by the compiler is the cleanup block @C80 refuses, and it costs code that
+never faults.  An operating-system process per test exists on neither Windows nor wasm, and a
+driver's fault happens inside a program that keeps running.  The release happens at one point,
+covers everything the call made, and decides between no holders.
+**Revisit when.** A store made inside an abandoned call must outlive it (the sweep would free a
+live store), or a cheaper form needs nothing at run time.  The per-call text hold table
+(`LOFT_HALT_RELEASE`) is the same teardown paid on every call and is not covered here: it is
+@PLN239 P8's.  Decided 2026-12-10 —
+[record](DESIGN_DECISIONS-history.md#c196--a-fault-that-abandons-a-call-releases-what-that-call-made-at-the-calls-end-teardown-not-a-decision-about-an-owner).
+**Holds at:** `@C196` — `loft_release_stores_since` (`src/c/loft_rt.h`), the driver window in
+`src/c/loft_lazy.h`, `Stores::lazy_watch_end` (`src/database/lazy.rs`), RUNTIME_LIFETIME.md
+§ What counts; guards `tests/panic_halts_both_backends.rs`
+(`a_fault_releases_what_the_abandoned_call_made_on_both_backends`, the driver window on both
+backends) and `tests/c_emit.rs` (`a_halted_c_test_releases_the_stores_its_frames_made`, the
+test main).

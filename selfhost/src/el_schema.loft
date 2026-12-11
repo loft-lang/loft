@@ -487,7 +487,7 @@ fn register_enum(e: el::El, d: integer) {
 pub fn note_stored_ref_targets(e: el::El) {
   targets: vector<integer> = [];
   for d in e.b.data.definitions {
-    if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(d.name, "__closure_") {
+    if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(ir::def_label(d), "__closure_") {
       continue;
     }
     for at in d.attributes {
@@ -636,6 +636,36 @@ pub fn fill_wrapper(e: el::El, d: integer) {
   }
 }
 
+// `Data::qualified_type_name`: definition `d`'s name qualified by the library its source was
+// loaded under — the most qualified spelling, ties alphabetical — else `src<N>::<name>`.  The
+// schema registers a second definition of a name under it (a program's struct named like a
+// closure record the compiler made, two libraries' structs of one name).
+fn qualified_type_name(e: el::El, d: integer) -> text {
+  def = el::def(e, d);
+  best = "";
+  for u in e.use_names {
+    if u.source != def.source || u.name == "" || u.name == "std" {
+      continue;
+    }
+    if best == "" || colons(u.name) > colons(best) || (colons(u.name) == colons(best) && u.name < best) {
+      best = u.name;
+    }
+  }
+  if best == "" { "src{def.source}::{def.name}" } else { "{best}::{def.name}" }
+}
+
+fn colons(t: text) -> integer {
+  n = 0;
+  i = 0;
+  while i + 1 < len(t) {
+    if t[i..i + 2] == "::" {
+      n += 1;
+    }
+    i += 1;
+  }
+  n
+}
+
 // `typedef::fill_database` for a plain struct: a schema type under the struct's name, each
 // stored attribute a field of its content type, in declaration order.
 // `typedef::lay_out_late`: a struct whose layout waited for pass 2 (a closure record's
@@ -688,19 +718,10 @@ fn fill_database(e: el::El, d: integer) {
     // INSTANCE's variant (bare-named in `STD_SOURCE`, where every instance's `Leaf` is `Leaf`)
     // as `src<source>::<name>`, or else under its parent enum's row.  Any other duplicate name
     // is refused rather than laid out twice.
-    instance_variant = def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && el::def(e, def.parent).instance_of >= 0;
-    if def.source != el::STD_SOURCE || !instance_variant {
-      el::refuse(e, "a struct named like a type the schema already has");
-      return;
-    }
-    q = "src{def.source}::{def.name}";
+    q = qualified_type_name(e, d);
     if schema_type(e, q) >= 0 && def.def_type == el::DT_ENUM_VALUE && el::def(e, def.parent).known_type != NO_TYPE {
       pq = "{e.b.types[el::def(e, def.parent).known_type].name}::{def.name}";
       q = if schema_type(e, pq) >= 0 { q } else { pq };
-    }
-    if schema_type(e, q) >= 0 {
-      el::refuse(e, "a struct named like a type the schema already has");
-      return;
     }
     reg = q;
   }

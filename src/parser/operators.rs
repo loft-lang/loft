@@ -1615,13 +1615,16 @@ impl Parser {
         // without allocating, since every `<` and `+` in a program comes through here.
         // A struct literal's type carries the `Rewritten` marker (built in place); the operand
         // is the type under it, or `M { c: 5 } < b` misses `M`'s method.
+        // A `&` link is how an operand is BOUND, not what it holds: `p + d` on `p: &V2` is
+        // `V2`'s `plus` (`@FR-Op-Left`, `@FR-B-Ref-Uniform`, @PLN236 P5-G3), ranked on the type
+        // the link names on either side.
         if !matches!(
-            types[0].peel_rewritten().base(),
+            types[0].peel_link(),
             Type::Reference(_, _) | Type::Enum(_, _, _)
         ) {
             return None;
         }
-        let mut peeled: Vec<Type> = types.iter().map(Type::unrewritten).collect();
+        let mut peeled: Vec<Type> = types.iter().map(Self::operand_unlinked).collect();
         if let Some(e) = self.op_left_enum(form, &peeled[0]) {
             peeled[0] = e;
         }
@@ -1660,9 +1663,11 @@ impl Parser {
             key
         };
         // The LEFT operand's own method (`@FR-Op-Left`), not a member some conversion reached.
-        let own = self.data.visible_params(chosen).first().is_some_and(
-            |t| matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _) if *d == left),
-        );
+        let own = self
+            .data
+            .visible_params(chosen)
+            .first()
+            .is_some_and(|t| self.names_own_type(t, left));
         if !own || self.data.visible_params(chosen).len() != 2 {
             return None;
         }
@@ -1705,9 +1710,6 @@ impl Parser {
         None
     }
 
-    /// `@FR-Op-Back` for a UNARY form (`-x` is `x.negate()`): the operand's own `operator` method
-    /// of that name taking `self` alone, `Some(u32::MAX)` when only a plain method of the name
-    /// exists (`@FR-Op-Mark`, said here), `None` when the type has neither.
     /// `@FR-C-Var`, `@FR-Op-Left` — the type a VARIANT-typed left operand is read as when it
     /// declares no operator `form` of its own: its enum (`a = Num { v: 2 }; a + b`, `-a`,
     /// `a < b`).  `(Op-Left)` defines `a ⊕ b` by the method call of the left operand's type, and
@@ -1730,16 +1732,38 @@ impl Parser {
         })
     }
 
+    /// Does an `operator` member's `self` type `t` name the type `own`?  An instance of a
+    /// generic struct is minted wherever it is spelled, so a member written for the template
+    /// (`self: Pair<T>`) names one instance and the operand (`Pair<integer>`) another: both
+    /// are the template's, whose members they share (`Data::method_family`, @PLN236 P5-G1).
+    pub(crate) fn names_own_type(&self, t: &Type, own: u32) -> bool {
+        matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _)
+            if self.data.method_family(*d) == self.data.method_family(own))
+    }
+
+    /// An operand's type as the operator lookup ranks it: under its `Rewritten` marker and its
+    /// `&` link, its `τ?` kept (an absent right operand is honoured, `@FR-Op-Left`).
+    fn operand_unlinked(tp: &Type) -> Type {
+        let shape = tp.peel_link().clone();
+        if tp.link_nullable() {
+            Type::optional(shape)
+        } else {
+            shape
+        }
+    }
+
+    /// `@FR-Op-Back` for a UNARY form (`-x` is `x.negate()`): the operand's own `operator` method
+    /// of that name taking `self` alone, `Some(u32::MAX)` when only a plain method of the name
+    /// exists (`@FR-Op-Mark`, said here), `None` when the type has neither.
     pub(crate) fn operator_unary(&mut self, form: &str, symbol: &str, tp: &Type) -> Option<u32> {
         if self.default || tp.is_unknown() {
             return None;
         }
-        let operand = tp.peel_rewritten();
-        let (Type::Reference(own, _) | Type::Enum(own, _, _)) = operand.base() else {
+        let (Type::Reference(own, _) | Type::Enum(own, _, _)) = tp.peel_link() else {
             return None;
         };
         let mut own = *own;
-        let mut operand = operand.unrewritten();
+        let mut operand = Self::operand_unlinked(tp);
         if let Some(e) = self.op_left_enum(form, &operand) {
             if let Type::Enum(d, _, _) = e.base() {
                 own = *d;
@@ -1754,9 +1778,7 @@ impl Parser {
             }
         }
         let takes = self.data.visible_params(m);
-        let mine = takes.first().is_some_and(
-            |t| matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _) if *d == own),
-        );
+        let mine = takes.first().is_some_and(|t| self.names_own_type(t, own));
         if !mine || takes.len() != 1 {
             return None;
         }
@@ -1848,6 +1870,14 @@ impl Parser {
         {
             return None;
         }
+        // `@FR-C-Var`, `@FR-Op-Left`: a VARIANT with no conversion of its own converts through
+        // its enum's, as `a + b` reaches the enum's `plus` (@PLN236 P5-G5).
+        let widened = if from_tv.is_none() {
+            self.op_left_enum(crate::data::Data::form_of_key(&form), from)
+        } else {
+            None
+        };
+        let from = widened.as_ref().unwrap_or(from);
         let m = if let Some(tv) = from_tv {
             self.data.def_nr(&self.data.method_key(tv, &form, 1))
         } else {
@@ -2308,8 +2338,17 @@ impl Parser {
                         steps.push(v_set(tmp, code));
                         Value::Var(tmp)
                     };
-                    steps.push(self.cl("OpSeekFile", &[args[0].clone(), pos.clone()]));
-                    steps.push(self.cl("OpSetInt", &[args[0].clone(), args[1].clone(), pos]));
+                    // The operator is `seek`'s other spelling: a negative (or null) position
+                    // changes nothing, as `seek` answers false for it (loft#2874).
+                    let seek = vec![
+                        self.cl("OpSeekFile", &[args[0].clone(), pos.clone()]),
+                        self.cl("OpSetInt", &[args[0].clone(), args[1].clone(), pos.clone()]),
+                    ];
+                    steps.push(Value::If(
+                        Box::new(self.cl("OpLeInt", &[Value::Int(0), pos])),
+                        Box::new(v_block(seek, Type::Void, "seek")),
+                        Box::new(Value::Null),
+                    ));
                     return Value::Insert(steps);
                 }
                 self.cl("OpSetInt", &[args[0].clone(), args[1].clone(), code])
@@ -5330,8 +5369,8 @@ impl Parser {
         // the MISS path hands back a store `mk()` freshly allocated.  A struct LITERAL
         // default was always clean for the opposite reason — `parse_object` allocates it
         // into a work-ref this frame already frees — and the compiler's refusal of a
-        // struct-valued constant PRESCRIBES the call spelling, so the leaking form is the
-        // one it tells you to write.  [`Self::materialise_owned_call`] has the model; the
+        // constant it cannot pre-build PRESCRIBES the call spelling, so the leaking form is
+        // the one it tells you to write.  [`Self::materialise_owned_call`] has the model; the
         // same join shape written as an `if` or a `match` is loft#1019.
         // loft#1506 — the RECORD view-model below makes the join's result a borrow too,
         // so the default arm needs its own owner for the same reason.  Decided here
@@ -6882,7 +6921,11 @@ impl Parser {
                         // (`@FR-B-View`), and writing through it reaches the element.
                         let spelled = cast_subject.and_then(|v| {
                             let n = self.vars.name(v).to_string();
-                            (self.vars.var(&n) == v).then_some(n)
+                            (self
+                                .vars
+                                .var(crate::variables::VarName::new(&n, self.vars.name_kind(v)))
+                                == v)
+                                .then_some(n)
                         });
                         if let Some(n) = spelled {
                             let vn = rt.source_name(&self.data);
@@ -7785,7 +7828,7 @@ impl Parser {
             {
                 continue;
             }
-            let var = self.vars.var(&a.name);
+            let var = self.vars.var(a.var_name());
             if var == u16::MAX
                 || self.vars.uses(var) == 0
                 || !matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _)))

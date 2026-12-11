@@ -79,7 +79,7 @@ delete("{temp_dir()}/loft-reference-model.glb");
   version = f#read as i32;
   space   = f#read as u8;
   // Seek past the header + JSON data to a later chunk:
-  f#next = (9 + json_len) as integer;
+  f#after = (9 + json_len) as integer;
   text_len = 13;
   assert(magic == 0x46546C67 and version == 2 and space == 32, "the header fields read back");
   assert(f.size == 4 + 4 + 1 + text_len + 8, "and the file is exactly the bytes written");
@@ -111,7 +111,7 @@ Notes:
   endianness.  `text` → raw bytes, `vector<T>` → each element in
   sequence at its declared width.
 - `f.size` returns an `integer` (i64); compare with `0`.
-- `f#next = offset as integer` seeks.  Reading position advances
+- `f#after = offset as integer` seeks (`f#next` is refused, naming it).  Reading position advances
   automatically after each `f#read` — don't manually advance it
   between sequential reads.
 - **Whole-buffer reads: `read_bytes(path) -> vector<u8>`** (and

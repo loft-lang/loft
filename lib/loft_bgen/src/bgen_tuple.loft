@@ -38,7 +38,7 @@ fn owned(g: bgen::Gen, v: integer) -> boolean {
     TyTuple { elems: _ } => true,
     _ => false,
   };
-  tuple && !var.argument && (!binds::is_compiler_generated(f, v) || var.name.starts_with("__tp_"))
+  tuple && !var.argument && (!binds::is_compiler_generated(f, v) || (var.made && var.name.starts_with("__tp_")))
 }
 
 // `element_stack_offsets_in`: where member `idx` starts.

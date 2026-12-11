@@ -1766,15 +1766,16 @@ static loft_ref *loft_hash_sorted_inline(loft_cx *cx, loft_ref c, const loft_key
     if (claim == 0) return 0;
     loft_hhdr h = loft_h_hdr(cx, s, claim);
     if (!h.inl) return 0;
-    loft_hkey *pairs = (loft_hkey *) malloc(((size_t) h.count + 1) * sizeof *pairs);
-    if (!pairs) { fputs("loft: out of memory\n", stderr); abort(); }
+    /* The walk's scratch is kept by the context between walks (plans/244 C2). */
+    size_t pairs_size, out_size, one_size = 0;
+    loft_hkey *pairs = (loft_hkey *) loft_keep_take(cx, ((size_t) h.count + 1) * sizeof *pairs, &pairs_size);
     uint32_t live = h.narrow ? loft_h_sorted_sweep(cx, s, claim, h, 4, keys, nk, pairs)
                              : loft_h_sorted_sweep(cx, s, claim, h, 8, keys, nk, pairs);
     int depth = 2;
     for (uint32_t m = live; m > 1; m >>= 1) depth += 2;
-    loft_ref *out = (loft_ref *) malloc(((size_t) live + 1) * 2 * sizeof *out);
-    if (!out) { fputs("loft: out of memory\n", stderr); abort(); }
-    loft_hk1 *one = nk <= 2 ? (loft_hk1 *) malloc(((size_t) live + 1) * sizeof *one) : 0;
+    loft_ref *out = (loft_ref *) loft_keep_take(cx, ((size_t) live + 1) * 2 * sizeof *out, &out_size);
+    (void) out_size;
+    loft_hk1 *one = nk <= 2 ? (loft_hk1 *) loft_keep_take(cx, ((size_t) live + 1) * sizeof *one, &one_size) : 0;
     int packed = one != 0;
     for (uint32_t i = 0; i < live && packed; i++) {
         packed = loft_hkey_pack(cx, &pairs[i], nk, &one[i].k);
@@ -1792,8 +1793,8 @@ static loft_ref *loft_hash_sorted_inline(loft_cx *cx, loft_ref c, const loft_key
         out[i].rec = claim;
         out[i].pos = packed ? sorted[i].pos : pairs[i].pos;
     }
-    free(one);
-    free(pairs);
+    loft_keep_give(cx, one, one_size);
+    loft_keep_give(cx, pairs, pairs_size);
     *n = live;
     return out;
 }
@@ -2523,7 +2524,8 @@ static loft_ref loft_hash_walk(loft_cx *cx, loft_ref c, const loft_key *keys, in
     uint32_t n;
     loft_ref *e = loft_hash_refs(cx, c, keys, nk, by_slot, &n);
     loft_ref x = loft_ref_scratch(cx, c, e, n);
-    free(e);
+    /* Both ways `loft_hash_refs` builds its answer give it `(n + 1) * 2` references. */
+    loft_keep_give(cx, e, ((size_t) n + 1) * 2 * sizeof *e);
     return x;
 }
 

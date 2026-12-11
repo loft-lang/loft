@@ -309,7 +309,7 @@ fn stashes_member_of(fr: Frame, var: integer, whole: integer) -> boolean {
 }
 
 fn is_vector_backing(fr: Frame, var: integer) -> boolean {
-  scope_fn::is_compiler_generated(fr.f, var) && scope_fn::name(fr.f, var).starts_with("__vdb_")
+  scope_fn::is_compiler_generated(fr.f, var) && scope_fn::fn_label(fr.f, var).starts_with("__vdb_")
 }
 
 fn caller_holds(fr: Frame, var: integer) -> boolean {
@@ -318,7 +318,7 @@ fn caller_holds(fr: Frame, var: integer) -> boolean {
 
 fn member_container(fr: Frame, var: integer) -> integer {
   for l in assigned(fr, var) {
-    if l.kind == 1 && l.v != var && !scope_fn::name(fr.f, l.v).starts_with("__vdb") {
+    if l.kind == 1 && l.v != var && !scope_fn::fn_label(fr.f, l.v).starts_with("__vdb") {
       return l.v;
     }
   }
@@ -624,7 +624,7 @@ fn emit_tail(b: ir::Bundle, cx: Census, node: ir::Node, dst: ir::Node, src: ir::
 
 fn all_lifts(f: ir::Function, vars: vector<integer>) -> boolean {
   for v in vars {
-    if !scope_fn::name(f, v).starts_with("__lift_") {
+    if !scope_fn::fn_label(f, v).starts_with("__lift_") {
       return false;
     }
   }
@@ -678,7 +678,7 @@ fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
     NdCall { def_nr: d, args } => {
       if d == cx.copy_d && len(args) >= 3 && copied_record_releases(b, args[2]!) && !member_of_whole_tuple(cx, args[0]!) {
         dv = ir_pass_tree::var_of(args[1]!);
-        is_snapshot = dv != null && scope_fn::name(cx.fr.f, dv!).starts_with("__disp_");
+        is_snapshot = dv != null && scope_fn::fn_label(cx.fr.f, dv!).starts_with("__disp_");
         if !is_snapshot {
           from_vars: vector<integer> = [];
           copy_source_roots(b, args[0]!, cx.fr.f, from_vars);

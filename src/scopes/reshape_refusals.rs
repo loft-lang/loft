@@ -721,8 +721,8 @@ pub(super) fn def_reshape_hazards(
         // rules' answer.  A PLAIN collection bind off a borrowed base aliases identically and
         // is NOT in this set: `(B-View)` says that one materialises, which is why the marker
         // exists at all.
-        let amp = !function.name(view).starts_with("_plink")
-            && !function.name(view).starts_with("__vplace")
+        let amp = !function.label(view).starts_with("_plink")
+            && !function.label(view).starts_with("__vplace")
             && (function.is_amp_link(view)
                 || is_place_link(function, view)
                 || function.is_amp_container_link(view));
@@ -1169,7 +1169,7 @@ pub(super) fn def_reshape_hazards(
                     (Some(fv), c) => {
                         let g = function.written_name(fv);
                         let held = match c {
-                            Some(c) if c.name().starts_with("n___lambda_") => {
+                            Some(c) if c.label().starts_with("n___lambda_") => {
                                 format!("the lambda `{g}` holds")
                             }
                             Some(c) => format!("`{}`, which `{g}` holds,", c.original_name()),

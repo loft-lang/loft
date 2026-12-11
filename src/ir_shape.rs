@@ -179,7 +179,7 @@ pub(crate) fn split_call(
     let Some(buf) = as_var(Some(buf)) else {
         return Err("the call's buffer is not a variable");
     };
-    if buf >= vars.count() || !vars.name(buf).starts_with("__ref") {
+    if buf >= vars.count() || !vars.label(buf).starts_with("__ref") {
         return Err("the call's buffer is not a hidden return buffer");
     }
     Ok((buf, separator))
@@ -248,7 +248,7 @@ pub(crate) fn record_candidate(
     vars: &crate::variables::Function,
     v: u16,
 ) -> Option<u32> {
-    if vars.name(v).starts_with("__")
+    if vars.label(v).starts_with("__")
         || vars.is_captured(v)
         || matches!(vars.tp(v), Type::Optional(_))
     {

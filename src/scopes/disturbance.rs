@@ -1205,7 +1205,7 @@ pub(crate) fn capture_view(data: &Data, d_nr: u32) -> Option<CaptureView> {
     let def = data.def(d_nr);
     let function = &def.variables;
     let clos_var = (0..function.count())
-        .find(|&v| function.is_argument(v) && function.name(v) == "__closure")?;
+        .find(|&v| function.is_argument(v) && function.label(v) == "__closure")?;
     let get_dbref = data.def_nr("OpGetDbRef");
     let mut fn_caps = Function::copy(function);
     let mut slot_of_var: HashMap<u16, u16> = HashMap::default();

@@ -755,16 +755,10 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         .write()?;
     // The twin is a call of the function, so it keeps the function's frame as the ordinary
     // wrapper does (`crate::c::frame_push`): the chain a halt prints, and the call-depth cap
-    // of a development build.  A twin that holds texts for a halt (`LOFT_HOLD`) also gives them
-    // back on its way out (`LOFT_HOLD_MARK` / `LOFT_HOLD_BACK`): left on the held list, a halt
-    // after the twin returns frees texts in a frame that has ended — a stack use after scope.
+    // of a development build — and gives back the texts it held for a halt (`hold_bracket`).
     let inner = format!("{name}__in");
     let call = format!("{inner}({})", crate::c::cx_args(&call_args));
-    let (mark, back) = if body.contains("LOFT_HOLD(") {
-        ("    LOFT_HOLD_MARK(hm);\n", "    LOFT_HOLD_BACK(hm);\n")
-    } else {
-        ("", "")
-    };
+    let (mark, back) = hold_bracket(&body);
     let push = crate::c::frame_push(cx, key.d);
     let (walk_enter, walk_leave) = crate::c::walk_frame(&body);
     let wrapper = if rtype == "void" {
@@ -780,6 +774,19 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         format!("{wrapper}}}\n\n{inner_sig} {{\n{body}"),
         Some(inner_sig),
     ))
+}
+
+/// The lines a twin's wrapper puts around its call when the body holds texts for a halt
+/// (`LOFT_HOLD`): the held list's depth taken before the call and restored after it.  A hold
+/// left on the list after the twin returns names slots in a frame that has ended, and the next
+/// halt frees through them — a stack use after scope.  Every wrapper of a body that holds
+/// brackets its call so (the ordinary wrapper always does, `crate::c`).
+fn hold_bracket(body: &str) -> (&'static str, &'static str) {
+    if body.contains("LOFT_HOLD(") {
+        ("    LOFT_HOLD_MARK(hm);\n", "    LOFT_HOLD_BACK(hm);\n")
+    } else {
+        ("", "")
+    }
 }
 
 /// The site plan of ordinary function `d`: its one root local — bound from a call to a
@@ -1127,7 +1134,7 @@ impl Cx<'_> {
             .write()?;
         // The twin is a call of the function: it keeps the function's frame, as the ordinary
         // wrapper does (`crate::c::frame_push`) — the chain a halt prints, and the call-depth
-        // cap of a development build.
+        // cap of a development build — and gives back the texts it held for a halt.
         let inner = format!("{name}__dvw");
         let inner_sig = format!("static inline void {inner}({params})");
         let call: Vec<&str> = params
@@ -1135,6 +1142,7 @@ impl Cx<'_> {
             .map(|p| p.rsplit([' ', '*']).next().unwrap_or(""))
             .collect();
         let push = crate::c::frame_push(self, d);
+        let (mark, back) = hold_bracket(&body);
         let (walk_enter, walk_leave) = crate::c::walk_frame(&body);
         let (enter, leave) = match dv_root {
             Some(b) => {
@@ -1149,7 +1157,7 @@ impl Cx<'_> {
         let _ = writeln!(self.gen_decls.borrow_mut(), "{inner_sig};\n{sig};");
         let _ = write!(
             self.gen_bodies.borrow_mut(),
-            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{walk_enter}{enter}    {inner}({});\n{leave}{walk_leave}    loft_frame_pop(cx);\n}}\n",
+            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{mark}{walk_enter}{enter}    {inner}({});\n{leave}{walk_leave}{back}    loft_frame_pop(cx);\n}}\n",
             call.join(", ")
         );
         Ok(())
@@ -1298,6 +1306,18 @@ impl FnWriter<'_> {
         self.adopt = None;
         self.tr = Some(Box::new(tf));
         self
+    }
+
+    /// `(R-Transient)`: the frame gives its arena mark back at every root's free.  A loft local
+    /// lives until its function returns, and the IR frees a root's backing store rather than
+    /// the root, so the free that reaches the writer is the return: a SITE that marked the
+    /// arena gives it back there, after its answer is held (nothing it answers lives in the
+    /// arena: a site only reads).  A TWIN does not — its answer, or the caller's buffer it
+    /// fills, is built after its own mark — and its roots go when its caller's frame does.
+    pub(super) fn tr_frame_marked(&self) -> bool {
+        self.tr
+            .as_ref()
+            .is_some_and(|t| !t.builds && !t.roots.is_empty())
     }
 
     pub(super) fn tr_is(&self, v: u16) -> bool {

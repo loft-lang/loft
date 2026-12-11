@@ -176,6 +176,13 @@ parked buffers, a library's per-caller state, a lazily set program-wide value �
 second thread is kept out, and a lock is the last way: [LOCKS.md](../LOCKS.md) lists each one
 that remains, why it is needed, and what would replace it.
 
+**Why cost is placed here.**  Stores and runtime tables are read constantly, so keeping them in
+thread-local storage taxes every retrieval in the program and smears the cost of `par` across
+sequential code that never runs in parallel.  Passing the context explicitly keeps sequential
+access free of `par` overhead, and having the starter build each worker's context before the
+thread begins (`C-Own`) keeps worker-setup cost on the initiator — measurable at the `par` call
+site rather than buried inside the workers' expensive bodies where `par` earns its keep.
+
 **What each costs.**  Measured against the same program with the state in thread-locals
 on arm64 macOS, the median of nine alternated runs; the numbers are in @PLN226 § Cost.
 
