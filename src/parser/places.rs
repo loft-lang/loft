@@ -855,7 +855,7 @@ impl Parser {
                 && !refused_already
                 && !a.name.starts_with("__")
                 && matches!(
-                    a.typedef,
+                    a.typedef.base(),
                     Type::Reference(..)
                         | Type::Vector(..)
                         | Type::Hash(..)
