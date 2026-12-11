@@ -713,6 +713,13 @@ pub fn member_write(s: scope_scan::Scopes, b: ir::Bundle, v: integer, idx: integ
     return put;
   }
   claim = member_mint(b, value, f);
+  // `@FR-H-FreeTwice` — a null leaves the member owning nothing, so the tuple still owns it alone:
+  // the pairing stays, and the next value written is released and disarmed as the first was.
+  writes_null = match scope_fn::unspan(value) {
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && def_nr == scope_fn::def_nr(b, "OpNullRefSentinel"),
+    _ => false
+  };
   ops: vector<ir::Node> = [];
   if !scope_fn::names_var(value, v) {
     ops += release;
@@ -724,7 +731,7 @@ pub fn member_write(s: scope_scan::Scopes, b: ir::Bundle, v: integer, idx: integ
   }
   if claim >= 0 {
     ops += [scope_fn::v_set(claim, sentinel(b))];
-  } else if claim == -3 {
+  } else if claim == -3 && !writes_null {
     scope_scan::tmap_unput(s.tuple_call_mint, v, idx);
   }
   ir::NdInsert { items: ops }
