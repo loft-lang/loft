@@ -563,6 +563,19 @@ reservation). Where every leaf is a guard, each guard declines on every run, so
 `lift` class 285 → 193. The rest of that class is `OpFreeRefIfDistinct(__lift_N, <call
 argument>)`, P4's callee question.
 
+*Record (2026-12-11) — the lift view move.*  A binding whose value arm ends in a projection of a
+lifted call (`d = if c { mk(5).x } else { fresh(6) }`) viewed the lift on that path: its hook and
+free ran only where it named no lift (`OpDistinctStore(d, __lift_N)`), and a rebind first nulled it
+where it did.  The lift now MOVES into the binding (reset behind the bind, as S3's chain temp and
+step 1's arm copy), so the binding owns on every path and a rebind's displaced free or the scope
+end releases it. The premise is that the binding NAMES the lift's store, so only a lift an arm's
+tail ends in moves: the first cut moved every hoist the value borrows from, and the store checker
+reported `np(mk(0))`'s Bag as leaked on the path the suite never runs (cell 1350) — the call
+answers a store of its own. Not for a hooked type (the binding's release runs its own type's
+hook), nor a witnessed, captured or borrowing binding. −18 deciders (the H-Free lift-view cells,
+2477 −12), `lift` 193 → 175. `LOFT_NO_LIFT_VIEW_MOVE=1`. The port carries the move and the
+`moved_temps` reset; S3's and step 1's moves are not in the port yet.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

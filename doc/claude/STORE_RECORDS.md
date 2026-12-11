@@ -546,6 +546,12 @@ Where every leaf of a lift's value is a store one of its guards names (the accum
 projection of the join witness) and nothing rebinds those variables before the lift ends, the
 guards decline on every run, so the lift emits no hook and no free (`Scopes::lift_frees_nothing`,
 `scan::lift_store_leaves`); `LOFT_NO_LIFT_LEAF_GUARDS=1` emits them.
+A lifted call whose projection ends an ARM of a binding's value (`d = if c { mk(5).x } else {
+fresh(6) }`) moves into the binding: the lift is reset behind the bind and the binding releases
+plainly on every path (`scan_set`'s lift view move, `arm_tail_names_store_of`).  A lift the value only reads through a call answering a
+store of its own (`np(mk(0))`) stays the lift's; so does a hooked type, and a witnessed, captured
+or borrowing binding.  `LOFT_NO_LIFT_VIEW_MOVE=1` keeps the view: the binding's frees then
+decline wherever it names the lift.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member

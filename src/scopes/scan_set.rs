@@ -1998,6 +1998,34 @@ impl Scopes<'_> {
                 !moves
             });
         }
+        // @PLN239 P3 S5 (A2) — an arm that reads a projection out of a lifted call (`d = if c {
+        // mk(5).x } else { fresh(6) }`) leaves `d` naming the lift's store on that path, and `d`
+        // owns what the other arms hand it.  The lift MOVES into `d` — reset behind the bind,
+        // as a `?? return` arm's chain temp moves above — so `d` releases plainly on every path
+        // (a rebind's displaced free, the scope end) instead of declining where it names the
+        // lift.  Only a lift an arm's TAIL names (the lift, or a projection of it): a lift the
+        // value merely reads (`np(mk(0))`, whose answer is a store of its own) is not `d`'s, and
+        // moved it would leak.  Only where no hook is anywhere: `d`'s release runs its own
+        // type's hook, which is not the lift record's.  A witnessed, captured or borrowing `d`
+        // keeps the view.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
+        if !crate::keys::env_set("LOFT_NO_LIFT_VIEW_MOVE")
+            && !self.owner_witness.contains_key(&v)
+            && !function.is_captured(v)
+            && function.tp(v).depend().is_empty()
+            && matches!(function.tp(v).base(), Type::Reference(_, _))
+            && !data.type_owns_droppable_anywhere(function.tp(v))
+        {
+            viewed.retain(|&t| {
+                let moves = function.is_lift_temp(t)
+                    && arm_tail_names_store_of(&scanned, t, data)
+                    && !data.type_owns_droppable_anywhere(function.tp(t))
+                    && matches!(function.tp(t).base(), Type::Reference(_, _));
+                if moves {
+                    self.moved_temps.push((ov, t));
+                }
+                !moves
+            });
+        }
         self.note_lift_viewers(v, &viewed);
         self.prefix_released.truncate(prefix_from);
         if first_binding {
@@ -3108,6 +3136,24 @@ fn every_arm_tail_is_var(value: &Value) -> bool {
 /// `LOFT_NO_LIFT_CALL_VIEW=1` follows projections only.
 fn lifted_view_root(value: &Value, data: &Data) -> Option<u16> {
     crate::use_analysis::projection_root(value, data).or_else(|| call_view_root(value, data))
+}
+
+/// Does some arm of `value` END in `t` or a projection of it, so that the binding it is assigned
+/// to names `t`'s store on that path?  Through `if` arms and block tails only; any other tail
+/// (a call, a literal) is a value of its own, and a lift it reads is not the binding's —
+/// answering no keeps the lift's own release, which is always sound.
+fn arm_tail_names_store_of(value: &Value, t: u16, data: &Data) -> bool {
+    match value.unspan() {
+        Value::If(_, a, b) => {
+            arm_tail_names_store_of(a, t, data) || arm_tail_names_store_of(b, t, data)
+        }
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
+        Value::Var(x) => *x == t,
+        other => crate::use_analysis::projection_container_var(data, other) == Some(t),
+    }
 }
 
 /// The call half of [`lifted_view_root`]: the argument a declared view answers into.

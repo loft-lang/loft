@@ -236,6 +236,9 @@ pub struct Scopes {
   pub literal_moves: vector<integer>,
   pub moved_local: integer,
   pub moved_av: integer,
+  // @PLN239 P3 S5 — (local, temp) pairs, flat: a temp whose store the local's bind takes, reset
+  // to the null sentinel behind that bind (`Scopes::moved_temps`).
+  pub moved_temps: vector<integer>,
   // The records a statement prefix releases, and the `_place` operand flag (`args.rs`).
   pub prefix_released: vector<integer>,
   pub place_operand: boolean,
@@ -1177,13 +1180,35 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       }
       // loft#2594 — the bind took the buffer's store (`literal_moves`): the buffer's slot is
       // reset to the null sentinel behind it, freeing nothing.
+      resets: vector<integer> = [];
       if s.moved_local >= 0 && s.moved_local == ov {
-        av = s.moved_av;
+        resets += [s.moved_av];
         s.moved_local = -1;
         s.moved_av = -1;
-        return ir::NdInsert { items: [set, ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: av }] }] };
       }
-      set
+      // The temps a bind of this local moved (`moved_temps`) are reset behind it too.
+      mv = mapped(s, ov);
+      kept: vector<integer> = [];
+      k = 0;
+      while k + 1 < len(s.moved_temps) {
+        local = s.moved_temps[k]!;
+        if local == ov || local == mv {
+          resets += [s.moved_temps[k + 1]!];
+        } else {
+          kept += [local, s.moved_temps[k + 1]!];
+        }
+        k += 2;
+      }
+      s.moved_temps = kept;
+      if len(resets) == 0 {
+        set
+      } else {
+        items: vector<ir::Node> = [set];
+        for av in resets {
+          items += [ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: av }] }];
+        }
+        ir::NdInsert { items: items }
+      }
     },
     NdLoop { block } => {
       lp = block[0];

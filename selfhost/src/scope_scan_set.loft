@@ -705,6 +705,29 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     },
     _ => {}
   }
+  // port: scan_set.rs — @PLN239 P3 S5 (A2): a lift an arm's tail names moves into `v`, reset
+  // behind the bind, so `v` releases it plainly.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
+  lvt = scope_fn::base(scope_fn::tp(f, v));
+  if env_variable("LOFT_NO_LIFT_VIEW_MOVE") == null
+    && scope_scan::get(s.owner_witness, v) < 0
+    && !scope_fn::is_captured(f, v)
+    && len(scope_fn::depend(scope_fn::tp(f, v))) == 0
+    && lvt is TyReference
+    && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) {
+    still_viewed: vector<integer> = [];
+    for lt in viewed {
+      tt = scope_fn::tp(f, lt);
+      if scope_fn::fn_label(f, lt).starts_with("__lift_")
+        && arm_tail_names_store_of(b, scanned, lt)
+        && !opt_vr_leaves::owns_droppable(b, tt)
+        && scope_fn::base(tt) is TyReference {
+        s.moved_temps += [ov, lt];
+      } else {
+        still_viewed += [lt];
+      }
+    }
+    viewed = still_viewed;
+  }
   note_lift_viewers(s, v, viewed);
   s.prefix_released = s.prefix_released[0..prefix_from];
   if first_binding {
@@ -1975,6 +1998,21 @@ pub fn note_lift_viewers(s: scope_scan::Scopes, v: integer, lifts: vector<intege
         s.var_order += out;
       }
     }
+  }
+}
+
+// port: scan_set.rs fn arm_tail_names_store_of — does some arm of `n` END in `t` or a projection
+// of it?  Any other tail is a value of its own; answering no keeps the lift's own release.
+fn arm_tail_names_store_of(b: ir::Bundle, n: ir::Node, t: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdIf { t: a, f: e } => arm_tail_names_store_of(b, a, t) || arm_tail_names_store_of(b, e, t),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      len(ops) > 0 && arm_tail_names_store_of(b, ops[len(ops) - 1]!, t)
+    },
+    NdVar { n: x } => x == t,
+    _ => (binds::projection_container_var(b, u) ?? -1) == t
   }
 }
 
