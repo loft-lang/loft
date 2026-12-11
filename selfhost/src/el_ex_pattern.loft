@@ -109,7 +109,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     branches += [el_ex_match::AltBranch { discs: [], caps: [] }];
   }
   if !optional && head_len > 0 {
-    el::refuse(e, "a multi-element alternation after fixed elements of a slice");
+    if !e.first_pass { el::diag_error(e, -1, "a multi-element alternation `( … | … )` is the whole slice pattern — it cannot follow fixed elements"); } // `@FR-P-Opt`
     return null;
   }
   // What follows the group: a rest, or (after an optional group) a fixed tail read from the end.
@@ -1234,10 +1234,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
         name = if member != "" { member } else { pname };
         a = attr_nr(el::def(e, sd), name);
         if a < 0 {
-          // `@FR-M-Total`: an arm naming no variant of the subject's enum is the program's error.
-          if !e.first_pass {
-            el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, sd).name}");
-          }
+          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, sd).name}"); } // `@FR-M-Total`
           return null;
         }
         ord = match el::def(e, sd).attributes[a].value[0] {
@@ -1825,10 +1822,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         }
         a = attr_nr(el::def(e, n), name);
         if a < 0 {
-          // `@FR-M-Total`: an arm naming no variant of the subject's enum is the program's error.
-          if !e.first_pass {
-            el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, n).name}");
-          }
+          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, n).name}"); } // `@FR-M-Total`
           return null;
         }
         ord = 0;
