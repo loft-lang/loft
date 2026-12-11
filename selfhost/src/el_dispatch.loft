@@ -2102,7 +2102,12 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   for m in every {
     if identity(e, el::def(e, m).returned[0] ?? ir::TyVoid) != identity(e, ret)
       || el::def(e, m).returned_ref != ret_ref {
-      el::refuse(e, "a call decided by variant whose members answer different types");
+      // `report_mixed_returns`: the dispatcher is one function with one return type, so two
+      // definitions it chooses between that return different ones are the program's error.
+      if !e.first_pass {
+        shown = [for d in [leaves[0]!, m] { "{overload_signature(e, name, d)} -> {if el::def(e, d).returned_ref && !(el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyRefVar) { "&" } else { "" }}{source_type_name(e, el::def(e, d).returned[0] ?? ir::TyVoid)}" }];
+        el::diag_error(e, -1, "`{name}({join([for rt in args { source_type_name(e, rt) }], ", ")})` is decided by the runtime variant, but its definitions return different types — {shown[0]!} and {shown[1]!}; give them one return type, or call with a value held at the variant");
+      }
       return -1;
     }
     if el::def(e, m).returned_const {
