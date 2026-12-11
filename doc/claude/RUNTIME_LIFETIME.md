@@ -70,7 +70,7 @@ everything.  It chooses no owner among holders, so it needs no § Allowed row (@
 | M10 | Generator frame holds, a count | a generator frame and its heap locals freed by the last holder (`@FR-G-Hold`) | `OpCoroutineRetain`, `free_coroutine`, `loft_gen_free` |
 | M11 | Fn-ref return hand-up, a table and an allocation-serial test | which frame owns a store a call through a function value returned | `fnref_bufs`, `hand_up_returned` (`src/state/mod.rs`), `loft_fnref_*`, `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` (siblings of M3: a free unless the store is the one handed up, or the entry store) |
 | M12 | Liveness skips that mask a defect | a cascade or free skipped because another path already released the store | `drop_fn_ref` (`src/state/mod.rs`), `loft_drop_closure` (`src/c/fnval.rs`), `free_coroutine`'s locals — no pattern counts them: read the diff |
-| M13 | Allocator parking: four caches | park or pool a freed carrier instead of freeing it, by a table: the slice carriers (`loft_slice_take`/`give`), the fn-ref park (`loft_park_take`/`put`), the work-text park (`loft_wpark_take`/`put`), the text pool (`loft_tp_take`/`give`) | `src/c/loft_rt.h`, `src/c/loft_text.h` (C only) |
+| M13 | Allocator parking: five caches | park or pool a freed carrier instead of freeing it, by a table: the slice carriers (`loft_slice_take`/`give`), the fn-ref park (`loft_park_take`/`put`), the work-text park (`loft_wpark_take`/`put`), the text pool (`loft_tp_take`/`give`), the kept blocks (`loft_keep_take`/`give`) | `src/c/loft_rt.h`, `src/c/loft_text.h` (C only) |
 
 ### Watched — counted, not deciders
 
