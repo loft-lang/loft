@@ -181,7 +181,7 @@ impl Ctx<'_> {
     fn walk(&mut self, n: &mut Value, facts: &mut Facts) {
         match n {
             Value::Block(bl) => {
-                let keep = !matches!(bl.result, crate::data::Type::Void);
+                let keep = !matches!(bl.result.base(), crate::data::Type::Void);
                 self.list(&mut bl.operators, facts, keep);
             }
             Value::Insert(ops) => self.list(ops, facts, true),
@@ -204,6 +204,8 @@ impl Ctx<'_> {
                 self.walk(v, facts);
                 self.effect(n, facts);
             }
+            // The node a span wraps is walked as its child, where the arms above see it.
+            Value::Span(_) => n.for_each_child_mut(&mut |c| self.walk(c, facts)),
             _ => {
                 n.for_each_child_mut(&mut |c| self.walk(c, facts));
                 self.effect(n, facts);

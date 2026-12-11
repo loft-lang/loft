@@ -645,7 +645,11 @@ is CLEAN on the ownership, binding, heap and calls chapters.  The port: `binds::
 asked by `re_bind_of` and by the bytecode writer `lower::set_again`, which decides its free on
 its own.  `writes_slot_here` moved from `ir_buffer_guards` into `binds`, so the library and the
 selfhost passes share one rule.  lil_check over the 20 programs that changed most passes the
-same 14 (the other 6 in the ratchet) with the cut on and off.  `LOFT_NO_BOUND_ONCE=1`.
+same 14 (the other 6 in the ratchet) with the cut on and off.  The bytecode writer in loft
+(`bgen_survey.py`) writes the same 9425 of 9542 functions byte for byte with the cut on and off.
+Its control: the port's cut alone switched off makes `n_jk`, `n_either` and three more of the
+O-Owner returned-vector cell differ.  The survey must run with `LOFT_NO_CACHE=1` to compare a
+switch, because the warm image cache does not key on one.  `LOFT_NO_BOUND_ONCE=1`.
 
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the

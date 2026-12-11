@@ -1189,6 +1189,8 @@ fn bound_once_locals(
                 }
             }
             Value::Call(d, _) if data.def(*d).name().starts_with("OpFree") => {}
+            // The node a span wraps is counted as its child.
+            Value::Span(_) => {}
             _ => crate::use_analysis::slots_written_here(node, data, false, &mut |w| {
                 if let Some(x) = w {
                     *stores.entry(x).or_default() += 2;

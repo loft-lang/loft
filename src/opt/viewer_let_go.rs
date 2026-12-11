@@ -111,6 +111,8 @@ fn patch_lists(v: &mut Value, data: &Data, d_nr: u32, function: &Function, remov
             *removed += patch(&mut bl.operators, data, d_nr, function);
         }
         Value::Insert(ops) => *removed += patch(ops, data, d_nr, function),
+        // The node a span wraps was patched as its child above.
+        Value::Span(_) => {}
         _ => {}
     }
 }

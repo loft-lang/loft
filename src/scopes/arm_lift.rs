@@ -1140,9 +1140,11 @@ fn lift_arm_moves(s: &Scopes<'_>, bound: u16, function: &Function) -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LIFT_ARM_MOVE").is_some())
         && !s.owner_witness.contains_key(&bound)
         && !function.is_captured(bound)
-        // A borrower (a dep list: `x = alt(p) ?? p` views its `??` temps) releases nothing of
-        // its own, so a store moved into it would be released by no one.
+        // @FR-O-Proxy asks free — the binding releases what moves in.  A borrower (a dep list:
+        // `x = alt(p) ?? p` views its `??` temps) releases nothing of its own, and neither does
+        // an @FR-O-Override binding, so a store moved into either would be released by no one.
         && function.tp(bound).depend().is_empty()
+        && !function.is_skip_free(bound)
         && matches!(
             function.tp(bound).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)

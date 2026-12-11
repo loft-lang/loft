@@ -2011,7 +2011,10 @@ impl Scopes<'_> {
         if !crate::keys::env_set("LOFT_NO_LIFT_VIEW_MOVE")
             && !self.owner_witness.contains_key(&v)
             && !function.is_captured(v)
+            // @FR-O-Proxy asks free — `d` releases what moves in: a borrower or an
+            // @FR-O-Override binding releases nothing, and the lift would leak.
             && function.tp(v).depend().is_empty()
+            && !function.is_skip_free(v)
             && matches!(function.tp(v).base(), Type::Reference(_, _))
             && !data.type_owns_droppable_anywhere(function.tp(v))
         {
