@@ -44,7 +44,8 @@ evaluates Rule 3 only, and only by running the routine** — a routine's verdict
 memory did in a measured window, never what its source suggests.  The whole standard, how it
 is held against our loft code (annotated deviations, read by the compiler), what the owner
 ruled for each of the ten rules and what a read of our code found are in
-[coding-standard.md](coding-standard.md).
+[coding-standard.md](coding-standard.md); the steps to build it are in
+[coding-standard-build.md](coding-standard-build.md).
 
 What this plan contributes to that is Rule 3's measured half: a routine whose verdict is **none** is one the
 validation will ask an annotation for, and `--sites` names the line the mitigation has to speak
