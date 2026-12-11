@@ -141,10 +141,18 @@ fn corpus_entry_names(entry: &Path, src: &str) -> Result<Vec<String>, String> {
         // The runner reports the file's errors (or its `@EXPECT_ERROR`) itself.
         return Ok(vec!["main".to_string()]);
     }
-    Ok((start..p.data.definitions())
-        .map(|d| p.data.def(d))
-        .filter(|d| d.is_corpus_entry_point())
-        .map(|d| d.name().strip_prefix("n_").unwrap_or(d.name()).to_string())
+    // `@FR-F-Test`: a file that marks tests runs the marked ones only (`Data::narrow_to_tests`,
+    // the rule `tests/wrap.rs` narrows the interpreter's half by).
+    let mut nrs: Vec<u32> = (start..p.data.definitions())
+        .filter(|&d| p.data.def(d).is_corpus_entry_point())
+        .collect();
+    p.data.narrow_to_tests(&mut nrs);
+    Ok(nrs
+        .into_iter()
+        .map(|d| {
+            let name = p.data.def(d).name();
+            name.strip_prefix("n_").unwrap_or(name).to_string()
+        })
         .collect())
 }
 
