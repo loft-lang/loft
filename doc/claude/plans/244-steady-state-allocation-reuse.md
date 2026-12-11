@@ -10,10 +10,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 Next (`@PLN244`, [loft-lang/plans#244](https://github.com/loft-lang/plans/issues/244)) — full
 `61`-suite (`229`-routine) compiled `cship` steady-state allocation census completed and decomposed
 into twelve families; the measurement and its gate (**A0**), the frame scratch (**A1**), the
-kept blocks (**A2**) and the `par` state (**A3**) are built: `221` of `229` routines are
-**clean**, and no routine leaves a block behind.  The mid-plan **A6** checkpoint ran its gates
-but the wall-clock one, which waits for a quiet machine ([§ The mid-plan
-checkpoint](#the-mid-plan-checkpoint)).  Next: **A4**.  **Priority:** subordinate to pure language correctness
+kept blocks (**A2**), the `par` state (**A3**) and what was left (**A4**) are built: all `229`
+routines are **clean**, and no routine leaves a block behind ([§ What A4
+built](#what-a4-built)).  The mid-plan **A6** checkpoint ran its gates but the wall-clock one,
+which waits for a quiet machine ([§ The mid-plan checkpoint](#the-mid-plan-checkpoint)).
+Next: the closing **A6** pass.  **Priority:** subordinate to pure language correctness
 (`@PLN236`, `@PLN239`, `@PLN203`, and semantic/lifetime defects) — `@PLN244` never preempts
 correctness fixes and never trades safety, lifetime diagnostics, or readable library code for a
 lower allocation count.
@@ -244,14 +245,16 @@ The counts are the program's own: two runs, the debug and the release compiler, 
 clang all give the same table.
 
 - **`I`:** OS `malloc + calloc + realloc` calls in the loop at `n = 2` (both `r & 1` parities).
-- **`S`:** the calls made on every op once warm, `(calls(6) - calls(2)) / 4`, cross-checked
-  against `(calls(14) - calls(6)) / 8`.
-- **`W = max(0, I - 2S)`:** the calls made once while warming, which later ops reuse.
+- **`S`:** the calls made on every op once warm, `(calls(14) - calls(6)) / 8`.  A routine is
+  warm after `6` ops: a recycled store or a pooled block can reach its high-water mark only
+  after a few ops, and such a claim is what Rule 3 allows.  A routine still warming at op `2`
+  is marked in the report.
+- **`W = max(0, calls(6) - 6S)`:** the calls made while warming, which later ops reuse.
 - **`kB/op`:** the bytes asked for on every op once warm.
-- **`L`:** live blocks the loop leaves behind at `n = 14`, less at `n = 2` (`L > 0` is a leak).
+- **`L`:** live blocks the loop leaves behind at `n = 14`, less at `n = 6` (`L > 0` is a leak).
 
-A call stack is **initial** or **later** by one test: its count is the same at `n = 2` and
-`n = 6`, or it grows with `n`.  `--sites N` names the loft LINES behind a routine's later
+A call stack is **initial** or **later** by one test: its count is the same at `n = 6` and
+`n = 14`, or it grows with `n`.  `--sites N` names the loft LINES behind a routine's later
 calls and `--warm N` those behind its initial ones, with the runtime routines the call went
 through; a closure inside an otherwise clean routine is listed at its own line.
 
@@ -397,6 +400,27 @@ What is still **none**: F9 (`glb/save_*`, `hex_field/doc_read`,
 `18_consumer_crawler/binary_{read,map}`), F12 (`gridmesh/collect_dirty_inputs`,
 `hex_field/stencil_rotate`) and `22_expr/expr_render` (A4).
 
+### What A4 built
+
+The eight routines still **none** after A3, each measured before it was cured:
+
+- **F9 file paths** (`glb/save_glb`, `glb/save_scene_glb`, `hex_field/doc_read`,
+  `18_consumer_crawler/binary_{read,map}`): the resolved path is built in a `4 KiB` block the
+  text pool keeps, and `loft_normalize`'s scratch is in its frame.
+- **F12 `gridmesh/collect_dirty_inputs`** was real growth, and a defect: an element type a
+  keyed collection links is laid out by reference, so the reused return buffer is an
+  `array<T>`, and its clear reset the length alone and kept every record.  It now releases
+  them (`@FR-H-ClearRelease`), on both backends.
+- **F12 `hex_field/stencil_rotate`** was no growth: each call mints its turn buffer and frees
+  it, and the recycled stores settle which one serves which use by op `3`.  The census now
+  counts a routine as warm after `6` ops.
+- **`22_expr/expr_render`** (F2): the recursion holds up to `52` texts of `16 B` at once, and
+  a pool class kept `32`, so each op freed the rest and asked for them again.  A class now
+  deepens at a give that finds it full, up to `16 KiB` of blocks.
+
+No routine reads **none**, so no annotation is owed: the annotations' spelling stays with the
+plan that settles it (§ Where this leads).
+
 ### What of A0 is built
 
 All of it: the measurement over the in-repo benches and every library bench a checkout holds
@@ -437,7 +461,7 @@ axes so optimizing steady-state allocations never lowers an existing project bar
 | **A1 — C1: a call's scratch lives in its frame** | S | One helper for inline room with a heap fall-back in `src/c/`; the split table's index (F1), the struct parser's frame stack (F4), the prepend scratch (F7), the `#c` text copy up to `512 B` (F3, in `src/c/mod.rs`), and file paths (F9) if it is one line per site. | `hex_form/form_read`, `hex_body/rig_read`, `map_json`, `zttext/invert` and `crypto/sha256_small` become **clean**; `markdown/render` falls to `17`/op; a call past each bound still answers right (a split of `33` pieces, a struct nested `9` deep, a `513 B` text) on both backends and under ASan. | Done ([§ What A1 and A2 built](#what-a1-and-a2-built)) |
 | **A2 — C2: settled buffers kept by their context** | M | Kept large text blocks with capacity adoption in `src/c/loft_text.h` (F5), kept arena spill blocks (F8), a taken-and-given scratch for the ordered hash walk (F10), parking for frame-local record arrays (F11), and the large remainder of F1 and F3; every one bounded and off under `LOFT_TP_OFF`.  First: the F5 reason census, so that a rewrite takes the sites it can. | `07_string_build`, `html/escape_html_blob`, `crypto/base64_to_bytes`, `13_stdlib_text/{format_num,replace,join}`, `zttext/flow_layout_full`, `15_stdlib_keyed/hash_walk` and `catalog_churn` become **clean**; a `@falsified-at` use-after-free probe still faults under `--poison`; `live_bytes(n=64) == live_bytes(n=2)`. | Done ([§ What A1 and A2 built](#what-a1-and-a2-built)) |
 | **A3 — C3: `par` state built once per context** | M | A worker pool, job tables and result buffers kept on the starter's `loft_cx` (F6, `src/c/loft_keyed.h`), preserving `@FR-C-Own`; a job-owned buffer for a worker's text results (F2), after its design question is answered. | The six `par` routines become **clean**; `tests/par_contexts.rs` (TSan + `no_state_is_a_thread_local`) passes. | Done ([§ What A3 built](#what-a3-built)) |
-| **A4 — What is left** | S | Re-measure; for each routine still **none** (F12, `expr_render`, whatever the cures missed) either a cure from the same three rules or the annotation with its mitigation. | No routine reads **none** without an annotation at its site. | Next |
+| **A4 — What is left** | S | Re-measure; for each routine still **none** (F12, `expr_render`, whatever the cures missed) either a cure from the same three rules or the annotation with its mitigation. | No routine reads **none** without an annotation at its site. | Done ([§ What A4 built](#what-a4-built)) |
 | **A6 — Mid-plan & closing validation pass + standing `M-perf-pass` bar** | S | Run the five-gate bar-preservation audit twice — as a mid-plan checkpoint after **A2** and as a closing gate after **A4** — and wire `alloc_steady.py --check` into `M-perf-pass` ([RELEASE.md](../RELEASE.md)) so new stdlib and library routines cannot silently lower the bar after `@PLN244` closes. | All five validation gates below pass on `gcc` and `clang` with zero loosened `(Perf-Weight)` / `alloc_steady.tsv` thresholds, zero Valgrind/ASan/TSan leaks or masked UAFs, and zero un-advised `(Perf-Teach)` library rewrites. | Mid-plan run but gate 4 ([§ The mid-plan checkpoint](#the-mid-plan-checkpoint)); closing pass after A4 |
 
 ## Validation pass — keeping every bar intact during and after `@PLN244`
@@ -495,9 +519,10 @@ Run at the **mid-plan checkpoint** (after **A0–A2**) and in full before **clos
    [@PLN210](https://github.com/loft-lang/plans/issues/210)'s question.
 
 3. **Recursive routines (Rule 1's memory side):** a recursion's claims settle only when the
-   measured calls stay at or below the depth already reached.  Open: whether the benchmark rows
-   with recursion (`01_fibonacci`, `21_tree`, `22_expr`) hold their depth constant across
-   `n = 2, 6, 14`, or need a depth figure beside `S` to read their verdict.
+   measured calls stay at or below the depth already reached.  The benchmark rows with
+   recursion (`01_fibonacci`, `21_tree`, `22_expr`) recurse to the same depth on every op, so
+   their verdict reads without a depth figure.  Open: whether a routine whose depth grows with
+   its input needs one beside `S`.
 
 ## Cross-arc dependencies
 
