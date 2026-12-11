@@ -975,7 +975,13 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
       // An enum's plain `to_text` is not its rendering (`render_override`): the built-in one is.
       return false;
     }
-    el::refuse(e, "a formatted record whose `to_text` is no operator of its own");
+    // `@FR-Op-Mark`: `"{x}"` reaches only an `operator to_text`; a plain `fn to_text` of the
+    // type itself makes the format the program's error, naming the operator (collections.rs).
+    if names_self && !e.first_pass {
+      el::diag_error(e, -1, "`{od.name}` has a method `to_text`, but `\"{{…}}\"` reaches only one written with `operator`: declare it `operator to_text(self: {od.name}) -> text`");
+    } else if !names_self {
+      el::refuse(e, "a formatted record whose `to_text` is no operator of its own");
+    }
     return true;
   }
   // `@FR-Op-Back`: a generic struct's `operator to_text<T>(self: Pair<T>)` is a template, called
