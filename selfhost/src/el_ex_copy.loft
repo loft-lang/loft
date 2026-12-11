@@ -636,7 +636,7 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
   if t is TyOptional {
     return true;
   }
-  // A view of a collection's element may be absent (`r = v[0]` past the end: `(N-Index)` types a
+  // A view of a collection's element may be absent (`r = v[0]` past the end: `@FR-N-Index` types a
   // constant index non-null, and an overrun is still null, `@FR-N-Road`) — except a loop's own
   // element, which the loop binds only to one that exists (`LOFT_NO_ELEMENT_VIEW_ABSENT` unset).
   if len(seen) > 0 && el_types::is_collection(el_types::base(t)) && !el_vars::was_loop_var(vars, seen[0]!) {

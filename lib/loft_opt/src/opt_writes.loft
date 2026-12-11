@@ -623,7 +623,7 @@ fn in_place_native(b: ir::Bundle, def: ir::Definition, name: text, args: vector<
   if tier & 3 == 0 {
     return false;
   }
-  // `(R-RecPtr)`'s holder clause (+32): a reader that holds a record's address only, no vector
+  // `@FR-R-RecPtr`'s holder clause (+32): a reader that holds a record's address only, no vector
   // header, takes a fixed-width set into any slot as in place.
   if (tier & 32 != 0 && in_place_set(name)) || in_place_set_at(b, def, name, args, tier & 1 != 0) || scalar_stack_ref(def, name, args) {
     return true;
@@ -743,7 +743,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
         def = b.data.definitions[vd]!;
         name = b.data.definitions[def_nr]!.name;
-        // `(R-Header)`'s text clause (+16): a text set claims and frees in its record's store
+        // `@FR-R-Header`'s text clause (+16): a text set claims and frees in its record's store
         // and changes no vector's record or length.
         admitted = in_place & 16 != 0 && (name == "OpSetText" || name == "OpSetTextReplace");
         if in_place & 8 != 0 {

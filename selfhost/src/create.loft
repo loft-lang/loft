@@ -221,18 +221,18 @@ fn operator_fn(def: ir::Definition, body: text) -> text {
 
 // ── The dispatch loop (`run`): the Rust interpreter's executor rules, generated. ──────────
 //
-// `(R-RegisterTable)`: the code position `ip`, the stack top `sp` and the stack's capacity
+// `@FR-R-RegisterTable`: the code position `ip`, the stack top `sp` and the stack's capacity
 // `cap` are locals of ONE function, and an operator whose template needs no more of the
-// `State` than those runs as an arm of it.  `(R-CodeBase)`: the code is a parameter, read at
-// `ip`.  `(R-OperandSpan)`: one test covers an operator's whole operand span.
-// `(R-FrameHeadroom)`: a call and a plain return are arms too, on the frame list's base and
+// `State` than those runs as an arm of it.  `@FR-R-CodeBase`: the code is a parameter, read at
+// `ip`.  `@FR-R-OperandSpan`: one test covers an operator's whole operand span.
+// `@FR-R-FrameHeadroom`: a call and a plain return are arms too, on the frame list's base and
 // the depth `fd`, another local.
-// `(R-StackBase)`: a slot is read through the stack store's base, taken again after an operator
+// `@FR-R-StackBase`: a slot is read through the stack store's base, taken again after an operator
 // that ran on the `State`, which can grow the stack.  The code's base is taken once: it is
 // the address of the copy the `State` holds for the run (`code_held`), which no store's growth
 // moves.  One test at the loop's head covers a step's reads of the code and the top it
 // pushes at, so an arm reads and writes through the bases with no test of its own
-// (`crt::peek_*`, `crt::poke_*`).  `(R-DispatchStop)`: only
+// (`crt::peek_*`, `crt::poke_*`).  `@FR-R-DispatchStop`: only
 // an operator run through the `State` can stop the run, and one flag says so.  Every check
 // the accessors make is one compare in the arm's guard; where it fails the operator runs
 // through its function, which reports it.
@@ -650,7 +650,7 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
       return "";
     }
   }
-  // `(R-OperandSpan)`: `safe` is the last position a whole operand span of any arm fits at.
+  // `@FR-R-OperandSpan`: `safe` is the last position a whole operand span of any arm fits at.
   if span > OPERAND_SPAN {
     return "";
   }

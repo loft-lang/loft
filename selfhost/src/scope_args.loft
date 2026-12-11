@@ -1080,7 +1080,7 @@ fn home_lasts_as_its_holder(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, 
   }
 }
 
-// port: args.rs fn heap_call_return — #248: the owned type of an inline loft call producing a
+// port: args.rs fn heap_call_return — loft#248: the owned type of an inline loft call producing a
 // heap value, read off its declared return as it stands.
 fn heap_call_return(b: ir::Bundle, val: ir::Node) -> ir::TypeT? {
   outer = scope_fn::unspan(val);
@@ -1566,7 +1566,7 @@ fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir:
   }
 }
 
-// The A5.6 / P135 / P179 / @C118 hoist of an argument's preamble, and the lift of the value
+// The A5.6 / @P135 / @P179 / @C118 hoist of an argument's preamble, and the lift of the value
 // left behind.
 fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f: ir::Function, outer_call: integer, arg_idx: integer, transfer_copy: boolean, moved_arg: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) -> boolean {
   k = len(items);
@@ -1657,7 +1657,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     s.place_operand = place_operand(b, outer_call, arg_idx, is_place, av);
     scanned = scope_scan::scan(s, b, av, f);
     s.place_operand = false;
-    // #248 — a trailing inline heap-returning call beside a borrowed receiver is lifted as an
+    // loft#248 — a trailing inline heap-returning call beside a borrowed receiver is lifted as an
     // ORDERING device: its temp frees nothing.
     if has_create_stack_receiver && arg_idx > 0 && scope_inline_returns::inline_struct_return(s, b, scanned, outer_call, f) == null {
       htp = heap_call_return(b, scanned);

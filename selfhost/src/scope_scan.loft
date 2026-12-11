@@ -1164,7 +1164,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       scope = enter_scope(s);
       s.loops += [scope];
       s.loop_refills += [VarList { v: scope, items: loop_body_refills(lp) }];
-      // #316 — a loop body executes repeatedly: any ownership entry the body touches is
+      // loft#316 — a loop body executes repeatedly: any ownership entry the body touches is
       // unreliable afterwards.  Keep only the entries the body left unchanged.
       owned_before = copy_ints(s.owned_refs);
       views_before = copy_ints(s.view_backing);
@@ -1240,7 +1240,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     NdInsert { items } => ir::NdInsert { items: [for x in items { scan(s, b, x, f) }] },
     NdDrop { inner } => {
       scanned = drop_span_peel(scan(s, b, inner, f));
-      // #490 — a discarded result that owns a fresh store is bound to a `__lift_N`.
+      // loft#490 — a discarded result that owns a fresh store is bound to a `__lift_N`.
       match scanned {
         NdInsert { items } => {
           k = len(items);
@@ -1266,7 +1266,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     },
     NdIter { var: idx, create, next, init } => {
       sc = scan(s, b, create, f);
-      // #316 — `next`/`extra` execute once per iteration: drop any ownership entry they touch.
+      // loft#316 — `next`/`extra` execute once per iteration: drop any ownership entry they touch.
       owned_before = copy_ints(s.owned_refs);
       views_before = copy_ints(s.view_backing);
       backing_before = vlist_copy(s.construction_backing);

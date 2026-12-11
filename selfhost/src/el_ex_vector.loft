@@ -225,7 +225,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if !e.first_pass {
     code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
   }
-  // A nullable bound answers null where a bound is (`(N-Prop)`'s guard, `wrap_null_transparent`,
+  // A nullable bound answers null where a bound is (`@FR-N-Prop`'s guard, `wrap_null_transparent`,
   // loft#2306): the code is wrapped on the second pass.  Its TYPE is the subject's text, as any
   // slice's — `parse_index` keeps `elm_type` and drops `text_slice_type`'s `text?`.
   if (btypes[1] ?? ir::TyVoid) is TyOptional || (btypes[2] ?? ir::TyVoid) is TyOptional {
@@ -1603,7 +1603,7 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
   facts = el_ex_proof::assume_condition(e, vars, a.code, !is_or);
   b = el_ex_assign::expression(e, vars, r);
   forget_facts(vars, facts);
-  // `(E-Truthy)`: an operand of another type is its truth — absence alone is false (a vector
+  // `@FR-E-Truthy`: an operand of another type is its truth — absence alone is false (a vector
   // by `OpNot(OpVectorIsNull)`, even a non-optional one; a record by its reference; a text by
   // `OpConvBoolFromText`).
   if !e.first_pass {

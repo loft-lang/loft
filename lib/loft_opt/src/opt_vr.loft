@@ -277,7 +277,7 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
     return vr;
   }
   views_ok = view_field_on();
-  // The callee half of `(B-Disturb)` the view leaves read, built once on first need.
+  // The callee half of `@FR-B-Disturb` the view leaves read, built once on first need.
   dmap: vector<opt_vr_disturb::DPlace> = [];
   dmap_built = false;
   cand: vector<integer> = [for _ in 0..n { -1 }];

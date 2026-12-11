@@ -2597,7 +2597,7 @@ fn fvar(b: ir::Bundle, d: integer, var: integer) -> ir::Variable {
 
 // The bytecode writer's two writes to the variable table, made in the image itself: `v` is
 // allocated (`set_stack_allocated`, `allocated`), or never freed (`set_skip_free`).  A local
-// bound to the variable would be a copy (`(B-Copy)`), so the write names the path.
+// bound to the variable would be a copy (`@FR-B-Copy`), so the write names the path.
 fn mark(b: ir::Bundle, d: integer, var: integer, allocated: boolean) {
   if allocated {
     b.data.definitions[d]!.variables.variables[var].stack_allocated = true;
@@ -3436,7 +3436,7 @@ fn vector_null(l: Lowering, b: ir::Bundle, var: integer) {
 
 // `gen_owned_vector_store` (`codegen.rs:2178`): the variable's own `main_vector<T>` store,
 // the variable left at the wrapper's one field (`pos` 8, where `OpDatabase` puts it and
-// `OpGetField(…, 0)` names it, `(H-ClearRelease)`), and that field zeroed.
+// `OpGetField(…, 0)` names it, `@FR-H-ClearRelease`), and that field zeroed.
 fn owned_vector(l: Lowering, b: ir::Bundle, var: integer) {
   w = main_vector_of(b, fvar(b, l.def_nr, var).type_def);
   if w == null {

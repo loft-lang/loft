@@ -6,7 +6,7 @@
 // (`src/parser/`): reserved stdlib names, `fn OpEq` / `fn OpNe` warning, duplicate type/field
 // declarations, `const virtual(…)`, empty keyed-collection keys, generator `yield` / `return`
 // rules, `const` parameter/local mutation, `&` reference misuse, `#index` / `#remove` outside an
-// active `for` loop, format-spec mismatches, and `(I-Narrow)` / `(N-Reserve)` / `(N-Store)`
+// active `for` loop, format-spec mismatches, and `@FR-I-Narrow` / `@FR-N-Reserve` / `@FR-N-Store`
 // store-type checks.
 
 use lex::*;

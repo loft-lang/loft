@@ -36,7 +36,7 @@ pub struct State {
   pub fbase: integer,
   pub depth: integer,
   pub fault: text,
-  // `(R-DispatchStop)` — set with `fault` (`stop`): what the dispatch loop tests each step.
+  // `@FR-R-DispatchStop` — set with `fault` (`stop`): what the dispatch loop tests each step.
   pub stopped: boolean,
   // The operator slot the table does not carry, when that is why the run stopped (-1: not).
   pub unknown: integer,
@@ -1875,7 +1875,7 @@ pub fn vec_slice(self: State, r: DbRef, src: DbRef, lo: integer?, hi: integer?, 
   crt::vec_slice(r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos, lo ?? 0, hi ?? 0, self.types[tp]?.size ?? 0, view);
 }
 
-// ── `(R-RegisterTable)` — what a template's boolean slot read and answer are respelled to
+// ── `@FR-R-RegisterTable` — what a template's boolean slot read and answer are respelled to
 // when its operator runs inline in the dispatch loop (`fill.loft`'s `run`), whose locals are
 // the stack store, its base and capacity and the stack top. ──
 
@@ -2971,7 +2971,7 @@ pub fn coroutine_exhausted(self: State, gen: DbRef) -> boolean {
   self.co_done(gen)
 }
 
-// `State::coroutine_retain`: a second holder of the handle (`(G-Hold)`) — one more hold on
+// `State::coroutine_retain`: a second holder of the handle (`@FR-G-Hold`) — one more hold on
 // its frame; the handle is answered as it is.
 pub fn coroutine_retain(self: State, gen: DbRef) -> DbRef {
   if self.co_matches(gen.rec, gen.pos) {

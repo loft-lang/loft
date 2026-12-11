@@ -141,7 +141,7 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
     s.var_order += [v];
   }
   scanned_test = scope_scan::scan(s, b, test, f);
-  // #316 — ownership state is path-sensitive: scan each branch from the same pre-If state, then
+  // loft#316 — ownership state is path-sensitive: scan each branch from the same pre-If state, then
   // keep only entries BOTH branches agree on (@FR-O-Complete).
   owned_before = scope_scan::copy_ints(s.owned_refs);
   backing_before = scope_scan::vlist_copy(s.construction_backing);

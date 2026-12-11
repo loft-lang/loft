@@ -399,7 +399,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   ops = list!;
-  // `(H-Drop)`'s order (`rebuild_releases`): rebuilding a whole local whose struct owns a
+  // `@FR-H-Drop`'s order (`rebuild_releases`): rebuilding a whole local whose struct owns a
   // droppable releases what it held after the re-init, so a field value the program can see
   // run (`ir_has_user_call`) would run after that release.  Such a literal is parsed again
   // built apart — in a `__ref_p2_N` of its own, then bound — and the first attempt's work
@@ -1139,7 +1139,7 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
     list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: off }, ir::NdInt { n: 0 }])];
   }
   // `parse_object_field`'s header prime: each WRITTEN vector field's handle zeroed right after
-  // the record is made, in literal order (#437).  A keyed field's is zeroed where its records
+  // the record is made, in literal order (loft#437).  A keyed field's is zeroed where its records
   // are added, below: those inserts are ordered against a sibling's prime.
   for fi in fields {
     match e.p.nodes[fi] {
@@ -2866,7 +2866,7 @@ pub fn contains_struct(e: el::El, d: integer, host: integer, depth: integer) -> 
 // record made through the owning struct's field (`OpNewRecord(r, struct, field)`).
 // A vector field written from a vector place — a local, a parameter, a field read off an owned
 // record (`copies_whole_vector`): the source's elements appended into the field the header prime
-// emptied (`OpAppendVector`), a copy as a whole-value bind is (`(B-Copy)`).  A call (delivered
+// emptied (`OpAppendVector`), a copy as a whole-value bind is (`@FR-B-Copy`).  A call (delivered
 // into the field through its buffer), a slice, a nullable source and any other value are refused
 // by name.
 // Does every arm of the branch `code` ends in answer a vector built in a `__vdb_N` store?

@@ -4,7 +4,7 @@
 
 // @PLN91 strand 12 — `@FR-R-ValueRecord`'s answer and layouts, as
 // `src/opt/value_records/layout.rs` decides them: which record types a tuple can carry, field
-// by field, and with which presence word when the record is nullable; and `(R-ValueLocal)`'s
+// by field, and with which presence word when the record is nullable; and `@FR-R-ValueLocal`'s
 // parameter candidates.
 
 use ir;
@@ -43,7 +43,7 @@ pub struct VParam {
   pub key: integer,
 }
 
-// `(R-FnRefValue)`: a fn-ref call site `(caller, variable)`, every arm its dispatch reaches and
+// `@FR-R-FnRefValue`: a fn-ref call site `(caller, variable)`, every arm its dispatch reaches and
 // the plain record its signature returns (-1 none).
 pub struct VSite {
   pub caller: integer,
@@ -410,7 +410,7 @@ pub fn nullable_presence_layout(vr: ValueRecords, tp: integer) -> integer {
   nkey
 }
 
-// --- `(R-ValueLocal)`'s parameter gate ---------------------------------------------------------
+// --- `@FR-R-ValueLocal`'s parameter gate ---------------------------------------------------------
 
 const IN_PLACE_SET_OPS = ["OpSetBoolean", "OpSetInt", "OpSetInt4", "OpSetInt4Raw", "OpSetCharacter", "OpSetSingle", "OpSetFloat", "OpSetByte", "OpSetByteNullable", "OpSetShort", "OpSetShortRaw", "OpSetEnum"];
 const FUSABLE_PUSHES = ["OpPushByte", "OpPushBoolean", "OpPushEnum", "OpPushInt4", "OpPushCharacter", "OpPushInt", "OpPushSingle", "OpPushFloat"];

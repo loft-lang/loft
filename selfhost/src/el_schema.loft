@@ -161,7 +161,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       }
     }
   }
-  // P191: each keyed local's store type — a `hash`, `index`, `spatial` or `trie`, through a `?` —
+  // @P191: each keyed local's store type — a `hash`, `index`, `spatial` or `trie`, through a `?` —
   // registered before the schema is finished, in function and variable order; a `sorted` is made
   // where it is met.
   for d in e.b.data.definitions {

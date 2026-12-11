@@ -282,7 +282,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   l: vector<ir::Node> = [];
   bmark = el_ex_proof::fact_mark(vars);
   ba_mark = len(vars.block_aliases);
-  // `(C-Never)` (loft#2388): a statement whose value never arrives ends the block's reachable
+  // `@FR-C-Never` (loft#2388): a statement whose value never arrives ends the block's reachable
   // part — the statements after it are read, not kept.
   unreachable_rest = false;
   // The armed fit fusion's step: its index in `l`, and the statement that follows it.
@@ -591,7 +591,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       t = result;
     }
   }
-  // P236 (`unify_if_branches_work_refs`): a body's `if` tail over a heap result whose arm
+  // @P236 (`unify_if_branches_work_refs`): a body's `if` tail over a heap result whose arm
   // terminals are all work references delivers through one of them, wrapped in a `return`.
   // Arms ending in two or more different work references are renamed onto the first.
   if !e.first_pass && context == "return from block" && len(l) > 0 && dbref_type(el_types::base(result)) && el_ir::unspan(l[-1]) is NdIf {
@@ -1608,7 +1608,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el_vars::mark_user_appended(vars, pl.root, "parse_assign_inner");
     }
   }
-  // `resolved_group_write` (`(Col-Group)`, loft#1160): an append through a variant payload
+  // `resolved_group_write` (`@FR-Col-Group`, loft#1160): an append through a variant payload
   // binding whose field is a member of a linked group is spelled against the field, so the
   // record is made on the variant and reaches the siblings.
   if op == "+=" && !e.first_pass && rhs != null && e.p.nodes[rhs!] is SVecLit {
@@ -2153,7 +2153,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(ir::NdInsert { items: rclears + [rapp.code] }, rapp.tp);
     }
   }
-  // #330: `x = x` of a name already bound is the identity and emits nothing — a deep copy onto
+  // loft#330: `x = x` of a name already bound is the identity and emits nothing — a deep copy onto
   // itself would free what it reads.  (A parameter whose type leases a copy keeps the rebind;
   // such types are refused at their declaration here.)
   match e.p.nodes[rhs!] {
@@ -2621,7 +2621,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       _ => {}
     }
   }
-  // `(N-Join)` for a vector local: `v = null` gives it a fresh backing marked absent
+  // `@FR-N-Join` for a vector local: `v = null` gives it a fresh backing marked absent
   // (`vector_db_init`'s absent form: the length word -1) and widens the local to `vector<T>?`.
   if e.p.nodes[rhs!] is SNull && !link && !vars.vars[v].argument && !el_vars::is_compiler_generated(vars, v) {
     match el_vars::tp(vars, v) {
@@ -2845,7 +2845,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       }
     }
   }
-  // loft#1840 — `(B-Copy)`: a whole-value bind of a text or a collection read out of a place
+  // loft#1840 — `@FR-B-Copy`: a whole-value bind of a text or a collection read out of a place
   // (`is_copied_place`) leaves the local holding a COPY — a `+=` into it that nothing reads is a
   // lost write (`mark_copy_bound`, at the text bind, `lower_vec_copy_bind` and the keyed
   // replace alike).
@@ -3056,7 +3056,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return ex(ir::NdInsert { items: [] }, ir::TyVoid);
   }
   // A `&` of a keyed place (`a = &h`) binds its VIEW, typed as borrowing the place — no copy
-  // (`@FR-B-Ref-Uniform`; `(B-Copy)` is a plain bind's).
+  // (`@FR-B-Ref-Uniform`; `@FR-B-Copy` is a plain bind's).
   if keyed_kind(el_types::base(kcur)) && !(kcur is TyRefVar) && el_ex_bind::is_link(e, rhs!) && keyed_kind(el_types::base(x.tp)) && len(el_types::deps(x.tp)) > 0 {
     el_vars::set_var_type(vars, v, x.tp);
     if !vars.amp_keyed.contains(v) {
@@ -3094,7 +3094,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return assign_amp_keyed_replace(e, vars, v, kcur, x);
   }
   if !e.first_pass && keyed_kind(el_types::base(kcur)) && !(el_types::base(kcur) is TyVector) && !(kcur is TyRefVar) && keyed_kind(el_types::base(x.tp)) && !(x.code is NdInsert) && !(x.code is NdNull) {
-    // (`(B-Copy)` for the keyed kinds, recorded at the replace as `lower_vec_copy_bind` records a
+    // (`@FR-B-Copy` for the keyed kinds, recorded at the replace as `lower_vec_copy_bind` records a
     // vector's: a keyed value read out of a place is COPIED into the local's own store.)
     // (A NESTED projection — `m.inn.h`, a field of an element — is bound as a view below, as
     // Rust's `keyed_projection_views` declines the copy: no replace, no mark.)
@@ -3242,8 +3242,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       _ => {}
     }
   }
-  // `(I-Join)` D4: an inferred integer local reassigned a wider integer that is not proven to fit
-  // widens to the full `integer` — the join of its writes (#433's `arg = b[0]; arg = arg * 256
+  // `@FR-I-Join` D4: an inferred integer local reassigned a wider integer that is not proven to fit
+  // widens to the full `integer` — the join of its writes (loft#433's `arg = b[0]; arg = arg * 256
   // + b[1]`).  A declared one stays constrained.
   cur = el_vars::tp(vars, v);
   if cur is TyInteger && !vars.annotated.contains(v) && el_convert::narrowing_int(el_types::base(x.tp), cur) && !el_convert::value_fits(e, vars, x.code, cur) {
@@ -4000,7 +4000,7 @@ fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix
 }
 
 // port: parser/control.rs discards_a_fresh_value — a discarded statement value holds a FRESH
-// value on every path (`(H-Move)`'s first position): a call that is no projection, a
+// value on every path (`@FR-H-Move`'s first position): a call that is no projection, a
 // construction, a variable the value's own blocks set from a fresh value, an `if` whose arms
 // are.  Any other shape answers no and keeps the plain `drop` (loft#2861).
 fn discards_a_fresh_value(e: el::El, n: ir::Node, set_fresh: vector<integer>) -> boolean {

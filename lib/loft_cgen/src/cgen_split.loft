@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `(R-CSplit)` (`src/c/split.rs`): a function body over the size
+// @PLN91 strand 12 — `@FR-R-CSplit` (`src/c/split.rs`): a function body over the size
 // budget of runtime-call sites is written as a chain of `LOFT_NOINLINE` part functions sharing
 // one frame struct, so no function the C compiler optimises is large enough for its optimiser
 // time to grow out of bounds.  A text pass over the written body, line by line, as the Rust one.
@@ -199,7 +199,7 @@ pub fn above_define() -> text {
   if n < 0 { "" } else { "#define LOFT_C_SPLIT_ABOVE {n}\n" }
 }
 
-// Does `(R-CSplit)` write `body` in parts?
+// Does `@FR-R-CSplit` write `body` in parts?
 pub fn over_budget(storage: text, params: text, body: text) -> boolean {
   split_body(storage, "void", "f", params, body) != ""
 }

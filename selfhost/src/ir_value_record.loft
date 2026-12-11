@@ -9,7 +9,7 @@
 // (`opt_vr::plan_twinned`); this pass narrows it to the shapes it can rewrite (`ir_vr_plan`) and
 // rewrites them (`ir_vr_rewrite`).  A site that still wants a RECORD keeps calling the record
 // form, and a TWIN `<f>_tuple` returns the tuple to the carriers.  A `pub` function is first
-// split (`<f>_in`, `(R-Escape)`).
+// split (`<f>_in`, `@FR-R-Escape`).
 //
 // `LOFT_NO_IR_VALUE_RECORD=1` is the switch.
 
@@ -34,7 +34,7 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
   ir_pass_tree::def_name(b, d)
 }
 
-// ---- `(R-Escape)`: the internal copies -----------------------------------------------------
+// ---- `@FR-R-Escape`: the internal copies -----------------------------------------------------
 
 fn def_named(b: ir::Bundle, name: text) -> boolean {
   for d in b.data.definitions {

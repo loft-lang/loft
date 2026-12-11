@@ -567,7 +567,7 @@ fn epilogue(w: W, ind: integer) {
   for t in w.split_tabs {
     line(w, ind, "loft_stab_free(cx, &st{t.var});");
   }
-  // `(R-Transient)`: a site that marked the arena gives the mark back when it returns — the
+  // `@FR-R-Transient`: a site that marked the arena gives the mark back when it returns — the
   // root's free, which the IR spells as its backing store's (`tr_frame_marked`).  A twin's
   // answer is built after its own mark, so a twin keeps it.
   if w.tr.any && !w.tr.builds && cgen_transient::has_roots(w.tr) {
@@ -633,7 +633,7 @@ pub struct Written {
   pub ret: text,
   pub list: text,
   pub storage: text,
-  // `(R-CSplit)`: the body is over its budget — written whole, its MSVC parts not carried.
+  // `@FR-R-CSplit`: the body is over its budget — written whole, its MSVC parts not carried.
   pub split: boolean,
   // `@FR-R-Transient`: the body without its frame wrapper, which a transient twin is.
   pub inner: text,
@@ -1196,7 +1196,7 @@ fn sticky_flag(w: W, v: integer) -> text {
   ""
 }
 
-// `range_proves`: does `(R-Range)` prove the integer operator `name` over `args` cannot fault,
+// `range_proves`: does `@FR-R-Range` prove the integer operator `name` over `args` cannot fault,
 // under the facts the code being written runs under?
 fn range_proves(x: Cx, w: W, name: text, args: vector<ir::Node>) -> boolean {
   if opt_range::plain_form(name, len(args)) == "" || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {

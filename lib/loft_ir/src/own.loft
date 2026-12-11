@@ -1688,7 +1688,7 @@ fn is_tuple(t: ir::TypeT) -> boolean {
 // The `Value::CallRef` arm of `classify`.
 fn classify_call_ref(b: ir::Bundle, st: St, fn_var: integer, args: vector<ir::Node>, func: ir::Function, defs: Defs) -> Own {
   // `let Some(d) = … .filter(|d| *d != u32::MAX) else { return Own::Unknown }`: two guards, so
-  // each proves its fact (`(N-Guard)`).
+  // each proves its fact (`@FR-N-Guard`).
   d = fnref_target(defs, fn_var);
   if d == null {
     return Unknown;
@@ -1823,7 +1823,7 @@ fn borrow_base_guarded(b: ir::Bundle, ops: Ops, node: ir::Node, func: ir::Functi
         }
         at -= 1;
       }
-      // `(B-View)` — a projection reached through a block's tail views the local that tail
+      // `@FR-B-View` — a projection reached through a block's tail views the local that tail
       // names when the local's definitions view nothing deeper: the inline container
       // `__ref_p2_N` of `f(x).inner` holds the call's store (loft#2608).
       if any {

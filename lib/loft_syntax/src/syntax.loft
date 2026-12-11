@@ -4,7 +4,7 @@
 // loft's syntax as PEG cursor matches (@PLN91 stage 1, doc/claude/plans/91-self-host/1a-parser.md).
 // Each grammar rule is a function over the token cursor `Syntax` that answers the index of the
 // node it built in the arena `nodes`, or null when it does not match — the match puts the cursor
-// back (`(P-Atomic)`).  The tree holds syntax only: what a name MEANS (a type, a variant, a
+// back (`@FR-P-Atomic`).  The tree holds syntax only: what a name MEANS (a type, a variant, a
 // binding, a constant) is the elaboration's to decide, as the Rust parser decides it from its
 // definition tables.  The productions and the Rust function each one ports: 1a-grammar.md.
 use lex::*;

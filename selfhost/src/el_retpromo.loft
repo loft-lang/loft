@@ -473,7 +473,7 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   }
   vector_ret = el_types::base(ctx.ret) is TyVector;
   bound_already = buf_attr >= 0 && dep.contains(buf_attr);
-  // #425 — the return value is a field of this candidate (`return d.value`): renaming `d` would
+  // loft#425 — the return value is a field of this candidate (`return d.value`): renaming `d` would
   // hand the container to the caller.  (The A1b subject is not carried.)
   returns_own_field = own_field_base(e, vars, code, ctx) == v;
   // A vector local bound to a branch join, rebound from a call into its own buffer inside a

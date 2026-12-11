@@ -1661,7 +1661,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
 // `OpPreAllocVector(v, n, size)`, takes the element width of the vector it reserves as that
 // vector's type stands in the instance — its storage element row's size — where the template
 // sized it for the parameter's placeholder.  A vector with no element row keeps the reservation
-// as written (capacity, which no read observes: `(Col-Capacity)`).
+// as written (capacity, which no read observes: `@FR-Col-Capacity`).
 pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: instance_preallocs(e, vars, inner) },
@@ -2828,7 +2828,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     if pt is TyRefVar && !(a.hidden) {
-      // loft#1287 (`(F-ParamRebind)`): a plain heap PARAMETER handed to a `&` parameter the
+      // loft#1287 (`@FR-F-ParamRebind`): a plain heap PARAMETER handed to a `&` parameter the
       // callee rebinds with a store of its own takes the rebind witness a body-written rebind
       // takes: its entry store is stashed, and the frame's exit frees the rebound one.
       match el_ir::unspan(arg) {
@@ -2910,7 +2910,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     // A `null` handed to a record or text parameter is its sentinel (`Parser::null`), emitting
-    // `(N-Store)` when the parameter is dense.
+    // `@FR-N-Store` when the parameter is dense.
     if at is TyNull && (el_types::base(pt) is TyReference || el_types::base(pt) is TyText) {
       _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
       conv += [el::cl(e, if el_types::base(pt) is TyReference { "OpNullRefSentinel" } else { "OpConvTextFromNull" }, [])];
@@ -3767,7 +3767,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // The `if` borrows what its subject's read borrows: nothing where that read was a bind's
   // first (`coalesce` strips it there, `parse_var`'s `into` arm), the local where it is an
   // argument — which lends it to the call's result (`call_dependencies`).
-  // (`(N-Join)`: a default that may itself be absent — `nn ?? y ?? x` over `R?` locals — leaves
+  // (`@FR-N-Join`: a default that may itself be absent — `nn ?? y ?? x` over `R?` locals — leaves
   // the result `R?`.)
   if x.code is NdVar {
     // A VIEW join (`ref(Ms)["g"]`) gives a call default its home (`join-arm-owner`), the call's
@@ -3891,12 +3891,12 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     el_vars::set_var_type(vars, ph, pt);
     hv = ir::NdVar { n: ph };
     // The subject's TYPE picks the read.  An optional one (`v[i]` at an index nothing proves, a
-    // `Sh?` field) is read through its slot's tag (`read_through_enum_slot`, `(L-Null-Which)`):
+    // `Sh?` field) is read through its slot's tag (`read_through_enum_slot`, `@FR-L-Null-Which`):
     // the null sentinel where the first word is zero, the record otherwise.  A dense one
     // (`v[1]`, a range loop's `v[i]`) is read through the nullable twin of its getter
     // (`rewrite_outer_arith_to_nullable`); its absence is the test around `__ncc_N` alone.
     // The tag test and the read both name the slot, so a slot whose index runs code
-    // (`v[step(c)] ?? d`) is computed once into a view of the root first (`(E-Once)`, P5-D6).
+    // (`v[step(c)] ?? d`) is computed once into a view of the root first (`@FR-E-Once`, P5-D6).
     spre: vector<ir::Node> = [];
     if !dbref_slot && (x.tp is TyOptional || computed_index_below(e, slot)) && !el_ex_name::repeatable_place(e, el_ir::unspan(slot)) {
       sw = el_vars::work_ref(vars, pt);
@@ -4027,7 +4027,7 @@ pub fn register_default_literal(e: el::El, vars: el_vars::Vars, d: ir::Node, lhs
             el_vars::set_skip_free(vars, w, "build_null_coalesce_default_inner");
           } else if backed {
             el_vars::mark_inline(vars, w, "build_null_coalesce_default_inner");
-            // loft#1322 (`(O-Borrow)`: one owner, one free) — `_vec_N` and its backing `__vdb_N`
+            // loft#1322 (`@FR-O-Borrow`: one owner, one free) — `_vec_N` and its backing `__vdb_N`
             // name ONE store; the view's free is the one that runs, so the backing goes quiet —
             // only where the view is freed at all (the flags are cumulative across passes).
             if !vars.vars[w].skip_free && bk >= 0 && bk < len(vars.vars) {

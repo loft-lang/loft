@@ -1969,7 +1969,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?)
   vars.whiles += 1;
   vars.while_marks += [len(vars.active_loops)];
   // `parse_while`: the body runs only where the condition holds, so a non-null proof in it
-  // narrows its variable there as an `if`'s does (`(N-Chain)`); a write drops it.
+  // narrows its variable there as an `if`'s does (`@FR-N-Chain`); a write drops it.
   facts = el_ex_proof::assume_condition(e, vars, c.code, true);
   b = el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid);
   forget_facts(vars, facts);
@@ -2342,7 +2342,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
 
 // `@FR-I-Range`, `@FR-I-RangeFrom`, `@FR-I-Enum` — why a range cannot start at a value of `tp`,
 // or null when it can.  A range walks integers, characters and the variants of an enum without
-// fields; a fielded enum or one of its variants gets `(I-Enum)`'s refusal.  Only the value kinds
+// fields; a fielded enum or one of its variants gets `@FR-I-Enum`'s refusal.  Only the value kinds
 // no range rule names are refused here; the rest are left to the lowering.
 pub fn range_start_refusal(e: el::El, tp: ir::TypeT) -> text? {
   t = tp;
@@ -3820,7 +3820,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     rep_code = cx.code;
   }
-  // `(I-Comp)` (`literal_reads_dest`): an item that reads the vector it is appended to sees the
+  // `@FR-I-Comp` (`literal_reads_dest`): an item that reads the vector it is appended to sees the
   // vector as the statement began.  For scalar items on a plain local, whose calls are all
   // primitives or `#pure`, each such item is evaluated into a `_build_val_N` before anything
   // grows (@PLN157 § V-w); the staging of a call that may write the vector and the whole-vector
@@ -4202,7 +4202,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       if fl == null {
         return refused_build();
       }
-      // `(I-Comp)`: a record item whose fields read the vector it is appended to reads it as the
+      // `@FR-I-Comp`: a record item whose fields read the vector it is appended to reads it as the
       // statement began — Rust snapshots it first (`_build_src`), not carried: refused by name.
       // A literal of ONE record item on a local no `&` links to is carried: the vector is copied
       // into a `_build_src_N` of its own store before anything grows, and the item's reads go
@@ -4857,7 +4857,7 @@ fn branch_bound_anywhere(e: el::El, n: integer, name: text, depth: integer) -> b
 
 // `snapshot_read_destination`'s `writes`: does `n` hand the vector `v` to a call that is
 // neither primitive nor `#pure`, in an argument at a parameter that is not `const`
-// (`value_const`, C124), or to a call through a function value?
+// (`value_const`, @C124), or to a call through a function value?
 pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(n) {
     NdCallRef { args: cra } => {

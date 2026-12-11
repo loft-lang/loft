@@ -37,7 +37,8 @@ one whose citation the Rust file no longer carries or a port file now carries; a
 port file that is not in the tree; a port file nothing links to and `NONE.tsv` does not list;
 a Rust file with neither a register nor a line, or with both; a register or a line for a Rust
 file that is gone; a `.rs` reason that is not one of the three; a `@PLN<n>` in the port with no
-plan file in the repo (R2).
+plan file in the repo (R2); an old spelling in the port — `(Rule)`, a bare `#<n>`, a bare
+`P<n>` (P2).
 """
 import collections
 import os
@@ -57,6 +58,11 @@ RS_REASONS = ("runtime", "host", "not ported")
 
 COMMENT = re.compile(r"//.*")
 PLAN_TAG = re.compile(r"@PLN(\d+)\b")
+# The old spellings the port no longer uses (plan 246 § One spelling per kind, P2): a rule
+# in parentheses (counted only when it names a defined rule), a bare issue and a bare
+# P-issue.  A bare decision number is `decisions.py`'s check: `C99` is also the C standard.
+OLD_ISSUE = re.compile(r"(?<![\w/#&])#(\d{2,5})\b")
+OLD_PISSUE = re.compile(r"(?<![@\w-])P(\d{2,4})\b")
 RS_NAME = re.compile(r"[A-Za-z_0-9/]+\.rs\b")
 # Each kind of citation, and how one is read and keyed.  A `LOFT_*` switch name is no
 # citation (plan 246 § What counts, and what goes) and is not read.
@@ -222,6 +228,15 @@ def measure(tree, rules):
             else:
                 problems.append(f"{reg}: {len(left)} citations left to judge, pinned at {pin}: "
                                 f"lower the pin (`scripts/port_citations.py pin {rs}`)")
+    for p, text in sorted(tree.port.items()):    # one spelling per kind (P2)
+        for n, line in enumerate(text.split("\n"), 1):
+            c = comments(line)
+            old = [f"({r})" for r in RULE_BARE.findall(c) if rules is None or r in rules]
+            old += [f"#{i}" for i in OLD_ISSUE.findall(c)]
+            old += [f"P{i}" for i in OLD_PISSUE.findall(c)]
+            for o in old:
+                problems.append(f"{p}:{n}: `{o}` is an old spelling: the port writes "
+                                "`@FR-<Rule>`, `loft#<n>`, `@P<n>` (plan 246 P2)")
     for p, text in sorted(tree.port.items()):    # R2: a plan tag cites the plan's file
         for n, line in enumerate(text.split("\n"), 1):
             for num in PLAN_TAG.findall(comments(line)):
@@ -364,6 +379,8 @@ def selftest(tree, rules):
          lambda t: t.rust.__setitem__("src/selftest_planted.rs", "// a planted file\n")),
         ("a plan tag in the port with no plan file",
          lambda t: t.port.__setitem__(port, t.port[port] + "\n// @PLN99999\n")),
+        ("an old spelling of a rule in the port",
+         lambda t: t.port.__setitem__(port, t.port[port] + "\n// (B-Copy)\n")),
         ("a port file nothing links to",
          lambda t: t.port.__setitem__("selfhost/src/selftest_planted.loft", "// planted\n")),
     ]

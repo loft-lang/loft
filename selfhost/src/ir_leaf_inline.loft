@@ -8,9 +8,9 @@
 // assignments and a result built only from operators, variables and literals.  The APPENDER
 // clause admits a void leaf appending scalars to vector fields of record parameters; the READER
 // clause a scalar leaf reading scalars from `File` parameters.  Inside an inlined body three
-// reductions follow: `(R-MaskRange)` (a mask its operand's range makes redundant, a nullable
-// division of a ranged integer by a finite non-zero literal), `(R-SingleUse)` (the last
-// assignment the result reads once, first, moved into the read) and `(R-ScaleFold)` (`x / c *
+// reductions follow: `@FR-R-MaskRange` (a mask its operand's range makes redundant, a nullable
+// division of a ranged integer by a finite non-zero literal), `@FR-R-SingleUse` (the last
+// assignment the result reads once, first, moved into the read) and `@FR-R-ScaleFold` (`x / c *
 // 2^k` as `x / (c / 2^k)`).  Not in an `open_world` program, nor in one that observes function
 // entries (`loft test`'s coverage, which the passes gate never builds), nor under a profiler.
 
@@ -741,7 +741,7 @@ fn range_of(b: ir::Bundle, r: Reduce, x: Facts, v: ir::Node) -> (boolean, intege
 
 struct Counts { masks: integer, singles: integer, scales: integer }
 
-// `(R-MaskRange)` over `v` in evaluation order, `x` holding each local's range at this point.
+// `@FR-R-MaskRange` over `v` in evaluation order, `x` holding each local's range at this point.
 fn masks(b: ir::Bundle, r: Reduce, v: ir::Node, x: Facts, k: Counts) -> ir::Node {
   match v {
     NdSet { var, inner } => {
@@ -891,7 +891,7 @@ fn normal(f: float) -> boolean {
   e != 0 && e != 2047
 }
 
-// `(R-SingleUse)` on an inlined body: its last assignment, to a fresh local the result reads
+// `@FR-R-SingleUse` on an inlined body: its last assignment, to a fresh local the result reads
 // once and FIRST, goes into that read.
 fn single_use(bl: ir::Block, fresh: vector<integer>, k: Counts) -> ir::Block {
   n = len(bl.operators);
@@ -979,7 +979,7 @@ fn substitute(v: ir::Node, x: integer, e: ir::Node, s: Sub) -> ir::Node {
   ir_pass_tree::with_children(v, [for c in kids { substitute(c, x, e, s) }])
 }
 
-// `(R-ScaleFold)` over `v`, innermost first.
+// `@FR-R-ScaleFold` over `v`, innermost first.
 fn scales(r: Reduce, v: ir::Node, k: Counts) -> ir::Node {
   kids = scope_fn::children(v);
   v2 = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for c in kids { scales(r, c, k) }]) };

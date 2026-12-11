@@ -41,7 +41,7 @@ use el_ex_bind;
 use el_ex_into;
 
 // A tuple literal whose members are scalars, texts, record or vector locals (copied) or struct
-// literals (`(T-Cons)`): a stack tuple, typed by its members.  Any other member — nullable,
+// literals (`@FR-T-Cons`): a stack tuple, typed by its members.  Any other member — nullable,
 // null, a call's record — is refused by name.
 pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   in_boxed_tail = vars.boxed_tail >= 0 && vars.site == vars.boxed_tail;
@@ -117,7 +117,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       continue;
     }
     // A struct literal member is the record it builds in a work ref of its own; the member is
-    // typed as the bare record (`(T-Cons)` names no store).
+    // typed as the bare record (`@FR-T-Cons` names no store).
     if (struct_literal_def(e, n) >= 0 || el_ex_pattern::variant_literal(e, n)) && el_types::unrewritten(x.tp) is TyReference {
       items += [x.code];
       tps += [el_types::without_deps(el_types::unrewritten(x.tp))];
@@ -619,7 +619,7 @@ pub fn tuple_whole_bind_copy(e: el::El, vars: el_vars::Vars, src: integer, elems
     if c == null {
       return null;
     }
-    // `(H-Move)`: a member this bind copied is MOVED into the new tuple, its block named so.
+    // `@FR-H-Move`: a member this bind copied is MOVED into the new tuple, its block named so.
     match c!.code {
       NdBlock { block } => {
         bl = block[0]!;
@@ -838,7 +838,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
     },
     _ => {}
   }
-  // `@FR-T-Absent` × `(N-Prop)`: a member of an in-flight tuple local (`z = v[i]`, `τ?`) is `τᵢ?`.
+  // `@FR-T-Absent` × `@FR-N-Prop`: a member of an in-flight tuple local (`z = v[i]`, `τ?`) is `τᵢ?`.
   match el_ir::unspan(x.code) {
     NdVar { n: otv } => {
       match x.tp {
@@ -984,7 +984,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
     }
   }
   // (An element read by a variable index is a `τ?` tuple: its member is read off the element
-  // as a dense one's is — `(T-Absent)`: an absent element's members are null.)
+  // as a dense one's is — `@FR-T-Absent`: an absent element's members are null.)
   match x.tp {
     TyOptional { inner: oxi } => {
       if oxi is TyTuple {

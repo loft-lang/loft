@@ -247,7 +247,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
           null_arm += [v];
         }
       }
-      // loft#2671, `(O-Complete)` — a source that owns nothing but VIEWS stores this frame owns
+      // loft#2671, `@FR-O-Complete` — a source that owns nothing but VIEWS stores this frame owns
       // (a local bound from a join names the temps its arms were lifted into): each such store
       // is released unless it is the store returned.
       if env_variable("LOFT_NO_JOIN_RETURN_BACKINGS") == null {

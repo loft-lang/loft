@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — post-scope diagnostics and lints (`src/use_analysis.rs::post_scope_lints`,
-// `src/lease.rs`, `src/spent.rs`), checking `(H-Copy-Refuse)`, `(H-Spent)`, `lost-write`, and
+// `src/lease.rs`, `src/spent.rs`), checking `@FR-H-Copy-Refuse`, `@FR-H-Spent`, `lost-write`, and
 // `#superseded` steer diagnostics over the settled program definitions.
 
 use ir;
@@ -408,7 +408,7 @@ fn classify_syn_copy_source(
           return SourceClass { kind: "captured", who: vname, tp_name: tp_nm };
         }
         if is_return {
-          // Returning an owned local variable moves it out of the function (`(H-Move)`).
+          // Returning an owned local variable moves it out of the function (`@FR-H-Move`).
           return none;
         }
         return SourceClass { kind: "var", who: vname, tp_name: tp_nm };

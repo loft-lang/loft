@@ -171,7 +171,7 @@ pub struct Attribute {
   pub primary: boolean,
   pub hidden: boolean,
   pub const_field: boolean, // @PLN40 — write-once struct field; last bool keeps prior offsets stable
-  pub value_const: boolean, // C124 — a value-const field, or a `const` parameter read at every call
+  pub value_const: boolean, // @C124 — a value-const field, or a `const` parameter read at every call
   pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
   pub pub_field: boolean, // @C140 — a field declared `pub`
   pub value: vector<Node>,
@@ -212,7 +212,7 @@ pub struct Variable {
   // loft#1840 — the program's own `+=` wrote into it; the `lost-write` lint reads it, because
   // the copy-fill a whole-value bind lowers to is the same op a user's append is
   pub user_appended: boolean,
-  // loft#1840 — a whole-value bind COPIED a place into it (B-Copy); the `lost-write` lint
+  // loft#1840 — a whole-value bind COPIED a place into it (`@FR-B-Copy`); the `lost-write` lint
   // reports an append only into a copy, never into a collection being built
   pub copy_bound: boolean,
   // loft#1522 — a construction work-ref still names its store, so no rebind frees it; read by

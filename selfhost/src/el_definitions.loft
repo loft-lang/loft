@@ -838,7 +838,7 @@ fn flag_lib_entry(e: el::El, id: text) -> text {
 }
 
 // `Parser::lib_path_manifest_resolve`: the entry of package `id` found in `dir` — `dir` itself
-// when it is that package (its last name is `id` and it holds a manifest, #408), else
+// when it is that package (its last name is `id` and it holds a manifest, loft#408), else
 // `<dir>/<id>` — where that directory and its entry exist; "".
 fn manifest_entry_in(dir: text, id: text) -> text {
   last = if script_dir(dir) == "" { dir } else { dir[len(script_dir(dir)) + 1..] };
@@ -3729,7 +3729,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       }
       el::set_returned(e, e.context, if !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) { it } else { ir::TyVoid });
       // (A text answer: the lambda takes its hidden `&text` buffer now, as a declared text
-      // result takes it at its block's end, P227.)
+      // result takes it at its block's end, @P227.)
       if el_types::base(it) is TyText {
         el_expressions::text_return(e, vars, vars.tail_tp[0] ?? ir::TyVoid);
       }

@@ -43,7 +43,7 @@ pub fn gen_yield(x: Cx, w: W, value: ir::Node, ind: integer) {
     return;
   }
   // A tuple holding a text is copied into the consumer's value member by member: the texts
-  // are the consumer's own copies, the rest moves (`(G-Own)`).
+  // are the consumer's own copies, the rest moves (`@FR-G-Own`).
   leaves: vector<text> = [];
   if is_tuple(c) {
     tuple_text_leaves("t", c, leaves);
@@ -60,7 +60,7 @@ pub fn gen_yield(x: Cx, w: W, value: ir::Node, ind: integer) {
       line(w, ind, "*({held(c)} *) out = {as_shape(w, e, c)};");
     }
   }
-  // `(G-Own)`: the consumer owns what it is handed, so the generator forgets the temps
+  // `@FR-G-Own`: the consumer owns what it is handed, so the generator forgets the temps
   // holding it before it suspends — its release and its tail then find them null.  A temp
   // declared inside the yielded value ended with its block and is skipped.
   f = x.b.data.definitions[w.index]!.variables;
@@ -325,7 +325,7 @@ fn handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<int
 }
 
 // `held_type`: the static type of `v` where a handle is held — a variable, a tuple member, a
-// field of a record or an element of a vector (`(G-Hold)`); null for any other value.
+// field of a record or an element of a vector (`@FR-G-Hold`); null for any other value.
 fn held_type(x: Cx, w: W, v: ir::Node) -> ir::TypeT? {
   f = x.b.data.definitions[w.index]!.variables;
   match loop_shape::unspan(v) {

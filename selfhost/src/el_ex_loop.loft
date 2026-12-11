@@ -86,7 +86,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     el::refuse(e, "a `par` loop that destructures, filters or walks a range");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // `parse_for`'s tuple destructure (P235): the loop's variable is named by where the `in`
+  // `parse_for`'s tuple destructure (@P235): the loop's variable is named by where the `in`
   // starts, and each named member is bound from it at the body's head.
   destructure = len(binds) > 1;
   src_id = if destructure { "__destructure_t_{e.p.line[in_tok] ?? 0}_{e.p.col[in_tok] ?? 0}" } else { binds[0] };
@@ -1212,7 +1212,7 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
   el_par::par_for(e, vars, el_par::Walk { src_id: h.src_id, id: h.id, x: mx, vec: mat, elem: elem, var_tp: el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [vdep]), loop_nr: loop_nr }, par, h.body)
 }
 
-// `@FR-I-Comp` into a KEYED destination (`(Col-Insert)`): a literal takes its destination's
+// `@FR-I-Comp` into a KEYED destination (`@FR-Col-Insert`): a literal takes its destination's
 // type, and a comprehension is a literal — but it cannot know a record's key before its body
 // has run, so it never builds THROUGH the keyed collection.  It builds a `vector<E>` of its own
 // (`out`, released by its scope) and files each record by its key with `OpFillKeyed`; `clear`

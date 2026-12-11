@@ -1018,7 +1018,7 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   param_nullable = link_nullable(param);
   a = peel_link(arg);
   p = peel_link(param);
-  // A `null` fits a `τ?` slot as it is, a dense one only by `(N-Store)`'s lossy step (never `&τ`).
+  // A `null` fits a `τ?` slot as it is, a dense one only by `@FR-N-Store`'s lossy step (never `&τ`).
   if a is TyNull {
     if param_is_ref {
       return -1;
@@ -1049,7 +1049,7 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   } else {
     return -1;
   };
-  // The nullability step on top: `(N-Intro)` free, `(N-Store)` lossy.
+  // The nullability step on top: `@FR-N-Intro` free, `@FR-N-Store` lossy.
   step = if param_nullable && !arg_nullable { WIDENED } else if arg_nullable && !param_nullable { LOSSY } else { EXACT };
   if b == CONVERTED { b + step + CONVERSION } else { b + step }
 }
@@ -1316,7 +1316,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       out += ["missing {method}"];
       continue;
     }
-    // A variant's own type first, its enum's methods the fallback (`(G-Sat)`).
+    // A variant's own type first, its enum's methods the fallback (`@FR-G-Sat`).
     found = -1;
     if cdef.def_type == el::DT_ENUM_VALUE {
       found = el_ex_object::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });

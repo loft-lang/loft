@@ -470,8 +470,8 @@ fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
 }
 
 // port: lease.rs struct CopyReach — what a copy of a value meets inside it, at any depth: a
-// droppable with no `OpCopy` (`refused`, `(H-Copy-Refuse)`), a type that declares `OpCopy`
-// (`leases`, `(H-Copy-Lease)`).
+// droppable with no `OpCopy` (`refused`, `@FR-H-Copy-Refuse`), a type that declares `OpCopy`
+// (`leases`, `@FR-H-Copy-Lease`).
 pub struct CopyReach {
   pub refused: boolean,
   pub leases: boolean

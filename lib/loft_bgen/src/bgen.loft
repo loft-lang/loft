@@ -1271,7 +1271,7 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
     return false;
   }
   if name == "OpSetInt4" {
-    // #493 — only a FUNCTION-VALUE member stored into a 4-byte field takes its own form (its
+    // loft#493 — only a FUNCTION-VALUE member stored into a 4-byte field takes its own form (its
     // d_nr projected, `OpVarInt` at the element's offset); any other member is the default
     // argument push below.
     for a in args {
@@ -2457,7 +2457,7 @@ fn assign(g: Gen, v: integer, value: ir::Node) {
 }
 
 // `Data::has_default`: does a value of `t` take a default when nothing chooses one (`@FR-N-Default`)?
-// A record does when every field supplies one (`(D-Rec)`): an explicit default, a constant, a
+// A record does when every field supplies one (`@FR-D-Rec`): an explicit default, a constant, a
 // hidden or a computed field, a nullable one; a bare enum field needs an explicit choice, and a
 // `reference<T>` pointer has none.
 fn has_default(g: Gen, t: ir::TypeT) -> boolean {

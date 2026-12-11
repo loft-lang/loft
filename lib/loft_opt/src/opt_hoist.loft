@@ -285,7 +285,7 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
       blocked = true;
     }
   }
-  // `(R-Header)`'s text clause: a loop the gate declines is asked again with its text sets
+  // `@FR-R-Header`'s text clause: a loop the gate declines is asked again with its text sets
   // admitted.
   text_grown = false;
   if blocked {

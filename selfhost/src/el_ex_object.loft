@@ -885,7 +885,7 @@ pub fn closure_lambda_at(e: el::El, vars: el_vars::Vars, n: integer) -> integer 
   }
 }
 
-// `(B-View)` for a function value read off a split field and BOUND or RETURNED (`g = h.f`):
+// `@FR-B-View` for a function value read off a split field and BOUND or RETURNED (`g = h.f`):
 // the closure record the field holds is copied (`OpCopyClosure(<the child>, <its record>)`),
 // so the value names a record of its own and borrows nothing.  Any other value as it is.
 pub fn copied_field_closure(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
@@ -1527,7 +1527,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
   }
   // A field of a record that may be null (`x: S?`) may be null too — unless a guard proved
-  // the record present here (`(N-Guard)`).  (A guarded PROJECTION — `b.mid != null` — is
+  // the record present here (`@FR-N-Guard`).  (A guarded PROJECTION — `b.mid != null` — is
   // narrowed on the second pass alone, as Rust's `narrowed_non_null_exprs` is: an inferred local
   // keeps the `τ?` its first-pass read gave it, a block tail reads `τ`.)
   proven = match el_ir::unspan(slot_code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(slot_code)) };
@@ -1584,7 +1584,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       // only some variants declare, or at several offsets, reads the place again per test: not
       // carried.)
       proot = place_root(e, place);
-      // `(N-Chain)`'s per-link `?` (`e?.n`) is `(N-Default)`: the value, or the type's empty record
+      // `@FR-N-Chain`'s per-link `?` (`e?.n`) is `@FR-N-Default`: the value, or the type's empty record
       // where it is absent — no place, so it is read once, at the first declaring variant's
       // offset, its tag unchecked (`advice[variant-field-unchecked]` says so).
       // (On the first pass the discharge is not built yet: its receiver reads as no code.)
@@ -1708,7 +1708,7 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
 // `parse_field`'s chain hold: a record a field step reads out of something that is no variable,
 // borrowing nothing (a call's fresh result), is held in a work ref when the chain goes on
 // (`more`), so its store is freed at scope end.  A member that owns a droppable, read straight
-// off a user call's record, is then a view of that record (`call_member_view`, `(H-Elide)`);
+// off a user call's record, is then a view of that record (`call_member_view`, `@FR-H-Elide`);
 // any other is copied into the work ref (`inline ref copy`), borrowing it.  A step that ends
 // the chain is held only where its member owns a droppable (D-heap-3): copied, borrowing
 // nothing, so the site that consumes it owns the copy.
@@ -1743,7 +1743,7 @@ pub fn chain_hold(e: el::El, vars: el_vars::Vars, x: Ex, more: boolean) -> Ex {
 }
 
 // A member of a call result handed on as an argument is read where it lives: the argument
-// binds without copying (`(F-ParamHeap)`), so the copy a terminal step made (`chain_hold`) is
+// binds without copying (`@FR-F-ParamHeap`), so the copy a terminal step made (`chain_hold`) is
 // replaced by the view (`call_member_view`).
 pub fn argument_view(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   if e.first_pass {
@@ -2028,7 +2028,7 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
 // A call through a local or parameter holding a function (`fn_ref[v](…)`, `Value::CallRef`):
 // each argument converted to the function type's parameter; typed by its result.  A named
 // argument and a wrong count are refused by name.
-// `parse_call_ref`'s capture arm (P215, loft#1869): in a lambda, a call through a function value
+// `parse_call_ref`'s capture arm (@P215, loft#1869): in a lambda, a call through a function value
 // it CAPTURED reads its placeholder from the closure record first — the number and the closure
 // half (`fn_ref_field_read`) — the placeholder a view of the record (`depending(__closure)`),
 // in a "captured_fn_ref_call" block.
@@ -2335,7 +2335,7 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
   }
 }
 
-// `argument_hint`'s vector half (`seeds_vector_hint`, #432): a non-empty `[…]` argument is built
+// `argument_hint`'s vector half (`seeds_vector_hint`, loft#432): a non-empty `[…]` argument is built
 // at the element type parameter `i` of the hinting definition `d` declares — known all through
 // and not a type variable.  Unknown where nothing seeds it.
 pub fn argument_element_hint(e: el::El, d: integer, i: integer, node: integer) -> ir::TypeT {
@@ -3559,7 +3559,7 @@ pub fn null_transparent(e: el::El, vars: el_vars::Vars, call: ir::Node, types: v
     NdCall { def_nr, args: a } => { d = def_nr; args = a; },
     _ => { return ex(spanned, opt); }
   }
-  // `(F-Args)`: the held arguments run before the call, so an argument AHEAD of the last
+  // `@FR-F-Args`: the held arguments run before the call, so an argument AHEAD of the last
   // nullable one is held too, in its place in the order — a text in a pass-2 work text (the
   // answer may view it), anything else in a `__ntp_N`; held, not tested.  A variable or a
   // literal reads alike anywhere and stays.
@@ -3602,7 +3602,7 @@ pub fn null_transparent(e: el::El, vars: el_vars::Vars, call: ir::Node, types: v
   ex(el_ir::v_block(sets, opt, "null_transparent"), opt)
 }
 
-// `vector_hint` (#432): a bare non-empty `[…]` argument is built at its PARAMETER's element
+// `vector_hint` (loft#432): a bare non-empty `[…]` argument is built at its PARAMETER's element
 // type, so a `vector<u8>` parameter gets a byte-stride literal.  The arguments here are
 // elaborated before the callee is known, so a literal whose parameter's element is one a
 // literal does not infer — a narrow integer, a `single` — is refused by name, unless the literal
@@ -3919,7 +3919,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   c = r!;
   // `@FR-N-Chain`: a method on a receiver that may be absent may answer absent too — unless a
-  // guard proved the receiver present here (`(N-Guard)`).
+  // guard proved the receiver present here (`@FR-N-Guard`).
   proven = match el_ir::unspan(x.code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(x.code)) };
   if (orig_opt || x.tp is TyOptional || is_nullable_wrapper(e, x.tp)) && !proven && chain_lifts(e, c.tp) {
     c.tp = ir::TyOptional { inner: c.tp };
@@ -4642,7 +4642,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       }
       // A vector write's triplet, a collection format and a liveness test over the variable are
       // rewritten per instance (`rewrite_generic_vector_writes`,
-      // `retarget_parametric_vector_format`, P239): not carried.
+      // `retarget_parametric_vector_format`, @P239): not carried.
       w = cd.name;
       // (`writes`: the instance rewrites a vector write's triplet itself.)
       // (An append's element row is retargeted with the other rows.)

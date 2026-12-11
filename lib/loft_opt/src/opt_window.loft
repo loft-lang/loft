@@ -378,7 +378,7 @@ fn window_parts_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, parts: vec
   for v in d.variables.variables {
     x = v#index;
     tp = v.type_def[0] ?? ir::TyVoid;
-    // `(R-Alias)`: a variable the store facts prove apart from the root cannot view it.
+    // `@FR-R-Alias`: a variable the store facts prove apart from the root cannot view it.
     if facts != null && opt_facts::enabled() && x != root && opt_facts::distinct(b, facts, x, root) {
       continue;
     }

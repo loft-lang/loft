@@ -644,7 +644,7 @@ pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
         }
         // The base must be a place, and every other operand — the index, a field's position —
         // free to compute again: `v[step(c)]` calls `step` and reads another element each time
-        // (`(E-Once)`, P5-D6).
+        // (`@FR-E-Once`, P5-D6).
         for a in args {
           if a#index > 0 && !reads_only_value(e, a) {
             return false;

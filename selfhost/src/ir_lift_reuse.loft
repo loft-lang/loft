@@ -67,7 +67,7 @@ fn names_or_calls(n: ir::Node) -> boolean {
 fn scalar_tuple(t: ir::TypeT) -> boolean {
   match t {
     // A nullable tuple carries a presence the shared variable would hand from one lift to the
-    // next; `(R-ValueRecord)` keeps such a value a record anyway.
+    // next; `@FR-R-ValueRecord` keeps such a value a record anyway.
     TyOptional { inner: _ } => false,
     TyTuple { elems } => {
       if len(elems) == 0 {

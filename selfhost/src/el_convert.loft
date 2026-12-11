@@ -286,8 +286,8 @@ pub fn plain_scalar(t: ir::TypeT) -> boolean {
   }
 }
 
-// `Parser::convert` for plain scalars: the same type as it is (`(C-Refl)`, the widths folded into
-// `(C-Int)`), a `Never` anywhere, and the first `OpConv` whose parameter and result are the pair
+// `Parser::convert` for plain scalars: the same type as it is (`@FR-C-Refl`, the widths folded into
+// `@FR-C-Int`), a `Never` anywhere, and the first `OpConv` whose parameter and result are the pair
 // (`Data::converts_with`).  A narrowing integer store is the author's to write as a cast (null
 // unless a constant provably fits); `explicit` is the `as` that does so.
 // `operators.rs`'s `int_literal`: an `i32` literal where the value fits, else an `i64` one.

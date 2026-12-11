@@ -4660,7 +4660,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   rret = resolve_tuples(x, held(ret));
   rlist = resolve_tuples(x, list);
   rinner = resolve_tuples(x, out);
-  // `(R-CSplit)`: a body over its budget of call sites goes out as a chain of parts.  By default
+  // `@FR-R-CSplit`: a body over its budget of call sites goes out as a chain of parts.  By default
   // both forms: the parts under `#if LOFT_C_SPLIT_ABOVE > 0 && <sites> > LOFT_C_SPLIT_ABOVE`, so
   // each C compiler takes them above its own size (loft_cc.h), the whole body (out of line, as
   // its parts are) in the `#else` arm.

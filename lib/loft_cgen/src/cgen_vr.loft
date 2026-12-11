@@ -625,7 +625,7 @@ fn getters(x: Cx, w: W, key: integer, src: ir::Node, target: text, c: text, ind:
 // `vr_object`: an `Object` leaf — the struct of the block's field writes (and of a sub-record
 // copied into it), each value evaluated in the order the program wrote it; one that returns what
 // it builds returns the struct after the releases its return owes.  A record update
-// (`(E-Record)`, `P { n: 1, ..base }`) is a leaf too: its base copied whole into the buffer writes
+// (`@FR-E-Record`, `P { n: 1, ..base }`) is a leaf too: its base copied whole into the buffer writes
 // every field, and a later field write replaces one.  False for a build whose fields the block
 // does not all write.
 fn object(x: Cx, w: W, bl: ir::Block, exit: integer, target: text, c: text, ind: integer) -> boolean {
@@ -797,7 +797,7 @@ struct SlotWrite {
 // `vr_slot_writes`: the fields statement `op` of an `Object` leaf of layout `key` writes, each with
 // the value it writes, in the order it writes them, appended to `out`: an `OpSet*` field write, a
 // sub-record copied into a field (one getter per field of it), or the base of a record update
-// copied whole into the buffer `buf` (`(E-Record)`: one getter per field).  A view field's write
+// copied whole into the buffer `buf` (`@FR-E-Record`: one getter per field).  A view field's write
 // is the collection slot's zero-init, which the leaf replaces.  Any other statement writes no
 // field: a staged read, the buffer's mint.  A base the update would read once per field and that
 // calls a function writes none either, so the block is no leaf rather than calling it once per
@@ -814,7 +814,7 @@ fn slot_writes(x: Cx, w: W, op: ir::Node, key: integer, t: opt_vr_layout::VTuple
     base = -1;
     end = -1;
     if buf >= 0 && (dst is NdVar) && opt_vr_shape::var_of(dst) == buf {
-      // `@FR-R-ValueRecord` over `(E-Record)`: the update's base copied into the buffer.
+      // `@FR-R-ValueRecord` over `@FR-E-Record`: the update's base copied into the buffer.
       if calls_a_function(x.b, src) {
         return true;
       }

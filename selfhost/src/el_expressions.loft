@@ -283,7 +283,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
   // A function value read off a field and ANSWERED takes a copy of the field's closure record,
-  // as one bound to a local does (`(B-View)`).
+  // as one bound to a local does (`@FR-B-View`).
   if !e.first_pass && el_types::base(result) is TyFunction {
     match b.code {
       NdBlock { block: fb } => {
@@ -466,7 +466,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   match b.code {
     NdBlock { block } => {
       tl = if len(block[0].operators) > 0 { el_ir::unspan(el_ir::last(block[0].operators)) } else { ir::NdNull };
-      // (A tail `if` whose arms both leave — a bind that never arrived, `(C-Never)` — joins
+      // (A tail `if` whose arms both leave — a bind that never arrived, `@FR-C-Never` — joins
       // nothing.)
       joins = (tl is NdIf && !diverges(tl) && !match_arms_diverge(tl)) || match tl { NdBlock { block: tb } => tb[0].name == "vector_match" || tb[0].name == "stream match", _ => false };
       late_match = tl is NdIf && if_tail_yields_text(tl) && !def_has_attr_prefix(dd, "___acc");
@@ -1176,7 +1176,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
       // (A nested value `"block"` whose tail is a local of that block, `{ b = mkb(n); b }`, or a
       // `vector_match` whose arm is such a block, `match p { [a, ..] => { x = a; x }, _ => null }`,
-      // stays `AsIs` in the parser where the buffer was not bound: `(H-Materialise)` in `scopes`
+      // stays `AsIs` in the parser where the buffer was not bound: `@FR-H-Materialise` in `scopes`
       // materialises the dying inner local into `__ref_p2_N`.)
       if built == null && !buffer_bound(e) && nested_block_local_tail(e, vars, body_tail(code)) {
         built = code;
@@ -2017,7 +2017,7 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
   }
   enum_result = el_types::struct_enum_def(result) >= 0;
   unrenamed = attr_nr(el::def(e, d), "__retbuf") >= 0;
-  // `read_through_enum_slot` (`(L-Null-Which)`): an `E?` slot read off a CALL's record is not
+  // `read_through_enum_slot` (`@FR-L-Null-Which`): an `E?` slot read off a CALL's record is not
   // read twice (tag, then value) off the call — the call is named once, in a work ref minted
   // before this road's own, and the slot re-read off the name (`enum_slot_read_named`).  A
   // projection's name borrows its container: it frees nothing.
@@ -2356,7 +2356,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       el_vars::set_var_type(vars, v, stack);
     }
   }
-  // P227: every text-returning LAMBDA carries one hidden `&text` work buffer, `__work_ret`, so
+  // @P227: every text-returning LAMBDA carries one hidden `&text` work buffer, `__work_ret`, so
   // the fn-ref dispatch hands every such lambda exactly one — made on the first pass where the
   // body promoted none, found again on the second.
   if starts_with(el::def(e, d).name, "n___lambda_") {
@@ -3311,7 +3311,7 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
     return code;
   }
-  // `MaterializeView` (#306): a local viewing another local's store is copied before it
+  // `MaterializeView` (loft#306): a local viewing another local's store is copied before it
   // escapes, into a work ref the first pass renames onto the return buffer
   // (`materialize_view_return`); the second pass copies into that buffer.
   if el_ex_copy::views_local(vars, v) {

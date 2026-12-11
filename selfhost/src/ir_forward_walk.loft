@@ -315,7 +315,7 @@ fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, c: Count) -
   why = "";
   if w.root >= 0 {
     // `for p in d.f`: the record must not reach anything that could resize its field — the
-    // check `(R-InRange)`'s field clause makes — and the walk's own handle is held to element
+    // check `@FR-R-InRange`'s field clause makes — and the walk's own handle is held to element
     // reads, as a local source is.
     why = ir_in_range::field_decline(b, f, w.root, w.off, w.idx, w.lv, body);
     if why == "" {

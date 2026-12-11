@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — `src/opt/buffer_owner.rs` transcribed: which rule OWNS a per-site buffer (`__vdb_N`)
-// or a record local, the front's one answer (`formal/rewrites.md` `(R-Phase)`).  By priority:
+// or a record local, the front's one answer (`formal/rewrites.md` `@FR-R-Phase`).  By priority:
 // `@FR-R-Apart` (its inline buffers and companions, then its apart records), `@FR-R-LitHoist`,
 // `@FR-R-ElemFirst`, `@FR-R-RetAdopt`.  A buffer none of them owns is free for
 // `@FR-R-LoopBuffer` and `@FR-R-LoopRecord`.

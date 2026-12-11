@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/exit_vector.rs` transcribed: `(R-ExitVector)`, a local vector whose wrapper
+// @PLN91 — `src/exit_vector.rs` transcribed: `@FR-R-ExitVector`, a local vector whose wrapper
 // (`__vdb_N`) is minted once, outside any loop, and whose only copy is into a field of the
 // function's own record return buffer at an exit literal is built in that buffer's store: the
 // mint becomes `OpPlaceRecord(buffer, wtp)` behind the exit's buffer guard, the copy a move

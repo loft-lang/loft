@@ -32,7 +32,7 @@ use ir_fill_loop;
 
 // port: scan_set.rs fn scan_set
 pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::Node, f: ir::Function) -> ir::Node {
-  // Did THIS bind start a new binding of a name whose earlier one has ended (`(B-Scope)`)?
+  // Did THIS bind start a new binding of a name whose earlier one has ended (`@FR-B-Scope`)?
   // Read by the written-out join below (loft#2687).
   split_here = false;
   sc = scope_scan::get(s.var_scope, ov);
@@ -113,7 +113,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   // `@FR-O-Complete` / `@FR-B-Copy` — a REASSIGNMENT of a heap local from a value branch is
   // written out per arm (`sink_set_into_arms`).  So is the FIRST bind of a local whose type owns
-  // a droppable (`formal/heap.md` (H-Move)), unless an arm's source outlives the loop the bind
+  // a droppable (`formal/heap.md` (`@FR-H-Move`)), unless an arm's source outlives the loop the bind
   // runs in (`arm_source_outlives_loop`).
   writes_out = (scope_scan::in_scope(s, v)
       || (scope_fn::has(s.multi_assigned, ov) && every_arm_tail_is_var(value))
@@ -122,7 +122,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     && !(t is TyRefVar)
     && scope_fn::is_record(t);
   // A join that starts a NEW binding of an ended name (`split_here`) is not recorded: the
-  // rewrite turns it into the author's per-arm spelling, where `(B-Scope)` makes each arm's bind
+  // rewrite turns it into the author's per-arm spelling, where `@FR-B-Scope` makes each arm's bind
   // a local of that arm (loft#2687).  Left in its value form, the rescan splits it at the
   // statement, as this scan does.  `LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE=1` records it.
   new_binding = split_here && env_variable("LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE") == null;
@@ -176,7 +176,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     s.built_depth -= 1;
     return out;
   }
-  // #316 — capture BEFORE put_scope below: an ownership-transition free only applies to a
+  // loft#316 — capture BEFORE put_scope below: an ownership-transition free only applies to a
   // REassignment.
   was_in_scope = scope_scan::in_scope(s, v);
   // Read before the retirement below clears it: a generator handle moved into a container
@@ -828,7 +828,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     }
     transition_free = fr;
   }
-  // #316 — the ownership-transition free runs FIRST, declining while `v` names a frame
+  // loft#316 — the ownership-transition free runs FIRST, declining while `v` names a frame
   // temporary's store (`view_temps`).
   if transition_free != null {
     fr = transition_free!;
@@ -961,7 +961,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       witness_ops += [ir::NdIf { cond: ir::NdVar { n: held }, t: ir::NdIf { cond: ir::NdVar { n: aflag }, t: ir::NdNull, f: ir::NdInsert { items: [ahook!, scope_fn::v_set(aflag, ir::NdBoolean { b: true })] } }, f: ir::NdNull }];
     }
   }
-  // loft#1628, `(H-Move)` — the frame's own locals a witnessed local may ALIAS: a value branch
+  // loft#1628, `@FR-H-Move` — the frame's own locals a witnessed local may ALIAS: a value branch
   // whose arm is a plain local hands that local's record over as it is.  Read at the return by
   // `return_moved_holders`.
   if scope_scan::get(s.owner_witness, v) >= 0 {
