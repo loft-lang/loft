@@ -2763,26 +2763,29 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
   } else if e.first_pass {
     el::refuse(e, "an interface over an existing name");
   }
-  if e.first_pass && d >= 0 {
+  // `Parser::parse_interface`'s superbounds (`@FR-G-Iface`): each pass keeps the names that are
+  // interfaces now, skipping a cycle; the second pass reports the rest — a name nothing declares,
+  // one that is no interface, and one that closes a cycle.
+  if d >= 0 {
+    resolved: vector<integer> = [];
     for sname in supers {
-      if sname == name {
-        el::refuse(e, "an interface inheriting from itself");
-        return;
-      }
       sd = el::def_nr(e, sname);
-      if sd < 0 {
-        sd = el::add_def(e, sname, ipos, el::DT_UNKNOWN);
-      } else if el::def(e, sd).def_type != el::DT_INTERFACE && el::def(e, sd).def_type != el::DT_UNKNOWN {
-        el::refuse(e, "a superinterface that names no interface");
-        return;
-      } else if el::def(e, sd).def_type == el::DT_INTERFACE && el::interface_extends(e, sd, d) {
-        el::refuse(e, "a cyclic superinterface hierarchy");
-        return;
-      }
-      if !el::def(e, d).bounds.contains(sd) {
-        e.b.data.definitions[d].bounds += [sd];
+      msg = if sd < 0 || el::def(e, sd).def_type == el::DT_UNKNOWN {
+        "'{sname}' is not a known interface"
+      } else if el::def(e, sd).def_type != el::DT_INTERFACE {
+        "'{sname}' is not an interface — superbounds must be interface names"
+      } else if sd == d || el::interface_extends(e, sd, d) {
+        "interface '{name}' cannot extend '{sname}': superinterface cycle"
+      } else { "" };
+      if msg != "" {
+        if !e.first_pass {
+          el::diag_error(e, el::name_tok(e, at, sname), msg);
+        }
+      } else if !resolved.contains(sd) {
+        resolved += [sd];
       }
     }
+    e.b.data.definitions[d].bounds = resolved;
   }
   if e.first_pass && el::def_nr(e, "Self") < 0 {
     s = el::add_def(e, "Self", ipos, el::DT_STRUCT);
