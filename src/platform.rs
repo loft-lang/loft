@@ -2685,7 +2685,7 @@ pub struct Crash {
     pub what: String,
     pub memory: bool,
     /// A Unix bus error: besides a stack overflow (macOS raises one so), a read of a mapped
-    /// file's page that the file no longer covers.
+    /// file's page past the file's current end.
     pub bus: bool,
     pub code: i32,
 }

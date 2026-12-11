@@ -7925,7 +7925,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// here, yet `g` holds `mkf`'s record.  A copy of a fn PARAMETER carries an ordinary dep on
     /// the parameter and no note: whether the caller's value captures is checked at the call
     /// (`check_closure_keeps`).  A dep on a TUPLE local `v` was read out of may carry a
-    /// closure the member type no longer notes, so it counts; a dep on another fn local asks
+    /// closure the member type does not note, so it counts; a dep on another fn local asks
     /// that local.  A fn read out of a struct is plain or refused at the read
     /// (`@FR-L-FieldCall`).
     pub(crate) fn fn_local_captures(&self, v: u16) -> bool {

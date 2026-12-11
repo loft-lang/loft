@@ -653,8 +653,8 @@ fn op_label(op_code: u16) -> &'static str {
     }
 }
 
-/// What a bus error usually means in a loft program: a read of a mapped file's page that the
-/// file no longer covers (`file_map` trusts other programs not to shorten it, @C197).
+/// What a bus error usually means in a loft program: a read of a mapped file's page past the
+/// file's current end (`file_map` trusts other programs not to shorten it, @C197).
 const BUS_HINT: &str = "  A program ends this way when it reads a part of a file mapped with \
      `file_map` that the file no longer holds: the file was shortened while the vector lived.\n";
 

@@ -3239,7 +3239,7 @@ impl Store {
         assert!(
             (size as usize)
                 .checked_mul(8)
-                .is_some_and(|b| b <= isize::MAX as usize),
+                .is_some_and(|b| isize::try_from(b).is_ok()),
             "store offset overflow: {size} words do not fit this target's address space"
         );
         #[cfg(feature = "mmap")]

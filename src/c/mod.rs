@@ -443,6 +443,16 @@ pub(crate) enum Keyed {
     Trie,
 }
 
+/// A plain enum's variant count, which a loaded image's bytes are held to; 0 for any other type.
+fn plain_enum_top(parts: &crate::database::Parts) -> usize {
+    match parts {
+        crate::database::Parts::Enum(values) if values.iter().all(|(v, _)| *v == u16::MAX) => {
+            values.len()
+        }
+        _ => 0,
+    }
+}
+
 impl<'a> Cx<'a> {
     /// Run one ATTEMPT of the writer — a form it may decline and then write the function again
     /// without (a transient twin or site, a positional consumer, a cold-exit plan) — so the
@@ -1537,11 +1547,7 @@ impl<'a> Cx<'a> {
             } else {
                 u8::from(self.stores.type_holds_file(tp))
             };
-            // A plain enum's variant count, which a loaded image's bytes are held to.
-            let enum_top = match &t.parts {
-                Parts::Enum(values) if values.iter().all(|(v, _)| *v == u16::MAX) => values.len(),
-                _ => 0,
-            };
+            let enum_top = plain_enum_top(&t.parts);
             let row = format!(
                 "{}, {}, {keys}, {}, {file}, {enum_top} }}",
                 row.strip_suffix(" }").unwrap_or(&row),

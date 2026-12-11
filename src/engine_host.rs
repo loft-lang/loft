@@ -2060,72 +2060,76 @@ fn pump_client(c: &mut ClientKernel, ctl: &mut EngineCtl) -> i64 {
                 }
             }
         }
-        // Datagrams: the ack and the server's sync traffic.
-        if let Some(udp) = c.udp.as_ref() {
-            // Measurement-only loss injection (`LOFT_UDP_DROP_NTH=N`): drops every
-            // Nth received sync datagram deterministically so sync-class degradation
-            // under packet loss can be exercised on loopback.  Read once; 0 = off.
-            static RECV_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let drop_nth: u64 = *crate::env_once!(@value u64,
-                std::env::var("LOFT_UDP_DROP_NTH")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0));
-            let mut buf = [0u8; 2048];
-            loop {
-                let len = match udp.recv(&mut buf) {
-                    Ok(l) => l,
-                    Err(ref e) if e.kind() == ErrorKind::WouldBlock => break,
-                    Err(_) => break,
-                };
-                // The server's datagrams carry this connection's cid and open under its
-                // key, each seq once; anything else changes nothing (see `seal`).
-                let d = &buf[..len];
-                let Some((cid, key)) = c.udp_seat.as_ref() else {
-                    break;
-                };
-                if seal::cid_of(d) != Some(*cid as usize) {
-                    continue;
-                }
-                let Some((kind, seq, payload)) = seal::open(key, seal::TO_CLIENT, d) else {
-                    continue;
-                };
-                if !matches!(kind, b'A' | b'S') || c.rx.admit(seq).is_none() {
-                    continue;
-                }
-                if kind == b'A' {
-                    c.udp_bound = true;
-                } else if let Ok(payload) = std::str::from_utf8(payload) {
-                    if drop_nth > 0 {
-                        let nth = RECV_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                        if nth.is_multiple_of(drop_nth) {
-                            continue; // injected loss — the datagram never existed
-                        }
-                    }
-                    conflate_slot(&ctl.sync_ids, &mut c.slots, seq, payload);
-                }
+        pump_client_datagrams(c, ctl);
+        added
+    }
+}
+
+/// The client's datagrams: the ack and the server's sync traffic in, the hello and the
+/// keepalive out.
+#[cfg(not(target_arch = "wasm32"))]
+fn pump_client_datagrams(c: &mut ClientKernel, ctl: &EngineCtl) {
+    if let Some(udp) = c.udp.as_ref() {
+        // Measurement-only loss injection (`LOFT_UDP_DROP_NTH=N`): drops every
+        // Nth received sync datagram deterministically so sync-class degradation
+        // under packet loss can be exercised on loopback.  Read once; 0 = off.
+        static RECV_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let drop_nth: u64 = *crate::env_once!(@value u64,
+            std::env::var("LOFT_UDP_DROP_NTH")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0));
+        let mut buf = [0u8; 2048];
+        loop {
+            let len = match udp.recv(&mut buf) {
+                Ok(l) => l,
+                Err(ref e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            };
+            // The server's datagrams carry this connection's cid and open under its
+            // key, each seq once; anything else changes nothing (see `seal`).
+            let d = &buf[..len];
+            let Some((cid, key)) = c.udp_seat.as_ref() else {
+                break;
+            };
+            if seal::cid_of(d) != Some(*cid as usize) {
+                continue;
             }
-            // Hello until acked; keepalive once bound (the radio wake).
-            let now = c.now_us();
-            // Every datagram takes the next seq of the one outbound space.
-            if let Some((cid, key)) = c.udp_seat.as_ref() {
-                if !c.udp_bound && now - c.last_hello_us > HELLO_INTERVAL_US {
-                    c.out_seq += 1;
-                    let hello =
-                        seal::seal(key, seal::TO_LISTENER, b'H', *cid, c.out_seq as u64, b"");
-                    let _ = udp.send(&hello);
-                    c.last_hello_us = now;
+            let Some((kind, seq, payload)) = seal::open(key, seal::TO_CLIENT, d) else {
+                continue;
+            };
+            if !matches!(kind, b'A' | b'S') || c.rx.admit(seq).is_none() {
+                continue;
+            }
+            if kind == b'A' {
+                c.udp_bound = true;
+            } else if let Ok(payload) = std::str::from_utf8(payload) {
+                if drop_nth > 0 {
+                    let nth = RECV_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    if nth.is_multiple_of(drop_nth) {
+                        continue; // injected loss — the datagram never existed
+                    }
                 }
-                if c.udp_bound && now - c.last_keepalive_us > KEEPALIVE_INTERVAL_US {
-                    c.out_seq += 1;
-                    let keep =
-                        seal::seal(key, seal::TO_LISTENER, b'K', *cid, c.out_seq as u64, b"");
-                    let _ = udp.send(&keep);
-                    c.last_keepalive_us = now;
-                }
+                conflate_slot(&ctl.sync_ids, &mut c.slots, seq, payload);
             }
         }
-        added
+        // Hello until acked; keepalive once bound (the radio wake).
+        let now = c.now_us();
+        // Every datagram takes the next seq of the one outbound space.
+        if let Some((cid, key)) = c.udp_seat.as_ref() {
+            if !c.udp_bound && now - c.last_hello_us > HELLO_INTERVAL_US {
+                c.out_seq += 1;
+                let hello = seal::seal(key, seal::TO_LISTENER, b'H', *cid, c.out_seq as u64, b"");
+                let _ = udp.send(&hello);
+                c.last_hello_us = now;
+            }
+            if c.udp_bound && now - c.last_keepalive_us > KEEPALIVE_INTERVAL_US {
+                c.out_seq += 1;
+                let keep = seal::seal(key, seal::TO_LISTENER, b'K', *cid, c.out_seq as u64, b"");
+                let _ = udp.send(&keep);
+                c.last_keepalive_us = now;
+            }
+        }
     }
 }
 

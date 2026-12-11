@@ -97,9 +97,10 @@ use sha2::{Digest, Sha256};
 /// signature its callers are compiled against.
 ///
 /// 22 — `NameNr`, `Attribute` and `Variable` carry whether the compiler made the name (C23-R7:
-/// `made` at byte 12, `name_made` at byte 54, `made` at byte 79, strides unchanged): a warm load
+/// `made` at byte 12, `name_made` at byte 54, `made` at byte 82, strides unchanged): a warm load
 /// without them read every compiler variable back as the program's, and its label empty.
-/// 23 — `Definition` carries whether the compiler made it (C23-R7 phase 3, `made` at byte 221):
+///
+/// 23 — `Definition` carries whether the compiler made it (C23-R7, `made` at byte 221):
 /// a warm load without it filed a lambda under the name a program writes.
 const CACHE_FORMAT_VERSION: u8 = 23;
 
