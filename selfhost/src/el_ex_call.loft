@@ -2647,6 +2647,30 @@ fn empty_arg_syntax(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> 
 // `Parser::call` (loft#2146): an argument linked through a slot is stored back once the call
 // returns — the call held in `_amp_ret_N` (none for a void call), the stores after it, in an
 // "amp slot write-back" block.
+// `Parser::refuse_variant_for_compound_param` (`@FR-Op-Compound`, ruling QR on VP-Q1): a place
+// typed as one variant handed to a struct-enum parameter the callee writes with `⊕=` is refused,
+// the answer may be another variant; a fresh value (a literal, a call's answer) is handed on.
+fn refuse_variant_for_compound_param(e: el::El, d: integer, p: integer, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT) {
+  en = match el_types::base(pt) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  vn = match el_types::base(at) { TyReference { n } => n, _ => -1 };
+  if en < 0 || vn < 0 || el::def(e, vn).def_type != el::DT_ENUM_VALUE || el::def(e, vn).parent != en {
+    return;
+  }
+  ops = [for c in e.compound_params if c.d == d && c.site == p { c.name }];
+  if len(ops) == 0 {
+    return;
+  }
+  place = match el_ir::unspan(arg) { NdVar { n: _ } => true, NdCall { def_nr: cd } => starts_with(el::def(e, cd).name, "Op"), _ => false };
+  if !place {
+    return;
+  }
+  want = el::def(e, en).name;
+  have = el::def(e, vn).name;
+  fname = el_dispatch::original_name(el::def(e, d).name);
+  pname = el::def(e, d).attributes[p]!.name;
+  el::diag_error(e, e.at, "expected {want}, got {have} on argument {p + 1} of call to {fname}: `{fname}` writes `{pname}` with `{ops[0]!}`, whose answer may be another {want}; declare the place as the enum (`x: {want} = …`)");
+}
+
 pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
   outer_pres = vars.arg_pres;
   outer_posts = vars.arg_posts;
@@ -2865,6 +2889,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if e.first_pass && (el_types::is_unknown(at) || el_types::type_has_unresolved(pt)) {
       conv += [arg];
       continue;
+    }
+    if !e.first_pass {
+      refuse_variant_for_compound_param(e, d, a#index, arg, at, pt);
     }
     if pt is TyRefVar && !(a.hidden) {
       // @PLN236 value-or-place census: a binder handed to a `&` parameter.

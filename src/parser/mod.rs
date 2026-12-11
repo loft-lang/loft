@@ -1931,6 +1931,11 @@ pub struct Parser {
     pub(crate) assign_target_discounted: u16,
     /// Whether the route lowering that `=` already took its target's mention back from `uses`.
     pub(crate) assign_target_taken: bool,
+    /// `@FR-Op-Compound` (VP-Q1, ruling QR): the parameters a body writes with `⊕=`, keyed
+    /// (function, attribute index) to the operator spelled, marked on the first pass so a call
+    /// met before its callee's body still knows them.  A variant-typed place handed to such a
+    /// struct-enum parameter is refused at the call (`refuse_variant_for_compound_param`).
+    pub(crate) compound_place_params: std::collections::HashMap<(u32, usize), String>,
     /// The value of the last `=` parsed was spelled with a `&` (`rhs_link` in
     /// `parse_assign_op_inner`).  At a `&` record link, no `&` means the write goes THROUGH
     /// the link (`@FR-B-Ref-Write`), so the lints count it as a read of the binding.
@@ -2826,6 +2831,7 @@ impl Parser {
             assign_target_discounted: u16::MAX,
             assign_rhs_link: false,
             assign_target_taken: false,
+            compound_place_params: std::collections::HashMap::new(),
             is_capture_bindings: Vec::new(),
             is_neg_captures: Vec::new(),
             is_neg_capture_bindings: Vec::new(),

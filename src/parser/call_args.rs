@@ -459,6 +459,20 @@ impl Parser {
             } else {
                 self.convert_admitting(&mut actual_code, actual_type, &tp)
             };
+            if accepted && report {
+                let pos = arg_pos
+                    .get(nr)
+                    .copied()
+                    .unwrap_or_else(|| *self.lexer.pos());
+                self.refuse_variant_for_compound_param(
+                    d_nr,
+                    nr,
+                    &actual_code,
+                    actual_type,
+                    &tp,
+                    &pos,
+                );
+            }
             // loft#1729, @FR-R-Const — a top-level constant's use site is a VIEW of the
             // write-locked constant store, and a callee that writes its by-value parameter
             // writes through it: `(R-Const)` makes that hand-off B-Copy's copy.

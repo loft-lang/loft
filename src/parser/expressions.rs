@@ -5987,6 +5987,12 @@ use a separate collection or add after the loop"
         // counted after its value is read, which says whether it re-points; one on a
         // closure's captured name at the lambda's exit.
         self.vp_note_capture_assign(to, var_nr, op);
+        if self.first_pass
+            && op != "="
+            && let Value::Var(tv) = to.unspan()
+        {
+            self.note_compound_param(*tv, op);
+        }
         if !self.first_pass
             && crate::vp_census::on()
             && let Value::Var(tv) = to.unspan()

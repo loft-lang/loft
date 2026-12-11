@@ -307,6 +307,10 @@ pub struct El {
   // pass saw handed to a `&(…)` parameter that links the `__tuple<…>` record — the second pass
   // builds it as that record.
   pub ref_tuple_links: vector<StepOver>,
+  // `Parser::compound_place_params` (`@FR-Op-Compound`, ruling QR on VP-Q1): each parameter a
+  // body writes with `⊕=` — `d` the function, `site` the attribute, `name` the operator — marked
+  // on the first pass for the calls `refuse_variant_for_compound_param` checks.
+  pub compound_params: vector<StepOver>,
   pub nullable_text_bufs: vector<StepOver>,
   // The libraries: `Data::use_names` (emptied each pass, as `Data::reset` does), the name each
   // source was first loaded under, the file each importing source is read from, the plain
@@ -462,6 +466,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     closure_var: -1,
     step_over: [],
     ref_tuple_links: [],
+    compound_params: [],
     nullable_text_bufs: [],
     use_names: [UseSource { name: "std", source: STD_SOURCE }],
     labels: [],
