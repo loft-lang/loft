@@ -1244,10 +1244,12 @@ fn record_def(e: el::El, t: ir::TypeT) -> integer {
   if dt == el::DT_STRUCT || dt == el::DT_ENUM { d } else { -1 }
 }
 
+// A local, named or a work-ref, holding a record of another definition than the return: never the
+// return's buffer (`@FR-F-Ret`; a `[a, ..]` binding of a nullable element is a `__nullable<S>`).
 pub fn work_ref_of_another_record(e: el::El, vars: el_vars::Vars, v: integer, ret: ir::TypeT) -> boolean {
   vd = record_def(e, el_vars::tp(vars, v));
   rd = record_def(e, ret);
-  vd >= 0 && rd >= 0 && vd != rd && starts_with(el_vars::label(vars, v), "__ref_") && !vars.vars[v].argument && len(env_variable("LOFT_NO_RET_TYPE_MATCH")) == 0
+  vd >= 0 && rd >= 0 && vd != rd && !vars.vars[v].argument && len(env_variable("LOFT_NO_RET_TYPE_MATCH")) == 0
 }
 
 // `return_field_base_var` of the site's value: the local whose field (or tuple member) the tail

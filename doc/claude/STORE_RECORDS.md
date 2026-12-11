@@ -487,7 +487,8 @@ parameter takes the direct rebind's entry witness (`Parser::rebind_param_through
 than the return is never promoted onto the return buffer (`classify_ret_promotion_inner`: the
 container a projection tail reads stays an inner work-ref); `LOFT_NO_RET_TYPE_MATCH=1` promotes
 it, and the caller's buffer is freed under a record of the wrong type.  The reference delivery
-asks the same question (`ls_can_be_record_buffer`): such a container is no candidate, so the tail
+asks the same question (`ls_can_be_record_buffer`), of a named local too (a `[a, ..]` binding of a
+nullable element is a `__nullable<S>` record): such a container is no candidate, so the tail
 is copied into the buffer and the container freed at exit; `LOFT_NO_RET_CONTAINER_COPY=1` keeps it
 a candidate, and a `??` tail answering its default leaks the container (`def(e, 0).ts[i] ?? TyV`).
 A vector field replaced from a
