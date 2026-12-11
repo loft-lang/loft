@@ -4496,7 +4496,14 @@ fn vector_shift_sites_notify_active_walks() {
 /// cannot drift; `selftest` plants each failure the check reports in a copy of the tree and
 /// fails when one is not reported, so this test cannot pass on a check gone blind.
 ///
-/// @falsified-at: pending — the plants are scored once the frame is committed.
+/// @falsified-at: 14a3b60c64 — five plants on the tree, each undone by the inverse edit.
+///   CHANNEL: `port_citations.py check`'s exit and first line.  ARMED: each plant alone.
+///   WITNESS: `@FR-H-ClearRelease` appended to `src/keys.rs` → its register reads 205, pinned at
+///   204; `registered\t@FR-B-Copy\t` → "registered without a reason"; `registered\t@C99999` →
+///   "no longer cites it"; `port\tselfhost/src/no_such.loft` → "not a port file in the tree";
+///   a new `src/planted_new.rs` → "no register and no line".  (A rule the file already cites
+///   moves no count: the first plant must be a new one.)
+///   HOLDS: 277 registers, the pinned counts, on the tree as committed.
 #[test]
 fn every_rust_file_is_accounted_for_in_the_port_citations() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
