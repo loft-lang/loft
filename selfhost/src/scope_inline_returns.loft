@@ -843,6 +843,25 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       _ => {}
     }
   }
+  // `@FR-H-Free` — a plain value block whose TAIL is such a call (`vif({ mk(k) }, …)`): the
+  // callee's fresh record is the block's value, read inline, and owned by nothing.  Lifted
+  // whole, it is the bound spelling `x = { … }; vif(x, …)`, whose local the scope frees.  Only a
+  // call or another plain block is asked.  `LOFT_NO_BLOCK_TAIL_LIFT=1` leaves it inline.
+  if u is NdBlock && bname != "ncc" && bname != "ncr" && bname != "Object" && len(scope_fn::depend(bres)) == 0
+    && len(bops) > 0 && !env_set("LOFT_NO_BLOCK_TAIL_LIFT") {
+    last = bops[len(bops) - 1]!;
+    tail_asked = match scope_fn::unspan(last) {
+      NdCall => true,
+      NdBlock { block: inner } => inner[0].name != "ncc" && inner[0].name != "ncr" && inner[0].name != "Object",
+      _ => false
+    };
+    if tail_asked {
+      tail_tp = inline_struct_return(s, b, last, outer_call, f);
+      if tail_tp != null {
+        return tail_tp;
+      }
+    }
+  }
   // A `!` discharge of a loft call's record answer (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`).
   if bname == "ncr" && is_record_type(bpeel) && len(scope_fn::depend(bpeel)) == 0 && len(bops) > 0 && !env_set("LOFT_NO_NCR_LIFT") {
     borrowing_call = match scope_fn::unspan(bops[0]!) {
