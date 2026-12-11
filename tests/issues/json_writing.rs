@@ -1372,7 +1372,7 @@ fn run() -> integer {
     .result(Value::Int(21));
 }
 
-/// @P326 follow-up — manual next() on a struct-yielding generator.
+/// @P326 follow-up — a manual `#next` step on a struct-yielding generator.
 #[test]
 fn p326_iterator_of_struct_manual_next() {
     code!(
@@ -1383,8 +1383,8 @@ fn points() -> iterator<P326Pt2> {
 }
 fn run() -> integer {
     it = points();
-    a = next(it);
-    b = next(it);
+    a = it#next;
+    b = it#next;
     a.x + a.y + b.x + b.y
 }"
     )
@@ -1420,7 +1420,7 @@ fn run() -> integer {
     .result(Value::Int(66));
 }
 
-/// @P327 native follow-up — manual next() on a tuple-yielding generator.
+/// @P327 native follow-up — a manual `#next` step on a tuple-yielding generator.
 #[test]
 fn p327_native_iterator_of_tuple_manual_next() {
     code!(
@@ -1430,8 +1430,8 @@ fn p327_native_iterator_of_tuple_manual_next() {
 }
 fn run() -> integer {
     it = pairs();
-    a = next(it);
-    b = next(it);
+    a = it#next;
+    b = it#next;
     a.0 + a.1 + b.0 + b.1
 }"
     )
@@ -1501,7 +1501,7 @@ fn p328_iterator_of_closure_manual_next_capturing() {
 }
 fn run() -> integer {
     it = fns(100);
-    f = next(it);
+    f = it#next;
     f(5)
 }"
     )

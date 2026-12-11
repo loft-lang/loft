@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! `@FR-F-Std` (C23-R6) — the standard library's private items are not in a program's
 //! namespace.  A generated program defines a function under every name the stdlib declares
-//! without `pub` (its operator functions and the targets the compiler lowers to), each
-//! answering its index, and prints their sum: it compiles and answers on both backends, so
-//! the next private helper the stdlib gains cannot land in a program's namespace.
+//! without `pub` that a program may write — a lower-case one; an `Op…` name is refused to a
+//! program on its own (C23-R1) — each answering its index, and prints their sum: it compiles
+//! and answers on both backends, so the next private helper the stdlib gains cannot land in a
+//! program's namespace.
 use loft::file_access as fa;
 use std::path::PathBuf;
 
@@ -12,7 +13,8 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Every name a line of `default/*.loft` declares as a function without `pub`.
+/// Every name a line of `default/*.loft` declares as a function without `pub`, and that a
+/// program may spell as a function's name (lower case).
 fn private_names() -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
     let mut files: Vec<PathBuf> = fa::read_dir(root().join("default"))
@@ -34,7 +36,8 @@ fn private_names() -> Vec<String> {
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
                 .collect();
             let after = rest.trim_start()[name.len()..].trim_start();
-            if !name.is_empty() && (after.starts_with('(') || after.starts_with('<')) {
+            let writable = !name.chars().any(|c| c.is_ascii_uppercase());
+            if !name.is_empty() && writable && (after.starts_with('(') || after.starts_with('<')) {
                 names.insert(name);
             }
         }
@@ -46,7 +49,7 @@ fn private_names() -> Vec<String> {
 fn a_program_defines_every_private_stdlib_name() {
     let names = private_names();
     assert!(
-        names.len() > 400,
+        names.len() > 50,
         "found only {} private stdlib functions: the scan no longer reads default/",
         names.len()
     );
