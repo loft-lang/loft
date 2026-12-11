@@ -11689,8 +11689,8 @@ mod plan22_phase02d_iii_a_type_flip_tests {
             false,
         );
         let test_d_nr = p.data.def_nr("n_test");
-        let cell_int = p.data.def_nr("__cell_integer");
-        let cell_text = p.data.def_nr("__cell_text");
+        let cell_int = p.data.made_nr("__cell_integer");
+        let cell_text = p.data.made_nr("__cell_text");
         assert_ne!(cell_int, u32::MAX, "__cell_integer missing");
         assert_ne!(cell_text, u32::MAX, "__cell_text missing");
         // Restore pass-2 entry state and invoke the flip helper.

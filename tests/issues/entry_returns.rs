@@ -1040,7 +1040,7 @@ fn issue_686_forward_declared_capture_is_typed_and_positioned() {
         p.diagnostics.lines()
     );
 
-    let rec = p.data.def_nr("__closure_q686_0");
+    let rec = p.data.made_nr("__closure_q686_0");
     assert_ne!(rec, u32::MAX, "#686: the closure record must exist");
     let a = p.data.attr(rec, "ch");
     assert_ne!(
@@ -1110,7 +1110,7 @@ fn issue_686_nameless_unknown_is_not_resolved_against_def_zero() {
     // Definition #0's return type is what the old resolution handed the field.  Whatever
     // it is, no capture may end up with it by accident.
     let def_zero_ret = p.data.def(0).returned().clone();
-    let rec = p.data.def_nr("__closure_s686_0");
+    let rec = p.data.made_nr("__closure_s686_0");
     assert_ne!(rec, u32::MAX, "#686: the closure record must exist");
     let a = p.data.attr(rec, "p");
     assert_ne!(a, usize::MAX, "#686: the record must carry the `p` capture");
