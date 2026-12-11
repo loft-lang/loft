@@ -993,7 +993,9 @@ def fence_report(docs=None, pages=None):
                 # kept by that library's own testbed (its CI); listed, never gated here
                 rows.append((rel, line, "library", src, "kept by the library's testbed"))
                 continue
-            sp = os.path.join(ROOT, src)
+            # A suite cell is cited as `loft-suite/<path>`, as a guard is (`SUITE_PATH`).
+            sp = (os.path.join(SUITE_DIR, src[len("loft-suite/"):]) if src.startswith("loft-suite/")
+                  else os.path.join(ROOT, src))
             if not os.path.exists(sp):
                 rows.append((rel, line, "missing", src, "names a file that does not exist"))
                 continue
