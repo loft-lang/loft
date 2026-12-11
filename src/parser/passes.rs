@@ -278,6 +278,8 @@ impl Parser {
             crate::timeout::checkpoint_phase("parse/running-world");
             self.check_running_world();
         }
+        // The coding standard's census, for a program whose error stops it before the scope pass.
+        crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
         self.diagnostics.fill(self.lexer.diagnostics());
         self.diagnostics.is_empty()
     }

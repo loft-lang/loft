@@ -3302,6 +3302,25 @@ impl Parser {
         true
     }
 
+    /// The coding standard's census (`crate::cs_census`): `marked` when the loop whose keyword
+    /// is on `line` carries a loop marker (`@FR-F-Mark` keeps it at that keyword); empty otherwise.
+    pub(crate) fn loop_mark_detail(&self, line: u32) -> String {
+        if self.context == u32::MAX {
+            return String::new();
+        }
+        let marked = self
+            .data
+            .def(self.context)
+            .loop_marks
+            .iter()
+            .any(|m| m.at.line == line);
+        if marked {
+            "marked".to_string()
+        } else {
+            String::new()
+        }
+    }
+
     /// C23-R10 — `#test` before a definition: consumed and answered `true`; anything else is
     /// left where it is.
     fn has_test_mark(&mut self) -> bool {

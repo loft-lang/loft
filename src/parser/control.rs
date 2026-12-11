@@ -1684,6 +1684,29 @@ impl Parser {
                 // the function's scope inside an `if` arm and its vector is never released
                 // there.  Only a type that owns a droppable: a store's free has no observable
                 // moment.  `LOFT_NO_DISCARD_SCOPE=1` keeps the `drop`.
+                // @PLN244 step 1 — a dropped call result (the coding standard's census).
+                if !self.first_pass && !self.default && crate::cs_census::on() {
+                    let callee = match n.unspan() {
+                        Value::Call(c, _)
+                            if matches!(self.data.def_type(*c), DefType::Function)
+                                && !self.data.def(*c).name().starts_with("Op") =>
+                        {
+                            Some(self.data.def(*c).original_name().clone())
+                        }
+                        Value::CallRef(..) => Some("a function value".to_string()),
+                        _ => None,
+                    };
+                    if let Some(callee) = callee {
+                        let detail = format!("{callee} -> {}", self.data.type_name_str(&t));
+                        crate::cs_census::note(
+                            &mut self.data,
+                            "dropped",
+                            self.context,
+                            stmt_at.line,
+                            detail,
+                        );
+                    }
+                }
                 if self.data.type_owns_droppable_anywhere(&t)
                     && discards_a_fresh_value(&n, &self.data)
                     && !crate::env_once!(std::env::var_os("LOFT_NO_DISCARD_SCOPE").is_some())

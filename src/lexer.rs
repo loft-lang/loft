@@ -1372,6 +1372,12 @@ impl Lexer {
         &self.position
     }
 
+    /// The line the last consumed token ended on — a body's closing `}` once it is read.
+    #[must_use]
+    pub fn prev_end_line(&self) -> u32 {
+        self.prev_end.line
+    }
+
     /// The parse of the current file stops here, short of its end.
     pub fn note_stopped(&mut self) {
         self.stopped_files.insert(self.position.file.to_string());

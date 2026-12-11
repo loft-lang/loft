@@ -6328,6 +6328,9 @@ pub const RETIRED: &str = "_retired";
 /// The immutable data of a parsed loft program
 pub struct Data {
     pub definitions: Vec<Definition>,
+    /// @PLN244 — the coding standard's census sites the parser found (`crate::cs_census`);
+    /// empty unless `LOFT_CS_CENSUS` is set.
+    pub cs_sites: Vec<crate::cs_census::Site>,
     /// The structural limits this program is compiled under (`crate::limits::Limits`): the
     /// defaults, or lowered by a test.
     pub limits: crate::limits::Limits,
@@ -7436,6 +7439,7 @@ impl Data {
     pub fn new() -> Data {
         Data {
             definitions: Vec::new(),
+            cs_sites: Vec::new(),
             limits: crate::limits::Limits::default(),
             open_world: false,
             inline_open_lambdas: false,

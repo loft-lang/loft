@@ -5572,6 +5572,32 @@ use #count instead"
                 in_type = inner.base().clone();
             }
             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
+            // @PLN244 step 1 — a `for` with no end of its own: an open range, a program's own
+            // iterator, a generator (the coding standard's census).
+            if !self.first_pass && !self.default && crate::cs_census::on() {
+                // A range is typed as an iterator too: only a call of the program's own
+                // generator is one.
+                let own_call = matches!(expr.unspan(), Value::Call(d, _)
+                    if !self.data.def(*d).is_stdlib());
+                let kind = if range_bounds.0.is_some() {
+                    range_bounds.1.is_none().then_some("for-open-range")
+                } else {
+                    match in_type.base() {
+                        Type::Iterator(..) if own_call => Some("for-generator"),
+                        Type::Reference(d, _) | Type::Enum(d, _, _)
+                            if !self.data.def(*d).is_stdlib() =>
+                        {
+                            Some("for-iterator")
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(kind) = kind {
+                    let line = self.lexer.pos().line;
+                    let detail = self.loop_mark_detail(line);
+                    crate::cs_census::note(&mut self.data, kind, self.context, line, detail);
+                }
+            }
             let iterable_fact = std::mem::take(&mut self.operand_fact);
             self.expected = block_expected;
             self.in_control_head = outer_head;

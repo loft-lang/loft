@@ -82,6 +82,8 @@ doc/claude/plans/238-dense-inline-hash/probes/densevar.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/loadvar.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/tagvar.py	--help
 doc/claude/plans/239-runtime-lifetime-removal/probes/p5_gate_baseline.py	--help
+doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_run.sh	--help
+doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_table.py	--help
 doc/claude/plans/246-port-rule-citations/probes/port_cites.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help

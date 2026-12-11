@@ -31,6 +31,7 @@ src/components.rs	host
 src/copy_manifest.rs	host
 src/coroutine_host.rs	host
 src/crash_report.rs	host
+src/cs_census.rs	host
 src/ctor_shape.rs	not ported
 src/data_ref.rs	runtime
 src/data_store.rs	runtime

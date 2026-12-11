@@ -3982,6 +3982,27 @@ impl Parser {
             }
             let errors_before_body = self.lexer.diagnostics().error_count();
             self.parse_code();
+            // @PLN244 step 1 — a routine over 100 lines (the coding standard's census), from its
+            // `fn` line to the line of the `}` that ends its body.
+            if !self.first_pass && !self.default && crate::cs_census::on() {
+                let lines = self.lexer.prev_end_line().saturating_sub(fn_at.line) + 1;
+                if lines > crate::cs_census::LONG_ROUTINE {
+                    let marked = self
+                        .data
+                        .def(self.context)
+                        .marks
+                        .iter()
+                        .any(|m| matches!(m, crate::data::RoutineMark::Long(_)));
+                    let detail = format!("{lines} lines{}", if marked { " marked" } else { "" });
+                    crate::cs_census::note(
+                        &mut self.data,
+                        "long",
+                        self.context,
+                        fn_at.line,
+                        detail,
+                    );
+                }
+            }
             self.refuse_too_many_variables();
             // A nesting refusal in this body: what the frames above it reported while unwinding
             // over tokens they were not written for is dropped, leaving the one refusal.
