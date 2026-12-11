@@ -196,7 +196,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return ex(el_ir::v_block([copy!, ir::NdVar { n: tmp }], mt, "iter_vec"), mt);
   }
   if !(el_types::base(x.tp) is TyText) {
-    if !el_types::is_unknown(x.tp) {
+    if !keyed_slice_value(e, x.tp) && !el_types::is_unknown(x.tp) {
       el::refuse(e, "an index that is a range, a key list or a limit");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -904,6 +904,20 @@ pub fn slice_block_value(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   ex(ir::NdBlock { block: [bl] }, mt)
 }
 
+// `@FR-Slice-KeyedIter`: a range slice of a sorted or an index is a `for`-loop iterator, which a
+// loop lowers on its own road (`key_range_local`); met here it stands as a value, the program's
+// error (fields.rs).  False for any other collection.
+fn keyed_slice_value(e: el::El, t: ir::TypeT) -> boolean {
+  bt = el_types::base(t);
+  if bt is TySorted || bt is TyIndex {
+    if !e.first_pass {
+      el::diag_error(e, -1, "a keyed range slice is a `for`-loop iterator, not a value — iterate it directly (`for x in coll[lo..hi] {{ … }}`) or materialise a vector with a comprehension (`[for x in coll[lo..hi] {{ x }}]`)");
+    }
+    return true;
+  }
+  false
+}
+
 // `Parser::parse_index` / `parse_vector_index` for one index into a vector, read as a value: the
 // element (`OpGetVector(v, size, i)`) and, for a plain element type, its read at 0 — typed as the
 // element borrowing what the container is named by, and wrapped on the second pass in the `[`'s
@@ -936,7 +950,9 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     return keyed_slice(e, vars, x, keys, hi, limit);
   }
   if ranged {
-    el::refuse(e, "an index that is a range, a key list or a limit");
+    if !keyed_slice_value(e, x.tp) {
+      el::refuse(e, "an index that is a range, a key list or a limit");
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if keyed_kind(x.tp) {
@@ -973,7 +989,25 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     _ => {}
   }
   if el_types::is_unknown(inner) {
-    if !el_types::is_unknown(x.tp) {
+    // C132: `[…]` belongs to the built-in collections — a program's type, a type variable or a
+    // scalar indexed is the program's error naming the cure (fields.rs); anything else keeps the
+    // refusal.
+    bt = el_types::base(x.tp);
+    td = match bt { TyReference { n: rd } => rd, TyEnum { n: ed } => ed, _ => -1 };
+    tv = el_types::type_var(e, bt);
+    msg = if tv >= 0 {
+      tvn = el_dispatch::source_type_name(e, bt);
+      "generic type {tvn}: `[…]` belongs to the built-in collections — bound `{tvn}` by an interface with a method that reads an element, and call it"
+    } else if td >= 0 && (el::def(e, td).def_type == el::DT_STRUCT || el::def(e, td).def_type == el::DT_ENUM || el::def(e, td).def_type == el::DT_ENUM_VALUE) {
+      "`{el::def(e, td).name}` cannot be indexed: `[…]` belongs to the built-in collections — give `{el::def(e, td).name}` a method that reads an element, and call it"
+    } else if bt is TyInteger || bt is TyFloat || bt is TySingle || bt is TyBoolean || bt is TyCharacter {
+      "a value of type {el_convert::source_type_name(e, bt)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
+    } else { "" };
+    if msg != "" {
+      if !e.first_pass {
+        el::diag_error(e, -1, msg);
+      }
+    } else if !el_types::is_unknown(x.tp) {
       el::refuse(e, "an index into something other than a vector: {type_kind(x.tp)}");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2155,6 +2189,14 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
         }
       }
       return append_text(e, vars, ex(ir::NdText { s: "" }, ir::TyText { dep: [] }), parts);
+    }
+    // `@FR-E-Concat`: with anything but text, a character or an integer it is neither.
+    fbb = el_types::base(fb.tp);
+    if !(fbb is TyInteger) && !el_types::is_unknown(fbb) {
+      if !e.first_pass {
+        el::diag_error(e, -1, "`+` joins a character only with text or another character, and adds an integer to its code point; a {display_type_name(e, fbb)} is neither — write \"{{c}}{{x}}\" to put them side by side");
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     first_b = fb;
   }

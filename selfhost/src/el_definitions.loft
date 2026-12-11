@@ -77,9 +77,6 @@ pub fn elab_file(e: el::El, file: integer) {
           publish(e, it, before);
         }
       }
-      if !e.first_pass && !e.default {
-        test_by_name_advice(e, items);
-      }
     },
     _ => {}
   }
@@ -131,47 +128,6 @@ pub fn record_deferred_lambda_fields(e: el::El) {
     }
   }
   e.deferred_lambda_fields = kept;
-}
-
-// @FR-F-Test (C23-R10), `Parser::test_by_name_advice` — in a file that marks no test, a
-// zero-parameter `test_*` still runs as one in this release: advice on each, at its name.
-fn test_by_name_advice(e: el::El, items: vector<integer>) {
-  for it in items {
-    if e.p.nodes[it] is SFn { test } {
-      if test {
-        return;
-      }
-    }
-  }
-  for it in items {
-    match e.p.nodes[it] {
-      SFn { at, is_op, name, params } => {
-        d = if is_op || len(params) > 0 || !name.starts_with("test_") { -1 } else { el::def_nr(e, "n_{name}") };
-        if d >= 0 && len(e.b.data.definitions[d]!.attributes) == 0 && !returns_iterator(e, d) {
-          el::diag_advice(e, "test-by-name", name_token(e, at, name), "`{name}` runs as a test because of its name: mark it `#test` on the line above — from the next release only a marked function is a test");
-        }
-      },
-      _ => {}
-    }
-  }
-}
-
-fn returns_iterator(e: el::El, d: integer) -> boolean {
-  rt = e.b.data.definitions[d]!.returned;
-  len(rt) > 0 && (match el_types::base(rt[0]!) { TyIterator { step: _, inner: _ } => true, _ => false })
-}
-
-// The token of a function's name, from where its declaration starts (`pub`, `fn`).
-fn name_token(e: el::El, at: integer, name: text) -> integer {
-  for i in at..at + 3 {
-    if i < len(e.p.src) {
-      match e.p.src[i] {
-        Ident { name: n } => { if n == name { return i; } },
-        _ => {}
-      }
-    }
-  }
-  at
 }
 
 fn top_item(e: el::El, it: integer) {
@@ -2256,7 +2212,12 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
   if declared != null && !el_types::is_equal(e, el_types::base(x.tp), el_types::base(declared!)) {
     cx = el_convert::convert(e, vars, x.code, x.tp, declared!, false);
     if cx == null {
-      el::refuse(e, "a constant whose value its declared type does not take");
+      // `constant_into_declared` (`@FR-N-Decl`): the program's error, on the second pass.
+      if !e.first_pass && !(x.tp is TyNull) {
+        el::diag_error(e, -1, "constant '{el::def(e, d).name}' is declared {el_dispatch::source_type_name(e, declared!)} but its value is {el_dispatch::source_type_name(e, x.tp)} — write the value at the declared type, or change the declaration");
+      } else if !e.first_pass {
+        el::refuse(e, "a constant whose value its declared type does not take");
+      }
       return;
     }
     x = el_ex_base::Ex { code: cx!, tp: declared! };
@@ -2632,6 +2593,15 @@ fn header_end(e: el::El, nt: integer) -> integer {
 fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
   nr = 0;
   for vn in variants {
+    // `@FR-L-Enum`: a plain enum is one byte with 0 and 255 reserved, so the 255th variant is
+    // the program's error, reported at it; the variants from it on are not declared.
+    if vn#index == 254 {
+      if e.first_pass {
+        vat = match e.p.nodes[vn] { SVariant { at: va } => va, _ => -1 };
+        el::diag_error(e, vat + 1, "Too many enum variants — an enum holds at most 254, because a variant is one byte and 0 and 255 are reserved");
+      }
+      break;
+    }
     match e.p.nodes[vn] {
       SVariant { at, name, fields } => {
         v = -1;
@@ -2749,26 +2719,29 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
   } else if e.first_pass {
     el::refuse(e, "an interface over an existing name");
   }
-  if e.first_pass && d >= 0 {
+  // `Parser::parse_interface`'s superbounds (`@FR-G-Iface`): each pass keeps the names that are
+  // interfaces now, skipping a cycle; the second pass reports the rest — a name nothing declares,
+  // one that is no interface, and one that closes a cycle.
+  if d >= 0 {
+    resolved: vector<integer> = [];
     for sname in supers {
-      if sname == name {
-        el::refuse(e, "an interface inheriting from itself");
-        return;
-      }
       sd = el::def_nr(e, sname);
-      if sd < 0 {
-        sd = el::add_def(e, sname, ipos, el::DT_UNKNOWN);
-      } else if el::def(e, sd).def_type != el::DT_INTERFACE && el::def(e, sd).def_type != el::DT_UNKNOWN {
-        el::refuse(e, "a superinterface that names no interface");
-        return;
-      } else if el::def(e, sd).def_type == el::DT_INTERFACE && el::interface_extends(e, sd, d) {
-        el::refuse(e, "a cyclic superinterface hierarchy");
-        return;
-      }
-      if !el::def(e, d).bounds.contains(sd) {
-        e.b.data.definitions[d].bounds += [sd];
+      msg = if sd < 0 || el::def(e, sd).def_type == el::DT_UNKNOWN {
+        "'{sname}' is not a known interface"
+      } else if el::def(e, sd).def_type != el::DT_INTERFACE {
+        "'{sname}' is not an interface — superbounds must be interface names"
+      } else if sd == d || el::interface_extends(e, sd, d) {
+        "interface '{name}' cannot extend '{sname}': superinterface cycle"
+      } else { "" };
+      if msg != "" {
+        if !e.first_pass {
+          el::diag_error(e, el::name_tok(e, at, sname), msg);
+        }
+      } else if !resolved.contains(sd) {
+        resolved += [sd];
       }
     }
+    e.b.data.definitions[d].bounds = resolved;
   }
   if e.first_pass && el::def_nr(e, "Self") < 0 {
     s = el::add_def(e, "Self", ipos, el::DT_STRUCT);
@@ -2891,11 +2864,13 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
           }
         }
         if body != null {
+          // `@FR-G-Default`, @C132: an operator belongs to the type that declares it, so its
+          // member takes no default body — the program's error; the body is skipped.
           if kind != "fn" {
-            el::refuse(e, "an operator member in an interface with a default body");
-            return;
-          }
-          if d >= 0 {
+            if !e.first_pass {
+              el::diag_error(e, -1, "an 'operator' member in an interface cannot have a default body — operators belong to the type that declares them; put the default on a 'fn' method instead");
+            }
+          } else if d >= 0 {
             parse_iface_default_body(e, d, name, method, params, ret, ret_amp, ret_const, body!, mend);
           }
         }
@@ -3252,33 +3227,6 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   lit >= 0 && el_ex_deliver::constant_literal(e, lit)
 }
 
-// `Parser::legacy_hook_form` (`@FR-Op-Hook`, C23-R1): the form an old-spelling hook stands
-// for, "" for any other function.  Any shape but the hook's is an ordinary method.
-fn legacy_hook_form(name: text, arguments: vector<Argument>) -> text {
-  visible: vector<Argument> = [];
-  for a in arguments {
-    if !(a.name_made && a.name.starts_with("__")) {
-      visible += [a];
-    }
-  }
-  if len(visible) == 0 || visible[0].name != "self" {
-    return "";
-  }
-  if name == "OpDrop" {
-    return "drop";
-  }
-  if name == "OpCopy" {
-    return "copy";
-  }
-  if name == "lit" && len(visible) == 2 && el_types::base(visible[1].typedef) is TyText {
-    return "lit";
-  }
-  if name.starts_with("hole_") && len(visible) == 2 {
-    return name;
-  }
-  ""
-}
-
 // `fn name(params) (-> type)? (; / block)`                    Parser::parse_function
 // The plain path: no type variables, no operator form, no annotation, no `both`.
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
@@ -3465,17 +3413,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   // A standard-library operator (`OpAddInt`) is registered under its own name (`Data::add_op`),
   // not keyed as a function: the operator table (`possible`) finds it by that name.
-  // `@FR-Op-Hook` (C23-R1), `Parser::legacy_hook_form`: a hook in its old spelling (`fn OpDrop`,
-  // `fn OpCopy`, `fn lit(self: T, s: text)`, `fn hole_<kind>(self: T, v: τ)`) is keyed as its
-  // operator and told what to write.
-  legacy = if !is_op && !e.default { legacy_hook_form(name, arguments) } else { "" };
-  if legacy != "" {
-    name = el::op_key(legacy);
-    vars.name = name;
-    if !e.first_pass {
-      old = if legacy == "drop" { "OpDrop" } else if legacy == "copy" { "OpCopy" } else { legacy };
-      el::diag_advice(e, "hook-written-as-fn", at, "`fn {old}` is a hook the compiler calls on its own: write `operator {legacy}`, which no program calls by name — `fn {old}` stops being a hook in the next release");
-    }
+  // `@FR-Op-Std` (C23-R6) — a program's `fn Op…` is refused for its capitals, told what to write.
+  if !is_op && !e.default && !e.first_pass && op_name(name) {
+    el_op_def::refuse_op_named_function(e, at, name, arguments);
   }
   std_op = e.default && op_name(name);
   key = if std_op { name } else { fn_key(e, name, arguments) };
@@ -3545,7 +3485,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if len(e.type_vars) > 0 && e.context >= 0 {
       e.b.data.definitions[e.context].def_type = el::DT_GENERIC;
     }
-    if (is_op || legacy != "") && e.context >= 0 {
+    if is_op && e.context >= 0 {
       e.b.data.definitions[e.context].operator_form = true;
     }
   } else {
@@ -3774,16 +3714,24 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // `tuple_carries_heap`: a tuple parameter holding a collection is read through its own
     // `__tp_<name>` from the first statement on (made at the start of the first pass, before the body,
     // as Rust's `parse_function` makes it: the body's mentions of the name read the shadow).
-    if e.first_pass {
+    // `@FR-F-ParamValue` (@C198): a plain value-struct parameter, `self` included, takes the same
+    // shadow, seeded with a copy (`el_expressions`' entry seed): a local from the start, so a
+    // closure that captures it, a whole write and its release are a local's.
+    if e.first_pass && (env_variable("LOFT_NO_TUPLE_PARAM_COPY") ?? "") == "" {
       for ha in arguments {
         hv = el_vars::var(vars, ha.name);
+        if hv < 0 || starts_with(ha.name, "__") || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 {
+          continue;
+        }
         match ha.typedef {
           TyTuple { elems: hpe } => {
-            if hv >= 0 && len([for hm in hpe if tuple_elem_carries_heap(hm) { hm }]) > 0 && el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) < 0 {
+            if len([for hm in hpe if tuple_elem_carries_heap(hm) { hm }]) > 0 {
               el_vars::promote_tuple_param(vars, hv);
             }
           },
-          _ => {}
+          _ => if el_ex_base::is_value_param(e, ha.typedef) {
+            el_vars::promote_tuple_param(vars, hv);
+          }
         }
       }
     }
@@ -3977,7 +3925,14 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>) -> boolean 
   for a in annots {
     match e.p.nodes[a] {
       SAnnot { name, args } => {
-        if (name == "rust" || name == "loft" || name == "iterator" || name == "builtin") && !e.default {
+        // `@C87`: the templates are the standard library's own; a program's is its error.
+        if (name == "rust" || name == "iterator") && !e.default {
+          if !e.first_pass {
+            el::diag_error(e, -1, if name == "rust" { "#rust is the standard library's own Rust template, not a library route; a library's native part is C: bind the function with `#c \"<symbol>\" \"<signature>\"` and list its source under `[c] shim`" } else { "#iterator is the standard library's own Rust template, not a library route; a library's native part is C: bind the function with `#c \"<symbol>\" \"<signature>\"` and list its source under `[c] shim`" });
+          }
+          continue;
+        }
+        if (name == "loft" || name == "builtin") && !e.default {
           el::refuse(e, "a `#{name}` outside the standard library");
           return false;
         }

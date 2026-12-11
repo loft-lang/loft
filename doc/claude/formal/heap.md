@@ -592,7 +592,11 @@ the record it points at, not a place of the holder's.
                  that never dies, unbounded in the call count.  The release arm is
                  gated on the SHAPE and the ELEMENT TYPE, both read from the
                  layout: the store's root record is a one-field `main_vector<T>`
-                 wrapper (what `OpDatabase` mints) and the element type OWNS HEAP.
+                 wrapper (what `OpDatabase` mints) and the element type OWNS HEAP
+                 — or the vector is BY REFERENCE (`array<T>` / `ordered<T[k]>`,
+                 an element a keyed collection links, @C145): its slots name
+                 records of their own in the store, so it owns heap whatever its
+                 element holds.
                  The wrapper's one field is at ONE position, `pos 8`, on every
                  backend and through every DbRef that names it — a vector local's
                  own mint, a buffer bound through `OpGetField(…, 0)`, a callee's
@@ -821,7 +825,9 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              and a vector bound in both arms of an `if` is each arm's own, released at the end
              of the arm that ran from the backing that arm's bind filled (loft#1607).
   (H-Lease)  a structure whose type OWNS a droppable — the type declares `operator drop`, or holds
-             a member that does, at any depth — holds its OWN lease on the resource, and
+             a member that does, at any depth, or a fn field whose closure adopted a store
+             (closures.md L-CapOwn: the struct's release releases it, loft#2879) — holds its
+             OWN lease on the resource, and
              two structures are two drops.  A copy makes a second structure, so it takes a
              second lease (H-Copy-Lease) or is refused (H-Copy-Refuse); only a MOVE (H-Move)
              hands a value to a new owner without one.  Moving bytes without making a
@@ -857,7 +863,7 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              move it.
              Where (H-Move) moved it is where a name is spent: every position H-Move lists — a
              field, an element, a tuple member, an append, a return — spends the name from the
-             end of that statement, an iterator handle (G-Hold) included, so `next(g)` after
+             end of that statement, an iterator handle (G-Hold) included, so `g#next` after
              `v += [g]` is refused rather than driving a frame its holder owns (loft#2043).
              With (H-Copy-Refuse) it partitions the shapes that would release a resource
              twice: a COPY of a value the function does not own is refused where it is

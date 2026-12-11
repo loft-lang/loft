@@ -63,6 +63,26 @@ ROADMAP rows directly at it (e.g.
 Single source of truth, no indirection — pointer-plans were
 tried (33/35/lib-11) and shown to be over-engineering.
 
+### A plan's files are the archive of its work
+
+**A plan keeps its relevant docs in the repository as the archive of the work done in it
+(owner).**  That is the reason a plan has files at all: the design that was chosen and the
+ones that were not, the probes it rests on, the measurements, the rulings.  Two duties
+follow, and both outlast the plan's close:
+
+- **The archive is kept useful.**  A closed plan's file still says what was decided and why,
+  in a form a reader arriving from the code can use: its sections keep their names, a phase
+  a comment points at is still there, and a link out of it still resolves.  Closing moves the
+  REFERENCE content to its home doc (§ Closing a plan); it does not empty the record.
+- **The archive is cited in the relevant places.**  Code and docs that rest on a plan's work
+  say so with its tag (`@PLN<n>`, with the phase where the file has that section), next to
+  the rule or decision when there is one.  Such a tag is a live pointer, for a closed plan as
+  much as an open one.  A tag that only records when a line was written is a stamp and goes
+  ([DOC_QUALITY.md](../DOC_QUALITY.md), the `doc-quality` skill § Stamp or pointer).
+
+A tag must resolve: a `@PLN<n>` with no file of that plan in the repository points at
+nothing, and either the file is restored or the tag is removed.
+
 ## Three workflows for TODO items — pick the lightest that fits
 
 | Flow | Where the TODO lives | When to use |

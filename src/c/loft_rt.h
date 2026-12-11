@@ -1906,7 +1906,6 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
     s->pinned = 0;
     s->frame_holds = 0;
     s->orphaned = 0;
-    s->closure_shares = 0;
     s->serial = 0;
 #ifdef LOFT_ALLOC_TRACE
     s->trace_worker = cx->trace_worker;
@@ -2388,12 +2387,6 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
      * done with it too — this free only orphans it. */
     if (s->frame_holds) {
         s->orphaned = 1;
-        return;
-    }
-    /* `Stores::release_closure_share`: a store a closure copy shares is released by the last
-     * holder — this free takes one share back (loft_store.h `closure_shares`, its one use). */
-    if (s->closure_shares) {
-        s->closure_shares--;
         return;
     }
     for (uint32_t i = 0; i < cx->nevacs;) {
@@ -5993,8 +5986,20 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
                 if (T[kt].fields[i].pos + 8u == v.pos) { vec_tp = T[kt].fields[i].type; break; }
         }
         uint16_t elem = vec_tp < loft_ntypes && T[vec_tp].kind == LOFT_T_VECTOR ? T[vec_tp].elem : 0xFFFF;
-        if (elem != 0xFFFF && T[elem].owns_heap) {
-            uint32_t size = T[elem].size;
+        /* An `array<T>` / `ordered<T[k]>` (`LOFT_T_ORDERED`: a linked element laid out by
+         * reference, @C145): its slots name records of their own in this store, so it owns heap
+         * whatever its element holds, and as the store's one-field root its store is reset like
+         * any other; a slot is a 4-byte record number.  `-DLOFT_NO_ARRAY_CLEAR_RELEASE` keeps the
+         * plain reset for it, which leaves them. */
+        int by_ref = 0;
+#ifndef LOFT_NO_ARRAY_CLEAR_RELEASE
+        if (vec_tp < loft_ntypes && T[vec_tp].kind == LOFT_T_ORDERED) {
+            elem = T[vec_tp].elem;
+            by_ref = 1;
+        }
+#endif
+        if (elem != 0xFFFF && (by_ref || T[elem].owns_heap)) {
+            uint32_t size = by_ref ? 4 : T[elem].size;
             if (one_field && s->nplaced == 0) {
                 uint32_t reached = loft_vec_reached(cx, v, size);
                 loft_walk_cleared(cx, v, 1);
@@ -6011,7 +6016,10 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
                 loft_vec_prealloc(cx, v, reached, size);
                 return;
             }
-            uint32_t r = loft_collection_rec(cx, s, v.rec, v.pos);
+            /* A by-reference vector anywhere else keeps the plain reset: as a field beside
+             * another collection over its element it is a member of a linked group
+             * (`@FR-Col-Group`), whose records the other members still hold. */
+            uint32_t r = by_ref ? 0 : loft_collection_rec(cx, s, v.rec, v.pos);
             if (r != 0) {
                 uint32_t len = loft_u32(cx, s, r, 4);
                 for (uint32_t i = 0; i < len; i++) {

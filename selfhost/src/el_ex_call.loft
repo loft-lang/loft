@@ -659,6 +659,10 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     code = el_ex_base::promote_assigned_text_params(e, tpv, code);
     f = el_vars::stored(tpv);
   }
+  // `@FR-F-ParamValue` — a parameter bound to a value struct takes its shadow and copy.
+  vpv = el_vars::load(f);
+  code = el_ex_base::promote_value_params(e, vpv, code);
+  f = el_vars::stored(vpv);
   e.b.data.definitions[d].variables = f;
   e.b.data.definitions[d].code = [code];
   el_ex_link::settle_parametric_amp_links(e, d, tmpl.variables, h);
@@ -1541,6 +1545,19 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
     NdDrop { inner } => ir::NdDrop { inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
     NdYield { inner } => ir::NdYield { inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
     _ => n
+  }
+}
+
+// A plain scalar or a text, the kinds `validate_convert` is reported for here.
+fn plain_kind(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText { dep: _ } => true,
+    _ => false
   }
 }
 
@@ -2968,6 +2985,19 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
+    } else if !e.first_pass && plain_kind(at) && plain_kind(pt) {
+      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
+      // the program's error, reported as Rust reports it; a number, a flag or a character where
+      // text is taken names the format string that renders it.  (Any other pair stays refused:
+      // there the port may lack a conversion Rust has.)
+      ctx = "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}";
+      ab = el_types::base(at);
+      if el_types::base(pt) is TyText && (ab is TyInteger || ab is TyFloat || ab is TySingle || ab is TyBoolean || ab is TyCharacter) {
+        shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
+        ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
+      }
+      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}");
+      conv += [arg];
     } else {
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
       return null;
@@ -3287,6 +3317,11 @@ pub fn scalar(t: ir::TypeT) -> boolean {
 // any other operator calls its `Op…` candidates on the operands as written.  A comparison with
 // `null` and an operand that orders through `compare` are refused by name.
 pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer, r: integer) -> Ex {
+  // `@PLN102`'s non-associative comparison guard: a comparison whose left operand is another
+  // comparison, unparenthesised, would compare a boolean with the next operand.
+  if !e.first_pass && is_comparison(op) && match e.p.nodes[l] { SBin { op: lop } => is_comparison(lop), _ => false } {
+    el::diag_error(e, at, "comparison operators do not chain — `{op}` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`)");
+  }
   if op == "+" {
     return el_ex_vector::plus_run(e, vars, at, l, r);
   }
@@ -4151,4 +4186,8 @@ fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn: ir:
     NdDrop { inner } => ir::NdDrop { inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) },
     _ => node
   }
+}
+
+fn is_comparison(op: text) -> boolean {
+  op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "<=>"
 }

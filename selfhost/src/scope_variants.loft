@@ -95,7 +95,10 @@ struct Cx {
   kept: vector<integer>,
   out: vector<Dec>,
   // The `Set`s met so far, in pre-order: a bound move's statement is marked by its number.
-  setk: integer
+  setk: integer,
+  // The caller's definitions, walked once per function: every site's ownership question
+  // reads them (variants.rs opens the defs memo over the deciding walk for the same reason).
+  defs: own::Defs
 }
 
 // One variant built: the key and the definition.
@@ -127,7 +130,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     at += 1;
     f = b.data.definitions[caller]!.variables;
     body = b.data.definitions[caller]!.code[0]!;
-    cx = Cx { caller: caller, kept: loop_kept(b, caller, from), out: [], setk: 0 };
+    cx = Cx { caller: caller, kept: loop_kept(b, caller, from), out: [], setk: 0, defs: own::function_defs(b, caller, ops) };
     sites(b, ops, from, cx, f, body);
     any = false;
     for dd in cx.out {
@@ -234,7 +237,7 @@ fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, n
         if m.why == "" || m.why == REBIND_SITE || copy_bracket_off() {
           m
         } else {
-          c = decide_copy(b, ops, from, cx.caller, f, v, val, true);
+          c = decide_copy(b, ops, from, cx.caller, cx.defs, f, v, val, true);
           if c.why == "not a join" || c.why == "not a call" { m } else { c }
         }
       } else {
@@ -242,7 +245,7 @@ fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, n
         if m.why == "" {
           m
         } else {
-          c = decide_copy(b, ops, from, cx.caller, f, v, val, false);
+          c = decide_copy(b, ops, from, cx.caller, cx.defs, f, v, val, false);
           if c.why == "not a join" { m } else { c }
         }
       };
@@ -267,7 +270,7 @@ fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, n
         for a in args {
           match scope_fn::unspan(a) {
             NdCall { def_nr: g } => {
-              d = decide_copy(b, ops, from, cx.caller, f, -1, scope_fn::unspan(a), false);
+              d = decide_copy(b, ops, from, cx.caller, cx.defs, f, -1, scope_fn::unspan(a), false);
               if report() && movable_callee(b, from, g) {
                 why = if d.why != "" { d.why } else { "copied" };
                 eprintln("moved-variant\t{def_name(b, cx.caller)}\t(argument of {def_name(b, p)})\t{def_name(b, g)}\t{why}");
@@ -1320,7 +1323,7 @@ fn retbuf_var(b: ir::Bundle, g: integer) -> integer {
 // port: variants.rs fn decide_copy — `u = f(…)` takes the copy variant: the call is a run-time
 // JOIN (or a bind whose copy keeps a bracket) and the callee answers the joined parameters only
 // as themselves.
-fn decide_copy(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, v: integer, val: ir::Node, stored_back: boolean) -> Dec {
+fn decide_copy(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, defs: own::Defs, f: ir::Function, v: integer, val: ir::Node, stored_back: boolean) -> Dec {
   g = -1;
   match scope_fn::unspan(val) {
     NdCall { def_nr } => { g = def_nr; },
@@ -1337,9 +1340,9 @@ fn decide_copy(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: 
   if scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction {
     return no("the answer is a fn-ref");
   }
-  own_v = own::ownership_of(b, ops, caller, val);
+  own_v = own::ownership_of_with(b, ops, caller, val, defs);
   joined = own_v is Join;
-  bracketed = !copy_bracket_off() && len(binds::bracketed_ref_args(b, ops, caller, own::function_defs(b, caller, ops), val)) > 0;
+  bracketed = !copy_bracket_off() && len(binds::bracketed_ref_args(b, ops, caller, defs, val)) > 0;
   if !joined && !bracketed {
     return no("not a join");
   }

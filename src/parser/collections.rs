@@ -2549,7 +2549,9 @@ impl Parser {
                         }
                         ops.push(self.cl("OpClearKeyed", &[field, tp_val]));
                     }
+                    let displaces = std::mem::replace(&mut self.fn_field_displaces, true);
                     let write = self.set_field(d_nr, f_nr, 0, host, val.clone());
+                    self.fn_field_displaces = displaces;
                     if ops.is_empty() {
                         return write;
                     }
@@ -3167,6 +3169,20 @@ impl Parser {
             self.vars.name(index_var).to_string()
         };
         let base = base.as_str();
+        // `@FR-I-Cursor` (C23-R9) — `c#next` steps the cursor `c` holds once: its `operator
+        // next`, a generic's bound's step (as `x#fields` resolves through the bound), or a
+        // generator's built-in step.  The variable's TYPE decides, so a loop variable holding
+        // a cursor steps it too; any other `#next` keeps the refusal below naming `#after`.
+        if index_var != u16::MAX
+            && (self.lexer.peek_token("next")
+                || matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next"))
+            && self.is_cursor(self.vars.tp(index_var))
+        {
+            let tp = self.vars.tp(index_var).clone();
+            *code = Value::Var(index_var);
+            *t = self.place_step(code, &tp);
+            return;
+        }
         // detect #fields for compile-time field iteration.
         if self.lexer.has_keyword("fields") {
             let var = self.vars.var(VarName::written(name));

@@ -15,16 +15,25 @@ release-pass probe, `-O3`), links `alloc_probe.c` between the unit and libc, and
 routine's timed loop; the three runs give, per routine:
 
     I      calls in the loop at n = 2 (both input parities seen once)
-    S      calls per op once warm: (calls(6) - calls(2)) / 4
-    W      calls made once and never again: max(0, I - 2S)
+    S      calls per op once warm: (calls(14) - calls(6)) / 8
+    W      calls made while warming and never again: max(0, calls(6) - 6S)
     kB/op  bytes asked for per op once warm
-    L      live blocks the loop leaves behind at n = 14, less at n = 2 (a leak when > 0)
+    L      live blocks the loop leaves behind at n = 14, less at n = 6 (a leak when > 0)
+
+A routine is warm after six ops, not two: a buffer, a pooled block or a recycled store may
+reach its high-water mark only after a few ops have shuffled which one serves which use, and
+a claim at a new high-water mark is what rule 3 allows.  The 2..6 window is reported beside
+the verdict when it differs (`warming past op 2`); it does not decide it.
 
 and a verdict against NASA/JPL rule 3 (no allocation after initialisation):
 
     clean  once warm, no call reaches the OS heap and live blocks do not grow: the routine
            claims nothing, or older allocations serve every later op
-    none   the OS heap is called on every op, or live blocks grow
+    none   once warm, the OS heap is still called, or live blocks grow
+
+`--horizon N` runs every bench once more at `n = N` and fails when a routine's loop holds
+more or fewer blocks or bytes after N ops than after 6: a cache that keeps more the longer it
+runs shows there, where the block count at n = 14 can miss a kept block that grows.
 
 Only OS heap calls are counted.  What a routine asks of the runtime's own recycled stores
 and pooled texts costs time, not OS memory: that is the performance portal's question.
@@ -159,7 +168,7 @@ def run(exe, n, out, cwd):
         for line in f:
             w = line.split()
             if w[0] == "I":
-                intervals[int(w[1])] = (int(w[2]), int(w[3]), int(w[4]), int(w[5]))
+                intervals[int(w[1])] = (int(w[2]), int(w[3]), int(w[4]), int(w[5]), int(w[6]))
             elif w[0] == "S":
                 # Only the program's own frames name a stack: libc's sit at an address that
                 # moves from run to run, and a stack must be the same one in all three.
@@ -180,10 +189,10 @@ def run(exe, n, out, cwd):
                    "(a routine reads the clock itself)")
     result = {}
     for i, (name, us) in enumerate(rows):
-        calls, nbytes, live, length = intervals[first + 2 * i]
+        calls, nbytes, live, length, live_bytes = intervals[first + 2 * i]
         if length != us:
             raise Skip(f"--n {n}: `{name}` printed {us} us and its interval is {length} us")
-        result[name] = dict(calls=calls, bytes=nbytes, live=live,
+        result[name] = dict(calls=calls, bytes=nbytes, live=live, live_bytes=live_bytes,
                             stacks=stacks.get(first + 2 * i, {}))
     return result
 
@@ -210,17 +219,18 @@ def symbolize(exe, addrs):
     return frames
 
 
-def sites(exe, name, r2, r6, top, warm, src_dir):
+def sites(exe, name, ra, rb, top, warm, src_dir):
     """The loft functions behind a routine's calls, most calls first: the steady-state ones
-    (a stack whose count grows with `--n`, per op), or with `warm` the ones made while
-    warming (a stack whose count is the same at n = 2 and n = 6, in all)."""
+    (a stack whose count grows from the run `ra` to the run `rb`, per op), or with `warm` the
+    ones made while warming (a stack whose count is the same in both, in all)."""
+    ops = RUNS[2] - RUNS[1]
     per = {}
-    for stack, (calls, nbytes) in r6[name]["stacks"].items():
-        c2, b2 = r2[name]["stacks"].get(stack, (0, 0))
-        if warm and calls == c2:
+    for stack, (calls, nbytes) in rb[name]["stacks"].items():
+        ca, ba = ra[name]["stacks"].get(stack, (0, 0))
+        if warm and calls == ca:
             per[stack] = (calls, nbytes)
-        elif not warm and calls - c2 > 0:
-            per[stack] = ((calls - c2) / 4, (nbytes - b2) / 4)
+        elif not warm and calls - ca > 0:
+            per[stack] = ((calls - ca) / ops, (nbytes - ba) / ops)
     frames = symbolize(exe, sorted({a for s in per for a in s}))
     charged = collections.defaultdict(lambda: [0.0, 0.0])
     for stack, (calls, nbytes) in per.items():
@@ -273,24 +283,31 @@ def measure(pkg_dir, bench, a):
     try:
         exe = build(pkg_dir, bench, a, out)
         r2, r6, r14 = (run(exe, n, out, pkg_dir) for n in RUNS)
+        far = run(exe, a.horizon, out, pkg_dir) if a.horizon else None
         src_dir = pkg_dir or os.path.join(BENCH, bench)
         result = []
         for name in r2:
             if a.routine and name not in a.routine:
                 continue
             i = r2[name]["calls"]
-            s = (r6[name]["calls"] - i) / 4
-            s_late = (r14[name]["calls"] - r6[name]["calls"]) / 8
-            w = max(0.0, i - 2 * s)
-            kb = (r6[name]["bytes"] - r2[name]["bytes"]) / 4 / 1024
-            leak = r14[name]["live"] - r2[name]["live"]
-            verdict = "none" if s > 0 or s_late > 0 or leak > 0 else "clean"
-            row = dict(lane=bench, routine=name, I=i, S=max(s, s_late), W=w, kb=kb, L=leak,
-                       verdict=verdict, uneven=s != s_late, sites=[], warm=[])
+            s_early = (r6[name]["calls"] - i) / 4
+            s = (r14[name]["calls"] - r6[name]["calls"]) / 8
+            w = max(0.0, r6[name]["calls"] - 6 * s)
+            kb = (r14[name]["bytes"] - r6[name]["bytes"]) / 8 / 1024
+            leak = r14[name]["live"] - r6[name]["live"]
+            verdict = "none" if s > 0 or leak > 0 else "clean"
+            row = dict(lane=bench, routine=name, I=i, S=s, W=w, kb=kb, L=leak,
+                       verdict=verdict, uneven=s_early > s, sites=[], warm=[])
+            if far:
+                # What the loop holds after `--horizon` ops, less what it held after 6: blocks
+                # and their bytes.  A cache that keeps more the longer it runs shows here, where
+                # the n = 14 count of blocks alone can miss it (a kept block that grows).
+                row["far"] = (far[name]["live"] - r6[name]["live"],
+                              far[name]["live_bytes"] - r6[name]["live_bytes"])
             if row["S"] > 0 and a.sites:
-                row["sites"] = sites(exe, name, r2, r6, a.sites, False, src_dir)
+                row["sites"] = sites(exe, name, r6, r14, a.sites, False, src_dir)
             if a.warm and i > 0:
-                row["warm"] = sites(exe, name, r2, r6, a.warm, True, src_dir)
+                row["warm"] = sites(exe, name, r6, r14, a.warm, True, src_dir)
             result.append(row)
         return result
     finally:
@@ -411,6 +428,9 @@ def main():
                                                      os.path.join(ROOT, "target/release/loft")))
     ap.add_argument("--cc", default=os.environ.get("CC", "cc"))
     ap.add_argument("--keep", action="store_true", help="keep each unit, binary and trace")
+    ap.add_argument("--horizon", type=int, default=0, metavar="N",
+                    help="also run every bench at n = N and fail when a loop holds more blocks "
+                         "or bytes after N ops than after 6 (a report: the table is unchanged)")
     ap.add_argument("--self-test", action="store_true", help="check the gate's own cases")
     a = ap.parse_args()
     if a.self_test:
@@ -457,7 +477,7 @@ def main():
             rows.append(r)
             print(f"{r['lane']:<26}{r['routine']:<22}{fmt(r['I']):>8}{fmt(r['S']):>10}"
                   f"{fmt(r['W']):>7}{r['kb']:>10.1f}{r['L']:>5}  {r['verdict']}"
-                  f"{'  (S differs between n=2..6 and n=6..14)' if r['uneven'] else ''}")
+                  f"{'  (warming past op 2)' if r['uneven'] else ''}")
             for fn, via, calls, nbytes in r["sites"]:
                 print(f"{'':<26}  {fmt(calls):>10}/op {nbytes / 1024:>9.1f} kB  {fn}  via {via}")
                 if a.sites_tsv:
@@ -471,10 +491,16 @@ def main():
         print(f"\n{len(rows)} routines: {count['clean']} clean, {count['none']} none")
     for bench, why in skipped:
         print(f"skipped {bench}: {why}")
+    grown = [r for r in rows if r.get("far", (0, 0)) != (0, 0)]
+    if a.horizon and units:
+        print(f"after {a.horizon} ops: {len(rows) - len(grown)} routines hold what they held "
+              f"after 6, {len(grown)} hold more or less")
+        for r in grown:
+            print(f"  {r['lane']}/{r['routine']}: {r['far'][0]:+} blocks, {r['far'][1]:+} bytes")
     table = [HEADER] + [tsv_line(r) for r in rows]
     if a.whole_process and (a.bless or a.check):
         ap.error("--whole-process is a report: the table is the program's own calls")
-    failed = False
+    failed = bool(grown)
     if a.bless:
         with open(TSV, "w", encoding="utf-8") as f:
             f.write("# GENERATED by bench/portal/alloc_steady.py --bless — never edited.\n")

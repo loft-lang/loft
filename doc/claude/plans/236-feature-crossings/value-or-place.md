@@ -10,7 +10,7 @@ steps to build it are in [value-or-place-build.md](value-or-place-build.md).**  
 on `tuxedo-loft2`: the six programs at `8328a3f2`, every later cell at `a3d38b08`.  The
 rulings are not yet numbered decisions ([§ Still open](#still-open) holds each with its
 cells), two gaps have to close before the rule can be built
-([§ What must be built first](#what-must-be-built-first)), and twelve findings are for the
+([§ What must be built first](#what-must-be-built-first)), and thirteen findings are for the
 builder stream ([§ Found on the way](#found-on-the-way)).  The interpreter and `--native`
 agree on every measured answer below but `f09`, which answers on neither.
 
@@ -18,6 +18,7 @@ agree on every measured answer below but `f09`, which answers on neither.
 - [The rule](#the-rule)
 - [Six programs](#six-programs)
 - [What exists](#what-exists)
+- [Measured by the compiler](#measured-by-the-compiler)
 - [The eight rulings against the rule](#the-eight-rulings-against-the-rule)
 - [What the rule changes](#what-the-rule-changes)
 - [What must be built first](#what-must-be-built-first)
@@ -215,7 +216,77 @@ consumers (a `grep` count).  P4's census of loop variables (6,106 files) found s
 writes, each to a scalar or a text, five of them tests.
 
 So: appending through a parameter is common, assigning to one is rare outside the tests of
-`(F-ParamRebind)`, and of the three real assignments one is a defect.
+`(F-ParamRebind)`, and of the three real assignments one is a defect.  The compiler's own
+count, below, replaces these rows where they differ.
+
+## Measured by the compiler
+
+The counts above are a script's.  These are the compiler's: `tuxedo-loft2` at `a3d38b08`
+with two count lines added (`probes/value-or-place/vp_census.patch`, on with
+`LOFT_VP_CENSUS=1`) — one where an assignment is lowered, for every `=` and `⊕=` whose
+target is a bare declared parameter, loop variable or capture; one in
+`ensure_rebind_witness`, tagged with its caller.  Each was first shown to fire on the cells
+of this doc (`e01`, `e04`, `e05`, `e06`, `b01`, `b10`, `r02`, `l13`).  Run with `--check`
+over 8,621 single programs (the suite, this repository's tests and doc programs) and 106
+packages by their entry file (`census_run.sh`, `census_pkg.sh`).
+
+**What was compiled.**  89 of the 106 packages; of the single programs 7,412; the rest
+stop on an error, which a cell may expect.  **Not compiled, so not counted:** `dryopea`, `crawler`,
+`loft-libs-graphics/graphics`, `selfhost/crt` and four of `dryopea`'s repro packages stop
+on an error with this build and these library versions (`tile-world-game` stops after its
+count lines); eight directories with a `loft.toml` have no entry file; and a source no
+entry file reaches is not read.
+
+| In packages (real code) | Sites | Where |
+|---|---|---|
+| `=` on a record or vector parameter | 24 | all in the self-host's own sources, 14 functions: `vector_return` (6, its `code`), `concat_operand` (3), `finalize_place_return` (2), `free_vars` (2), `scan_set` (2), `keyed_for`, `keyed_literal`, `keyed_slice`, `link_argument`, `wrap_slot_place_call`, `rewrite`, `walker_call`, `fuse_list`, `fresh_through` |
+| `=` on a scalar parameter | 11 | the self-host: `assignment_inner`, `followed_removal_node` (2); `tile-world-game`: `drift` (2), `one_hand` (5), `push_on_ground` |
+| `=` on a capture | 5 | the self-host: three scalar, two text (`type_of`) |
+| `=` on a loop variable | 1 | the self-host: `literal`, a scalar `k`; no `⊕=` on one |
+| `⊕=` on a collection parameter | 345 | 341 vector appends, 3 hash, 1 sorted: the helper that fills what it was handed |
+| `⊕=` on a record parameter through a program's operator | 0 | point 1 changes the answer of no program compiled here |
+| `⊕=` on a scalar parameter | 1 | `tile-world-game` |
+| a `&` parameter written, by `=` or `⊕=` | 306 parameters | 181 scalars (167 assigned), 44 texts, 81 collections of which 74 are only appended to; no `&` record is assigned or compound-written by its bare name |
+
+So the script's *"three real assignments"* was low by an order: 41 statements in 23
+functions, 33 of them in the self-hosted compiler and 8, all scalars, in one consumer.
+The self-host is read through its 26 entry files (`selfhost/front`, `lil`, `compare`,
+`cover`, `bench`); five of the `bench` drivers stop on an error, so a source only they
+reach is not counted.
+
+| In tests, suite cells and doc programs | Programs |
+|---|---|
+| `=` on a parameter | 57 suite cells, 17 tests, 13 doc programs |
+| `=` on a loop variable | 8 suite cells, 2 tests, 22 doc programs |
+| `=` on a capture | 7 suite cells, 3 doc programs |
+| `⊕=` on a loop variable | 1 suite cell, 3 tests, 5 doc programs |
+
+**The other forms** (a `grep` over the fetched sources; tests and the suite apart):
+
+| Form | Written |
+|---|---|
+| `-> const &T`, withdrawn | **8 functions in shipped code**: `loft-libs-core/cbor` (2, one the public `get`), `loft-libs-graphics/stage` (3: `node_ref`, `layer_ref`, `view_ref`), `loft-libs-plugins/pluginabi` (1), `dryopea` (2).  Each reads through a `const` parameter; `-> T` on such a function answers the same (`s15`: `1 2 \| 1`) |
+| `-> &T` | 12 functions: `dryopea` 5, `loft-libs-graphics/stage` 3, `routing` 2, `crawler` 1, `moros` 1.  Each returns a part of a plain parameter, which the ruling keeps |
+| a `reference<T>` field | 3, in `loft-libs-graphics/graphics` |
+| a local link bind | `dryopea` 67, `loft-libs-graphics` 30, `loft-libs-world` 28, `moros` 10; not split into part and whole |
+
+**A `&` the program would mean the same without** (point 12).  Today's advice is said of
+33 parameters in this repository — 31 in four files of the self-host
+(`el_walk_places`, `el_walk_replace`, `el_walk_position`, `el_diag`), 2 in
+`loft_testkit`: the parts-only case.  The append-only case is at most the 74 collections
+above (one handed on to a callee that replaces it is not unused).  So step 10b cleans
+between 33 and 107 parameters here; in the libraries and consumers that compiled, 9 `&`
+parameters are written at all.
+
+**@PLN239's 316.**  Its inventory attributes 316 run-time deciders to *"a parameter's
+rebind witness `__rbw_`"*.  `__rbw_<buf>` is the entry witness of a promoted RETURN
+BUFFER (`Variables::entry_witness_name`, `(O-Buffer)`); a parameter's rebind witness is an
+unnamed work reference (`ensure_rebind_witness`), which a count by name cannot see.  By
+caller, over the same run: the compiler's own return and work buffers ask for that
+witness at 2,698 sites in real code and 701 in tests; a written statement asks for it at
+16 in real code (the record and vector assignments above) and 190 in tests.  So the row
+counts return buffers, and what step 3 removes from @PLN239's reason R3 is those 16 and
+their tests — to be re-attributed there.
 
 ## The eight rulings against the rule
 
@@ -791,6 +862,7 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 | VP-D8 | Defect (leak) | a link to a record loop variable written whole leaves two stores unfreed at exit on the interpreter | `l03` |
 | VP-D9 | Defect (crash) | a closure that writes a scalar loop variable it captures: the interpreter panics (`fn_call_ref`), `--native` refuses the program as not carried | `f09` |
 | VP-D10 | Defect | point 1's compound write through an absent argument gives the name a record of its own, and the interpreter reports a store not freed | `n02` |
+| VP-D11 | Doc (@PLN239) | the inventory's row *"a parameter's rebind witness `__rbw_`"*, 316, counts the entry witness of promoted return buffers | [§ Measured by the compiler](#measured-by-the-compiler) |
 | VP-D6 | Doc | LOFT_DECLARATIONS.md says a plain bind of a `-> &T` call views the record and warns that changing `-> T` to `-> &T` turns callers' binds into views; the bind copies (@C181), as the rule's table needs | `r01` |
 | VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; that holds only where the variable is not used after it (`d10`).  Where it is, the variable is a copy from its bind and that write is lost too, as `(H-Materialise)` says | `d02`, `d03`, `d10` |
 | VP-M2 | Messages | five diagnostics give a mechanism as their reason — a slower access, a frame, an allocation, a capture by value — where a rule of meaning is the reason | [§ What `&` expresses](#what--expresses) |
@@ -815,6 +887,8 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 - **Measured, point 8**: `l01`–`l14`, the same build and backends.
 - **Measured, point 7**: `k01`–`k07`, the same build and backends.
 - **Measured, point 6**: `t01`–`t03` and `r01`, the same build and backends.
+- **Counted by the compiler**: [§ Measured by the compiler](#measured-by-the-compiler),
+  with what it did not compile.
 - **Counted, as upper bounds**: the census rows, as said above them.
 - **Assumed**: every *under the rule* answer that is not marked run; the cost of V1 in
   point 5, which rests on C24-R1's own reading of `writes_vector`; that an operator's

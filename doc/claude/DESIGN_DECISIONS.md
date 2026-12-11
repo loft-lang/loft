@@ -43,6 +43,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C159](DESIGN_DECISIONS_VALUES.md#c159--a-field-that-would-contain-its-host-is-laid-out-out-of-line-with-an-inline-fields-values) — A field that would contain its host is laid out out of line, with an inline field's values
 - [C160](DESIGN_DECISIONS_VALUES.md#c160--e-discharges-a-τ-with-no-default-the-value-or-a-halt-that-names-it) — `e!` discharges a `τ?` with no default: the value, or a halt that names it
 - [C171](DESIGN_DECISIONS_VALUES.md#c171--a-null-text-is-an-identity-never-a-content) — A null text is an identity, never a content
+- [C198](DESIGN_DECISIONS_VALUES.md#c198--a-value-struct-parameter-is-the-arguments-value--is-the-link) — A value-struct parameter is the argument's value; `&` is the link
 
 ## Binding, ownership and closures — [DESIGN_DECISIONS_OWNERSHIP.md](DESIGN_DECISIONS_OWNERSHIP.md)
 

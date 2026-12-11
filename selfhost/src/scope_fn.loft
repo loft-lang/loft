@@ -8,6 +8,7 @@
 
 use ir;
 use own;
+use binds;
 
 // `u16::MAX`: no variable, no scope.
 pub NONE = 65535;
@@ -227,9 +228,10 @@ pub fn names_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: variables/mod.rs fn is_compiler_generated
+// port: variables/mod.rs fn is_compiler_generated — a value-struct parameter's shadow is the
+// parameter's own variable (`is_value_param_shadow`).
 pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
-  fn_label(f, v).starts_with("_")
+  fn_label(f, v).starts_with("_") && !binds::is_value_param_shadow(f, v)
 }
 
 // port: variables/mod.rs fn label (`@FR-B-Name`) — the name when the compiler made it, empty
@@ -650,6 +652,27 @@ pub fn promoted_from(f: ir::Function, v: integer) -> integer {
     }
   }
   -1
+}
+
+// port: variables/mod.rs fn param_record_readers — `@FR-R-Rebind`, `@FR-F-ParamValue`: the
+// variables that may read parameter `p`'s record when a caller hands it in as the return buffer:
+// `p`, its store viewers, and a shadow of `p` (`__tp_<name>`) with its viewers, whose reads are
+// reads of `p`'s record once `ir_param_value_copy` drops the copy.
+pub fn param_record_readers(f: ir::Function, p: integer) -> vector<integer> {
+  readers = viewers_of(f, p, true);
+  if !readers.contains(p) {
+    readers += [p];
+  }
+  for v in 0..count(f) {
+    if promoted_from(f, v) == p {
+      for w in viewers_of(f, v, true) + [v] {
+        if !readers.contains(w) {
+          readers += [w];
+        }
+      }
+    }
+  }
+  readers
 }
 
 // port: variables/mod.rs fn add_join_owners — `tmp` may instead deliver the stores `owners` hold.

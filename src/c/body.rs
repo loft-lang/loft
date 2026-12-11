@@ -13184,7 +13184,6 @@ const OP_REF: &[&str] = &[
     "OpStoreBufOnly",
     "OpChildRecInPlace",
     "OpChildRec",
-    "OpCopyClosure",
     "OpCoroutineRetain",
     "OpWalkVec",
 ];

@@ -93,32 +93,6 @@ pub fn get_ref(v1: state::DbRef, fld: integer) -> state::DbRef {
   }
 }
 
-// `Stores::copy_closure_record`: a closure record of type `tp` copied, the captures it owns —
-// its fields of the owned-reference shape — given records of their own.
-pub fn copy_closure(self: state::State, src: state::DbRef, tp: integer) -> state::DbRef {
-  self.load_table();
-  shape = -1;
-  for t in self.types {
-    if t.name == "dbref" {
-      shape = t#index;
-    }
-  }
-  owned: vector<integer> = [];
-  match self.types[tp]?.parts[0] {
-    PtStruct { fields } => {
-      for f in fields {
-        if f.content == shape {
-          owned += [f.position];
-        }
-      }
-    }
-    _ => {}
-  }
-  io: vector<integer> = [state::NULL_STORE, 0, 0];
-  crt::copy_closure(io, tp, src.store_nr, src.rec, src.pos, owned);
-  out_ref(io)
-}
-
 // A native `natives::light` carries, called by `OpStaticCall`'s arm on the stack as it stands.
 pub fn light_call(self: state::State, h: integer, idx: integer) {
   if h == natives::N_STACK_TRACE {

@@ -199,7 +199,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   viewed: vector<integer> = [];
   viewed_uncopied: vector<integer> = [];
   ow_walk(s, b, code, f, minted, viewed, viewed_uncopied);
-  builds = scope_capture_builds::capture_build_backings(b, s.ops.set_dbref, f, code, s.views_to_materialise);
+  builds = scope_capture_builds::capture_build_backings(s, b, s.ops.set_dbref, f, code, s.views_to_materialise);
   any_capture = false;
   for v in 0..scope_fn::count(f) {
     if scope_fn::is_captured(f, v) {

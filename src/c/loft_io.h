@@ -309,17 +309,25 @@ static size_t loft_win_prefix(loft_cx *cx, loft_str raw, char *pfx, size_t *plen
  * drive without a root (`C:x`) is refused, as `PathText::program` refuses it. */
 static char *loft_normalize(loft_cx *cx, loft_str raw, const char *base, int check) {
     size_t blen = strlen(base);
-    char *out = (char *) malloc(blen + raw.len + 3);
-    if (!out) { fputs("loft: out of memory\n", stderr); abort(); }
+    char *out = loft_path_take(cx, blen + raw.len + 3);
     if (raw.len == 0) {
         strcpy(out, base);
         return out;
     }
-    /* The names, each in `parts` from the offset in `at`; the Windows prefix in `pfx`. */
-    char *parts = (char *) malloc(raw.len + 1);
-    size_t *at = (size_t *) malloc((raw.len + 2) * sizeof *at);
-    char *pfx = (char *) malloc(raw.len + 1);
-    if (!parts || !at || !pfx) { fputs("loft: out of memory\n", stderr); abort(); }
+    /* The names, each in `parts` from the offset in `at`; the Windows prefix in `pfx`: in this
+     * frame up to its room, else kept blocks (plans/244 C1). */
+    char parts_room[256], pfx_room[256];
+    size_t at_room[96];
+    size_t parts_n = raw.len + 1, at_n = (raw.len + 2) * sizeof(size_t), pfx_n = raw.len + 1;
+    char *parts = (char *) loft_scratch(cx, parts_room, sizeof parts_room, parts_n);
+    size_t *at = (size_t *) loft_scratch(cx, at_room, sizeof at_room, at_n);
+    char *pfx = (char *) loft_scratch(cx, pfx_room, sizeof pfx_room, pfx_n);
+#define LOFT_NORM_END()                                    \
+    do {                                                   \
+        loft_scratch_end(cx, parts, parts_room, parts_n); \
+        loft_scratch_end(cx, at, at_room, at_n);          \
+        loft_scratch_end(cx, pfx, pfx_room, pfx_n);       \
+    } while (0)
     size_t plen = 0, i = 0;
     int rooted;
 #if defined(_WIN32)
@@ -330,10 +338,8 @@ static char *loft_normalize(loft_cx *cx, loft_str raw, const char *base, int che
                           "it is relative to drive %c:'s current directory, which no other platform has",
                           pfx[0]);
         loft_log_refusal_once(cx, raw, why, (size_t) wl);
-        free(parts);
-        free(at);
-        free(pfx);
-        free(out);
+        LOFT_NORM_END();
+        loft_path_free(cx, out);
         return 0;
     }
 #else
@@ -353,10 +359,8 @@ static char *loft_normalize(loft_cx *cx, loft_str raw, const char *base, int che
         if (why) {
             loft_log_refusal_once(cx, raw, why, why_len);
             free(why);
-            free(parts);
-            free(at);
-            free(pfx);
-            free(out);
+            LOFT_NORM_END();
+            loft_path_free(cx, out);
             return 0;
         }
         if (n == 2 && name[0] == '.' && name[1] == '.') {
@@ -388,9 +392,8 @@ static char *loft_normalize(loft_cx *cx, loft_str raw, const char *base, int che
         o += used - 1;
     }
     out[o] = 0;
-    free(parts);
-    free(at);
-    free(pfx);
+    LOFT_NORM_END();
+#undef LOFT_NORM_END
     return out;
 }
 
@@ -438,18 +441,24 @@ static int loft_name_fold_eq(loft_cx *cx, const char *a, size_t an, const char *
  * with the entries of its directory. */
 static char *loft_case_clash(loft_cx *cx, const char *full) {
     size_t len = strlen(full);
-    char *existing = (char *) malloc(len + 2);
-    if (!existing) { fputs("loft: out of memory\n", stderr); abort(); }
+    /* Both names in this frame up to its room, else kept blocks (plans/244 C1). */
+    char ex_room[512], m_room[256];
+    size_t ex_n = len + 2, m_n = 0;
+    char *existing = (char *) loft_scratch(cx, ex_room, sizeof ex_room, ex_n);
     memcpy(existing, full, len + 1);
     char *missing = 0;
     while (!loft_path_exists(cx, existing)) {
         char *slash = strrchr(existing, '/');
         /* The walk ends at the root: where even `/` cannot be stat'ed (WASI reaches only its
          * pre-opened directories), no prefix exists to compare spellings against. */
-        if (!slash || (slash == existing && existing[1] == 0)) { free(existing); free(missing); return 0; }
-        free(missing);
-        missing = (char *) malloc(strlen(slash + 1) + 1);
-        if (!missing) { fputs("loft: out of memory\n", stderr); abort(); }
+        if (!slash || (slash == existing && existing[1] == 0)) {
+            loft_scratch_end(cx, existing, ex_room, ex_n);
+            if (missing) loft_scratch_end(cx, missing, m_room, m_n);
+            return 0;
+        }
+        if (missing) loft_scratch_end(cx, missing, m_room, m_n);
+        m_n = strlen(slash + 1) + 1;
+        missing = (char *) loft_scratch(cx, m_room, sizeof m_room, m_n);
         strcpy(missing, slash + 1);
         if (slash == existing) slash[1] = 0; else *slash = 0;
     }
@@ -594,8 +603,8 @@ static char *loft_case_clash(loft_cx *cx, const char *full) {
             }
         }
     }
-    free(existing);
-    free(missing);
+    loft_scratch_end(cx, existing, ex_room, ex_n);
+    if (missing) loft_scratch_end(cx, missing, m_room, m_n);
     if (!why.len) return 0;
     loft_push_char(cx, &why, 0);
     return why.p;
@@ -610,7 +619,7 @@ static char *loft_resolve(loft_cx *cx, loft_str raw) {
         if (why) {
             loft_log_refusal_once(cx, raw, why, strlen(why));
             free(why);
-            free(full);
+            loft_path_free(cx, full);
             return 0;
         }
     }
@@ -622,7 +631,7 @@ static char *loft_resolve(loft_cx *cx, loft_str raw) {
 static loft_text loft_given(loft_cx *cx, const char *path) {
     char *p = loft_normalize(cx, loft_lit(cx, path, strlen(path)), "", 0);
     loft_text t = loft_text_own(cx, loft_lit(cx, p, strlen(p)));
-    free(p);
+    loft_path_free(cx, p);
     return t;
 }
 
@@ -1016,7 +1025,7 @@ static uint8_t loft_get_file(loft_cx *cx, loft_ref f) {
         return 0;
     }
     int r = loft_fill_file(cx, f, path);
-    free(path);
+    loft_path_free(cx, path);
     return (uint8_t) r;
 }
 
@@ -1028,7 +1037,7 @@ static void loft_get_file_text(loft_cx *cx, loft_ref f, loft_text *out) {
     char *path = loft_file_path(cx, f);
     if (!path) return;
     FILE *h = loft_fopen(path, "rb");
-    if (!h) { free(path); return; }
+    if (!h) { loft_path_free(cx, path); return; }
     char buf[4096];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, h)) > 0) loft_push(cx, out, buf, n);
@@ -1039,7 +1048,7 @@ static void loft_get_file_text(loft_cx *cx, loft_ref f, loft_text *out) {
                 "f#read(n)` (or `BigEndian`); see the loft-write skill § File I/O.\n", path, (unsigned long) out->len);
         out->len = 0;
     }
-    free(path);
+    loft_path_free(cx, path);
 }
 
 /* Is a write or read through this File in little-endian order (its format LittleEndian)? */
@@ -1058,7 +1067,7 @@ static void loft_write_file(loft_cx *cx, loft_ref f, const loft_text *bytes) {
         char *path = loft_file_path(cx, f);
         int64_t size = 0;
         next = path && loft_stat(cx, path, &size) != 0 ? size : 0;
-        free(path);
+        loft_path_free(cx, path);
     }
     loft_file_set_long(cx, f, 8, next);
     loft_fh h;
@@ -1066,11 +1075,11 @@ static void loft_write_file(loft_cx *cx, loft_ref f, const loft_text *bytes) {
     if (!loft_file_get(cx, f, LOFT_OPEN_CREATE, &h, &path)) {
         if (!path) fputs("file open error: the path is refused\n", stderr);
         else loft_file_open_error(cx, path);
-        free(path);
+        loft_path_free(cx, path);
         return;
     }
     if (path && format == 5) *loft_at(cx, loft_store_of(cx, f), f.rec, f.pos + 32) = 1;
-    free(path);
+    loft_path_free(cx, path);
     /* Unbuffered, as the interpreter's `write_all` is: another handle on the path reads it.  A
      * file only readable fails here, and the position moves on as though it had been written. */
     if (bytes->len && !loft_fh_write(cx, h, bytes->p, bytes->len, next)) fputs("file write error\n", stderr);
@@ -1095,10 +1104,10 @@ static int64_t loft_read_file_in(loft_cx *cx, loft_ref f, int64_t n, int text, i
     char *path;
     if (!loft_file_get(cx, f, LOFT_OPEN_EXISTING, &h, &path)) {
         loft_file_open_error(cx, path);
-        free(path);
+        loft_path_free(cx, path);
         return -1;
     }
-    free(path);
+    loft_path_free(cx, path);
     /* The buffer grows with the bytes that arrive, never to the count asked for: a count read
      * from the file itself (a length prefix) asks for what it likes, and what the file holds
      * bounds what is kept (State::read_file). */
@@ -1150,7 +1159,7 @@ static int64_t loft_size_file(loft_cx *cx, loft_ref f) {
     char *path = loft_file_path(cx, f);
     int64_t size = 0;
     int kind = path ? loft_stat(cx, path, &size) : 0;
-    free(path);
+    loft_path_free(cx, path);
     return kind == 0 ? LOFT_NULL : size;
 }
 
@@ -1196,7 +1205,7 @@ static uint8_t loft_truncate_file(loft_cx *cx, loft_ref f, int64_t size) {
         free(buf);
     }
 #endif
-    free(path);
+    loft_path_free(cx, path);
     return (uint8_t) ok;
 }
 
@@ -1229,7 +1238,7 @@ static char *loft_path_key(loft_cx *cx, const char *path) {
 #endif
     char *joined = loft_normalize(cx, loft_lit(cx, path, strlen(path)), cwd, 0);
     char *key = loft_normalize(cx, loft_lit(cx, joined, strlen(joined)), "", 0);
-    free(joined);
+    loft_path_free(cx, joined);
     return key;
 }
 
@@ -1254,7 +1263,7 @@ static int64_t loft_fs_delete(loft_cx *cx, loft_str raw) {
         code = loft_is_dir(cx, path) ? LOFT_FS_IS_DIRECTORY : loft_fs_code(cx, e);
     }
 #endif
-    free(path);
+    loft_path_free(cx, path);
     return code;
 }
 
@@ -1267,8 +1276,8 @@ static int64_t loft_fs_move(loft_cx *cx, loft_str from, loft_str to) {
          * deletion, which on Windows lets the file be renamed (`loft_fh_open`). */
         code = loft_rename(cx, a, b) == 0 ? LOFT_FS_OK : loft_fs_code(cx, errno);
     }
-    free(a);
-    free(b);
+    loft_path_free(cx, a);
+    loft_path_free(cx, b);
     return code;
 }
 
@@ -1283,12 +1292,10 @@ static int64_t loft_fs_mkdir(loft_cx *cx, loft_str raw, int all) {
      * directory, as the interpreter answers it. */
     if (!path[0]) {
         if (!raw.len && !all) {
-            free(path);
+            loft_path_free(cx, path);
             return loft_fs_code(cx, ENOENT);
         }
-        char *dot = (char *) realloc(path, 2);
-        if (!dot) { fputs("loft: out of memory\n", stderr); abort(); }
-        path = dot;
+        /* A resolved path's block holds at least three bytes (`loft_normalize`). */
         path[0] = '.';
         path[1] = 0;
     }
@@ -1300,7 +1307,7 @@ static int64_t loft_fs_mkdir(loft_cx *cx, loft_str raw, int all) {
             if (mkdir(path, 0777) != 0 && errno != EEXIST) {
                 *p = '/';
                 code = loft_fs_code(cx, errno);
-                free(path);
+                loft_path_free(cx, path);
                 return code;
             }
             *p = '/';
@@ -1325,7 +1332,7 @@ static int64_t loft_fs_mkdir(loft_cx *cx, loft_str raw, int all) {
             if (loft_wcall(path, _wmkdir) != 0 && errno != EEXIST) {
                 *p = '/';
                 code = loft_fs_code(cx, errno);
-                free(path);
+                loft_path_free(cx, path);
                 return code;
             }
             *p = '/';
@@ -1339,7 +1346,7 @@ static int64_t loft_fs_mkdir(loft_cx *cx, loft_str raw, int all) {
 #else
     (void) all;
 #endif
-    free(path);
+    loft_path_free(cx, path);
     return code;
 }
 
@@ -1358,7 +1365,7 @@ static int64_t loft_fs_rmdir(loft_cx *cx, loft_str raw) {
     else if (errno == EACCES || errno == EPERM) code = LOFT_FS_PERMISSION_DENIED;
     else if (errno == ENOTEMPTY || errno == EEXIST) code = LOFT_FS_NOT_EMPTY;
 #endif
-    free(path);
+    loft_path_free(cx, path);
     return code;
 }
 
@@ -1480,7 +1487,7 @@ static uint8_t loft_get_dir(loft_cx *cx, loft_str raw, loft_ref v, uint32_t size
         free(names[i]);
     }
     free(names);
-    free(dir);
+    loft_path_free(cx, dir);
     return 1;
 }
 
@@ -1677,7 +1684,7 @@ static void loft_de6(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n
 static loft_ref loft_read_bytes(loft_cx *cx, loft_str raw) {
     char *path = loft_resolve(cx, raw);
     FILE *h = path ? loft_fopen(path, "rb") : 0;
-    free(path);
+    loft_path_free(cx, path);
     if (!h) return loft_ref_null(cx);
     /* A vector counts its elements in 32 bits: a file with more bytes than that is refused by
      * its size, before a byte of it is read — the capacity check refuses the count held at the
@@ -1744,23 +1751,25 @@ static void loft_unmap(void *bytes, size_t n) {
  * interpreter's `memmap2` does there: read into a store of its own instead, the bytes reached a
  * library call beside a vector of another store through that other store (`Stores::bridge_args`
  * copies a FOREIGN vector into the store the library is handed, and only a foreign one).
- * The mapping trusts other programs not to change the file while the vector lives (@C197). */
+ * The mapping trusts other programs not to change the file while the vector lives (@C197).
+ * It is shared, as `memmap2` maps it: a read of a page the file no longer holds then faults on
+ * every POSIX host, where a private map on macOS goes on answering the bytes it already read. */
 static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
 #if defined(_WIN32)
     char *path = loft_resolve(cx, raw);
     if (!path) return loft_ref_null(cx);
     struct _stat64 st;
     if (loft_wstat64(path, &st) != 0 || (uint64_t) st.st_size > UINT32_MAX) {
-        free(path);
+        loft_path_free(cx, path);
         return loft_ref_null(cx);
     }
     if (st.st_size == 0 || !(st.st_mode & _S_IFREG)) {
-        free(path);
+        loft_path_free(cx, path);
         return loft_read_bytes(cx, raw);
     }
     size_t n = (size_t) st.st_size;
     wchar_t *wp = loft_wpath(path);
-    free(path);
+    loft_path_free(cx, path);
     /* GENERIC_READ, shared for reading, writing and deletion, OPEN_EXISTING. */
     void *h = CreateFileW(wp, 0x80000000ul, 7ul, 0, 3ul, 0x80ul, 0);
     free(wp);
@@ -1775,7 +1784,7 @@ static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
     char *path = loft_resolve(cx, raw);
     if (!path) return loft_ref_null(cx);
     int fd = open(path, O_RDONLY);
-    free(path);
+    loft_path_free(cx, path);
     if (fd < 0) return loft_ref_null(cx);
     struct stat st;
     if (fstat(fd, &st) != 0 || (uint64_t) st.st_size > UINT32_MAX) {
@@ -1787,13 +1796,13 @@ static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
         return loft_read_bytes(cx, raw);
     }
     size_t n = (size_t) st.st_size;
-    void *map = mmap(0, n, PROT_READ, MAP_PRIVATE, fd, 0);
+    void *map = mmap(0, n, PROT_READ, MAP_SHARED, fd, 0);
     close(fd);
     if (map == MAP_FAILED) return loft_ref_null(cx);
 #endif
 #if defined(_WIN32) || defined(LOFT_POSIX_HOST)
-    loft_fowner *o = (loft_fowner *) malloc(sizeof *o);
-    if (!o) { fputs("loft: out of memory\n", stderr); abort(); }
+    size_t o_got;
+    loft_fowner *o = (loft_fowner *) loft_tp_take(cx, LOFT_FOWNER_CAP, &o_got);
     o->refs = 1;
     o->bytes = map;
     o->n = n;
@@ -1820,7 +1829,7 @@ static uint8_t loft_write_bytes(loft_cx *cx, loft_str raw, loft_ref v) {
     char *path = loft_resolve(cx, raw);
     if (!path) return 0;
     FILE *h = loft_fopen(path, "wb");
-    free(path);
+    loft_path_free(cx, path);
     if (!h) return 0;
     int64_t n = loft_vec_len(cx, v);
     int ok = 1;
@@ -1841,10 +1850,10 @@ static uint8_t loft_write_text_raw(loft_cx *cx, loft_ref f, loft_str v) {
     char *path;
     if (!loft_file_get(cx, f, start == LOFT_NULL ? LOFT_OPEN_EMPTY : LOFT_OPEN_CREATE, &h, &path)) {
         if (path) fprintf(stderr, "loft: cannot create a file for writing: %s — write skipped\n", strerror(errno));
-        free(path);
+        loft_path_free(cx, path);
         return 0;
     }
-    free(path);
+    loft_path_free(cx, path);
     if (start == LOFT_NULL) start = 0;
     int ok = !v.len || loft_fh_write(cx, h, v.p, v.len, start);
     loft_file_put(cx, h);
@@ -1872,7 +1881,7 @@ static loft_ref loft_list_dir(loft_cx *cx, loft_str raw) {
         }
         free(names);
     }
-    free(dir);
+    loft_path_free(cx, dir);
     return r;
 }
 
@@ -1887,14 +1896,14 @@ static int64_t loft_mtime(loft_cx *cx, loft_str raw) {
     struct _stat64 st;
     if (path && loft_wstat64(path, &st) == 0 && st.st_mtime > 0) t = (int64_t) st.st_mtime;
 #endif
-    free(path);
+    loft_path_free(cx, path);
     return t;
 }
 
 static uint8_t loft_is_dir_at(loft_cx *cx, loft_str raw) {
     char *path = loft_resolve(cx, raw);
     uint8_t r = (uint8_t) (path && loft_is_dir(cx, path));
-    free(path);
+    loft_path_free(cx, path);
     return r;
 }
 
@@ -1907,7 +1916,7 @@ static uint8_t loft_is_symlink_at(loft_cx *cx, loft_str raw) {
     struct stat st;
     r = (uint8_t) (path && lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
 #endif
-    free(path);
+    loft_path_free(cx, path);
     return r;
 }
 
@@ -1915,7 +1924,7 @@ static uint8_t loft_is_file_at(loft_cx *cx, loft_str raw) {
     char *path = loft_resolve(cx, raw);
     int64_t size;
     uint8_t r = (uint8_t) (path && loft_stat(cx, path, &size) == 1);
-    free(path);
+    loft_path_free(cx, path);
     return r;
 }
 

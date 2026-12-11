@@ -298,28 +298,12 @@ fn refuse_shared_capture_in_tuple(e: el::El, vars: el_vars::Vars, items: vector<
 }
 
 // port: vectors.rs tuple_member_fn_local — `@FR-L-CapKeep`, `@FR-T-Cons`: a fn member that brings
-// a closure record no local names (a copy of a field's closure, a call's closure) is bound to a fn
-// local first, `___tuple_fn_N`, which owns the record as `g = h.f` and `g = mkf()` do; the member
-// names that local.  Null for any other member (a lambda, a local, a field with no closure).
+// a closure record no local names (a call's closure) is bound to a fn local first,
+// `___tuple_fn_N`, which owns the record as `g = mkf()` does; the member names that local.  Null
+// for any other member (a lambda, a local; a struct field's closure is refused at the read,
+// `@FR-L-FieldCall`).
 fn tuple_member_fn_local(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   src = match el_ir::unspan(x.code) {
-    NdBlock { block } => {
-      if block[0].name != "fn_ref_field_read" {
-        return null;
-      }
-      cp = el_ex_object::copied_field_closure(e, vars, x);
-      copied = match el_ir::unspan(cp.code) {
-        NdBlock { block: cb } => len(cb[0].operators) == 2 && match el_ir::unspan(cb[0].operators[1]!) {
-          NdCall { def_nr: cd, args: _ } => el::def(e, cd).name == "OpCopyClosure",
-          _ => false
-        },
-        _ => false
-      };
-      if !copied {
-        return null;
-      }
-      cp.code
-    },
     NdCall { def_nr: cd, args: _ } => {
       if el::def(e, cd).def_type != el::DT_FUNCTION || !(el_types::base(el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 }) is TyFunction) {
         return null;

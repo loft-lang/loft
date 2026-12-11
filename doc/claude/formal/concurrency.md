@@ -143,7 +143,10 @@ one of the points named here.
                 worker, which the compiler checks and the runtime relies on.
   (C-Adopt)     a worker's results cross back on its STARTER, after the join, one worker at a
                 time: rows taken into the starter's table with their stores (`H-Copy` for the
-                rest); everything else the worker made ends with its context.
+                rest); everything else the worker made ends with its context, except the
+                memory it allocates from — its text pool, kept blocks and arena block, which hold
+                no value — which its starter keeps and hands to the worker it starts in the same
+                place of its next loop.
   (C-Nest)      a worker that starts workers is their starter: `C-Own`, `C-Shared` and `C-Adopt`
                 apply to it unchanged.  Two `par` loops that run at once — siblings in one `par`,
                 loops in two `parallel` arms, a loop nested in a worker — share no context and no

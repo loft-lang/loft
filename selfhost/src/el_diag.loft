@@ -923,11 +923,11 @@ fn walk_fn_syn_diags(
       }
       // `@FR-I-After`, `@FR-I-Index` (C23-R9, C23-R11): `#next` is no position, and a File's
       // offset is `#offset` — `#index` is the loop's.
+      // (`#next` on anything but a File is decided where its type is known: `c#next` steps a
+      // cursor, and on any other value `el_ex_null::var_attr` refuses it, naming `#after`.)
       if attr == "next" {
         if is_file {
           el::diag_error(cx, at, "`{var}#next` is a loop's word; the position the next read or write lands at in a File is `{var}#after`");
-        } else {
-          el::diag_error(cx, at, "`{var}#next` is no longer a position: the byte offset after the item last taken is `{var}#after` (`t[{var}#index..{var}#after]`); `#next` is kept for the step of a cursor");
         }
       } else if attr == "index" && is_file && !st.loop_vars.contains(var) {
         el::diag_error(cx, at, "`{var}#index` is a loop's word; where the last read started in a File is `{var}#offset`");
@@ -1333,6 +1333,13 @@ pub fn int_alias_name(tp: ir::TypeT) -> text {
 // import cure and the importer's note), an operator form called by name, the registry's
 // packages — keep the refusal rather than answer differently.
 pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
+  // `Data::import_cure`'s first rung (`@C98`): a bare `use lib;` of a library that passes the
+  // name on brings in only the `lib::` qualifier.
+  q = if is_var { "" } else { bare_use_provider(e, name) };
+  if q != "" {
+    el::diag_error(e, at, "Unknown function {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`");
+    return;
+  }
   other = false;
   for d in e.b.data.definitions {
     if d.name == "n_{name}" && d.source != e.source && d.source != el::STD_SOURCE {
@@ -1359,6 +1366,73 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
   } else {
     el::diag_error(e, at, "Unknown function {name}");
   }
+}
+
+// `typedef::actual_types_deferred`'s report of a type nothing declared: the import cure, the
+// cross-language alias, the nearest declared type name, else "Undefined type".  The rungs this
+// port does not take — another library passing the name on (`hidden_import_provider`,
+// `unimported_provider`) and the registry's packages — keep the refusal (false); true where it
+// was reported, the stub then skipped by every later sweep.
+pub fn undefined_type(e: el::El, d: integer) -> boolean {
+  name = el::def(e, d).name;
+  q = bare_use_provider(e, name);
+  msg = if q != "" { "Undefined type {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`" } else { "" };
+  if msg == "" {
+    for x in e.b.data.definitions {
+      if x.name == name && x.source != el::def(e, d).source && x.def_type != el::DT_UNKNOWN && x.pub_visible {
+        return false;
+      }
+      // A generic's type variable left as a stub is this port's gap, not the program's error.
+      if (x.name == name || x.name.starts_with("{name}#")) && el_types::is_type_var_placeholder(e, x#index) {
+        return false;
+      }
+    }
+    alias = match name { "int" => "integer", "u64" => "integer", "long" => "integer", "double" => "float", "f32" => "single", "str" => "text", "string" => "text", "bool" => "boolean", "char" => "character", _ => "" };
+    cands: vector<text> = [];
+    if alias == "" {
+      for x in e.b.data.definitions {
+        kind = x.def_type == el::DT_STRUCT || x.def_type == el::DT_ENUM || x.def_type == el::DT_ENUM_VALUE || x.def_type == el::DT_TYPE;
+        if kind && !x.name.starts_with("__") && x.name != "Self" && len(x.name) > 1 {
+          cands += [x.name];
+        }
+      }
+    }
+    sug = if alias != "" { alias } else { diagnostics::suggest_similar_capped(name, cands) };
+    msg = if sug != "" { "Undefined type {name} — did you mean '{sug}'?" } else { "Undefined type {name}" };
+  }
+  pos = el::def(e, d).position;
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", msg, pos.file, pos.line, pos.pos);
+  e.speculative += [d];
+  true
+}
+
+// `Data::bare_use_provider`: the qualifier of a library this file `use`s bare (no `*`, no names)
+// that passes `name` on, or "".
+fn bare_use_provider(e: el::El, name: text) -> text {
+  for pi in e.applied_imports {
+    if pi.for_source == e.source && !pi.star && len(pi.names) == 0 && pi.lib_source >= 0 {
+      for x in el::exported_names(e, pi.lib_source) {
+        if x.key == name || x.key == "n_{name}" {
+          return qualifier_of(e, pi.lib_source);
+        }
+      }
+    }
+  }
+  ""
+}
+
+// `Data::qualifier_of`: the `use` name a source is known by, a one-segment one first, shortest.
+fn qualifier_of(e: el::El, source: integer) -> text {
+  best = "";
+  for u in e.use_names {
+    if u.source == source {
+      better = best == "" || (best.contains("::") && !u.name.contains("::")) || (best.contains("::") == u.name.contains("::") && len(u.name) < len(best));
+      if better {
+        best = u.name;
+      }
+    }
+  }
+  best
 }
 
 // `Parser::report_unknown_var`'s rungs for a name nothing binds: a variable of this function

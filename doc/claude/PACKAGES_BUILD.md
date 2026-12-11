@@ -92,7 +92,7 @@ compression may vary across libraries.
 | Pattern | Discovered? |
 |---------|-------------|
 | `#test` before `fn foo()` | yes (zero-param, marked) |
-| `fn test_foo()`, unmarked | this release only, in a file that marks no test — with `test-by-name` advice |
+| `fn test_foo()`, unmarked | only as any zero-param function is, in a file with no test at all — the name gives nothing |
 | `fn main()` | only in a file with no test at all (then every zero-param function is an entry point) |
 | `fn helper(x: integer)` | no — has parameters |
 | `fn count() -> iterator<integer>` | no — returns an iterator |

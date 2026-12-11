@@ -361,7 +361,10 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
     return;
   }
   c = p!.v;
-  if scope_fn::is_compiler_generated(f, c) && !((cgen_types::base(tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) {
+  // `@FR-B-Copy` — a TUPLE the lowering made for the author's own (a destructure's copy, a
+  // parameter's shadow): a member read off it is the author's projection (loft#2880).
+  made_tuple = (cgen_types::base(tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
+  if scope_fn::is_compiler_generated(f, c) && !((cgen_types::base(tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
     return;
   }
   for o in out {

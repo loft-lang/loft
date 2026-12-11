@@ -73,6 +73,9 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/arg_copy");
     crate::opt::arg_copy::rewrite_program(data);
     laps.lap("arg_copy");
+    crate::timeout::checkpoint_phase("close/param_value_copy");
+    crate::opt::param_value_copy::rewrite_program(data);
+    laps.lap("param_value_copy");
     crate::timeout::checkpoint_phase("close/value_record");
     crate::value_record::rewrite_program(data, database);
     laps.lap("value_record");

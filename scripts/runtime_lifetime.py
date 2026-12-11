@@ -57,13 +57,18 @@ MECHANISMS = [
      r"free_protect|loft_protect\b|loft_unprotect|protect_store_frees"),
     ("M9", "generator argument holds",
      r"frame_holds|hold_for_frame|release_frame_hold|(\.|->)orphaned\b|\borphaned:"),
-    ("M10", "generator frame holds", r"OpCoroutineRetain|loft_gen_free|fn free_coroutine|\.holds\b[^(]"),
+    # `.holds` only on the run-time holders: a generator slot (`cx->gens[i]`), the coroutine
+    # table (`run`) and a frame (`frame`, `f`).  The static analyses' own `holds` maps (the scope
+    # pass, the store records and their heap graphs) decide nothing at run time.
+    ("M10", "generator frame holds",
+     r"OpCoroutineRetain|loft_gen_free|fn free_coroutine|(gens\[[^]]*\]|\brun|\bframe|\bf)\.holds\b[^(]"),
     ("M11", "fn-ref return hand-up table",
      r'fnref_bufs|hand_up_returned|fnref_borrowed_return|loft_fnref_(minted|mint|hold|adopt|release)'
      r'|"OpFreeRefOrHandUp"|"OpFreeRefUnlessEntry"'),
     # M12, the liveness skips that mask a defect, has no pattern: read the diff for them.
-    ("M13", "allocator parking (slice carriers, fn-ref and work-text parks, the text pool)",
-     r"loft_slice_(give|take)|loft_park_(put|take)|loft_wpark_(take|put)|loft_tp_(take|give)"),
+    ("M13", "allocator parking (slice carriers, fn-ref and work-text parks, the text pool, kept blocks)",
+     r"loft_slice_(give|take)|loft_park_(put|take)|loft_wpark_(take|put)|loft_tp_(take|give)"
+     r"|loft_keep_(take|give)"),
     ("M14", "hash entry ownership flip", r"loft_hash_owns_entries|hash::owns_entries|hash_owns_entries|fn owns_entries\b"),
     ("M15", "referenced mark",
      # the field's reads and its C twin; `data.rs`'s `referenced` map is another thing

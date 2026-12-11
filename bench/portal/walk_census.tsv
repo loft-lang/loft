@@ -16,7 +16,6 @@ selfhost/bench/bgen_check.loft	call_ref	lib/loft_opt/src/opt_ranged_call.loft	n_
 selfhost/bench/bgen_check.loft	call_ref	lib/loft_opt/src/opt_text_borrow.loft	n_any_escapes	n#index
 selfhost/bench/bgen_check.loft	call_ref	lib/loft_opt/src/opt_text_borrow.loft	n_text_escapes_with	a#index
 selfhost/bench/bgen_check.loft	move_callee	lib/loft_opt/src/opt_non_sentinel.loft	n_proven_params	h#index
-selfhost/bench/bgen_check.loft	move_param	lib/loft_opt/src/opt_decode_structure_scan.loft	n_consumer_call	a#index
 selfhost/bench/bgen_check.loft	move_param_type_unknown	lib/loft_vm/src/state.loft	t_5State_push_hidden	hb#index
 selfhost/bench/fill_census.loft	call_ref	lib/loft_ir/src/own.loft	n_walk	x#index
 selfhost/bench/fill_census.loft	call_ref	lib/loft_ir/src/own.loft	n_walk_all	x#index
@@ -54,7 +53,6 @@ selfhost/bench/run_image_run.loft	call_ref	lib/loft_opt/src/opt_ranged_call.loft
 selfhost/bench/run_image_run.loft	call_ref	lib/loft_opt/src/opt_text_borrow.loft	n_any_escapes	n#index
 selfhost/bench/run_image_run.loft	call_ref	lib/loft_opt/src/opt_text_borrow.loft	n_text_escapes_with	a#index
 selfhost/bench/run_image_run.loft	move_callee	lib/loft_opt/src/opt_non_sentinel.loft	n_proven_params	h#index
-selfhost/bench/run_image_run.loft	move_param	lib/loft_opt/src/opt_decode_structure_scan.loft	n_consumer_call	a#index
 selfhost/bench/run_image_run.loft	move_param_type_unknown	lib/loft_vm/src/state.loft	t_5State_push_hidden	hb#index
 selfhost/bench/run_kernel.loft	call_ref	lib/loft_ir/src/own.loft	n_walk	x#index
 selfhost/bench/run_kernel.loft	call_ref	lib/loft_ir/src/own.loft	n_walk_all	x#index
@@ -87,8 +85,9 @@ selfhost/compare/scoped.loft	call_ref	lib/loft_opt/src/opt_ranged_call.loft	n_wa
 selfhost/compare/scoped.loft	call_ref	lib/loft_opt/src/opt_text_borrow.loft	n_any_escapes	n#index
 selfhost/compare/scoped.loft	call_ref	lib/loft_opt/src/opt_text_borrow.loft	n_text_escapes_with	a#index
 selfhost/compare/scoped.loft	move_callee	lib/loft_opt/src/opt_non_sentinel.loft	n_proven_params	h#index
-selfhost/compare/scoped.loft	move_param	lib/loft_opt/src/opt_decode_structure_scan.loft	n_consumer_call	a#index
+selfhost/compare/scoped.loft	move_param	lib/loft_ir/src/lower.loft	n_recheck_join_witnesses	i#index
 selfhost/compare/scoped.loft	move_param	selfhost/src/scope_scan_set.loft	n_note_lift_viewers	l#1#index
+selfhost/compare/scoped.loft	move_param	selfhost/src/store_records_ends.loft	n_end_held	h#index
 selfhost/compare/scoped.loft	move_param	selfhost/src/store_records_eval.loft	n_consume_val	sk#index
 selfhost/cover/run_program.loft	call_ref	lib/loft_ir/src/own.loft	n_walk	x#index
 selfhost/cover/run_program.loft	call_ref	lib/loft_ir/src/own.loft	n_walk_all	x#index

@@ -386,6 +386,32 @@ fn receiver_spelling(key: text) -> text {
   key[2 + digits..2 + digits + n]
 }
 
+// Does `set` carry a method of this source on the receiver `d` is declared on — the incumbent
+// `definition_key` carried into a library's set?
+fn carries_own_receiver(e: el::El, set: integer, d: integer) -> boolean {
+  vp = visible_params(e, d);
+  if len(vp) == 0 {
+    return false;
+  }
+  recv = identity(e, vp[0]!);
+  for a in el::def(e, set).attributes {
+    match el_types::base(a.typedef[0] ?? ir::TyVoid) {
+      TyRoutine { n: r } => {
+        // (A member this image holds no definition of yet — the legacy route's set comes from
+        // the compiler's image — is no definition of this source.)
+        if r != d && e.b.data.definitions[r] != null && el::def(e, r).source == e.source {
+          rp = visible_params(e, r);
+          if len(rp) > 0 && identity(e, rp[0]!) == recv {
+            return true;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
 fn carries(e: el::El, set: integer, d: integer) -> boolean {
   for a in el::def(e, set).attributes {
     if (a.typedef[0] ?? ir::TyVoid) == ir::TyRoutine { n: d } {
@@ -401,11 +427,20 @@ fn carries(e: el::El, set: integer, d: integer) -> boolean {
 pub fn join(e: el::El, name: text, d: integer) {
   set = own_set(e, name);
   dn = el::def(e, d).name;
+  // `Data::add_fn` joins an overload to `def_nr(name)`'s set: where a library holds it
+  // (`compare`, over `Release`'s two), `definition_key` carried this source's incumbent there and
+  // keyed the newcomer by its full spelling, so the newcomer joins that set too.
+  if set < 0 && dn.starts_with("t_") {
+    lib = el::def_nr(e, name);
+    if lib >= 0 && el::def(e, lib).def_type == el::DT_DYNAMIC && carries_own_receiver(e, lib, d) {
+      set = lib;
+    }
+  }
   if set >= 0 && (dn.starts_with("f_") || dn.starts_with("t_")) && !carries(e, set, d) {
     vp = visible_params(e, d);
     recv_id = if dn.starts_with("t_") && len(vp) > 0 { identity(e, vp[0]!) } else { "" };
     plain_recv_key = recv_id != "" && dn == "t_{len(recv_id)}{recv_id}_{name}";
-    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_"), _ => false } { 1 }]) > 0;
+    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => e.b.data.definitions[rn] != null && (el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_")), _ => false } { 1 }]) > 0;
     if plain_recv_key && !has_free_or_same_recv {
       return;
     }
@@ -1842,6 +1877,13 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
   }
 }
 
+// `report_mixed_returns`' `shown`: a definition's signature and what it returns.
+fn returns_shown(e: el::El, name: text, d: integer) -> text {
+  rt = el::def(e, d).returned[0] ?? ir::TyVoid;
+  amp = if el::def(e, d).returned_ref && !(el_types::base(rt) is TyRefVar) { "&" } else { "" };
+  "{overload_signature(e, name, d)} -> {amp}{source_type_name(e, rt)}"
+}
+
 pub fn overload_signature(e: el::El, fn_name: text, r: integer) -> text {
   params = [for a in el::def(e, r).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }];
   vars: vector<text> = [];
@@ -2102,7 +2144,12 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   for m in every {
     if identity(e, el::def(e, m).returned[0] ?? ir::TyVoid) != identity(e, ret)
       || el::def(e, m).returned_ref != ret_ref {
-      el::refuse(e, "a call decided by variant whose members answer different types");
+      // `report_mixed_returns`: the dispatcher is one function with one return type, so two
+      // definitions it chooses between that return different ones are the program's error.
+      if !e.first_pass {
+        call_s = join([for rt in args { source_type_name(e, rt) }], ", ");
+        el::diag_error(e, -1, "`{name}({call_s})` is decided by the runtime variant, but its definitions return different types — {returns_shown(e, name, leaves[0]!)} and {returns_shown(e, name, m)}; give them one return type, or call with a value held at the variant");
+      }
       return -1;
     }
     if el::def(e, m).returned_const {

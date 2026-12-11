@@ -494,8 +494,9 @@ q.x = 99;          // p.points[0].x is still 1 — no aliasing
   loop reuses the slot).
 - **Non-null.**  A value struct is inline bytes with no null sentinel: `value struct?` is a
   compile error, and every value struct must be initialised (there is no null value struct).
-- **Method params stay zero-copy.**  `self` / `both` on a value-struct method is passed by
-  reference (no copy); the copy only happens when you *bind* a value struct out of a view.
+- **A parameter is a value too.**  A plain value-struct parameter, `self` included, holds the
+  argument's value: a write to it stays in the callee, and `&Point` is how a function changes
+  the caller's point.  A callee that only reads its parameter gets it with no copy.
 
 Use a `value struct` for small wrapper types that must be as cheap as the raw field they wrap
 (e.g. `DateTime { ms: integer }`, `Point`, `Color`) — where the copy semantics of a scalar are

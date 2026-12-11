@@ -7617,30 +7617,15 @@ use a separate collection or add after the loop"
         // the CALLER's record; the next `k.cb` read hit poisoned memory
         // (d_nr = 0xDEADBEEF, the issue_313 cross-fn shape).  `skip_free` is
         // the established borrowed-fn-ref carrier (the vector-element read
-        // path marks its `__fn_ref_tmp` the same way).
-        //
-        // `@FR-B-Copy`, `@FR-L-CapKeep` — and where the field holds a closure record, the bind
-        // is a COPY of it instead (loft#2273): the local owns its own record, released by its
-        // own scope end, and an overwrite of the field or a release of the host leaves it alone.
+        // path marks its `__fn_ref_tmp` the same way).  Only a field that holds no closure
+        // record reaches here: a bind of one that does is refused at the read
+        // (`@FR-L-FieldCall`).
         if op == "="
             && var_nr != u16::MAX
             && matches!(&s_type, Type::Function(..))
             && matches!(code.unspan(), Value::Block(b) if b.name == "fn_ref_field_read")
         {
-            if let Some(copy) = self.fn_ref_field_copy(code) {
-                *code.unspan_mut() = copy;
-                // Pass 1 has no layout to tell a split field by, and marked the view there.
-                self.vars.clear_skip_free(var_nr);
-                // …and the copy depends on nothing: the host's dep the read carried would make
-                // the local a view of it, which a rebind then declines to release.  Pass 1 left
-                // that dep on the slot, and a bind only ever adds deps, so the slot is cleared
-                // here as `rebuild_call_deps` clears a call result's.
-                s_type = s_type.without_deps();
-                let own = self.vars.tp(var_nr).without_deps();
-                self.vars.set_type(var_nr, own);
-            } else {
-                self.vars.set_skip_free(var_nr);
-            }
+            self.vars.set_skip_free(var_nr);
         }
         // loft#1585 — the same for a generator handle read out of a field or an element
         // (`h = t.g`, `h = tasks[i]`): a VIEW of a member (`(B-View)`, `(H-View-Drop)`), so
@@ -11414,7 +11399,44 @@ use a separate collection or add after the loop"
         crate::parser::vectors::boxed_cell_def(&shadow_tp, &self.data)
             .and_then(|cell| self.boxed_cell_alloc_and_set(shadow, cell, Value::Var(original)))
             .or_else(|| self.tuple_param_seed(ops, shadow, original))
+            .or_else(|| self.value_param_seed(shadow, original))
             .unwrap_or_else(|| v_set(shadow, Value::Var(original)))
+    }
+
+    /// `@FR-F-ParamValue` (@C198) — the entry seed of a value-struct parameter's shadow: its
+    /// own record, a copy of the argument's (`shadow = null; OpDatabase; OpCopyRecord`), so a
+    /// write through the parameter stays in the callee and a write to the argument's place by
+    /// another route leaves it.  A `V?` parameter's copy is made only where the argument is
+    /// present: a copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`, loft#1472).
+    /// `opt::param_value_copy` drops the copy where no call of the function can write a store.
+    pub(super) fn value_param_seed(&mut self, shadow: u16, original: u16) -> Option<Value> {
+        let tp = self.vars.tp(original).clone();
+        if !self.is_value_param(&tp) {
+            return None;
+        }
+        let Type::Reference(d, _) = *tp.base() else {
+            return None;
+        };
+        let kt = i32::from(self.data.def(d).known_type());
+        let mint = self.cl("OpDatabase", &[Value::Var(shadow), Value::Int(kt)]);
+        let copy = self.cl(
+            "OpCopyRecord",
+            &[Value::Var(original), Value::Var(shadow), Value::Int(kt)],
+        );
+        let fill = if tp.peel_optional().1 {
+            vec![v_if(
+                self.cl("OpConvBoolFromRef", &[Value::Var(original)]),
+                Value::Insert(vec![mint, copy]),
+                Value::Null,
+            )]
+        } else {
+            vec![mint, copy]
+        };
+        Some(Value::Insert(
+            std::iter::once(v_set(shadow, Value::Null))
+                .chain(fill)
+                .collect(),
+        ))
     }
 
     /// `@FR-F-ParamTuple` — the entry seed of tuple shadow `shadow` of parameter `original`,
@@ -11462,6 +11484,14 @@ use a separate collection or add after the loop"
     /// Does a by-value tuple of this type hold a member a write can reach THROUGH — a record,
     /// a collection, at any tuple depth?  A `text` member is the tuple's own value
     /// (`promote_written_tuple_param`), and a scalar one is copied with the slot.
+    /// `@FR-F-ParamValue` (@C198) — is a by-value parameter of this type the callee's own value
+    /// record: a plain value struct, present or `V?` (`@FR-N-Shape`: the `?` is a presence bit
+    /// over the same record).  `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+    pub(crate) fn is_value_param(&self, tp: &Type) -> bool {
+        matches!(tp.base(), Type::Reference(d, _) if self.data.is_value_struct(*d))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_VALUE_COPY").is_some())
+    }
+
     pub(crate) fn tuple_carries_heap(tp: &Type) -> bool {
         match tp.base() {
             Type::Tuple(members) => members.iter().any(|m| {

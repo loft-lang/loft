@@ -2,7 +2,7 @@
 
 **Status: evaluated 2026-12-09; C23-R3 to C23-R8 ruled: mechanism 1 taken with its filter
 where a written name is resolved (C23-R6); mechanism 2 taken as the kind of a name in its
-type (C23-R7), after its first form (not entered) was found not to hold.  Built: C23-R5, `(I-LoopWord)` in [formal/iteration.md](../../formal/iteration.md) — an assignment, a `&` argument and a `&` link of a loop word are refused on both front ends.  C23-R6, R2 and R8, `(F-Std)` in [formal/calls.md](../../formal/calls.md): a written name reaches the stdlib's `pub` items only (`Data::written_nr`), the compiler's `def_nr` answers a private stdlib item before a program's definition of that name, the nine types and `yield_frame` are `pub` and the five lowering targets are not, `OpAdd(…)` is unknown, the `parallel_` tests ask for the stdlib's definition, and the four self-hosted calls use the `pub` surface, and the self-hosted front end takes the same lookups (`el::def_nr`, `written_nr`, `written_or_own`, `look_written`); the guard is `tests/stdlib_namespace.rs` (446 names, 99235 on both backends: the 97461 above was counted before those `pub` changes).  Held: the lower-case rule keeps exempting a program's `fn Op…` while C23-R1's old hook spelling `fn OpDrop` still compiles; both go in the release after.**  Measured on `main` at
+type (C23-R7), after its first form (not entered) was found not to hold.  Built: C23-R5, `(I-LoopWord)` in [formal/iteration.md](../../formal/iteration.md) — an assignment, a `&` argument and a `&` link of a loop word are refused on both front ends.  C23-R6, R2 and R8, `(F-Std)` in [formal/calls.md](../../formal/calls.md): a written name reaches the stdlib's `pub` items only (`Data::written_nr`), the compiler's `def_nr` answers a private stdlib item before a program's definition of that name, the nine types and `yield_frame` are `pub` and the five lowering targets are not, `OpAdd(…)` is unknown, the `parallel_` tests ask for the stdlib's definition, and the four self-hosted calls use the `pub` surface, and the self-hosted front end takes the same lookups (`el::def_nr`, `written_nr`, `written_or_own`, `look_written`); the guard is `tests/stdlib_namespace.rs` (446 names, 99235 on both backends: the 97461 above was counted before those `pub` changes).  Built 2026-12-11, after the daily release of 2026-12-10: a program's `fn Op…` is refused for its capitals, with `retired-operator-function` naming the operator to write where one backs the name (`Parser::refuse_op_named_function`, `(Op-Std)`).**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The companion of
 [c23-named-hooks.md](c23-named-hooks.md), which holds the definitions the compiler calls by
 their name; the cells are in [probes/c23-named-hooks/](probes/c23-named-hooks/) (`inside/`,
@@ -14,7 +14,7 @@ after" or "until a release carries it" may go once a daily build carries the ste
 build for C23: after it the libraries' direction is settled, and the held steps continue on
 2026-12-11 —
 the lower-case exemption for a program's `fn Op…` (C23-R6), which goes with
-C23-R1's old hook spelling.
+C23-R1's old hook spelling (built that day).
 
 ## The question, and the goal it serves
 

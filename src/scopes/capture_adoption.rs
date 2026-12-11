@@ -604,6 +604,19 @@ fn strip_borrowed_displaced_releases(
         data.def_nr("OpFreeRefIfDistinct"),
     );
     fn strip(v: &mut Value, vars: &Function, offs: &HashMap<u32, Vec<i32>>, gd: u32, fi: u32) {
+        // The release of slot `o` of the record `holder` reads: the build's local `w`, or —
+        // in a fn field's write, `fn_ref_field_set` — the record IN the field, which the
+        // write's leading ops read in its place (`parser::closures`), so any holder there.
+        let release_of = |then: &Value, w: Option<u16>, slots: &[i32]| {
+            let Value::Call(d, args) = then.unspan() else {
+                return false;
+            };
+            *d == fi
+                && matches!(args.first().map(Value::unspan),
+                    Some(Value::Call(g, ga)) if *g == gd
+                        && w.is_none_or(|w| matches!(ga.first().map(Value::unspan), Some(Value::Var(x)) if *x == w))
+                        && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(o)) if slots.contains(o)))
+        };
         if let Value::Block(bl) = v.unspan_mut()
             && bl.name == "fn_ref_with_closure"
             && let Some(Value::FnRef(_, w, _)) = bl.operators.last().map(Value::unspan)
@@ -612,13 +625,40 @@ fn strip_borrowed_displaced_releases(
         {
             let w = *w;
             bl.operators.retain(|op| {
-                let Value::If(_, then, _) = op.unspan() else { return true };
-                let Value::Call(d, args) = then.unspan() else { return true };
-                !(*d == fi
-                    && matches!(args.first().map(Value::unspan),
-                        Some(Value::Call(g, ga)) if *g == gd
-                            && matches!(ga.first().map(Value::unspan), Some(Value::Var(x)) if *x == w)
-                            && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(o)) if slots.contains(o))))
+                let Value::If(_, then, _) = op.unspan() else {
+                    return true;
+                };
+                !release_of(then, Some(w), slots)
+            });
+        }
+        // loft#2884 — a fn field's write: the release is `{ free; detach }` there, and the
+        // borrowed slot keeps both, the store and its place in the record the cascade reads.
+        if let Value::Block(bl) = v.unspan_mut()
+            && matches!(
+                bl.name,
+                "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE
+            )
+            && let Some(slots) = bl.operators.iter().find_map(|op| match op.unspan() {
+                Value::Set(w, rhs) if matches!(rhs.unspan(), Value::Call(..)) => {
+                    match vars.tp(*w).base() {
+                        Type::Reference(r, _) if vars.name(*w).starts_with("___clos_") => {
+                            offs.get(r)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+        {
+            bl.operators.retain(|op| {
+                let Value::If(_, then, _) = op.unspan() else {
+                    return true;
+                };
+                let first = match then.unspan() {
+                    Value::Insert(ops) => ops.first().unwrap_or(then),
+                    _ => then,
+                };
+                !release_of(first, None, slots)
             });
         }
         v.for_each_child_mut(&mut |c| strip(c, vars, offs, gd, fi));
@@ -1541,6 +1581,79 @@ pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32
     out
 }
 
+/// loft#2885, `@FR-L-CapOwn` — the closure record TYPES built IN a fn field of a local struct
+/// (`W = OpChildRec(OpGetField(h, …), …)`) that this frame passes to a function.  The callee
+/// may write the field again and release the record it replaces (`@FR-L-CapOwn`'s "whichever
+/// outlives the other"): that record then ends inside the callee, while the frame still names
+/// the locals it captured, so it must borrow them.  A host the frame returns, or one that is
+/// itself an argument, is left out: its record leaves with it and takes the release over.
+pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value) -> HashSet<u32> {
+    let child_rec = data.def_nr("OpChildRec");
+    let get_field = data.def_nr("OpGetField");
+    let copy_record = data.def_nr("OpCopyRecord");
+    let mut host_of: Vec<(u16, u16)> = Vec::new();
+    let mut handed: HashSet<u16> = HashSet::default();
+    // A struct literal nested in another is built in a temporary and copied into its field
+    // (`OpCopyRecord({…; tmp}, o.h, _)`): the copy's record lives in `o`, so the temporary is
+    // handed wherever `o` is.
+    let mut copied_into: Vec<(u16, u16)> = Vec::new();
+    let mut sources: Vec<u16> = Vec::new();
+    code.walk(&mut |n| match n.unspan() {
+        Value::Set(w, rhs) if function.label(*w).starts_with("___clos_") => {
+            if let Value::Call(d, args) = rhs.unspan()
+                && *d == child_rec
+                && let Some(Value::Call(g, gargs)) = args.first().map(Value::unspan)
+                && *g == get_field
+                && let Some(h) = gargs.first().and_then(Value::base_var)
+            {
+                host_of.push((*w, h));
+            }
+        }
+        Value::Call(d, args) if *d == copy_record && args.len() > 1 => {
+            let src = match args[0].unspan() {
+                Value::Block(bl) => bl.operators.last().and_then(Value::base_var),
+                other => other.base_var(),
+            };
+            if let (Some(src), Some(dst)) = (src, args[1].base_var()) {
+                copied_into.push((src, dst));
+            }
+        }
+        Value::Call(d, args) if !data.def(*d).is_operator() && !data.is_drop_function(*d) => {
+            // The host itself, a `&` to it (`OpCreateStack(h)`) or a place inside it (`h.inner`):
+            // each lets the callee reach the field.
+            handed.extend(args.iter().filter_map(Value::base_var));
+        }
+        Value::Return(inner) => collect_return_sources(inner, data, &mut sources),
+        _ => {}
+    });
+    if host_of.is_empty() {
+        return HashSet::default();
+    }
+    if let Some(tail) = last_non_free_result(std::slice::from_ref(code), data) {
+        collect_return_sources(tail, data, &mut sources);
+    }
+    // A host copied into a struct the frame returns leaves with it; one copied into a handed
+    // struct is handed.  Followed to a fixed point over the copies, which are few.
+    for _ in 0..copied_into.len() {
+        for &(src, dst) in &copied_into {
+            if sources.contains(&dst) && !sources.contains(&src) {
+                sources.push(src);
+            }
+            if handed.contains(&dst) {
+                handed.insert(src);
+            }
+        }
+    }
+    host_of
+        .into_iter()
+        .filter(|&(_, h)| handed.contains(&h) && !function.is_argument(h) && !sources.contains(&h))
+        .filter_map(|(w, _)| match function.tp(w).base() {
+            Type::Reference(r, _) => Some(*r),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Does the closure record held by local `v` itself leave the frame — the record's own STORE,
 /// handed out as a fn-ref value through the return or a `&fn(…)` link?  The frame does not
 /// free such a record.  A record whose contents were CLAIMED into a delivered struct does not
@@ -1893,6 +2006,13 @@ pub(super) fn record_adopts_capture(
     record: u32,
     a: usize,
 ) -> bool {
+    // loft#2885 — a record built in a fn field of a struct this frame hands to a call: the
+    // callee may write the field again and release this record while the frame still names
+    // what it captured, so the record does not outlive the capture's owner and borrows —
+    // a `__cell_` the frame reads through as well.
+    if builds.handed_host.contains(&record) && crate::keys::handed_host_borrows() {
+        return false;
+    }
     // A `__cell_<T>` boxes a mutated scalar or text capture specifically for this
     // closure, making the record its sole owner regardless of how the original
     // binding was reached — provided this frame actually declares that binding.

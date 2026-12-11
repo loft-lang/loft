@@ -138,6 +138,9 @@ pub struct El {
   // `Data::source`: 0 the standard library, 1 the program
   pub source: integer,
   pub first_pass: boolean,
+  // `Parser`'s step lowering (C23-R9): `c#next` reaches the step a written `next(c)` would, and
+  // only the written call is refused (`el_ex_null::refuse_step_by_name`).
+  pub stepping: boolean,
   // The struct context's variable table (`Parser::vars` while a struct is read): every field
   // default of the file is lowered in it, so a default's work ref takes the NEXT index of the
   // whole pass — the dep a unit-variant default keeps names that index (`@FR-F-Default-Field`).
@@ -381,6 +384,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     names: [],
     source: if default { STD_SOURCE } else { MAIN_SOURCE },
     first_pass: true,
+    stepping: false,
     default: default,
     context: -1,
     line: 0,

@@ -773,7 +773,7 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::Handof
   // already end: a view both reach keeps the disturbance's message.
   holds_droppable = false;
   for v in f.variables {
-    if !holds_droppable && opt_vr_leaves::owns_droppable(b, v.type_def[0] ?? ir::TyVoid) {
+    if !holds_droppable && owns_droppable_settled(b, v.type_def[0] ?? ir::TyVoid) {
       holds_droppable = true;
     }
   }
@@ -805,7 +805,7 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::Handof
     amp = !scope_fn::fn_label(f, view).starts_with("_plink") && !scope_fn::fn_label(f, view).starts_with("__vplace") && (f.variables[view]!.amp_link || is_place_link(f, view));
     nm = scope_fn::written_name(f, view);
     vt = f.variables[view]!.type_def[0] ?? ir::TyVoid;
-    drops = opt_vr_leaves::owns_droppable(b, vt);
+    drops = owns_droppable_settled(b, vt);
     copy_event = d.cause == scope_view_walk::WRITTEN || d.cause == scope_view_walk::WRITTEN_THROUGH;
     if (!amp && !drops) || (amp && copy_event) {
       continue;
@@ -905,4 +905,15 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_hand
     }
   }
   out
+}
+
+// `@FR-H-View-Drop` — the refusal asks after the parse unit settled every fn field, so a struct
+// whose closure captured a store owns a droppable (loft#2879).  `LOFT_NO_SETTLED_REFUSAL=1`
+// asks the unsettled answer (`Parser::check_reshape_under_reference`).
+fn owns_droppable_settled(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  if env_variable("LOFT_NO_SETTLED_REFUSAL") != null {
+    opt_vr_leaves::owns_droppable_unsettled(b, t)
+  } else {
+    opt_vr_leaves::owns_droppable(b, t)
+  }
 }

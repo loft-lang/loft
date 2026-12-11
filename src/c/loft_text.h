@@ -146,6 +146,23 @@ static char *loft_tp_take(loft_cx *cx, size_t cap, size_t *got) {
     if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
     return p;
 }
+/* plans/244 C2 for the small classes — a class's pool is as deep as the most blocks the program
+ * gives back at once: a give that finds it full deepens it, so a recursion that holds more texts
+ * of one size than LOFT_TP_DEPTH stops asking the OS heap for them once it has been that deep.
+ * The array grows only at a new high-water mark, and a class keeps at most LOFT_TP_GROW_BYTES
+ * (or LOFT_TP_DEPTH blocks, whichever is more): what it holds is bounded by both. */
+static int loft_tp_deepen(loft_cx *cx, int c) {
+    size_t most = LOFT_TP_GROW_BYTES >> (c + 4);
+    if (most < LOFT_TP_DEPTH) most = LOFT_TP_DEPTH;
+    if (cx->tp_cap[c] >= most) return 0;
+    size_t cap = cx->tp_cap[c] ? (size_t) cx->tp_cap[c] * 2 : LOFT_TP_DEPTH;
+    if (cap > most) cap = most;
+    char **b = (char **) realloc(cx->tp_blocks[c], cap * sizeof *b);
+    if (!b) return 0;
+    cx->tp_blocks[c] = b;
+    cx->tp_cap[c] = (unsigned) cap;
+    return 1;
+}
 static void loft_tp_give(loft_cx *cx, char *p, size_t cap) {
 #ifdef LOFT_TP_OFF
     free(p);
@@ -156,7 +173,7 @@ static void loft_tp_give(loft_cx *cx, char *p, size_t cap) {
         return;
     }
     int c = loft_tp_class(cx, cap);
-    if (c >= 0 && cx->tp_n[c] < LOFT_TP_DEPTH) {
+    if (c >= 0 && (cx->tp_n[c] < cx->tp_cap[c] || loft_tp_deepen(cx, c))) {
         cx->tp_blocks[c][cx->tp_n[c]++] = p;
         return;
     }
@@ -415,6 +432,26 @@ static void *loft_scratch_grow(loft_cx *cx, void *p, void *room, size_t had, siz
  * kept (plans/244 C2), the frame's goes with the frame. */
 static void loft_scratch_end(loft_cx *cx, void *p, const void *room, size_t size) {
     if (p != room) loft_keep_give(cx, p, size);
+}
+
+/* A resolved path's buffer (plans/244 F9): a path whose block is asked at up to `LOFT_PATH_ROOM`
+ * bytes takes a block of exactly that size from the text pool, a longer one a heap block of its
+ * own.  `loft_path_free` tells the two apart by the path's length, which is below the room only
+ * where the block is at least that size, so each block goes back where it can be used again.  A
+ * block is an ordinary heap block, so one released with `free` is still right, only not reused;
+ * the one rule for a holder is that it never moves the path into a smaller block. */
+#define LOFT_PATH_ROOM 4096
+static char *loft_path_take(loft_cx *cx, size_t need) {
+    size_t got;
+    char *p = need <= LOFT_PATH_ROOM ? loft_tp_take(cx, LOFT_PATH_ROOM, &got) : (char *) malloc(need);
+    if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
+    p[0] = 0;
+    return p;
+}
+static void loft_path_free(loft_cx *cx, char *p) {
+    if (!p) return;
+    if (strlen(p) < LOFT_PATH_ROOM) loft_tp_give(cx, p, LOFT_PATH_ROOM);
+    else free(p);
 }
 
 /* A text as a NUL-terminated C string the caller frees: what a `#c` binding's `const char *`

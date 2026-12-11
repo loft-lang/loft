@@ -282,21 +282,6 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   b = el_ex_assign::parse_block(e, vars, body, "return from block", result);
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
-  // A function value read off a field and ANSWERED takes a copy of the field's closure record,
-  // as one bound to a local does (`(B-View)`).
-  if !e.first_pass && el_types::base(result) is TyFunction {
-    match b.code {
-      NdBlock { block: fb } => {
-        fbl = fb[0]!;
-        if len(fbl.operators) > 0 {
-          ft = el_ex_object::copied_field_closure(e, vars, ex(fbl.operators[-1]!, b.tp));
-          fbl.operators[-1] = ft.code;
-          b = ex(ir::NdBlock { block: [fbl] }, b.tp);
-        }
-      },
-      _ => {}
-    }
-  }
   // (What the body itself answers, before any delivery: a short lambda with no declared
   // result takes it, loft#945.)
   vars.tail_tp = [b.tp];
@@ -585,9 +570,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     vm_tail = match body_tail(code) { NdBlock { block: lvmb } => lvmb[0].name == "vector_match", _ => false };
     for tv in el_types::deps(b.tp) {
       pa = if vars.vars[tv]!.argument { attr_nr(el::def(e, e.context), el_vars::name_of(vars, tv)) } else { -1 };
+      // (A local of another record than the result — a `[a, ..]` binding of a nullable element
+      // — is no buffer, `ls_can_be_record_buffer`: the tail is copied into a work ref that grows
+      // instead, `lambda_view_grow` below.)
       if pa >= 0 && !ds.contains(pa) {
         ds += [pa];
-      } else if pa < 0 && vm_tail && el_types::base(result) is TyReference && !ls_views_local(e, vars, [tv]) && el_ex_copy::views_an_argument(vars, tv) {
+      } else if pa < 0 && vm_tail && el_types::base(result) is TyReference && !ls_views_local(e, vars, [tv]) && el_ex_copy::views_an_argument(vars, tv) && ls_can_be_record_buffer(e, vars, [tv], result) {
         for gd in el_types::deps(el_vars::tp(vars, tv)) {
           gpa = if gd >= 0 && gd < len(vars.vars) && vars.vars[gd]!.argument && !hidden_param(e, vars, gd) { attr_nr(el::def(e, e.context), el_vars::name_of(vars, gd)) } else { -1 };
           if gpa >= 0 && !ds.contains(gpa) {
@@ -708,6 +696,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // `MaterializeView` for a lambda's tail that reads a capture (`return_views_a_capture`): the
   // record belongs to the frame that built the closure, so it is copied into the late buffer
   // behind its null test, the result borrowing the buffer.
+  lam_copied = false;
   if lambda && !e.first_pass && rb >= 0 && e.closure_var >= 0 && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) {
     cc = el_ex_deliver::capture_tail_copy(e, vars, code, rb);
     if cc == null {
@@ -715,10 +704,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
     if cc != null {
       code = cc!;
+      lam_copied = true;
     } else if el_ex_deliver::ncc_over_capture(e, code) {
       nc = el_ex_deliver::ncc_capture_copy(e, vars, code, rb);
       if nc != null {
         code = nc!;
+        lam_copied = true;
       } else {
         el::refuse(e, "a lambda answering a `??` over its capture");
       }
@@ -726,6 +717,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   // A lambda's late buffer is delivered nothing else: its body builds the record it answers as
   // a value (`ref_return` renamed nothing on the first pass, when the lambda had no buffer).
+  // (The buffer a lambda grew on the first pass, for its `MaterializeView` below.)
+  lam_rb = if lambda { rb } else { -1 };
   if lambda {
     rb = -1;
   }
@@ -867,6 +860,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   mv_tail = !was_null_tail && (projects_into_local(e, vars, raw_tail(code), false, result is TyOptional) || reads_stored_reference(e, raw_tail(code), [])
     || (len(el_types::deps(b.tp)) == 0 && tail_is_join(raw_tail(code)) && projects_into_local(e, vars, raw_tail(code), true, true))
     || (len(el_types::deps(b.tp)) > 0 && tail_is_join(raw_tail(code)) && (bind_leaves(e, vars, raw_tail(code)) > 0 || (el_types::struct_enum_def(result) >= 0 && !(result is TyOptional))) && (ls_views_local(e, vars, el_types::deps(b.tp)) || !ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result)))
+    // (Any tail whose deps hold a local that cannot be the buffer — a record of another type,
+    // `[a, ..] => a` binding a `__nullable<S>` — on either pass: `!ls_can_be_record_buffer`.)
+    || (len(el_types::deps(b.tp)) > 0 && !ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result))
     || coalesce_view_tail(e, vars, code, b.tp, result)
     || enum_view_local_tail(e, vars, code, result)
     // (A call through a function value answers a record of no buffer this frame knows: a work
@@ -895,6 +891,22 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     if mt != null {
       code = mt!;
       mat_tail = true;
+    }
+  }
+  // The same `MaterializeView` for a LAMBDA (loft#2882): on the first pass it has no buffer, and
+  // the copy's work ref grows into its hidden parameter (`lambda_view_grow`); on the second that
+  // parameter is the buffer the tail is copied into, as a function's `__retbuf` is.  A tail its
+  // capture delivery copied already is not copied again.
+  lam_view = lambda && !lam_copied && mv_tail && expr_tail && mv_result && el_ex_copy::record_result(result) && el::def(e, e.context).def_type != el::DT_GENERIC && (if e.first_pass { lam_rb < 0 && el_ex_deliver::lambda_view_grow(e, vars, code, result) } else { lam_rb >= 0 && starts_with(el_vars::label(vars, lam_rb), "__ref_") });
+  if lam_view {
+    materialize_view_route(e, vars);
+    vars.mv_tail = true;
+    if !e.first_pass {
+      lmt = view_tail(e, vars, code, lam_rb, result);
+      if lmt != null {
+        code = lmt!;
+        mat_tail = true;
+      }
     }
   }
   // `ref_return`'s copy leg (`RetPromotion::Bind`) for a join that names locals none of which
@@ -1268,6 +1280,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             code = el_ex_deliver::stage_exits(e, vars, code, rb);
           }
         }
+      } else if el_ir::unspan(body_tail(code)) is NdCall && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 0 {
+        // `ref_return`'s `AsIs`: a call tail that borrows nothing (`ls` is empty) and takes no
+        // buffer — a template instance's answer — is returned as it is; the scope pass delivers
+        // it (`__ret_tail_N`).
       } else if !(kind == "null" && len(e.refused) > 0) {
         el::refuse(e, "a function returning a record from something other than a literal: {kind}");
       }
@@ -1781,7 +1797,9 @@ fn coalesce_bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_tp: i
   block = match el_ir::unspan(raw_tail(code)) { NdBlock { block: nb } => nb[0].name == "ncc", _ => false };
   local = false;
   for d in el_types::deps(body_tp) {
-    if d >= 0 && d < len(vars.vars) && !vars.vars[d].argument && !(starts_with(el_vars::label(vars, d), "__ncc_") && len(el_types::deps(el_vars::tp(vars, d))) == 0) {
+    // (A value-struct parameter's shadow, `__tp_<name>`, stands for the parameter: no local of
+    // the frame, and the buffer may be renamed onto it.)
+    if d >= 0 && d < len(vars.vars) && !vars.vars[d].argument && !vars.promoted_shadows.contains(d) && !(starts_with(el_vars::label(vars, d), "__ncc_") && len(el_types::deps(el_vars::tp(vars, d))) == 0) {
       local = true;
     }
   }
@@ -2569,6 +2587,15 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   vars.match_tail = was_match;
   v = if tail is NdIf { arms_rename_candidate(e, vars, code, tail) } else { rename_candidate(e, vars, code, tail) };
   vars.match_tail = false;
+  // (Arms that hand back several locals — a `??` over two value-struct parameters' shadows,
+  // `__tp_o ?? __tp_self` — leave `ref_return`'s `ls` to the tail's own type: the one local it
+  // names is renamed, as Rust's `classify_ret_promotion` does.)
+  if v == -1 && tail is NdIf && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
+    tdv = el_types::deps(vars.tail_tp[0]!)[0]!;
+    if tdv >= 0 && tdv < len(vars.vars) {
+      v = rename_candidate(e, vars, code, ir::NdVar { n: tdv });
+    }
+  }
   // An owned `??` tail (`alt(x) ?? x`) holds its call's answer in `__ncc_N` (`deps == []`): on the
   // first pass `ls` is `[__ncc_N]`, which `classify_ret_promotion` renames onto the return buffer.
   if e.first_pass && v == -1 && (tail is NdNull) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
@@ -2739,7 +2766,9 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
   };
   match x0 {
     NdVar { n } => {
-      if !vars.vars[n].argument && !starts_with(el_vars::label(vars, n), "_") && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
+      // (A parameter's shadow, `__tp_<name>`, is the program's own local under a made name:
+      // Rust's `classify_ret_promotion` renames it as it would the name it stands for.)
+      if !vars.vars[n].argument && (!starts_with(el_vars::label(vars, n), "_") || vars.promoted_shadows.contains(n)) && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
         return n;
       }
     },
@@ -3918,7 +3947,15 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
           },
           _ => {}
         }
-        ops: vector<ir::Node> = [seed];
+        // `@FR-F-ParamValue` (@C198) — a value-struct shadow is seeded with its own copy.
+        ops: vector<ir::Node> = [];
+        vseed = el_ex_base::value_param_statement(e, vars, sh, pp);
+        for vs in vseed {
+          ops += [vs];
+        }
+        if len(ops) == 0 {
+          ops += [seed];
+        }
         for op in bl.operators {
           ops += [op];
         }

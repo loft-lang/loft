@@ -1498,7 +1498,7 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
           }
         } else if el_types::base(at) is TyFunction && el_ex_object::closure_lambda_at(e, vars, fe!) >= 0 {
           // A capturing lambda: its closure record is built in the field's child slot.
-          cw = el_ex_object::closure_field_write(e, vars, d, fname, r, el_ex_object::closure_lambda_at(e, vars, fe!), x.code, at);
+          cw = el_ex_object::closure_field_write(e, vars, d, fname, r, el_ex_object::closure_lambda_at(e, vars, fe!), x.code, at, false);
           if cw == null {
             el::refuse(e, "a function-valued field given something other than a named function");
             return null;
@@ -2831,6 +2831,16 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   // (`replace_record_ref`: a stored default reading `$` reads the record built here.)
   // Assigned per arm rather than as an `if` value: a call that may answer either of two
   // parameters, as an `if`-expression arm, leaked its record on both backends (loft#2660).
+  // `@FR-D-NoEnumF`: an omitted BARE enum field has no zero to take — its 0 is its null — so
+  // the literal is the program's error (`object_init`), the field left as it is.
+  // (`JsonValue`, whose zero is `JNull`, is not carried.)
+  if (at.value[0] ?? ir::NdNull) is NdNull && !(ft is TyOptional) && match ft { TyEnum { n: oen } => !starts_with(el::def(e, oen).name, "__") && el::def(e, oen).name != "JsonValue", _ => false } {
+    if !e.first_pass {
+      tn = display_type_name(e, ft);
+      el::diag_error(e, -1, "field `{at.name}: {tn}` is an enum with no default — specify it in the constructor, give it `= <variant>`, or make it `{tn}?` (defaults null)");
+    }
+    return [];
+  }
   val = ir::NdNull;
   if !((at.value[0] ?? ir::NdNull) is NdNull) {
     val = el_ir::replace_var(at.value[0]!, 0, r);

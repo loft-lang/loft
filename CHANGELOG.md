@@ -62,8 +62,10 @@ loop walks is the loop's position, as on every other loop variable.  `f.position
 without `pub` — its operator functions (`OpAddInt`), the operator table's group names
 (`OpAdd`), and what the compiler lowers to (`struct_to_json`, `get_store_lock`,
 `parallel_for`) — is no longer in your program's namespace.  You may define a function under
-any of those names and your calls reach it; a `+`, a `:j` format, a write's `else` arm and a
-`par` loop keep using the standard library's.  A call such as `OpAdd(1, 2)` or
+a name such as `struct_to_json` and your calls reach it; a `+`, a `:j` format, a write's
+`else` arm and a `par` loop keep using the standard library's.  A function's name is lower
+case, so `fn OpAdd` is refused like `fn FooBar`, and the message names the `operator` to
+write.  A call such as `OpAdd(1, 2)` or
 `get_store_lock(x)` is now an unknown function: write `1 + 2`, or the write's `else` arm.
 A function of yours whose name starts with `parallel_` is no longer taken for a parallel
 builtin.
@@ -72,18 +74,24 @@ builtin.
 make it a test; its name means nothing, so a helper named `test_data` stays a helper.
 `loft --tests` runs the marked functions, and a program without `main` runs the same functions
 on the interpreter and in a compiled build — before, a compiled build could run fewer.  A file
-that marks no test still runs its `test_*` functions in this release, each with advice that
-`loft fix --apply` turns into the mark; from the next release only a marked function is a test.
-`loft new` writes its smoke test with the mark.
+that marks no test runs every zero-parameter function, whatever its name, so mark your tests:
+write `#test` on the line before each one.  `loft new` writes its smoke test with the mark.
+
+**A cursor steps with `#next`.**  `c#next` takes one item from a cursor — a generator, or a
+value of a type with `operator next` — and answers null past the end; `h.g#next` and
+`tasks[i]#next` step a cursor kept in a field or an element, and a generic steps its parameter
+through a bound the same way.  `next(c)` and `c.next()` are refused, naming `c#next`; `loft fix
+--apply` makes the edit.  A function of your own named `next` is unchanged, and `peek(g)` and
+`exhausted(g)` stay as they are.
 
 **A hook is an `operator`.**  The three definitions the compiler calls on its own are written
 `operator drop(self: T)`, `operator copy(self: T)` and `operator lit(self: T, s: text)` /
 `operator hole_<kind>(self: T, v: τ)`.  None is called by name — `t.drop()`, `t.OpDrop()` and
 `q.lit("x")` are refused, saying what the hook is — and `drop`, `copy` and `lit` stay free as
-names of your own.  `fn OpDrop`, `fn OpCopy` and a method `fn lit` / `fn hole_<kind>` still
-work in this release, with advice naming the `operator` to write; they stop being hooks in the
-next.  A statement built piece by piece calls an ordinary method of its own that the operator
-calls too.
+names of your own.  `fn OpDrop` and `fn OpCopy` are refused, naming the `operator` to write
+(`loft fix --apply` makes the edit); a method `fn lit` / `fn hole_<kind>` is an ordinary method,
+so write `operator lit` / `operator hole_<kind>` for a format target.  A statement built piece
+by piece calls an ordinary method of its own that the operator calls too.
 
 **A loop word is read, never written.**  `x#index = 2`, `x#count += 1`, `x#first = false`, a
 loop word passed to a `&` parameter and `i = &x#index` no longer build: they are the loop's own

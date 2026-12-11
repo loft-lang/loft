@@ -729,6 +729,83 @@ pub fn hand_on_var(st: State, x: integer?, val: Val) {
   }
 }
 
+// port: ends.rs fn holds_own — whether a store `pts` names holds, in a record's slot or through
+// a record such a slot names (a fn field's record by its `field_captures`), a store of this
+// frame live here or handed to the record that captured it.
+pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
+  queue = stores_of(pts);
+  seen: vector<integer> = [];
+  for k in queue {
+    seen = iset_add(seen, k);
+  }
+  i = 0;
+  while i < len(queue) {
+    rk = queue[i]!;
+    i += 1;
+    held: vector<integer> = [];
+    for fc in st.field_captures {
+      if pts_has(state_pts(st, fc.v), pt_store(rk)) {
+        held += stores_of(fc.pts);
+      }
+    }
+    sm = slot_map_get(st.slots, rk);
+    if sm != null {
+      for x in sm! {
+        held += stores_of(x.val.pts);
+      }
+    }
+    for k in held {
+      if iset_has(seen, k) {
+        continue;
+      }
+      info = info_of(st, k);
+      if sinfo_has(info, ST_LIVE) || (sinfo_has(info, ST_HANDED) && len(info.captured_by) > 0) {
+        return true;
+      }
+      seen = iset_add(seen, k);
+      queue += [k];
+    }
+  }
+  false
+}
+
+// port: ends.rs fn held_in_answer — the stores a call's answer `x` names holds for its callee.
+pub fn held_in_answer(st: State, x: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for k in stores_of(state_pts(st, x)) {
+    sm = slot_map_get(st.slots, k);
+    if sm != null {
+      v = slot_val_get(sm!, HELD_SLOT);
+      if v != null {
+        for h in stores_of(v!.pts) {
+          out = iset_add(out, h);
+        }
+      }
+    }
+  }
+  out
+}
+
+// port: ends.rs fn end_held — the free of `x`, whose store holds `held` for a callee: a held store
+// no path released before it (the answer's cascade) is lost with the record that held it.
+pub fn end_held(r: Run, st: State, x: integer, held: vector<integer>) {
+  for h in held {
+    got = info_get(st.stores, h);
+    if got == null || !sinfo_has(got!, ST_LIVE) {
+      continue;
+    }
+    ni = got!;
+    never_ended = !sinfo_has(ni, ST_ENDED);
+    ni.status = (ni.status & ~ST_LIVE) | ST_ENDED;
+    ni.live = [];
+    ni.alts = [];
+    st.stores = stores_put(st.stores, ni);
+    if never_ended {
+      add_finding(r, "leak", skey_site(h), "`{var_name(r, x)}` is freed and no cascade released what its record holds");
+    }
+  }
+}
+
 pub fn hand_on(st: State, val: Val) {
   uncover_all(st, val.pts);
   single = len(val.pts) == 1;
@@ -961,7 +1038,13 @@ pub fn normalize_state(r: Run, st: State) {
     if sm != null {
       for sv in sm! {
         for sk in stores_of(sv.val.pts) {
-          if slot_map_get(st.slots, sk) != null && !iset_has(named, sk) {
+          // `@FR-L-CapOwn` — a store a named record's slot holds is reachable through it, a
+          // record or not: kept once ended, a second release through another record holding it
+          // reads as the double end it is (loft#2879).
+          leaf = slot_map_get(st.slots, sk) == null;
+          if leaf && !env_on("LOFT_RECORDS_NO_SLOT_STORE_KEPT") {
+            named = iset_add(named, sk);
+          } else if !leaf && !iset_has(named, sk) {
             named = iset_add(named, sk);
             queue += [sk];
           }

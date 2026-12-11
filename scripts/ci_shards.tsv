@@ -46,7 +46,6 @@ clear_release	1.7
 clear_release_field	1.2
 closure_cell_ownership	7.6
 closure_matrix	52.7
-closure_share_use	0.2
 code_base	21.7
 codegen_emitter	344.0
 compat_floor	0.1

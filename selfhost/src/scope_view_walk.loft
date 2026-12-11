@@ -123,6 +123,9 @@ struct VW {
   cause: integer,
   via: integer,
   opaque: boolean,
+  // Set while the walk is in the arm of `if OpVectorIsNull(t.i) { t.i = v }`: that put only
+  // fills an absent member (`absent_member_fills`).
+  absent_fill: boolean,
   line: integer,
   rebound: integer,
   loop_level: integer,
@@ -298,6 +301,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     cause: RESHAPED,
     via: -1,
     opaque: false,
+    absent_fill: false,
     line: 0,
     rebound: -1,
     loop_level: 0,
@@ -595,15 +599,18 @@ fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
   before = snap(w);
   ends: vector<Snap> = [];
   returns: vector<boolean> = [];
+  fill = absent_member_fill(b, cond, t);
   for branch in [scope_fn::unspan(t), scope_fn::unspan(e)] {
     restore(w, before);
     returns += [arm_returns(branch)];
+    w.absent_fill = fill && len(ends) == 0;
     match branch {
       NdBlock { block } => scoped(w, b, block[0].operators),
       NdInsert { items } => scoped(w, b, items),
       NdIf => walk_stmt(w, b, branch),
       _ => leaf(w, b, branch)
     }
+    w.absent_fill = false;
     ends += [snap(w)];
   }
   if returns[0]! && !returns[1]! {
@@ -612,6 +619,29 @@ fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
     restore(w, ends[0]!);
   } else {
     restore(w, merge(ends[0]!, ends[1]!));
+  }
+}
+
+// port: view_walk.rs fn absent_member_fills — `@FR-B-Copy`, `@FR-B-Disturb`: the `if` is
+// `if OpVectorIsNull(t.i) { t.i = v }`, whose put only fills an absent member and so releases
+// nothing.  `LOFT_NO_ABSENT_FILL=1` reads the put as a reassignment again.
+fn absent_member_fill(b: ir::Bundle, cond: ir::Node, t: ir::Node) -> boolean {
+  if env_variable("LOFT_NO_ABSENT_FILL") != null {
+    return false;
+  }
+  match scope_fn::unspan(cond) {
+    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpVectorIsNull" && len(args) == 1 {
+      match scope_fn::unspan(args[0]!) {
+        NdTupleGet { var: gv, idx: gi } => match scope_fn::unspan(t) {
+          NdTuplePut { var: pv, idx: pi } => pv == gv && pi == gi,
+          _ => false
+        },
+        _ => false
+      }
+    } else {
+      false
+    },
+    _ => false
   }
 }
 
@@ -1028,7 +1058,10 @@ fn note_established(w: VW, v: integer) {
   t = opt_names::peel_link(scope_fn::tp(w.f, v));
   rec = match t { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
   coll = match t { TyVector => true, TyHash => true, TySorted => true, TyIndex => true, TyRadix => true, TyTrie => true, _ => false };
-  if rec || coll {
+  // `@FR-B-Copy` — a tuple holding a record or collection: a new tuple releases what its
+  // members held, so a view of a member ends (loft#2880).
+  tup = match t { TyTuple { elems } => any_dbref(elems), _ => false };
+  if rec || coll || tup {
     // `shake` — every open view of the variable, at any depth (`Reassigned`).
     w.cause = REASSIGNED;
     w.via = -1;
@@ -1040,6 +1073,26 @@ fn record_typed(f: ir::Function, v: integer) -> boolean {
   match scope_fn::base(scope_fn::tp(f, v)) {
     TyReference => true,
     TyEnum { is_ref } => is_ref,
+    TyTuple => true,
+    _ => false
+  }
+}
+
+// `data::is_dbref` over a tuple's members.
+fn any_dbref(elems: vector<ir::TypeT>) -> boolean {
+  for m in elems {
+    if is_dbref_type(m) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_dbref_type(t: ir::TypeT) -> boolean {
+  match t {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector => true, TyHash => true, TySorted => true, TyIndex => true, TyRadix => true, TyTrie => true,
     _ => false
   }
 }
@@ -1075,10 +1128,21 @@ fn established(w: VW, b: ir::Bundle, n: ir::Node) {
         },
         NdBlock => match scope_fn::unspan(opt_vr_shape::tail(rhs)) { NdVar { n: src } => record_typed(w.f, src), _ => false },
         NdInsert => match scope_fn::unspan(opt_vr_shape::tail(rhs)) { NdVar { n: src } => record_typed(w.f, src), _ => false },
+        NdTuple => true,
         _ => false
       };
       if establishes {
         note_established(w, var);
+      }
+    },
+    NdTuplePut { var: t, idx } => {
+      if in_range(w, t) && !w.absent_fill {
+        match opt_names::peel_link(scope_fn::tp(w.f, t)) {
+          TyTuple { elems } => if idx >= 0 && idx < len(elems) && is_dbref_type(elems[idx]!) {
+            note_established(w, t);
+          },
+          _ => {}
+        }
       }
     },
     _ => {}
@@ -1709,6 +1773,13 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
           _ => { cur = next; },
         }
       },
+      // `@FR-B-Copy` — a tuple local's member is a place inside the tuple, as a field is inside
+      // a record (loft#2880).  The member index is not added: two members read as one place.
+      NdTupleGet { var: t } => if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null {
+        return VPlace { v: t, f: field, depth: elems };
+      } else {
+        return null;
+      },
       _ => return null,
     }
   }
@@ -2119,7 +2190,10 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
     return;
   }
   c = p!.v;
-  if scope_fn::is_compiler_generated(f, c) && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) {
+  // `@FR-B-Copy` — a TUPLE the lowering made for the author's own (a destructure's copy, a
+  // parameter's shadow): a member read off it is the author's projection (loft#2880).
+  made_tuple = (cgen_types::base(scope_fn::tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
+  if scope_fn::is_compiler_generated(f, c) && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
     return;
   }
   for o in out {
@@ -2620,6 +2694,30 @@ fn shake_written_by_calls(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
 }
 
+// port: view_walk.rs `shake_places`' byte ranges — a write at `wf` covering `span` bytes, `depth`
+// element reads below its root, against view `e`: at the same record level the two ranges, a
+// write deeper than the view lands inside one of its slots, one shallower covers the view's.
+fn write_overlaps(w: VW, b: ir::Bundle, e: Entry, wf: integer, depth: integer, span: integer) -> boolean {
+  dv = if (w.view_depth[e.view] ?? -1) < 0 { 0 } else { w.view_depth[e.view]! };
+  vs = if depth >= dv { view_size(w, b, e.view) } else { 1 };
+  ws = if depth > dv { 1 } else { span };
+  e.f == ANY || wf == ANY || (e.f < wf + ws && wf < e.f + vs)
+}
+
+// port: view_walk.rs fn view_size — the bytes of the record view `v` names; unknown reads as
+// everything.
+fn view_size(w: VW, b: ir::Bundle, v: integer) -> integer {
+  d = own::heap_def_nr(scope_fn::base(scope_fn::tp(w.f, v))) ?? -1;
+  if d < 0 || d >= len(b.data.definitions) {
+    return ANY;
+  }
+  type_size(b, b.data.definitions[d]!.known_type)
+}
+
+fn type_size(b: ir::Bundle, kt: integer) -> integer {
+  if kt < 0 || kt >= len(b.types) { ANY } else { b.types[kt]!.size }
+}
+
 // `@FR-B-Copy` — shake plain binds whose place `stmt` writes inline by another route (`a.left.key = 9` after `ka = a.left`).
 fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
   if !w.copy_rule_on || !has_any_plain_bind(w) {
@@ -2630,10 +2728,13 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
     NdCall { def_nr, args } => {
       nm = scope_args::def_name(b, def_nr);
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+      // The bytes the write covers (`place_writes`): a field set one, a whole record its size.
+      span = 1;
       if nm == "OpCopyRecord" && len(args) == 3 {
         raw = int_arg(args, 2);
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
           p = arg_place(b, args, 1);
+          span = type_size(b, raw!);
         }
       } else if nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpClearVector" || nm == "OpChildRecInPlace" || nm == "OpNewRecord" || nm == "OpHashRemove" {
         p = arg_place(b, args, 0);
@@ -2649,7 +2750,7 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
       if p.v >= 0 {
         r = resolve(w, p.v, p.f);
         for e in w.open {
-          if in_range(w, e.view) && w.plain_binds[e.view]! && p.v != e.view && e.c == r.c && (e.f == r.f || e.f == ANY || r.f == ANY) {
+          if in_range(w, e.view) && w.plain_binds[e.view]! && p.v != e.view && e.c == r.c && write_overlaps(w, b, e, r.f, p.depth, span) {
             record(w, w.shaken, w.shaken_by, e.view, copy_dist(w, WRITTEN, r.c));
           }
         }

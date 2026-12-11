@@ -175,10 +175,10 @@ cross_mode!(
     }
     fn test() {
         it = count();
-        a = next(it);
-        b = next(it);
-        c = next(it);
-        next(it);
+        a = it#next;
+        b = it#next;
+        c = it#next;
+        it#next;
         done = exhausted(it);
         print("{a},{b},{c},{done}\n");
         assert(a == 10 && b == 20 && c == 30, "y1_x2 values");
@@ -312,8 +312,8 @@ cross_mode!(
     }
     fn test() {
         it = pairs();
-        a = next(it);
-        b = next(it);
+        a = it#next;
+        b = it#next;
         print("{a.0},{a.1},{b.0},{b.1}\n");
         assert(a.0 == 10 && a.1 == 20, "y4_x2 first");
         assert(b.0 == 30 && b.1 == 40, "y4_x2 second");
@@ -332,8 +332,8 @@ cross_mode!(
     }
     fn test() {
         it = points();
-        a = next(it);
-        b = next(it);
+        a = it#next;
+        b = it#next;
         print("{a.x},{a.y},{b.x},{b.y}\n");
         assert(a.x == 10 && a.y == 20, "y3_x2 first");
         assert(b.x == 30 && b.y == 40, "y3_x2 second");
@@ -404,9 +404,9 @@ cross_mode!(
     }
     fn test() {
         it = names();
-        a = next(it);
-        b = next(it);
-        next(it);
+        a = it#next;
+        b = it#next;
+        it#next;
         done = exhausted(it);
         print("{a},{b},{done}\n");
         assert(a == "alice", "y2_x2 first");
@@ -516,7 +516,7 @@ cross_mode!(
     }
     fn test() {
         it = fns(100);
-        f = next(it);
+        f = it#next;
         result = f(5);
         print("{result}\n");
         assert(result == 105, "y5_x2 closure manual next (capturing)");
@@ -730,8 +730,8 @@ cross_mode!(
     fn vals() -> iterator<float> { yield 1.5; yield 2.5; }
     fn test() {
         g = vals();
-        a = next(g);
-        b = next(g);
+        a = g#next;
+        b = g#next;
         print("{a} {b}\n");
         assert(a == 1.5 && b == 2.5, "y7_x2 float manual next");
     }
@@ -744,8 +744,8 @@ cross_mode!(
     fn vals() -> iterator<single> { yield 1.5 as single; yield 2.5 as single; }
     fn test() {
         g = vals();
-        a = next(g);
-        b = next(g);
+        a = g#next;
+        b = g#next;
         print("{a} {b}\n");
         assert(a == (1.5 as single) && b == (2.5 as single), "y8_x2 single manual next");
     }
@@ -759,8 +759,8 @@ cross_mode!(
     fn vals() -> iterator<Color> { yield Color.Red; yield Color.Blue; }
     fn test() {
         g = vals();
-        a = next(g);
-        b = next(g);
+        a = g#next;
+        b = g#next;
         print("{a == Color.Red} {b == Color.Blue}\n");
         assert(a == Color.Red && b == Color.Blue, "y9_x2 enum manual next");
     }

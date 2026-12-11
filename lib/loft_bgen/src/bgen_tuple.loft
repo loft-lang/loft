@@ -632,3 +632,32 @@ pub fn reencode_argument(g: bgen::Gen, v: integer) {
     bgen::put_u8(g.o, narrow::kind_code(sl!.kind));
   }
 }
+
+// The `OpSetInt4` arms of `generate_call` (`@FR-L-Ref`: a fn-ref field holds the 4-byte function
+// id): a FUNCTION-VALUE tuple member (#493) or fn-ref local stored into a field pushes only the
+// id that opens its slot, `OpVarInt` at the member's or the local's offset, where the default
+// push would put the whole fn-ref there.  False where `arg` is neither.
+pub fn fn_dnr(g: bgen::Gen, arg: ir::Node) -> boolean {
+  at = -1;
+  match bgen::unspan(arg) {
+    NdTupleGet { var, idx } => {
+      elems = elems_of(bgen::var_of(g, var).type_def[0] ?? ir::TyVoid);
+      if idx < len(elems) && bgen::base(elems[idx]!) is TyFunction {
+        at = (g.slots[var] ?? 0) + offset(elems, idx, owned(g, var));
+      }
+    },
+    NdVar { n } => {
+      if bgen::base(bgen::var_of(g, n).type_def[0] ?? ir::TyVoid) is TyFunction {
+        at = g.slots[n] ?? 0;
+      }
+    },
+    _ => {}
+  }
+  if at < 0 {
+    return false;
+  }
+  dist = g.position - at;
+  bgen::add_op(g, "OpVarInt");
+  bgen::put_u16(g.o, dist);
+  true
+}

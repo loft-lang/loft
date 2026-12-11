@@ -323,8 +323,10 @@ or non-collection generator, and work on cursors whose type keeps them (`iterato
 A cursor is a place: the loop steps `c` itself, so after `for x in c { }` it is where the loop
 left it, and a function handed `c` inside the loop takes its items from the same stream (a
 parameter typed `&iterator<T>` may also rebind the caller's cursor slot).
-`next(c)` (or `c.next()`) takes one item — `x = next(c) ?? break` in a `while` — on a type with
-`operator next` and on a generator alike.  To walk without moving `c`, walk a copy:
+`c#next` takes one item — `x = c#next ?? break` in a `while` — on a type with `operator next` and
+on a generator alike, and `#next` after a field or an element steps the cursor kept there
+(`h.g#next`, `tasks[i]#next`).  `next(c)` and `c.next()` are refused, naming `c#next`: the step
+has one spelling.  To walk without moving `c`, walk a copy:
 `d = c; for x in d { }`.  A `const` cursor cannot be stepped
 ([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
 
@@ -339,7 +341,7 @@ parts — a command line is one loop and a few small functions:
 ```grammar
 it = arguments() as iterator<text[#count]>;
 for a in it {
-  if a == "--file" { file = next(it) ?? panic("argument {it#count}: --file needs a name"); }
+  if a == "--file" { file = it#next ?? panic("argument {it#count}: --file needs a name"); }
 }
 ```
 

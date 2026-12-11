@@ -169,6 +169,15 @@ unbounded leak in every shape-A return buffer (~357 KB per `fronds` call) — an
 bisect step for a double free or a wrong value at a cleared vector.  `LOFT_TRACE_CLEAR=1`
 names each clear's shape and element verdict.
 
+**`LOFT_NO_ARRAY_CLEAR_RELEASE=1`** (`@FR-H-ClearRelease`, runtime on the interpreter;
+`-DLOFT_NO_ARRAY_CLEAR_RELEASE` in the C unit) keeps the pure length reset for a BY-REFERENCE
+vector alone — an `array<T>` / `ordered<T[k]>`, the layout of an element a keyed collection
+links (`@C145`).  With it off, such a vector as a buffer's one-field root releases the records
+its slots name when it is cleared, whatever the element holds.  With it on, a reused buffer of
+one strands a full set of records per call (`tests/clear_release.rs` trips the store-heap
+ceiling).  It is the bisect step for a wrong value or a use after free out of a reused
+array-returning call.
+
 **`LOFT_NO_STORE_RESET_CLEAR=1`** (@PLN157 § V-ag, runtime, BOTH backends) makes that
 release a WALK again — with it off, clearing a store-ROOT vector resets the store in one
 step and re-establishes its two records, because the shape `@FR-H-ClearRelease` already

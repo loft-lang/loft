@@ -250,6 +250,32 @@ A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { 
 `Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
 releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
 leaves every factory-shared store unowned by any fn-ref).
+A callee's answer may hold a store the callee made: a closure in a field or a payload of the
+record it answers captured it (`fn mk() -> E { v = […]; F { f: fn() -> integer { len(v) } } }`).
+Its records say so (`LOFT_STORE_TABLE` prints `holding a store it made`), and each caller mints
+that store at the call, in a slot of every store the answer names (`Run::held_by_answer`).  A
+record copy moves it to the copy's store, a field's or an element's host included.  A cascade
+of a store holding it — the answer type's `_OpDropAll`, or a closure record's — ends it, and a
+free of the answer before any path ended it is a leak (`Run::end_held`): an enum drop that skips
+the variant holding the closure (`LOFT_NO_VARIANT_RELEASES_MEMBERS=1`, cell
+`L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant`).
+`LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.
+A plain bind's copy of a record whose fn field holds a closure record (`h2 = o.h`) copies the
+closure record with its slots, so the copy's store holds what its source's holds as well
+(`Run::share_closure_captures`): the two cascades end one store, a double end the heap graphs
+do not veto (`Run::copy_shared`) — the copy the copy rule refuses (`LOFT_NO_SETTLED_REFUSAL=1`,
+cell `H-View-Drop/2879-a-copy-of-a-struct-whose-closure-captured-a-store-is-refused`;
+`LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning its own store only).  An
+ended store a named record's slot holds stays in the state, a record or not, so the second end
+is seen (`LOFT_RECORDS_NO_SLOT_STORE_KEPT=1` keeps only the record ones).
+A plain bind of a tuple local's member (`h2 = t.0`) is a projection of the tuple, copied where
+the copy is observed (`@FR-B-Copy`); with that cure off (`LOFT_NO_TUPLE_MEMBER_PLACE=1`, cell
+`B-Copy/2880-a-bind-of-a-tuple-member-copies-like-a-bind-of-a-field`) the binding aliases the
+member, and the records report its read after the member's release (`use-after-end`).
+The append that builds through a tuple member (`t.1 += [x]`) holds the member in an accumulator
+and writes it back only where the member was absent; that put fills, so it ends no view and the
+accumulator is not copied (`LOFT_NO_ABSENT_FILL=1` reads it as a reassignment, and the append is
+lost: cells `T-Cons/1698-…` and `T-Cons/2253-…`).
 A finding names the source line it was first seen at, and a re-free or a use after the end names
 the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  Which statement
 of a block is its value is one reading shared with the C writer
@@ -372,6 +398,10 @@ it still names the store (a loop drops the per-assignment claimant, `tuple_claim
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple
 whose member it claims; `LOFT_NO_CLAIMANT_ORDER=1` keeps the scope's registration
 order, which released a literal member's `__kvb_N` ahead of its tuple and freed the store twice.
+A keyed walk's snapshot release (`OpFreeScratch`) is a use of the store the snapshot names, and
+the scope sweep releases every snapshot before anything else it frees; `LOFT_NO_SCRATCH_FIRST=1`
+keeps the registration order, which freed a walked `__lift_N` ahead of its snapshot on a `return`
+out of the walk and in a format walk.
 A nullable slot read off a call's answer (`f().0` of a `(S?, …)`) binds the call to a
 function-scope work ref the view names, and a binding of that view is guarded by it as by a
 lifted call; `LOFT_NO_SLOT_CALL_OWNER=1` leaves the call inline, where its lifted
@@ -487,7 +517,8 @@ parameter takes the direct rebind's entry witness (`Parser::rebind_param_through
 than the return is never promoted onto the return buffer (`classify_ret_promotion_inner`: the
 container a projection tail reads stays an inner work-ref); `LOFT_NO_RET_TYPE_MATCH=1` promotes
 it, and the caller's buffer is freed under a record of the wrong type.  The reference delivery
-asks the same question (`ls_can_be_record_buffer`): such a container is no candidate, so the tail
+asks the same question (`ls_can_be_record_buffer`), of a named local too (a `[a, ..]` binding of a
+nullable element is a `__nullable<S>` record): such a container is no candidate, so the tail
 is copied into the buffer and the container freed at exit; `LOFT_NO_RET_CONTAINER_COPY=1` keeps it
 a candidate, and a `??` tail answering its default leaks the container (`def(e, 0).ts[i] ?? TyV`).
 A vector field replaced from a
@@ -572,6 +603,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 `keys.rs`):
 
 - `LOFT_NO_HELD_FN_SKIP_FREE` — a captured fn-ref's record released by the cascade and the frame.
+- `LOFT_NO_FIELD_WRITE_RELEASE` — a fn field written again leaves the record it replaces unreleased (a leak).
 - `LOFT_NO_BORROWED_DISPLACED_STRIP` — a borrowing record keeps its parse-time displaced release.
 - `LOFT_NO_NULL_SLOT_GENERATION` — two builds over one null local never group; both own it.
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.
@@ -909,15 +941,6 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
       file it under the call site's role, joined with pass one's freed store, and the identity
       test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
-  - *A closure record a callee built, released by the caller* — cell
-    `L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant`.  No switch
-    re-creates it (the cure is the enum's cascade dispatching to the variant,
-    `record_releases_members`); with a build of the commit before the cure,
-    `own_sweep.py --loft <that build> --cell <cell>` reads **MISS** (leak).  The captured
-    store was made by the callee that built the variant (`e = mk()`), and a callee's summary
-    names the store it answers, never what that store's records hold.  Owed: a summary of the
-    stores a callee's answer holds through its closure records, read at the call, and the
-    cell reading CAUGHT on that build.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.

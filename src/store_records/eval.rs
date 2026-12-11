@@ -62,6 +62,76 @@ impl Run<'_> {
         out
     }
 
+    /// loft#2884, `@FR-L-CapOwn` — an assignment's capturing write into a fn field builds the
+    /// new closure record in the field's own slot (`___clos_N = OpChildRec(…)`), over the record
+    /// the field held.  That record is released by its cascade, bound first as `___oldrec_N`
+    /// (`parser::closures`); a rebuild with no such bind leaves whatever the record owned —
+    /// built by another call, or another lambda — with no release.
+    ///
+    /// And `@FR-H-FreeTwice`: the build's release of the store a slot displaces
+    /// (`OpFreeRefIfDistinct(OpGetDbRef(…, off), p)`) where the capture is a PARAMETER `p` frees
+    /// what that slot held on an earlier call — the caller's store then, which the caller
+    /// still names (`scopes::capture_adoption` strips that release).
+    fn field_write_releases_displaced(&mut self, ops: &[Value]) {
+        let function = self.data.def(self.d_nr).variables();
+        let (free_if, get_dbref) = (
+            self.data.def_nr("OpFreeRefIfDistinct"),
+            self.data.def_nr("OpGetDbRef"),
+        );
+        for op in ops {
+            let Value::If(_, then, _) = op.unspan() else {
+                continue;
+            };
+            let first = match then.unspan() {
+                Value::Insert(xs) => xs.first().map_or(&Value::Null, Value::unspan),
+                t => t,
+            };
+            if let Value::Call(d, args) = first
+                && *d == free_if
+                && let [held, fill] = args.as_slice()
+                && matches!(held.unspan(), Value::Call(g, _) if *g == get_dbref)
+                && let Value::Var(p) = fill.unspan()
+                && function.is_argument(*p)
+            {
+                let name = self.var_name(*p);
+                self.find(
+                    "wrong-end",
+                    u32::MAX,
+                    format!(
+                        "the fn field write that captures parameter `{name}` frees what its slot \
+                         held: on the call that wrote it, that was the caller's store"
+                    ),
+                );
+            }
+        }
+        let mut bound = false;
+        for op in ops {
+            let Value::Set(x, rhs) = op.unspan() else {
+                continue;
+            };
+            let name = function.name(*x);
+            if name.starts_with("___oldrec") {
+                bound = true;
+            } else if name.starts_with("___clos_")
+                && matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpChildRec")
+            {
+                if !bound {
+                    let name = self.var_name(*x);
+                    self.find(
+                        "leak",
+                        u32::MAX,
+                        format!(
+                            "the fn field write that builds `{name}` replaces the closure record \
+                             the field held without its release: what that record owned is \
+                             never freed"
+                        ),
+                    );
+                }
+                return;
+            }
+        }
+    }
+
     /// [`Self::eval`]'s one step per IR shape.
     #[expect(
         clippy::too_many_lines,
@@ -88,7 +158,15 @@ impl Run<'_> {
                 self.in_walk_switch -= 1;
                 out
             }
-            Value::Block(b) if matches!(b.name, "fn_ref_field_reset" | "fn_ref_field_set") => {
+            Value::Block(b)
+                if matches!(
+                    b.name,
+                    "fn_ref_field_reset" | "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE
+                ) =>
+            {
+                if b.name == crate::parser::FN_FIELD_REPLACE {
+                    self.field_write_releases_displaced(&b.operators);
+                }
                 self.in_field_reset += 1;
                 let out = self.seq(&b.operators, st);
                 self.in_field_reset -= 1;
@@ -347,7 +425,7 @@ impl Run<'_> {
                 if let Value::Var(x) = val.unspan() {
                     self.use_var(&s, *x, "the return");
                 }
-                self.answer = self.answer.join(self.summary_of(&value.pts));
+                self.answer_with(&s, &value.pts);
                 let x = match val.unspan() {
                     Value::Var(x) => Some(*x),
                     _ => None,
@@ -580,6 +658,76 @@ impl Run<'_> {
     /// every copy.
     pub(super) fn copied(&mut self, st: &mut State, node: &Value) -> Val {
         self.copied_into(st, node, true)
+    }
+
+    /// `@FR-L-CapOwn`, `@FR-H-View-Drop` — a record copy copies a fn field's closure record
+    /// with the slots it holds, so the copy names the stores the closure captured as its
+    /// source does, and each one's release ends them: a copy of a type holding a capturing
+    /// closure is a second owner of the captures (loft#2879).  What the source's store holds
+    /// for a callee's answer (`held_by_answer`) is held by the copy's store as well.
+    /// `LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning only its own store.
+    /// [`Self::copied`] of a record, holding what its closures captured as its source does
+    /// ([`Self::share_closure_captures`]).
+    fn copied_sharing(
+        &mut self,
+        st: &mut State,
+        node: &Value,
+        tp: &crate::data::Type,
+        source: &Val,
+    ) -> Val {
+        let copy = self.copied(st, node);
+        self.share_closure_captures(st, tp, source, &copy);
+        copy
+    }
+
+    pub(super) fn share_closure_captures(
+        &mut self,
+        st: &mut State,
+        tp: &crate::data::Type,
+        source: &Val,
+        copy: &Val,
+    ) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPY_SHARES_CAPTURES").is_some())
+            || !self.holds_closure_field(tp, &mut Vec::new())
+        {
+            return;
+        }
+        let mut held = Val::null();
+        for k in Self::stores_of(&source.pts) {
+            if let Some(v) = st.slots.get(&k).and_then(|m| m.get(&super::HELD_SLOT)) {
+                held.pts.extend(v.pts.iter().copied());
+            }
+        }
+        if held.pts.is_empty() {
+            return;
+        }
+        self.copy_shared
+            .extend(Self::stores_of(&held.pts).iter().map(|k| k.site));
+        for k in Self::stores_of(&copy.pts) {
+            let into = st
+                .slots
+                .entry(k)
+                .or_default()
+                .entry(super::HELD_SLOT)
+                .or_default();
+            into.pts.extend(held.pts.iter().copied());
+            into.corr.clear();
+        }
+    }
+
+    /// The record `tp` names holds, at any depth of its record fields, a fn field whose
+    /// closure record is known (`Data::fn_field_record`).
+    fn holds_closure_field(&self, tp: &crate::data::Type, seen: &mut Vec<u32>) -> bool {
+        let Some(d) = tp.heap_def_nr() else {
+            return false;
+        };
+        if seen.contains(&d) || d >= self.data.fn_fields_settled {
+            return false;
+        }
+        seen.push(d);
+        self.data.def(d).attributes().iter().any(|a| {
+            self.data.fn_field_record(a).is_some() || self.holds_closure_field(&a.typedef, seen)
+        })
     }
 
     /// [`Self::copied`], with `in_place` false where the writers reset the variable before the
@@ -932,7 +1080,9 @@ impl Run<'_> {
                 FirstArm::RecordCopyCall { .. }
                 | FirstArm::RecordVarCopy { .. }
                 | FirstArm::ElementCopy { .. }
-                | FirstArm::TupleElementCopy { .. } => self.copied(&mut s, node),
+                | FirstArm::TupleElementCopy { .. } => {
+                    self.copied_sharing(&mut s, node, function.tp(x), &value)
+                }
                 FirstArm::CallCopy { .. } | FirstArm::NullableCallCopy { .. } => {
                     if crate::use_analysis::call_return_frees_source(data, self.d_nr, val) {
                         Self::consume(&mut s, &value);

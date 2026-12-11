@@ -188,7 +188,10 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   (`d = v`, `d = self.data`, a struct-enum `c = e`) AND a PROJECTION
                   (`c = o.inner`, `e = v[i]`, `e = v[i]?`, `e = h[k]`, `a = vv[0]`,
                   `c = o.inner.deep`, a place return `e = first(s)`, an arm of a value
-                  branch): the binding holds the source's value AT THE BIND.  Nothing
+                  branch, a tuple local's member `h = t.0` and a path through it
+                  `c = t.0.v`, a destructured member `(d, x) = t` — a member is a place
+                  inside its tuple as a field is inside its record, loft#2880): the binding
+                  holds the source's value AT THE BIND.  Nothing
                   written after it — through the binding, or into the source place by any
                   route — is seen by the other side.  This is [heap.md](heap.md) H-Copy
                   (`fv = e.items; fv[0]=99` leaves `e.items[0]`; `c = o.i; c.v = 9` leaves
@@ -315,6 +318,9 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   one, a link into its elements ends.  The literal and the call spelling answer alike: `w.a = f()`
                   leaves the old elements freed, so a view into them cannot survive one
                   spelling and not the other.
+                  FILLING an absent member or field (`if t.1 == null { t.1 = v }`, the
+                  write-back of `t.1 += [x]`) overwrites nothing: the old value owned
+                  nothing, so no place ends (`scopes::view_walk::absent_member_fills`).
                   ANY growth disturbs, not only one that provably crosses the capacity:
                   whether it reallocates is an allocator fact the author cannot see, and
                   a rule that answered differently on either side of it would give one

@@ -59,6 +59,11 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         at += 1;
         let mut decisions: Vec<Option<Moved>> = Vec::new();
         {
+            // The deciding walk only reads `data`, so the caller's body cannot change under
+            // it: its definitions are walked once here instead of once per call site that
+            // asks `ownership_of` (`decide_copy`), which made the pass quadratic in the
+            // statements of one function.
+            let _defs = crate::use_analysis::defs_memo_scope(data, caller);
             let function = &data.def(caller).variables;
             let kept = loop_kept(data, caller);
             let cx = SiteCx {

@@ -13,6 +13,7 @@ use opt_names;
 use opt_lease;
 use opt_vr_layout;
 use scope_args;
+use scope_fn;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -324,7 +325,9 @@ fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
       dropped = nm == "OpFreeRef" && free_not_emitted(r, xv!);
       text_of_member = d == r.ops.text_free && xv! >= MEMBER_BASE;
       if !dropped && !text_of_member {
+        held: vector<integer> = if nm == "OpFreeRef" { held_in_answer(st, xv!) } else { [] };
         end_var(r, st, xv!, nm, true);
+        end_held(r, st, xv!, held);
       }
     }
     return st;
@@ -360,6 +363,21 @@ fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
         }
         if p.kind == PT_PARAM || p.kind == PT_SLOT {
           any_outer = true;
+        }
+      }
+      // `@FR-O-Buffer` — a caller's store `x` may name and the witness never can: the guard is
+      // distinct on that path, so the free releases the caller's store under it.
+      if guarded_rest_reports() {
+        w_unknown = false;
+        for wq in wp {
+          if wq.kind == PT_UNKNOWN { w_unknown = true; }
+        }
+        caller_only = false;
+        for p in xp {
+          if p.kind == PT_PARAM && !pts_has(wp, p) { caller_only = true; }
+        }
+        if caller_only && !w_unknown {
+          add_finding(r, "wrong-end", UMAX, "`{var_name(r, x)}` may be the caller's store, which its witness never names, and {nm} releases it");
         }
       }
       if any_nonnull && all_covered && any_outer {
@@ -975,7 +993,113 @@ fn returned_has_heap_dep(t: ir::TypeT) -> boolean {
   }
 }
 
+// port: call.rs fn call_field_rewrites — loft#2885, `@FR-L-CapOwn` at the call: a callee that
+// writes a fn field of its struct parameter `i` again releases the record that field held by its
+// cascade.  A record this frame built in a field of the struct it passes there ends with it, and
+// so does every store that record took over.
+fn call_field_rewrites(r: Run, s: State, d: integer, args: vector<ir::Node>) {
+  if env_on("LOFT_RECORDS_NO_FIELD_REWRITE_END") {
+    return;
+  }
+  for a in args {
+    h = node_base_var(a);
+    if h < 0 || len(s.field_captures) == 0 || !rewrites_fn_field(r.b, d, a#index, 0) {
+      continue;
+    }
+    host = stores_of(state_pts(s, h));
+    built: vector<integer> = [];
+    for fe in s.field_captures {
+      for k in stores_of(state_pts(s, fe.v)) {
+        if iset_has(host, k) && !iset_has(built, fe.v) {
+          built += [fe.v];
+        }
+      }
+    }
+    count = len(r.b.data.definitions[r.d_nr]!.variables.variables);
+    for w in built {
+      end_slots(r, s, w, "its cascade");
+      // A store the record took over is the frame's no longer, so `end_slots` passed it by; the
+      // cascade in the callee ends it under every variable here that still names it.
+      for sk in stores_of(vpts_get(s.field_captures, w) ?? []) {
+        info = info_of(s, sk);
+        if !sinfo_has(info, ST_HANDED) || !iset_has(info.captured_by, w) {
+          continue;
+        }
+        next = clone_sinfo(info);
+        named: vector<integer> = [];
+        for v in 0..count {
+          for p in state_pts(s, v) {
+            if p.kind == PT_STORE && p.sk == sk && !iset_has(named, v) {
+              named += [v];
+            }
+          }
+        }
+        next.ended = named;
+        next.status = (info.status & ~(ST_HANDED | ST_LIVE)) | ST_ENDED;
+        next.captured_by = iset_rem(info.captured_by, w);
+        site = skey_site(sk);
+        if site >= 0 && site < len(r.sites) {
+          sr = r.sites[site]!;
+          sr.ends = tset_add(sr.ends, "the fn field rewrite in the call({var_name(r, w)})");
+          r.sites[site] = sr;
+        }
+        s.stores = stores_put(s.stores, next);
+      }
+      // The field holds the callee's record now: this one's captures are no longer held.
+      s.field_captures = vpts_rem(s.field_captures, w);
+    }
+  }
+}
+
+// port: data.rs fn base_var — the variable an accessor chain is rooted at, -1 for none.
+fn node_base_var(n: ir::Node) -> integer {
+  match binds::unspan_node(n) {
+    NdVar { n: v } => v,
+    NdCall { args } => if len(args) > 0 { node_base_var(args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// port: call.rs fn rewrites_fn_field — loft#2885: does callee `d` write a fn field of its
+// parameter `i` again, directly or through a call it passes the parameter to?  The write binds
+// the record the field held as `___oldrec_N` before its cascade releases it.
+fn rewrites_fn_field(b: ir::Bundle, d: integer, i: integer, depth: integer) -> boolean {
+  if depth > 6 || d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  if i >= len(def.attributes) || len(def.code) == 0 || def.name.starts_with("Op")
+    || def.name.ends_with("_#drop") || def.name.ends_with("_OpDropAll") || def.name.ends_with("_OpDropAllExcept") {
+    return false;
+  }
+  rewrite_walk(b, def, d, def.code[0]!, i, depth)
+}
+
+fn rewrite_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, p: integer, depth: integer) -> boolean {
+  u = binds::unspan_node(n);
+  match u {
+    NdSet { var: x, inner } => if x >= 0 && x < len(def.variables.variables) && def.variables.variables[x]!.name.starts_with("___oldrec") && node_base_var(inner) == p {
+      return true;
+    },
+    NdCall { def_nr: c, args } => if c != d && c >= 0 && c < len(b.data.definitions) && !b.data.definitions[c]!.name.starts_with("Op") {
+      for a in args {
+        if node_base_var(a) == p && rewrites_fn_field(b, c, a#index, depth + 1) {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if rewrite_walk(b, def, d, ch, p, depth) {
+      return true;
+    }
+  }
+  false
+}
+
 fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>) {
+  call_field_rewrites(r, s, d, args);
   if env_on("LOFT_RECORDS_NO_CALL_WRITE_BACK") {
     return;
   }
@@ -1216,8 +1340,50 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       }
       if has_merged {
         for dk in stores_of(state_pts(s, dv!)) {
-          s.slots = store_slots_put(s.slots, dk, [for x in merged_svs { x }]);
+          // The stores a call's answer held stay with the destination's store beside the
+          // copy's: a vector's store holds what each element copied into it brought.
+          nsv = [for x in merged_svs { x }];
+          dsm = slot_map_get(s.slots, dk);
+          before = if dsm != null { slot_val_get(dsm!, HELD_SLOT) } else { null };
+          if before != null {
+            cur = slot_val_get(nsv, HELD_SLOT);
+            cur_pts: vector<Pt> = if cur != null { cur!.pts } else { [] };
+            nsv = slot_val_put(nsv, HELD_SLOT, Val { pts: pts_union(cur_pts, before!.pts), corr: [] });
+          }
+          s.slots = store_slots_put(s.slots, dk, nsv);
           store_records_pairs::forget_store(s, dk);
+        }
+      }
+    }
+    // …and what a call's answer held for its callee moves with the copy to the destination's
+    // store, a field's or an element's host included, and the place an overwrite's block ends
+    // in: the copy takes the record's captures over, and the source is freed bare.
+    place: ir::Node? = if len(args) > 1 {
+      match binds::unspan_node(args[1]!) {
+        NdBlock { block } => {
+          ops_b = block[0]!.operators;
+          if len(ops_b) > 0 { ops_b[len(ops_b) - 1]! } else { args[1]! }
+        }
+        _ => args[1]!,
+      }
+    } else {
+      null
+    };
+    hdst = holder_root(r, place);
+    if sv != null && hdst != null {
+      held = held_in_answer(s, sv!);
+      if len(held) > 0 {
+        for k in stores_of(state_pts(s, sv!)) {
+          sm = slot_map_get(s.slots, k);
+          if sm != null {
+            s.slots = store_slots_put(s.slots, k, [for x in sm! if x.off != HELD_SLOT { x }]);
+          }
+        }
+        for k in stores_of(state_pts(s, hdst!)) {
+          sm = slot_map_get(s.slots, k) ?? [];
+          cur = slot_val_get(sm, HELD_SLOT);
+          cur_pts: vector<Pt> = if cur != null { cur!.pts } else { [] };
+          s.slots = store_slots_put(s.slots, k, slot_val_put(sm, HELD_SLOT, Val { pts: pts_union(cur_pts, [for h in held { pt_store(h) }]), corr: [] }));
         }
       }
     }
@@ -1443,10 +1609,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       Val { pts: pts_add(v0.pts, pt_null()), corr: [] }
     } else if nm == "OpNullRefSentinel" || nm == "OpSlotTag" {
       val_null()
-    } else if nm == "OpCopyClosure"
-        || (nm == "OpCoroutineRetain" && call_nid >= 0 && call_nid < len(r.retain_binds) && r.retain_binds[call_nid]!) {
-      okind = if nm == "OpCopyClosure" { OR_COPY } else { OR_CALL };
-      site = add_site(r, call_nid, okind, d);
+    } else if nm == "OpCoroutineRetain" && call_nid >= 0 && call_nid < len(r.retain_binds) && r.retain_binds[call_nid]! {
+      site = add_site(r, call_nid, OR_CALL, d);
       nk = fresh_store(s, site);
       Val { pts: [pt_store(nk)], corr: [nk] }
     } else if nm.starts_with("Op") && len(def.attributes) > 0 && (binds::base(def.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyText) {
@@ -1608,6 +1772,27 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       Val { pts: pts, corr: [nk] }
     }
   };
+  held_by_answer(r, s, call_nid, d, val);
   call_write_backs(r, s, call_nid, d, args, arg_nids);
   StepOut { st: s, val: val }
+}
+
+// port: ends.rs fn held_by_answer — `@FR-L-CapOwn` at a call whose callee answers a store
+// holding one it made (`holds`): that held store is minted here, in a slot of each store the
+// answer names, so the answer's cascade ends it and a free of the answer without one leaves it
+// lost (loft#2873).  `LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.
+fn held_by_answer(r: Run, st: State, nid: integer, d: integer, val: Val) {
+  if d < 0 || d >= len(r.holds) || !r.holds[d]! || env_on("LOFT_RECORDS_NO_ANSWER_HOLDS") {
+    return;
+  }
+  owners = stores_of(val.pts);
+  if len(owners) == 0 {
+    return;
+  }
+  site = add_held_site(r, nid, d);
+  h = fresh_store(st, site);
+  for k in owners {
+    sm = slot_map_get(st.slots, k) ?? [];
+    st.slots = store_slots_put(st.slots, k, slot_val_put(sm, HELD_SLOT, Val { pts: [pt_store(h)], corr: [h] }));
+  }
 }

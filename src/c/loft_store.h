@@ -243,6 +243,10 @@ typedef struct {
     void (*release)(void *bytes, size_t n);
 } loft_fowner;
 
+/* The owner's block: a text-pool class, so a mapping made once per op takes the block the last
+ * one gave back (plans/244 F9). */
+#define LOFT_FOWNER_CAP (sizeof(loft_fowner) <= 16 ? 16 : sizeof(loft_fowner) <= 32 ? 32 : 64)
+
 /* `ForeignSpan`: `len` elements of `elem` bytes at `base`, and their owner (shared). */
 typedef struct { const uint8_t *base; uint32_t len, elem; loft_fowner *owner; } loft_fspan;
 
@@ -294,12 +298,6 @@ typedef struct loft_store_t {
      * own file-backed store keeps 0 here (its mapping is `Store::file`). */
     size_t mapped;
     intptr_t map_file;
-    /* `src/database/closure_share.rs` — the closure-copy share count, the one reference count in
-     * the store layer and for that case ONLY: a fn-ref copied out of a struct field shares the
-     * stores its closure record owns, and the last holder releases them (loft#2273).  Raised by
-     * `loft_copy_closure` alone, taken back by `loft_free_ref` alone; nothing else may read or
-     * write it — find the store's owner instead. */
-    uint32_t closure_shares;
     /* `@FR-R-TableHandle`: the store's table generation — a new value whenever a table in it
      * changes shape or its content is replaced (`loft_h_reshaped`).  A handle resolved under
      * another value resolves again.  Never persisted. */
@@ -1468,7 +1466,7 @@ static void loft_st_release_foreign(loft_cx *cx, loft_store_t *s) {
     loft_st_set_u32(cx, s, s->foreign.slot_rec, s->foreign.slot_pos, 0);
     if (--o->refs == 0) {
         if (o->release) o->release(o->bytes, o->n);
-        free(o);
+        loft_tp_give(cx, (char *) o, LOFT_FOWNER_CAP);
     }
 }
 #endif

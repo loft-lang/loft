@@ -10,6 +10,7 @@
 use ir;
 use loop_shape;
 use cgen_types;
+use own;
 use el_ir;
 use opt_vr_layout;
 use opt_vr_shape;
@@ -590,6 +591,25 @@ fn fn_field_record(b: ir::Bundle, a: ir::Attribute) -> integer {
   if holds || droppable_walk(b, record, []) { record } else { -1 }
 }
 
+// port: store_records eval.rs fn holds_closure_field — the record `t` names holds, at any depth
+// of its record fields, a fn field whose closure record is known (`Data::fn_field_record`).
+pub fn holds_closure_field(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  closure_field_walk(b, own::heap_def_nr(t) ?? -1, [])
+}
+
+fn closure_field_walk(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) || seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for a in b.data.definitions[d]!.attributes {
+    if fn_field_record(b, a) >= 0 || closure_field_walk(b, own::heap_def_nr(a.typedef[0] ?? ir::TyVoid) ?? -1, seen) {
+      return true;
+    }
+  }
+  false
+}
+
 fn droppable_walk(b: ir::Bundle, d: integer, path: vector<integer>) -> boolean {
   if d < 0 || d >= len(b.data.definitions) || path.contains(d) {
     return false;
@@ -599,7 +619,7 @@ fn droppable_walk(b: ir::Bundle, d: integer, path: vector<integer>) -> boolean {
     return true;
   }
   for a in b.data.definitions[d]!.attributes {
-    if type_droppable(b, a.typedef[0] ?? ir::TyVoid, path) || fn_field_record(b, a) >= 0 {
+    if type_droppable(b, a.typedef[0] ?? ir::TyVoid, path) || (!path.contains(UNSETTLED) && fn_field_record(b, a) >= 0) {
       return true;
     }
   }
@@ -640,4 +660,14 @@ fn type_droppable(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> boolean
 // `Data::type_owns_droppable_anywhere`.
 pub fn owns_droppable(b: ir::Bundle, t: ir::TypeT) -> boolean {
   type_droppable(b, t, [])
+}
+
+// A path entry no definition has: the walk counts no fn field's closure record.
+UNSETTLED = -2;
+
+// `Data::type_owns_droppable_anywhere` asked before the parse unit settled the fn fields
+// (`Data::fn_fields_settled`): a struct whose closure captured a store reads as owning nothing.
+// Only the copy rule's refusal asks it, under `LOFT_NO_SETTLED_REFUSAL` (loft#2879).
+pub fn owns_droppable_unsettled(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  type_droppable(b, t, [UNSETTLED])
 }

@@ -1154,27 +1154,6 @@ static loft_ref loft_new_child_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp
     return db;
 }
 
-/* OpCopyClosure (Stores::copy_closure_record, `src/database/closure_share.rs`): a fn-ref read out of
- * a struct field and kept, as a copy of the `tp` closure record at `src` in a fresh store.  Every
- * capture is shared; each store an OWNED slot (`owned`, the byte positions the generator listed
- * from `Stores::owned_capture_slots`) names gains one share, so the copy and its source each
- * release it once.  The only writer of `closure_shares` that raises it. */
-static loft_ref loft_copy_closure(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref src, const uint16_t *owned,
-                                  uint32_t n) {
-    if (src.store_nr == 0xFFFF || src.rec == 0) return loft_ref_null(cx);
-    loft_ref to = loft_ref_null(cx);
-    loft_database_typed(cx, &to, T[tp].size, tp);
-    loft_copy_bytes(cx, to, 0, src, 0, T[tp].size);
-    loft_copy_claims(cx, T, tp, src, to);
-    for (uint32_t i = 0; i < n; i++) {
-        loft_ref held = loft_get_dbref(cx, to, owned[i]);
-        if (held.store_nr != 0xFFFF && held.rec != 0 && held.store_nr < cx->nstores
-            && cx->stores[held.store_nr].live)
-            cx->stores[held.store_nr].closure_shares++;
-    }
-    return to;
-}
-
 /* OpSetChildRec (Stores::set_child_rec, `@FR-B-OutOfLine`): write the `tp` value `src` into the
  * out-of-line field `f`.  A null releases the child; a value is copied into a fresh record of the
  * host's store first (it may lie inside the child it replaces), which an absent field takes and
@@ -1777,7 +1756,63 @@ typedef struct { int64_t i; double f; float g; loft_text t; loft_ref r; loft_fn 
 /* `more` are the stores a threaded site's rows reach through a stored reference that are no
  * row's own, taken in from a worker beside the rows' (`loft_par_move_rows`) and released with
  * the buffer; none for every other site. */
-typedef struct loft_par_buf { loft_par_slot *rows; int64_t n; uint16_t *more; uint32_t nmore, more_cap; int64_t *ints; double *flts; float *sgls; } loft_par_buf;
+typedef struct loft_par_buf { loft_par_slot *rows; int64_t n; uint16_t *more; uint32_t nmore, more_cap; int64_t *ints; double *flts; float *sgls; size_t got; loft_slab_blk *mark; size_t mark_used; } loft_par_buf;
+
+/* The rows' buffer and the arrays a loop builds come from the context's kept blocks and go
+ * back to them (plans/244 C3): `n` rows of `size` bytes, zeroed, the block's real size in
+ * `*got`. */
+static void *loft_par_alloc(loft_cx *cx, loft_word n, size_t size, size_t *got) {
+    size_t bytes = (size_t) (n > 0 ? n : 1) * size;
+    void *p = loft_keep_take(cx, bytes, got);
+    memset(p, 0, bytes);
+    return p;
+}
+
+/* `n` bytes at the top of this context's slab, a new block when the top one is full.  A text
+ * result of a `par` row is a view of these bytes: the row's own buffer goes back to the pool
+ * of the context that made it, which makes the next row's from it again, and the slab is
+ * given back whole when the rows' buffer is dropped. */
+static char *loft_slab_room(loft_cx *cx, size_t n) {
+    loft_slab_blk *b = cx->slab;
+    if (!b || b->cap - b->used < n) {
+        size_t want = n + sizeof *b, got;
+        size_t grow = b ? 2 * (b->cap + sizeof *b) : 4096;
+        if (want < grow) want = grow;
+        loft_slab_blk *nb = (loft_slab_blk *) loft_keep_take(cx, want, &got);
+        nb->prev = b;
+        nb->cap = got - sizeof *nb;
+        nb->used = 0;
+        cx->slab = b = nb;
+    }
+    char *p = (char *) (b + 1) + b->used;
+    b->used += n;
+    return p;
+}
+
+/* A row's text result, filed in its buffer: copied into the slab of the context that computed
+ * it, its own buffer released.  The null text and the empty one stay what they are (a view of
+ * no bytes would read as the null). */
+static loft_text loft_par_text_in(loft_cx *cx, loft_text t) {
+    if (loft_text_is_null(cx, &t)) return t;
+    loft_text v = { 0, 0, 0 };
+    if (t.len) {
+        v.p = loft_slab_room(cx, t.len);
+        memcpy(v.p, t.p, t.len);
+        v.len = t.len;
+    }
+    loft_text_free(cx, &t);
+    return v;
+}
+
+/* The slab back to a buffer's mark: every block above the mark's to the kept blocks. */
+static void loft_slab_back(loft_cx *cx, loft_slab_blk *mark, size_t used) {
+    while (cx->slab && cx->slab != mark) {
+        loft_slab_blk *b = cx->slab;
+        cx->slab = b->prev;
+        loft_keep_give(cx, b, b->cap + sizeof *b);
+    }
+    if (cx->slab) cx->slab->used = used;
+}
 
 static loft_par_slot *loft_par_push(loft_cx *cx, int64_t n) {
     if (cx->npar == cx->par_cap) {
@@ -1785,22 +1820,20 @@ static loft_par_slot *loft_par_push(loft_cx *cx, int64_t n) {
         cx->par_bufs = (loft_par_buf *) realloc(cx->par_bufs, (size_t) cx->par_cap * sizeof *cx->par_bufs);
         if (!cx->par_bufs) { fputs("loft: out of memory\n", stderr); abort(); }
     }
-    loft_par_slot *rows = (loft_par_slot *) calloc((size_t) (n > 0 ? n : 1), sizeof *rows);
-    if (!rows) { fputs("loft: out of memory\n", stderr); abort(); }
+    size_t got;
+    loft_par_slot *rows = (loft_par_slot *) loft_par_alloc(cx, n, sizeof *rows, &got);
     for (int64_t i = 0; i < n; i++) {
         rows[i].i = LOFT_NULL;
         rows[i].r = loft_ref_null(cx);
         rows[i].fn = loft_fn_of(cx, LOFT_NULL);
     }
-    cx->par_bufs[cx->npar].rows = rows;
-    cx->par_bufs[cx->npar].n = n;
-    cx->par_bufs[cx->npar].more = 0;
-    cx->par_bufs[cx->npar].nmore = 0;
-    cx->par_bufs[cx->npar].more_cap = 0;
-    cx->par_bufs[cx->npar].ints = 0;
-    cx->par_bufs[cx->npar].flts = 0;
-    cx->par_bufs[cx->npar].sgls = 0;
-    cx->npar++;
+    loft_par_buf *b = &cx->par_bufs[cx->npar++];
+    memset(b, 0, sizeof *b);
+    b->rows = rows;
+    b->n = n;
+    b->got = got;
+    b->mark = cx->slab;
+    b->mark_used = cx->slab ? cx->slab->used : 0;
     return rows;
 }
 
@@ -1813,37 +1846,30 @@ static loft_par_buf *loft_par_push_dense(loft_cx *cx, int64_t n) {
         if (!cx->par_bufs) { fputs("loft: out of memory\n", stderr); abort(); }
     }
     loft_par_buf *b = &cx->par_bufs[cx->npar++];
-    b->rows = 0;
+    memset(b, 0, sizeof *b);
     b->n = n;
-    b->more = 0;
-    b->nmore = 0;
-    b->more_cap = 0;
-    b->ints = 0;
-    b->flts = 0;
-    b->sgls = 0;
+    b->mark = cx->slab;
+    b->mark_used = cx->slab ? cx->slab->used : 0;
     return b;
 }
 
 static int64_t *loft_par_push_i64(loft_cx *cx, int64_t n) {
     loft_par_buf *b = loft_par_push_dense(cx, n);
-    b->ints = (int64_t *) malloc((size_t) (n > 0 ? n : 1) * sizeof *b->ints);
-    if (!b->ints) { fputs("loft: out of memory\n", stderr); abort(); }
+    b->ints = (int64_t *) loft_par_alloc(cx, n, sizeof *b->ints, &b->got);
     for (int64_t i = 0; i < n; i++) b->ints[i] = LOFT_NULL;
     return b->ints;
 }
 
 static double *loft_par_push_f64(loft_cx *cx, int64_t n) {
     loft_par_buf *b = loft_par_push_dense(cx, n);
-    b->flts = (double *) malloc((size_t) (n > 0 ? n : 1) * sizeof *b->flts);
-    if (!b->flts) { fputs("loft: out of memory\n", stderr); abort(); }
+    b->flts = (double *) loft_par_alloc(cx, n, sizeof *b->flts, &b->got);
     for (int64_t i = 0; i < n; i++) b->flts[i] = (double) NAN;
     return b->flts;
 }
 
 static float *loft_par_push_f32(loft_cx *cx, int64_t n) {
     loft_par_buf *b = loft_par_push_dense(cx, n);
-    b->sgls = (float *) malloc((size_t) (n > 0 ? n : 1) * sizeof *b->sgls);
-    if (!b->sgls) { fputs("loft: out of memory\n", stderr); abort(); }
+    b->sgls = (float *) loft_par_alloc(cx, n, sizeof *b->sgls, &b->got);
     for (int64_t i = 0; i < n; i++) b->sgls[i] = (float) NAN;
     return b->sgls;
 }
@@ -1901,9 +1927,9 @@ static loft_text loft_par_get_text(loft_cx *cx, int64_t i) {
 static void loft_par_drop(loft_cx *cx, int refs) {
     if (cx->npar == 0) return;
     loft_par_buf *b = &cx->par_bufs[--cx->npar];
-    free(b->ints);
-    free(b->flts);
-    free(b->sgls);
+    loft_keep_give(cx, b->ints, b->got);
+    loft_keep_give(cx, b->flts, b->got);
+    loft_keep_give(cx, b->sgls, b->got);
     for (int64_t i = 0; b->rows && i < b->n; i++) {
         loft_text_free(cx, &b->rows[i].t);
         /* n_parallel_buf_drop_ref frees the ADOPTED stores — the ones a worker made — never a
@@ -1915,7 +1941,9 @@ static void loft_par_drop(loft_cx *cx, int refs) {
         loft_free_ref(cx, m);
     }
     free(b->more);
-    free(b->rows);
+    loft_keep_give(cx, b->rows, b->got);
+    /* The rows' texts were views of the slab: it goes back to where it stood at the push. */
+    loft_slab_back(cx, b->mark, b->mark_used);
 }
 
 /* ── par on threads (@PLN203 C4, tier 1) ──
@@ -2039,9 +2067,18 @@ static void loft_cursor_remove(loft_cx *cx, loft_ref gen) {
  * worker, a hosted unit's context for an interpreter thread): the frames, the held texts, the
  * queues and stacks its walks grew, the text pool's cached blocks, the transient arena's spill
  * blocks.  The struct itself is its owner's. */
+static void loft_cx_alloc_end(loft_cx_alloc *a);
+
 static void loft_cx_end(loft_cx *cx) {
     free(cx->child_jobs);
     free(cx->par_bufs);
+    for (int i = 0; i < cx->par_wsave_n; i++) loft_cx_alloc_end(&cx->par_wsave[i]);
+    free(cx->par_wsave);
+    while (cx->slab) {
+        loft_slab_blk *b = cx->slab;
+        cx->slab = b->prev;
+        free(b);
+    }
     free(cx->evacs);
     free(cx->gens);
     free(cx->park_slots);
@@ -2110,10 +2147,56 @@ static void loft_cx_end(loft_cx *cx) {
     free(cx->ur_old);
     free(cx->ur_ver);
     /* The pool last: the texts above went back into it. */
-    for (int c = 0; c < LOFT_TP_CLASSES; c++)
+    for (int c = 0; c < LOFT_TP_CLASSES; c++) {
         while (cx->tp_n[c]) free(cx->tp_blocks[c][--cx->tp_n[c]]);
+        free(cx->tp_blocks[c]);
+        cx->tp_blocks[c] = NULL;
+        cx->tp_cap[c] = 0;
+    }
     loft_keep_end(cx);
     loft_cx_fresh(cx);
+}
+
+/* A worker's allocators out of its context, before it ends (`loft_par_job_run`), and into the
+ * worker's fresh context of the next loop (`loft_par_job_init`). */
+static void loft_cx_alloc_out(loft_cx *cx, loft_cx_alloc *a) {
+    memcpy(a->tp_blocks, cx->tp_blocks, sizeof a->tp_blocks);
+    memcpy(a->tp_n, cx->tp_n, sizeof a->tp_n);
+    memcpy(a->tp_cap, cx->tp_cap, sizeof a->tp_cap);
+    memcpy(a->keep_p, cx->keep_p, sizeof a->keep_p);
+    memcpy(a->keep_size, cx->keep_size, sizeof a->keep_size);
+    a->keep_n = cx->keep_n;
+    a->keep_bytes = cx->keep_bytes;
+    a->ta_base = cx->ta_base;
+    /* The pool's arrays went with it: the context holds none until it deepens again. */
+    memset(cx->tp_blocks, 0, sizeof cx->tp_blocks);
+    memset(cx->tp_n, 0, sizeof cx->tp_n);
+    memset(cx->tp_cap, 0, sizeof cx->tp_cap);
+    cx->keep_n = 0;
+    cx->keep_bytes = 0;
+    cx->ta_base = 0;
+}
+
+static void loft_cx_alloc_in(loft_cx *cx, loft_cx_alloc *a) {
+    memcpy(cx->tp_blocks, a->tp_blocks, sizeof a->tp_blocks);
+    memcpy(cx->tp_n, a->tp_n, sizeof a->tp_n);
+    memcpy(cx->tp_cap, a->tp_cap, sizeof a->tp_cap);
+    memcpy(cx->keep_p, a->keep_p, sizeof a->keep_p);
+    memcpy(cx->keep_size, a->keep_size, sizeof a->keep_size);
+    cx->keep_n = a->keep_n;
+    cx->keep_bytes = a->keep_bytes;
+    cx->ta_base = a->ta_base;
+    memset(a, 0, sizeof *a);
+}
+
+static void loft_cx_alloc_end(loft_cx_alloc *a) {
+    for (int c = 0; c < LOFT_TP_CLASSES; c++) {
+        while (a->tp_n[c]) free(a->tp_blocks[c][--a->tp_n[c]]);
+        free(a->tp_blocks[c]);
+    }
+    while (a->keep_n) free(a->keep_p[--a->keep_n]);
+    free(a->ta_base);
+    memset(a, 0, sizeof *a);
 }
 
 #if defined(LOFT_THREADS)
@@ -2141,6 +2224,10 @@ typedef struct {
     int keep;
     loft_store_t *kept;
     uint32_t kept_n;
+    /* the starter's place for this worker's allocators between loops, 0 for none */
+    loft_cx_alloc *save;
+    /* the slab the worker filled, handed to the starter at the join */
+    loft_slab_blk *slab;
 #ifdef LOFT_ALLOC_TRACE
     /* The worker's name in `LOFT_ALLOC_TRACE` (`cx->trace_worker`), given in the caller's
      * thread before any worker starts. */
@@ -2148,8 +2235,8 @@ typedef struct {
 #endif
 } loft_par_job;
 
-/* The stores of `table` from `from` on, and the table: what a worker made. */
-static void loft_par_free_table(loft_cx *cx, loft_store_t *table, uint32_t from, uint32_t n) {
+/* The stores of `table` from `from` on: what a worker made. */
+static void loft_par_free_stores(loft_store_t *table, uint32_t from, uint32_t n) {
     uint32_t i;
     for (i = from; i < n; i++) {
         loft_store_t *s = &table[i];
@@ -2161,7 +2248,13 @@ static void loft_par_free_table(loft_cx *cx, loft_store_t *table, uint32_t from,
         free(s->parked_set.bits);
         free(s->placed);
     }
-    free(table);
+}
+
+/* What a worker made, and its table, which goes back to the starter's kept blocks: called by
+ * the context that started the worker, after the join. */
+static void loft_par_free_table(loft_cx *cx, loft_store_t *table, uint32_t from, uint32_t n) {
+    loft_par_free_stores(table, from, n);
+    loft_keep_give(cx, table, (size_t) n * sizeof *table);
 }
 
 /* The stack each `par` worker thread is started with (see `loft_par_run`). */
@@ -2188,14 +2281,16 @@ static void loft_par_free_table(loft_cx *cx, loft_store_t *table, uint32_t from,
  * the join (`@FR-C-Own`). */
 static void loft_par_job_run(loft_cx *cx, loft_par_job *j) {
     j->body(cx, j->ctx, j->lo, j->hi);
-    if (j->keep) {
-        j->kept = cx->stores;
-        j->kept_n = cx->nstores;
-    } else {
-        loft_par_free_table(cx, cx->stores, j->parent_n, cx->nstores);
-    }
+    /* The table as it now stands goes back to the starter, which gives it to its kept blocks;
+     * the stores the worker made go with it only when the starter adopts from them. */
+    if (!j->keep) loft_par_free_stores(cx->stores, j->parent_n, cx->nstores);
+    j->kept = cx->stores;
+    j->kept_n = cx->nstores;
     cx->stores = 0;
     cx->nstores = 0;
+    j->slab = cx->slab;
+    cx->slab = 0;
+    if (j->save) loft_cx_alloc_out(cx, j->save);
     loft_cx_end(cx);
 }
 
@@ -2230,8 +2325,10 @@ static void loft_par_job_init(loft_cx *cx, loft_par_job *j, loft_par_body body, 
         LOFT_PUB_ADD(loft_fs_loft_par_job_init_trace_ids, 1u, j->trace_id);
     }
 #endif
-    j->table = (loft_store_t *) calloc(room, sizeof *j->table);
-    if (!j->table) { fputs("loft: out of memory\n", stderr); abort(); }
+    {
+        size_t got;
+        j->table = (loft_store_t *) loft_par_alloc(cx, room, sizeof *j->table, &got);
+    }
     /* A `parallel` block may start before the program made any store: no table to copy. */
     if (cx->nstores) memcpy(j->table, cx->stores, (size_t) cx->nstores * sizeof *j->table);
     for (i = 0; i < cx->nstores; i++) {
@@ -2248,6 +2345,16 @@ static void loft_par_job_init(loft_cx *cx, loft_par_job *j, loft_par_body body, 
     j->cx.stores = j->table;
     j->cx.nstores = j->n;
     j->cx.no_park = 1;
+    /* The slab block the most a job filled last time: a worker's text results need no block of
+     * its own then (`loft_slab_room`). */
+    if (cx->par_slab_hw) {
+        size_t got;
+        loft_slab_blk *b = (loft_slab_blk *) loft_keep_take(cx, cx->par_slab_hw, &got);
+        b->prev = 0;
+        b->cap = got - sizeof *b;
+        b->used = 0;
+        j->cx.slab = b;
+    }
 #ifdef LOFT_ALLOC_TRACE
     j->cx.trace_worker = j->trace_id;
 #endif
@@ -2270,8 +2377,16 @@ static void loft_par_job_start(loft_cx *cx, loft_par_job *j, loft_thread_id *id)
     pthread_attr_destroy(&at);
     if (!started) {
 #endif
-        free(j->table);
+        loft_keep_give(cx, j->table, (size_t) j->n * sizeof *j->table);
         j->table = 0;
+        if (j->cx.slab) {
+            loft_keep_give(cx, j->cx.slab, j->cx.slab->cap + sizeof *j->cx.slab);
+            j->cx.slab = 0;
+        }
+        if (j->save) {
+            loft_cx_alloc_out(&j->cx, j->save);
+            loft_cx_end(&j->cx);
+        }
         LOFT_PAR_SLICE(j->body(cx, j->ctx, j->lo, j->hi));
     }
 }
@@ -2386,6 +2501,58 @@ static int loft_pool_here(void) {
 }
 #endif
 
+#if defined(LOFT_THREADS)
+/* After the join, in this context, worker by worker: `@FR-C-Adopt` — its records taken into the
+ * caller's table with its table current, one worker at a time (`loft_par_move_rows`), the
+ * caller's table travelling in through `cx->par_caller` and back, so a growth of it in one
+ * worker's adoption is seen by the next; then its table back to the kept blocks, and the slab it
+ * filled on top of this context's, given back when the rows' buffer is dropped. */
+static void loft_par_jobs_done(loft_cx *cx, loft_par_job *jobs, loft_word from, loft_word t, loft_par_adopt adopt, void *ctx) {
+    for (loft_word k = from; k < t; k++) {
+        loft_par_job *j = &jobs[k];
+        if (adopt && j->kept) {
+            cx->par_caller = cx->stores;
+            cx->par_caller_n = cx->nstores;
+            cx->stores = j->kept;
+            cx->nstores = j->kept_n;
+            adopt(cx, ctx, j->lo, j->hi, j->parent_n);
+            /* The caller's table as the adopt step left it: a move may have grown it. */
+            loft_store_t *own = cx->par_caller;
+            uint32_t own_n = cx->par_caller_n;
+            cx->stores = own;
+            cx->nstores = own_n;
+            cx->hint_table = 0;
+            /* The stores the adopt step took are zeroed in the worker's table: what is left
+             * there goes with it. */
+            loft_par_free_table(cx, j->kept, j->parent_n, j->kept_n);
+        } else if (j->kept) {
+            loft_keep_give(cx, j->kept, (size_t) j->kept_n * sizeof *j->kept);
+        }
+        j->kept = 0;
+        if (j->slab) {
+            loft_slab_blk *top = j->slab, *bottom = top;
+            size_t used = 0;
+            for (loft_slab_blk *b = top; b; b = b->prev) {
+                used += b->used;
+                bottom = b;
+            }
+            if (used + sizeof *top > cx->par_slab_hw) cx->par_slab_hw = used + sizeof *top;
+            if (used) {
+                bottom->prev = cx->slab;
+                cx->slab = top;
+            } else {
+                while (top) {
+                    loft_slab_blk *b = top;
+                    top = b->prev;
+                    loft_keep_give(cx, b, b->cap + sizeof *b);
+                }
+            }
+            j->slab = 0;
+        }
+    }
+}
+#endif
+
 /* `adopt` is 0 for a site whose results are values; for a record site it copies each worker's
  * rows into `res`, the caller's result store, made before the workers fork so every worker's
  * table holds it below `parent_n` (see loft_par_adopt). */
@@ -2412,22 +2579,7 @@ static void loft_par_run(loft_cx *cx, int64_t n, int64_t threads, loft_par_body 
             loft_par_job_init(cx, &jobs[k], body, ctx, k * n / t, (k + 1) * n / t, adopt != 0);
         loft_pool_run(jobs, s);
         cx->par_sharing--;
-        for (k = 0; adopt && k < t; k++) {
-            loft_par_job *j = &jobs[k];
-            if (!j->kept) continue;
-            cx->par_caller = cx->stores;
-            cx->par_caller_n = cx->nstores;
-            cx->stores = j->kept;
-            cx->nstores = j->kept_n;
-            adopt(cx, ctx, j->lo, j->hi, j->parent_n);
-            loft_store_t *own = cx->par_caller;
-            uint32_t own_n = cx->par_caller_n;
-            cx->stores = own;
-            cx->nstores = own_n;
-            cx->hint_table = 0;
-            loft_par_free_table(cx, j->kept, j->parent_n, j->kept_n);
-            j->kept = 0;
-        }
+        loft_par_jobs_done(cx, jobs, 0, t, adopt, ctx);
         free(jobs);
         return;
     }
@@ -2437,45 +2589,39 @@ static void loft_par_run(loft_cx *cx, int64_t n, int64_t threads, loft_par_body 
 #if defined(LOFT_THREADS) && !defined(LOFT_HOSTED)
     if (t > 1) {
         int64_t k;
+        size_t jobs_got, ids_got;
+        /* Only the outermost loop of this context hands its workers their allocators of the last
+         * loop: a loop nested in this context's own slice runs while those workers still hold
+         * theirs. */
+        int reuse = cx->par_sharing == 0;
         /* `@FR-C-Shared`, `@FR-C-Nest`: this context's stores are shared until the join; a worker
          * that starts workers of its own counts on its own context. */
         cx->par_sharing++;
-        loft_par_job *jobs = (loft_par_job *) calloc((size_t) t, sizeof *jobs);
-        loft_thread_id *ids = (loft_thread_id *) calloc((size_t) t, sizeof *ids);
-        if (!jobs || !ids) { fputs("loft: out of memory\n", stderr); abort(); }
-        for (k = 1; k < t; k++)
+        loft_par_job *jobs = (loft_par_job *) loft_par_alloc(cx, t, sizeof *jobs, &jobs_got);
+        loft_thread_id *ids = (loft_thread_id *) loft_par_alloc(cx, t, sizeof *ids, &ids_got);
+        if (reuse && cx->par_wsave_n < t) {
+            loft_cx_alloc *w = (loft_cx_alloc *) realloc(cx->par_wsave, (size_t) t * sizeof *w);
+            if (!w) { fputs("loft: out of memory\n", stderr); abort(); }
+            memset(w + cx->par_wsave_n, 0, (size_t) (t - cx->par_wsave_n) * sizeof *w);
+            cx->par_wsave = w;
+            cx->par_wsave_n = (int) t;
+        }
+        for (k = 1; k < t; k++) {
             loft_par_job_init(cx, &jobs[k], body, ctx, k * n / t, (k + 1) * n / t, adopt != 0);
+            if (reuse) {
+                jobs[k].save = &cx->par_wsave[k];
+                loft_cx_alloc_in(&jobs[k].cx, jobs[k].save);
+            }
+        }
         for (k = 1; k < t; k++)
             loft_par_job_start(cx, &jobs[k], &ids[k]);
         LOFT_PAR_SLICE(body(cx, ctx, 0, n / t));
         for (k = 1; k < t; k++)
             loft_par_job_join(cx, &jobs[k], ids[k]);
         cx->par_sharing--;
-        /* `@FR-C-Adopt`: each worker's records taken into the caller's table with its table
-         * current, after the join, one worker at a time (`loft_par_move_rows`); the caller's table travels in through
-         * `cx->par_caller` and back, so a growth of it in one worker's adoption is seen by the
-         * next. */
-        for (k = 1; adopt && k < t; k++) {
-            loft_par_job *j = &jobs[k];
-            if (!j->table || !j->kept) continue;
-            cx->par_caller = cx->stores;
-            cx->par_caller_n = cx->nstores;
-            cx->stores = j->kept;
-            cx->nstores = j->kept_n;
-            adopt(cx, ctx, j->lo, j->hi, j->parent_n);
-            /* The caller's table as the adopt step left it: a move may have grown it. */
-            loft_store_t *own = cx->par_caller;
-            uint32_t own_n = cx->par_caller_n;
-            cx->stores = own;
-            cx->nstores = own_n;
-            cx->hint_table = 0;
-            /* The stores the adopt step took are zeroed in the worker's table: what is left
-             * there goes with it. */
-            loft_par_free_table(cx, j->kept, j->parent_n, j->kept_n);
-            j->kept = 0;
-        }
-        free(ids);
-        free(jobs);
+        loft_par_jobs_done(cx, jobs, 1, t, adopt, ctx);
+        loft_keep_give(cx, ids, ids_got);
+        loft_keep_give(cx, jobs, jobs_got);
         return;
     }
 #endif
@@ -2516,6 +2662,7 @@ static void loft_parallel_run(loft_cx *cx, int64_t n, loft_arm_fn const *fns, vo
         for (k = 0; k < n; k++) loft_par_job_start(cx, &jobs[k], &ids[k]);
         for (k = 0; k < n; k++) loft_par_job_join(cx, &jobs[k], ids[k]);
         cx->par_sharing--;
+        loft_par_jobs_done(cx, jobs, 0, n, 0, 0);
         free(ids);
         free(jobs);
         return;

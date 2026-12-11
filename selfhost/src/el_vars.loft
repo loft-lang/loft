@@ -385,6 +385,9 @@ pub struct Vars {
   // The member an assignment writes (its token): a fn field there is a place, not a read
   // that keeps the closure (`@FR-L-FieldCall`).
   pub field_place_at: integer = -1,
+  // The struct whose fn field that member is, as its read found it (`set_field_check`'s `d_nr`):
+  // a local's record, a nested field's or a `&` parameter's alike; -1 when the place is none.
+  pub field_place_host: integer = -1,
   // The subject node of the `match` being read: its temp is named for this site.
   pub match_site: integer = -1,
   // The hole a format is rendering, by its expression's node: the site its subject's temp is
@@ -1083,8 +1086,10 @@ pub fn mark_user_named(v: Vars, nr: integer, why: text) {
 
 // `Function::is_compiler_generated`: a local the parser made (`__ref_p2_1`, `_elm_1`), which the
 // program cannot name and so cannot read — its label starts with `_` (`@FR-B-Name`).
+// A value-struct parameter's shadow (`__tp_<name>` of a record type, `@FR-F-ParamValue`) is the
+// parameter's own variable, no temporary.
 pub fn is_compiler_generated(v: Vars, nr: integer) -> boolean {
-  label(v, nr).starts_with("_")
+  label(v, nr).starts_with("_") && !(label(v, nr).starts_with("__tp_") && v.promoted_shadows.contains(nr) && el_types::base(tp(v, nr)) is TyReference)
 }
 
 // `Function::change_var_type`, the cases a plain binding meets: a local still untyped takes the

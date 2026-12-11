@@ -2902,20 +2902,13 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     };
     x = ex(snode, stp);
   }
-  // A function value read off a field and bound takes a copy of the field's closure record.
+  // A function value read off a field and bound is a view of the place, never freed
+  // (`parse_assign_op_inner`): only a field that holds no closure record gets here
+  // (`@FR-L-FieldCall`).
   if op == "=" {
     ffr = el_types::base(x.tp) is TyFunction && match el_ir::unspan(x.code) { NdBlock { block: fb } => fb[0].name == "fn_ref_field_read", _ => false };
-    x = el_ex_object::copied_field_closure(e, vars, x);
-    // (`parse_assign_op_inner`: a bound copy owns its own record — its view mark cleared, the
-    // flags being cumulative — while a read left a view, as the first pass's always is, is never
-    // freed.)
     if ffr && v >= 0 {
-      copied = match el_ir::unspan(x.code) { NdBlock { block: cb } => len(cb[0].operators) == 2 && match el_ir::unspan(cb[0].operators[1]!) { NdCall { def_nr: cd } => el::def(e, cd).name == "OpCopyClosure", _ => false }, _ => false };
-      if copied {
-        vars.vars[v].skip_free = false;
-      } else {
-        el_vars::set_skip_free(vars, v, "parse_assign_op_inner");
-      }
+      el_vars::set_skip_free(vars, v, "parse_assign_op_inner");
     }
     // (On the first pass too the bound value borrows nothing: the local is typed by it.)
     if e.first_pass && el_types::base(x.tp) is TyFunction && e.p.nodes[rhs!] is SMember && match e.p.nodes[rhs!] { SMember { call } => !call, _ => false } {

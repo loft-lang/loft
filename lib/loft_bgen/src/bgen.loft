@@ -1270,27 +1270,6 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
     }
     return false;
   }
-  if name == "OpSetInt4" {
-    // #493 — only a FUNCTION-VALUE member stored into a 4-byte field takes its own form (its
-    // d_nr projected, `OpVarInt` at the element's offset); any other member is the default
-    // argument push below.
-    for a in args {
-      fn_member = match unspan(a) {
-        NdTupleGet { var: tv, idx: ti } => match var_of(g, tv).type_def[0] ?? ir::TyVoid {
-          TyTuple { elems } => ti < len(elems) && match base(elems[ti]!) {
-            TyFunction { args: _, result: _, dep: _, consts: _ } => true,
-            _ => false,
-          },
-          _ => false,
-        },
-        _ => false,
-      };
-      if fn_member {
-        stop(g, "not written yet: a function-value tuple member written through OpSetInt4");
-      }
-    }
-    return false;
-  }
   if name == "OpCoroutineNext" && len(args) >= 2 {
     generate(g, args[0]!, false);
     size = match args[1]! {
@@ -1420,6 +1399,8 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
         if a#index == 0 {
           arg0_tp = var_of(g, forwarded).type_def[0] ?? ir::TyVoid;
         }
+      } else if def.name == "OpSetInt4" && bgen_tuple::fn_dnr(g, arg) {
+        // A function id stored into its field: the id alone (`bgen_tuple::fn_dnr`).
       } else {
         gen_tp = generate(g, arg, false);
         if a#index == 0 {

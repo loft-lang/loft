@@ -187,6 +187,10 @@ field, a leak or a double free out of a local rebound from a call that takes it.
 at ANOTHER field of the parameter, a literal-list vector field, a chain exit, a promoted
 buffer, the local handed in twice, a view or witnessed local each decline); the falsifiers
 are `LOFT_STRICT_STORES` / `LOFT_POISON` / the native leak check on the cells.
+**`LOFT_NO_COMPOSE_VIEW_DECLINE=1`** (`@FR-R-Rebind`, `@FR-O-Buffer`, parse time) lets the
+composition hand the inner call the caller's buffer even where the outer callee answers a view
+of a parameter: the store checker's switch, which re-creates a use after free of the caller's
+buffer.
 **`LOFT_NO_CONST_VIEW=1`** (`@FR-R-Const`, default-ON, parse time + scope
 pass, BOTH backends) makes a literal-bodied function build its vector on every call again —
 with it off, a zero-parameter function whose whole body is ONE vector literal over literals
@@ -451,7 +455,7 @@ subject temp holding the call's answer lives as long as the local (`@FR-O-Witnes
 projection's base, and the subject is released at the block's end before the local is read.
 Guards `loft-suite/rules/ownership/O-Witness/a-witnessed-locals-view-through-a-value-block-keeps-its-holder-alive.loft`.
 Four more `??` and view switches, each the falsifier of its guard: **`LOFT_NO_NCC_ADVANCE_SUBJECT=1`**
-lifts a `next(g)` subject as a borrowed one (`@FR-G-Own`); **`LOFT_NO_NCC_BOUND_SCOPE=1`** keeps a
+lifts a `g#next` subject as a borrowed one (`@FR-G-Own`); **`LOFT_NO_NCC_BOUND_SCOPE=1`** keeps a
 nested first bind's `??` temps at the function's end (`@FR-H-Drop`); **`LOFT_NO_NCC_TUPLE_VIEW=1`**
 leaves a tuple subject's heap members owning; **`LOFT_NO_UNRESOLVED_PASS1_VIEW=1`** reads a pass-1
 bind through an unresolved receiver as an owner, so a literal rebuilds in a viewed store
@@ -751,6 +755,14 @@ the value made and leaves alone what it views; **`LOFT_NO_HOIST_VALUE_DEPS=1`** 
 parameter's — `cur = cur.next!` on `cur: L` freed twice, `cur = bump(cur.next)` leaked.
 Guards `loft-suite/rules/calls/F-ParamRebind/`.
 
+**A value-struct parameter is the argument's value (@C198, `@FR-F-ParamValue`, BOTH backends):**
+the parser gives each plain value-struct parameter (`self` and `V?` included) a shadow `__tp_<n>`
+seeded with a copy; `opt::param_value_copy` drops the copy where no call can write a store and
+the shadow is only read.  **`LOFT_NO_PARAM_VALUE_COPY=1`** (both runners and loft-in-loft) makes
+no shadow: a callee's write lands in the caller's value.  **`LOFT_KEEP_PARAM_VALUE_COPY=1`** keeps
+every copy; **`LOFT_TRACE_PARAM_VALUE_COPY=1`** prints each function's verdict and why.
+Guards `loft-suite/rules/calls/F-ParamValue/`.
+
 ## Lowering: adopting and minting call buffers
 
 The switches over a call's result buffer — minted, adopted, handed back — are in
@@ -758,41 +770,8 @@ The switches over a call's result buffer — minted, adopted, handed back — ar
 
 ## Lowering: slices
 
-**`LOFT_NO_SLICE_COPY=1`** (@PLN174 F4a, `(Slice-Value)`'s block-copy form, default-ON, parse
-time, BOTH backends) keeps the per-element loop for a SCALAR-element slice bound to a local
-(`s = v[a..b]`, `s += v[a..b]`, and every vector-typed position the coercion serves) — with
-it off the span is copied in ONE block (`OpSliceVector`, `Stores::vector_slice`) — the first bisect
-step for a wrong slice of a scalar vector.  A heap, struct, type-variable or linked element
-keeps the loop either way.  **`LOFT_TRACE_ITERVEC=1`** names an iterator that meets a
-vector-typed position and is NOT materialised, with the value's shape — the instrument for
-"expected vector, got iterator" surviving at a site the coercion should serve.
-
-**`LOFT_NO_FOREIGN_VIEW=1`** (@PLN174 F4b, `(Slice-Value)`'s view clause, default-ON, RUNTIME,
-both backends) copies a slice of a FOREIGN store (a mapped file, a
-library's buffer) where a bind into the local's own store takes a VIEW of the bytes
-(`OpSliceView` → `Stores::vector_slice_view`; under the switch the same op copies) — the
-first bisect step for a wrong byte, a leak or a refused write out of a slice of `file_map`'s
-result, and the A/B `tests/foreign_store.rs` runs both cell files under.  The one observable
-difference between the forms is that the copy takes a write and the view refuses it.  The
-same switch covers a `#native` bridge's whole vector answer bound to a local
-(`OpAdoptVector` → `Stores::vector_adopt`, which views a foreign answer and copies under the
-switch).  No test exercises that half: its A/B ran on a package's own Rust native library,
-which is refused (@PLN225).
-
-**`LOFT_NO_SLICE_INTO=1`** (`@FR-R-SliceInto`, default-ON, scope pass, BOTH backends) keeps a
-scalar slice appended to a PLACE — a literal's field `R { f: v[a..b] }`, `x.f += v[a..b]` — as a
-slice built in a store of its own and then appended; with it on, the span is appended onto the
-place in one block, `OpSliceVector(P, v, lo, hi, tp)` after the slice's bound statements, the
-form a local place takes at parse time.  It also turns off the C's transient clause, which
-reads that form.  The first bisect step for a wrong or missing span in a vector field.
-`LOFT_TRACE_SLICE_INTO=1` names each site taken and each kept with why.
-
-**`LOFT_NO_RETBUF_ADOPT=1`** (`@FR-R-RetAdopt`, default-ON, every backend: the interpreter's
-generator and both compiled writers apply `opt::ret_adopt`'s one decision) makes a
-vector-returning function keep its delivery copies — with it on, a shape-A result local ADOPTS
-the hidden return buffer: built where it must end up, the exits deliver nothing, the backing
-reused across calls.  The bisect step for a wrong vector return, a leak at a vector-returning
-call, or values accumulating across calls.  `LOFT_TRACE_ADOPT=1` names the declining gate.
+The switches over a slice and a vector result's delivery are in
+[BOTH_BACKEND_SLICE_SWITCHES.md](BOTH_BACKEND_SLICE_SWITCHES.md).
 
 ## Lowering: store guards with one answer
 

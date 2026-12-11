@@ -290,17 +290,27 @@ def _parse_test_meta(src):
     fail_file = []
     fail_fns = set()
     src_fns = []
+    marked_fns = []
     p_ignore = False
     p_fail = []
+    p_test = False
     user_args = []
     for raw in src.splitlines():
         tr = raw.strip()
+        # `#test` stands between a function's annotations and its `fn`: it marks the function
+        # (@FR-F-Test) and keeps what the comments above it said.
+        if tr == "#test":
+            p_test = True
+            continue
         m_fn = FN_HEAD_RE.match(tr)
         if m_fn:
             in_header = False
             nm = m_fn.group(1)
             if not raw[:len(raw) - len(raw.lstrip())]:
                 src_fns.append(nm)
+                if p_test:
+                    marked_fns.append(nm)
+            p_test = False
             if p_ignore:
                 ignore_fns.add(nm)
             if p_fail:
@@ -353,7 +363,7 @@ def _parse_test_meta(src):
         fail_file.extend(p_fail)
     if p_ignore:
         ignore_file = True
-    test_fns = [fn for fn in src_fns if fn.startswith("test_")] or (["main"] if "main" in src_fns else [])
+    test_fns = marked_fns or (["main"] if "main" in src_fns else [])
     return ignore_file, ignore_fns, bool(fail_file), fail_fns, user_args, test_fns
 
 

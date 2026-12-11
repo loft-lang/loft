@@ -589,7 +589,9 @@ impl Parser {
             && named_args.is_empty()
             && let Some(step) = self.cursor_step(&types[0])
         {
-            // `@FR-I-Cursor` — `next(c)` steps the cursor once: its `operator next`.
+            // `@FR-I-Cursor` (C23-R9) — the step is `c#next`: `next(c)` is refused, typed as the
+            // step so the refusal is the one thing said.
+            self.refuse_step_by_name(&list[0], name_pos, false);
             self.call_nr(code, step, list, types, true, arg_pos, Some(name_pos))
         } else if name == "next"
             && list.len() == 1

@@ -579,7 +579,11 @@ fn callee_safe(
             {
                 return Err("the parameter receiving the local is not by value");
             }
-            let p = vars.var(attr.var_name());
+            // `@FR-F-ParamValue` — while the copy stands the name names the parameter's shadow.
+            let p = match vars.var(attr.var_name()) {
+                v if v != u16::MAX && vars.promoted_from(v) != u16::MAX => vars.promoted_from(v),
+                v => v,
+            };
             if p == u16::MAX || !vars.is_argument(p) {
                 return Err("the callee's parameter has no variable");
             }
@@ -592,14 +596,11 @@ fn callee_safe(
         .filter(|&aid| matches!(data.attr_type(td, aid).base(), Type::Vector(_, _)))
         .map(|aid| i32::from(database.position(struct_tp, &data.attr_name(td, aid))))
         .collect();
-    let mut viewers = if p_var == u16::MAX {
+    let viewers = if p_var == u16::MAX {
         HashSet::new()
     } else {
-        vars.store_viewers(p_var)
+        vars.param_record_readers(p_var)
     };
-    if p_var != u16::MAX {
-        viewers.insert(p_var);
-    }
     let Value::Block(body) = callee.code().unspan() else {
         return Err("the callee's body is not a block");
     };
@@ -866,6 +867,23 @@ fn compose_at(
         .and_then(|()| callee_safe(data, database, *outer_fn, Some(slot), td, 1))
     {
         return fail(reason);
+    }
+    // `@FR-O-Buffer` — the composition makes the inner result the CALLER's buffer, and the
+    // inner result's own free (`OpFreeRefIfDistinct(inner, result)`) declines only where the
+    // outer call answers that same store.  An outer callee that answers a view of a
+    // parameter (`fn id(r: R) -> R { r }`) is copied out into a store of the caller's
+    // own, so that free would release the caller's buffer while the caller still holds it.
+    let outer = data.def(*outer_fn);
+    if crate::keys::compose_view_decline_enabled()
+        && outer.returned().depend().iter().any(|&d| {
+            d != u16::MAX
+                && !outer
+                    .attributes()
+                    .get(usize::from(d))
+                    .is_some_and(|a| a.hidden)
+        })
+    {
+        return fail("the outer callee answers a view of a parameter, which the caller copies");
     }
     Ok(Some(fb))
 }
