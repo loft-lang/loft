@@ -552,6 +552,10 @@ plainly on every path (`scan_set`'s lift view move, `arm_tail_names_store_of`). 
 store of its own (`np(mk(0))`) stays the lift's; so does a hooked type, and a witnessed, captured
 or borrowing binding.  `LOFT_NO_LIFT_VIEW_MOVE=1` keeps the view: the binding's frees then
 decline wherever it names the lift.
+A rebind of a binding that views a lift lets go of the lift's store first (it is nulled where it
+names it), so the code generator's displaced free finds nothing; a never-free binding (an owner
+witness's, a view) takes no displaced free (`bind_lowering::re_bind`'s `owned_ref`), so it lets
+go of nothing.  `LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets it go regardless.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member

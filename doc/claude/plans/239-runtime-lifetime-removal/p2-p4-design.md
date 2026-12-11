@@ -576,6 +576,16 @@ hook), nor a witnessed, captured or borrowing binding. −18 deciders (the H-Fre
 2477 −12), `lift` 193 → 175. `LOFT_NO_LIFT_VIEW_MOVE=1`. The port carries the move and the
 `moved_temps` reset; S3's and step 1's moves are not in the port yet.
 
+*Record (2026-12-11) — a never-free viewer lets go of nothing.*  Before a rebind of a lift viewer
+the scope pass nulled the binding where it named the lift (`if OpDistinctStore(x, __lift_N) null
+else x = null`), so the code generator's displaced free would find the sentinel. A never-free
+binding — every owner-witnessed local, and a view — takes no displaced free at all: `re_bind`'s
+`owned_ref` needs `proxy_says_owned`, which a `skip_free` local fails, and the bind trace reads
+`b2=none owned_ref=0 witnessed=1` at each such rebind (cell 2691). So the nulling guarded nothing
+and the Set overwrote the binding; the let-go branch beside it already asked the same owner
+question. −9 deciders in 7 programs (census 7169 → 7160, `lift` 167).
+`LOFT_NO_LIFT_VIEW_NULL_SKIP=1`.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

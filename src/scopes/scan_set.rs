@@ -2315,6 +2315,12 @@ impl Scopes<'_> {
             )
             && !value.reads_var(v)
             && !value.reads_var(ov)
+            // @PLN239 P3 S5 — @FR-O-Proxy asks free, as the let-go below asks it: a never-free
+            // local (an owner witness's, `@FR-O-Witness`; a view) takes no displaced free from
+            // the code generator (`bind_lowering::re_bind`'s `owned_ref`), so letting go of the
+            // lift's store guards nothing and the Set overwrites the local anyway.
+            // `LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets it go regardless.
+            && (!function.is_skip_free(v) || crate::keys::env_set("LOFT_NO_LIFT_VIEW_NULL_SKIP"))
         {
             // No free of its own here: where `v` names a lift's store it lets go of it, and
             // anywhere else the code generator's displaced free — with the hand-over a

@@ -842,7 +842,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   prefix: vector<ir::Node> = [];
   lifts = [for l in scope_scan::list_of(s.lift_viewers, v) if l != v { l }];
-  if transition_free == null && was_in_scope && len(lifts) > 0 && scope_fn::is_record(t) && !scope_fn::reads_var(value, v) && !scope_fn::reads_var(value, ov) {
+  // @PLN239 P3 S5 — a never-free local takes no displaced free, so it lets go of no lift's store
+  // (`LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets go regardless).
+  if transition_free == null && was_in_scope && len(lifts) > 0 && scope_fn::is_record(t) && !scope_fn::reads_var(value, v) && !scope_fn::reads_var(value, ov)
+    && (!scope_fn::is_skip_free(f, v) || env_variable("LOFT_NO_LIFT_VIEW_NULL_SKIP") != null) {
     transition_free = ir::NdInsert { items: [for l in lifts { ir::NdIf { cond: distinct(s, v, l), t: ir::NdNull, f: scope_fn::v_set(v, ir::NdNull) } }] };
   } else if transition_free == null && was_in_scope && len(lifts) > 0 && scope_fn::is_record(t) && !scope_fn::is_skip_free(f, v) && len(scope_fn::deps(f, v)) == 0 {
     transition_free = ir::NdInsert { items: [for l in lifts { ir::NdIf { cond: distinct(s, v, l), t: ir::NdNull, f: scope_fn::v_set(l, ir::NdNull) } }] };
