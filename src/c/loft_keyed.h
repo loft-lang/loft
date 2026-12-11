@@ -2147,8 +2147,12 @@ static void loft_cx_end(loft_cx *cx) {
     free(cx->ur_old);
     free(cx->ur_ver);
     /* The pool last: the texts above went back into it. */
-    for (int c = 0; c < LOFT_TP_CLASSES; c++)
+    for (int c = 0; c < LOFT_TP_CLASSES; c++) {
         while (cx->tp_n[c]) free(cx->tp_blocks[c][--cx->tp_n[c]]);
+        free(cx->tp_blocks[c]);
+        cx->tp_blocks[c] = NULL;
+        cx->tp_cap[c] = 0;
+    }
     loft_keep_end(cx);
     loft_cx_fresh(cx);
 }
@@ -2158,12 +2162,16 @@ static void loft_cx_end(loft_cx *cx) {
 static void loft_cx_alloc_out(loft_cx *cx, loft_cx_alloc *a) {
     memcpy(a->tp_blocks, cx->tp_blocks, sizeof a->tp_blocks);
     memcpy(a->tp_n, cx->tp_n, sizeof a->tp_n);
+    memcpy(a->tp_cap, cx->tp_cap, sizeof a->tp_cap);
     memcpy(a->keep_p, cx->keep_p, sizeof a->keep_p);
     memcpy(a->keep_size, cx->keep_size, sizeof a->keep_size);
     a->keep_n = cx->keep_n;
     a->keep_bytes = cx->keep_bytes;
     a->ta_base = cx->ta_base;
+    /* The pool's arrays went with it: the context holds none until it deepens again. */
+    memset(cx->tp_blocks, 0, sizeof cx->tp_blocks);
     memset(cx->tp_n, 0, sizeof cx->tp_n);
+    memset(cx->tp_cap, 0, sizeof cx->tp_cap);
     cx->keep_n = 0;
     cx->keep_bytes = 0;
     cx->ta_base = 0;
@@ -2172,6 +2180,7 @@ static void loft_cx_alloc_out(loft_cx *cx, loft_cx_alloc *a) {
 static void loft_cx_alloc_in(loft_cx *cx, loft_cx_alloc *a) {
     memcpy(cx->tp_blocks, a->tp_blocks, sizeof a->tp_blocks);
     memcpy(cx->tp_n, a->tp_n, sizeof a->tp_n);
+    memcpy(cx->tp_cap, a->tp_cap, sizeof a->tp_cap);
     memcpy(cx->keep_p, a->keep_p, sizeof a->keep_p);
     memcpy(cx->keep_size, a->keep_size, sizeof a->keep_size);
     cx->keep_n = a->keep_n;
@@ -2181,8 +2190,10 @@ static void loft_cx_alloc_in(loft_cx *cx, loft_cx_alloc *a) {
 }
 
 static void loft_cx_alloc_end(loft_cx_alloc *a) {
-    for (int c = 0; c < LOFT_TP_CLASSES; c++)
+    for (int c = 0; c < LOFT_TP_CLASSES; c++) {
         while (a->tp_n[c]) free(a->tp_blocks[c][--a->tp_n[c]]);
+        free(a->tp_blocks[c]);
+    }
     while (a->keep_n) free(a->keep_p[--a->keep_n]);
     free(a->ta_base);
     memset(a, 0, sizeof *a);

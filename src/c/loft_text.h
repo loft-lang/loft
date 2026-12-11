@@ -146,6 +146,23 @@ static char *loft_tp_take(loft_cx *cx, size_t cap, size_t *got) {
     if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
     return p;
 }
+/* plans/244 C2 for the small classes — a class's pool is as deep as the most blocks the program
+ * gives back at once: a give that finds it full deepens it, so a recursion that holds more texts
+ * of one size than LOFT_TP_DEPTH stops asking the OS heap for them once it has been that deep.
+ * The array grows only at a new high-water mark, and a class keeps at most LOFT_TP_GROW_BYTES
+ * (or LOFT_TP_DEPTH blocks, whichever is more): what it holds is bounded by both. */
+static int loft_tp_deepen(loft_cx *cx, int c) {
+    size_t most = LOFT_TP_GROW_BYTES >> (c + 4);
+    if (most < LOFT_TP_DEPTH) most = LOFT_TP_DEPTH;
+    if (cx->tp_cap[c] >= most) return 0;
+    size_t cap = cx->tp_cap[c] ? (size_t) cx->tp_cap[c] * 2 : LOFT_TP_DEPTH;
+    if (cap > most) cap = most;
+    char **b = (char **) realloc(cx->tp_blocks[c], cap * sizeof *b);
+    if (!b) return 0;
+    cx->tp_blocks[c] = b;
+    cx->tp_cap[c] = (unsigned) cap;
+    return 1;
+}
 static void loft_tp_give(loft_cx *cx, char *p, size_t cap) {
 #ifdef LOFT_TP_OFF
     free(p);
@@ -156,7 +173,7 @@ static void loft_tp_give(loft_cx *cx, char *p, size_t cap) {
         return;
     }
     int c = loft_tp_class(cx, cap);
-    if (c >= 0 && cx->tp_n[c] < LOFT_TP_DEPTH) {
+    if (c >= 0 && (cx->tp_n[c] < cx->tp_cap[c] || loft_tp_deepen(cx, c))) {
         cx->tp_blocks[c][cx->tp_n[c]++] = p;
         return;
     }
