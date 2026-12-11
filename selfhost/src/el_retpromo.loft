@@ -461,6 +461,11 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
       return says("SkipCaptured", -1);
     }
   }
+  // `@FR-L-CapHeap` with `@FR-O-Buffer` — a record local a closure built here captures is
+  // copied into the buffer, never renamed onto it.
+  if !(el_types::base(ctx.ret) is TyVector) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null && vars.cap_names.contains(n) && buf_attr >= 0 {
+    return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: false }}", buf_attr);
+  }
   reassigned = el_ex_copy::child_allocs(e, vars, code, v) >= 2;
   if reassigned && !(!is_work_ref && ctx.is_plain_fn && ctx.site == BLOCK_TAIL && el_types::base(ctx.ret) is TyVector) {
     return says("SkipReassigned", -1);

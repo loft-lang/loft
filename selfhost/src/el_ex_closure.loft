@@ -702,6 +702,11 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
 }
 
 pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, caps: vector<el::Capture>, body: integer, written: vector<text>) -> Ex {
+  for cn in caps {
+    if !vars.cap_names.contains(cn.name) {
+      vars.cap_names += [cn.name];
+    }
+  }
   vars.last_closure = d;
   vars.closure_made = true;
   vars.closure_made_d = d;

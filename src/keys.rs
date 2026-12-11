@@ -4015,6 +4015,15 @@ pub fn release_after_cascade_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_RELEASE_AFTER_CASCADE"))
 }
 
+/// `LOFT_NO_CAPTURED_RETURN_COPY=1` — a returned record local a closure captures is still
+/// renamed onto the return buffer (`Parser::classify_ret_promotion`,
+/// `@FR-O-Buffer`).
+#[must_use]
+pub fn captured_return_copy_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_RETURN_COPY"))
+}
+
 /// `LOFT_NO_CAPTURED_PARAM_HANDOVER=1` — a closure build hands a rebound heap parameter's
 /// store to no owner slot, and the parameter's guards keep releasing it
 /// (`Scopes::owner_slot_handoff`, `@FR-F-ParamRebind`).
