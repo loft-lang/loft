@@ -61,11 +61,8 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
   if !el::is_operator_form_name(form) || form == "next" {
     return "";
   }
-  d = match el_types::base(tp) {
-    TyReference { n, dep: _ } => n,
-    TyEnum { n, is_ref: _ } => n,
-    _ => -1
-  };
+  // (The stdlib's own operators are asked too: `n.compare(4)` on an integer.)
+  d = if el_types::is_unknown(tp) { -1 } else { type_def_nr(e, el_types::base(tp)) };
   m = if d < 0 { -1 } else { type_method(e, d, el::op_key(form)) };
   if m < 0 || !el::def(e, m).operator_form {
     return "";

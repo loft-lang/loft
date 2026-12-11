@@ -2989,6 +2989,12 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       el::diag_error(e, -1, "`next` steps a cursor — a generator, or a type with `operator next` — and `{el_convert::source_type_name(e, el_types::base(first))}` is neither");
       return ex(ir::NdNull, ir::TyNever);
     }
+    // `@FR-Op-Name`: `plus(a, b)` names an operator of its first argument, reached by its form.
+    by_name = if len(types) > 0 { el_ex_format::hook_called_by_name(e, name, first) } else { "" };
+    if by_name != "" {
+      el::diag_error(e, at, by_name);
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
     el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
