@@ -139,6 +139,16 @@ annotations; the rest is left as it is until @PLN243 rewrites it, and a routine 
 already meeting the standard.  Vendored BearSSL is third-party code and the emitted C is
 generated: neither is held to it.
 
+**Rule 9, as ruled (owner, 2026-12-11).**  The pointer half is met: `&` is the permission to
+override and a link is made of a local, a part or a link (@PLN236), and a `reference<T>` is
+one level.  The function-pointer half is answered in the language and not by an annotation: a
+function type lists what the function it holds may do, as `iterator<T[…]>` lists what a
+cursor keeps (`(I-Keep)`), a plain function type means *only computes*, and the check is made
+where the function is handed over.  A parameter states the ceiling; no effect variable.  The
+properties named so far: it writes something it captured, it reaches a host capability, it
+may call back into the routine it is handed to.  Memory stays with rule 3's measurement.  A
+lambda written at its call needs nothing.
+
 ### The rules held against our loft code — what was found
 
 Read on `tuxedo-main-next` at `d82d3e7b`, 2026-12-11; counts are text counts over `lib/` and
@@ -154,6 +164,7 @@ of `tuxedo-loft2` at `a3d38b08`, which agree.
 | 5 | `e!` is written 13,230 times, 1.1 a routine; a read past the end, a division by zero and a value past a narrow type answer null or the default and cannot corrupt (probe) | a relation between values has no check (`mid(v, 2, 0)` answers `2`); 3 of 729 `while` loops have an assertion near them; a field's `limit(…)` is written 10 times and a field `assert` relating two fields nowhere; a step past a narrow type is an advice | no count; loops annotated or asserted; the advice reconsidered for the warning tier |
 | 7 | A parameter's validity is its type's and its record's validations (rule 5).  `_ = f()` drops a result on purpose | a dropped result is reported by nothing: a plain value, a record whose `ok` is false, an absent optional, a false status and a failed `delete` all pass, and the program prints `done` (probe).  The standard library's file operations answer a `FileResult` nothing makes a caller read | the warning above; its count needs a line in the compiler |
 | 8 | Loft code has no macro, no token pasting and no conditional compilation; `#rust` bodies (387) are confined to the standard library | the C runtime: 632 `#define` (172 function-like), 596 conditionals, 4 token-pasting and 8 variadic macros in 42 headers.  The six skin files @PLN243 keeps hold 114 conditionals, 3 variadic macros and 70 function-like macros in 1,659 lines today; the 482 conditionals of the part it rewrites follow the target-specific line into the skin | the skin annotated: a conditional names its target, a variadic or multi-line macro says why a function would not do |
+| 9 | No pointer arithmetic, no pointer to a pointer; 6 `reference<T>` fields; no `interface` is declared in `lib/`, `selfhost/src` or the libraries read.  A function type already takes a capability suffix (`f: fn(text) -> boolean fs#update` compiles; what it enforces there was not checked), and whether a closure writes a capture is decided where it is compiled (P17-R1) | about 83 parameters or fields are typed `fn(…)` (`loft-libs-core` 38, `loft-libs-world` 23, `lib/` 17, `loft-libs-graphics` 4, `selfhost/src` 1).  A function value may write what it captured and may call back into the routine it was handed to, and no signature says so (probes) | the function type's list, above |
 | 6 | A local ends with its block (`local-out-of-scope`), nothing mutable sits at file level, a constant is not assigned (probe) | `const` is written on 5 parameters of 11,948 routines here; a read-only record parameter that does not say so is reported by nothing.  The refusal of an assignment to a constant reads *"Not implemented operation = for type integer"* | the warning above |
 
 That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
