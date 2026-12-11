@@ -582,6 +582,76 @@ impl Run<'_> {
         self.copied_into(st, node, true)
     }
 
+    /// `@FR-L-CapOwn`, `@FR-H-View-Drop` — a record copy copies a fn field's closure record
+    /// with the slots it holds, so the copy names the stores the closure captured as its
+    /// source does, and each one's release ends them: a copy of a type holding a capturing
+    /// closure is a second owner of the captures (loft#2879).  What the source's store holds
+    /// for a callee's answer (`held_by_answer`) is held by the copy's store as well.
+    /// `LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning only its own store.
+    /// [`Self::copied`] of a record, holding what its closures captured as its source does
+    /// ([`Self::share_closure_captures`]).
+    fn copied_sharing(
+        &mut self,
+        st: &mut State,
+        node: &Value,
+        tp: &crate::data::Type,
+        source: &Val,
+    ) -> Val {
+        let copy = self.copied(st, node);
+        self.share_closure_captures(st, tp, source, &copy);
+        copy
+    }
+
+    pub(super) fn share_closure_captures(
+        &mut self,
+        st: &mut State,
+        tp: &crate::data::Type,
+        source: &Val,
+        copy: &Val,
+    ) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPY_SHARES_CAPTURES").is_some())
+            || !self.holds_closure_field(tp, &mut Vec::new())
+        {
+            return;
+        }
+        let mut held = Val::null();
+        for k in Self::stores_of(&source.pts) {
+            if let Some(v) = st.slots.get(&k).and_then(|m| m.get(&super::HELD_SLOT)) {
+                held.pts.extend(v.pts.iter().copied());
+            }
+        }
+        if held.pts.is_empty() {
+            return;
+        }
+        self.copy_shared
+            .extend(Self::stores_of(&held.pts).iter().map(|k| k.site));
+        for k in Self::stores_of(&copy.pts) {
+            let into = st
+                .slots
+                .entry(k)
+                .or_default()
+                .entry(super::HELD_SLOT)
+                .or_default();
+            into.pts.extend(held.pts.iter().copied());
+            into.corr.clear();
+        }
+    }
+
+    /// The record `tp` names holds, at any depth of its record fields, a fn field whose
+    /// closure record is known (`Data::fn_field_record`).
+    fn holds_closure_field(&self, tp: &crate::data::Type, seen: &mut Vec<u32>) -> bool {
+        let Some(d) = tp.heap_def_nr() else {
+            return false;
+        };
+        if seen.contains(&d) || d >= self.data.fn_fields_settled {
+            return false;
+        }
+        seen.push(d);
+        self.data.def(d).attributes().iter().any(|a| {
+            self.data.fn_field_record(a).is_some() || self.holds_closure_field(&a.typedef, seen)
+        })
+    }
+
     /// [`Self::copied`], with `in_place` false where the writers reset the variable before the
     /// copy, so it lands in a store of its own on every pass.
     pub(super) fn copied_into(&mut self, st: &mut State, node: &Value, in_place: bool) -> Val {
@@ -932,7 +1002,9 @@ impl Run<'_> {
                 FirstArm::RecordCopyCall { .. }
                 | FirstArm::RecordVarCopy { .. }
                 | FirstArm::ElementCopy { .. }
-                | FirstArm::TupleElementCopy { .. } => self.copied(&mut s, node),
+                | FirstArm::TupleElementCopy { .. } => {
+                    self.copied_sharing(&mut s, node, function.tp(x), &value)
+                }
                 FirstArm::CallCopy { .. } | FirstArm::NullableCallCopy { .. } => {
                     if crate::use_analysis::call_return_frees_source(data, self.d_nr, val) {
                         Self::consume(&mut s, &value);

@@ -4107,6 +4107,23 @@ fn projection_walk_depth(
                 continue;
             }
         }
+        // `@FR-B-Copy` — a TUPLE local's member is a place inside the tuple, as a field is
+        // inside a record: a chain that reaches `t.i` projects off `t` (`classify`'s `TupleGet`
+        // arm answers the same `Borrowed { base: t }`).  Unanswered, `h = t.0` and
+        // `c = t.0.v` named no container, so no write through them took the copy and the
+        // binding stayed an alias of the member (loft#2880).  The member index is not added:
+        // two members of one tuple read as one place, which can only take a copy more.
+        if let Value::TupleGet(t, _) = cur.unspan()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_MEMBER_PLACE").is_some())
+        {
+            return Some((
+                *t,
+                field,
+                elems,
+                root_index.map(|i| (run_since_elem, i)),
+                nearest,
+            ));
+        }
         let Value::Call(d, args) = cur.unspan() else {
             return None;
         };

@@ -260,6 +260,18 @@ free of the answer before any path ended it is a leak (`Run::end_held`): an enum
 the variant holding the closure (`LOFT_NO_VARIANT_RELEASES_MEMBERS=1`, cell
 `L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant`).
 `LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.
+A plain bind's copy of a record whose fn field holds a closure record (`h2 = o.h`) copies the
+closure record with its slots, so the copy's store holds what its source's holds as well
+(`Run::share_closure_captures`): the two cascades end one store, a double end the heap graphs
+do not veto (`Run::copy_shared`) — the copy the copy rule refuses (`LOFT_NO_SETTLED_REFUSAL=1`,
+cell `H-View-Drop/2879-a-copy-of-a-struct-whose-closure-captured-a-store-is-refused`;
+`LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning its own store only).  An
+ended store a named record's slot holds stays in the state, a record or not, so the second end
+is seen (`LOFT_RECORDS_NO_SLOT_STORE_KEPT=1` keeps only the record ones).
+A plain bind of a tuple local's member (`h2 = t.0`) is a projection of the tuple, copied where
+the copy is observed (`@FR-B-Copy`); with that cure off (`LOFT_NO_TUPLE_MEMBER_PLACE=1`, cell
+`B-Copy/2880-a-bind-of-a-tuple-member-copies-like-a-bind-of-a-field`) the binding aliases the
+member, and the records report its read after the member's release (`use-after-end`).
 A finding names the source line it was first seen at, and a re-free or a use after the end names
 the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  Which statement
 of a block is its value is one reading shared with the C writer

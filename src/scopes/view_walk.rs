@@ -3425,11 +3425,15 @@ fn established_stores(
     // inline or in a callee it is passed on to, installs a new store in the caller's slot and
     // releases the one its views name.  Asked of `.base()`, which keeps the `&`, a view of a
     // `&` parameter's field survived `s = fresh()` and read the released record (loft#2358).
+    // @FR-B-Copy — a TUPLE local holding a heap member is a container as well: its members
+    // are places a view reads (`use_analysis::projection_place_of`), and a rebind releases them.
     let note = |v: u16, out: &mut HashSet<u16>| {
         if (matches!(
             function.tp(v).peel_link(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
-        ) || crate::data::is_collection(function.tp(v).peel_link()))
+        ) || crate::data::is_collection(function.tp(v).peel_link())
+            || matches!(function.tp(v).peel_link().base(), Type::Tuple(elems)
+                if elems.iter().any(crate::data::is_dbref)))
             && !function.is_compiler_generated(v)
         {
             out.insert(v);
@@ -3467,14 +3471,26 @@ fn established_stores(
                 note(*t, &mut out);
             }
         }
+        // A heap member put (`t.0 = H { … }`) releases the member it replaces: every view
+        // rooted at the tuple ends, as at a rebind of the whole (the member index is not part
+        // of a tuple place, `use_analysis::projection_place_of`).
+        Value::TuplePut(t, i, _)
+            if matches!(function.tp(*t).peel_link().base(), Type::Tuple(elems)
+                if elems.get(usize::from(*i)).is_some_and(crate::data::is_dbref)) =>
+        {
+            note(*t, &mut out);
+        }
         Value::Set(t, rhs) => {
             // `Set(v, Null)` is the in-place re-init prelude that PRECEDES an `OpDatabase`
             // for the same var, not an establishment of its own.
             let establishes = match rhs.unspan() {
                 Value::Var(src) => matches!(
                     function.tp(*src).base(),
-                    Type::Reference(_, _) | Type::Enum(_, true, _)
+                    Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Tuple(_)
                 ),
+                // A tuple literal gives a tuple local new members (`note` keeps the tuples
+                // holding a heap one).
+                Value::Tuple(_) => true,
                 Value::Call(f, _) => {
                     // A native's result is established as a loft body's is; a method's too.
                     let def = data.def(*f);

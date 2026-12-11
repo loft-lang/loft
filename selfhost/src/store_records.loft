@@ -1053,6 +1053,7 @@ fn run_fn(
     params: params,
     first_sets: [for _ in 0..total_nodes { false }],
     moved_away: [],
+    copy_shared: [],
     has_tuple_target: false,
     tuple_target: 0,
     resets: [for _ in 0..total_nodes { false }],
@@ -1546,7 +1547,9 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
               detail = terms_say(terms, f.detail, f.line);
               txt = "store-{f.kind} {site_label(r, f.site)}{detail}{line_note(f.line)}";
               subj = first_backtick_subject(f.detail);
-              vetoed = if f.kind == "leak" {
+              vetoed = if iset_has(r.copy_shared, f.site) {
+                false
+              } else if f.kind == "leak" {
                 store_records_story::vetoes_leak(r, f.site)
               } else {
                 store_records_story::vetoes_finding(r, f.kind, subj, f.line)

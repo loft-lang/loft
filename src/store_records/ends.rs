@@ -1174,7 +1174,15 @@ impl Run<'_> {
             if let Some(m) = st.slots.get(&r) {
                 for v in m.values() {
                     for k in Self::stores_of(&v.pts) {
-                        if st.slots.contains_key(&k) && named.insert(k) {
+                        // `@FR-L-CapOwn` — a store a named record's slot holds is reachable
+                        // through it, a record or not: kept once ended, a second release
+                        // through another record holding it (a copy of a record whose closure
+                        // captured it, loft#2879) reads as the double end it is.
+                        // `LOFT_RECORDS_NO_SLOT_STORE_KEPT=1` keeps only the record ones.
+                        let leaf = !st.slots.contains_key(&k);
+                        if leaf && slot_store_kept() {
+                            named.insert(k);
+                        } else if !leaf && named.insert(k) {
                             queue.push(k);
                         }
                     }
@@ -1184,4 +1192,10 @@ impl Run<'_> {
         st.stores
             .retain(|k, s| s.status & LIVE != 0 || named.contains(k));
     }
+}
+
+/// [`Run::normalize`] keeps an ended store a named record's slot holds; off with
+/// `LOFT_RECORDS_NO_SLOT_STORE_KEPT=1`.
+fn slot_store_kept() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SLOT_STORE_KEPT").is_some())
 }

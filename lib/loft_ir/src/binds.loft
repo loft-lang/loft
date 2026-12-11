@@ -1002,6 +1002,8 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
       av = own::var_of(args[0]!) ?? own::discharged_variable(args[0]!);
       if av != null { slot_read_var(b, av!, slot_vars, slot_reads) } else { projection_container_walk(b, args[0], slot_vars, slot_reads) }
     }
+    // `@FR-B-Copy` — a tuple local's member is a place inside the tuple (loft#2880).
+    NdTupleGet { var: t } => if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null { t } else { null },
     _ => null,
   }
 }

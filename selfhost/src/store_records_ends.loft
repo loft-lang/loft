@@ -1038,7 +1038,13 @@ pub fn normalize_state(r: Run, st: State) {
     if sm != null {
       for sv in sm! {
         for sk in stores_of(sv.val.pts) {
-          if slot_map_get(st.slots, sk) != null && !iset_has(named, sk) {
+          // `@FR-L-CapOwn` — a store a named record's slot holds is reachable through it, a
+          // record or not: kept once ended, a second release through another record holding it
+          // reads as the double end it is (loft#2879).
+          leaf = slot_map_get(st.slots, sk) == null;
+          if leaf && !env_on("LOFT_RECORDS_NO_SLOT_STORE_KEPT") {
+            named = iset_add(named, sk);
+          } else if !leaf && !iset_has(named, sk) {
             named = iset_add(named, sk);
             queue += [sk];
           }

@@ -875,6 +875,9 @@ pub struct Run {
   pub params: vector<integer>,
   pub first_sets: vector<boolean>,
   pub moved_away: vector<integer>,
+  // port: store_records.rs Run.copy_shared — the sites of the stores a record copy shares with
+  // its source through a closure's captures; the heap graphs veto no finding about one.
+  pub copy_shared: vector<integer>,
   pub has_tuple_target: boolean,
   pub tuple_target: integer,
   pub resets: vector<boolean>,

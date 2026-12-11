@@ -1238,6 +1238,10 @@ struct Run<'a> {
     /// a fn-ref names them so a call through it reads them, but its own release frees its
     /// closure record, never them.
     factory_shared: BTreeSet<u32>,
+    /// `@FR-L-CapOwn` — the sites of the stores a record copy shares with its source because a
+    /// closure in it captured them (`Run::share_closure_captures`, loft#2879).  The heap graphs
+    /// do not follow a copy into its closures' captures, so they veto no finding about one.
+    copy_shared: BTreeSet<u32>,
     /// The sites of the stores a tuple value hands on (`eval`'s `Value::Tuple`, no tuple local
     /// taking it).  `@FR-L-CapOwn` — the heap graphs do not follow a tuple's members (the
     /// value register reads unknown there), so they veto no finding about such a store.
@@ -1338,6 +1342,7 @@ impl Run<'_> {
     /// (`tuple_handed`), or one the release of a frame stopped at a yield made.
     fn unvetoable(&self, f: &Finding) -> bool {
         self.factory_shared.contains(&f.site)
+            || self.copy_shared.contains(&f.site)
             || self.stop_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
@@ -1735,6 +1740,7 @@ fn run_fn<'a>(
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
         factory_shared: BTreeSet::new(),
+        copy_shared: BTreeSet::new(),
         tuple_handed: BTreeSet::new(),
         stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),

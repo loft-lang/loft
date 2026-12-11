@@ -821,7 +821,9 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              and a vector bound in both arms of an `if` is each arm's own, released at the end
              of the arm that ran from the backing that arm's bind filled (loft#1607).
   (H-Lease)  a structure whose type OWNS a droppable — the type declares `operator drop`, or holds
-             a member that does, at any depth — holds its OWN lease on the resource, and
+             a member that does, at any depth, or a fn field whose closure adopted a store
+             (closures.md L-CapOwn: the struct's release releases it, loft#2879) — holds its
+             OWN lease on the resource, and
              two structures are two drops.  A copy makes a second structure, so it takes a
              second lease (H-Copy-Lease) or is refused (H-Copy-Refuse); only a MOVE (H-Move)
              hands a value to a new owner without one.  Moving bytes without making a
