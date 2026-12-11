@@ -248,6 +248,37 @@ pub fn bind_root(e: el::El, n: ir::Node, w: integer, rt: ir::TypeT) -> ir::Node 
 // or the block answers nothing, and the last statement's value the block's.
 // `Parser::parse_block`: a block is open while its statements parse (`@FR-B-Scope`): a binding
 // split inside it hands its spelling back when it ends.
+// @FR-F-Mark (@C199), `Parser::has_loop_mark` — the marker above a statement: its reason checked and its bound
+// read, emitting nothing.  Answers true for a marker standing alone, which is refused: a marker
+// speaks for the `for` or `while` below it, and an unknown word is no marker.
+fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  m: integer? = match e.p.nodes[n] {
+    SWhile { mark } => mark,
+    SFor { mark } => mark,
+    SMark { at: _ } => n,
+    _ => null
+  };
+  if m == null {
+    return false;
+  }
+  alone = m! == n;
+  if e.p.nodes[m!] is SMark { at, name, why, bound } {
+    if name != "ends" && name != "endless" && name != "bound" {
+      el::diag_error(e, at, "Unknown marker '#{name}': a loop takes '#ends \"<why>\"', '#bound <expression>' or '#endless \"<why>\"'");
+      return alone;
+    }
+    if bound != null {
+      _ = expression(e, vars, bound!);
+    } else {
+      el::marker_reason(e, at, name, why);
+    }
+    if alone {
+      el::diag_error(e, at, "this marker speaks for a loop: write it on the line before its `for` or `while`");
+    }
+  }
+  alone
+}
+
 pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, result: ir::TypeT) -> Ex {
   el_vars::open_block(vars);
   // A loop's variable belongs to the loop's BODY: the `for` header binds it, this block is where.
@@ -301,6 +332,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           e.line = line;
         }
         if se == null {
+          continue;
+        }
+        if loop_marker(e, vars, se!) {
           continue;
         }
         settle_loop_write(e, vars, se!);

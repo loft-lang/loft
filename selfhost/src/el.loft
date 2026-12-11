@@ -571,6 +571,23 @@ pub fn diag_error(el: El, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_ERROR, "", at, msg);
 }
 
+// @FR-F-Mark (@C199) — the reason a deviation marker carries is its point,
+// so a marker with none is refused, naming the form (`Parser::marker_reason`).
+pub fn marker_reason(el: El, at: integer, word: text, why: text) {
+  if why.trim() != "" {
+    return;
+  }
+  what = match word {
+    "recursive" => "what bounds the depth",
+    "long" => "why it is one routine",
+    "unmeasured" => "why measuring it is unnecessary",
+    "allocates" => "what keeps that safe",
+    "ends" => "what ends the loop",
+    _ => "why it runs until something outside stops it"
+  };
+  diag_error(el, at, "`#{word}` says {what}, as a text after it: `#{word} \"<{what}>\"`");
+}
+
 pub fn diag_error_coded(el: El, code: text, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_ERROR, code, at, msg);
 }

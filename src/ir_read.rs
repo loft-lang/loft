@@ -835,6 +835,8 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         returned_const: r.field_bool(stores, ds::DEF_RETURNED_CONST), // @FR-Const-Foreign
         returned_ref: r.field_bool(stores, ds::DEF_RETURNED_REF),     // @FR-B-RefType-Return
         test_mark: r.field_bool(stores, ds::DEF_TEST_MARK),           // @FR-F-Test
+        marks: Vec::new(),
+        loop_marks: Vec::new(),
         returned_ref_param: u16::MAX,
         returned_ref_ool: false,
         store_facts: r.field_str(stores, ds::DEF_STORE_FACTS).to_string(), // @PLN237

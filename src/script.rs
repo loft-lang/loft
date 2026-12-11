@@ -407,11 +407,19 @@ fn strip_leading_annotations(item: &str) -> &str {
     let mut i = skip_trivia(b, file_directive_prefix(item));
     while i < n && b[i] == b'#' {
         i += 1;
+        let word = i;
         while i < n && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
             i += 1;
         }
         while i < n && (b[i] == b' ' || b[i] == b'\t') {
             i += 1;
+        }
+        // `@FR-F-Mark` — `#recursive unbounded "<why>"` carries one bare word before its text.
+        if &b[word..i].trim_ascii_end() == b"recursive" && b[i..].starts_with(b"unbounded") {
+            i += "unbounded".len();
+            while i < n && (b[i] == b' ' || b[i] == b'\t') {
+                i += 1;
+            }
         }
         // An annotation's arguments, of which there may be MORE THAN ONE:
         // `#c "strlen" "size_t(const char*)"` takes two strings (@PLN24). Reading

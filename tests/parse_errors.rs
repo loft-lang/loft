@@ -6068,6 +6068,23 @@ fn an_unknown_loop_attribute_is_named_as_written() {
         .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #after, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
 }
 
+/// `@FR-F-Mark`, @C199 — a deviation marker carries its reason: one above a routine with no
+/// text is refused, naming the form to write.
+#[test]
+fn a_deviation_marker_without_its_reason_is_refused() {
+    code!("#long\nfn f() -> integer { 1 }\nfn test() { assert(f() == 1, \"f\"); }")
+        .error("`#long` says why it is one routine, as a text after it: `#long \"<why it is one routine>\"` at a_deviation_marker_without_its_reason_is_refused:1:1");
+}
+
+/// `@FR-F-Mark`, @C199 — a marker changes no answer: a marked routine and a marked loop run as
+/// unmarked ones.
+#[test]
+fn a_deviation_marker_changes_no_answer() {
+    code!(
+        "#recursive \"n falls\"\nfn d(n: integer) -> integer { if n <= 0 { 0 } else { d(n - 1) + 1 } }\nfn test() {\n  n = 0;\n  #ends \"n reaches 3\"\n  while n < 3 { n += 1; }\n  assert(d(n) == 3, \"d\");\n}"
+    );
+}
+
 /// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of
 /// its name is refused naming the form, once, with nothing after it about the call's value.
 #[test]

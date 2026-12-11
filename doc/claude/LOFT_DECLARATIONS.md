@@ -533,6 +533,37 @@ program can observe: the values, and the order release hooks run, are those of t
 locals (@C168; guard `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`).
 The numbers the compiler gives definitions and hidden stores do follow the position.
 
+## Deviation markers (`#recursive`, `#ends`, …)
+
+A routine or a loop that departs from the coding standard on purpose says so, with its reason,
+on the line above it (`@FR-F-Mark`, @C199).  The markers change no answer.
+
+```loft
+#recursive "depth: the nesting of the expression being parsed"
+fn parse_expr(p: Parser) -> Node { … }
+
+fn drain(work: vector<Task>) {
+  #bound len(work)
+  while len(work) > 0 { … }
+}
+```
+
+| Marker | Above | Says |
+|---|---|---|
+| `#recursive "<what bounds the depth>"` | a function | it may call itself, directly or through others |
+| `#recursive unbounded "<why>"` | a function | the same, and nothing bounds the depth |
+| `#long "<why>"` | a function | it is over 100 lines on purpose |
+| `#unmeasured "<why>"` | a function | it is outside the measured set on purpose |
+| `#allocates "<what keeps that safe>"` | a function | it reaches the heap once warm, and was measured to |
+| `#ends "<what ends it>"` | a `for` or `while` | why a loop with no end of its own terminates |
+| `#bound <expression>` | a `for` or `while` | at most that many rounds |
+| `#endless "<why>"` | a `for` or `while` | it runs until something outside stops it |
+
+A function's markers stand before or after `pub` and on either side of `#test`.  A marker with
+no text, a function's marker above anything but a function and a loop's above anything but a
+`for` or `while` are refused.  Guards: `loft-suite/rules/calls/F-Mark/`.  The standard itself:
+[plans/244 coding-standard.md](plans/244-steady-state-allocation-reuse/coding-standard.md).
+
 ## External function annotations (`#rust`, `#iterator`)
 
 Used only in the standard library (`default/`) to bind loft declarations to Rust

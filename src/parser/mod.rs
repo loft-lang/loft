@@ -1551,6 +1551,13 @@ pub struct Parser {
     pub_taken: bool,
     /// C23-R10 — the definition being parsed was marked `#test`; `parse_function` takes it.
     test_mark: bool,
+    /// @PLN244 — the deviation markers above the definition being parsed, and where the
+    /// first stood; `parse_function` takes them, and one left over is refused.
+    routine_marks: Vec<crate::data::RoutineMark>,
+    routine_marks_at: Option<crate::lexer::Position>,
+    /// @PLN244 — a marker read at a statement's start, which the `for` or `while` after it
+    /// takes (`expression_inner`).
+    pending_loop_mark: Option<crate::data::LoopMarkKind>,
     /// every (for_source, lib_source, ImportSpec) pair that
     /// `apply_pending_imports` applied during this parse pass.  Retained so
     /// that `resolve_deferred_unknowns` can re-apply them with overwrite
@@ -2719,6 +2726,9 @@ impl Parser {
             use_public: false,
             pub_taken: false,
             test_mark: false,
+            routine_marks: Vec::new(),
+            routine_marks_at: None,
+            pending_loop_mark: None,
             applied_imports: Vec::new(),
             width_decided: std::collections::BTreeSet::new(),
             machine_types: false,
@@ -3066,8 +3076,9 @@ impl Parser {
                 break;
             }
             match self.lexer.has_identifier().as_deref() {
-                // C23-R10: `#test` marks the definition below it, so the directives end there.
-                Some("test") => {
+                // C23-R10: `#test` marks the definition below it, so the directives end there;
+                // so does a deviation marker (@PLN244).
+                Some("test" | "recursive" | "long" | "unmeasured" | "allocates") => {
                     self.lexer.revert(at);
                     break;
                 }
@@ -3165,6 +3176,130 @@ impl Parser {
                 concept_ref: "@F89",
             });
         }
+    }
+
+    /// The marks before a definition, in any order: `#test` (answered `true`) and the
+    /// deviation markers (@PLN244, kept in `routine_marks`).  Anything else is left where it is.
+    fn read_definition_marks(&mut self) -> bool {
+        let mut test = false;
+        loop {
+            if self.has_test_mark() {
+                test = true;
+            } else if !self.has_routine_mark() {
+                return test;
+            }
+        }
+    }
+
+    /// `@FR-F-Mark` (@C199) — `#recursive [unbounded] "<why>"`, `#long
+    /// "<why>"`, `#unmeasured "<why>"` or `#allocates "<why>"` before a definition: consumed and
+    /// kept.  The reason is the marker's point, so one without text is refused.
+    fn has_routine_mark(&mut self) -> bool {
+        if !self.lexer.peek_token("#") {
+            return false;
+        }
+        let at = self.lexer.link();
+        let pos = *self.lexer.peek_pos();
+        self.lexer.has_token("#");
+        let word = self.lexer.has_identifier();
+        let Some(word @ ("recursive" | "long" | "unmeasured" | "allocates")) = word.as_deref()
+        else {
+            self.lexer.revert(at);
+            return false;
+        };
+        let word = word.to_string();
+        let mut unbounded = false;
+        if word == "recursive" {
+            let l = self.lexer.link();
+            if self.lexer.has_identifier().as_deref() == Some("unbounded") {
+                unbounded = true;
+            } else {
+                self.lexer.revert(l);
+            }
+        }
+        let why = self.marker_reason(&word, &pos);
+        let mark = match word.as_str() {
+            "recursive" => crate::data::RoutineMark::Recursive { unbounded, why },
+            "long" => crate::data::RoutineMark::Long(why),
+            "unmeasured" => crate::data::RoutineMark::Unmeasured(why),
+            _ => crate::data::RoutineMark::Allocates(why),
+        };
+        self.routine_marks_at.get_or_insert(pos);
+        self.routine_marks.push(mark);
+        true
+    }
+
+    /// The reason a marker carries: a non-empty string after it.  Refused naming the form when
+    /// it is missing or empty; the marker still counts, so nothing after it cascades.
+    pub(crate) fn marker_reason(&mut self, word: &str, at: &crate::lexer::Position) -> String {
+        let text = self.lexer.has_cstring().unwrap_or_default();
+        if text.trim().is_empty() {
+            let what = match word {
+                "recursive" => "what bounds the depth",
+                "long" => "why it is one routine",
+                "unmeasured" => "why measuring it is unnecessary",
+                "allocates" => "what keeps that safe",
+                "ends" => "what ends the loop",
+                _ => "why it runs until something outside stops it",
+            };
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`#{word}` says {what}, as a text after it: `#{word} \"<{what}>\"`"
+            );
+        }
+        text
+    }
+
+    /// `@FR-F-Mark` (@C199) — a marker at a statement's start: `#ends "<why>"`, `#bound <expression>` or
+    /// `#endless "<why>"`, standing above the `for` or `while` that takes it.  Anything else
+    /// after a `#` is left where it is.
+    pub(crate) fn has_loop_mark(&mut self) -> bool {
+        if !self.lexer.peek_token("#") {
+            return false;
+        }
+        let at = self.lexer.link();
+        let pos = *self.lexer.peek_pos();
+        self.lexer.has_token("#");
+        let kind = match self.lexer.has_identifier().as_deref() {
+            Some("ends") => crate::data::LoopMarkKind::Ends(self.marker_reason("ends", &pos)),
+            Some("endless") => {
+                crate::data::LoopMarkKind::Endless(self.marker_reason("endless", &pos))
+            }
+            Some("bound") => {
+                let mut v = Value::Null;
+                self.expression(&mut v);
+                crate::data::LoopMarkKind::Bound(v)
+            }
+            Some(other) => {
+                let other = other.to_string();
+                diagnostic_at!(
+                    self.lexer,
+                    &pos,
+                    Level::Error,
+                    "Unknown marker '#{other}': a loop takes '#ends \"<why>\"', '#bound \
+                     <expression>' or '#endless \"<why>\"'"
+                );
+                let _ = self.lexer.has_cstring();
+                return true;
+            }
+            None => {
+                self.lexer.revert(at);
+                return false;
+            }
+        };
+        if !self.lexer.peek_token("for") && !self.lexer.peek_token("while") {
+            diagnostic_at!(
+                self.lexer,
+                &pos,
+                Level::Error,
+                "this marker speaks for a loop: write it on the line before its `for` or `while`"
+            );
+            return true;
+        }
+        self.pending_loop_mark = Some(kind);
+        true
     }
 
     /// C23-R10 — `#test` before a definition: consumed and answered `true`; anything else is
@@ -3688,9 +3823,9 @@ impl Parser {
         self.line = 0;
         loop {
             let mark_at = *self.lexer.peek_pos();
-            let marked = self.has_test_mark();
+            let marked = self.read_definition_marks();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
-            self.test_mark = marked || self.has_test_mark();
+            self.test_mark = self.read_definition_marks() || marked;
             let before = self.data.definitions();
             let adopted_before = self.data.adopted_stub_count();
             if self.lexer.diagnostics().level() == Level::Fatal
@@ -3703,6 +3838,17 @@ impl Parser {
                     && !self.parse_constant())
             {
                 break;
+            }
+            // @PLN244 — the same for a deviation marker.
+            if !self.routine_marks.is_empty() {
+                let at = self.routine_marks_at.take().unwrap_or(mark_at);
+                self.routine_marks.clear();
+                diagnostic_at!(
+                    self.lexer,
+                    &at,
+                    Level::Error,
+                    "this marker speaks for a routine: write it on the line before `fn name(…)`"
+                );
             }
             // C23-R10 — `parse_function` took the mark; one still here marked something else.
             if std::mem::take(&mut self.test_mark) {

@@ -175,6 +175,7 @@ fn top_item(e: el::El, it: integer) {
   // The declaration's own line, for a refusal met outside any statement.
   dat = match e.p.nodes[it] {
     SDirective { at } => at,
+    SMark { at } => at,
     SAlias { at } => at,
     SEnum { at } => at,
     SInterface { at } => at,
@@ -204,12 +205,24 @@ fn top_item(e: el::El, it: integer) {
         el::diag_error(e, at, "`#test` marks a function: write it on the line before `fn name() {{ … }}`");
       }
     },
+    // @FR-F-Mark (@C199), `Parser::has_routine_mark` — a deviation marker no function follows
+    SMark { at, name, why } => {
+      el::marker_reason(e, at, name, why);
+      el::diag_error(e, at, "this marker speaks for a routine: write it on the line before `fn name(…)`");
+    },
     SUse { at } => {},
     SCapability { at } => {},
     SAlias { at, name, tp, size } => { parse_typedef(e, at, name, tp, size); },
     SEnum { at, name, tvars, variants } => { parse_enum(e, at, name, tvars, variants); },
     SInterface { at, name, supers, members, end } => { parse_interface(e, at, name, supers, members, end); },
-    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots, test } => {
+    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots, test, marks } => {
+      // @PLN244 — the deviation markers above it are kept on its node; each carries its reason
+      for m in marks {
+        match e.p.nodes[m] {
+          SMark { at: ma, name: mn, why: mw } => el::marker_reason(e, ma, mn, mw),
+          _ => {}
+        }
+      }
       key = parse_function(e, at, name, params, ret, body, is_op, tvars, ret_const, annots, ret_amp: ret_amp);
       e.type_vars = [];
       // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test

@@ -4801,6 +4801,40 @@ pub const OP_NORMAL: u8 = 1;
 /// [`Definition::op_priority`] of a `#cold` operator: the last slots, two-byte opcodes.
 pub const OP_COLD: u8 = 2;
 
+/// A deviation from the coding standard written above a routine, with its reason
+/// (`@FR-F-Mark`, @C199): it says the routine departs from one rule
+/// on purpose.  Kept on the definition; what checks it comes with the standard's later steps.
+#[derive(Debug, PartialEq, Clone)]
+pub enum RoutineMark {
+    /// `#recursive "<what bounds the depth>"`, or `#recursive unbounded "<why>"`.
+    Recursive { unbounded: bool, why: String },
+    /// `#long "<why it is one routine>"`: over 100 lines.
+    Long(String),
+    /// `#unmeasured "<why>"`: outside the measured set on purpose.
+    Unmeasured(String),
+    /// `#allocates "<what keeps that safe>"`: measured, and reaches the heap once warm.
+    Allocates(String),
+}
+
+/// What a marker above a loop with no end of its own says (@PLN244 § The markers).
+#[derive(Debug, PartialEq, Clone)]
+pub enum LoopMarkKind {
+    /// `#ends "<what ends it>"`.
+    Ends(String),
+    /// `#bound <expression>`: at most that many rounds.  Parsed and kept; its check is a
+    /// later step of the standard.
+    Bound(Value),
+    /// `#endless "<why>"`: it runs until something outside stops it.
+    Endless(String),
+}
+
+/// A loop's marker, at the `for` or `while` it stands above.
+#[derive(Debug, PartialEq, Clone)]
+pub struct LoopMark {
+    pub at: Position,
+    pub kind: LoopMarkKind,
+}
+
 /// Game definition, the data cannot be changed, there can be instances with differences
 // `Definition` is the parser's per-definition RECORD, and its boolean columns are independent
 // facts about one definition rather than a state machine that could be an enum — `bound_holder`
@@ -4977,6 +5011,12 @@ pub struct Definition {
     /// @FR-F-Test (C23-R10) — written `#test`: a zero-parameter function the test runner and a
     /// program without `main` run as a test.  Persisted through the IR store (`DEF_TEST_MARK`).
     pub test_mark: bool,
+    /// @PLN244 — the deviation markers written above this routine ([`RoutineMark`]).  Not
+    /// persisted through the IR store yet: nothing reads them from a cached library.
+    pub marks: Vec<RoutineMark>,
+    /// @PLN244 — the markers above the loops of this routine's body ([`LoopMark`]), in
+    /// source order.
+    pub loop_marks: Vec<LoopMark>,
     /// @PLN182 — written `operator` in place of `fn`: a call of this method is what an
     /// operator form on its `self` type reaches (`a < b` → `compare`).  A plain `fn` of the
     /// same name is an ordinary method.  Persisted through the IR store (`DEF_OPERATOR_FORM`), so
@@ -8136,6 +8176,8 @@ impl Data {
             instance_args: Vec::new(),
             builtin: false,
             test_mark: false,
+            marks: Vec::new(),
+            loop_marks: Vec::new(),
             operator_form: false,
             returned_const: false,
             returned_ref: false,

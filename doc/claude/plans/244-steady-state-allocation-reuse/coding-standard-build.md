@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN244 — the coding standard: the build
 
-**Status: steps written, nothing built.**  What is built is ruled in
+**Status: step 0 built (the markers parse, `@FR-F-Mark`, @C199); step 1 next.**  What is built is ruled in
 [coding-standard.md](coding-standard.md) (owner, 2026-12-11).  The sites are anchors found
 by a `grep` on `tuxedo-main-next` at `d82d3e7b`, not a read diff: each step starts by
 opening them.  This work wants a plan issue of its own; until one is filed these steps live
@@ -58,7 +58,7 @@ deviates is a `warning`.
 
 | Step | What | Sites (Rust; selfhost) | Verify | Size |
 |---|---|---|---|---|
-| **0 — the markers parse** | `#recursive`, `#long`, `#unmeasured`, `#allocates` above a routine; `#ends`, `#bound`, `#endless` above a loop.  Kept on the definition and on the loop node; they change no answer yet.  A marker in a place it does not belong, and one with no text where text is asked, are refused | `parser/mod.rs:3125` (*Unknown file directive*), `build_phase.rs:40` and `test_runner.rs:433` (how `#native` and `#test` are read), `parser/expressions.rs:1835` (`parse_while`), `parser/collections.rs:5520` (`parse_for`); the self-host's lexer and `el_*` statement parse | a cell per marker in each position compiles and answers as without it; `x#break` and `e#index` beside a marked loop still parse; `introspect` of an unmarked corpus program is byte-identical before and after | S |
+| **0 — the markers parse** ✅ | `#recursive`, `#long`, `#unmeasured`, `#allocates` above a routine; `#ends`, `#bound`, `#endless` above a loop.  Kept on the definition and on the loop node; they change no answer yet.  A marker in a place it does not belong, and one with no text where text is asked, are refused | `parser/mod.rs:3125` (*Unknown file directive*), `build_phase.rs:40` and `test_runner.rs:433` (how `#native` and `#test` are read), `parser/expressions.rs:1835` (`parse_while`), `parser/collections.rs:5520` (`parse_for`); the self-host's lexer and `el_*` statement parse | a cell per marker in each position compiles and answers as without it; `x#break` and `e#index` beside a marked loop still parse; `introspect` of an unmarked corpus program is byte-identical before and after | S |
 | **1 — the count** | One census run of every deviation the later steps warn of: routines in a call cycle (a call through a function value counted as *may call anything*), loops with no end of their own, routines over 100 lines, read-only record parameters without `const`, dropped results, parameters and fields of function type | the call graph the tail-call lint already walks (`parser/generics.rs:2773`), `parser/advice.rs:122` (where `function-complexity` counts a routine at parse), `variables/mod.rs` (the write tracker `never-read` reads), `parser/places.rs:903` | each count against the text counts of coding-standard.md, which are floors or reading aids: 729 `while`, 321 routines over 100 lines, about 83 function-typed declarations; every site a reader opens is a real one | S–M |
 | **2 — a long routine** (CS-4) | A loft routine over 100 lines without `#long` is warned; with it and no longer over, warned as stale | `parser/advice.rs` beside `function-complexity`; `post_scope_lints.loft` | a 101-line routine warns, 100 does not, `#long` clears it, `#long` on a short routine warns; `lib/` and `selfhost/` clean under `LOFT_DENY_WARNINGS=1` after 321 routines are split or marked | S, and the cleaning M |
 | **3 — a loop with no end of its own** (CS-2) | `while`, an open range, a custom iterator and a `for` over what its body can grow, without `#ends`, `#bound` or `#endless`, are warned.  `#bound e` evaluates `e` once at entry and counts rounds: past it, a development run halts and names the loop, `--production` logs and goes on, a ship build carries no check | `parser/expressions.rs::parse_while`, `parser/collections.rs::parse_for`, `scopes/view_walk.rs` (which already knows a body that grows its collection), the `assert` lowering for the halt-or-log (`parser/control.rs:15696`); `el_*`, `scope_check.loft` | cells: each loop kind unmarked warns, marked does not; a `#bound 3` loop that runs four rounds halts in `--interpret` and `--native`, logs under `--production`, and a `--ship` build runs on; a `for` that ends draws nothing; the C the backend emits for a `#bound` loop in ship is byte-identical to the unmarked loop's | M, and the cleaning M (729 loops) |
@@ -71,6 +71,27 @@ deviates is a `warning`.
 | **10 — the C skin** (CS-9) | In the files @PLN243 leaves hand-written: `/* @target: … */` on every conditional, `/* @macro: … */` on every variadic or multi-line macro; a script lists a conditional or macro with none | `src/c/loft_cc.h`, `loft_width.h`, `loft_os.h`, `loft_cx.h`, `loft_sock.h`, `loft_mapped.h` (114 conditionals, 3 variadic, 20 multi-line macros across the runtime today); a script beside `scripts/` | the script reports zero on the six files and fails on a planted bare `#ifdef`; it also names what the `setjmp` in `loft_lazy.h` guards | S |
 | **11 — the listing** | One command prints, for a routine, its markers and those of what it calls, generated from the compiler's facts and never edited; it runs on the nightly schedule with the health runs | `main.rs` (a subcommand or an `introspect` mode); `.github/workflows/lib-main-health.yml` | for a routine with a known call chain the listing names each marker on the chain; a nightly on a planted unmarked recursion is red | S |
 | **12 — the advices re-read** | The 22 `advice` codes read against the tier's test — a wrong result, or code that tells its reader what the program does not mean — and moved where it holds; `narrow-fallback` first (a step past a narrow type takes the default).  The same step as @PLN236's 10c: built once | DIAGNOSTICS.md's index; [../236-feature-crossings/value-or-place-build.md](../236-feature-crossings/value-or-place-build.md) | the table of codes, each kept or moved, in DIAGNOSTICS.md | M |
+
+### Step 0 as built
+
+- **Rust.**  `Parser::has_routine_mark`, `has_loop_mark` and `marker_reason`
+  (`src/parser/mod.rs`); a routine's markers are kept in `Definition::marks`, a loop's in
+  `Definition::loop_marks` with its position (`src/data.rs`).  Neither is written to the IR
+  store: nothing reads them from a cached library yet.
+- **Self-host.**  `routine_mark`, `loop_mark` and `mark_loop` in
+  `lib/loft_syntax/src/syntax.loft` keep them on the `SFn` node (`marks`) and the loop node
+  (`mark`); `el::marker_reason` and `el_ex_assign::loop_marker` refuse.  They stay on the
+  syntax nodes rather than on `ir.loft`'s `Definition`, whose field positions
+  `src/data_store.rs` asserts.
+- **The script classifier** (`src/script.rs`, `lib/loft_syntax/src/script.loft`) skips the
+  `unbounded` of `#recursive unbounded "…"`: without it a file with no `fn main` read the
+  word as a loose statement and ran as a script.
+- **Guards.**  `loft-suite/rules/calls/F-Mark/` (two cells, both backends);
+  `tests/parse_errors.rs` `a_deviation_marker_*` (the @C199 guard).
+- **Verified.**  Both cells pass `lil_check.py` on both self-hosted halves; `introspect` of
+  the corpus is byte-identical before and after (`scripts/introspect_diff.sh`, 4093 files):
+  the only differences are the two marked cells, plus one file whose existing panic changed
+  its line number.
 
 ## Order
 

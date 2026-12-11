@@ -295,11 +295,20 @@ fn strip_leading_annotations(item: text) -> text {
   i = skip_trivia(item, file_directive_prefix(item));
   while i < n && item.byte_at(i) == 35 {
     i += 1;
+    word = i;
     while i < n && is_ident_cont(item.byte_at(i)) {
       i += 1;
     }
+    word_end = i;
     while i < n && (item.byte_at(i) == 32 || item.byte_at(i) == 9) {
       i += 1;
+    }
+    // @FR-F-Mark — `#recursive unbounded "<why>"` carries one bare word before its text
+    if item[word..word_end] == "recursive" && item[i..].starts_with("unbounded") {
+      i += 9;
+      while i < n && (item.byte_at(i) == 32 || item.byte_at(i) == 9) {
+        i += 1;
+      }
     }
     while i < n {
       b = item.byte_at(i);

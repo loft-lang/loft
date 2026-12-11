@@ -3398,6 +3398,13 @@ impl Parser {
             return false;
         }
         self.fn_name_at.insert(self.context, name_at);
+        // @PLN244 — the deviation markers above it are this routine's.
+        self.routine_marks_at = None;
+        self.data.definitions[self.context as usize].marks =
+            std::mem::take(&mut self.routine_marks);
+        self.data.definitions[self.context as usize]
+            .loop_marks
+            .clear();
         // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test.
         if std::mem::take(&mut self.test_mark) {
             if is_operator || !arguments.is_empty() {

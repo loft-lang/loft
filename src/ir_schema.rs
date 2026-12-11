@@ -1430,6 +1430,8 @@ fn definition_from_parsed(p: &Parsed) -> Result<Definition, TypeDecodeError> {
         instance_args: type_list(field(p, "instance_args")?)?, // @PLN165 D3
         builtin: as_bool(field(p, "builtin")?)?,          // @PLN165 arc E
         test_mark: false,
+        marks: Vec::new(),
+        loop_marks: Vec::new(),
         operator_form: as_bool(field(p, "operator_form")?)?, // @PLN182
         // @PLN187 — tolerant of older JSON without the field.
         returned_fact: match field(p, "returned_fact") {
@@ -2510,6 +2512,8 @@ mod tests {
             instance_args: vec![Type::Text(Deps::none()), Type::Reference(7, Deps::none())],
             builtin: true,
             test_mark: false,
+            marks: Vec::new(),
+            loop_marks: Vec::new(),
             operator_form: true,
             returned_fact: crate::data::AliasFact::Alias(9),
             no_prefill: crate::data::NoPrefill::decode("l3,5;m7"),
@@ -2603,6 +2607,8 @@ mod tests {
             instance_args: Vec::new(),
             builtin: false,
             test_mark: false,
+            marks: Vec::new(),
+            loop_marks: Vec::new(),
             operator_form: false,
             returned_fact: crate::data::AliasFact::Plain,
             no_prefill: crate::data::NoPrefill::default(),

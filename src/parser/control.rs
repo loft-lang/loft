@@ -1161,6 +1161,10 @@ impl Parser {
             if self.lexer.peek_token("}") {
                 break;
             }
+            // @PLN244 — a marker above the loop this statement is.
+            if self.has_loop_mark() {
+                continue;
+            }
             self.state_trace("stmt");
             let stmt_at = *self.lexer.pos();
             tail_at = stmt_at;

@@ -1451,6 +1451,15 @@ impl Parser {
         // expression (e.g. a single call argument) must point here, not at the
         // cursor that has drifted to the closing `)` / `;` by detection time.
         let expr_pos = *self.lexer.peek_pos();
+        // `@FR-F-Mark` — a marker read at this statement's start belongs to this loop; taken
+        // whatever the context, so it never reaches a later one.
+        if let Some(kind) = self.pending_loop_mark.take()
+            && self.context != u32::MAX
+        {
+            self.data.definitions[self.context as usize]
+                .loop_marks
+                .push(crate::data::LoopMark { at: expr_pos, kind });
+        }
         if self.lexer.has_token("for") {
             self.parse_for(val);
             Type::Void
