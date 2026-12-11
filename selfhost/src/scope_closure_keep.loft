@@ -1241,17 +1241,9 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
           continue;
         }
         c = s.closure_keep.capture_locals[ci]!;
-        oh = scope_scan::owner_slot_handoff(s, b, f, r, c);
-        if oh != null {
-          back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
-          c_v = scope_scan::mapped(s, c);
-          held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: r }, ir::NdInt { n: oh!.own }] };
-          live = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: r }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: r }] } };
-          give_back = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] }, t: ir::NdNull, f: ir::NdInsert { items: [
-            scope_fn::v_set(back, held),
-            ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: r }, ir::NdInt { n: oh!.own }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] }
-          ] } };
-          release += [ir::NdIf { cond: live, t: give_back, f: ir::NdNull }];
+        gb = scope_scan::owner_slot_give_back(s, b, f, r, c);
+        if gb != null {
+          release += [gb!];
         }
       }
     }

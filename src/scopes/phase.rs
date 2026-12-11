@@ -213,6 +213,7 @@ pub(super) fn run_scan_phase(
         paired_witness: HashMap::default(),
         minted_pairs: HashSet::default(),
         literal_buffer: HashMap::default(),
+        param_mint_buffers: HashMap::default(),
         adopter_released: HashSet::default(),
         lift_join_witness: HashMap::default(),
         lift_store_leaves: HashMap::default(),
@@ -619,6 +620,7 @@ pub(super) fn run_scan_phase(
     // ownership oracle's whole-function walk holds for the whole scan: done once, not once per
     // call site `inline_struct_return` asks about.
     let defs_memo = crate::use_analysis::defs_memo_scope(data, d_nr);
+    scopes.param_mint_buffers = Scopes::param_mint_buffers(orig_code, &function, data);
     let mut code = scopes.scan(orig_code, &mut function, data);
     drop(own_memo);
     drop(defs_memo);

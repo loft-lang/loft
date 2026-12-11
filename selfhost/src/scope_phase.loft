@@ -93,6 +93,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     view_backing: [],
     paired_witness: [],
     literal_buffer: [],
+    param_mint_buffers: [],
     witness_buffer: [],
     minted_pairs: [],
     lift_join_witness: [],
@@ -391,6 +392,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
+  scope_scan::param_mint_buffers(function, s.ops.get_field, orig_code, s.param_mint_buffers);
   code = scope_scan::scan(s, b, orig_code, function);
 
   // Each insert below goes at the head of the body block, the last one inserted first: in

@@ -69,6 +69,11 @@ fn loop_body_refills(lp: &Block) -> HashSet<u16> {
 pub(super) struct OwnerHolders {
     pub(super) witness: Option<u16>,
     pub(super) temps: Vec<u16>,
+    /// `@FR-F-ParamRebind` — a rebound PARAMETER's entry stash (`Function::rebind_orig`): it
+    /// names the store of the parameter the frame does NOT own, and every guard frees the
+    /// parameter's store where it differs.  A build hands the store the parameter minted to
+    /// the owner slot and re-points the stash at it; a give-back points it at nothing again.
+    pub(super) stash: Option<u16>,
 }
 
 impl OwnerHolders {
@@ -97,6 +102,18 @@ impl Scopes<'_> {
         let Type::Reference(record, _) = function.tp(rec_v).base() else {
             return None;
         };
+        if let Some(stash) = self.handed_param_stash(function, data, *record, c) {
+            let own =
+                self.record_field_pos(function, data, rec, &format!("{}__own", function.name(c)))?;
+            return Some((
+                own,
+                OwnerHolders {
+                    witness: None,
+                    temps: Vec::new(),
+                    stash: Some(stash),
+                },
+            ));
+        }
         if !super::capture_adoption::owner_slot_takes(
             data,
             function,
@@ -125,7 +142,171 @@ impl Scopes<'_> {
         if witness.is_none() && temps.is_empty() {
             return None;
         }
-        Some((own, OwnerHolders { witness, temps }))
+        Some((
+            own,
+            OwnerHolders {
+                witness,
+                temps,
+                stash: None,
+            },
+        ))
+    }
+
+    /// `@FR-F-ParamRebind`, `@FR-L-CapOwn` — the mint `OpDatabase(rec)` of a closure record whose
+    /// owner slots take rebound parameters' stores (`handed_param_stash`), preceded by the
+    /// release of what a live record's slots hold: a store its parameter has moved on from is
+    /// freed (and a stash naming it cleared), one the parameter still names goes back to the
+    /// frame (the stash names nothing, so the parameter's guards release it, and this build
+    /// hands it over again).  The mint reuses the record IN PLACE, so without it the store an
+    /// earlier pass's build handed over is lost.  `None` for any other call.
+    fn param_owner_slots_release(
+        &self,
+        function: &Function,
+        data: &Data,
+        d_nr: u32,
+        args: &[Value],
+    ) -> Option<Value> {
+        if d_nr != data.def_nr("OpDatabase") {
+            return None;
+        }
+        let Some(Value::Var(rec)) = args.first().map(Value::unspan) else {
+            return None;
+        };
+        let rec_v = *self.var_mapping.get(rec).unwrap_or(rec);
+        if !function.label(rec_v).starts_with("___clos_") {
+            return None;
+        }
+        let Type::Reference(record, _) = function.tp(rec_v).base() else {
+            return None;
+        };
+        let record = *record;
+        let mut slots = Vec::new();
+        for name in data.attr_names_of(record) {
+            let Some(cap) = name.strip_suffix("__own") else {
+                continue;
+            };
+            let c = function.var(crate::variables::VarName::written(cap));
+            if c == u16::MAX {
+                continue;
+            }
+            if let Some((own, holders)) = self.owner_slot_handoff(function, data, rec_v, c)
+                && let Some(w) = holders.stash
+            {
+                slots.push((c, own, w));
+            }
+        }
+        if slots.is_empty() {
+            return None;
+        }
+        let distinct = |a: Value, b: Value| Value::Call(data.def_nr("OpDistinctStore"), vec![a, b]);
+        let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), vec![]);
+        let mut ops = Vec::new();
+        for (c, own, w) in slots {
+            let c_v = *self.var_mapping.get(&c).unwrap_or(&c);
+            let held = Value::Call(
+                data.def_nr("OpGetDbRef"),
+                vec![Value::Var(rec_v), Value::Int(i32::from(own))],
+            );
+            let release = crate::data::v_if(
+                distinct(held.clone(), Value::Var(c_v)),
+                Value::Insert(vec![
+                    crate::data::v_if(
+                        distinct(Value::Var(w), held.clone()),
+                        Value::Null,
+                        v_set(w, sentinel()),
+                    ),
+                    Value::Call(data.def_nr("OpFreeRef"), vec![held]),
+                ]),
+                v_set(w, sentinel()),
+            );
+            let live = crate::data::v_if(
+                Value::Call(data.def_nr("OpRefIsNull"), vec![Value::Var(rec_v)]),
+                Value::Boolean(false),
+                Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(rec_v)]),
+            );
+            ops.push(crate::data::v_if(live, release, Value::Null));
+        }
+        let mut call_args = vec![Value::Var(rec_v)];
+        call_args.extend(args.iter().skip(1).cloned());
+        ops.push(Value::Call(d_nr, call_args));
+        Some(Value::Insert(ops))
+    }
+
+    /// `@FR-F-ParamRebind` — per heap parameter, the buffers its rebinds mint its store in: a
+    /// record literal's buffer (the `Object` block's last operand) and a vector literal's
+    /// backing record (`p = OpGetField(__vdb_N, …)`).  A loop re-mints each IN PLACE
+    /// (`OpDatabase` reuses the store its slot names), so the build that hands that store to a
+    /// closure record resets them.  Read off the whole body before the scan: a rebind later in
+    /// a loop's body minted the store an earlier build of the next pass hands over.
+    pub(super) fn param_mint_buffers(
+        code: &Value,
+        function: &Function,
+        data: &Data,
+    ) -> HashMap<u16, Vec<u16>> {
+        fn walk(n: &Value, function: &Function, get: u32, out: &mut HashMap<u16, Vec<u16>>) {
+            if let Value::Set(p, rhs) = n
+                && *p < function.count()
+                && function.is_argument(*p)
+            {
+                let b = match rhs.unspan() {
+                    Value::Block(bl) if bl.name == "Object" => {
+                        match bl.operators.last().map(Value::unspan) {
+                            Some(Value::Var(b)) => Some(*b),
+                            _ => None,
+                        }
+                    }
+                    Value::Call(d, args) if *d == get => match args.first().map(Value::unspan) {
+                        Some(Value::Var(b)) if function.label(*b).starts_with("__vdb_") => Some(*b),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(b) = b {
+                    let bs = out.entry(*p).or_default();
+                    if !bs.contains(&b) {
+                        bs.push(b);
+                    }
+                }
+            }
+            n.for_each_child(&mut |c| walk(c, function, get, out));
+        }
+        let mut out = HashMap::default();
+        walk(code, function, data.def_nr("OpGetField"), &mut out);
+        out
+    }
+
+    /// `@FR-F-ParamRebind` with `@FR-L-CapHeap` — the entry stash of heap parameter `c` where a
+    /// build of `record` hands it the store `c` minted: `c` is rebound in this body, so a
+    /// later rebind's guard would free the store the record still reads.  Not a parameter this
+    /// function hands back (its return delivers the store), and not where the record adopts
+    /// the capture slot itself.  `LOFT_NO_CAPTURED_PARAM_HANDOVER=1` leaves the guards alone.
+    fn handed_param_stash(
+        &self,
+        function: &Function,
+        data: &Data,
+        record: u32,
+        c: u16,
+    ) -> Option<u16> {
+        if crate::keys::captured_param_handover_off() || !function.is_argument(c) {
+            return None;
+        }
+        let stash = function.rebind_orig(c)?;
+        let name = function.name(c);
+        let a = data.attr(record, name);
+        if a == usize::MAX
+            || data.attr(record, &format!("{name}__own")) == usize::MAX
+            || data.def(self.d_nr).returned.depend().contains(&c)
+            || super::capture_adoption::record_adopts_capture(
+                data,
+                function,
+                &self.capture_build_backing,
+                record,
+                a,
+            )
+        {
+            return None;
+        }
+        Some(stash)
     }
 
     /// `@FR-L-CapKeep`, loft#2131 — the statement that gives the OWNER slot of record `rec` for
@@ -143,7 +324,6 @@ impl Scopes<'_> {
         c: u16,
     ) -> Option<Value> {
         let (own, holders) = self.owner_slot_handoff(function, data, rec, c)?;
-        let back = holders.back();
         let c_v = *self.var_mapping.get(&c).unwrap_or(&c);
         let held = Value::Call(
             data.def_nr("OpGetDbRef"),
@@ -154,6 +334,31 @@ impl Scopes<'_> {
             Value::Boolean(false),
             Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(rec)]),
         );
+        if let Some(w) = holders.stash {
+            // The parameter still names the store: the frame owns it again, so the stash
+            // names nothing.  It moved on: the record releases the store, and a stash naming
+            // it is cleared, so a store that later takes its number is not taken for it.
+            let distinct =
+                |a: Value, b: Value| Value::Call(data.def_nr("OpDistinctStore"), vec![a, b]);
+            let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), vec![]);
+            let give_back = crate::data::v_if(
+                distinct(held.clone(), Value::Var(c_v)),
+                crate::data::v_if(
+                    distinct(Value::Var(w), held.clone()),
+                    Value::Null,
+                    v_set(w, sentinel()),
+                ),
+                Value::Insert(vec![
+                    v_set(w, sentinel()),
+                    Value::Call(
+                        data.def_nr("OpSetDbRef"),
+                        vec![Value::Var(rec), Value::Int(i32::from(own)), sentinel()],
+                    ),
+                ]),
+            );
+            return Some(crate::data::v_if(live, give_back, Value::Null));
+        }
+        let back = holders.back();
         let give_back = crate::data::v_if(
             Value::Call(
                 data.def_nr("OpDistinctStore"),
@@ -773,6 +978,9 @@ impl Scopes<'_> {
                 }
             }
             Value::Call(d_nr, args) => {
+                if let Some(release) = self.param_owner_slots_release(function, data, *d_nr, args) {
+                    return release;
+                }
                 // loft#1510 / D-heap-4 — an IN-PLACE literal rebuild (`parse_object`'s
                 // in-place arm) reaches the scan as a bare `OpDatabase` on the local, never
                 // as a `Set`, so the owner witness would keep naming the store this clears
@@ -837,6 +1045,43 @@ impl Scopes<'_> {
                     } else {
                         ops.push(set_own(sentinel()));
                     }
+                    // A rebound parameter hands over the store it minted, never the caller's.
+                    // A buffer the parameter was bound from still names that store, and its next
+                    // mint in a loop rebuilds the store it names IN PLACE: it is reset, so the
+                    // mint makes a fresh one (as `capture_takeover` resets a temp a closure took).
+                    if let Some(w) = holders.stash {
+                        let map = |v: u16| *self.var_mapping.get(&v).unwrap_or(&v);
+                        let mut buffers: Vec<u16> = self
+                            .param_mint_buffers
+                            .iter()
+                            .filter(|&(&x, _)| map(x) == c_v)
+                            .flat_map(|(_, bs)| bs.iter().map(|&b| map(b)))
+                            .collect();
+                        buffers.sort_unstable();
+                        buffers.dedup();
+                        let mut hand = vec![
+                            set_own(Value::Var(c_v)),
+                            super::witness::witness_points_at(w, c_v, data),
+                        ];
+                        for b in buffers {
+                            hand.push(crate::data::v_if(
+                                Value::Call(
+                                    data.def_nr("OpDistinctStore"),
+                                    vec![Value::Var(b), Value::Var(c_v)],
+                                ),
+                                Value::Null,
+                                v_set(b, sentinel()),
+                            ));
+                        }
+                        ops.push(crate::data::v_if(
+                            Value::Call(
+                                data.def_nr("OpDistinctStore"),
+                                vec![Value::Var(c_v), Value::Var(w)],
+                            ),
+                            Value::Insert(hand),
+                            Value::Null,
+                        ));
+                    }
                     for h in holders.temps {
                         ops.push(crate::data::v_if(
                             Value::Call(
@@ -899,9 +1144,14 @@ impl Scopes<'_> {
                         return Value::Null;
                     }
                     let c_v = *self.var_mapping.get(c).unwrap_or(c);
-                    let back = holders.back();
                     let held =
                         Value::Call(*get, vec![Value::Var(rec_v), Value::Int(i32::from(own))]);
+                    // A parameter's owner slot was released before the record's mint
+                    // (`param_owner_slots_release`), for a record and a collection capture alike.
+                    if holders.stash.is_some() {
+                        return Value::Null;
+                    }
+                    let back = holders.back();
                     return crate::data::v_if(
                         Value::Call(
                             data.def_nr("OpDistinctStore"),
