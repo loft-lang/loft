@@ -168,6 +168,12 @@ native red in a loaded gate is a claim to re-run before it is a defect to chase;
 discriminator is a gate on a quiet box, and it costs one run. The load average at the START of
 your gate is what predicts it — `uptime` before `ci-run.sh start`.
 
+**The tree is frozen while its gate runs.** `make ci` builds and reads the working tree, so an
+edit under `src/` while it runs goes into whatever it builds next, and even an edit undone
+again fails it: `rewrite_census` refuses a `target/release/loft` older than any source it was
+built from, and that is a test of mtimes, not of content.  Draft in the scratchpad (a copy of
+a kept C unit, a copy of a script) and apply after the verdict.
+
 **A gate that reports `QUEUED behind another gate` may be queued behind NOTHING.**
 `make ci` serialises with `exec 9>/tmp/loft-gate.lock` followed by `flock 9`, and fd 9 is
 INHERITED by every process the gate spawns — including the long-lived `loft` server children some
