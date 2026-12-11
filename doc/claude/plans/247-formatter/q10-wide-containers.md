@@ -83,7 +83,7 @@ the files are still 12% longer than written.
 
 ## Recommendation
 
-**A — one element per line, with the vector of scalars packed as now.**  It is what the
+**Ruled (owner, 2026-12-11): A — one element per line, with the vector of scalars packed as now.**  It is what the
 code does when it breaks a container by hand (94%), it keeps an added argument a one-line
 diff, and packing buys 2.4% of the lines for K and 4.3% for P.
 
