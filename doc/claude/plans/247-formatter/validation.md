@@ -91,6 +91,13 @@ stated.  `Q1` and `Q2` are prepared this way; `Q3`, `Q4` and the comment rulings
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
+**An inline rule names what the container holds and how many, and then that it fits
+(owner, 2026-12-11).**  "It stays on one line when it fits" is never the whole rule: a rule
+that keeps something inline states the kind of element, a bound on their number, and the
+width last.  `Q1` as ruled has that shape (a block that holds one value and no statement).
+Every alternative prepared for `Q2`–`Q4` and `Q10` that keeps something inline is stated
+that way, with the bounds read from how the trees are written.
+
 - **`Q1` — a block of one statement: on one line, or broken?**  The formatter joins
   `if k == 88 { break; }`; the tree writes it on three lines 11,932 times.
   **Ruled (owner, 2026-12-11): break a block that holds a statement; keep a block that is a
@@ -101,13 +108,15 @@ ruled.
   [q1-statement-blocks.md](q1-statement-blocks.md).  The owner's rule *simple content does
   not take a line for itself* then holds for values and data, not for statements.
 - **`Q2` — the variants of an enum: one per line, packed to the width, or on one line?**
-  *Recommended: one per line, always — the formatter's rule as it is.*  The code that is not
-  a test writes 30 of its 32 enum definitions that way, it is the rule for a struct's fields
-  and `rustfmt`'s, and no comment or added variant changes the layout.  The first
+  *Recommended: an enum of at most three variants, each of at most two fields, with no
+  comment, stays on one line when it fits; every other enum is one variant per line.*  It
+  leaves 180 of the 254 definitions in the trees as written, against 107 for one per line
+  always and 170 for "one line when it fits".  The code that is not a test keeps its large
+  and commented enums one per line, a test keeps its scaffolding enum on a line, and three
+  enums of the standard library and the libraries move to one line.  The first
   recommendation here, to pack variants without fields like scalars, rested on one enum
-  (`Tok`, `selfhost/src/lex.loft:12`, 92 variants in 32 lines, 102 under this rule) and is
-  withdrawn: packing changes more definitions than it keeps.  Test programs write an enum on
-  one line, which is `Q4`'s question.  The four alternatives measured:
+  (`Tok`, `selfhost/src/lex.loft:12`, 92 variants in 32 lines) and is withdrawn: packing
+  changes more definitions than it keeps.  The alternatives measured:
   [q2-enum-variants.md](q2-enum-variants.md).
 - **`Q3` — a vector that holds struct literals: always one per line?**  The rule turns
   `args: [buf, ir::NdInt { n: 0 }]` into four lines inside a literal that is itself nested
