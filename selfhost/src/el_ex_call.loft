@@ -1544,6 +1544,19 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
   }
 }
 
+// A plain scalar or a text, the kinds `validate_convert` is reported for here.
+fn plain_kind(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText { dep: _ } => true,
+    _ => false
+  }
+}
+
 // `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
 pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) -> ir::Node {
   zero = ir::NdInt { n: 0 };
@@ -2968,10 +2981,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && !el_types::is_unknown(at) && !el_types::is_unknown(pt) {
-      // `validate_convert` (call_args.rs): an argument its parameter does not take is the
-      // program's error, reported as Rust reports it; a number, a flag or a character where text
-      // is taken names the format string that renders it.
+    } else if !e.first_pass && plain_kind(at) && plain_kind(pt) {
+      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
+      // the program's error, reported as Rust reports it; a number, a flag or a character where
+      // text is taken names the format string that renders it.  (Any other pair stays refused:
+      // there the port may lack a conversion Rust has.)
       ctx = "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}";
       ab = el_types::base(at);
       if el_types::base(pt) is TyText && (ab is TyInteger || ab is TyFloat || ab is TySingle || ab is TyBoolean || ab is TyCharacter) {
