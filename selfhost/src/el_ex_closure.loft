@@ -746,7 +746,9 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
         }
       }
     }
-    return ex(ir::NdNull, lambda_value_type(e, d));
+    // (Pass 1 builds no record, but the build's place is a fact the body end reads,
+    // `share_unchanged_value_captures`: the node pass 2 builds it with, `FnRef`.)
+    return ex(ir::NdFnRef { def_nr: d, var: 65535, t: [] }, lambda_value_type(e, d));
   }
   rd = el::made_nr(e, rec_nm);
   // (A fn field's union record stands in for the lambda's own.)
@@ -1946,4 +1948,165 @@ fn answers_field_of(e: el::El, n: integer, c: text) -> boolean {
     SMatch { arms: _ } => mentions_name(e, n, c),
     _ => false
   }
+}
+
+// `Parser::share_unchanged_value_captures` (`@FR-L-CapScalar`, @C198): a closure that reads a
+// value struct answers the value the variable had at the build.  Where nothing can change the
+// variable from the build on, the record shares the variable's store instead of a copy.  The
+// copy stays where a write can run after a build that captures it (`collect_after`), a closure
+// writes it, it is a parameter, it is a view of another place (its type has deps), or a written
+// view depends on it.  At `parent`'s pass-1 body end, before the layout.
+pub fn share_unchanged_value_captures(e: el::El, vars: el_vars::Vars, parent: integer) {
+  if !e.first_pass || parent < 0 || (env_variable("LOFT_NO_VALUE_CAPTURE_SHARE") ?? "") != "" {
+    return;
+  }
+  code = el::def(e, parent).code[0] ?? ir::NdNull;
+  if el_ir::is_null(code) {
+    return;
+  }
+  direct: vector<integer> = [];
+  for rn in vars.lambda_recs {
+    dl = el::made_nr(e, "n___lambda_{rn[10..]}");
+    if dl >= 0 && !direct.contains(dl) {
+      direct += [dl];
+    }
+  }
+  nested: vector<integer> = [];
+  todo: vector<integer> = [];
+  for dd in direct {
+    todo += nests_of(e, dd);
+  }
+  ti = 0;
+  while ti < len(todo) {
+    tl = todo[ti]!;
+    ti += 1;
+    if !nested.contains(tl) && !direct.contains(tl) {
+      nested += [tl];
+      todo += nests_of(e, tl);
+    }
+  }
+  names: vector<text> = [];
+  for il in direct {
+    icr = el::def(e, il).closure_record;
+    if icr >= 0 && icr != el::NONE {
+      for ia in el::def(e, icr).attributes {
+        if inline_capture(e, icr, ia.name) && !names.contains(ia.name) {
+          names += [ia.name];
+        }
+      }
+    }
+  }
+  pd = el::def(e, parent);
+  for nm in names {
+    v = el_vars::program_var(vars, nm);
+    if v < 0 || vars.vars[v]!.argument || vars.promoted_shadows.contains(v) || capture_written(e, parent, nm) || len(el_types::deps(el_vars::tp(vars, v))) > 0 {
+      continue;
+    }
+    unchanged = true;
+    for bl in direct {
+      br = el::def(e, bl).closure_record;
+      if br < 0 || br == el::NONE || !inline_capture(e, br, nm) {
+        continue;
+      }
+      if !builds_lambda(code, bl) {
+        unchanged = false;
+        break;
+      }
+      after: vector<boolean> = [for _ in 0..len(vars.vars) + 1 { false }];
+      collect_after(e, pd, code, bl, after, opt_length::new_cache(e.b));
+      if after[v] ?? false {
+        unchanged = false;
+        break;
+      }
+      for w in 0..len(vars.vars) {
+        if w != v && (after[w] ?? false) && el_types::deps(el_vars::tp(vars, w)).contains(v) {
+          unchanged = false;
+        }
+      }
+      if !unchanged {
+        break;
+      }
+    }
+    if !unchanged {
+      continue;
+    }
+    shared = closure_attr_type(e, el_vars::tp(vars, v));
+    for sl in direct + nested {
+      sr = el::def(e, sl).closure_record;
+      if sr >= 0 && sr != el::NONE && inline_capture(e, sr, nm) {
+        sa = attr_nr(el::def(e, sr), nm);
+        e.b.data.definitions[sr].attributes[sa].typedef = [shared];
+      }
+    }
+  }
+}
+
+// The lambdas lambda `d`'s body built.
+fn nests_of(e: el::El, d: integer) -> vector<integer> {
+  r: vector<integer> = [];
+  for ln in e.lambda_nests {
+    if ln.lam == d {
+      for rn in ln.inner {
+        nd = el::made_nr(e, "n___lambda_{rn[10..]}");
+        if nd >= 0 {
+          r += [nd];
+        }
+      }
+    }
+  }
+  r
+}
+
+// Does `n` build lambda `lam`'s closure — hold its `FnRef`?
+fn builds_lambda(n: ir::Node, lam: integer) -> boolean {
+  match n {
+    NdFnRef { def_nr } => {
+      if def_nr == lam {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if builds_lambda(c, lam) {
+      return true;
+    }
+  }
+  false
+}
+
+// `writes_after_build`: mark in `out` the variables a write can reach after lambda `lam`'s build
+// in `n` — every later statement of each block around it, everything in a loop around it, the
+// rest of the statement that holds it.  Whether `n` holds the build.
+fn collect_after(e: el::El, d: ir::Definition, n: ir::Node, lam: integer, out: vector<boolean>, c: opt_length::Cache) -> boolean {
+  if !builds_lambda(n, lam) {
+    return false;
+  }
+  match n {
+    NdBlock { block } => {
+      built = false;
+      for op in block[0]!.operators {
+        if built {
+          opt_length::written_vars(e.b, d, op, out, c);
+        } else {
+          built = collect_after(e, d, op, lam, out, c);
+        }
+      }
+    },
+    NdIf { cond, t, f } => {
+      if builds_lambda(cond, lam) {
+        opt_length::written_vars(e.b, d, n, out, c);
+      } else {
+        collect_after(e, d, t, lam, out, c);
+        collect_after(e, d, f, lam, out, c);
+      }
+    },
+    NdSpan { inner } => {
+      collect_after(e, d, inner, lam, out, c);
+    },
+    _ => {
+      opt_length::written_vars(e.b, d, n, out, c);
+    }
+  }
+  true
 }

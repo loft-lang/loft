@@ -4006,6 +4006,15 @@ pub fn value_capture_copy_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_VALUE_CAPTURE_COPY"))
 }
 
+/// `LOFT_NO_VALUE_CAPTURE_SHARE=1` — every value-struct capture no closure writes keeps the
+/// copy the build takes, even where nothing can change the variable after it
+/// (`Parser::share_unchanged_value_captures`).
+#[must_use]
+pub fn value_capture_share_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_VALUE_CAPTURE_SHARE"))
+}
+
 /// `LOFT_NO_LIFT_TEMP_VIEW=1` — a bind of a value a freeing `__lift_N` temporary holds is read as
 /// a mint by the owner-witness census again (`scopes::witness::held_by_compiler_temp`).
 #[must_use]
