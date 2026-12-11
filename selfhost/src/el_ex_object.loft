@@ -33,6 +33,7 @@ use el_ex_name;
 use el_ex_into;
 use el_ex_builtin::*;
 use el_diag;
+use diagnostics;
 
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -1657,7 +1658,26 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if a < 0 {
-    el::refuse(e, "a field the struct does not declare: `{name}` of `{def.name}`");
+    // `Parser::field`'s last rungs: "Unknown field", with the struct's field two edits from the
+    // name (`suggest_field_name`).  The rungs before them that this port does not take — a free
+    // function of the name, a library's method of it — keep the refusal.
+    other = call;
+    for od in e.b.data.definitions {
+      if od.name == "n_{name}" || (od.name.starts_with("t_") && od.name.ends_with("_{name}")) {
+        other = true;
+      }
+    }
+    if other {
+      el::refuse(e, "a field the struct does not declare: `{name}` of `{def.name}`");
+    } else if !e.first_pass {
+      cands: vector<text> = [for fa in def.attributes if !fa.name.starts_with("_") && !fa.name.starts_with("#") { fa.name }];
+      sug = diagnostics::suggest_similar_capped(name, cands);
+      if sug != "" {
+        el::diag_error_coded(e, "unknown-field", -1, "Unknown field {def.name}.{name} — did you mean '{sug}'?");
+      } else {
+        el::diag_error(e, -1, "Unknown field {def.name}.{name}");
+      }
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // A computed field (`constant`) reads its expression with the receiver in `$`'s place
