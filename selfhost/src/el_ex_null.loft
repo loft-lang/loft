@@ -1822,7 +1822,25 @@ pub fn three_way_compare(e: el::El, vars: el_vars::Vars, a: Ex, b: Ex) -> Ex {
   }
   if cmp < 0 {
     if !e.first_pass {
-      el::refuse(e, "operator <=>: no operator compare");
+      // `operator_member_as` / `@FR-Op-Mark`: a program's type on the left is told which
+      // declaration `<=>` reaches — a plain `fn compare` is named; a type with none is told
+      // to declare one.  Any other left operand keeps the refusal.
+      lt = el_types::base(el_types::peel_link(el_types::unrewritten(a.tp)));
+      ld = match lt { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+      if ld >= 0 && el::def(e, ld).source != el::STD_SOURCE {
+        t = el::def(e, ld).name;
+        plain = el::def_nr(e, "t_{len(t)}{t}_compare");
+        if plain >= 0 && !el::def(e, plain).operator_form {
+          r = el_dispatch::source_type_name(e, el_types::base(el_types::peel_link(b.tp)));
+          el::diag_error(e, -1, "`{t}` has a method `compare`, but `<=>` reaches only one written with `operator`: declare it `operator compare(self: {t}, other: {r}) -> Ordering`");
+        } else if plain < 0 {
+          el::diag_error(e, -1, "`<=>` compares by `operator compare`, and `{t}` has none: declare `operator compare(self: {t}, other: {t}) -> Ordering`");
+        } else {
+          el::refuse(e, "operator <=>: no operator compare");
+        }
+      } else {
+        el::refuse(e, "operator <=>: no operator compare");
+      }
     }
     return ex(ir::NdNull, answer);
   }

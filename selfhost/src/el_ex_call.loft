@@ -3313,6 +3313,11 @@ pub fn scalar(t: ir::TypeT) -> boolean {
 // any other operator calls its `Op…` candidates on the operands as written.  A comparison with
 // `null` and an operand that orders through `compare` are refused by name.
 pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer, r: integer) -> Ex {
+  // `@PLN102`'s non-associative comparison guard: a comparison whose left operand is another
+  // comparison, unparenthesised, would compare a boolean with the next operand.
+  if !e.first_pass && is_comparison(op) && match e.p.nodes[l] { SBin { op: lop } => is_comparison(lop), _ => false } {
+    el::diag_error(e, at, "comparison operators do not chain — `{op}` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`)");
+  }
   if op == "+" {
     return el_ex_vector::plus_run(e, vars, at, l, r);
   }
@@ -4177,4 +4182,8 @@ fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn: ir:
     NdDrop { inner } => ir::NdDrop { inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) },
     _ => node
   }
+}
+
+fn is_comparison(op: text) -> boolean {
+  op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "<=>"
 }
