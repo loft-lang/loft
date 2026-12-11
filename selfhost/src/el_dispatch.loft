@@ -397,7 +397,9 @@ fn carries_own_receiver(e: el::El, set: integer, d: integer) -> boolean {
   for a in el::def(e, set).attributes {
     match el_types::base(a.typedef[0] ?? ir::TyVoid) {
       TyRoutine { n: r } => {
-        if r != d && el::def(e, r).source == e.source {
+        // (A member this image holds no definition of yet — the legacy route's set comes from
+        // the compiler's image — is no definition of this source.)
+        if r != d && e.b.data.definitions[r] != null && el::def(e, r).source == e.source {
           rp = visible_params(e, r);
           if len(rp) > 0 && identity(e, rp[0]!) == recv {
             return true;
@@ -438,7 +440,7 @@ pub fn join(e: el::El, name: text, d: integer) {
     vp = visible_params(e, d);
     recv_id = if dn.starts_with("t_") && len(vp) > 0 { identity(e, vp[0]!) } else { "" };
     plain_recv_key = recv_id != "" && dn == "t_{len(recv_id)}{recv_id}_{name}";
-    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_"), _ => false } { 1 }]) > 0;
+    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => e.b.data.definitions[rn] != null && (el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_")), _ => false } { 1 }]) > 0;
     if plain_recv_key && !has_free_or_same_recv {
       return;
     }
