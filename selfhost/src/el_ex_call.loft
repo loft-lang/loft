@@ -4,6 +4,7 @@
 // Expression elaboration, part: generic instances, calls and operators (calls.rs,
 // operators.rs, compare.rs).  A format string's holes, specs and appends are `el_ex_format`.
 use el_ex_base::*;
+use el_vp_census;
 use ir;
 use syntax::*;
 use lex;
@@ -2866,6 +2867,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     if pt is TyRefVar && !(a.hidden) {
+      // @PLN236 value-or-place census: a binder handed to a `&` parameter.
+      el_vp_census::link_argument(e, vars, el_ir::unspan(arg), a.name);
       // loft#1287 (`(F-ParamRebind)`): a plain heap PARAMETER handed to a `&` parameter the
       // callee rebinds with a store of its own takes the rebind witness a body-written rebind
       // takes: its entry store is stashed, and the frame's exit frees the rebound one.

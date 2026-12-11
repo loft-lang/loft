@@ -6,6 +6,7 @@
 // ports, and keeps its order of effects: a definition is added where the Rust parser adds it,
 // at the position the Rust lexer stands on then (`el::pos_at` of the token it is peeking).
 use ir;
+use el_vp_census;
 use lex::*;
 use syntax::*;
 use el;
@@ -3574,6 +3575,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     e.b.data.definitions[e.context].returned_const = ret_const;
     // `@FR-B-RefType-Return` (@PLN232): `-> &T` hands out a place in one parameter's lifetime.
     e.b.data.definitions[e.context].returned_ref = ret_amp;
+    // @PLN236 value-or-place census: `-> const &T` / `-> &const T`.
+    el_vp_census::const_return(e);
     // @PLN187 — where the declared result and each parameter's declared type name a user
     // `type` alias (`parse_function`'s `returned_fact`, `pending_param_facts`).  A lambda's
     // result keeps none, as `parse_lambda` records none: a lambda is called through its `fn`
@@ -4308,10 +4311,12 @@ fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolean {
 
 // `@FR-B-RefType-Return` — record the single parameter attribute `p_attr` that a `-> &T` body's
 // exits root in, refusing scalar/text/tuple place returns and multi-parameter or local exits.
-fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir::Node>, marks: vector<integer>) {
+// `direct`: `n` is the returned value itself, or a value it is bound to — not a root a place
+// was resolved to (`resolve_place_leaf_root`), which the value-or-place census tells apart.
+fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir::Node>, marks: vector<integer>, direct: boolean = true) {
   match el_ir::unspan(n) {
     NdNull => {},
-    NdIf { t, f } => { place_leaf_roots(e, vars, t, env, marks); place_leaf_roots(e, vars, f, env, marks); },
+    NdIf { t, f } => { place_leaf_roots(e, vars, t, env, marks, direct: direct); place_leaf_roots(e, vars, f, env, marks, direct: direct); },
     NdBlock { block } => {
       bn = block[0].name;
       if bn == "Object" || bn == "Vector" || bn == "EnumUnitLit" || bn == "Formatted string" {
@@ -4321,17 +4326,17 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         if (bn == "place_ref_call" || bn == "place_ref_ret") && len(block[0].operators) >= 2 {
           match el_ir::unspan(block[0].operators[-2]!) {
             NdSet { inner: pr_call } => {
-              place_leaf_roots(e, vars, pr_call, inner_env, marks);
+              place_leaf_roots(e, vars, pr_call, inner_env, marks, direct: false);
               return;
             },
             _ => {}
           }
         }
-        place_leaf_roots(e, vars, block[0].operators[-1]!, inner_env, marks);
+        place_leaf_roots(e, vars, block[0].operators[-1]!, inner_env, marks, direct: direct);
       }
     },
-    NdInsert { items } => { if len(items) > 0 { place_leaf_roots(e, vars, items[-1]!, env + items, marks); } },
-    NdTupleGet { var: tv } => { place_leaf_roots(e, vars, ir::NdVar { n: tv }, env, marks); },
+    NdInsert { items } => { if len(items) > 0 { place_leaf_roots(e, vars, items[-1]!, env + items, marks, direct: direct); } },
+    NdTupleGet { var: tv } => { place_leaf_roots(e, vars, ir::NdVar { n: tv }, env, marks, direct: false); },
     NdCallRef { var: fv, args: cra } => {
       if fv >= 0 && fv < len(vars.vars) {
         match el_types::base(el_vars::tp(vars, fv)) {
@@ -4340,7 +4345,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
               fds = el_types::deps(fr);
               cidx = if len(fds) == 1 { fds[0]! } else if len(fds) == 0 && len(cra) > 0 { 0 } else { -1 };
               if cidx >= 0 && cidx < len(cra) {
-                place_leaf_roots(e, vars, cra[cidx]!, env, marks);
+                place_leaf_roots(e, vars, cra[cidx]!, env, marks, direct: false);
                 return;
               }
             }
@@ -4356,12 +4361,12 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         return;
       }
       if (nm == "OpRefFromChildRec" || nm == "OpCreateStack" || nm == "OpVarRef" || nm == "OpSlotTag") && len(args) >= 1 {
-        place_leaf_roots(e, vars, args[0]!, env, marks);
+        place_leaf_roots(e, vars, args[0]!, env, marks, direct: false);
         return;
       }
       r = el_ex_base::place_root(e, n);
       if r >= 0 {
-        place_leaf_roots(e, vars, ir::NdVar { n: r }, env, marks);
+        place_leaf_roots(e, vars, ir::NdVar { n: r }, env, marks, direct: false);
       } else if marks[1] == 0 {
         // A computed value (`c.nums[0] + 1`): Rust's `PlaceRoot::NotAPlace`.
         marks[1] = PLACE_TEMP;
@@ -4369,6 +4374,10 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
     },
     NdVar { n: v } => {
       if v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ex_base::hidden_param(e, vars, v) {
+        // @PLN236 value-or-place census: a place return of a whole plain parameter.
+        if direct {
+          el_vp_census::place_return(e, vars, v);
+        }
         pa = el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
         if pa >= 0 {
           if marks[0] == -1 {
@@ -4399,7 +4408,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         match el_ir::unspan(op) {
           NdSet { var: sv, inner: si } => {
             if sv == v && !(el_ir::unspan(si) is NdNull) {
-              place_leaf_roots(e, vars, si, env, marks);
+              place_leaf_roots(e, vars, si, env, marks, direct: direct);
               return;
             }
           },
@@ -4410,7 +4419,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         if so == v {
           sv2 = vars.slot_vars[so#index] ?? -1;
           if sv2 >= 0 {
-            place_leaf_roots(e, vars, ir::NdVar { n: sv2 }, env, marks);
+            place_leaf_roots(e, vars, ir::NdVar { n: sv2 }, env, marks, direct: false);
             return;
           }
         }
@@ -4419,7 +4428,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       if len(ds) > 0 {
         for dv in ds {
           if dv != v {
-            place_leaf_roots(e, vars, ir::NdVar { n: dv }, env, marks);
+            place_leaf_roots(e, vars, ir::NdVar { n: dv }, env, marks, direct: false);
           }
         }
         return;

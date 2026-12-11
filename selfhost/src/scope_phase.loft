@@ -26,6 +26,7 @@ use scope_handoff;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_view_walk;
+use scope_param_handoff;
 use scope_const_fn;
 use opt_names;
 use ir_pass_tree;
@@ -195,6 +196,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
+  s.vp_views = scope_view_walk::vp_census_table(b, orig_code, orig_vars, ops.disturbed, scope_param_handoff::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position);
   function = scope_fn::copy_function(orig_vars);
   for mv in 0..scope_fn::count(function) {
     if scope_scan::get(s.views_to_materialise, mv) >= 0 {

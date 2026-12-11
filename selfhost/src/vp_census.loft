@@ -1,0 +1,48 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 — the value-or-place census's line (`src/vp_census.rs`), shared by the elaborator's
+// sites (`el_vp_census`) and the scope pass's (`scope_view_walk::vp_census_views`): it imports
+// nothing of either stage.
+use ir;
+
+// `vp_census::on`: is the census asked for (`LOFT_VP_CENSUS` set)?
+pub fn on() -> boolean {
+  env_variable("LOFT_VP_CENSUS") != null
+}
+
+// `vp_census::report`: one census line on stderr; tabs and newlines in the free-text fields are
+// flattened so a line stays one record.
+pub fn report(kind: text, func: text, name: text, at: ir::Position, detail: text) {
+  eprintln("VPCENSUS\t{kind}\t{flat(func)}\t{flat(name)}\t{at.file}:{at.line}:{at.pos}\t{flat(detail)}");
+}
+
+fn flat(s: text) -> text {
+  s.replace("\t", " ").replace("\n", " ")
+}
+
+// `variables::author_spelling`: the name an author wrote for a compiler-renamed binding — a
+// payload binding `_mv_<field>_<n>` is `<field>`, a second binding `<name>#<n>` is `<name>`.
+pub fn author_spelling(name: text) -> text {
+  nm = without_binding_number(name);
+  if !nm.starts_with("_mv_") {
+    return nm;
+  }
+  rest = nm[4..];
+  cut = rest.rfind("_");
+  if cut == null { rest } else { rest[0..cut!] }
+}
+
+// `variables::without_binding_number`: `f#1` is `f`; `f#index` stays.
+fn without_binding_number(name: text) -> text {
+  h = name.rfind("#");
+  if h == null || h! == 0 || h! + 1 >= len(name) {
+    return name;
+  }
+  for ch in name[h! + 1..] {
+    if ch < '0' || ch > '9' {
+      return name;
+    }
+  }
+  name[0..h!]
+}

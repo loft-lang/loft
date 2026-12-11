@@ -15,6 +15,7 @@ use ir_pass_tree;
 use scope_variants;
 use own;
 use scope_fn;
+use vp_census;
 use scope_backings;
 use binds;
 use scope_scan_set;
@@ -274,6 +275,9 @@ pub struct Scopes {
   pub loop_refills: vector<VarList>,
   pub handle_views: vector<integer>,
   pub views_to_materialise: vector<integer>,
+  // @PLN236 value-or-place census: per variable, the census line a copy of it out of its
+  // container owes (`scope_view_walk::vp_census_table`), "" where it owes none.  Census only.
+  pub vp_views: vector<text> = [],
   pub materialise_buffers: vector<integer>,
   pub arm_projection_temps: vector<integer>,
   pub read_only_locals: vector<boolean>,
@@ -2497,4 +2501,30 @@ fn prologue_reservations(body: ir::Node, x: integer) -> integer {
     }
   }
   c
+}
+
+// @PLN236 value-or-place census, `report_materialised_view`'s line: view `v`, copied out of its
+// container here, said as `disturbed-write:loopvar` for a loop's variable and
+// `disturbed-write:local` else, at the disturbing statement (`vp_views`' entry: function, file,
+// line, detail).
+pub fn vp_census_view(s: Scopes, f: ir::Function, v: integer) {
+  row = s.vp_views[v] ?? "";
+  if row == "" {
+    return;
+  }
+  parts = row.split('\t');
+  kind = if scope_fn::was_loop_var(f, v) { "disturbed-write:loopvar" } else { "disturbed-write:local" };
+  vp_census::report(kind, parts[0] ?? "", vp_census::author_spelling(scope_fn::name(f, v)), ir::Position { file: parts[1] ?? "", line: (parts[2] ?? "0") as integer ?? 0, pos: 0 }, parts[3] ?? "");
+}
+
+// A split variable inherits its original's census line with its materialise order.
+pub fn vp_census_copy(s: Scopes, ov: integer, nv: integer) {
+  row = s.vp_views[ov] ?? "";
+  if row == "" || nv < 0 {
+    return;
+  }
+  while len(s.vp_views) <= nv {
+    s.vp_views += [""];
+  }
+  s.vp_views[nv] = row;
 }

@@ -603,6 +603,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
         }
       }
       if all_c {
+        scope_scan::vp_census_view(s, f, v);
         for d in scope_fn::deps(f, v) {
           scope_fn::make_independent(f, v, d);
         }
@@ -650,7 +651,12 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     if home < 0 {
       home = s.scope;
     }
-    value = scope_args::lift_join_arm_tails(s, b, value, home, v, f);
+    lifted = scope_args::lift_join_arm_tails(s, b, value, home, v, f);
+    // (`report_materialised_view` is owed where a lift was taken over a view the walk copies.)
+    if len(s.vp_views) > 0 && scope_scan::get(s.views_to_materialise, v) >= 0 && "{lifted}" != "{value}" {
+      scope_scan::vp_census_view(s, f, v);
+    }
+    value = lifted;
     unspanned = scope_fn::unspan(value);
     rebuilt_value = true;
   }

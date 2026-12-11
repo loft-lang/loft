@@ -73,6 +73,7 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
     if reads {
       f.variables[nv].materialised = true;
       scope_scan::put(s.views_to_materialise, nv, cause_c);
+      scope_scan::vp_census_copy(s, ov, nv);
       mb = scope_scan::get(s.materialise_buffers, ov);
       if mb >= 0 {
         scope_scan::put(s.materialise_buffers, nv, mb);

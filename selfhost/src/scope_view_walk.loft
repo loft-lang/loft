@@ -46,6 +46,7 @@ use cgen_types;
 use scope_value_struct;
 use ir_same_read;
 use scope_index_proof;
+use vp_census;
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -184,6 +185,40 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
     if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") && !nm.starts_with("__ref_") {
       res[v] = w.dists[w.out_c[v]!]!.container;
     }
+  }
+  res
+}
+
+// @PLN236 value-or-place census, `report_materialised_view`'s rows: per variable, for a view the
+// walk condemns that is written through (`copy_is_observable`) and was ended by anything but a
+// write of its own, `<function>\t<file>\t<line>\t<cause> <container>` — the line the disturbing
+// statement's (`disturbance_site`: the definition's line when the walk recorded none); "" for the
+// rest.  The strip that copies the view says it (`scope_scan::vp_census_view`).  Empty unless
+// `LOFT_VP_CENSUS` is set.
+pub fn vp_census_table(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, fname: text, at: ir::Position) -> vector<text> {
+  res: vector<text> = [];
+  if !vp_census::on() {
+    return res;
+  }
+  w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "");
+  walk_block(w, b, [code]);
+  nd = len(b.data.definitions);
+  wt = written_through_locals(b, code, [for _ in 0..nd { false }], [for _ in 0..nd { 0 }]);
+  causes = ["Reshaped", "Grown", "Reassigned", "Overwritten", "Written", "WrittenThrough", "Released"];
+  res = [for _ in 0..scope_fn::count(f) { "" }];
+  for o in w.out {
+    v = o#index;
+    nm = scope_fn::fn_label(f, v);
+    if o < 0 || nm.starts_with("_plink") || nm.starts_with("__vplace") || nm.starts_with("__ref_") || !wt.contains(v) {
+      continue;
+    }
+    d = w.dists[w.out_c[v]!]!;
+    cause = if d.replaced { REASSIGNED } else if d.rebuilt { OVERWRITTEN } else { d.cause };
+    if cause == WRITTEN || cause == WRITTEN_THROUGH {
+      continue;
+    }
+    line = if d.line == 0 { at.line } else { d.line };
+    res[v] = "{fname}\t{at.file}\t{line}\t{causes[cause] ?? ""} {scope_fn::name(f, d.container)}";
   }
   res
 }
