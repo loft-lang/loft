@@ -21,10 +21,10 @@ start at one column although the code before them differs in length.
 | | Code CI checks | `tools/` | Tests |
 |---|---:|---:|---:|
 | lines | 290,528 | 13,568 | 80,881 |
-| trailing comments | 77 | 235 | 380 |
+| trailing comments | 77 | 234 | 380 |
 | … one space after the code | 68 | 10 | 119 |
 | … on a field, a variant or a list element | 58 | 61 | 2 |
-| … on a statement | 19 | 168 | 370 |
+| … on a statement | 19 | 167 | 370 |
 | … after an opening brace or an unfinished expression | 0 | 6 | 8 |
 | runs | 12 | 38 | 81 |
 | … written as a column | 0 | 12 | 43 |
@@ -51,7 +51,7 @@ in one, 17 have the comment one space after the longest line, 57 two spaces, 94 
 
 Comments that come out with the gap they are written with:
 
-| | Code CI checks (77) | `tools/` (235) | Tests (380) |
+| | Code CI checks (77) | `tools/` (234) | Tests (380) |
 |---|---:|---:|---:|
 | **A** | 68 | 10 | 119 |
 | B | 37 | 10 | 106 |
@@ -80,7 +80,7 @@ followed in the tests.
   match arms, array elements — and stops the run at an element without one.  It does not
   align comments on statements.  `gofmt` aligns both.
 - **"The tree has 83 trailing comments and pads 15."  Restated.**  The checked code has 77
-  and pads 9; all trees together have 693.
+  and pads 9; all trees together have 692.
 - **"Too rare to carry a rule."  Holds for the checked code** — one trailing comment in
   3,800 lines — **not for the demos and tests**, one in 150.
 - **"A column makes a one-line change rewrite its neighbours."  Holds.**  A fourth, longer
@@ -91,7 +91,7 @@ followed in the tests.
   `tools/`, 2 of them a column.  The columns writers do make are on statements (52 of 55),
   which only B keeps, and B leaves 6 of the 55 where they are.
 - **"One space" against two.**  198 trailing comments are written with one space, 77 with
-  two, 414 with more, 4 with none.
+  two, 412 with more, 5 with none.
 
 ## How the two enum rules fit
 
@@ -110,9 +110,9 @@ the checked code.
 
 ## Recommendation
 
-**A — one space, never a column.**  It is what the checked code writes (68 of 77), it
-costs no line of width and a one-line change stays one line.  C is `rustfmt`'s rule and
-the one place this plan would leave it: it rewrites 29 more comments in the checked code
+**Ruled (owner, 2026-12-11): A.**  One space, never a column.  It is what the checked code
+writes (68 of 77), it costs no line of width and a one-line change stays one line.  C is `rustfmt`'s rule, and
+this ruling leaves it: C rewrites 29 more comments in the checked code
 than A, doubles the comment lines past 100 columns, and gives the demos and tests nothing —
 their columns are on statements.  The cost of A is the 55 hand-made columns in `tools/`
 and the tests, which no rule but B keeps and B moves.

@@ -78,7 +78,8 @@ comment and its declaration is kept, and so is a missing blank line before the c
   ([validation.md](validation.md#defects) `D9`).  The four alternatives and the sites:
   [q6-doc-comment-blank-line.md](q6-doc-comment-blank-line.md).
 - **`Q7` — trailing comments in a column.**  The first design aligned a run of trailing
-  comments to one column.  *Recommended: one space after the code, never a column.*  The
+  comments to one column.  **Ruled (owner, 2026-12-11): one space after the code, never a
+  column.**  The
   code the check runs over has 77 trailing comments, 68 of them written that way, and no
   column; its 11 runs are written ragged.  `rustfmt` does line up the comments of
   consecutive fields, variants and list elements: that rule rewrites 29 more comments here,
@@ -87,9 +88,15 @@ comment and its declaration is kept, and so is a missing blank line before the c
   statements, where `rustfmt` makes none either.  The five alternatives and the counts:
   [q7-trailing-comments.md](q7-trailing-comments.md).
 - **`Q8` — blank lines around a section marker and between top-level items.**  The formatter
-  inserts no blank line anywhere.  *Recommended: one blank line between two top-level items
-  when either is more than one line; one above and below a section marker; runs of one-line
-  items (`use`, constants, one-line `fn` signatures in an interface) stay together.*
+  inserts no blank line anywhere, and neither does `rustfmt`.  *Recommended: one blank line
+  between two top-level items when either has a body that spans lines, above the comment
+  that belongs to the second; one above a section marker between top-level items; anywhere
+  else the blank line is the writer's, zero or one.*  The compiler and the libraries write
+  the first in 11,217 of 11,305 pairs and the second above 246 of 253 markers; a rule that
+  also wants a blank line below a marker splits 40 markers from the comment they head, and
+  one that counts attribute lines puts 419 blank lines into the families of `default/`.
+  The cost is 2,742 lines put into the cells and the tests, which pack.  The alternatives
+  and the counts: [q8-blank-lines.md](q8-blank-lines.md).
 - **`Q9` — `//` or `///` for a doc comment outside `default/`.**  The tree says `//` 7,863
   times to 34.  This is a convention for writers and for a lint, not for the formatter,
   which under rule 1 changes no marker.  *Recommended: `//` everywhere but `default/`, where
