@@ -969,12 +969,22 @@ pub fn copied_field_closure(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
           bl.operators[1] = el::cl(e, "OpCopyClosure", [bl.operators[1]!, ir::NdInt { n: rk }]);
           bt = el_types::with_deps(x.tp, []);
           bl.result = [bt];
-          ex(ir::NdBlock { block: [bl] }, bt)
+          // Rewritten under the read's spans (`*v.unspan_mut() = copy`): a block tail keeps its
+          // position, which the scope pass reads as a value to hoist rather than descend into.
+          ex(under_spans(x.code, ir::NdBlock { block: [bl] }), bt)
         },
         _ => x
       }
     },
     _ => x
+  }
+}
+
+// `n` in place of the node under `orig`'s spans, those spans kept.
+fn under_spans(orig: ir::Node, n: ir::Node) -> ir::Node {
+  match orig {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: under_spans(inner, n) },
+    _ => n
   }
 }
 
@@ -1555,7 +1565,9 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   if el_types::base(t) is TyFunction {
     fpos = if e.first_pass { 0 } else { field_position(e, d, name) };
     half2 = if !e.first_pass && fn_field_split(e, d, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [x.code, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
-    return ex(el_ir::v_block([el::cl(e, "OpGetInt4", [x.code, ir::NdInt { n: fpos }]), half2], el_types::with_deps(t, []), "fn_ref_field_read"), t);
+    fread = el_ir::v_block([el::cl(e, "OpGetInt4", [x.code, ir::NdInt { n: fpos }]), half2], el_types::with_deps(t, []), "fn_ref_field_read");
+    // `wrap_chain`: wrapped in the `.`'s position on the second pass, as every other step is.
+    return ex(if e.first_pass { fread } else { ir::NdSpan { pos: el::pos_at(e, at), inner: fread } }, t);
   }
   got = field_get(e, d, a, x.code);
   if got == null {
