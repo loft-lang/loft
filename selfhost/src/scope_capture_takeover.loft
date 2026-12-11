@@ -140,7 +140,7 @@ fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
     return -1;
   }
   def = b.data.definitions[type_def]!;
-  nr = opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_OpDrop");
+  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_OpDrop"), type_def, opt_names::NONE);
   if nr == opt_names::NONE { -1 } else { nr }
 }
 
@@ -153,7 +153,7 @@ fn drop_cascade_except_nr(b: ir::Bundle, type_def: integer) -> integer {
   if def.def_type == opt_names::ENUM_VALUE && def.parent != opt_names::NONE && def.parent >= 0 && def.parent < len(b.data.definitions) {
     spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
   }
-  nr = opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAllExcept");
+  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAllExcept"), type_def, opt_names::NONE);
   if nr == opt_names::NONE { -1 } else { nr }
 }
 

@@ -80,8 +80,8 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
 pub fn type_method(e: el::El, d: integer, name: text) -> integer {
   nm = el::def(e, d).name;
   key = "t_{len(nm)}{nm}_{name}";
-  m = el::source_nr(e, el::def(e, d).source, key);
-  if m >= 0 { m } else { el::def_nr(e, key) }
+  m = ir::kept_hook(e.b.data, el::source_nr(e, el::def(e, d).source, key), d, -1);
+  if m >= 0 { m } else { ir::kept_hook(e.b.data, el::def_nr(e, key), d, -1) }
 }
 
 // `Parser::hole_kind`: the hole kind a value of type `name` asks for, its name in the case a
@@ -937,7 +937,7 @@ pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir:
 fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text, w: ir::Node, val: ir::Node, tp: ir::TypeT, n: integer, f: Fmt) -> boolean {
   o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
   od = el::def(e, o);
-  tts0 = el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text");
+  tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text"), o, -1);
   tts = if f.radix < 0 { -1 } else if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
   if tts < 0 {
     return false;
@@ -1026,7 +1026,7 @@ fn custom_format(e: el::El, t: ir::TypeT) -> boolean {
   if od.def_type != el::DT_STRUCT && od.def_type != el::DT_ENUM {
     return false;
   }
-  tts0 = el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text");
+  tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text"), o, -1);
   tts = if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
   if tts < 0 || !el::def(e, tts).operator_form {
     return false;

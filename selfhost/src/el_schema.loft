@@ -656,6 +656,36 @@ pub fn lay_out_late(e: el::El, d: integer) {
   }
 }
 
+// `Data::qualified_type_name`: `<lib>::<name>` under the most qualified name a `use` gives the
+// definition's source (ties to the alphabetically first, so the answer is stable), else
+// `src<source>::<name>`.
+fn qualified_type_name(e: el::El, d: integer) -> text {
+  def = el::def(e, d);
+  best = "";
+  for u in e.use_names {
+    if u.source != def.source || u.name == "" || u.name == "std" {
+      continue;
+    }
+    depth = colons(u.name);
+    have = colons(best);
+    if best == "" || depth > have || (depth == have && u.name < best) {
+      best = u.name;
+    }
+  }
+  if best == "" { "src{def.source}::{def.name}" } else { "{best}::{def.name}" }
+}
+
+// The `:` characters of a name: twice its `::` separators, which is what the depth compares.
+fn colons(n: text) -> integer {
+  c = 0;
+  for ch in n {
+    if ch == ':' {
+      c += 1;
+    }
+  }
+  c
+}
+
 fn fill_database(e: el::El, d: integer) {
   def = el::def(e, d);
   // `main_vector<unknown>` — a first-pass literal's wrapper whose element was not typed yet — is
@@ -684,16 +714,12 @@ fn fill_database(e: el::El, d: integer) {
     reg = "{e.b.types[el::def(e, def.parent).known_type].name}::{def.name}";
   }
   if schema_type(e, reg) >= 0 {
-    // A second definition of a name already in the schema is registered qualified for an enum
-    // INSTANCE's variant (bare-named in `STD_SOURCE`, where every instance's `Leaf` is `Leaf`)
-    // as `src<source>::<name>`, or else under its parent enum's row.  Any other duplicate name
-    // is refused rather than laid out twice.
-    instance_variant = def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && el::def(e, def.parent).instance_of >= 0;
-    if def.source != el::STD_SOURCE || !instance_variant {
-      el::refuse(e, "a struct named like a type the schema already has");
-      return;
-    }
-    q = "src{def.source}::{def.name}";
+    // `fill_database`: a second definition of a name already in the schema — a library's
+    // `Material` beside the program's, an enum INSTANCE's variant (bare-named in `STD_SOURCE`,
+    // where every instance's `Leaf` is `Leaf`) — is registered under its qualified name
+    // (`qualified_type_name`), or else under its parent enum's row.  A name taken all three
+    // ways is refused rather than laid out twice.
+    q = qualified_type_name(e, d);
     if schema_type(e, q) >= 0 && def.def_type == el::DT_ENUM_VALUE && el::def(e, def.parent).known_type != NO_TYPE {
       pq = "{e.b.types[el::def(e, def.parent).known_type].name}::{def.name}";
       q = if schema_type(e, pq) >= 0 { q } else { pq };

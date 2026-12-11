@@ -235,8 +235,8 @@ fn arm_drop_marks(e: el::El, h: Hook) {
     if hook < 0 || d.known_type == el::NO_TYPE || d.def_type != el::DT_STRUCT || starts_with(d.name, "__") {
       continue;
     }
-    own_c = el::source_nr(e, d.source, cascade_name(e, t, h));
-    tg = if own_c >= 0 { own_c } else { el::def_nr(e, cascade_name(e, t, h)) };
+    own_c = ir::kept_hook(e.b.data, el::source_nr(e, d.source, cascade_name(e, t, h)), t, -1);
+    tg = if own_c >= 0 { own_c } else { ir::kept_hook(e.b.data, el::def_nr(e, cascade_name(e, t, h)), t, -1) };
     if tg < 0 {
       tg = hook;
     }

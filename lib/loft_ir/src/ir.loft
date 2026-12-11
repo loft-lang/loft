@@ -498,6 +498,51 @@ pub struct Bundle {
   pub consts: vector<ImageConst>,
 }
 
+// The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,
+// rewritten or optional wrapper; -1 for any other type.
+fn record_def(t: TypeT) -> integer {
+  match t {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TyRefVar { inner } => record_def(inner),
+    TyRewritten { inner } => record_def(inner),
+    TyOptional { inner } => record_def(inner),
+    _ => -1,
+  }
+}
+
+// `Data::hook_takes` (`@FR-Op-Hook`): the function `f` takes a value of definition `t` as its
+// `self` — `t` itself, the template of a generic instance, or a variant's enum.  A hook's key is
+// spelled from the type's bare NAME, so a lookup by key can find the hook of another type of that
+// name (a program's `Material` beside a library's, loft#2888); this match keeps the right one.
+// Only a record or enum `self` is matched — a collection's cascade takes `vector<T>` — and a
+// function without parameters answers yes.
+pub fn hook_takes(data: Data, f: integer, t: integer) -> boolean {
+  if f < 0 || f >= len(data.definitions) || t < 0 || t >= len(data.definitions) {
+    return true;
+  }
+  fd = data.definitions[f]!;
+  if len(fd.attributes) == 0 {
+    return true;
+  }
+  takes = record_def(fd.attributes[0]!.typedef[0] ?? TyVoid);
+  if takes < 0 || takes >= len(data.definitions) {
+    return true;
+  }
+  kind = data.definitions[takes]!.def_type;
+  if kind != 3 && kind != 4 && kind != 5 { // DefType Enum, EnumValue, Struct
+    return true;
+  }
+  td = data.definitions[t]!;
+  takes == t || takes == td.instance_of || (td.def_type == 4 && takes == td.parent)
+}
+
+// `Data::type_hook`'s last step: the hook `f` a lookup by key found for definition `t`, kept only
+// when it takes `t` (`hook_takes`); `none` — the caller's own "no hook" — otherwise.
+pub fn kept_hook(data: Data, f: integer, t: integer, none: integer) -> integer {
+  if hook_takes(data, f, t) { f } else { none }
+}
+
 // @FR-F-Test (C23-R10) — of a file's runnable functions, the tests (`Data::narrow_to_tests`):
 // the ones marked `#test` when it marks any; a file that marks none keeps, for this release,
 // the `test_*` narrowing the name used to give; with neither, every function stays.

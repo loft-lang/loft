@@ -1544,8 +1544,8 @@ pub fn hook(e: el::El, t: integer) -> integer {
 pub fn hook_of(e: el::El, t: integer, h: text) -> integer {
   nm = el::def(e, t).name;
   key = "t_{len(nm)}{nm}_{h}";
-  own = el::source_nr(e, el::def(e, t).source, key);
-  if own >= 0 { own } else { el::def_nr(e, key) }
+  own = ir::kept_hook(e.b.data, el::source_nr(e, el::def(e, t).source, key), t, -1);
+  if own >= 0 { own } else { ir::kept_hook(e.b.data, el::def_nr(e, key), t, -1) }
 }
 
 // `owns_droppable_walk`: a value of definition `t` holds a droppable — its own hook, a field's,

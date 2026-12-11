@@ -902,7 +902,7 @@ fn resolve_pending_formats(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
             match bb {
               TyReference { n: fd } => if el::def(e, fd).def_type == el::DT_STRUCT {
                 fdn = el::def(e, fd).name;
-                m0 = el::def_nr(e, "t_{len(fdn)}{fdn}_#to_text");
+                m0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(fdn)}{fdn}_#to_text"), fd, -1);
                 m = if m0 >= 0 { m0 } else { el::def_nr(e, "t_{len(fdn)}{fdn}_to_text") };
                 if m >= 0 && el::def(e, m).operator_form {
                   pf.spec = radix_letter(pf.radix);

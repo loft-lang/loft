@@ -13801,13 +13801,56 @@ impl Data {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {
             return u32::MAX;
         }
-        let def = self.def(type_def);
-        let key = Self::mangle_method(&def.name, Self::DROP_KEY);
-        let nr = self.source_nr(def.source, &key);
-        if nr != u32::MAX {
-            return nr;
+        let key = Self::mangle_method(&self.def(type_def).name, Self::DROP_KEY);
+        self.type_hook(type_def, &key)
+    }
+
+    /// The implicit method `key` (a drop or copy hook, or a cascade) OF THIS TYPE: the one in
+    /// the type's own source, else one declared elsewhere — the program's own source or the
+    /// stdlib — whose `self` is this type (`operator drop(self: lib::T)` in the program).
+    ///
+    /// `@FR-Op-Hook`: a hook belongs to the type its `self` names.  The key is spelled from the
+    /// type's bare NAME, so a lookup by key alone also answers for every other type of that
+    /// name — a program's `Material` beside a library's (loft#2888).  A candidate is kept only
+    /// when [`Self::hook_takes`] says its `self` is the type asked about.  No call site can
+    /// check this instead: a hook is called implicitly, where no argument check runs.
+    #[must_use]
+    pub fn type_hook(&self, type_def: u32, key: &str) -> u32 {
+        let nr = self.source_nr(self.def(type_def).source, key);
+        let nr = if nr == u32::MAX { self.def_nr(key) } else { nr };
+        if nr == u32::MAX || self.hook_takes(nr, type_def) {
+            nr
+        } else {
+            u32::MAX
         }
-        self.def_nr(&key)
+    }
+
+    /// Does the function `f` take a value of `type_def` as its `self` — the type itself, the
+    /// template of a generic instance (`method_family`), or a variant's enum?
+    ///
+    /// Only a `self` that is a record or an enum is matched: those are the definitions two
+    /// sources can each declare under one name.  Any other `self` — a collection's cascade
+    /// takes `vector<T>`, which `type_def_nr` maps to the generic `vector` def — answers yes,
+    /// as does a function without parameters (no hook has that shape; the declaration checks,
+    /// `check_drop_signature`, refuse one), so neither is held to a match it cannot state.
+    #[must_use]
+    pub fn hook_takes(&self, f: u32, type_def: u32) -> bool {
+        let Some(first) = self.def(f).attributes.first() else {
+            return true;
+        };
+        let takes = self.type_def_nr(&first.typedef);
+        if takes == u32::MAX
+            || !matches!(
+                self.def_type(takes),
+                DefType::Struct | DefType::Enum | DefType::EnumValue
+            )
+        {
+            return true;
+        }
+        takes == type_def
+            || takes == self.method_family(type_def)
+            || (self.def_type(type_def) == DefType::EnumValue
+                && takes == self.def(type_def).parent())
     }
 
     /// Is `d_nr` a function a drop site calls: a type's own `OpDrop` hook, its `OpDropAll` cascade,
@@ -13954,13 +13997,8 @@ impl Data {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {
             return u32::MAX;
         }
-        let def = self.def(type_def);
         let key = self.drop_cascade_key(type_def, "OpDropAll");
-        let nr = self.source_nr(def.source, &key);
-        if nr != u32::MAX {
-            return nr;
-        }
-        let nr = self.def_nr(&key);
+        let nr = self.type_hook(type_def, &key);
         if nr != u32::MAX {
             return nr;
         }
@@ -13986,13 +14024,8 @@ impl Data {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {
             return u32::MAX;
         }
-        let def = self.def(type_def);
         let key = self.drop_cascade_key(type_def, "OpDropAllExcept");
-        let nr = self.source_nr(def.source, &key);
-        if nr != u32::MAX {
-            return nr;
-        }
-        self.def_nr(&key)
+        self.type_hook(type_def, &key)
     }
 
     /// Does this type have a SYNTHESIZED drop cascade (as opposed to only its own hook)?
@@ -14007,9 +14040,8 @@ impl Data {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {
             return false;
         }
-        let def = self.def(type_def);
         let key = self.drop_cascade_key(type_def, "OpDropAll");
-        self.source_nr(def.source, &key) != u32::MAX || self.def_nr(&key) != u32::MAX
+        self.type_hook(type_def, &key) != u32::MAX
     }
 
     /// @PLN139 stage A — does dropping a value of this type require doing ANYTHING?
@@ -16050,11 +16082,13 @@ impl Data {
             return u32::MAX;
         }
         let mangled = Self::mangle_method(def.name(), &Self::op_key("to_text"));
+        // Either lookup can find the hook of another type of that name: kept only when it
+        // takes this type (`Self::hook_takes`, the rule `Self::type_hook` states).
         let mut found = self.def_nr(&mangled);
-        if found == u32::MAX {
+        if found == u32::MAX || !self.hook_takes(found, type_nr) {
             found = self.source_nr(def.source, &mangled);
         }
-        if found != u32::MAX && self.def(found).operator_form() {
+        if found != u32::MAX && self.hook_takes(found, type_nr) && self.def(found).operator_form() {
             found
         } else {
             u32::MAX

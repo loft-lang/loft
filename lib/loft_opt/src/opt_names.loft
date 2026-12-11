@@ -346,11 +346,11 @@ pub fn drop_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
   if def.def_type == ENUM_VALUE && def.parent != NONE && def.parent < len(b.data.definitions) {
     spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
   }
-  nr = named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAll");
+  nr = ir::kept_hook(b.data, named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAll"), type_def, NONE);
   if nr != NONE {
     return nr;
   }
-  named(b, def.source, "t_{def.name.size()}{def.name}_#drop")
+  ir::kept_hook(b.data, named(b, def.source, "t_{def.name.size()}{def.name}_#drop"), type_def, NONE)
 }
 
 // `@C177` — `Data::display_owner`: a variant held as itself takes its enum's display.
@@ -380,7 +380,7 @@ fn render_override(b: ir::Bundle, type_nr: integer) -> integer {
     return -1;
   }
   mangled = "t_{def.name.size()}{def.name}_#to_text";
-  found = image_def_nr(b, mangled);
+  found = ir::kept_hook(b.data, image_def_nr(b, mangled), type_nr, -1);
   if found < 0 {
     for x in defs {
       if x.name == mangled && x.source == def.source {
@@ -389,6 +389,7 @@ fn render_override(b: ir::Bundle, type_nr: integer) -> integer {
       }
     }
   }
+  found = ir::kept_hook(b.data, found, type_nr, -1);
   if found >= 0 && defs[found]!.operator_form {
     return found;
   }

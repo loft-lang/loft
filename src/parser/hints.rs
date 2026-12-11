@@ -443,11 +443,19 @@ impl Parser {
             return u32::MAX;
         }
         let mangled = crate::data::Data::mangle_method(nm, method);
+        // The key is spelled from the bare name, so either lookup can find the hook of another
+        // type of that name (a program's `Material` beside a library's): keep a candidate only
+        // when it takes THIS type (`Data::type_hook` is the same rule for the drop and copy hooks).
         let found = self.data.def_nr(&mangled);
-        if found != u32::MAX {
+        if found != u32::MAX && self.data.hook_takes(found, d_nr) {
             return found;
         }
-        self.data.source_nr(def.source, &mangled)
+        let own = self.data.source_nr(def.source, &mangled);
+        if own != u32::MAX && self.data.hook_takes(own, d_nr) {
+            own
+        } else {
+            u32::MAX
+        }
     }
 
     /// `@FR-I-Cursor` — the lexer is at `as iterator`: a literal before it is a receiver.

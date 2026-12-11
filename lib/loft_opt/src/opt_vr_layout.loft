@@ -771,11 +771,11 @@ fn copy_hook_nr(b: ir::Bundle, td: integer) -> integer {
   key = "t_{tdef.name.size()}{tdef.name}_#copy";
   for d in b.data.definitions {
     if d.name == key && d.source == tdef.source {
-      return d#index;
+      return ir::kept_hook(b.data, d#index, td, -1);
     }
   }
   for d in b.data.definitions {
-    if d.name == key {
+    if d.name == key && ir::hook_takes(b.data, d#index, td) {
       return d#index;
     }
   }
