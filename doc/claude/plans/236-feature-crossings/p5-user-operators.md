@@ -703,12 +703,37 @@ Not filed; each is for the builder stream.
 | P5-L4 | Stale doc | LOFT_DATA.md § First-grade custom types: an operator method is *"callable by its name as well"* — refused since `(Op-Name)` | `docs/k03` |
 | P5-L5 | Stale doc | the `loft-write` skill's second top trap says a struct-element bind is a VIEW; its own § Copy or view and this build say it copies (@C181) | read, probed |
 | P5-L1 | Stale doc | LOFT_DATA.md § Value structs: *"operators via `OpXxx` methods"* (`(Op-Name)`: the `operator` keyword), *"A plain `struct` binding is a view"* without @C181's line between a whole bind and a projection, *"`self` / `both`"* (`both` is deprecated), *"`value struct?` is a compile error"* (formal/types.md: a value struct IS nullable); @F95 repeats the last | read |
-| P5-L2 | Rule gap | no formal rule states what a value-struct parameter is: `(F-ParamHeap)` says *"a struct"*, and formal/VERIFICATION.md § Value structs marks the kind's rule text as a follow-up.  P5-R1 is that rule | read |
+| P5-L2 | Rule gap | no formal rule states what a value-struct parameter is: `(F-ParamHeap)` says *"a struct"*, and formal/VERIFICATION.md § Value structs marks the kind's rule text as a follow-up.  P5-R1 is that rule — **written: `(F-ParamValue)`, @C198** ([§ P5-R1's build](#p5-r1s-build-the-parameter-half)) | read |
 | P5-L3 | Rule text | `(Op-Conv)` says a conversion answers exactly `T`; `operator to_money(self: text) -> Money?` is admitted and `"x" as Money` answers null (`use/u07`) — which is what a text conversion needs.  The sentence wants the `T?` case | `use/u07` |
 
 Also measured and right, with no finding: a character operand is taken as its number
 (`a + 'x'`), a chained comparison is refused, an absent operand is warned about and
 flows as null (`(Op-Result)`).
+
+## P5-R1's build: the parameter half
+
+Built on `tuxedo-loft2` (2026-12-11), both runners and loft-in-loft: `(F-ParamValue)`,
+decision @C198.  The parser gives each plain value-struct parameter, `self` and `V?` included,
+a shadow local (`__tp_<n>`) seeded with a copy at entry, and the body's uses name the shadow;
+a closure that captures the parameter captures the shadow, and a generic instance with
+`T = V` gets one too.  `opt::param_value_copy` drops the copy where no call of the function
+can write a store (the judge `(F-ParamText)` asks) and the body only reads the shadow — one
+returned, stored or captured keeps it.  The parser's staging and the scope pass's rebind check
+count the shadow's reads as the parameter's (`param_record_readers`), since a dropped copy
+reads the record a caller hands in as the return buffer.  A write to the copy that nothing
+reads is `lost-write`; `advice[slow-reference-parameter]` no longer names a value struct.
+
+- **The batch** (`one.sh`, interpreter and compiled, store checks and poisoning on): `value/v01`–`v03`,
+  `design/a02`, `everywhere/e02`, `e03`, `e09` turn right; no cell that was right turns.
+  `cost/t01`, `t02`, `t06` still run out of time on the interpreter under the store checks, as
+  on main, and finish compiled.
+- **The census** (`LOFT_TRACE_PARAM_VALUE_COPY=1` over the corpus, the libraries and the games)
+  is owed for this design: it was taken on the scope-pass copy this build replaced.
+- **Cells**: `rules/calls/F-ParamValue/` (the callee's write, by field, whole and `self`,
+  over four argument kinds, and `&`; another route's write during the call); the
+  `lost-write` guard in `tests/dead_code_lint.rs`.
+- **Left**: `everywhere/e05b`, a value struct a reading closure captures — the second half
+  of P5-R1, its own push.  The table below still holds the crossings of the third column.
 
 ## What waits on the build
 

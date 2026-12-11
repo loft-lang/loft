@@ -356,6 +356,10 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean 
     return false;
   }
   p_var = scope_fn::var(vars, callee.attributes[k]!.name);
+  // `@FR-F-ParamValue` — while the copy stands the name names the parameter's shadow.
+  if p_var >= 0 && scope_fn::promoted_from(vars, p_var) >= 0 {
+    p_var = scope_fn::promoted_from(vars, p_var);
+  }
   if p_var < 0 || !scope_fn::is_argument(vars, p_var) {
     return false;
   }
@@ -367,8 +371,7 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean 
     }
   }
   code = callee.code[0]!;
-  viewers = scope_fn::viewers_of(vars, p_var, true);
-  viewers += [p_var];
+  viewers = scope_fn::param_record_readers(vars, p_var);
   cx = Cx { b: b, vars: vars, buf_var: buf_var, p_var: p_var, viewers: viewers, vec_offs: vec_offs, get_field: scope_fn::def_nr(b, "OpGetField") };
   body = match scope_fn::unspan(code) { NdBlock { block } => block[0]!, _ => return false };
   if !returns_ok(cx, code) {

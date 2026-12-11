@@ -160,7 +160,8 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    parameter.  Reading the argument as a view of the store is a representation
                    choice, admitted only where nothing the call runs can write a store
                    (loft#2203).
-  (F-ParamHeap)    a heap parameter (a struct / vector / keyed collection) is bound so that the
+  (F-ParamHeap)    a heap parameter (a struct that is not a value struct / a vector / a keyed
+                   collection) is bound so that the
                    parameter and the caller's argument share the same store: a MUTATION THROUGH
                    the parameter — `p.field = v`, `p[i] = v`, `p.field += …` — IS VISIBLE to the
                    caller.  Passing the SAME place (or an overlapping projection not refused by
@@ -194,6 +195,15 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    the callee's tuple only; the caller's is UNCHANGED.  `&(…)` (tuples.md
                    `T-Ref`) is the write-back channel.  A callee that only reads shares the
                    caller's members — a representation choice no program can observe.
+  (F-ParamValue)   a plain VALUE-STRUCT parameter, `self` included, is bound to the argument's
+                   VALUE at the call, as a tuple is (F-ParamTuple): a write to a field of it or
+                   to it whole changes the callee's value only, and a write that reaches the
+                   argument's place by another route while the call runs (another parameter, a
+                   closure, a callee at any depth) does not change the parameter.  `&V` is the
+                   write-back channel (F-ParamRef).  Reading the argument as a view of its place
+                   is a representation choice, admitted only where nothing the call runs can
+                   write a store, the condition (F-ParamText) states for a text, and the callee
+                   only reads the value: one it returns, stores or captures is its own (@C198).
   (F-ParamRef)     a `&`-typed parameter (binding.md) is the EXPLICIT write-back channel: a
                    whole-value `p = e` on a `&T` parameter DOES write through to the caller.
                    It is TRANSITIVE: passing a `&T` parameter on to another `&T` parameter

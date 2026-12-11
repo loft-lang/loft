@@ -2011,10 +2011,13 @@ impl Parser {
             let Some(orig) = self.vars.rebind_orig(p) else {
                 continue;
             };
-            let heap = matches!(
+            // A value-struct instance's parameter is shadowed (`promote_value_params`): the
+            // rebind is the shadow's, a local's, and needs no witness either.
+            let heap = (matches!(
                 self.vars.tp(p).base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
-            ) || crate::parser::vectors::is_keyed(self.vars.tp(p));
+            ) && !self.is_value_param(self.vars.tp(p)))
+                || crate::parser::vectors::is_keyed(self.vars.tp(p));
             if heap {
                 continue;
             }
@@ -2068,6 +2071,55 @@ impl Parser {
             collections::rename_var(code, p, shadow);
             if let Value::Block(bl) = code {
                 bl.operators.insert(0, v_set(shadow, Value::Var(p)));
+            }
+        }
+    }
+
+    /// `@FR-F-ParamValue` (@C198) — a parameter the instance binds to a value struct (`p: T` at
+    /// `T = V`) gets the shadow a plain function's parse gives it (`__tp_<name>`, seeded with a
+    /// copy of the argument at entry, every use renamed, the name remapped), so a write through
+    /// it stays in the callee and a closure that captures it captures a local.  A parameter the
+    /// template already shadowed (declared a value struct) keeps its one.
+    pub(super) fn promote_value_params(&mut self, code: &mut Value) {
+        for p in 0..self.vars.count() {
+            if !self.vars.is_argument(p)
+                || self.vars.label(p).starts_with("__")
+                || !self.is_value_param(self.vars.tp(p))
+                || (0..self.vars.count()).any(|v| self.vars.promoted_from(v) == p)
+            {
+                continue;
+            }
+            let Type::Reference(d, _) = *self.vars.tp(p).base() else {
+                continue;
+            };
+            let own = if self.vars.tp(p).peel_optional().1 {
+                Type::Optional(Box::new(Type::Reference(d, Deps::none())))
+            } else {
+                Type::Reference(d, Deps::none())
+            };
+            let name = self.vars.name(p).to_string();
+            let shadow = self.vars.add_variable(
+                crate::variables::VarName::made(&format!("__tp_{name}")),
+                &own,
+                &mut self.lexer,
+            );
+            self.vars.set_promoted_from(shadow, p);
+            // A closure that captured the parameter now captures the shadow: it takes the mark
+            // a plain function's parse gives a captured shadow, so its release is the closure's
+            // (`@FR-L-CapOwn`), not the frame's.
+            if self.vars.is_captured(p) {
+                self.vars.set_captured(shadow);
+            }
+            collections::rename_var(code, p, shadow);
+            self.vars.remap_name(
+                crate::variables::VarName::new(&name, self.vars.name_kind(p)),
+                shadow,
+            );
+            self.vars.defined(shadow);
+            if let Some(seed) = self.value_param_seed(shadow, p)
+                && let Value::Block(bl) = code
+            {
+                bl.operators.insert(0, seed);
             }
         }
     }
@@ -2243,6 +2295,7 @@ impl Parser {
         }
         self.strip_scalar_instance_rebinds(&mut code);
         self.promote_assigned_text_params(&mut code);
+        self.promote_value_params(&mut code);
         let vars = std::mem::replace(&mut self.vars, outer_vars);
         self.context = outer_context;
         self.data.definitions[d_nr as usize].code = code;

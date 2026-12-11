@@ -4024,6 +4024,9 @@ impl Parser {
             // its returns imply.  Seeded at entry: a copy, or the parameter itself where the
             // finished body only reads (`passes::MemberWalk::only_read`).
             // `LOFT_NO_TUPLE_PARAM_COPY=1` leaves the parameter the caller's tuple.
+            // `@FR-F-ParamValue` (@C198) — a plain value-struct parameter, `self` included, takes
+            // the same shadow, seeded with a copy (`value_param_seed`): a local from the start, so
+            // a closure that captures it, a whole write and its release are a local's.
             if self.first_pass
                 && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
             {
@@ -4031,7 +4034,8 @@ impl Parser {
                     if self.vars.is_argument(v)
                         && !self.vars.label(v).starts_with("__")
                         && !matches!(self.vars.tp(v), Type::RefVar(_))
-                        && Self::tuple_carries_heap(self.vars.tp(v))
+                        && (Self::tuple_carries_heap(self.vars.tp(v))
+                            || self.is_value_param(self.vars.tp(v)))
                     {
                         let name = self.vars.name(v).to_string();
                         let tp = self.vars.tp(v).clone();

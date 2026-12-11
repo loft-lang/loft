@@ -5263,6 +5263,13 @@ impl Parser {
             .iter()
             .filter(|a| !a.hidden && a.typedef.base().heap_def_nr() == Some(td))
             .map(|a| self.vars.var(a.var_name()))
+            // `@FR-F-ParamValue` — during the parse a value-struct parameter's name names its
+            // shadow; the parameter is the one it stands for.
+            .map(|v| match v {
+                u16::MAX => v,
+                v if self.vars.promoted_from(v) != u16::MAX => self.vars.promoted_from(v),
+                v => v,
+            })
             .filter(|&v| v != u16::MAX && self.vars.is_argument(v))
             .collect()
     }
@@ -5355,9 +5362,9 @@ impl Parser {
         if params.is_empty() {
             return;
         }
-        let mut viewers: HashSet<u16> = params.iter().copied().collect();
+        let mut viewers: HashSet<u16> = HashSet::new();
         for &p in &params {
-            viewers.extend(self.vars.store_viewers(p));
+            viewers.extend(self.vars.param_record_readers(p));
         }
         let struct_tp = self.data.def(td).known_type();
         let vec_offs: HashSet<i32> = (0..self.data.attributes(td))

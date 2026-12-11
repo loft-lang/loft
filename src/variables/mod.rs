@@ -5280,6 +5280,26 @@ impl Function {
         self.viewers_of(root, true)
     }
 
+    /// `@FR-R-Rebind`, `@FR-F-ParamValue` — the variables that may read parameter `p`'s record
+    /// when a caller hands that record in as the return buffer: `p`, its store viewers, and a
+    /// shadow of `p` (`__tp_<name>`) with its viewers.  A value-struct shadow is a copy while
+    /// the scope pass runs, but `opt::param_value_copy` drops the copy where no call can write
+    /// a store, and from then on its reads are reads of `p`'s record — of the buffer itself.
+    /// The parser stages these reads (`rebind_safe_literal`) and the scope pass declines a
+    /// site whose literal leaves one unstaged (`rebind_place`): both ask this one set.
+    #[must_use]
+    pub fn param_record_readers(&self, p: u16) -> HashSet<u16> {
+        let mut readers = self.store_viewers(p);
+        readers.insert(p);
+        for v in 0..self.count() {
+            if self.variables[v as usize].promoted_from == p {
+                readers.insert(v);
+                readers.extend(self.store_viewers(v));
+            }
+        }
+        readers
+    }
+
     /// [`Self::store_viewers`] for a pass that runs AFTER the scope pass (`(R-Rebind)`): by the
     /// deps the variables carry now, without [`Variable::viewed`].  Those are the parse's view
     /// of each bind, and the scope pass has since materialised every view it had to — a call
@@ -5879,7 +5899,6 @@ impl Function {
         self.variables[shadow as usize].promoted_from = original;
     }
 
-    #[allow(dead_code)]
     pub fn promoted_from(&self, v: u16) -> u16 {
         self.variables[v as usize].promoted_from
     }
@@ -5897,6 +5916,13 @@ impl Function {
     #[track_caller]
     pub fn remap_name(&mut self, name: VarName, new_var: u16) {
         self.bind(name, new_var);
+    }
+
+    /// `@FR-F-ParamValue` — bind parameter `param`'s own name to it again, once
+    /// `opt::param_value_copy` has dropped the shadow the parse remapped it to.
+    pub fn rebind_param_name(&mut self, param: u16) {
+        let text = self.variables[param as usize].name.clone();
+        self.rebind_own_name(&text, param);
     }
 
     /// Bind variable `v`'s own name, in its kind's table (C23-R7).
@@ -7345,6 +7371,20 @@ impl Function {
         self.variables.get(v as usize).is_some_and(|var| {
             var.copy_bound && !var.amp_link && !var.amp_container_link && !var.store_text_link
         })
+    }
+
+    /// `@FR-F-ParamValue` (@C198) — the value-struct parameter `v` is the shadow of: the local
+    /// (`__tp_<name>`) a plain value-struct parameter's uses are renamed to, seeded with a copy
+    /// of the argument at entry.  A question about what the body does with the parameter is
+    /// asked of this local.  `None` for any other variable, a tuple's or a text's shadow included.
+    #[must_use]
+    pub fn param_copy_of(&self, v: u16, data: &Data) -> Option<u16> {
+        let param = self.promoted_from(v);
+        (param != u16::MAX
+            && param < self.count()
+            && self.is_argument(param)
+            && matches!(self.tp(v).base(), Type::Reference(d, _) if data.is_value_struct(*d)))
+        .then_some(param)
     }
 
     /// `@FR-B-Copy` — does `v` hold a COPY of the place it was bound from?  The parser's verdict

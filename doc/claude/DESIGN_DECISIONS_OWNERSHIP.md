@@ -439,7 +439,8 @@ route — reaches the other side.  The compiler keeps a projection bind as a vie
 exactly where the copy cannot be observed: nothing writes through the binding, nothing writes
 its place, and its container is not disturbed, while it is used.  `&` binds the live link,
 which is the only spelling that writes through.  A loop variable, a pattern capture, a
-parameter and a closure's capture are not binds: they stay views of what they name.  This
+parameter and a closure's capture are not binds: they stay views of what they name, except a
+value-struct parameter, which holds the argument's value (@C198).  This
 narrows [@C77](#c77--binding-ownership-heap-aliases-by-default--binds-a-live-reference) and
 [@C86](#c86--whole-value-heap-binds-copy-aliasing-is-a-last-use-elision-the-rustc-rule), which
 made a struct-typed projection a view by rule.  **Why.** One meaning for every bind is the rule

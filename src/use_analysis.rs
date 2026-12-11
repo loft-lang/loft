@@ -191,6 +191,7 @@ impl<'a> AccessCx<'a> {
             database: data.def_nr("OpDatabase"),
             value_struct_copies: (0..func.count())
                 .filter_map(|v| func.label(v).strip_prefix("__vs_src_")?.parse::<u16>().ok())
+                .chain((0..func.count()).filter(|&v| func.param_copy_of(v, data).is_some()))
                 .collect(),
         }
     }
@@ -235,7 +236,8 @@ struct AccessCx<'a> {
     /// The locals `scopes::value_struct_copy` rewrote into a copy of the view they were bound
     /// from: it names its source temp `__vs_src_<N>` after the destination `N`, and allocates `N`
     /// with `OpDatabase` before copying into it.  That allocation defines the copy, so it is not a
-    /// read.  Any other `OpDatabase` keeps its read: a record literal is built into its variable
+    /// read.  A value-struct parameter's entry copy (`@FR-F-ParamValue`,
+    /// `Function::param_copy_of`) is allocated the same way.  Any other `OpDatabase` keeps its read: a record literal is built into its variable
     /// the same way, and a fresh record is not a lost copy.
     value_struct_copies: HashSet<u16>,
 }
@@ -347,9 +349,18 @@ fn classify_access(node: &Value, cx: &AccessCx, acc: &mut [(u16, u16)]) {
         // clear are definitional/bulk fills (the `d = s.f` copy-fill lands here) and are neither
         // a read nor the dead-store mutation signal. The remaining args are ordinary reads.
         Value::Call(op, args) if cx.writes.contains(op) && !args.is_empty() => {
-            classify_write_base(&args[0], cx, acc, is_setter(*op, cx.data));
-            for a in &args[1..] {
-                classify_access(a, cx, acc);
+            let setter = is_setter(*op, cx.data);
+            classify_write_base(&args[0], cx, acc, setter);
+            // `@FR-F-ParamValue` — a parameter's entry copy written back from its own field
+            // (`p.x += 1`) is a write the caller never sees.
+            let param_copy = matches!(place_root(&args[0], cx.data),
+                Some(v) if cx.func.param_copy_of(v, cx.data).is_some());
+            for (i, a) in args.iter().enumerate().skip(1) {
+                if setter && param_copy && i >= 2 && args.len() >= 3 {
+                    classify_written_back(a, &args[0], &args[1], cx, acc);
+                } else {
+                    classify_access(a, cx, acc);
+                }
             }
         }
         // `OpCopyRecord(source, dest, type)` — the destination is arg 1.  It counts as a
@@ -367,6 +378,37 @@ fn classify_access(node: &Value, cx: &AccessCx, acc: &mut [(u16, u16)]) {
             }
         }
         other => other.for_each_child(&mut |c| classify_access(c, cx, acc)),
+    }
+}
+
+/// The value a setter writes into field `off` of a parameter's entry copy `base`: a read of
+/// that same field inside it (`p.x += 1`, `OpSetInt(p, 0, OpAddInt(OpGetInt(p, 0), 1))`)
+/// observes nothing but the write's own input, so it is no read of the copy; every other read
+/// in the value counts as one.
+fn classify_written_back(
+    node: &Value,
+    base: &Value,
+    off: &Value,
+    cx: &AccessCx,
+    acc: &mut [(u16, u16)],
+) {
+    if let Value::Call(get, gargs) = node.unspan()
+        && gargs.len() == 2
+        && cx.data.def(*get).name().starts_with("OpGet")
+        && gargs[0].unspan() == base.unspan()
+        && gargs[1].unspan() == off.unspan()
+    {
+        return;
+    }
+    match node.unspan() {
+        Value::Call(op, args)
+            if cx.data.def(*op).name().starts_with("Op") && !cx.writes.contains(op) =>
+        {
+            for a in args {
+                classify_written_back(a, base, off, cx, acc);
+            }
+        }
+        other => classify_access(other, cx, acc),
     }
 }
 
@@ -8332,6 +8374,15 @@ pub fn warn_dead_stores(
         );
         for i in 0..n {
             let v = i as u16;
+            // `@FR-F-ParamValue` — a value-struct parameter's entry copy holds what the body
+            // does with the parameter: written and never read, the write stays in the callee.
+            if let Some(param) = func.param_copy_of(v, data) {
+                let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
+                if reads == 0 && write_targets > 0 {
+                    report_lost_parameter_write(func, param, def_file, diags);
+                }
+                continue;
+            }
             let name = func.name(v);
             // C23-R12 — a `_` name is unused on purpose; the lint reads the spelling.
             if name.starts_with('_')
@@ -8463,6 +8514,39 @@ pub fn warn_dead_stores(
             });
         }
     }
+}
+
+/// `lost-write` for a value-struct PARAMETER the body writes and never reads
+/// (`@FR-F-ParamValue`, @C198): the parameter is the argument's value, so the write ends with the call.
+/// `&` is the way to change the caller's value, as for a scalar parameter.
+fn report_lost_parameter_write(
+    func: &crate::variables::Function,
+    param: u16,
+    def_file: &str,
+    diags: &mut crate::diagnostics::Diagnostics,
+) {
+    let name = func.name(param);
+    let (line, col) = func.var_source(param);
+    diags.add_at_coded(
+        crate::diagnostics::Level::Warning,
+        Some("lost-write"),
+        &format!(
+            "'{name}' is written but never read — the write is LOST. A value-struct parameter is \
+             the argument's value, so the write stays in this function and the caller's value \
+             does not change."
+        ),
+        def_file,
+        line,
+        col,
+    );
+    diags.fix_last(crate::diagnostics::Fix {
+        kind: crate::diagnostics::FixKind::Conditional,
+        title: format!("declare the parameter `&`: `{name}: &…`"),
+        condition: Some(format!("the write is meant to reach the caller's `{name}`")),
+        edit: None,
+        concept: "reference",
+        concept_ref: "@F21",
+    });
 }
 
 /// `lost-write` per FIELD (`@FR-B-Copy`, `@FR-F-Ret`): a struct local bound to a COPY of a

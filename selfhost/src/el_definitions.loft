@@ -3793,16 +3793,24 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // `tuple_carries_heap`: a tuple parameter holding a collection is read through its own
     // `__tp_<name>` from the first statement on (made at the start of the first pass, before the body,
     // as Rust's `parse_function` makes it: the body's mentions of the name read the shadow).
-    if e.first_pass {
+    // `@FR-F-ParamValue` (@C198): a plain value-struct parameter, `self` included, takes the same
+    // shadow, seeded with a copy (`el_expressions`' entry seed): a local from the start, so a
+    // closure that captures it, a whole write and its release are a local's.
+    if e.first_pass && (env_variable("LOFT_NO_TUPLE_PARAM_COPY") ?? "") == "" {
       for ha in arguments {
         hv = el_vars::var(vars, ha.name);
+        if hv < 0 || starts_with(ha.name, "__") || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 {
+          continue;
+        }
         match ha.typedef {
           TyTuple { elems: hpe } => {
-            if hv >= 0 && len([for hm in hpe if tuple_elem_carries_heap(hm) { hm }]) > 0 && el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) < 0 {
+            if len([for hm in hpe if tuple_elem_carries_heap(hm) { hm }]) > 0 {
               el_vars::promote_tuple_param(vars, hv);
             }
           },
-          _ => {}
+          _ => if el_ex_base::is_value_param(e, ha.typedef) {
+            el_vars::promote_tuple_param(vars, hv);
+          }
         }
       }
     }

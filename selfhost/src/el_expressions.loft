@@ -2724,7 +2724,9 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
   };
   match x0 {
     NdVar { n } => {
-      if !vars.vars[n].argument && !starts_with(el_vars::label(vars, n), "_") && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
+      // (A parameter's shadow, `__tp_<name>`, is the program's own local under a made name:
+      // Rust's `classify_ret_promotion` renames it as it would the name it stands for.)
+      if !vars.vars[n].argument && (!starts_with(el_vars::label(vars, n), "_") || vars.promoted_shadows.contains(n)) && !el_types::is_unknown(el_vars::tp(vars, n)) && len(el_types::deps(el_vars::tp(vars, n))) == 0 && el_ex_copy::child_allocs(e, vars, code, n) < 2 {
         return n;
       }
     },
@@ -3903,7 +3905,15 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
           },
           _ => {}
         }
-        ops: vector<ir::Node> = [seed];
+        // `@FR-F-ParamValue` (@C198) — a value-struct shadow is seeded with its own copy.
+        ops: vector<ir::Node> = [];
+        vseed = el_ex_base::value_param_seed(e, vars, sh, pp);
+        for vs in vseed {
+          ops += [vs];
+        }
+        if len(ops) == 0 {
+          ops += [seed];
+        }
         for op in bl.operators {
           ops += [op];
         }

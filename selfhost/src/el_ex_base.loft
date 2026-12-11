@@ -2645,6 +2645,67 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
   if t >= 0 && el::def(e, t).def_type == el::DT_GENERIC { t } else { -1 }
 }
 
+// port: expressions.rs fn is_value_param — `@FR-F-ParamValue` (@C198): is a by-value parameter
+// of this type the callee's own value record, a plain value struct, present or `V?` (`@FR-N-Shape`).
+// `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyReference { n } => n >= 0 && e.b.data.definitions[n]!.value_struct && (env_variable("LOFT_NO_PARAM_VALUE_COPY") ?? "0") == "0",
+    _ => false
+  }
+}
+
+// port: expressions.rs fn value_param_seed — the entry seed of a value-struct parameter's shadow
+// `sh`: its own record, a copy of parameter `pp`'s (`sh = null; OpDatabase; OpCopyRecord`), which
+// `ir_param_value_copy` drops where no call of the function can write a store.  A `V?`
+// parameter's copy is made only where the argument is present (`@FR-B-Copy` over `@FR-L-Null`).
+pub fn value_param_seed(e: el::El, vars: el_vars::Vars, sh: integer, pp: integer) -> vector<ir::Node> {
+  pt = el_vars::tp(vars, pp);
+  if !is_value_param(e, pt) {
+    return [];
+  }
+  kt = match el_types::base(pt) { TyReference { n } => e.b.data.definitions[n]!.known_type, _ => 0 };
+  fill: vector<ir::Node> = [
+    ir::NdCall { def_nr: el::def_nr(e, "OpDatabase"), args: [ir::NdVar { n: sh }, ir::NdInt { n: kt }] },
+    ir::NdCall { def_nr: el::def_nr(e, "OpCopyRecord"), args: [ir::NdVar { n: pp }, ir::NdVar { n: sh }, ir::NdInt { n: kt }] }];
+  if pt is TyOptional {
+    return [el_ir::v_set(sh, ir::NdNull), ir::NdIf { cond: ir::NdCall { def_nr: el::def_nr(e, "OpConvBoolFromRef"), args: [ir::NdVar { n: pp }] }, t: ir::NdInsert { items: fill }, f: ir::NdNull }];
+  }
+  [el_ir::v_set(sh, ir::NdNull)] + fill
+}
+
+// port: generics.rs fn promote_value_params — `@FR-F-ParamValue` (@C198): a parameter the instance
+// binds to a value struct (`p: T` at `T = V`) gets the shadow a plain function's parse gives it,
+// seeded with a copy at entry, every use renamed; a closure that captured the parameter captures
+// the shadow.  A parameter the template already shadowed keeps its one.
+pub fn promote_value_params(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+  out = code;
+  for p in 0..len(vars.vars) {
+    if !vars.vars[p]!.argument || starts_with(el_vars::label(vars, p), "__") || !is_value_param(e, el_vars::tp(vars, p)) {
+      continue;
+    }
+    nm = el_vars::name_of(vars, p);
+    if el_vars::var(vars, "__tp_{nm}", el_vars::Made) >= 0 {
+      continue;
+    }
+    shadow = el_vars::add_variable(vars, "__tp_{nm}", el_types::without_deps(el_vars::tp(vars, p)), el_vars::Made);
+    if vars.vars[p]!.captured {
+      el_vars::set_captured(vars, shadow, "a value-struct parameter's shadow");
+    }
+    out = rename_var(out, p, shadow);
+    seed = value_param_seed(e, vars, shadow, p);
+    match out {
+      NdBlock { block } => {
+        bl = block[0];
+        bl.operators = seed + bl.operators;
+        out = ir::NdBlock { block: [bl] };
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
 pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
   params = len(vars.vars);
   out = code;

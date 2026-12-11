@@ -659,6 +659,10 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     code = el_ex_base::promote_assigned_text_params(e, tpv, code);
     f = el_vars::stored(tpv);
   }
+  // `@FR-F-ParamValue` — a parameter bound to a value struct takes its shadow and copy.
+  vpv = el_vars::load(f);
+  code = el_ex_base::promote_value_params(e, vpv, code);
+  f = el_vars::stored(vpv);
   e.b.data.definitions[d].variables = f;
   e.b.data.definitions[d].code = [code];
   el_ex_link::settle_parametric_amp_links(e, d, tmpl.variables, h);

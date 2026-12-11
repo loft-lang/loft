@@ -1357,3 +1357,46 @@ fn a_write_through_a_null_bound_local_is_not_a_lost_write() {
     );
     assert!(out.contains("done"), "the program runs on:\n{out}{err}");
 }
+
+/// `@FR-F-ParamValue` (@C198) — a value-struct parameter is the argument's value, so a callee
+/// that writes it and never reads it has lost the write: `lost-write` names the parameter, by a
+/// plain write and by a compound one alike.  A parameter read after its write, a `&V`
+/// parameter and a plain struct parameter (whose write reaches the caller, `@FR-F-ParamHeap`)
+/// stay silent.
+#[test]
+fn a_written_value_struct_parameter_nothing_reads_is_a_lost_write() {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("loft_c198_{}_{n}", std::process::id()));
+    fa::create_dir_all(&root).expect("probe dir");
+    let file = root.join("c198.loft");
+    fa::write(
+        &file,
+        "value struct V198 { x: integer }\nstruct S198 { x: integer }\n\
+         fn set198(p: V198) { p.x = 4; }\n\
+         fn bump198(p: V198) { p.x += 1; }\n\
+         fn read198(p: V198) -> integer { p.x = 4; p.x }\n\
+         fn ref198(p: &V198) { p.x = 4; }\n\
+         fn plain198(p: S198) { p.x = 4; }\n\
+         fn main() { a = V198 { x: 1 }; set198(a); bump198(a); r = read198(a); ref198(a);\n  \
+         s = S198 { x: 1 }; plain198(s);\n  \
+         println(\"{a.x} {r} {s.x}\"); }\n",
+    )
+    .expect("write probe");
+    for backend in ["--interpret", "--native"] {
+        let (out, err, code) = run_env(backend, &file, &[]);
+        assert_eq!(code, Some(0), "{backend}: {err}");
+        assert!(out.contains("4 4 4"), "{backend}: the values, got {out}");
+        let param = "A value-struct parameter is the argument's value";
+        assert_eq!(
+            err.matches(param).count(),
+            2,
+            "{backend}: set198 and bump198 warn, got {err}"
+        );
+        assert!(
+            err.contains("c198.loft:3:") && err.contains("c198.loft:4:"),
+            "{backend}: at the two parameters, got {err}"
+        );
+    }
+    let _ = fa::remove_dir_all(&root);
+}

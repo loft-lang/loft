@@ -417,6 +417,13 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
   for a in el::def(e, e.context).attributes {
     if !a.hidden && heap_def(a.typedef[0]) == td {
       p = el_vars::var(vars, a.name);
+      // `@FR-F-ParamValue` — during the parse a value-struct parameter's name names its
+      // shadow; the parameter is the one it stands for.
+      for sh in vars.promoted_shadows {
+        if sh == p {
+          p = vars.promoted_params[sh#index];
+        }
+      }
       if p >= 0 && vars.vars[p].argument {
         params += [p];
       }
@@ -425,9 +432,9 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
   if len(params) == 0 {
     return ops;
   }
-  viewers = params;
+  viewers: vector<integer> = [];
   for p in params {
-    for w in store_viewers(vars, p) {
+    for w in param_record_readers(vars, p) {
       if !viewers.contains(w) {
         viewers += [w];
       }
@@ -559,6 +566,26 @@ pub fn dep_closure(vars: el_vars::Vars, start: integer) -> vector<integer> {
     }
   }
   seen
+}
+
+// `Function::param_record_readers` (`@FR-R-Rebind`, `@FR-F-ParamValue`): `p`, its store viewers,
+// and a shadow of `p` with its viewers — the shadow's reads are `p`'s record's once the drop pass
+// removes the copy.
+pub fn param_record_readers(vars: el_vars::Vars, p: integer) -> vector<integer> {
+  readers = store_viewers(vars, p);
+  if !readers.contains(p) {
+    readers += [p];
+  }
+  for sh in vars.promoted_shadows {
+    if vars.promoted_params[sh#index] == p {
+      for w in store_viewers(vars, sh) + [sh] {
+        if !readers.contains(w) {
+          readers += [w];
+        }
+      }
+    }
+  }
+  readers
 }
 
 // `Function::store_viewers`: every other variable that may view the store `root` reaches — one

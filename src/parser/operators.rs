@@ -7841,10 +7841,13 @@ impl Parser {
             // A `&(…)` with a heap element is a reference to a `__tuple<…>` record, and the
             // advice's premise does not hold for it: a by-value TUPLE parameter is a copy whose
             // writes stay in the callee, so the `&` is what makes them land (tuples.md T-Ref).
+            // A value struct likewise (`@FR-F-ParamValue`, @C198): a plain parameter is the argument's
+            // value, so its field writes stay in the callee and the `&` is what makes them land.
             if let Type::RefVar(inner) = self.vars.tp(var)
                 && let Type::Reference(d, _) = **inner
                 && (self.data.def(d).name().starts_with("__tuple<")
-                    || self.data.is_type_var_placeholder(d))
+                    || self.data.is_type_var_placeholder(d)
+                    || self.data.is_value_struct(d))
             {
                 continue;
             }

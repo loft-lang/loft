@@ -579,7 +579,11 @@ fn callee_safe(
             {
                 return Err("the parameter receiving the local is not by value");
             }
-            let p = vars.var(attr.var_name());
+            // `@FR-F-ParamValue` — while the copy stands the name names the parameter's shadow.
+            let p = match vars.var(attr.var_name()) {
+                v if v != u16::MAX && vars.promoted_from(v) != u16::MAX => vars.promoted_from(v),
+                v => v,
+            };
             if p == u16::MAX || !vars.is_argument(p) {
                 return Err("the callee's parameter has no variable");
             }
@@ -592,14 +596,11 @@ fn callee_safe(
         .filter(|&aid| matches!(data.attr_type(td, aid).base(), Type::Vector(_, _)))
         .map(|aid| i32::from(database.position(struct_tp, &data.attr_name(td, aid))))
         .collect();
-    let mut viewers = if p_var == u16::MAX {
+    let viewers = if p_var == u16::MAX {
         HashSet::new()
     } else {
-        vars.store_viewers(p_var)
+        vars.param_record_readers(p_var)
     };
-    if p_var != u16::MAX {
-        viewers.insert(p_var);
-    }
     let Value::Block(body) = callee.code().unspan() else {
         return Err("the callee's body is not a block");
     };

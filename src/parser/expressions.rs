@@ -11399,7 +11399,44 @@ use a separate collection or add after the loop"
         crate::parser::vectors::boxed_cell_def(&shadow_tp, &self.data)
             .and_then(|cell| self.boxed_cell_alloc_and_set(shadow, cell, Value::Var(original)))
             .or_else(|| self.tuple_param_seed(ops, shadow, original))
+            .or_else(|| self.value_param_seed(shadow, original))
             .unwrap_or_else(|| v_set(shadow, Value::Var(original)))
+    }
+
+    /// `@FR-F-ParamValue` (@C198) — the entry seed of a value-struct parameter's shadow: its
+    /// own record, a copy of the argument's (`shadow = null; OpDatabase; OpCopyRecord`), so a
+    /// write through the parameter stays in the callee and a write to the argument's place by
+    /// another route leaves it.  A `V?` parameter's copy is made only where the argument is
+    /// present: a copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`, loft#1472).
+    /// `opt::param_value_copy` drops the copy where no call of the function can write a store.
+    pub(super) fn value_param_seed(&mut self, shadow: u16, original: u16) -> Option<Value> {
+        let tp = self.vars.tp(original).clone();
+        if !self.is_value_param(&tp) {
+            return None;
+        }
+        let Type::Reference(d, _) = *tp.base() else {
+            return None;
+        };
+        let kt = i32::from(self.data.def(d).known_type());
+        let mint = self.cl("OpDatabase", &[Value::Var(shadow), Value::Int(kt)]);
+        let copy = self.cl(
+            "OpCopyRecord",
+            &[Value::Var(original), Value::Var(shadow), Value::Int(kt)],
+        );
+        let fill = if tp.peel_optional().1 {
+            vec![v_if(
+                self.cl("OpConvBoolFromRef", &[Value::Var(original)]),
+                Value::Insert(vec![mint, copy]),
+                Value::Null,
+            )]
+        } else {
+            vec![mint, copy]
+        };
+        Some(Value::Insert(
+            std::iter::once(v_set(shadow, Value::Null))
+                .chain(fill)
+                .collect(),
+        ))
     }
 
     /// `@FR-F-ParamTuple` — the entry seed of tuple shadow `shadow` of parameter `original`,
@@ -11447,6 +11484,14 @@ use a separate collection or add after the loop"
     /// Does a by-value tuple of this type hold a member a write can reach THROUGH — a record,
     /// a collection, at any tuple depth?  A `text` member is the tuple's own value
     /// (`promote_written_tuple_param`), and a scalar one is copied with the slot.
+    /// `@FR-F-ParamValue` (@C198) — is a by-value parameter of this type the callee's own value
+    /// record: a plain value struct, present or `V?` (`@FR-N-Shape`: the `?` is a presence bit
+    /// over the same record).  `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+    pub(crate) fn is_value_param(&self, tp: &Type) -> bool {
+        matches!(tp.base(), Type::Reference(d, _) if self.data.is_value_struct(*d))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_VALUE_COPY").is_some())
+    }
+
     pub(crate) fn tuple_carries_heap(tp: &Type) -> bool {
         match tp.base() {
             Type::Tuple(members) => members.iter().any(|m| {

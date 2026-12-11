@@ -751,6 +751,14 @@ the value made and leaves alone what it views; **`LOFT_NO_HOIST_VALUE_DEPS=1`** 
 parameter's — `cur = cur.next!` on `cur: L` freed twice, `cur = bump(cur.next)` leaked.
 Guards `loft-suite/rules/calls/F-ParamRebind/`.
 
+**A value-struct parameter is the argument's value (@C198, `@FR-F-ParamValue`, BOTH backends):**
+the parser gives each plain value-struct parameter (`self` and `V?` included) a shadow `__tp_<n>`
+seeded with a copy; `opt::param_value_copy` drops the copy where no call can write a store and
+the shadow is only read.  **`LOFT_NO_PARAM_VALUE_COPY=1`** (both runners and loft-in-loft) makes
+no shadow: a callee's write lands in the caller's value.  **`LOFT_KEEP_PARAM_VALUE_COPY=1`** keeps
+every copy; **`LOFT_TRACE_PARAM_VALUE_COPY=1`** prints each function's verdict and why.
+Guards `loft-suite/rules/calls/F-ParamValue/`.
+
 ## Lowering: adopting and minting call buffers
 
 The switches over a call's result buffer — minted, adopted, handed back — are in
