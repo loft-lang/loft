@@ -594,7 +594,7 @@ fn adopting_record(b: ir::Bundle, f: ir::Function, c: integer) -> integer {
       TyReference { n } => n,
       _ => -1
     };
-    if record < 0 || !b.data.definitions[record]!.name.starts_with("__closure_") {
+    if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
       continue;
     }
     for at in b.data.definitions[record]!.attributes {
