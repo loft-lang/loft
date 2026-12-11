@@ -1842,6 +1842,13 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
   }
 }
 
+// `report_mixed_returns`' `shown`: a definition's signature and what it returns.
+fn returns_shown(e: el::El, name: text, d: integer) -> text {
+  rt = el::def(e, d).returned[0] ?? ir::TyVoid;
+  amp = if el::def(e, d).returned_ref && !(el_types::base(rt) is TyRefVar) { "&" } else { "" };
+  "{overload_signature(e, name, d)} -> {amp}{source_type_name(e, rt)}"
+}
+
 pub fn overload_signature(e: el::El, fn_name: text, r: integer) -> text {
   params = [for a in el::def(e, r).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }];
   vars: vector<text> = [];
@@ -2105,8 +2112,8 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
       // `report_mixed_returns`: the dispatcher is one function with one return type, so two
       // definitions it chooses between that return different ones are the program's error.
       if !e.first_pass {
-        shown = [for d in [leaves[0]!, m] { "{overload_signature(e, name, d)} -> {if el::def(e, d).returned_ref && !(el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyRefVar) { "&" } else { "" }}{source_type_name(e, el::def(e, d).returned[0] ?? ir::TyVoid)}" }];
-        el::diag_error(e, -1, "`{name}({join([for rt in args { source_type_name(e, rt) }], ", ")})` is decided by the runtime variant, but its definitions return different types — {shown[0]!} and {shown[1]!}; give them one return type, or call with a value held at the variant");
+        call_s = join([for rt in args { source_type_name(e, rt) }], ", ");
+        el::diag_error(e, -1, "`{name}({call_s})` is decided by the runtime variant, but its definitions return different types — {returns_shown(e, name, leaves[0]!)} and {returns_shown(e, name, m)}; give them one return type, or call with a value held at the variant");
       }
       return -1;
     }
