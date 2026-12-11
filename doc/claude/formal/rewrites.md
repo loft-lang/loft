@@ -262,7 +262,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-GuardedChain)` | `R-GuardedChain` c · `/operators` c · `/versions` c |
 | `(R-HandOver)` | `/rotate` c |
 | `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c |
-| `(R-HostStore)` | `R-HostStore` ir |
+| `(R-HostStore)` | `R-HostStore` ir · `/static` parse |
 | `(R-HotInline)` | not counted — executor: #hot operators inlined into the lean loop |
 | `(R-InPlace)` | not counted — condition: the write test the header hoists ask; counted under them |
 | `(R-InPlaceLiteral)` | `R-InPlaceLiteral` parse · `/child` parse |
@@ -279,7 +279,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-LiteralAppend)` | `R-LiteralAppend` ir |
 | `(R-LiteralWalk)` | `R-LiteralWalk` parse |
 | `(R-LoopBuffer)` | `R-LoopBuffer` ir |
-| `(R-LoopRecord)` | `R-LoopRecord` ir · `/refill` ir |
+| `(R-LoopRecord)` | `R-LoopRecord` ir · `/literal` ir · `/refill` ir |
 | `(R-LoopSlot)` | `R-LoopSlot` interp |
 | `(R-MaskRange)` | `R-MaskRange` parse |
 | `(R-Mint)` | `R-Mint` c |
