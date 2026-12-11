@@ -553,12 +553,37 @@ pub fn hook_takes(data: Data, f: integer, t: integer) -> boolean {
   if takes < 0 || takes >= len(data.definitions) {
     return true;
   }
+  // A generic hook's `self` (`operator to_text<T>(self: Pair<T>)`) is an OPEN instance, one whose
+  // arguments still name the hook's own type variable: it stands for the template, so every
+  // instance of that template is its type.  A concrete instance is held to itself.
+  if data.definitions[takes]!.instance_of >= 0 && any_names_placeholder(data, data.definitions[takes]!.instance_args) {
+    takes = data.definitions[takes]!.instance_of;
+  }
   kind = data.definitions[takes]!.def_type;
   if kind != 3 && kind != 4 && kind != 5 { // DefType Enum, EnumValue, Struct
     return true;
   }
   td = data.definitions[t]!;
   takes == t || takes == td.instance_of || (td.def_type == 4 && takes == td.parent)
+}
+
+// `Data::is_type_var_placeholder` — a generic's type variable: a struct of no fields that is its
+// own type — named anywhere in one of `ts` (`Data::mentions_type_var`, for the shapes a type
+// argument takes).
+fn any_names_placeholder(data: Data, ts: vector<TypeT>) -> boolean {
+  for t in ts {
+    found = match t {
+      TyReference { n, dep: _ } => n >= 0 && n < len(data.definitions) && data.definitions[n]!.def_type == 5 && len(data.definitions[n]!.attributes) == 0 && match data.definitions[n]!.returned[0] ?? TyVoid { TyReference { n: r, dep: _ } => r == n, _ => false },
+      TyVector { inner, dep: _ } => any_names_placeholder(data, [inner]),
+      TyOptional { inner } => any_names_placeholder(data, [inner]),
+      TyTuple { elems } => any_names_placeholder(data, elems),
+      _ => false
+    };
+    if found {
+      return true;
+    }
+  }
+  false
 }
 
 // `Data::type_hook`'s last step: the hook `f` a lookup by key found for definition `t`, kept only
