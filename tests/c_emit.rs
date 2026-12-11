@@ -6934,13 +6934,14 @@ fn test_after() {
     );
     let inc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/c");
     let cc = loft::platform::process::harness_command("cc")
-        .args(["-std=c11", "-O1", "-pthread"])
+        .args(["-std=c11", "-O1"])
         .arg(format!("-I{}", inc.display()))
         .arg(&c)
         .args(unit_links(&c))
         .arg("-o")
         .arg(&exe)
-        .args(["-lm", "-ldl"])
+        .arg("-lm")
+        .args(loft::platform::c_thread_link_args())
         .output()
         .expect("run cc");
     assert!(
@@ -10190,7 +10191,8 @@ fn c_run(name: &str, src: &str, flags: &[&str], args: &[&str]) -> (String, Strin
         .arg(&c)
         .arg("-o")
         .arg(&exe)
-        .args(["-lm", "-pthread", "-ldl"])
+        .arg("-lm")
+        .args(loft::platform::c_thread_link_args())
         .output()
         .expect("run cc");
     assert!(

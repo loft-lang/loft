@@ -1744,7 +1744,9 @@ static void loft_unmap(void *bytes, size_t n) {
  * interpreter's `memmap2` does there: read into a store of its own instead, the bytes reached a
  * library call beside a vector of another store through that other store (`Stores::bridge_args`
  * copies a FOREIGN vector into the store the library is handed, and only a foreign one).
- * The mapping trusts other programs not to change the file while the vector lives (@C197). */
+ * The mapping trusts other programs not to change the file while the vector lives (@C197).
+ * It is shared, as `memmap2` maps it: a read of a page the file no longer holds then faults on
+ * every POSIX host, where a private map on macOS goes on answering the bytes it already read. */
 static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
 #if defined(_WIN32)
     char *path = loft_resolve(cx, raw);
@@ -1787,7 +1789,7 @@ static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
         return loft_read_bytes(cx, raw);
     }
     size_t n = (size_t) st.st_size;
-    void *map = mmap(0, n, PROT_READ, MAP_PRIVATE, fd, 0);
+    void *map = mmap(0, n, PROT_READ, MAP_SHARED, fd, 0);
     close(fd);
     if (map == MAP_FAILED) return loft_ref_null(cx);
 #endif
