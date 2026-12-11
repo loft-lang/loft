@@ -114,11 +114,11 @@ built as an argument in that loop is not confined to the pass — with it off
 it unconfines the record, and a confined record borrows the function-scope stores it captures.
 The bisect step for a closure built in a loop that frees an outer collection it captured.
 **`LOFT_NO_REBOUND_CAPTURES=1`** (`@FR-L-CapKeep`, after the scope pass, BOTH backends) leaves
-a closure built in a loop over a local the loop re-assigns with the releases the scope pass
-placed alone — with it off (`scopes/rebound_captures.rs`), the re-mint of a backing a record
-holds mints fresh, a rebuild frees the capture no other name holds, and the frame's end leaves a
-returned record its capture, each by store identity.  Not an optimisation: it is the bisect step
-for a stale or freed capture in that shape, and the A/B its emission diff is taken with.
+a loop-built closure over a local the loop re-assigns with the scope pass's releases alone — with
+it off (`scopes/rebound_captures.rs`), a re-mint of a backing a record holds mints fresh, a rebuild
+frees the capture no other name holds, the frame's end leaves a returned record its capture and
+releases what a confined record's last pass detached after its cascade, by store identity
+(**`LOFT_NO_RELEASE_AFTER_CASCADE=1`** puts them between cascade and free: it runs twice).
 **`LOFT_NO_OWNER_HANDOVER=1`** (`@FR-L-CapOne`, after the scope pass, BOTH backends) leaves a
 closure record that owns a capture through its owner slot (`<capture>__own`) releasing it at its
 cascade — with it off (`scopes/owner_handover.rs`), a record released while another live record

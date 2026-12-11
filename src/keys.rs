@@ -4035,6 +4035,15 @@ pub fn value_capture_copy_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_VALUE_CAPTURE_COPY"))
 }
 
+/// `LOFT_NO_RELEASE_AFTER_CASCADE=1` — the frame end's releases of a pass-confined record go
+/// between its cascade and its free again (`rebound_captures::release_confined_at_end`), so the
+/// cascade placed before the free runs a second time.  The `@FR-L-CapOwn` defect's switch.
+#[must_use]
+pub fn release_after_cascade_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_RELEASE_AFTER_CASCADE"))
+}
+
 /// `LOFT_NO_VALUE_CAPTURE_SHARE=1` — every value-struct capture no closure writes keeps the
 /// copy the build takes, even where nothing can change the variable after it
 /// (`Parser::share_unchanged_value_captures`).
