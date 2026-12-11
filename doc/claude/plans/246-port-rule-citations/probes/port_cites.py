@@ -64,7 +64,7 @@ def body(lines, i):
 
 
 def read(path):
-    with open(path, errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         return f.read().split("\n")
 
 
@@ -122,6 +122,9 @@ def by_file(root, show):
 
 
 def main():
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print(__doc__)
+        return
     args = [a for a in sys.argv[1:] if not a.startswith("--") and not a.isdigit()]
     root = args[0] if args else "."
     show = int(sys.argv[sys.argv.index("--list") + 1]) if "--list" in sys.argv else 0
