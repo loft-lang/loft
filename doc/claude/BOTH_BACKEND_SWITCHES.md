@@ -875,6 +875,12 @@ to_integer` and narrows its 64-bit answer as any integer is narrowed.  **`LOFT_N
 finds no conversion, and the cast is refused as an unknown cast
 (`loft-suite/rules/operators/Op-Conv/a-cast-into-a-narrowed-integer-converts-through-to-integer-then-narrows.loft`).
 
+**A checked cast into `i32` asks the storage width (`@FR-I-Narrow-Opt`, default-ON, parse time,
+both backends)**: `x as i32?` and `x as i32 ?? v` of a 64-bit integer answer null, or `v`, past
+the i32 range, as the checked cast into any narrow integer does.  **`LOFT_NO_CHECKED_I32_CAST=1`**
+asks the range alone, which `integer` shares with `i32`, so both forms answer the 64-bit value
+(`loft-suite/rules/types/I-Narrow-Opt/a-checked-cast-into-i32-answers-null-past-its-range.loft`).
+
 **A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
 @PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies
 on no cycle is a child record, so a link, a `-> &Tree?` place return and a link of one fill and
