@@ -100,6 +100,13 @@ never."*  So Rule 1's development stop at `limits::MAX_CALL_DEPTH` stays a devel
 and what keeps a shipped recursion from ending the program is the growable stack (@PLN177),
 not a check.
 
+**Rule 2, as ruled (owner, 2026-12-11).**  The standard is about how we build our own
+routines, not about what loft can express.  A loop with no end of its own — a `while`, an
+open range, a custom iterator, a `for` over what its body grows — is annotated with what ends
+it; one that is meant never to end (a game's main loop) is annotated as that.  The obvious
+case has a spelling that is easy to write.  A `for` that ends is not a deviation and carries
+nothing.
+
 That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
 plan contributes is Rule 3's measured half: a routine whose verdict is **none** is one the
 validation will ask an annotation for, and `--sites` names the line the mitigation has to speak
