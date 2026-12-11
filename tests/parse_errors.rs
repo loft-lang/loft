@@ -6163,8 +6163,9 @@ fn main() {{
   for w in Walk {{ n: 0 }} {{ n += w; }}
   for g in gen(3) {{ n += g; }}
   for i in 0..3 {{ n += i; }}
-  println(\"{{even(4)}} {{down(3)}} {{apply(b.f, b.f, 1)}} {{total(b)}} {{n}} {{long()}}\");
+  println(\"{{even(4)}} {{down(3)}} {{apply(b.f, b.f, 1)}} {{total(b)}} {{n}} {{long()}} {{count(b)}}\");
 }}
+fn count(b: Box?) -> integer {{ if b == null {{ 0 }} else {{ len(b!.items) }} }}
 "
     );
     let dir = std::env::temp_dir().join("loft_cs_census");
@@ -6200,6 +6201,7 @@ fn main() {{
         ("fn-param", 8, "apply", "h: fn(integer) -> integer"),
         ("fn-field", 1, "Box", "f: fn(integer) -> integer"),
         ("no-const", 9, "total", "b: Box"),
+        ("no-const", 131, "count", "b: Box?"),
         ("long", 13, "long", "104 lines"),
         ("dropped", 120, "main", "answer -> integer"),
         ("while", 123, "main", "marked"),
