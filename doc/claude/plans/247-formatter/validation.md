@@ -81,6 +81,7 @@ its class is counted again.
 | `D7` | An element that spans lines shares a line with the element after it, or with the other fields of a literal the formatter broke: `}), 2];`, `p: P { a: 1 }, v: [], n: apply(⏎`.  85 places in formatted `selfhost/`, `lib/`, `default/` and `tools/`.  The cause: a container is taken to fit when the characters of its inline form, line ends included, are within the width (`render_container`), so the same call is kept or broken by how long its closure's body is. | `selfhost/src/el_ex_deliver.loft:1801`, `selfhost/src/cgen_clibs.loft:300` (formatted) |
 | `D8` | A struct literal is recognised by a type name that holds a lower-case letter (`is_camel`), so a literal of a type named `P` or `IO` is laid out by other rules than one named `Pt`: `[P { a: 1 }]` stays inline where `[Pt { a: 1 }]` is broken.  405 vectors in the test programs. | `selfhost/front/cells/a-field-of-a-struct-declared-below.loft:13` |
 | `D9` | Not the formatter's: the documentation reader (`src/lsp.rs::doc_block_above`) answers a file's licence header as the documentation of its first declaration — `loft def TopItem selfhost/src/script.loft` prints the copyright line.  6 files of the code that is not a test, 222 cells and kernels, 480 test programs.  Closed with `Q6`. | `selfhost/src/script.loft:10` |
+| `D10` | A container the formatter joins onto one line keeps the trailing comma it was written with, so one program has two layouts: `add(⏎ a,⏎ r,⏎)` comes back `add(a, r,)` where `add(a, r)` stays as it is.  The formatter adds the comma when it breaks and never takes it out.  27 lines in formatted `selfhost/` and `lib/`, most of them a one-line `match` written with it. | `selfhost/src/bgen.loft:79` |
 
 ## Rulings the owner makes
 
@@ -92,6 +93,15 @@ is built as a variant of the formatter and run over the trees — or, when a run
 them passes a few minutes, over a subset shown to have the proportions of the whole — so the
 ruling is made on what each one changes and costs; and each premise the recommendation rests on is probed, not
 stated.  Every ruling, `Q1`–`Q11`, is prepared this way.
+
+**A ruling joins as well as splits.**  Each rule above is a rule on the tokens inside a
+bracket, so a container written over lines that the rule keeps on one line comes back on
+one line: a three-variant enum written over five lines, a one-field struct, a vector of
+two short literals, a value block, a call's arguments.  What is outside every bracket is
+not joined and not split: the formatter keeps the line ends a statement was written with.
+In formatted `selfhost/` and `lib/` 130 statements are written over lines that way, 58 of
+which fit on one line, and two statements written on one line stay on it.  That half is
+phase T3, and the one-layout instrument is what reads it.
 
 **Two rules the owner set for an enum definition (2026-12-11), each to be tried on the
 structure a later ruling is about — neither is a standing rule for all of them.**

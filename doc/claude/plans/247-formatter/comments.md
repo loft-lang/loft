@@ -99,8 +99,8 @@ comment and its declaration is kept, and so is a missing blank line before the c
   one that counts attribute lines puts 419 blank lines into the families of `default/`.
   The cost is 2,742 lines put into the cells and the tests, which pack.  The alternatives
   and the counts: [q8-blank-lines.md](q8-blank-lines.md).
-- **`Q9` — `//` or `///` for a doc comment outside `default/`.**  *Recommended: no rule, and
-  the formatter changes no marker.*  Outside `default/` no reader tells the two spellings
+- **`Q9` — `//` or `///` for a doc comment outside `default/`.**  **Ruled (owner, 2026-12-11): no
+  rule, and the formatter changes no marker.**  Outside `default/` no reader tells the two spellings
   apart.  The compiler writes `//` only; the published libraries write both, in 37 of 47
   packages, and the tests write `///` on 172 functions — 12,656 blocks to 884 over all of
   it.  A spelling rule changes no answer a reader gives and costs 884 blocks at the least;
