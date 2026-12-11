@@ -59,7 +59,7 @@ Declarations with a comment the reader takes and a blank line between:
 | **A** | leaves blank lines as written | as now | nothing; `D9` stays |
 | **B** | takes the blank line out under every comment block above a declaration | as now | 284 sites; in 179 files the licence header is joined to the first declaration |
 | **C** | takes it out, except under the comment that opens the file, which keeps one blank line after it; where the block followed code directly, the blank line goes above the block | does not take the comment that opens a file when a blank line follows it or it holds the licence | 105 blocks joined to their declaration, 42 of them with the blank line moved above; `D9` closed |
-| **D** | leaves blank lines as written | a blank line ends the block, as in Rust | no line changes; 105 declarations lose their documentation, 34 of them in the standard library's reference; `D9` closed where a blank line follows the header (522 of 708 files) |
+| **D** | leaves blank lines as written | a blank line ends the block, as in Rust | no line changes; 105 declarations lose their documentation, 34 of them in the standard library's reference; `D9` closed where a blank line follows the header (519 of 708 files) |
 
 `rustfmt` is A: it leaves the blank line under `/// Doc of a.` where it is.
 
