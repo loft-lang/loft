@@ -761,7 +761,9 @@ seeded with a copy; `opt::param_value_copy` drops the copy where no call can wri
 the shadow is only read.  **`LOFT_NO_PARAM_VALUE_COPY=1`** (both runners and loft-in-loft) makes
 no shadow: a callee's write lands in the caller's value.  **`LOFT_KEEP_PARAM_VALUE_COPY=1`** keeps
 every copy; **`LOFT_TRACE_PARAM_VALUE_COPY=1`** prints each function's verdict and why.
-Guards `loft-suite/rules/calls/F-ParamValue/`.
+Guards `loft-suite/rules/calls/F-ParamValue/`.  A value-struct capture no closure writes is copied
+into the record at its creation (`@FR-L-CapScalar`); **`LOFT_NO_VALUE_CAPTURE_COPY=1`** (both
+runners and loft-in-loft) shares it with the variable.  Guards `rules/closures/L-CapScalar/`.
 
 ## Lowering: adopting and minting call buffers
 

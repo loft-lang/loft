@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P5 probe — a value struct is a value everywhere (P5-R1, p5-user-operators.md): a write through a new name leaves the source.
-// a lambda that only READS its capture holds the value of its creation, as a captured scalar does (L-CapScalar); today it reads the outer's later write.
+// a lambda that only READS its capture holds the value of its creation, as a captured scalar does (L-CapScalar).
 // EXPECT: 11
 value struct V { x: integer }
 fn main() { n = 1; a = V { x: 1 }; f = fn() -> integer { n * 10 + a.x }; n = 5; a.x = 5; r = f(); println("{r}"); }

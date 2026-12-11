@@ -395,7 +395,9 @@ the argument's place by another route while the call runs leaves the parameter a
 over.  `&V` is the only parameter that writes the caller's value.  The compiler passes the
 argument as a view of its place where nothing the call runs can write a store, and copies it
 at entry everywhere else, so a callee that only reads costs what it did.  A written parameter
-nothing reads after the write is reported (`lost-write`).  **Why.** A value struct is the
+nothing reads after the write is reported (`lost-write`).  A closure that only reads a value
+struct it captures holds a copy made when it is built, as a captured scalar does; one that
+writes it, and a captured `&V`, shares the variable.  **Why.** A value struct is the
 kind for small values (`Vec3`, `Point`, `DateTime`): a bind of one already copies (@C181), and
 the call was the one place the same value wrote through, so a callee meant to compute a new
 point moved its argument too, and an operator that wrote an operand changed both sides of an
@@ -413,9 +415,11 @@ generic instance), `src/opt/param_value_copy.rs` (the copy dropped where
 `param_record_readers` in `src/variables/mod.rs` (the shadow's reads count as the parameter's
 where a caller hands the parameter's record in as the return buffer), `is_value_param_shadow` in
 the same file (the shadow is the parameter's variable, not a compiler temp, to every bind that
-reads it), `report_lost_parameter_write` in
+reads it), `capture_storage` and `note_value_capture_writes` in `src/parser/vectors.rs` (a
+capture no closure writes is held inline in the record), `report_lost_parameter_write` in
 `src/use_analysis.rs`, the `slow-reference-parameter` advice in `src/parser/operators.rs`;
 `(F-ParamValue)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells under
-`calls/F-ParamValue`.
+`calls/F-ParamValue` and the value-struct cells under `closures/L-CapScalar`, `L-CapHeap`
+and `L-CapRef`.
 **Catalogue:** narrows @C181 (a value-struct parameter is no view) · @F95 (value structs) ·
 @F21 (references) · `formal/calls.md` `(F-ParamValue)`, `(F-ParamHeap)`
