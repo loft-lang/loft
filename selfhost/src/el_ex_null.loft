@@ -1631,7 +1631,8 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
             }
             mv = mixed_vector_eq(e, vars, op, a, b, ea, eb);
             if mv == null {
-              el::refuse(e, "a comparison of vectors of two element types");
+              // (Null only for a pair that needs an `as`: the program's error.)
+              el::diag_error(e, -1, "`{op}` compares the elements of a vector<{el_convert::source_type_name(e, ea)}> with those of a vector<{el_convert::source_type_name(e, eb)}>, which convert only with an explicit `as` — convert one side first");
               return ex(ir::NdNull, ir::TyBoolean);
             }
             return ex(mv!, ir::TyBoolean);
