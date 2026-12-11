@@ -63,6 +63,9 @@ PLAN_TAG = re.compile(r"@PLN(\d+)\b")
 # P-issue.  A bare decision number is `decisions.py`'s check: `C99` is also the C standard.
 OLD_ISSUE = re.compile(r"(?<![\w/#&])#(\d{2,5})\b")
 OLD_PISSUE = re.compile(r"(?<![@\w-])P(\d{2,4})\b")
+# A P-issue is a row of PROBLEMS.md (`| <n> |`, or `| ~~<n>~~ |` once fixed), as the indexer
+# reads it: a bare `P<n>` with no row points at nothing and is left, never prefixed.
+PROBLEM_ROW = re.compile(r"^\| (?:~~)?(\d+)(?:~~)? \|", re.M)
 RS_NAME = re.compile(r"[A-Za-z_0-9/]+\.rs\b")
 # Each kind of citation, and how one is read and keyed.  A `LOFT_*` switch name is no
 # citation (plan 246 § What counts, and what goes) and is not read.
@@ -147,6 +150,8 @@ class Tree:
                     self.regs[rel[:-4]] = read(full)
         none = os.path.join(root, NONE)
         self.none = read(none) if os.path.exists(none) else ""
+        problems = os.path.join(root, "doc/claude/PROBLEMS.md")
+        self.pids = set(PROBLEM_ROW.findall(read(problems))) if os.path.exists(problems) else set()
 
 
 def parse_register(text):
@@ -233,7 +238,7 @@ def measure(tree, rules):
             c = comments(line)
             old = [f"({r})" for r in RULE_BARE.findall(c) if rules is None or r in rules]
             old += [f"#{i}" for i in OLD_ISSUE.findall(c)]
-            old += [f"P{i}" for i in OLD_PISSUE.findall(c)]
+            old += [f"P{i}" for i in OLD_PISSUE.findall(c) if i in tree.pids]
             for o in old:
                 problems.append(f"{p}:{n}: `{o}` is an old spelling: the port writes "
                                 "`@FR-<Rule>`, `loft#<n>`, `@P<n>` (plan 246 P2)")
@@ -364,8 +369,7 @@ def selftest(tree, rules):
         sys.exit("selftest: the tree itself fails `check`; fix that first")
     rs = max(base_result, key=lambda r: len(base_result[r][3]))
     port = base_result[rs][3][0]
-    absent = next(c for c in ("@FR-Selftest-Absent", "@C99999") if c not in
-                  citations(tree.rust[rs], rules))
+    absent = "@FR-Selftest-Absent"          # a plant: no rule of that name exists
     plants = [
         ("a rule citation planted in a Rust file raises its count",
          lambda t: t.rust.__setitem__(rs, t.rust[rs] + "\n// @FR-Selftest-Planted\n")),
@@ -378,7 +382,7 @@ def selftest(tree, rules):
         ("a new Rust file with no register and no line",
          lambda t: t.rust.__setitem__("src/selftest_planted.rs", "// a planted file\n")),
         ("a plan tag in the port with no plan file",
-         lambda t: t.port.__setitem__(port, t.port[port] + "\n// @PLN99999\n")),
+         lambda t: t.port.__setitem__(port, t.port[port] + "\n// @" + "PLN" + "99999\n")),
         ("an old spelling of a rule in the port",
          lambda t: t.port.__setitem__(port, t.port[port] + "\n// (B-Copy)\n")),
         ("a port file nothing links to",
@@ -407,6 +411,9 @@ def main():
     raise_ok = "--raise" in argv
     argv = [a for a in argv if a != "--raise"]
     cmd = argv[0] if argv else "check"
+    if cmd in ("-h", "--help"):
+        print(__doc__)
+        return
     rules = _defined_rules()
     tree = Tree(root)
     if cmd == "check":

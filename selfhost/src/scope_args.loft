@@ -1566,7 +1566,7 @@ fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir:
   }
 }
 
-// The A5.6 / @P135 / @P179 / @C118 hoist of an argument's preamble, and the lift of the value
+// The A5.6 / P135 / P179 / @C118 hoist of an argument's preamble, and the lift of the value
 // left behind.
 fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f: ir::Function, outer_call: integer, arg_idx: integer, transfer_copy: boolean, moved_arg: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) -> boolean {
   k = len(items);

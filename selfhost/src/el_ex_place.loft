@@ -2140,7 +2140,7 @@ pub fn holds_closure(e: el::El, rd: integer, seen: vector<integer>) -> boolean {
   false
 }
 
-// `parse_assign_op_inner`'s whole-vector arm for a vector field of a record local (@P154): the
+// `parse_assign_op_inner`'s whole-vector arm for a vector field of a record local (P154): the
 // field cleared (`clear_vector_field`: a plain field, no keyed sibling, no field index) and the
 // value appended.  An owned local is appended as it is; a borrowing local, and a call, are first
 // copied into a `__p154_rhs_N` of their own (a call borrowing nothing is held there as it is),

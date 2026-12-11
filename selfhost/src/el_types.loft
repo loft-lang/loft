@@ -952,7 +952,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // `T?`: the optional former over the base.
       if nullable { ir::TyOptional { inner: t } } else { t }
     },
-    // `parse_type_full`'s tuple arm (@P189): the members read as types, and the shape's
+    // `parse_type_full`'s tuple arm (P189): the members read as types, and the shape's
     // `__tuple<…>` struct registered once the `)` is read (the lexer then stands at the end of
     // the token after it), as every tuple type registers it.
     STyTuple { at, elems } => {
@@ -1175,7 +1175,7 @@ pub fn tuple_spelling(elems: vector<ir::TypeT>, sep: text) -> text {
 }
 
 // port: data.rs tuple_def
-// The synthetic struct a tuple shape is stored as (@P189): `__tuple<…>` named by its members'
+// The synthetic struct a tuple shape is stored as (P189): `__tuple<…>` named by its members'
 // `Type::name`, with members `_0`, `_1`, … in element order — registered in the standard
 // library's source so every file shares it, a member nullable only where its type says so, its
 // one Tuple field group covering them all.  The existing definition where the shape has one;

@@ -263,14 +263,15 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
 ## What P2 built
 
 - **The port respelled:** 188 rule citations `` `(B-Scope)` `` → `` `@FR-B-Scope` ``, 26 bare
-  issues → `loft#<n>`, 12 bare P-issues → `@P<n>`, and the three bare decision numbers that
+  issues → `loft#<n>`, 7 bare P-issues with a PROBLEMS.md row → `@P<n>` (five with none —
+  `P135`, `P154`, `P179`, `P189`, `P191` — point at nothing and stay bare), and the three bare decision numbers that
   are register entries outside a plan's own numbering (`C124` twice, `C132`) → `@C<n>`.
   The port's `@FR-` sites went from 1,557 to 1,744: the 188, less one line that then cited
   `@FR-G-Own` twice.  A bracketed name that is no rule (`(F-T1)`, `(D-heap-3)`, `(B-Ref)`) is
   left; so is a plan's own question number (`@PLN236 C6`, `C18 step 5b`) and `C99`, the C
   standard.  `@PLAN59` waits for that tag's own migration.
 - **The guard** is `port_citations.py check`: it reports a `(Rule)` naming a defined rule, a
-  bare `#<n>` and a bare `P<n>` in the port's comments, and `selftest` plants a `(B-Copy)`.  A
+  bare `#<n>` and a bare `P<n>` that has a PROBLEMS.md row, and `selftest` plants a `(B-Copy)`.  A
   bare decision number is left to `decisions.py`'s bare-mention check.
 
 ## Phase ordering
