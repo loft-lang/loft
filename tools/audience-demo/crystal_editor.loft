@@ -150,10 +150,10 @@ fn hold(w: Window, held: &vector<GpuMesh>, verts: const vector<single>) {
   m.update(verts);
 }
 
-// Draw `held`'s mesh, when it has vertices to show (`n`).
-fn show(w: Window, shader: Shader, held: const vector<GpuMesh>, n: integer) {
+// Draw `held`'s mesh with `mat` into `p`, when it has vertices to show (`n`).
+fn show(p: Pass, mat: Material, held: const vector<GpuMesh>, n: integer) {
   if n == 0 { return; }
-  for m in held { m.draw(w, shader); }
+  for m in held { p.draw(m, mat); }
 }
 
 // The single crystal-edit entry point — mutates only the CrystalIncr engine.
@@ -182,10 +182,14 @@ fn main() {
   w = open_window(WIN_W, WIN_H, "Crystal Editor — stand-alone") ?? return no_window();
   shader = w.shader(CE_VERT, CE_FRAG) ?? return no_window();
   // Flat 2D painter's-order view: blend on, depth OFF so each layer paints
-  // over the previous (everything is at z=0).
-  w.disable(GL_DEPTH_TEST);
-  w.enable(GL_BLEND);
-  w.blend(BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA);
+  // over the previous (everything is at z=0).  The world and the palette
+  // overlay each have their own transform, so each has its own material.
+  world = shader.material();
+  world.depth = Depth::Off;
+  world.blend = Blend::Alpha;
+  overlay = shader.material();
+  overlay.depth = Depth::Off;
+  overlay.blend = Blend::Alpha;
 
   state = CrystalState{ main_x: [], main_y: [], main_d: [], birth_tick: [] };
   cryst = crystal_incr_new(CellSnap{ xs: [], ys: [], colors: [] },
@@ -299,12 +303,14 @@ fn main() {
     }
 
     // ── Render: ground (faint) → crystals → palette overlay ───────
-    w.clear(rgb(10, 10, 20));
-    shader.set_mat4("uMVP", world_mvp);
-    show(w, shader, ground_mesh, ground_n);
-    show(w, shader, crystal_mesh, crystal_n);
-    shader.set_mat4("uMVP", screen_mvp(sw, sh));
-    show(w, shader, picker_mesh, picker_n);
+    {
+      p = w.pass(rgb(10, 10, 20));
+      world.set_mat4("uMVP", world_mvp);
+      show(p, world, ground_mesh, ground_n);
+      show(p, world, crystal_mesh, crystal_n);
+      overlay.set_mat4("uMVP", screen_mvp(sw, sh));
+      show(p, overlay, picker_mesh, picker_n);
+    }
 
     if smoke && tick >= 40 {
       w.capture().save_png(shot_path);
@@ -312,7 +318,7 @@ fn main() {
       break;
     }
 
-    w.swap();
+    w.present();
   }
 
   w.close();
