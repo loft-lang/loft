@@ -551,6 +551,18 @@ on and off, both backends. Census after it: 143 block sites (`??` chains and arm
 whose container no variable names (a stored reference, `OpGetDbRef`, among them) and 19 `if`
 values stay; the blocks and the `if`s choose their store at run time.
 
+*Record (2026-12-11) — the lift leaf guards.*  A lifted `??` join is freed under guards: the
+hook and `OpFreeRefIfDistinct(lift, jw)` run only where the lift names none of the join witness,
+its view temporaries and its extra witnesses. `scan::lift_store_leaves` reads, at `lift_set`, which
+variable's store each leaf of the lift's value is (a variable; a projection's container; a `??`
+temp through its in-block assignment), keeping it only where nothing rebinds those variables
+before the lift ends (assigned once, or written only inside this value and the prologue's null
+reservation). Where every leaf is a guard, each guard declines on every run, so
+`get_free_vars` emits nothing (`LOFT_NO_LIFT_LEAF_GUARDS=1` emits them). It removes the keyed-view
+`?? []` class whole: −92 deciders (46 guards and the 46 frees inside them) in 8 programs, the
+`lift` class 285 → 193. The rest of that class is `OpFreeRefIfDistinct(__lift_N, <call
+argument>)`, P4's callee question.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

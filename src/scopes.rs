@@ -322,6 +322,10 @@ struct Scopes<'s> {
     /// against that base — `ownership.md` D-own-16's route, no witness slot.  Read by
     /// `get_free_vars`, which frees the temp only where it is NOT the caller's store.
     lift_join_witness: HashMap<u16, u16>,
+    /// Per lift: the variables whose store each leaf of its value is — a variable, or the
+    /// container of a projection, a `??` temp resolved through its in-block assignment
+    /// ([`scan::lift_store_leaves`]).  `None` for a lift with a leaf that is anything else.
+    lift_store_leaves: HashMap<u16, Option<Vec<u16>>>,
     /// Per lifted temp, the further variables its value may be besides the one in
     /// `lift_join_witness` (`f() ?? dn ?? d`): the free is guarded against each (loft#2648).
     lift_extra_witnesses: HashMap<u16, Vec<u16>>,

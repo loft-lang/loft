@@ -542,6 +542,10 @@ A `??` read inline whose default is a literal built in a function-scoped accumul
 only where it holds the subject's store, and the accumulator keeps its own store for the
 function's life (`Scopes::lift_set`); `LOFT_NO_NCC_LITERAL_WITNESS=1` frees the lift plainly,
 and the accumulator's exit free releases that store again.
+Where every leaf of a lift's value is a store one of its guards names (the accumulator, a
+projection of the join witness) and nothing rebinds those variables before the lift ends, the
+guards decline on every run, so the lift emits no hook and no free (`Scopes::lift_frees_nothing`,
+`scan::lift_store_leaves`); `LOFT_NO_LIFT_LEAF_GUARDS=1` emits them.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member

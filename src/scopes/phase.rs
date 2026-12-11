@@ -215,6 +215,7 @@ pub(super) fn run_scan_phase(
         literal_buffer: HashMap::default(),
         adopter_released: HashSet::default(),
         lift_join_witness: HashMap::default(),
+        lift_store_leaves: HashMap::default(),
         lift_extra_witnesses: HashMap::default(),
         lift_viewers: HashMap::default(),
         lift_let_go: Vec::new(),

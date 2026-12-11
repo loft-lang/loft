@@ -211,6 +211,10 @@ pub struct Scopes {
   // loft#2648 — the further witnesses a lift's free compares against; the witnesses the next
   // `new_lift_var` takes (`inline_struct_return` sets them, `u16::MAX` for none).
   pub lift_extra_witnesses: vector<VarList>,
+  // @PLN239 P3 S5 — per lift, the variables whose store each leaf of its value is, known where
+  // `lift_leaves_known` holds 1 (`lift_store_leaves`).
+  pub lift_store_leaves: vector<VarList>,
+  pub lift_leaves_known: vector<integer>,
   pub pending_join_witness: integer,
   pub pending_extra_witnesses: vector<integer>,
   // loft#2319 — the lifts a call consumes, read back as null after it.
@@ -935,6 +939,25 @@ pub fn new_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
 // it; a lifted loft call that adopts its callee's minted store pairs the buffers it hands over.
 pub fn lift_set(s: Scopes, b: ir::Bundle, tmp: integer, value: ir::Node, f: ir::Function) -> ir::Node {
   unspanned = scope_fn::unspan(value);
+  // port: scan.rs — the stores the lift's leaves are, each a variable nothing rebinds before
+  // the lift ends: assigned once, or written only inside this value and the prologue.
+  sl = lift_store_leaves(b, unspanned, [], []);
+  bodies = b.data.definitions[s.d_nr]!.code;
+  if sl.v == 1 && len(bodies) > 0 {
+    body = bodies[0]!;
+    stable = true;
+    for x in sl.items {
+      if scope_fn::has(s.multi_assigned, x) && writes_of(b, unspanned, x) != writes_of(b, body, x) - prologue_reservations(body, x) {
+        stable = false;
+      }
+    }
+    if stable {
+      put(s.lift_leaves_known, tmp, 1);
+      for x in sl.items {
+        list_add(s.lift_store_leaves, tmp, x);
+      }
+    }
+  }
   match unspanned {
     NdBlock { block } => if block[0].name == "ncc" && get(s.lift_join_witness, tmp) < 0 && len(env_variable("LOFT_NO_NCC_LITERAL_WITNESS")) == 0 {
       accs = scope_inline_returns::ncc_fallback_holders(block[0].operators);
@@ -2115,4 +2138,135 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
     return null;
   }
   OwnerHolders { own: own_pos, witness: w, temps: temps }
+}
+
+// port: scan.rs fn lift_store_leaves — the variables whose STORE each leaf of a lift's value is
+// (`v` 1 = known, 0 = a leaf that is anything else).  `lv`/`lr`: the variables assigned once in
+// an enclosing block of the value, and what each was assigned.
+pub fn lift_store_leaves(b: ir::Bundle, n: ir::Node, lv: vector<integer>, lr: vector<ir::Node>) -> VarList {
+  u = scope_fn::unspan(n);
+  if u is NdIf {
+    kids = binds::children(u);
+    a = lift_store_leaves(b, kids[1]!, lv, lr);
+    c = lift_store_leaves(b, kids[2]!, lv, lr);
+    if a.v == 1 && c.v == 1 {
+      return VarList { v: 1, items: a.items + c.items };
+    }
+    return VarList { v: 0, items: [] };
+  }
+  if u is NdBlock {
+    ops = binds::children(u);
+    nv = lv;
+    nr = lr;
+    twice: vector<integer> = [];
+    for op in ops {
+      o = scope_fn::unspan(op);
+      x = binds::var_named_here(o);
+      if o is NdSet && x != null {
+        if scope_fn::has(nv, x!) {
+          twice += [x!];
+        } else {
+          nv += [x!];
+          nr += [binds::children(o)[0]!];
+        }
+      }
+    }
+    kv: vector<integer> = [];
+    kr: vector<ir::Node> = [];
+    for i in 0..len(nv) {
+      if !scope_fn::has(twice, nv[i]) {
+        kv += [nv[i]];
+        kr += [nr[i]!];
+      }
+    }
+    t = block_tail(b, ops);
+    if t == null {
+      return VarList { v: 0, items: [] };
+    }
+    return lift_store_leaves(b, t!, kv, kr);
+  }
+  x = binds::var_named_here(u);
+  if u is NdVar && x != null {
+    for i in 0..len(lv) {
+      if lv[i] == x! && !(scope_fn::unspan(lr[i]!) is NdNull) {
+        return lift_store_leaves(b, lr[i]!, lv, lr);
+      }
+    }
+    return VarList { v: 1, items: [x!] };
+  }
+  if u is NdCall {
+    r = binds::projection_container_var(b, u);
+    if r == null {
+      return VarList { v: 0, items: [] };
+    }
+    for i in 0..len(lv) {
+      if lv[i] == r! {
+        return lift_store_leaves(b, lr[i]!, lv, lr);
+      }
+    }
+    return VarList { v: 1, items: [r!] };
+  }
+  VarList { v: 0, items: [] }
+}
+
+// A block's value: its last operator that is not a line mark or a scratch release.
+fn block_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
+  i = len(ops) - 1;
+  while i >= 0 {
+    o = scope_fn::unspan(ops[i]!);
+    skip = o is NdLine;
+    dn = match o { NdCall { def_nr } => def_nr, _ => -1 };
+    if dn >= 0 {
+      nm = b.data.definitions[dn]!.name;
+      skip = nm == "OpFreeText" || nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct";
+    }
+    if !skip {
+      return ops[i];
+    }
+    i -= 1;
+  }
+  null
+}
+
+// port: scan.rs fn writes_of — the `Set`s of `x` and the stores minted into its slot.
+fn writes_of(b: ir::Bundle, n: ir::Node, x: integer) -> integer {
+  c = 0;
+  u = scope_fn::unspan(n);
+  if u is NdSet && binds::var_named_here(u) == x {
+    c += 1;
+  }
+  dn = match u { NdCall { def_nr } => def_nr, _ => -1 };
+  if dn >= 0 && b.data.definitions[dn]!.name == "OpDatabase" {
+    a = binds::children(u)[0];
+    if a != null && scope_fn::unspan(a!) is NdVar && binds::var_named_here(scope_fn::unspan(a!)) == x {
+      c += 1;
+    }
+  }
+  for k in binds::children(n) {
+    c += writes_of(b, k, x);
+  }
+  c
+}
+
+// port: scan.rs fn prologue_reservations — the null `Set`s of `x` in the leading run of null
+// `Set`s that opens a function body.
+fn prologue_reservations(body: ir::Node, x: integer) -> integer {
+  u = scope_fn::unspan(body);
+  if !(u is NdBlock) {
+    return 0;
+  }
+  c = 0;
+  for op in binds::children(u) {
+    o = scope_fn::unspan(op);
+    if o is NdLine {
+      continue;
+    }
+    if !(o is NdSet) || !(scope_fn::unspan(binds::children(o)[0]!) is NdNull) {
+      return c;
+    }
+    if binds::var_named_here(o) == x {
+      c += 1;
+    }
+  }
+  c
 }

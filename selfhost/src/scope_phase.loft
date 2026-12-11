@@ -98,6 +98,8 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     lift_join_witness: [],
     lift_decl_depth: [],
     lift_extra_witnesses: [],
+    lift_store_leaves: [],
+    lift_leaves_known: [],
     pending_join_witness: 65535,
     pending_extra_witnesses: [],
     consumed_lifts: [],

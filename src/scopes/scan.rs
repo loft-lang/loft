@@ -1635,6 +1635,18 @@ impl Scopes<'_> {
         data: &Data,
     ) -> Value {
         let unspanned = value.unspan();
+        // A leaf names its store where the lift ends only if nothing rebinds it in between:
+        // it is assigned once in the function, or every write of it is inside this value but
+        // the null slot reservation the function's prologue makes before any statement runs.
+        let body = &data.def(self.d_nr).code;
+        let leaves = lift_store_leaves(unspanned, data, &HashMap::default()).filter(|ls| {
+            ls.iter().all(|&x| {
+                !self.multi_assigned.contains(&x)
+                    || writes_of(unspanned, x, data)
+                        == writes_of(body, x, data) - prologue_reservations(body, x)
+            })
+        });
+        self.lift_store_leaves.insert(tmp, leaves);
         // `@FR-H-FreeTwice`, `@FR-O-Witness` — a lifted `??` join holds the subject's store on
         // one path and its fallback's on the other.  The fallback's holder owns that store with
         // a free of its own: a literal's accumulator (`h() ?? []`, `__kvb_N`, freed at exit), a
@@ -1862,4 +1874,94 @@ fn tail_var_through_blocks(v: &Value) -> Option<u16> {
         }
         _ => None,
     }
+}
+
+/// The variables whose STORE each leaf of a lift's value is, for `get_free_vars`' guarded lift
+/// free: a variable names its own; a projection its container's (`projection_container_var`,
+/// which reads only same-store ops); a variable assigned once in an enclosing block of the
+/// value (a `??` subject temp) what its assignment names.  A choice answers each arm; a block
+/// its tail, skipping the scratch releases a `match` leaves after it.  `None` for any other
+/// leaf — a null, a call, a literal: a store the lift may hold alone.
+pub(super) fn lift_store_leaves(
+    n: &Value,
+    data: &Data,
+    local: &HashMap<u16, &Value>,
+) -> Option<Vec<u16>> {
+    match n.unspan() {
+        Value::If(_, a, b) => {
+            let mut out = lift_store_leaves(a, data, local)?;
+            out.extend(lift_store_leaves(b, data, local)?);
+            Some(out)
+        }
+        Value::Block(bl) => {
+            let mut inner = local.clone();
+            let mut twice: HashSet<u16> = HashSet::default();
+            for op in &bl.operators {
+                if let Value::Set(x, rhs) = op.unspan()
+                    && inner.insert(*x, rhs).is_some()
+                {
+                    twice.insert(*x);
+                }
+            }
+            for x in twice {
+                inner.remove(&x);
+            }
+            let tail = bl.operators.iter().rev().find(|op| {
+                !matches!(op.unspan(), Value::Line(_))
+                    && !matches!(op.unspan(), Value::Call(d, _)
+                        if matches!(data.def(*d).name(), "OpFreeText" | "OpFreeRef" | "OpFreeRefIfDistinct"))
+            })?;
+            lift_store_leaves(tail, data, &inner)
+        }
+        Value::Var(x) => match local.get(x) {
+            Some(rhs) if !matches!(rhs.unspan(), Value::Null) => {
+                lift_store_leaves(rhs, data, local)
+            }
+            _ => Some(vec![*x]),
+        },
+        Value::Call(..) => {
+            let r = crate::use_analysis::projection_container_var(data, n)?;
+            match local.get(&r) {
+                Some(rhs) => lift_store_leaves(rhs, data, local),
+                None => Some(vec![r]),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The null `Set`s of `x` in the leading run of null `Set`s that opens a function body: the
+/// slot reservations, which run before any statement does.
+fn prologue_reservations(body: &Value, x: u16) -> usize {
+    let Value::Block(bl) = body.unspan() else {
+        return 0;
+    };
+    bl.operators
+        .iter()
+        .take_while(|o| match o.unspan() {
+            Value::Set(_, r) => matches!(r.unspan(), Value::Null),
+            Value::Line(_) => true,
+            _ => false,
+        })
+        .filter(|o| matches!(o.unspan(), Value::Set(y, _) if *y == x))
+        .count()
+}
+
+/// How many times `node` writes variable `x`: a `Set` of it, or a store minted into its slot
+/// (`OpDatabase(x, …)`).
+fn writes_of(node: &Value, x: u16, data: &Data) -> usize {
+    let mut n = 0;
+    node.walk(&mut |m| match m {
+        Value::Set(y, _) if *y == x => n += 1,
+        Value::Call(d, args)
+            if data.def(*d).name() == "OpDatabase"
+                && args
+                    .first()
+                    .is_some_and(|a| matches!(a.unspan(), Value::Var(y) if *y == x)) =>
+        {
+            n += 1;
+        }
+        _ => {}
+    });
+    n
 }
