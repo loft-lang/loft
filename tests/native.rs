@@ -4032,10 +4032,13 @@ fn a_shipped_program_recurses_past_the_development_cap_and_names_its_crash() -> 
 /// a bus error, on both backends; each names that cause, where a native report once named
 /// only a deep recursion.  The program maps 16 384 bytes, cuts the file to nothing and reads
 /// byte 12 000.  `file_map` trusts other programs not to do this (@C197), and the report is
-/// what keeps that trust visible.
-#[cfg(unix)]
+/// what keeps that trust visible.  A host that hands loft no fatal signal reports none
+/// (`platform::catches_fatal_signals`, whose doc names the Windows substitute).
 #[test]
 fn a_read_past_a_shortened_mapped_file_names_its_cause() -> std::io::Result<()> {
+    if !loft::platform::catches_fatal_signals() {
+        return Ok(());
+    }
     let _guard = native_suite_lock()
         .lock()
         .unwrap_or_else(|p| p.into_inner());
