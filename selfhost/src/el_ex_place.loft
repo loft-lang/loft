@@ -2938,16 +2938,20 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   if bin == "+" && lvt is TyVector && e.first_pass && el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if bin == "+" && lvt is TyVector && el_types::base(x.tp) is TyVector {
+  // (`@FR-Op-Left`: a `&vector` source appends the vector it names — `o += w`.)
+  if bin == "+" && lvt is TyVector && el_types::peel_link(x.tp) is TyVector {
     elem = match lvt { TyVector { inner } => inner, _ => ir::TyVoid };
-    xelem = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
+    xelem = match el_types::peel_link(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
     if !el_types::is_equal(e, elem, xelem) {
       refuse_known(e, x.tp, "a vector appended a vector of another element type: {type_kind(xelem)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (`a += a` appends the vector to itself — `OpAppendVector(a, a, <row>)`, which reads its
-    // length first; any other value reading it is not carried.)
-    if el_ir::reads_var(x.code, v) && el_ir::unspan(x.code) != ir::NdVar { n: v } && !el_ex_call::buffered_loft_call(e, x.code) {
+    // length first.  A concatenation is a value built apart (`@FR-E-Asgn-Compound`,
+    // `@FR-Col-Concat`): `a += a + [7]` reads `a` whole before the append.  Any other value
+    // reading it is not carried.)
+    fresh_concat = match el_ir::unspan(x.code) { NdBlock { block: xb } => xb[0].name == "Append Vector", _ => false };
+    if el_ir::reads_var(x.code, v) && el_ir::unspan(x.code) != ir::NdVar { n: v } && !el_ex_call::buffered_loft_call(e, x.code) && !fresh_concat {
       el::refuse(e, "a vector appended a value that reads it");
       return ex(ir::NdNull, ir::TyVoid);
     }
