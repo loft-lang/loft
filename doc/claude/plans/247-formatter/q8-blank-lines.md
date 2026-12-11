@@ -119,7 +119,7 @@ up: an item that spans lines is set apart from its neighbours.
 
 ## Recommendation
 
-**C2 for the items, M2 for the markers.**  One blank line between two top-level items when
+**Ruled (owner, 2026-12-11): C2 for the items, M2 for the markers.**  One blank line between two top-level items when
 either has a body that spans lines, above the comment that belongs to the second; one
 above a section marker between top-level items; everywhere else the blank line is the
 writer's, zero or one.  It is what the compiler writes in all but 4 places, it keeps the

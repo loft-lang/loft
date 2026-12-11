@@ -91,9 +91,7 @@ rule in FORMATTER.md, a golden test, and a verdict on its class.
 is built as a variant of the formatter and run over the trees — or, when a run over all of
 them passes a few minutes, over a subset shown to have the proportions of the whole — so the
 ruling is made on what each one changes and costs; and each premise the recommendation rests on is probed, not
-stated.  `Q1`–`Q8`, `Q10` and `Q11` are prepared this way; `Q9` is still
-a recommendation from a read of the census, and is prepared the same way before it is
-ruled.
+stated.  Every ruling, `Q1`–`Q11`, is prepared this way.
 
 **Two rules the owner set for an enum definition (2026-12-11), each to be tried on the
 structure a later ruling is about — neither is a standing rule for all of them.**

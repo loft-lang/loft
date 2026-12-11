@@ -35,7 +35,7 @@ How the tree writes them (`selfhost/` and `lib/`, 304,713 lines; then `default/`
 | a comment line continuing a trailing comment, aligned under it | 0 | 0 |
 | section markers | 96 | 41 |
 | declarations documented with `//` | 7,863 | 202 |
-| declarations documented with `///` | 34 | 305 |
+| declarations documented with `///` ([the libraries and the tests](q9-doc-comment-spelling.md) write more) | 34 | 305 |
 | … with a blank line between the comment and the declaration | 336 | 39 |
 | … of those, the licence header or the comment that opens the file | 179 | 0 |
 
@@ -59,10 +59,12 @@ comment and its declaration is kept, and so is a missing blank line before the c
    at one indent, and nothing the formatter moves is put between them.
 3. **A comment alone on a line takes the indent of the code that follows it.**  Before a
    closing `}` it takes the indent of the block's body.
-4. **A doc comment touches its declaration** (`Q6`).
+4. **A doc comment touches its declaration** (`Q6`).  The blank line above the block follows
+   the rule for the item it belongs to (`Q8`).
 5. **A trailing comment stays after its statement's last token, one space after it**
    (`Q7`).  When phase T breaks the statement over lines, the comment follows the last line.
-6. **A section marker has a blank line above it and below it** (`Q8`).
+6. **A section marker between top-level items has a blank line above it** (`Q8`).  Below it,
+   and around a marker inside a body, the blank line is the writer's.
 7. **The licence header is the file's first lines and a blank line follows it.**
 
 ## Rulings the owner makes
@@ -88,19 +90,24 @@ comment and its declaration is kept, and so is a missing blank line before the c
   statements, where `rustfmt` makes none either.  The five alternatives and the counts:
   [q7-trailing-comments.md](q7-trailing-comments.md).
 - **`Q8` — blank lines around a section marker and between top-level items.**  The formatter
-  inserts no blank line anywhere, and neither does `rustfmt`.  *Recommended: one blank line
-  between two top-level items when either has a body that spans lines, above the comment
-  that belongs to the second; one above a section marker between top-level items; anywhere
-  else the blank line is the writer's, zero or one.*  The compiler and the libraries write
+  inserts no blank line anywhere, and neither does `rustfmt`.  **Ruled (owner, 2026-12-11): one blank
+  line between two top-level items when either has a body that spans lines, above the
+  comment that belongs to the second; one above a section marker between top-level items;
+  anywhere else the blank line is the writer's, zero or one.**  The compiler and the libraries write
   the first in 11,217 of 11,305 pairs and the second above 246 of 253 markers; a rule that
   also wants a blank line below a marker splits 40 markers from the comment they head, and
   one that counts attribute lines puts 419 blank lines into the families of `default/`.
   The cost is 2,742 lines put into the cells and the tests, which pack.  The alternatives
   and the counts: [q8-blank-lines.md](q8-blank-lines.md).
-- **`Q9` — `//` or `///` for a doc comment outside `default/`.**  The tree says `//` 7,863
-  times to 34.  This is a convention for writers and for a lint, not for the formatter,
-  which under rule 1 changes no marker.  *Recommended: `//` everywhere but `default/`, where
-  the two spellings mean two things; the 34 are left to their authors.*
+- **`Q9` — `//` or `///` for a doc comment outside `default/`.**  *Recommended: no rule, and
+  the formatter changes no marker.*  Outside `default/` no reader tells the two spellings
+  apart.  The compiler writes `//` only; the published libraries write both, in 37 of 47
+  packages, and the tests write `///` on 172 functions — 12,656 blocks to 884 over all of
+  it.  A spelling rule changes no answer a reader gives and costs 884 blocks at the least;
+  the rule of `default/` brought to the libraries is every reader and 4,905 blocks or
+  more, for 39 notes that reach a library's documentation.  The formatter can enforce none
+  of them.  The five alternatives and the counts:
+  [q9-doc-comment-spelling.md](q9-doc-comment-spelling.md).
 
 ## Verify
 
