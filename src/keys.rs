@@ -4044,6 +4044,14 @@ pub fn release_after_cascade_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_RELEASE_AFTER_CASCADE"))
 }
 
+/// `LOFT_NO_CONVERSION_NARROW=1` — `x as σ` of a user type into a narrowed integer finds no
+/// conversion, as before C26 (`Parser::handle_operator`'s `as`, `@FR-Op-Conv`).
+#[must_use]
+pub fn conversion_narrow_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CONVERSION_NARROW"))
+}
+
 /// `LOFT_NO_CAPTURED_RETURN_COPY=1` — a returned record local a closure captures is still
 /// renamed onto the return buffer (`Parser::classify_ret_promotion`,
 /// `@FR-O-Buffer`).

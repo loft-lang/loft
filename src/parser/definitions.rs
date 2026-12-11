@@ -2848,6 +2848,23 @@ impl Parser {
             .filter(|a| !a.label().starts_with("__"))
             .collect();
         let named = self.data.conversion_name(result.base());
+        // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer (a regime file's
+        // `integer`, an `i32`, a `u8`) has no conversion of its own: the cure is the 64-bit
+        // one, which a cast into the narrowed integer converts through and then narrows.
+        if named.is_none() && matches!(result.base(), Type::Integer(_)) {
+            let r = result.source_name(&self.data);
+            let s = visible
+                .first()
+                .map_or_else(|| "S".to_string(), |a| a.typedef.source_name(&self.data));
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`operator {fn_name}` answers `{r}`, a narrowed integer, which has no conversion \
+                 of its own: declare `operator to_integer(self: {s}) -> i64`, and `x as {r}` \
+                 converts through it, then narrows (`as {r}?` gives the value or null)"
+            );
+            return;
+        }
         if named.as_deref() != Some(&fn_name["to_".len()..]) {
             let answers = named.map_or_else(
                 || "a type it names".to_string(),

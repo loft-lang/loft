@@ -6366,6 +6366,33 @@ impl Parser {
                 // does NOT fire on an explicit cast.  `as τ?` is the single CHECKED form: it
                 // lowers to a range guard yielding the value or the null sentinel, and (below)
                 // types as `Optional<τ>` so the laundering stays closed downstream.
+                // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer has no `to_` name,
+                // so `x as σ` of a user type into a narrowed integer σ (a regime file's
+                // `integer`, an `i32`, a `u8`, a `limit`) is its conversion to the 64-bit
+                // integer, narrowed as any 64-bit integer is: `as σ` is refused where the value
+                // may not fit, and `as σ?` and `as σ ?? v` are the checked forms.  The receiver
+                // is this file's integer, so a 64-bit callee's plain `integer` answer crosses at
+                // this file's width first (`@FR-W-Call`), as any call's does.
+                // `LOFT_NO_CONVERSION_NARROW=1` leaves the cast without a conversion.
+                if matches!(tp.base(), Type::Integer(_))
+                    && self.data.conversion_name(tp.base()).is_none()
+                    && matches!(ctp.base(), Type::Reference(..) | Type::Enum(..))
+                    && !crate::keys::conversion_narrow_off()
+                    && {
+                        // An explicit cast, as the conversion below is: not an implicit store.
+                        let outer_cast = self.in_explicit_cast;
+                        self.in_explicit_cast = true;
+                        let made = self.operator_conversion(code, ctp, &crate::data::I64);
+                        self.in_explicit_cast = outer_cast;
+                        made == Some(true)
+                    }
+                {
+                    let answer = self
+                        .conv_owned_result
+                        .take()
+                        .unwrap_or_else(|| crate::data::I64.clone());
+                    *ctp = self.width32_call_result(code, answer);
+                }
                 let src_base = ctp.base().clone();
                 let src_may_be_null = matches!(ctp, Type::Optional(_) | Type::Null);
                 let narrowing = Self::is_narrowing_int(&src_base, &tp);
