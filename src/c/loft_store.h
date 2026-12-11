@@ -243,6 +243,10 @@ typedef struct {
     void (*release)(void *bytes, size_t n);
 } loft_fowner;
 
+/* The owner's block: a text-pool class, so a mapping made once per op takes the block the last
+ * one gave back (plans/244 F9). */
+#define LOFT_FOWNER_CAP (sizeof(loft_fowner) <= 16 ? 16 : sizeof(loft_fowner) <= 32 ? 32 : 64)
+
 /* `ForeignSpan`: `len` elements of `elem` bytes at `base`, and their owner (shared). */
 typedef struct { const uint8_t *base; uint32_t len, elem; loft_fowner *owner; } loft_fspan;
 
@@ -1467,7 +1471,7 @@ static void loft_st_release_foreign(loft_cx *cx, loft_store_t *s) {
     loft_st_set_u32(cx, s, s->foreign.slot_rec, s->foreign.slot_pos, 0);
     if (--o->refs == 0) {
         if (o->release) o->release(o->bytes, o->n);
-        free(o);
+        loft_tp_give(cx, (char *) o, LOFT_FOWNER_CAP);
     }
 }
 #endif

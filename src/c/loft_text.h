@@ -417,6 +417,26 @@ static void loft_scratch_end(loft_cx *cx, void *p, const void *room, size_t size
     if (p != room) loft_keep_give(cx, p, size);
 }
 
+/* A resolved path's buffer (plans/244 F9): a path whose block is asked at up to `LOFT_PATH_ROOM`
+ * bytes takes a block of exactly that size from the text pool, a longer one a heap block of its
+ * own.  `loft_path_free` tells the two apart by the path's length, which is below the room only
+ * where the block is at least that size, so each block goes back where it can be used again.  A
+ * block is an ordinary heap block, so one released with `free` is still right, only not reused;
+ * the one rule for a holder is that it never moves the path into a smaller block. */
+#define LOFT_PATH_ROOM 4096
+static char *loft_path_take(loft_cx *cx, size_t need) {
+    size_t got;
+    char *p = need <= LOFT_PATH_ROOM ? loft_tp_take(cx, LOFT_PATH_ROOM, &got) : (char *) malloc(need);
+    if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
+    p[0] = 0;
+    return p;
+}
+static void loft_path_free(loft_cx *cx, char *p) {
+    if (!p) return;
+    if (strlen(p) < LOFT_PATH_ROOM) loft_tp_give(cx, p, LOFT_PATH_ROOM);
+    else free(p);
+}
+
 /* A text as a NUL-terminated C string the caller frees: what a `#c` binding's `const char *`
  * parameter receives (`c_call`'s `TextPointer`). */
 static char *loft_cstr_own(loft_cx *cx, loft_str s) {
