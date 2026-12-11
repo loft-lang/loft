@@ -90,7 +90,7 @@ rule in FORMATTER.md, a golden test, and a verdict on its class.
 is built as a variant of the formatter and run over the trees — or, when a run over all of
 them passes a few minutes, over a subset shown to have the proportions of the whole — so the
 ruling is made on what each one changes and costs; and each premise the recommendation rests on is probed, not
-stated.  `Q1`–`Q5` and `Q10` are prepared this way; `Q11` and the comment rulings are still
+stated.  `Q1`–`Q5`, `Q10` and `Q11` are prepared this way; the comment rulings are still
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
@@ -156,21 +156,22 @@ others and reports whether the two rules fit that structure.
   formatter changes in `selfhost/src` (26,300 hunks to 13,094) and add a little in
   `default/`, `lib/` and `tools/` (1,461 to 1,661): [q5-exemplars.md](q5-exemplars.md).
 - **`Q10` — a call, parameter list, literal or vector too wide for the line: one element per
-  line, or packed to the width?**  *Recommended: one element per line, with the vector of
-  scalars packed as now.*  The code writes a container it breaks by hand one per line 490
+  line, or packed to the width?**  **Ruled (owner, 2026-12-11): one element per line, with
+  the vector of scalars packed as now.**  The code writes a container it breaks by hand one per line 490
   times against 31; packing elements without a bracket saves 2.4% of the lines and packing
   everything 4.3%, and the files stay 12% longer than written either way, because a wide
   line becomes an opening line, its elements and a closing line under any rule.  Measured
   on every fourth file of the code that is not a test:
   [q10-wide-containers.md](q10-wide-containers.md).
 - **`Q11` — an element that spans lines as the only or the last element: does its container
-  stay on the opening line?**  `walk(code, fn(n: ir::Node) {⏎ … ⏎});`, `[for v in values {⏎
-  … ⏎}]`, `args: [⏎ … ⏎] }`.  The formatter writes 592 of these in the four trees (148 with
-  one element, 444 with the last of several; 364 of them a call) beside 19,968 containers it
-  breaks one element per line; the trees as written hold 341.  Rule 2 above, tried on
-  these, breaks them all, and a call that ends in a closure then takes four more lines;
-  `rustfmt` keeps the call on the opening line when the last argument is the only one that
-  spans lines.  Not yet prepared.
+  stay on the opening line?**  `walk(code, fn(n: ir::Node) {⏎ … ⏎});`, `[ir::Block {⏎ … ⏎}]`.
+  *Recommended: a call keeps its opening line around a last argument that spans lines when
+  the arguments before it fit on that line; a vector or a struct literal keeps it around an
+  only element; anything else that holds a spanning element is one element per line.*  The
+  code writes a call or a vector that way 315 times of 318 and never breaks one around such
+  an element; rule 2 read strictly leaves none of them as written; it is `rustfmt`'s rule.
+  It amends `Q3` for a vector whose only element is a literal that spans lines.  The five
+  alternatives measured: [q11-opening-line.md](q11-opening-line.md).
 
 ## How one class is worked
 
