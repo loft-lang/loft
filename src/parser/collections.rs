@@ -2331,7 +2331,7 @@ impl Parser {
             {
                 return Value::Insert(ops);
             }
-            let write = self.copy_ref(&place, &composed, f_type.base());
+            let write = self.copy_keeping_keys(&place, composed, f_type.base());
             if setup.is_empty() {
                 return write;
             }
@@ -2800,6 +2800,11 @@ impl Parser {
             self.var_usages(*nr, false);
             if self.assign_target_discounted == *nr {
                 self.assign_target_taken = true;
+            }
+            // `@FR-Op-Compound` — through a shared binder the answer is written into the
+            // place, never rebound (`compound_place.rs`).
+            if op != "=" && self.compound_writes_place(*nr, &composed) {
+                return self.compound_into_place(*nr, code);
             }
             // @C194 for a COMPOUND write: `e += d` on a loop variable composes `e + d`, a record
             // of its own the variable is rebound to, so it is built apart as `e = e + d` is —

@@ -427,8 +427,9 @@ impl Parser {
             // lowers `out = a` to clear-and-refill of the shared store — but this path
             // parses the CONCAT, one operand at a time, and never learns whether the
             // statement was `=` or `+=`, so it cannot decide where the clear belongs.
-            // Reject it and name the spelling that works; the old message told the author
-            // the parameter "cannot be reassigned", which stopped being true (loft#772).
+            // Reject it and name the spelling that works.  Reached only under
+            // `LOFT_NO_AMP_CONCAT_VALUE`: by default `amp_concat_is_a_value` builds any other
+            // first operand as a value of its own, which the whole write then copies in.
             if !self.first_pass && !matches!(code.unspan(), Value::Var(x) if *x == orig_var) {
                 diagnostic!(
                     self.lexer,

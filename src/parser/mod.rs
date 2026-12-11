@@ -2325,6 +2325,7 @@ mod calls;
 mod closure_flow;
 mod closures;
 mod compare;
+mod compound_place;
 mod condition_facts;
 mod contract;
 mod convert;
