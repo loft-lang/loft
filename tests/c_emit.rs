@@ -10516,3 +10516,54 @@ fn a_site_gives_its_arena_back_when_it_returns() {
         "the check cannot see a missing give-back"
     );
 }
+
+/// plans/244 F9: a resolved path is built in a block the text pool keeps, and the resolver's
+/// scratch — the names, their offsets, the Windows prefix, the case-clash walk — is in its frame
+/// up to a bound (`loft_normalize`, `loft_case_clash`).  Each bound is crossed: a relative path of
+/// `305` characters (past the `256 B` name room and the `96` offsets), a path past the `4 KiB`
+/// room (its own heap block, and a case-clash walk past `512 B`), a second spelling of a
+/// directory (the walk's missing name), a refused name (a result released before anything was
+/// written into it) and a mapped read (its owner from the pool).  Three rounds, so the later ones
+/// take the blocks the first gave back; the answers are hand-computed, plain, with the pool off
+/// (`-DLOFT_POISON`) and under ASan.
+///
+/// @falsified-at: 37ba8196fd + this change — by hand: `loft_normalize`'s name scratch told
+/// `loft_scratch` its room was `1024` bytes (it is `256`); the ASan build reports a
+/// stack-buffer-overflow in `loft_normalize`.
+#[test]
+fn a_resolved_paths_scratch_and_block_answer_as_the_heap_did() {
+    if !have_cc() {
+        return;
+    }
+    let src = "fn rep(s: text, n: integer) -> text { r = \"\"; for _ in 0..n { r += s; } r }\n\
+        fn main() {\n  d = \"a4p\";\n  deep = \"{d}/{rep(\"abcdefghi/\", 30)}z\";\n  \
+          huge = rep(\"q/\", 2100);\n  for round in 0..3 {\n    m = mkdir_all(deep).ok();\n    \
+            f = file(\"{deep}/x.txt\");\n    f.write(\"r{round}\");\n    \
+            g = file(\"{d}/./{rep(\"abcdefghi/\", 30)}z/y/../x.txt\");\n    \
+            s = file(\"{deep}/x.txt\").size;\n    \
+            println(\"{round} {m} {g.content()} {s} {exists(deep)} {is_dir(deep)} {exists(huge)} \
+            {exists(\"{d}/{huge}\")} {exists(\"{d}/Abcdefghi\")}\");\n    \
+            mp = file_map(\"{deep}/x.txt\");\n    ml = -1;\n    if mp != null { ml = len(mp); }\n    \
+            println(\"  {ml} {exists(\"{d}/a<b\")}\");\n    delete(\"{deep}/x.txt\");\n  }\n}\n";
+    let want = "0 true r0 2 true true false false false\n  2 false\n\
+                1 true r1 2 true true false false false\n  2 false\n\
+                2 true r2 2 true true false false false\n  2 false\n";
+    let (out, unit) = c_run("path-room", src, &[], &[]);
+    assert_eq!(out, want, "plain");
+    assert!(
+        unit.contains("loft_path_take("),
+        "the unit carries the path block"
+    );
+    let dir = scratch("path-room-probe");
+    let mut builds: Vec<(&str, Vec<&str>)> = vec![("poison", vec!["-DLOFT_POISON"])];
+    if have_asan(&dir) {
+        builds.push((
+            "asan",
+            vec!["-fsanitize=address", "-fno-omit-frame-pointer"],
+        ));
+    }
+    for (name, flags) in builds {
+        let (out, _) = c_run(&format!("path-room-{name}"), src, &flags, &[]);
+        assert_eq!(out, want, "{name}");
+    }
+}

@@ -667,7 +667,7 @@ static char *loft_normalize(loft_cx *cx, loft_str raw, const char *base, int che
 static int loft_path_refused(loft_cx *cx, loft_str p) {
     char *checked = loft_normalize(cx, p, "", 1);
     if (!checked) return 1;
-    free(checked);
+    loft_path_free(cx, checked);
     return 0;
 }
 
