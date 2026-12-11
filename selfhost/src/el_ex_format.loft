@@ -54,17 +54,25 @@ pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
 // `Parser::operator_called_by_name` for the hooks (`@FR-Op-Hook`, C23-R1): a call of a type's
 // `operator drop` / `copy` / `lit` / `hole_<kind>` by name — `OpDrop` and `OpCopy` being their
 // old names — is refused, saying what the hook is.  "" where the call names no hook.
+// The other forms (`@FR-Op-Name`, `operator_by_name_message`) name the form to write:
+// `a.plus(b)` is `a + b`, `x.to_text()` is `x as text`.
 pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
   form = if name == "OpDrop" { "drop" } else if name == "OpCopy" { "copy" } else { name };
-  if !(form == "drop" || form == "copy" || form == "lit" || form.starts_with("hole_")) {
+  if !el::is_operator_form_name(form) || form == "next" {
     return "";
   }
   d = match el_types::base(tp) {
     TyReference { n, dep: _ } => n,
+    TyEnum { n, is_ref: _ } => n,
     _ => -1
   };
-  if d < 0 || type_method(e, d, el::op_key(form)) < 0 {
+  m = if d < 0 { -1 } else { type_method(e, d, el::op_key(form)) };
+  if m < 0 || !el::def(e, m).operator_form {
     return "";
+  }
+  if !(form == "drop" || form == "copy" || form == "lit" || form.starts_with("hole_")) {
+    write = if form == "plus" { "a + b" } else if form == "minus" { "a - b" } else if form == "times" { "a * b" } else if form == "divided_by" { "a / b" } else if form == "remainder" { "a % b" } else if form == "negate" { "-a" } else if form == "compare" { "a <=> b" } else if form == "to_text" { "x as text" } else { "x as {display_type_name(e, el_types::base(el::def(e, m).returned[0] ?? ir::TyVoid))}" };
+    return "`{form}` is an `operator` definition and is not called by name — write `{write}`";
   }
   if form == "drop" {
     return "`drop` is an `operator` the compiler runs when the value's owner ends, and is not called by name";

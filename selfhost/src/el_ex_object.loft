@@ -4086,8 +4086,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if d < 0 {
     if !e.first_pass {
       hook_msg = el_ex_format::hook_called_by_name(e, name, x.tp);
+      // `foreign_member_cure`: a vector member spelled as another language spells it.
+      vec_cure = el_types::base(x.tp) is TyVector && (name == "push" || name == "append" || name == "add" || name == "push_back");
       if hook_msg != "" {
         el::diag_error(e, at, hook_msg);
+      } else if vec_cure {
+        el::diag_error(e, at, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — an element is added with `v += [x]`");
       } else {
         el::refuse(e, "a method call: {name}");
       }
