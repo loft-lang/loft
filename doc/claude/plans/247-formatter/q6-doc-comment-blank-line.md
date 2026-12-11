@@ -72,13 +72,18 @@ Declarations with a comment the reader takes and a blank line between:
   not hold.**  Outside the licence headers, 75 of the 105 are plainly the declaration's own
   text (the 34 `///` and the 41 in the two libraries); 23 are the lines under a section
   marker, where the note may be the group's.
+- **"There is one reader."  Does not hold.**  The package reader that fills a library's
+  published interface (`src/documentation.rs::parse_pkg_api`, behind `loft api`) ends a
+  block at a blank line, where the one behind `loft def` and hover skips it.  The 41 blocks
+  in `lib/lexer.loft` and `lib/parser.loft` are documentation to one and nothing to the
+  other.  With the blank line taken out the two agree.
 - **"The reader's rule is safe to copy into the formatter."  Does not hold as it stands**:
   copied as it is, it joins the licence header to the first declaration.  The reader and the
   formatter need the same exception.
 
 ## Recommendation
 
-**C.**  A comment block above a declaration touches it, with one blank line above the
+**Ruled (owner, 2026-12-11): C.**  A comment block above a declaration touches it, with one blank line above the
 block; the comment that opens a file — the licence header, or the first block when a blank
 line follows it — is the file's and keeps a blank line after it; and the reader is given
 that same exception, which closes `D9`.  It changes 105 sites in the code and the standard

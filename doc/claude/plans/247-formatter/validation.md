@@ -91,7 +91,7 @@ rule in FORMATTER.md, a golden test, and a verdict on its class.
 is built as a variant of the formatter and run over the trees — or, when a run over all of
 them passes a few minutes, over a subset shown to have the proportions of the whole — so the
 ruling is made on what each one changes and costs; and each premise the recommendation rests on is probed, not
-stated.  `Q1`–`Q6`, `Q10` and `Q11` are prepared this way; `Q7`–`Q9` are still
+stated.  `Q1`–`Q7`, `Q10` and `Q11` are prepared this way; `Q8` and `Q9` are still
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
