@@ -295,6 +295,7 @@ pub(super) fn run_scan_phase(
         consumed_lifts: Vec::new(),
         place_operand: false,
         fn_defs: None,
+        witness_reach: HashMap::default(),
         written_out: Vec::new(),
     };
     let mut function = Function::copy(orig_vars);

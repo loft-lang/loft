@@ -535,8 +535,21 @@ differ, and a null projection names no store: the witness releases plainly
 `__ref_*`) is excluded: the frame may place its own values in that store. −41 deciders in 10
 programs; probes (a field, an element on one arm in a loop, a recursive call whose parameter is
 the caller's minted local, an absent element) print the same hook order on and off, on both
-backends. What is left of the projection class is rooted at another LOCAL, which needs the
-flow fact: that local's reaching definitions never derive from the witnessed one.
+backends.
+
+*Record (2026-12-11) — the local-projection view site.*  A projection of another local `o`
+(`x = o.f`) lands in `o`'s store; the witness's store is a fresh mint of `x`, so `o` names it only
+if a value of `x` flowed into `o`. `scan_set::derived_locals` computes, once per witnessed local,
+the locals that may: a flow-insensitive fixpoint over the body the scan was handed, where a `Set`
+or `TuplePut` whose value reads a member adds its target, and a call or iteration that reads one
+adds every variable it names (a `&` write, an append, a field store). A function with a closure or
+a fn-value call answers nothing. A root outside that set releases plainly
+(`LOFT_NO_WITNESS_LOCAL_PROJECTION=1` restores the test). −40 deciders in 17 programs. Probes:
+an independent local (cut), a view `o = x` then `x = o.next` (kept), a loop that feeds `x` back
+into `o`, and a container `x` was appended to (kept) — values hand-computed, hook order the same
+on and off, both backends. Census after it: 143 block sites (`??` chains and arms), 56 projections
+whose container no variable names (a stored reference, `OpGetDbRef`, among them) and 19 `if`
+values stay; the blocks and the `if`s choose their store at run time.
 
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the

@@ -1003,6 +1003,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       // port: scan_set.rs — a projection of the local itself lands in the witness's store
       // unless it answered null: a null test of the local (@PLN239 P3 S5).
       witness_ops += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] }, t: ir::NdNull, f: plain_release }];
+    } else if kind == scope_witness::SET_OTHER && local_projection_apart(s, b, f, value, v, ov) {
+      // port: scan_set.rs — a projection of a local no value of `v` can reach names a store
+      // apart from the witness's: released plainly (@PLN239 P3 S5).
+      witness_ops += [plain_release];
     } else if kind == scope_witness::SET_OTHER && is_param_projection(b, f, value) && env_variable("LOFT_NO_WITNESS_PARAM_PROJECTION") == null {
       // port: scan_set.rs — a projection of a declared parameter names the caller's store,
       // never the one the witness minted in this frame: released plainly (@PLN239 P3 S5).
@@ -2222,4 +2226,97 @@ fn is_self_projection(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -
 fn is_param_projection(b: ir::Bundle, f: ir::Function, value: ir::Node) -> boolean {
   r = binds::projection_container_var(b, scope_fn::unspan(value));
   r != null && scope_fn::is_argument(f, r!) && !scope_fn::name(f, r!).starts_with("__")
+}
+
+// port: scan_set.rs `local_projection_apart` — a projection rooted at a LOCAL that no value of
+// the witnessed `v` (or `ov`) can flow into (`derived_locals`).  Unmemoised here: Rust keeps the
+// reach per witnessed local (`Scopes::witness_reach_of`); the answer is the same.
+fn local_projection_apart(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, value: ir::Node, v: integer, ov: integer) -> boolean {
+  if env_variable("LOFT_NO_WITNESS_LOCAL_PROJECTION") != null {
+    return false;
+  }
+  r = binds::projection_container_var(b, scope_fn::unspan(value));
+  if r == null || r! == v || r! == ov || scope_fn::is_argument(f, r!) {
+    return false;
+  }
+  code = b.data.definitions[s.d_nr]!.code[0];
+  if code == null || has_fn_value(code!) {
+    return false;
+  }
+  !scope_fn::has(derived_locals(code!, [v, ov]), r!)
+}
+
+// port: scan_set.rs fn derived_locals — iterate to a fixpoint over the whole body.
+fn derived_locals(code: ir::Node, seeds: vector<integer>) -> vector<integer> {
+  reach = seeds;
+  grew = true;
+  while grew {
+    grew = false;
+    for x in derive_add(code, reach) {
+      if !scope_fn::has(reach, x) {
+        reach += [x];
+        grew = true;
+      }
+    }
+  }
+  reach
+}
+
+// One pass: a `Set` / `TuplePut` whose value reads a member adds its target; a call or an
+// iteration that reads a member adds every variable it names.
+fn derive_add(n: ir::Node, reach: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  if n is NdSet || n is NdTuplePut {
+    t = binds::var_named_here(n);
+    inner = binds::children(n)[0];
+    if t != null && !scope_fn::has(reach, t!) && inner != null && names_any(inner!, reach) {
+      out += [t!];
+    }
+  } else if (n is NdCall || n is NdIter) && names_any(n, reach) {
+    out += named_vars(n);
+  }
+  for c in binds::children(n) {
+    out += derive_add(c, reach);
+  }
+  out
+}
+
+// Does `n` (itself or below) name a member of `reach`?
+fn names_any(n: ir::Node, reach: vector<integer>) -> boolean {
+  x = binds::var_named_here(n);
+  if x != null && scope_fn::has(reach, x!) {
+    return true;
+  }
+  for c in binds::children(n) {
+    if names_any(c, reach) {
+      return true;
+    }
+  }
+  false
+}
+
+// Every variable `n` (itself or below) names.
+fn named_vars(n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  x = binds::var_named_here(n);
+  if x != null {
+    out += [x!];
+  }
+  for c in binds::children(n) {
+    out += named_vars(c);
+  }
+  out
+}
+
+// A closure or a call through a fn value anywhere in `n`.
+fn has_fn_value(n: ir::Node) -> boolean {
+  if n is NdFnRef || n is NdFnRefDnr || n is NdCallRef {
+    return true;
+  }
+  for c in binds::children(n) {
+    if has_fn_value(c) {
+      return true;
+    }
+  }
+  false
 }

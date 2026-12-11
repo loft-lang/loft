@@ -2668,6 +2668,18 @@ impl Scopes<'_> {
                 plain_release.clone(),
                 Value::Null,
             );
+            let local_projection_apart = matches!(kind, WitnessSet::Other)
+                && !crate::env_once!(
+                    std::env::var_os("LOFT_NO_WITNESS_LOCAL_PROJECTION").is_some()
+                )
+                && crate::use_analysis::projection_container_var(data, value).is_some_and(|r| {
+                    r != v
+                        && r != ov
+                        && !function.is_argument(r)
+                        && self
+                            .witness_reach_of(data, v, ov)
+                            .is_some_and(|reach| !reach.contains(&r))
+                });
             match kind {
                 // `(H-Drop)`: the record a reassignment displaces is released AFTER the new
                 // value has been computed — so a mint releases what the witness held exactly as
@@ -2728,6 +2740,15 @@ impl Scopes<'_> {
                 // hidden parameter (`__retbuf`, `__ref_*`) is a hand-over the frame may place its
                 // own values in, so it keeps the test.  `LOFT_NO_WITNESS_PARAM_PROJECTION=1`
                 // keeps the identity test.
+                // @PLN239 P3 S5 (A2) — a projection of another LOCAL (`x = o.f`): it lands in
+                // `o`'s store.  The witness holds a store a mint of `v` made, fresh
+                // (`@FR-O-Witness`), so `o` names it only if `o` took it from `v`: a value of `v`,
+                // or of a local that did, flowed into `o` (`witness_reach_of`).  Where none can,
+                // the stores differ and the release is plain.
+                //  `LOFT_NO_WITNESS_LOCAL_PROJECTION=1` keeps the identity test.
+                WitnessSet::Other if local_projection_apart => {
+                    witness_ops.push(plain_release);
+                }
                 WitnessSet::Other
                     if crate::use_analysis::projection_container_var(data, value)
                         .is_some_and(|r| is_user_parameter(function, r))
@@ -3549,5 +3570,67 @@ fn is_null_rebind(value: &Value, data: &Data) -> bool {
         Value::Null => true,
         Value::Call(d, args) => args.is_empty() && data.def(*d).name() == "OpNullRefSentinel",
         _ => false,
+    }
+}
+
+impl Scopes<'_> {
+    /// The locals that may come to name a store DERIVED from the witnessed local `v` (or its
+    /// original `ov`): a flow-insensitive closure over the body the scan was handed.  A `Set` or
+    /// a `TuplePut` whose value reads a member makes its target one; a call or an iteration that
+    /// reads a member makes every variable it names one (a write through a `&` argument, an
+    /// append, a field store).  `None` where the function makes a closure or calls a fn value:
+    /// what flows through a capture is not named at the site.  Fallback direction: a member
+    /// too many keeps an identity test, never drops one.
+    fn witness_reach_of(
+        &mut self,
+        data: &Data,
+        v: u16,
+        ov: u16,
+    ) -> Option<&crate::fxhash::FxHashSet<u16>> {
+        let d_nr = self.d_nr;
+        self.witness_reach
+            .entry(v)
+            .or_insert_with(|| derived_locals(&data.def(d_nr).code, &[v, ov]))
+            .as_ref()
+    }
+}
+
+/// [`Scopes::witness_reach_of`]'s walk: iterate to a fixpoint over the whole body.
+fn derived_locals(code: &Value, seeds: &[u16]) -> Option<crate::fxhash::FxHashSet<u16>> {
+    let mut closures = false;
+    code.walk(&mut |n| {
+        closures |= matches!(
+            n,
+            Value::FnRef(..) | Value::FnRefDnr(_) | Value::CallRef(..)
+        );
+    });
+    if closures {
+        return None;
+    }
+    let mut reach: crate::fxhash::FxHashSet<u16> = seeds.iter().copied().collect();
+    loop {
+        let mut add: Vec<u16> = Vec::new();
+        let reads = |x: &Value, reach: &crate::fxhash::FxHashSet<u16>| {
+            x.any_node(&mut |m| m.var_named_here().is_some_and(|w| reach.contains(&w)))
+        };
+        code.walk(&mut |n| match n {
+            Value::Set(o, rhs) | Value::TuplePut(o, _, rhs)
+                if !reach.contains(o) && reads(rhs, &reach) =>
+            {
+                add.push(*o);
+            }
+            Value::Call(..) | Value::Iter(..) if reads(n, &reach) => n.walk(&mut |m| {
+                if let Some(w) = m.var_named_here()
+                    && !reach.contains(&w)
+                {
+                    add.push(w);
+                }
+            }),
+            _ => {}
+        });
+        if add.is_empty() {
+            return Some(reach);
+        }
+        reach.extend(add);
     }
 }

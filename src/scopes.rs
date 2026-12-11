@@ -717,6 +717,10 @@ struct Scopes<'s> {
     /// keeps this from going stale. A `Scopes` is built per scan phase, so a
     /// second phase re-derives it.
     fn_defs: Option<crate::use_analysis::Defs>,
+    /// Per witnessed local: the locals that may come to name a store derived from it
+    /// ([`Scopes::witness_reach_of`]), or `None` where the function makes a closure or calls a
+    /// fn value.  Memoised on the same terms as `fn_defs`: it reads `data.def(d_nr).code`.
+    witness_reach: HashMap<u16, Option<HashSet<u16>>>,
     /// The reassignments this scan writes out per arm, as (the address of the `Set`'s value node
     /// inside the code the scan was handed, the variable).  `run_scan_phase` returns them, and its
     /// caller rewrites exactly those before scanning again (`rewrite_written_out`).
