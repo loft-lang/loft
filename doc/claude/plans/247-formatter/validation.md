@@ -87,9 +87,10 @@ Classes where both layouts are defensible.  Each has a recommendation; the rulin
 rule in FORMATTER.md, a golden test, and a verdict on its class.
 
 **A recommendation is put to the owner with its alternatives verified.**  Each alternative
-is built as a variant of the formatter and run over the trees, so the ruling is made on what
-each one changes and costs; and each premise the recommendation rests on is probed, not
-stated.  `Q1`–`Q3` are prepared this way; `Q4` and the comment rulings are still
+is built as a variant of the formatter and run over the trees — or, when a run over all of
+them passes a few minutes, over a subset shown to have the proportions of the whole — so the
+ruling is made on what each one changes and costs; and each premise the recommendation rests on is probed, not
+stated.  `Q1`–`Q4` are prepared this way; the comment rulings are still
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
@@ -134,10 +135,17 @@ others and reports whether the two rules fit that structure.
   vectors that fit a line are written on one, at every count and size, so a bound only
   rewrites them (the enum's bounds 492, four elements of four fields 72, a 60-column vector
   547).  The alternatives measured: [q3-vectors-of-literals.md](q3-vectors-of-literals.md).
-- **`Q4` — a one-line function body and a one-line definition: always broken?**  331 hunks,
-  mostly in test cells.  *Recommended: yes, as now, and as `rustfmt` does for a body that
-  is a statement.*  This is the class where the hand-written form is shorter and the
-  formatted form is the standard.
+- **`Q4` — a one-line function body and a one-line struct definition: always broken?**
+  *Recommended, a body: a lambda or an operator whose body is one value stays on one line
+  when it fits; a named `fn` is always broken.*  The trees write it so: a named `fn` of one
+  value is broken 1,162 times against 117, a lambda of one value is on its line 36 times of
+  36, and the standard library writes an operator's one value on its line (which makes `D6`
+  a rule, not a defect).  *Recommended, a struct: the enum's rule with a bound of one
+  field* — the best bound for `selfhost/` and `lib/` (873 of 1,084 as written against 808
+  now); two fields is the best only when `tests/` is counted, and puts 223 two-field
+  structs of the code on one line.  The alternatives measured, on a subset of 161 files
+  with the whole-tree figures counted from the source:
+  [q4-bodies-and-definitions.md](q4-bodies-and-definitions.md).
 - **`Q5` — which files are the exemplars?**  Files the owner considers well laid out, that
   must come through unchanged.  *Recommended: start from `default/03_text.loft`,
   `04_stacktrace.loft`, `06_json.loft` and `07_reflect.loft`, the four standard-library
