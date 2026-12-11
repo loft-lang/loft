@@ -999,6 +999,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     } else if kind == scope_witness::SET_OTHER && is_null_rebind(s, value) && env_variable("LOFT_NO_WITNESS_NULL_PLAIN") == null {
       // port: scan_set.rs — a rebind to null releases the witness plainly (@PLN239 P3 S5).
       witness_ops += [plain_release];
+    } else if kind == scope_witness::SET_OTHER && is_self_projection(b, value, v, ov) && env_variable("LOFT_NO_WITNESS_SELF_PROJECTION") == null {
+      // port: scan_set.rs — a projection of the local itself lands in the witness's store
+      // unless it answered null: a null test of the local (@PLN239 P3 S5).
+      witness_ops += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] }, t: ir::NdNull, f: plain_release }];
     } else if kind == scope_witness::SET_OTHER {
       witness_ops += [guarded_release];
       if env_variable("LOFT_NO_NCC_WITNESS_HANDOVER") == null && (scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov)) {
@@ -2196,4 +2200,15 @@ fn is_null_rebind(s: scope_scan::Scopes, value: ir::Node) -> boolean {
     NdCall { def_nr, args } => len(args) == 0 && def_nr == s.ops.null_ref_sentinel,
     _ => false
   }
+}
+
+// port: scan_set.rs — a projection CALL whose container is the local itself (`x = x.next`), as
+// the one projection walk reads it.
+fn is_self_projection(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -> boolean {
+  u = scope_fn::unspan(value);
+  if !(u is NdCall) {
+    return false;
+  }
+  r = binds::projection_container_var(b, u);
+  r != null && (r == v || r == ov)
 }

@@ -515,6 +515,18 @@ classes need the flow fact "the witness holds the container `v` names on every p
 other than `v`, that the root does not view into the witness's store — reaching definitions
 (`use_analysis::function_defs`), not the dep list, which records only the last parse.
 
+*Record (2026-12-11) — the self-projection view site.*  `(O-Witness)` keeps an invariant at every
+witness op: the witness is the sentinel, or the local names a place in the witness's store.  A
+projection of the local itself (`cur = cur.next`) stays in its container's store
+(`use_analysis::is_projection_op`), so the identity test there answers "same" unless the
+projection answered null: a null test of the local replaces it (`LOFT_NO_WITNESS_SELF_PROJECTION=1`
+restores the test). −5 deciders in 4 programs. The match is `projection_container_var`, the one
+projection walk; a first build on `use_analysis::projection_root` also took `OpGetDbRef`, a stored
+reference that may name another store, where the premise fails (it reached 14 sites, and no suite
+cell told them apart). Hook-order probes (a walker stepping onto null, a view of another local's
+projection) print the same order on and off, on both backends. The probes found #2890 (a drop
+cascade skips a member of the record's own type).
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

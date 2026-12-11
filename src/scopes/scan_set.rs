@@ -2699,6 +2699,27 @@ impl Scopes<'_> {
                 {
                     witness_ops.push(plain_release);
                 }
+                // @PLN239 P3 S5 (A2) — a projection of the local ITSELF (`x = x.next`): every
+                // projection op answers a place in its container's store
+                // (`use_analysis::is_projection_op`), and the witness is the sentinel or holds the
+                // store `x` names (`@FR-O-Witness`).  So `x` lands in the witness's store unless
+                // the projection answered null, which moves it off: a null test of the local
+                // decides what the store-identity test did.  `LOFT_NO_WITNESS_SELF_PROJECTION=1`
+                // keeps the identity test.
+                WitnessSet::Other
+                    if crate::use_analysis::projection_container_var(data, value)
+                        .is_some_and(|r| r == v || r == ov)
+                        && matches!(value.unspan(), Value::Call(..))
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_WITNESS_SELF_PROJECTION").is_some()
+                        ) =>
+                {
+                    witness_ops.push(v_if(
+                        Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(v)]),
+                        Value::Null,
+                        plain_release,
+                    ));
+                }
                 WitnessSet::Other => {
                     witness_ops.push(guarded_release);
                     // loft#2699, `@FR-O-Witness`, `@FR-O-Owner` — a `??` in a LOOP whose local
