@@ -386,6 +386,30 @@ fn receiver_spelling(key: text) -> text {
   key[2 + digits..2 + digits + n]
 }
 
+// Does `set` carry a method of this source on the receiver `d` is declared on — the incumbent
+// `definition_key` carried into a library's set?
+fn carries_own_receiver(e: el::El, set: integer, d: integer) -> boolean {
+  vp = visible_params(e, d);
+  if len(vp) == 0 {
+    return false;
+  }
+  recv = identity(e, vp[0]!);
+  for a in el::def(e, set).attributes {
+    match el_types::base(a.typedef[0] ?? ir::TyVoid) {
+      TyRoutine { n: r } => {
+        if r != d && el::def(e, r).source == e.source {
+          rp = visible_params(e, r);
+          if len(rp) > 0 && identity(e, rp[0]!) == recv {
+            return true;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
 fn carries(e: el::El, set: integer, d: integer) -> boolean {
   for a in el::def(e, set).attributes {
     if (a.typedef[0] ?? ir::TyVoid) == ir::TyRoutine { n: d } {
@@ -401,6 +425,15 @@ fn carries(e: el::El, set: integer, d: integer) -> boolean {
 pub fn join(e: el::El, name: text, d: integer) {
   set = own_set(e, name);
   dn = el::def(e, d).name;
+  // `Data::add_fn` joins an overload to `def_nr(name)`'s set: where a library holds it
+  // (`compare`, over `Release`'s two), `definition_key` carried this source's incumbent there and
+  // keyed the newcomer by its full spelling, so the newcomer joins that set too.
+  if set < 0 && dn.starts_with("t_") {
+    lib = el::def_nr(e, name);
+    if lib >= 0 && el::def(e, lib).def_type == el::DT_DYNAMIC && carries_own_receiver(e, lib, d) {
+      set = lib;
+    }
+  }
   if set >= 0 && (dn.starts_with("f_") || dn.starts_with("t_")) && !carries(e, set, d) {
     vp = visible_params(e, d);
     recv_id = if dn.starts_with("t_") && len(vp) > 0 { identity(e, vp[0]!) } else { "" };

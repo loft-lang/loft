@@ -13826,14 +13826,11 @@ impl Data {
     }
 
     /// @FR-F-Test (C23-R10) — of a file's runnable functions, the tests: the ones marked
-    /// `#test` when it marks any.  A file that marks none narrows to its zero-parameter
-    /// `test_*` functions, each drawing `test-by-name` advice; with neither, every function
-    /// stays — a script run through its functions.
+    /// `#test` when it marks any.  A name means nothing: a file that marks none keeps every
+    /// function — a script run through its functions.
     pub fn narrow_to_tests(&self, fns: &mut Vec<u32>) {
         if fns.iter().any(|&d| self.def(d).test_mark) {
             fns.retain(|&d| self.def(d).test_mark);
-        } else if fns.iter().any(|&d| self.def(d).name.starts_with("n_test_")) {
-            fns.retain(|&d| self.def(d).name.starts_with("n_test_"));
         }
     }
 

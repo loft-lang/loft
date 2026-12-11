@@ -523,18 +523,13 @@ pub struct Bundle {
 }
 
 // @FR-F-Test (C23-R10) — of a file's runnable functions, the tests (`Data::narrow_to_tests`):
-// the ones marked `#test` when it marks any; a file that marks none keeps, for this release,
-// the `test_*` narrowing the name used to give; with neither, every function stays.
+// the ones marked `#test` when it marks any.  A name means nothing: a file that marks none
+// keeps every function.
 pub fn narrow_to_tests(data: Data, fns: vector<integer>) -> vector<integer> {
-  any_marked = len([for f in fns if data.definitions[f]!.test_mark { f }]) > 0;
-  any_named = len([for f in fns if data.definitions[f]!.name.starts_with("n_test_") { f }]) > 0;
-  [for f in fns if is_test(data.definitions[f]!, any_marked, any_named) { f }]
-}
-
-// Whether `d` is a test of a file that marks some function (`any_marked`) or names one
-// `test_*` (`any_named`): the mark when there is one, else the name, else every function.
-fn is_test(d: Definition, any_marked: boolean, any_named: boolean) -> boolean {
-  if any_marked { d.test_mark } else if any_named { d.name.starts_with("n_test_") } else { true }
+  if len([for f in fns if data.definitions[f]!.test_mark { f }]) == 0 {
+    return fns;
+  }
+  [for f in fns if data.definitions[f]!.test_mark { f }]
 }
 
 // @FTR-078 — the compiler's whole IR vocabulary written as loft types: 24 `Type` variants,

@@ -449,11 +449,10 @@ DESIGN_DECISIONS.md @C123.
   (F-Test)    a TEST is a zero-parameter function written `#test` on the line before its
               definition (C23-R10).  `loft --tests` runs a file's tests, and a program
               without `main` is run as its tests — the same functions on every backend
-              (C23-D1).  A name means nothing: a helper named `test_data` is a helper.  For
-              one release a file that marks no test still runs its zero-parameter `test_*`
-              as tests, each with `test-by-name` advice; a file with neither runs every
-              zero-parameter function.  `#test` before anything else, or before a function
-              with parameters, is refused.
+              (C23-D1).  A name means nothing: a helper named `test_data` is a helper, and a
+              file that marks no test runs every zero-parameter function, a `test_*` among
+              them.  `#test` before anything else, or before a function with parameters, is
+              refused.
 
   (F-Visible) everything a file F declares is private to F; `pub` gives consent (@C140).
               "Outside F" below means outside F and, when F says `#package`, outside F's

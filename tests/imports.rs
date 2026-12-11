@@ -826,8 +826,8 @@ fn a_library_s_bounded_generic_does_not_swallow_a_same_named_struct() {
 /// people's READMEs.
 ///
 /// Every resolution is asserted, not just the absence of an error: the consumer's own
-/// `to_text` and `OpEq` must win for its own type, and both libraries' generics must still
-/// work — a fix that silenced the redefinition by dropping a stub would pass an
+/// `to_text` and its own method `same_z` must win for its own type (`==` stays structural), and
+/// both libraries' generics must still work — a fix that silenced the redefinition by dropping a stub would pass an
 /// error-count-only check.
 #[test]
 fn two_libraries_bounded_generics_leave_a_consumer_s_own_type_alone() {
@@ -850,12 +850,12 @@ fn two_libraries_bounded_generics_leave_a_consumer_s_own_type_alone() {
         "use holdera::*;\n\
          use holderb::*;\n\
          struct T { z: integer }\n\
-         fn OpEq(self: T, other: T) -> boolean { self.z == other.z }\n\
+         fn same_z(self: T, other: T) -> boolean { self.z == other.z }\n\
          operator to_text(self: T) -> text { \"T<{self.z}>\" }\n\
          fn main() {\n\
          t1 = T { z: 1 };\n\
          t2 = T { z: 2 };\n\
-         println(\"[{t1}] {show_a(4)} {show_b(1,2)} {t1 == t2} {t1 as text}\");\n\
+         println(\"[{t1}] {show_a(4)} {show_b(1,2)} {t1 == t2} {t1 as text} {t1.same_z(t2)}\");\n\
          }\n",
     )
     .expect("write main");
@@ -872,8 +872,8 @@ fn two_libraries_bounded_generics_leave_a_consumer_s_own_type_alone() {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let _ = fa::remove_dir_all(&dir);
     assert!(
-        stdout.contains("[T<1>] A<4> true false T<1>"),
-        "the consumer's own `to_text` and `OpEq` must win for its own type, and BOTH libraries' \
+        stdout.contains("[T<1>] A<4> true false T<1> false"),
+        "the consumer's own `to_text` and `same_z` must win for its own type, and BOTH libraries' \
          generics must still resolve; got stdout {stdout:?} stderr {stderr:?}"
     );
 }
