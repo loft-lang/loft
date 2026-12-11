@@ -117,6 +117,14 @@ the limit — a game and our own compiler can be measured the same way.
 it carries its reason in the source, and one without is reported.  It is a simple check, so
 it is added.
 
+**Rule 5, as ruled (owner, 2026-12-11).**  Loft's typing is stricter than the ANSI C the
+standard was written for, so fewer assertions are needed and no count per routine is held.
+What states an assumption is counted as what it is: `e!` (`(N-Present)`), a record's own
+validations (a field's `limit(…)`, a field's `assert(…)` checked on every write, a `const`
+field, a narrow type) and `assert`.  A loop with no end of its own carries an annotation or
+assertions.  More diagnostics may move to the warning tier.  The Rust source is left as it
+is, its `debug_assert!`s included: the standard is held against loft code.
+
 That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
 plan contributes is Rule 3's measured half: a routine whose verdict is **none** is one the
 validation will ask an annotation for, and `--sites` names the line the mitigation has to speak
