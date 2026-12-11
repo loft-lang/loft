@@ -107,6 +107,11 @@ it; one that is meant never to end (a game's main loop) is annotated as that.  T
 case has a spelling that is easy to write.  A `for` that ends is not a deviation and carries
 nothing.
 
+**Rule 3, as ruled (owner, 2026-12-11).**  It is judged per routine: a routine is in the
+measured set, or it is added to it because it is worth measuring, or it carries an annotation
+that says measuring it is unnecessary.  The set this plan measures is the current one, not
+the limit — a game and our own compiler can be measured the same way.
+
 That work is a plan of its own, and the annotation's exact spelling is settled there.  What this
 plan contributes is Rule 3's measured half: a routine whose verdict is **none** is one the
 validation will ask an annotation for, and `--sites` names the line the mitigation has to speak
