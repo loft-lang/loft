@@ -1,0 +1,123 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# 247 — The validation pass
+
+Phase V of [the formatter plan](README.md): the formatter against the hand-written loft,
+class by class, until where they differ the formatter's layout is the better one.
+
+The hand-written tree is the instrument, not the standard.  A difference is read, and it has
+one of two outcomes: the formatter's layout is the better one and stands, or the rule that
+wrote it is wrong and changes.  The pass never edits the tree to agree with the formatter;
+that is phase C.
+
+## What "better than the hand-written loft" means
+
+Four measures.  The pass is finished when all four hold on `selfhost/`, `lib/`, `default/`
+and `tools/`.
+
+| Measure | It holds when | Today |
+|---|---|---|
+| **The census** | every class of difference has a verdict, and no class judged against the formatter has a hunk left | 14 classes, no verdict recorded |
+| **The exemplars** | every file the owner names as well laid out is a fixpoint | no file named (`Q5`) |
+| **One layout** | a file with its layout removed formats to the same text as the file | three layouts of one function give three results |
+| **Same answer, within the budget** | every program compiles and answers the same before and after, and no formatted line is over the budget but one that holds a single unbreakable token | 732 programs, none broken; 4,053 lines of formatted `selfhost/` and `lib/` are over 100 columns (12,229 as written) |
+
+## Instruments
+
+| Instrument | Command | State |
+|---|---|---|
+| Census | `scripts/fmt_census.py PATH…`; `--class NAME` lists a class's hunks | built |
+| Exemplars | `loft fmt --check` over the named files | the command exists; the list does not |
+| One layout | the formatter's harness flattens a file (every token on one line, a line end only after a comment), formats it, and compares with the formatted file | to build, in `tools/fmt/whole.loft`'s harness |
+| Same answer | format a copy of `tests/scripts` and `tests/docs`; `loft check` and run each program on the original and on the copy | run by hand; to become a script |
+| Budget | lines over 100 columns in the formatted copy, without the lines that are one string or one comment | to build, as a census row |
+
+Each instrument is shown red on today's formatter before a green from it counts.  The census
+is: it reports 27,492 hunks.  The same-answer run is: it named the two programs the `<=>`
+split broke.
+
+## The census — where the pass starts
+
+`scripts/fmt_census.py selfhost lib`, on the build of commit `aaba24624`: 591 files, 552
+changed, 27,492 hunks.
+
+| Hunks | Files | Class | What a read of it shows | Verdict |
+|---:|---:|---|---|---|
+| 14,244 | 349 | join: container or block put on one line | 11,932 are a block of one statement written on three lines and joined (`if k == 88 { break; }`); 1,199 an `if`/`else` joined whole; 695 a chain left half joined | `Q1`, `D3` |
+| 9,329 | 381 | split: container or call broken | a wide line broken; plain enum variants put one per line; a vector of small struct literals exploded | `D2`, `Q2`, `Q3` |
+| 1,668 | 294 | spacing inside a line | a trailing comma added to a last field (stands); an operator after `)` glued | `D1` |
+| 814 | 133 | other (tokens moved between hunks) | nested literals re-laid over many lines; the class wants splitting | open |
+| 626 | 200 | split: one-line block broken | a wide one-line block | open |
+| 325 | 104 | split: several statements in a one-line block | `{ a; b; }` broken, its statements left on one line | `D4` |
+| 240 | 184 | split: one-line definition expanded | `struct P { x: integer }` over three lines | `Q4` |
+| 92 | 45 | indent: continuation line flattened | a line that starts with `\|\|` or `&&` loses its extra indent | `D5` |
+| 91 | 79 | split: one-line function body broken | `fn f() -> T { x }` over three lines | `Q4` |
+| 38 | 28 | blank lines collapsed | two blank lines become one | stands |
+| 10 | 7 | spacing: aligned trailing comments removed | | [comments.md](comments.md) `Q7` |
+| 7 | 2 | indent only | | open |
+| 5 | 4 | spacing: aligned columns removed | | open |
+| 3 | 1 | split: block broken, `else` on its own line | | `D3` |
+
+A class is a first sort by what the formatter did to the lines, not a parse.  When a verdict
+needs two things in one class told apart, the class is split in the script, as the first
+row already wants.
+
+## Defects
+
+Layouts no rule intends.  Each is fixed in the formatter with a test that is red first, and
+its class is counted again.
+
+| | Defect | Example |
+|---|---|---|
+| `D1` | A `+` or `*` after `)` is glued on both sides: `(a - b)+keep`, `(m - 1.0)*M`.  The rule that keeps a pattern's repetition `( V )*` tight fires on arithmetic.  462 places in formatted `selfhost/` and `lib/`. | `selfhost/src/bgen.loft:836` |
+| `D2` | A wide condition is broken inside a parenthesis or an index, with a trailing comma in the index: `… \|\| (⏎ a && b ⏎) { return false; }`, `r.ecol[⏎ len(r.ecol) - 1,⏎ ]!`.  Needs T3 to break at the operator; until then the line is better left wide. | `selfhost/src/bgen.loft:985`, `selfhost/src/lex.loft:270` |
+| `D3` | An `if`/`else` chain comes out in mixed shapes: one arm inline and the next broken, or `else` alone on a line after a block the formatter broke.  A chain has one shape. | `selfhost/src/lex.loft:245` |
+| `D4` | A one-line block of several statements is broken, and its statements stay together on one line. | `selfhost/front/cells/a-lambda-appends-to-a-captured-vector.loft:9` |
+| `D5` | A continuation line is indented as a new statement. | `selfhost/src/bgen.loft:1383` |
+| `D6` | An `operator` body stays inline where the same `fn` body is broken. | `tests/scripts/the-reference-bounds-permit-what-it-lists.loft:37` |
+
+## Rulings the owner makes
+
+Classes where both layouts are defensible and the tree is consistent about its choice.  Each
+has a recommendation; the ruling becomes a rule in FORMATTER.md, a golden test, and a verdict
+on its class.
+
+- **`Q1` — a block of one statement: on one line, or broken?**  The formatter joins
+  `if k == 88 { break; }`; the tree writes it on three lines 11,932 times.
+  *Recommended: break a block that holds a statement; keep a block that is a value
+  (`if a { 1 } else { 2 }`) inline when it fits.*  A statement on its own line is a line the
+  debugger stops at (`loft debug prog.loft:12`) and a line a diff shows alone; it is how the
+  tree is written; and it is `rustfmt`'s rule.  The owner's rule *simple content does not
+  take a line for itself* then holds for values and data, not for statements.
+- **`Q2` — plain enum variants: one per line, or packed to the width?**  A token enum of 46
+  plain variants in 4 lines becomes 46 lines (`selfhost/src/lex.loft:14`).  A vector of
+  scalars is packed already.  *Recommended: variants with no fields pack like scalars; a
+  definition with any variant that has fields goes one per line.*
+- **`Q3` — a vector that holds struct literals: always one per line?**  The rule turns
+  `args: [buf, ir::NdInt { n: 0 }]` into four lines inside a literal that is itself nested
+  (`selfhost/src/bgen.loft:3126`).  *Recommended: one per line when the vector does not fit
+  the line or holds more than one literal of the same type; a short argument list that fits
+  stays inline.*
+- **`Q4` — a one-line function body and a one-line definition: always broken?**  331 hunks,
+  mostly in test cells.  *Recommended: yes, as now, and as `rustfmt` does for a body that
+  is a statement.*  This is the class where the hand-written form is shorter and the
+  formatted form is the standard.
+- **`Q5` — which files are the exemplars?**  Files the owner considers well laid out, that
+  must come through unchanged.  *Recommended: start from `default/03_text.loft`,
+  `04_stacktrace.loft`, `06_json.loft` and `07_reflect.loft`, the four standard-library
+  files the formatter leaves as they are, and add a file each time a ruling is made.*
+
+## How one class is worked
+
+1. `scripts/fmt_census.py --class NAME PATH…`; read twenty hunks from at least five files.
+2. Write the verdict in the census table: stands, a defect (`D`), or a question (`Q`).
+3. For a defect or a ruling made: the hand-written form goes into a `tests/host_call.rs`
+   test as input and as expected output, and is seen red.
+4. Change the rule in `tools/fmt/whole.loft`.
+5. Count again.  The class falls; a class that rises is read before the change is kept.
+6. Run the same-answer instrument and the formatter's tests.
+
+One rule a step.  A step that changes two rules cannot say which one moved a count.

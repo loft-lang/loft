@@ -6,7 +6,8 @@
 
 `loft fmt` — a canonical, opinionated formatter for `.loft` source, in the spirit of `gofmt`:
 one style, no configuration.  It is a loft program (`tools/fmt/whole.loft`) run by the
-interpreter through the `loft::host` call API.  The design and its open steps are in
+interpreter through the `loft::host` call API.  The open work is the formatter plan,
+[@PLN247](plans/247-formatter/README.md); the first design is
 [plans/formatter-parser-driven.md](plans/formatter-parser-driven.md); the retired Rust formatter
 is in [FORMATTER-history.md](FORMATTER-history.md).
 
@@ -144,8 +145,7 @@ after the code.  A comment alone on a line is re-indented.
 
 ## Not implemented
 
-Live plan: [plans/formatter-parser-driven.md](plans/formatter-parser-driven.md) (Step 4 rules
-"keep landing").  The formatter does NOT yet:
+Live plan: [@PLN247](plans/247-formatter/README.md).  The formatter does NOT yet:
 
 - align consecutive trailing comments to a common column;
 - break, join or wrap statements and expressions (only the containers above wrap);
@@ -174,7 +174,8 @@ It is not a required check, so it holds no merge, and it runs on a pull request 
 
 **It becomes a required check when the formatter writes the format we want.**  Until then a
 tree formatted with it would be reformatted by every rule that follows, so the tree is not
-formatted to turn the job green.  What that takes, in order:
+formatted to turn the job green.  The work is [@PLN247](plans/247-formatter/README.md); what
+it takes, in order:
 
 1. **One layout for one program.**  The formatter keeps the author's line structure (§ Not
    implemented), so two layouts of the same statements are both canonical, and a line wider
@@ -211,6 +212,10 @@ The corpus check is the `whole.loft` self-check above run over `tests/scripts/*.
 `default/*.loft`; no make target or CI step runs it.  A stronger one, also by hand: format a
 copy of `tests/scripts` and `tests/docs`, then `loft check` and run each program on the
 original and on the copy — a file that compiles only as written is a formatter defect.
+
+`scripts/fmt_census.py PATH…` sorts every hunk the formatter would change into a class and
+counts each: the instrument of the plan's validation pass
+([plans/247-formatter/validation.md](plans/247-formatter/validation.md)).
 
 ---
 
