@@ -79,6 +79,7 @@ its class is counted again.
 | `D5` | A continuation line is indented as a new statement. | `selfhost/src/bgen.loft:1383` |
 | `D6` | An `operator` body stays inline where the same `fn` body is broken. | `tests/scripts/the-reference-bounds-permit-what-it-lists.loft:37` |
 | `D7` | An element that spans lines shares a line with the element after it, or with the other fields of a literal the formatter broke: `}), 2];`, `p: P { a: 1 }, v: [], n: apply(⏎`.  85 places in formatted `selfhost/`, `lib/`, `default/` and `tools/`.  The cause: a container is taken to fit when the characters of its inline form, line ends included, are within the width (`render_container`), so the same call is kept or broken by how long its closure's body is. | `selfhost/src/el_ex_deliver.loft:1801`, `selfhost/src/cgen_clibs.loft:300` (formatted) |
+| `D8` | A struct literal is recognised by a type name that holds a lower-case letter (`is_camel`), so a literal of a type named `P` or `IO` is laid out by other rules than one named `Pt`: `[P { a: 1 }]` stays inline where `[Pt { a: 1 }]` is broken.  405 vectors in the test programs. | `selfhost/front/cells/a-field-of-a-struct-declared-below.loft:13` |
 
 ## Rulings the owner makes
 
@@ -88,7 +89,7 @@ rule in FORMATTER.md, a golden test, and a verdict on its class.
 **A recommendation is put to the owner with its alternatives verified.**  Each alternative
 is built as a variant of the formatter and run over the trees, so the ruling is made on what
 each one changes and costs; and each premise the recommendation rests on is probed, not
-stated.  `Q1` and `Q2` are prepared this way; `Q3`, `Q4` and the comment rulings are still
+stated.  `Q1`–`Q3` are prepared this way; `Q4` and the comment rulings are still
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
@@ -124,10 +125,14 @@ others and reports whether the two rules fit that structure.
   (`Tok`, `selfhost/src/lex.loft:12`) and is withdrawn.  The alternatives measured:
   [q2-enum-variants.md](q2-enum-variants.md).
 - **`Q3` — a vector that holds struct literals: always one per line?**  The rule turns
-  `args: [buf, ir::NdInt { n: 0 }]` into four lines inside a literal that is itself nested
-  (`selfhost/src/bgen.loft:3126`).  *Recommended: one per line when the vector does not fit
-  the line or holds more than one literal of the same type; a short argument list that fits
-  stays inline.*
+  `args: [buf, ir::NdInt { n: 0 }]` into four lines; it leaves 13 of the 3,189 such vectors
+  in the code that is not a test as written and writes four times their lines.
+  *Recommended: the vector, and a struct literal that holds a struct literal, stays on one
+  line when no element spans lines and it fits; otherwise one element per line.*  The
+  owner's two rules tried here: rule 2 fits; rule 1 finds no bound — 2,614 of the 2,616
+  vectors that fit a line are written on one, at every count and size, so a bound only
+  rewrites them (the enum's bounds 492, four elements of four fields 72, a 60-column vector
+  547).  The alternatives measured: [q3-vectors-of-literals.md](q3-vectors-of-literals.md).
 - **`Q4` — a one-line function body and a one-line definition: always broken?**  331 hunks,
   mostly in test cells.  *Recommended: yes, as now, and as `rustfmt` does for a body that
   is a statement.*  This is the class where the hand-written form is shorter and the
