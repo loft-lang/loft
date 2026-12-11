@@ -98,8 +98,25 @@ All notable changes to the loft language and interpreter.
   context.  Guard `tests/c_emit.rs::a_par_loops_text_results_outlive_a_nested_loop_and_its_parts_are_kept`.
 - `alloc_steady.py --horizon N`: a loop that holds more bytes after `N` ops than after `2` fails,
   where the block count alone misses a kept block that grows.  `M-perf-pass` runs it.
-- Over the benches: `221` of `229` routines make no OS heap call once warm (from `188`), and
-  none leaves a block behind (from `4`).
+- A resolved file path is built in a `4 KiB` block the text pool keeps (`loft_path_take` /
+  `loft_path_free`), its normalising scratch in the call's frame.  Guard
+  `tests/c_emit.rs::a_resolved_paths_scratch_and_block_answer_as_the_heap_did`.
+- A reused buffer of an element a keyed collection links — an `array<T>` / `ordered<T[k]>`,
+  laid out by reference — kept a full set of records per call: its clear reset the length
+  alone, as for a vector of plain values.  It is now released like a heap-owning vector
+  (`@FR-H-ClearRelease`, both runtimes; `LOFT_NO_ARRAY_CLEAR_RELEASE=1`,
+  `-DLOFT_NO_ARRAY_CLEAR_RELEASE`).  `gridmesh/collect_dirty_inputs` went from `17` to `568 MB`
+  over `100` to `4000` calls.  Guard `tests/clear_release.rs::a_reused_array_buffer_releases_its_records`.
+- A text pool class deepens past its `32` blocks, at a give that finds it full, up to
+  `16 KiB` of blocks (`loft_tp_deepen`): a recursion that holds more texts of one size at once
+  stops asking the OS heap for them once it has been that deep (`22_expr/expr_render`,
+  `19.5` calls per op).
+- `alloc_steady.py` counts a routine as warm after `6` ops, not `2`: `S`, `L`, `kB/op` and the
+  horizon are measured from there, and a routine still warming at op `2` is marked.  A claim
+  at a new high-water mark is what rule 3 allows (`hex_field/stencil_rotate` settles its
+  recycled stores by op `3`).
+- Over the benches: all `229` routines make no OS heap call once warm (from `188`), and none
+  leaves a block behind (from `4`).
 - A walk over a fresh keyed collection, left by a `return` or run inside a format string, freed
   the collection before the walk's snapshot, whose release then read the freed store (a
   `LOFT_STRICT_STORES` C build reported it; the answer was right).  The scope sweep releases every
