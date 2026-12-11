@@ -2686,6 +2686,19 @@ impl Scopes<'_> {
                     });
                     witness_ops.push(witness_points_at(w, v, data));
                 }
+                // @PLN239 P3 S5 (A2) — a rebind to NULL leaves `v` naming no store, so the
+                // witness never names `v`'s and what it holds is displaced (`@FR-H-Drop`, a
+                // rebind to null): released plainly, no store-identity test.  Every other view
+                // keeps the test until the classifier knows whether it lands inside the store
+                // the witness holds.  `LOFT_NO_WITNESS_NULL_PLAIN=1` guards it again.
+                WitnessSet::Other
+                    if is_null_rebind(value, data)
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_WITNESS_NULL_PLAIN").is_some()
+                        ) =>
+                {
+                    witness_ops.push(plain_release);
+                }
                 WitnessSet::Other => {
                     witness_ops.push(guarded_release);
                     // loft#2699, `@FR-O-Witness`, `@FR-O-Owner` — a `??` in a LOOP whose local
@@ -3480,4 +3493,15 @@ fn place_return_callref(function: &Function, value: &Value) -> bool {
         return false;
     };
     matches!(function.tp(*f).peel_link(), Type::Function(.., c) if c.ret_ref())
+}
+
+/// Is `value` the null a rebind to null binds (`x = null`: the sentinel, or a bare `Null`)?
+/// Anything else, a null-valued call included, is not: only these two name no store on every
+/// run.
+fn is_null_rebind(value: &Value, data: &Data) -> bool {
+    match value.unspan() {
+        Value::Null => true,
+        Value::Call(d, args) => args.is_empty() && data.def(*d).name() == "OpNullRefSentinel",
+        _ => false,
+    }
 }

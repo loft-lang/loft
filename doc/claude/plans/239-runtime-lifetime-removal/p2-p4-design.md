@@ -498,6 +498,23 @@ it. The other 48 guards fall into three classes, each its own sub-step: witnesse
 (O-Witness 2372, 2689, 2691), borrowers (2698), and a binding that views a call's lift on one
 bind (`scan_set.rs` `call_view_root`; H-Free 2477, B-View 2489).
 
+*Record (2026-12-11) — the witness's view site; A2 corrected.*  A2's sentence "a view of
+ANOTHER store leaves the slot as it is, and the slot's store goes at the next owning assignment
+or the scope's end" breaks `(H-Drop)`: a reassignment that displaces the record runs its hook at
+that statement, and `(O-Witness)` releases the witness there.  Built as written (keep the slot at
+every `WitnessSet::Other` site), it moved the hooks of 5 suite cells later (O-Witness 1510, H-Move
+1628, H-Drop 2743, B-Copy's parameter-copy cell, N-Shape's mixed local) and leaked in O-Latest 2132;
+reverted.  So A2 at a view site is: release PLAINLY where the new value is provably outside the
+witness's store, KEEP where it is provably inside, and keep the test otherwise.  A census of
+the `Other` sites over the corpus (354): a projection rooted at another local 124, a block
+(`??` chains) 123, null 56, a projection of the local itself 14, the rest 37.  Only null is
+outside without a flow fact; it is built (`is_null_rebind`, `LOFT_NO_WITNESS_NULL_PLAIN=1`
+guards it again): −52 owner-witness deciders (377 → 325) in 17 programs.  The projection
+classes need the flow fact "the witness holds the container `v` names on every path here"
+(true after a mint, kept by a projection of `v`, false after any other view) and, for a root
+other than `v`, that the root does not view into the witness's store — reaching definitions
+(`use_analysis::function_defs`), not the dep list, which records only the last parse.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

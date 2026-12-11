@@ -468,7 +468,8 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 for as long as it still holds it, and the sentinel otherwise.  The witness
                 is maintained in the IR at every assignment — a mint points it; a view
                 releases it by STORE IDENTITY (`OpDistinctStore`) after the value is
-                computed, per O-Detach; a mint that reads the local releases the same way
+                computed, per O-Detach, and a rebind to null, which names no store,
+                releases it plainly; a mint that reads the local releases the same way
                 — and released at scope exit.  The local itself is never-free
                 (O-Override), and both backends translate the one fact (O-NoDiverge).  A
                 projection bound into such a local is always a VIEW: binding.md's
