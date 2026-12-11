@@ -542,7 +542,14 @@ impl Run<'_> {
                 _ => out = Some(offs),
             }
         }
-        out
+        // A live cascade also releases what a call's answer held in the store for its callee
+        // (`held_by_answer`): that store is a capture of the record the cascade drops.
+        out.map(|mut offs| {
+            if !offs.is_empty() {
+                offs.insert(super::HELD_SLOT);
+            }
+            offs
+        })
     }
 
     /// End the stores the slots `offs` of closure record `k` hold — a fn-ref's drop cascade
@@ -802,6 +809,124 @@ impl Run<'_> {
                 && info.has(LIVE)
             {
                 info.handed_by.insert(x);
+            }
+        }
+    }
+
+    /// Whether a store `pts` names holds, in a record's slot or through a record such a slot
+    /// names, a store of this frame live here or handed to the record that captured it: a closure's capture written into a payload the
+    /// function answers.  The caller's cascade of the answer releases it (`held_by_answer`).
+    pub(super) fn holds_own(st: &State, pts: &Pts) -> bool {
+        let mut seen: Vec<SKey> = Self::stores_of(pts);
+        let mut i = 0;
+        while i < seen.len() {
+            let r = seen[i];
+            i += 1;
+            // A fn field's record built in `r` (`field_captures`, by its variable), and the
+            // slots of a record that is `r` itself.
+            let fields = st
+                .field_captures
+                .iter()
+                .filter(|(w, _)| Self::pts(st, **w).contains(&Pt::Store(r)))
+                .map(|(_, caps)| caps);
+            for held in fields.chain(
+                st.slots
+                    .get(&r)
+                    .into_iter()
+                    .flat_map(|m| m.values().map(|v| &v.pts)),
+            ) {
+                for k in Self::stores_of(held) {
+                    if seen.contains(&k) {
+                        continue;
+                    }
+                    // Live, or handed to the record that captured it (`hold`).
+                    let info = info_of(st, k);
+                    if info.has(LIVE) || (info.has(HANDED) && !info.captured_by.is_empty()) {
+                        return true;
+                    }
+                    seen.push(k);
+                }
+            }
+        }
+        false
+    }
+
+    /// `@FR-L-CapOwn` at a call whose callee answers a store holding one it made (`holds`):
+    /// that held store is minted here, in a slot of each store the answer names, so the
+    /// answer's cascade (`<type>_OpDropAll`, `end_slots`) ends it and a path that frees the
+    /// answer without one leaves it live — a leak (loft#2873, an enum's drop that skipped
+    /// the variant holding a closure).  `LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.
+    pub(super) fn held_by_answer(&mut self, st: &mut State, node: &Value, d: u32, val: &Val) {
+        if !self.holds.contains(&d)
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ANSWER_HOLDS").is_some())
+        {
+            return;
+        }
+        let owners = Self::stores_of(&val.pts);
+        if owners.is_empty() {
+            return;
+        }
+        // A key of its own beside the call's answer site: the node's address plus one.
+        let site = self.site_at(
+            std::ptr::from_ref(node) as usize + 1,
+            super::Origin::Held(d),
+        );
+        let h = Self::fresh(st, site);
+        for k in owners {
+            st.slots.entry(k).or_default().insert(
+                super::HELD_SLOT,
+                Val {
+                    pts: [Pt::Store(h)].into(),
+                    corr: [h].into(),
+                },
+            );
+        }
+    }
+
+    /// Join what a return answers, `pts` in state `s`, into the function's answer.
+    pub(super) fn answer_with(&mut self, s: &State, pts: &Pts) {
+        self.answer.summary = self.answer.summary.join(self.summary_of(pts));
+        self.answer.holds |= Self::holds_own(s, pts);
+    }
+
+    /// The stores a call's answer `x` names holds for its callee (`held_by_answer`).
+    pub(super) fn held_in_answer(st: &State, x: u16) -> Vec<SKey> {
+        let mut out = Vec::new();
+        for k in Self::stores_of(&Self::pts(st, x)) {
+            if let Some(v) = st.slots.get(&k).and_then(|m| m.get(&super::HELD_SLOT)) {
+                for h in Self::stores_of(&v.pts) {
+                    if !out.contains(&h) {
+                        out.push(h);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// `@FR-L-CapOwn` — the free of `x`, whose store holds `held` for a callee: a held store
+    /// no path released before it (the answer's cascade, `end_slots`) is lost with the
+    /// record that held it.  A cascade that ran on some path is the release, since `x` is
+    /// null on the others (a guarded `if x { <T>_OpDropAll(x) }` before `OpFreeRef(x)`).
+    pub(super) fn end_held(&mut self, st: &mut State, x: u16, held: &[SKey]) {
+        for &h in held {
+            let Some(info) = st.stores.get_mut(&h) else {
+                continue;
+            };
+            if !info.has(LIVE) {
+                continue;
+            }
+            let never_ended = !info.has(ENDED);
+            info.status = (info.status & !LIVE) | ENDED;
+            info.live.clear();
+            info.alts.clear();
+            if never_ended {
+                let name = self.var_name(x);
+                self.find(
+                    "leak",
+                    h.site,
+                    format!("`{name}` is freed and no cascade released what its record holds"),
+                );
             }
         }
     }

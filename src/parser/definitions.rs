@@ -10699,10 +10699,18 @@ impl Parser {
             }
             // A variant is dispatched to exactly when it has a cascade of its own: for a drop,
             // the test that selects the variant's cascade (a fn field's closure record counts
-            // as a droppable field does, loft#2873).
+            // as a droppable field does, loft#2873).  `LOFT_NO_VARIANT_RELEASES_MEMBERS=1`
+            // dispatches only to a variant with a droppable field or vector, which leaks what a
+            // variant's closure captured: the switch the store records' checker is held to.
             let releases = match hook {
-                Hook::Drop => self.record_releases_members(v),
-                Hook::Copy => {
+                Hook::Drop
+                    if !crate::env_once!(
+                        std::env::var_os("LOFT_NO_VARIANT_RELEASES_MEMBERS").is_some()
+                    ) =>
+                {
+                    self.record_releases_members(v)
+                }
+                Hook::Drop | Hook::Copy => {
                     !self.cascade_fields_for(hook, v).is_empty()
                         || !self.cascade_vectors_for(hook, v).is_empty()
                 }

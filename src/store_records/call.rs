@@ -221,7 +221,13 @@ impl Run<'_> {
                         let v = Self::read(&st, x);
                         Self::hand_on_var(&mut st, Some(x), &v);
                     } else {
+                        let held = if name == "OpFreeRef" {
+                            Self::held_in_answer(&st, x)
+                        } else {
+                            Vec::new()
+                        };
                         self.end(&mut st, x, &name, true);
+                        self.end_held(&mut st, x, &held);
                     }
                 }
             }
@@ -1355,8 +1361,47 @@ impl Run<'_> {
                 });
             if let Some(merged) = merged {
                 for k in Self::stores_of(&Self::pts(&s, dst)) {
-                    s.slots.insert(k, merged.clone());
+                    // The stores a call's answer held (`held_by_answer`) stay with the
+                    // destination's store beside the copy's: a vector's store holds what each
+                    // element copied into it brought.
+                    let mut slots = merged.clone();
+                    if let Some(before) = s.slots.get(&k).and_then(|m| m.get(&super::HELD_SLOT)) {
+                        let held = slots.entry(super::HELD_SLOT).or_default();
+                        held.pts.extend(before.pts.iter().copied());
+                        held.corr.clear();
+                    }
+                    s.slots.insert(k, slots);
                     super::pairs::forget_store(&mut s, k);
+                }
+            }
+        }
+        // …and what a call's answer held for its callee (`held_by_answer`) moves with the copy to
+        // the destination's store, a field's or an element's host included, and the place an
+        // overwrite's block ends in (`{ <release the displaced closure>; g.h }`): the copy
+        // takes the record's captures over, and the source is freed bare.
+        let place = args.get(1).map(|a| match a.unspan() {
+            Value::Block(b) => b.operators.last().unwrap_or(a),
+            _ => a,
+        });
+        if d == ops.copy_record
+            && let (Some(src), Some(dst)) = (Self::first_var(args, 0), self.holder_root(place))
+        {
+            let held = Self::held_in_answer(&s, src);
+            if !held.is_empty() {
+                for k in Self::stores_of(&Self::pts(&s, src)) {
+                    if let Some(m) = s.slots.get_mut(&k) {
+                        m.remove(&super::HELD_SLOT);
+                    }
+                }
+                for k in Self::stores_of(&Self::pts(&s, dst)) {
+                    let into = s
+                        .slots
+                        .entry(k)
+                        .or_default()
+                        .entry(super::HELD_SLOT)
+                        .or_default();
+                    into.pts.extend(held.iter().map(|h| Pt::Store(*h)));
+                    into.corr.clear();
                 }
             }
         }
@@ -2063,6 +2108,7 @@ impl Run<'_> {
                 }
             }
         };
+        self.held_by_answer(&mut s, node, d, &val);
         // A callee that fills a hidden buffer gives the store it answers new content, with a
         // lease of its own: a hook run on the value it held before settles nothing now.
         let function = &self.data.def(self.d_nr).variables;

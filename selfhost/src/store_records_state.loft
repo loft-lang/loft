@@ -860,6 +860,19 @@ pub fn uncover_all(st: State, pts: vector<Pt>) {
 
 // ── `Run` recording & basic state reads/writes ──
 
+// port: store_records.rs fn site_at — the site of the store a call's answer holds for callee `d`
+// (`held_by_answer`), a key of its own beside the call's answer site.
+pub fn add_held_site(r: Run, nid: integer, d: integer) -> integer {
+  if nid >= 0 && nid < len(r.held_site_of) && r.held_site_of[nid]! >= 0 {
+    return r.held_site_of[nid]!;
+  }
+  s = add_site(r, -1, OR_HELD, d);
+  if nid >= 0 && nid < len(r.held_site_of) {
+    r.held_site_of[nid] = s;
+  }
+  s
+}
+
 pub fn add_site(r: Run, nid: integer, origin_kind: integer, origin_nr: integer) -> integer {
   if nid >= 0 && nid < len(r.site_of) {
     existing = r.site_of[nid]!;
@@ -1050,8 +1063,10 @@ pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
     has_out = true;
     out = offs;
   }
+  // A live cascade also releases what a call's answer held in the store for its callee
+  // (`held_by_answer`): that store is a capture of the record the cascade drops.
   if has_out {
-    return out;
+    return if len(out) > 0 { iset_add(out, HELD_SLOT) } else { out };
   }
   rec_tp = closure_site_known_type(r, site);
   if rec_tp < 0 {
@@ -1064,7 +1079,8 @@ pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
       if dd < 0 || len(r.b.data.definitions[dd]!.code) == 0 {
         return [];
       }
-      return drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref);
+      offs = drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref);
+      return if len(offs) > 0 { iset_add(offs, HELD_SLOT) } else { offs };
     }
   }
   null

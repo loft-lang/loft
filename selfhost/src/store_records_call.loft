@@ -324,7 +324,9 @@ fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
       dropped = nm == "OpFreeRef" && free_not_emitted(r, xv!);
       text_of_member = d == r.ops.text_free && xv! >= MEMBER_BASE;
       if !dropped && !text_of_member {
+        held: vector<integer> = if nm == "OpFreeRef" { held_in_answer(st, xv!) } else { [] };
         end_var(r, st, xv!, nm, true);
+        end_held(r, st, xv!, held);
       }
     }
     return st;
@@ -1216,8 +1218,50 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       }
       if has_merged {
         for dk in stores_of(state_pts(s, dv!)) {
-          s.slots = store_slots_put(s.slots, dk, [for x in merged_svs { x }]);
+          // The stores a call's answer held stay with the destination's store beside the
+          // copy's: a vector's store holds what each element copied into it brought.
+          nsv = [for x in merged_svs { x }];
+          dsm = slot_map_get(s.slots, dk);
+          before = if dsm != null { slot_val_get(dsm!, HELD_SLOT) } else { null };
+          if before != null {
+            cur = slot_val_get(nsv, HELD_SLOT);
+            cur_pts: vector<Pt> = if cur != null { cur!.pts } else { [] };
+            nsv = slot_val_put(nsv, HELD_SLOT, Val { pts: pts_union(cur_pts, before!.pts), corr: [] });
+          }
+          s.slots = store_slots_put(s.slots, dk, nsv);
           store_records_pairs::forget_store(s, dk);
+        }
+      }
+    }
+    // …and what a call's answer held for its callee moves with the copy to the destination's
+    // store, a field's or an element's host included, and the place an overwrite's block ends
+    // in: the copy takes the record's captures over, and the source is freed bare.
+    place: ir::Node? = if len(args) > 1 {
+      match binds::unspan_node(args[1]!) {
+        NdBlock { block } => {
+          ops_b = block[0]!.operators;
+          if len(ops_b) > 0 { ops_b[len(ops_b) - 1]! } else { args[1]! }
+        }
+        _ => args[1]!,
+      }
+    } else {
+      null
+    };
+    hdst = holder_root(r, place);
+    if sv != null && hdst != null {
+      held = held_in_answer(s, sv!);
+      if len(held) > 0 {
+        for k in stores_of(state_pts(s, sv!)) {
+          sm = slot_map_get(s.slots, k);
+          if sm != null {
+            s.slots = store_slots_put(s.slots, k, [for x in sm! if x.off != HELD_SLOT { x }]);
+          }
+        }
+        for k in stores_of(state_pts(s, hdst!)) {
+          sm = slot_map_get(s.slots, k) ?? [];
+          cur = slot_val_get(sm, HELD_SLOT);
+          cur_pts: vector<Pt> = if cur != null { cur!.pts } else { [] };
+          s.slots = store_slots_put(s.slots, k, slot_val_put(sm, HELD_SLOT, Val { pts: pts_union(cur_pts, [for h in held { pt_store(h) }]), corr: [] }));
         }
       }
     }
@@ -1606,6 +1650,27 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       Val { pts: pts, corr: [nk] }
     }
   };
+  held_by_answer(r, s, call_nid, d, val);
   call_write_backs(r, s, call_nid, d, args, arg_nids);
   StepOut { st: s, val: val }
+}
+
+// port: ends.rs fn held_by_answer — `@FR-L-CapOwn` at a call whose callee answers a store
+// holding one it made (`holds`): that held store is minted here, in a slot of each store the
+// answer names, so the answer's cascade ends it and a free of the answer without one leaves it
+// lost (loft#2873).  `LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.
+fn held_by_answer(r: Run, st: State, nid: integer, d: integer, val: Val) {
+  if d < 0 || d >= len(r.holds) || !r.holds[d]! || env_on("LOFT_RECORDS_NO_ANSWER_HOLDS") {
+    return;
+  }
+  owners = stores_of(val.pts);
+  if len(owners) == 0 {
+    return;
+  }
+  site = add_held_site(r, nid, d);
+  h = fresh_store(st, site);
+  for k in owners {
+    sm = slot_map_get(st.slots, k) ?? [];
+    st.slots = store_slots_put(st.slots, k, slot_val_put(sm, HELD_SLOT, Val { pts: [pt_store(h)], corr: [h] }));
+  }
 }

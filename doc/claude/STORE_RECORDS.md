@@ -250,6 +250,16 @@ A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { 
 `Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
 releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
 leaves every factory-shared store unowned by any fn-ref).
+A callee's answer may hold a store the callee made: a closure in a field or a payload of the
+record it answers captured it (`fn mk() -> E { v = […]; F { f: fn() -> integer { len(v) } } }`).
+Its records say so (`LOFT_STORE_TABLE` prints `holding a store it made`), and each caller mints
+that store at the call, in a slot of every store the answer names (`Run::held_by_answer`).  A
+record copy moves it to the copy's store, a field's or an element's host included.  A cascade
+of a store holding it — the answer type's `_OpDropAll`, or a closure record's — ends it, and a
+free of the answer before any path ended it is a leak (`Run::end_held`): an enum drop that skips
+the variant holding the closure (`LOFT_NO_VARIANT_RELEASES_MEMBERS=1`, cell
+`L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant`).
+`LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.
 A finding names the source line it was first seen at, and a re-free or a use after the end names
 the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  Which statement
 of a block is its value is one reading shared with the C writer
@@ -909,15 +919,6 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
       file it under the call site's role, joined with pass one's freed store, and the identity
       test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
-  - *A closure record a callee built, released by the caller* — cell
-    `L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant`.  No switch
-    re-creates it (the cure is the enum's cascade dispatching to the variant,
-    `record_releases_members`); with a build of the commit before the cure,
-    `own_sweep.py --loft <that build> --cell <cell>` reads **MISS** (leak).  The captured
-    store was made by the callee that built the variant (`e = mk()`), and a callee's summary
-    names the store it answers, never what that store's records hold.  Owed: a summary of the
-    stores a callee's answer holds through its closure records, read at the call, and the
-    cell reading CAUGHT on that build.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.

@@ -1538,9 +1538,11 @@ fn clone_run_for_shadow(r: Run) -> Run {
     defs: r.defs,
     summaries: r.summaries,
     has_summary: r.has_summary,
+    holds: r.holds,
     d_nr: r.d_nr,
     sub_size: r.sub_size,
     site_of: [for x in r.site_of { x }],
+    held_site_of: [for x in r.held_site_of { x }],
     sites: [for sr in r.sites {
       SiteRec {
         origin_kind: sr.origin_kind,
@@ -1561,6 +1563,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     reminted: [for rm in r.reminted { rm }],
     distinct_guards: [for dg in r.distinct_guards { dg }],
     answer: r.answer,
+    answer_holds: r.answer_holds,
     imprecise: r.imprecise,
     traced: false,
     facts_enabled: r.facts_enabled,
@@ -2155,6 +2158,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         _ => null,
       };
       r.answer = summary_join(r.answer, summary_of(r, value.pts));
+      r.answer_holds = r.answer_holds || holds_own(s, value.pts);
       returned_after_drop(r, s, value, xv);
       check_leaving(r, s, value, xv);
       hand_on_var(s, xv, value);

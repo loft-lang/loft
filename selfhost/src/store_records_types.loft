@@ -55,6 +55,12 @@ pub const OR_MINT_INTO = 2;
 pub const OR_CALL = 3;
 pub const OR_COPY = 4;
 pub const OR_PLACE = 5;
+// A store a call's answer holds for its callee (`held_by_answer`).
+pub const OR_HELD = 6;
+
+// The slot such a store sits in, in each store the answer names: no field's offset, and not
+// -2147483648, an unknown offset.
+pub const HELD_SLOT = -2147483647;
 
 // `Summary` kinds.
 pub const SUM_BOTTOM = 0;
@@ -845,9 +851,11 @@ pub struct Run {
   pub defs: own::Defs,
   pub summaries: vector<Summary>,
   pub has_summary: vector<boolean>,
+  pub holds: vector<boolean>,
   pub d_nr: integer,
   pub sub_size: vector<integer>,
   pub site_of: vector<integer>,
+  pub held_site_of: vector<integer>,
   pub sites: vector<SiteRec>,
   pub findings: vector<Finding>,
   pub line: integer,
@@ -856,6 +864,7 @@ pub struct Run {
   pub reminted: vector<integer>,
   pub distinct_guards: vector<integer>,
   pub answer: Summary,
+  pub answer_holds: boolean,
   pub imprecise: boolean,
   pub traced: boolean,
   pub facts_enabled: boolean,

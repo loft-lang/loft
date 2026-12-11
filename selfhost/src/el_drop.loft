@@ -483,10 +483,22 @@ fn record_releases_members(e: el::El, t: integer, h: Hook) -> boolean {
 
 // `cascade_variants`: the variants of enum `t` with a cascade of their own, in definition order.
 // A variant with nothing to release gets no arm, so a unit-only enum makes no cascade.
+// `LOFT_NO_VARIANT_RELEASES_MEMBERS=1` dispatches a drop only to a variant with a droppable field
+// or vector, which leaks what a variant's closure captured: the switch the store records'
+// checker is held to.
 fn cascade_variants(e: el::El, t: integer, h: Hook) -> vector<integer> {
   r: vector<integer> = [];
+  narrow = !h.forward && env_variable("LOFT_NO_VARIANT_RELEASES_MEMBERS") != null;
   for v in e.b.data.definitions {
-    if v.def_type == el::DT_ENUM_VALUE && v.parent == t && v.known_type != el::NO_TYPE && variant_number(e, t, v#index) > 0 && record_releases_members(e, v#index, h) {
+    if v.def_type != el::DT_ENUM_VALUE || v.parent != t || v.known_type == el::NO_TYPE || variant_number(e, t, v#index) <= 0 {
+      continue;
+    }
+    releases = if narrow {
+      len(cascade_fields(e, v#index, h)) > 0 || len(cascade_vectors(e, v#index, h)) > 0
+    } else {
+      record_releases_members(e, v#index, h)
+    };
+    if releases {
       r += [v#index];
     }
   }

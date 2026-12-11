@@ -68,6 +68,10 @@ struct SKey {
     older: bool,
 }
 
+/// The slot a store the callee made sits in, in each store a call's answer names
+/// (`Run::held_by_answer`): no field's offset, and not `i32::MIN`, an unknown offset.
+const HELD_SLOT: i32 = i32::MIN + 1;
+
 /// The statuses a store may have, as bits.
 const ABSENT: u8 = 1;
 const LIVE: u8 = 2;
@@ -899,6 +903,39 @@ enum Origin {
     /// `OpPlaceRecord` with a null host: the record is the root of a fresh store, which
     /// `OpFreeRecordIn` releases whole (`@FR-R-Place`).
     Place,
+    /// A store the answer of a call to this function holds in a record's slot, which the
+    /// callee made (`Run::held_by_answer`).
+    Held(u32),
+}
+
+/// What one run of a function answers: its summary, and whether some return answers a store
+/// whose slots hold a store the function made (`Run::holds`).
+#[derive(Clone, Copy)]
+struct Answer {
+    summary: Summary,
+    holds: bool,
+}
+
+/// Join one run's answer into the fixpoint's state (`analyse_all`): whether either changed.  An
+/// imprecise run answers `Unknown` and holds nothing it can name.
+fn settle(
+    sum: &mut BTreeMap<u32, Summary>,
+    holds: &mut BTreeSet<u32>,
+    d: u32,
+    answer: Answer,
+    imprecise: bool,
+) -> bool {
+    let new = if imprecise {
+        Summary::Unknown
+    } else {
+        sum[&d].join(answer.summary)
+    };
+    let mut changed = new != sum[&d];
+    sum.insert(d, new);
+    if answer.holds && !imprecise && holds.insert(d) {
+        changed = true;
+    }
+    changed
 }
 
 /// A function's answer, as its callers see it.
@@ -1104,6 +1141,10 @@ struct Run<'a> {
     data: &'a Data,
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
+    /// `@FR-L-CapOwn` — the functions whose answer holds, in a record's slot, a store the
+    /// function made (a closure's capture in a returned payload): the caller's cascade of the
+    /// answer is what releases it (`Run::held_by_answer`).
+    holds: &'a BTreeSet<u32>,
     d_nr: u32,
     /// `@PLN239` P1c — the closure records of a Confined or OneHolder build: no other name
     /// takes one over, so a null one holds nothing in its slots (`decide.rs`).
@@ -1141,7 +1182,7 @@ struct Run<'a> {
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
     /// The function's answer, joined over every return.
-    answer: Summary,
+    answer: Answer,
     /// The analysis lost track somewhere (a construct it does not follow, or its budget):
     /// the function draws no findings and answers `Unknown`.
     imprecise: bool,
@@ -1273,7 +1314,12 @@ impl Run<'_> {
     }
 
     fn site(&mut self, node: &Value, origin: Origin) -> u32 {
-        let key = std::ptr::from_ref(node) as usize;
+        self.site_at(std::ptr::from_ref(node) as usize, origin)
+    }
+
+    /// [`Self::site`] by a key of the caller's choosing: an IR node's address, or one beside
+    /// it for a second store the same node makes.
+    fn site_at(&mut self, key: usize, origin: Origin) -> u32 {
         if let Some(&s) = self.site_of.get(&key) {
             return s;
         }
@@ -1627,6 +1673,7 @@ fn run_fn<'a>(
     data: &'a Data,
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
+    holds: &'a BTreeSet<u32>,
     d_nr: u32,
 ) -> Run<'a> {
     let def = data.def(d_nr);
@@ -1653,6 +1700,7 @@ fn run_fn<'a>(
         data,
         ops,
         summaries,
+        holds,
         d_nr,
         plain_records,
         site_of: BTreeMap::new(),
@@ -1665,7 +1713,10 @@ fn run_fn<'a>(
         field_views: BTreeMap::new(),
         escape_moved: BTreeSet::new(),
         distinct_guards: Vec::new(),
-        answer: Summary::Bottom,
+        answer: Answer {
+            summary: Summary::Bottom,
+            holds: false,
+        },
         imprecise: false,
         in_field_reset: 0,
         in_walk_switch: 0,
@@ -1782,7 +1833,7 @@ fn run_fn<'a>(
     closure_records(data, vars, &body, &mut run.fn_record, &mut run.leaving);
     run.own_moved_params(&mut st);
     if let Some((mut s, value)) = run.eval(&body, st) {
-        run.answer = run.answer.join(run.summary_of(&value.pts));
+        run.answer_with(&s, &value.pts);
         run.leaving(&s, &value, Run::tail_var(&body));
         Run::hand_on(&mut s, &value);
         run.exit(&mut s, "the end of the function");
@@ -1997,6 +2048,7 @@ fn analyse_all(
     data: &Data,
     ops: &Ops,
     sum: &mut BTreeMap<u32, Summary>,
+    holds: &mut BTreeSet<u32>,
 ) -> BTreeMap<u32, (Vec<String>, bool, ShapeOut)> {
     let fns: Vec<u32> = (0..data.definitions())
         .filter(|&d| is_analysed(data, d))
@@ -2018,7 +2070,7 @@ fn analyse_all(
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
                 let (answer, imprecise, lines, shape) = {
-                    let run = run_fn(data, ops, sum, d);
+                    let run = run_fn(data, ops, sum, holds, d);
                     let mut shape = shape_out(&run);
                     let mut lines: Vec<String> = Vec::new();
                     let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
@@ -2070,15 +2122,7 @@ fn analyse_all(
                     }
                     slow.push((us, d));
                 }
-                let new = if imprecise {
-                    Summary::Unknown
-                } else {
-                    sum[&d].join(answer)
-                };
-                if new != sum[&d] {
-                    sum.insert(d, new);
-                    changed = true;
-                }
+                changed |= settle(sum, holds, d, answer, imprecise);
                 found.insert(d, (lines, imprecise, shape));
             }
             if !changed {
@@ -2109,7 +2153,8 @@ fn analyse_all(
 pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
-    let found = analyse_all(data, &ops, &mut sum);
+    let mut holds = BTreeSet::new();
+    let found = analyse_all(data, &ops, &mut sum, &mut holds);
     let mut out = Vec::new();
     for (d, (lines, imprecise, shape)) in &found {
         if !imprecise {
@@ -2139,7 +2184,7 @@ pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
     let found = {
         let ops = Ops::new(data);
         let mut sum = BTreeMap::new();
-        analyse_all(data, &ops, &mut sum)
+        analyse_all(data, &ops, &mut sum, &mut BTreeSet::new())
     };
     shapes::set_facts(false);
     found
@@ -2206,7 +2251,8 @@ pub fn observe(data: &Data) {
     }
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
-    let found = analyse_all(data, &ops, &mut sum);
+    let mut holds = BTreeSet::new();
+    let found = analyse_all(data, &ops, &mut sum, &mut holds);
     let mut reds = 0usize;
     let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed, mut vetoed) =
         (0usize, 0, 0, 0, 0);
@@ -2219,7 +2265,7 @@ pub fn observe(data: &Data) {
             continue;
         }
         if shown {
-            let run = run_fn(data, &ops, &sum, d);
+            let run = run_fn(data, &ops, &sum, &holds, d);
             print_records(&run, &name, sum[&d]);
         }
         if check && let Some((lines, false, _)) = found.get(&d) {
@@ -2297,6 +2343,11 @@ fn site_label(run: &Run, site: u32) -> String {
                 let f = f.strip_prefix("n_").unwrap_or(f);
                 format!("[the store `{f}(…)` answers{at}] ")
             }
+            Some(Origin::Held(d)) => {
+                let f = run.data.def(*d).name();
+                let f = f.strip_prefix("n_").unwrap_or(f);
+                format!("[a store the answer of `{f}(…)` holds{at}] ")
+            }
             None => String::new(),
         };
     }
@@ -2307,13 +2358,24 @@ fn site_label(run: &Run, site: u32) -> String {
         Some(Origin::Call(d)) => {
             format!("[store #{site}, answered by {}] ", run.data.def(*d).name())
         }
+        Some(Origin::Held(d)) => {
+            format!(
+                "[store #{site}, held by the answer of {}] ",
+                run.data.def(*d).name()
+            )
+        }
         None => String::new(),
     }
 }
 
 fn print_records(run: &Run, name: &str, sum: Summary) {
     eprintln!(
-        "[stores] fn {name}: answers {sum:?}{}",
+        "[stores] fn {name}: answers {sum:?}{}{}",
+        if run.answer.holds {
+            ", holding a store it made"
+        } else {
+            ""
+        },
         if run.imprecise {
             " (imprecise: no findings)"
         } else {
@@ -2438,7 +2500,7 @@ mod tests {
         p.data.definitions[d as usize].code = code;
         let ops = Ops::new(&p.data);
         let mut sum = BTreeMap::new();
-        analyse_all(&p.data, &ops, &mut sum)
+        analyse_all(&p.data, &ops, &mut sum, &mut BTreeSet::new())
             .remove(&d)
             .map(|(lines, _, _)| lines)
             .unwrap_or_default()

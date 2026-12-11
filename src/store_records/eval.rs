@@ -347,7 +347,7 @@ impl Run<'_> {
                 if let Value::Var(x) = val.unspan() {
                     self.use_var(&s, *x, "the return");
                 }
-                self.answer = self.answer.join(self.summary_of(&value.pts));
+                self.answer_with(&s, &value.pts);
                 let x = match val.unspan() {
                     Value::Var(x) => Some(*x),
                     _ => None,
