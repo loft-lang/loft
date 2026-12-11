@@ -387,12 +387,64 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
       continue;
     }
     owner = adoption_owner_index(s, b, f, g);
+    // loft#2764 — the borrow marker is the record TYPE's, so a member sharing the owner's type
+    // and slot (a fn field's union record) cannot be demoted alone: the owner would stop
+    // releasing too.  Every member borrows, and the frame keeps its own release
+    // (`shared_slot_keeps_frame_release`).
+    shared = shared_owner_slot(g, owner);
     for i in 0..len(g.locals) {
-      if i != owner {
+      if i != owner || shared {
         borrowed += [g.records[i]! * 65536 + g.attrs[i]!];
       }
     }
   }
+}
+
+// port: capture_adoption.rs fn shared_owner_slot — `@FR-L-CapOwn` (loft#2764): does another
+// member of an adopting group share the owner's record TYPE and capture slot?  Two closures
+// written into one fn field share its union record, and the borrow marker is the type's:
+// demoting one demotes the owner as well.  `LOFT_NO_SHARED_SLOT_FRAME_RELEASE=1` answers no.
+pub fn shared_owner_slot(g: Adopters, owner: integer) -> boolean {
+  if env_variable("LOFT_NO_SHARED_SLOT_FRAME_RELEASE") != null {
+    return false;
+  }
+  for i in 0..len(g.locals) {
+    if i != owner && g.records[i]! == g.records[owner]! && g.attrs[i]! == g.attrs[owner]! {
+      return true;
+    }
+  }
+  false
+}
+
+// port: capture_adoption.rs fn group_every_record_leaves
+fn group_every_record_leaves(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: Adopters) -> boolean {
+  for local in g.locals {
+    if !record_store_leaves_frame(s, b, f, local) {
+      return false;
+    }
+  }
+  true
+}
+
+// port: capture_adoption.rs fn shared_slot_keeps_frame_release — `@FR-L-CapOwn` (loft#2764): does
+// the frame keep its own release of `v`, because the records that adopted it form a group no
+// single member can own (`shared_owner_slot`)?  Then every member borrows.
+pub fn shared_slot_keeps_frame_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer) -> boolean {
+  nm = scope_fn::name(f, v);
+  for g in capture_store_adopters(b, f, builds).groups {
+    if len(g.locals) < 2 || group_is_pairwise_exclusive(s.def_code, g) || group_every_record_leaves(s, b, f, g)
+      || group_leaver_is_per_run(s, b, f, g) || !shared_owner_slot(g, adoption_owner_index(s, b, f, g)) {
+      continue;
+    }
+    for i in 0..len(g.locals) {
+      at = scope_capture_builds::capture_name(b, g.records[i]!, g.attrs[i]!);
+      av = scope_fn::var(f, at);
+      if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 // port: backings.rs fn rotated_through_buffers — does the frame rotate `c` through its call
@@ -1195,7 +1247,13 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
     if group_is_pairwise_exclusive(s.def_code, g) || group_leaver_is_per_run(s, b, f, g) {
       owners = [for x in g.locals { x#index }];
     } else {
-      owners = [adoption_owner_index(s, b, f, g)];
+      owner = adoption_owner_index(s, b, f, g);
+      // loft#2764 — a group whose owner shares its type and slot owns nothing: every member
+      // borrows and the frame releases the store itself.
+      if shared_owner_slot(g, owner) && !group_every_record_leaves(s, b, f, g) {
+        continue;
+      }
+      owners = [owner];
     }
     locals: vector<integer> = [];
     for o in owners {

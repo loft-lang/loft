@@ -664,7 +664,8 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     || (len(dep) == 1 && dep[0] == v && scope_fn::is_keyed(scope_fn::tp(f, v)));
   // #323 — a captured heap store is OWNED by the closure record that adopted it
   // (`capture_adoption_owns_free`): its cascade is the release, so the frame's is suppressed.
-  captured_ref = scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v);
+  captured_ref = scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v)
+    && !scope_capture_adoption::shared_slot_keeps_frame_release(s, b, f, s.capture_build_backing, v);
   emit = (owns || is_work_ref) && !leaves_frame && !scope_fn::is_skip_free(f, v) && !scope_fn::has(s.free_transferred, v) && !captured_ref;
   // The identity-decided release of a local the returned argument may hold
   // (`promoted_by_identity` above): `OpFreeRefIfDistinct(v, ret)` frees it on the exits where
