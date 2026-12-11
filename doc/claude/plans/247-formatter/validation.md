@@ -90,7 +90,7 @@ rule in FORMATTER.md, a golden test, and a verdict on its class.
 is built as a variant of the formatter and run over the trees — or, when a run over all of
 them passes a few minutes, over a subset shown to have the proportions of the whole — so the
 ruling is made on what each one changes and costs; and each premise the recommendation rests on is probed, not
-stated.  `Q1`–`Q4` are prepared this way; the comment rulings are still
+stated.  `Q1`–`Q5` are prepared this way; `Q10`, `Q11` and the comment rulings are still
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
@@ -136,20 +136,25 @@ others and reports whether the two rules fit that structure.
   rewrites them (the enum's bounds 492, four elements of four fields 72, a 60-column vector
   547).  The alternatives measured: [q3-vectors-of-literals.md](q3-vectors-of-literals.md).
 - **`Q4` — a one-line function body and a one-line struct definition: always broken?**
-  *Recommended, a body: a lambda or an operator whose body is one value stays on one line
-  when it fits; a named `fn` is always broken.*  The trees write it so: a named `fn` of one
+  **Ruled (owner, 2026-12-11), a body: a lambda or an operator whose body is one value stays
+  on one line when it fits; a named `fn` is always broken.**  The trees write it so: a named `fn` of one
   value is broken 1,162 times against 117, a lambda of one value is on its line 36 times of
   36, and the standard library writes an operator's one value on its line (which makes `D6`
-  a rule, not a defect).  *Recommended, a struct: the enum's rule with a bound of one
-  field* — the best bound for `selfhost/` and `lib/` (873 of 1,084 as written against 808
+  a rule, not a defect).  **Ruled, a struct: the enum's rule with a bound of one
+  field** — the best bound for `selfhost/` and `lib/` (873 of 1,084 as written against 808
   now); two fields is the best only when `tests/` is counted, and puts 223 two-field
   structs of the code on one line.  The alternatives measured, on a subset of 161 files
   with the whole-tree figures counted from the source:
   [q4-bodies-and-definitions.md](q4-bodies-and-definitions.md).
-- **`Q5` — which files are the exemplars?**  Files the owner considers well laid out, that
-  must come through unchanged.  *Recommended: start from `default/03_text.loft`,
-  `04_stacktrace.loft`, `06_json.loft` and `07_reflect.loft`, the four standard-library
-  files the formatter leaves as they are, and add a file each time a ruling is made.*
+- **`Q5` — which files are the exemplars?**  Files that must come through unchanged.
+  *Recommended: the list is measured — every file the formatter leaves unchanged is an
+  exemplar and stays one, kept in a file that only grows — and a file the owner names is
+  added to it as a target.*  With `Q1`–`Q4` in one variant that list is 8 files of the code
+  that is not a test (1,083 lines).  The first recommendation, the four standard-library
+  files the formatter left unchanged, is withdrawn: `Q1` changes `default/03_text.loft` in
+  6 places.  The same run is the first of the rulings together: they halve what the
+  formatter changes in `selfhost/src` (26,300 hunks to 13,094) and add a little in
+  `default/`, `lib/` and `tools/` (1,461 to 1,661): [q5-exemplars.md](q5-exemplars.md).
 - **`Q10` — a variant, literal or call too wide for the line: one field per line, or fields
   packed to the width?**  Found while measuring `Q2`: `selfhost/src/syntax.loft` `Syn` goes
   from 115 lines to 289 because 28 variants pass 100 columns and each is broken a field per
