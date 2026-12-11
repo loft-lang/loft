@@ -1099,6 +1099,7 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   }
   confined = scope_closure_keep::pass_confined_records(b, f, s.def_code);
   store_live_nr = scope_fn::def_nr(b, "OpStoreLive");
+  valid: vector<AdoptedRec> = [];
   for ad in adopted {
     is_conf = match scope_fn::base(scope_fn::tp(f, ad.big)) {
       TyReference { n: rec } => scope_fn::has(confined, rec),
@@ -1112,13 +1113,87 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
     if big_at <= 0 || r_at < 0 || !hook_of_var(ls[big_at - 1]!, ad.big) {
       continue;
     }
-    slot = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: ad.big }, ir::NdInt { n: ad.off }] };
-    hand_over = ir::NdIf {
-      cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: ad.r }, slot] },
-      t: ir::NdNull,
-      f: scope_fn::v_set(ad.r, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
-    };
-    live = ir::NdCall { def_nr: store_live_nr, args: [ir::NdVar { n: ad.big }] };
-    scope_scan::insert_node(ls, big_at - 1, ir::NdIf { cond: live, t: hand_over, f: ir::NdNull });
+    valid += [ad];
   }
+  if len(valid) == 0 {
+    return;
+  }
+  // `LOFT_NO_CAPTURED_STAND_DOWN_ORDER=1` keeps each stand-down at `big`'s own hook.
+  if env_variable("LOFT_NO_CAPTURED_STAND_DOWN_ORDER") != null {
+    for ad in valid {
+      big_at = plain_free_at(s, ls, ad.big);
+      if big_at > 0 && hook_of_var(ls[big_at - 1]!, ad.big) {
+        scope_scan::insert_node(ls, big_at - 1, record_stand_down_stmt(s, store_live_nr, ad));
+      }
+    }
+    return;
+  }
+  // `@FR-L-CapOwn`, `@FR-H-FreeTwice` — order innermost-first (read-before-null): an entry
+  // `(big, _, r)` writes `r = null`, so an inner entry `(r, _, inner)` that still reads `r` runs
+  // before `r` is nulled; and every stand-down runs ahead of the earliest cascade or free of any
+  // participating record.
+  ordered: vector<AdoptedRec> = [];
+  while len(valid) > 0 {
+    pos = 0;
+    found = false;
+    for ad in valid {
+      if !found {
+        inner = false;
+        for o in valid {
+          if o.big == ad.r {
+            inner = true;
+          }
+        }
+        if !inner {
+          pos = ad#index;
+          found = true;
+        }
+      }
+    }
+    ordered += [valid[pos]!];
+    rest: vector<AdoptedRec> = [];
+    for ad in valid {
+      if ad#index != pos {
+        rest += [ad];
+      }
+    }
+    valid = rest;
+  }
+  first_at = -1;
+  for ad in ordered {
+    for x in [ad.big, ad.r] {
+      p = stand_down_entry_at(s, ls, x);
+      if p >= 0 && (first_at < 0 || p < first_at) {
+        first_at = p;
+      }
+    }
+  }
+  if first_at < 0 {
+    first_at = 0;
+  }
+  for ad in ordered {
+    scope_scan::insert_node(ls, first_at + ad#index, record_stand_down_stmt(s, store_live_nr, ad));
+  }
+}
+
+// Where `x`'s release starts in `ls`: its plain free, or the hook just ahead of it; -1 for none.
+fn stand_down_entry_at(s: scope_scan::Scopes, ls: vector<ir::Node>, x: integer) -> integer {
+  p = plain_free_at(s, ls, x);
+  if p > 0 && hook_of_var(ls[p - 1]!, x) {
+    p -= 1;
+  }
+  p
+}
+
+// port: get_free_vars.rs fn record_stand_down_stmt — while `big` is live, null `r` where `big`'s
+// slot holds `r`'s store: `big`'s cascade is that store's one release.
+fn record_stand_down_stmt(s: scope_scan::Scopes, store_live_nr: integer, ad: AdoptedRec) -> ir::Node {
+  slot = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: ad.big }, ir::NdInt { n: ad.off }] };
+  hand_over = ir::NdIf {
+    cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: ad.r }, slot] },
+    t: ir::NdNull,
+    f: scope_fn::v_set(ad.r, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
+  };
+  live = ir::NdCall { def_nr: store_live_nr, args: [ir::NdVar { n: ad.big }] };
+  ir::NdIf { cond: live, t: hand_over, f: ir::NdNull }
 }
