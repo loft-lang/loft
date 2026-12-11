@@ -78,6 +78,7 @@ its class is counted again.
 | `D4` | A one-line block of several statements is broken, and its statements stay together on one line. | `selfhost/front/cells/a-lambda-appends-to-a-captured-vector.loft:9` |
 | `D5` | A continuation line is indented as a new statement. | `selfhost/src/bgen.loft:1383` |
 | `D6` | An `operator` body stays inline where the same `fn` body is broken. | `tests/scripts/the-reference-bounds-permit-what-it-lists.loft:37` |
+| `D7` | An element that spans lines shares a line with the element after it, or with the other fields of a literal the formatter broke: `}), 2];`, `p: P { a: 1 }, v: [], n: apply(⏎`.  85 places in formatted `selfhost/`, `lib/`, `default/` and `tools/`.  The cause: a container is taken to fit when the characters of its inline form, line ends included, are within the width (`render_container`), so the same call is kept or broken by how long its closure's body is. | `selfhost/src/el_ex_deliver.loft:1801`, `selfhost/src/cgen_clibs.loft:300` (formatted) |
 
 ## Rulings the owner makes
 
@@ -97,6 +98,13 @@ that keeps something inline states the kind of element, a bound on their number,
 width last.  `Q1` as ruled has that shape (a block that holds one value and no statement).
 Every alternative prepared for `Q2`–`Q4` and `Q10` that keeps something inline is stated
 that way, with the bounds read from how the trees are written.
+
+**An element that is more than one line by nature breaks what holds it (owner,
+2026-12-11).**  A definition with a variant or field that spans lines — it carries a
+comment, or is itself broken — is written one element per line; no bound keeps it inline.
+For a definition this holds in every alternative of `Q2` (an enum whose variant spans lines
+is never on one line).  For an expression the formatter does not follow it: `D7` is where
+that is a defect under any reading, `Q11` where it is a ruling.
 
 - **`Q1` — a block of one statement: on one line, or broken?**  The formatter joins
   `if k == 88 { break; }`; the tree writes it on three lines 11,932 times.
@@ -135,6 +143,14 @@ that way, with the bounds read from how the trees are written.
   packed to the width?**  Found while measuring `Q2`: `selfhost/src/syntax.loft` `Syn` goes
   from 115 lines to 289 because 28 variants pass 100 columns and each is broken a field per
   line.  `rustfmt` breaks a field per line.  Not yet prepared.
+- **`Q11` — an element that spans lines as the only or the last element: does its container
+  stay on the opening line?**  `walk(code, fn(n: ir::Node) {⏎ … ⏎});`, `[for v in values {⏎
+  … ⏎}]`, `args: [⏎ … ⏎] }`.  The formatter writes 592 of these in the four trees (148 with
+  one element, 444 with the last of several; 364 of them a call) beside 19,968 containers it
+  breaks one element per line; the trees as written hold 341.  The owner's rule read
+  strictly breaks them all, and a call that ends in a closure then takes four more lines;
+  `rustfmt` keeps the call on the opening line when the last argument is the only one that
+  spans lines.  Not yet prepared.
 
 ## How one class is worked
 
