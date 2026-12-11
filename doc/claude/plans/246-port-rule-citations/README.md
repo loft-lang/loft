@@ -114,9 +114,10 @@ one of three verdicts:
 
 The test for a rule: does this code, as it reads now, enforce or rely on the rule's text in
 `doc/claude/formal/`?  For an issue: does a rule or a doc now state the property the issue was
-about?  If yes, the rule is cited and the issue number is history.  An issue is live only while
-it is the one place the property is written down — and that is a rule still to be written, not
-a citation to keep.
+about?  If yes, the rule is cited and the issue number is history.  Where none does, the issue
+number is carried as it is: an older issue is a fine pointer where a rule would add little
+(R1).  A rule is added only when it is needed, and then both sides move to it — the Rust
+comment and the port function cite the new rule, and the issue number goes from both.
 
 A verdict is a reading of the code, not of the comment, so the catch-up is not a script's job:
 the instrument lists the candidates and what is left, a reader decides each one.
@@ -138,7 +139,7 @@ cites" can reach 100%, and none is asked for.
   ([DOC_CONTRACT.md](../../DOC_CONTRACT.md), `doc-quality` § Stamp or pointer).
 - **Not carried as an obligation:** a plan tag that only says when a line was written (a
   stamp), and a `LOFT_*` switch name — the port has the switch or it does not, and naming it
-  in a comment is not a citation.  Both stay in the table so the choice can be re-read (Q2).
+  in a comment is not a citation.  Both stay in the table so the choice can be re-read (Q1).
 - **Removed from the port:** the `// port:` marker and every other `.rs` name.  What follows
   the marker's dash — the sentence saying what the function does or answers — is the start of
   the function's own point.
@@ -146,7 +147,7 @@ cites" can reach 100%, and none is asked for.
 ## The register — one per Rust file
 
 The gate is a register kept beside the port, one small file per Rust source file
-(`selfhost/citations/<path of the Rust file>.tsv`; Q4 settles the place).  It holds the two
+(`selfhost/citations/<path of the Rust file>.tsv`; Q3 settles the place).  It holds the two
 things a script cannot derive:
 
 1. **Which port files answer for this Rust file.**  This is the tie between the two
@@ -210,20 +211,22 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
 
 ## Open design questions
 
-1. **Issues with no rule behind them.**  `loft#<n>` is the largest set of candidates (5,069
-   sites in the Rust), and by the test above most are history.  Where an issue is the only
-   statement of a property the code keeps, the plan's reading is that the rule is owed —
-   written into `formal/` (the owner's call per rule), then cited.  Is that the route, or is
-   the issue number carried until the rule exists?
-2. **Plan tags and switch names.**  Not carried, by the reading above.  A plan tag that is the
+1. **Plan tags and switch names.**  Not carried, by the reading above.  A plan tag that is the
    only pointer to a design (`@PLN239 P4 S1`) may be a live pointer; is it carried then?
-3. **The mirrored scope.**  Which Rust does the port answer for?  312 Rust files are the main
+2. **The mirrored scope.**  Which Rust does the port answer for?  312 Rust files are the main
    source of no port file.  The runtime rules (`H-…`, cited in `src/database`, `src/store.rs`
    and the C runtime's headers) have no port function where the port runs on the shared C
    runtime.  P0 needs the list: a Rust file with a register, or a line saying why it has none.
-4. **Where the registers live, and their form.**  The plan's reading: `selfhost/citations/`,
+3. **Where the registers live, and their form.**  The plan's reading: `selfhost/citations/`,
    one TSV per Rust file, mirroring the Rust path.  The other form is one block per Rust file
    in a single file — simpler to read whole, and a meeting point for every stream.
+
+## Rulings
+
+- **R1 — an issue with no rule behind it (owner, 2026-12-11).**  A rule is added only when it
+  is needed, and both sides then move to it.  Pointing at an older issue stays fine where the
+  added value of a rule is low.  So an issue number is not a debt: no register line marks it
+  "rule owed", and the catch-up does not grow `doc/claude/formal/` by default.
 
 ## Cross-arc dependencies
 
