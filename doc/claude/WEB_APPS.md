@@ -181,6 +181,13 @@ the page and never receives. On native it is a no-op. The `web` library ships th
 browser bridge for this (its `[wasm.bridge]` + `wasm/host.js`); you do not write
 any JavaScript.
 
+Outside the browser, a client receives a frame of at most 256 MiB; a larger one
+drops the connection, which reconnects on the next send or receive.  Whoever runs
+the program sets another limit with `LOFT_MAX_WS_FRAME` (bytes, or a number with
+`K`, `M` or `G`; `0` for none), as `LOFT_MAX_DOWNLOAD` sets the limit on an HTTP
+response body.  A frame takes memory as its bytes arrive, so the limit bounds
+what a server can make the client hold by sending, not by claiming a length.
+
 ### 4c. A headless compute kernel (JavaScript drives the UI, loft computes)
 
 This is the "loft as a browser compute service" shape: JavaScript owns the page

@@ -403,7 +403,7 @@ impl FnWriter<'_> {
         let def = self.cx.data.def(pd);
         let mut out = Vec::new();
         for (i, a) in args.iter().enumerate() {
-            let v = def.variables().var(&def.attributes()[i].name);
+            let v = def.variables().var(def.attributes()[i].var_name());
             if v == prod.frame || v == prod.retbuf {
                 continue;
             }
@@ -996,7 +996,7 @@ impl FnWriter<'_> {
         let (values, _) = self.link_args(g, args, &shapes, &mut xs, ind)?;
         let mut keep = vec![true; args.len()];
         for i in values {
-            let v = vars.var(&def.attributes()[i].name);
+            let v = vars.var(def.attributes()[i].var_name());
             if gc.retbuf == Some(v) {
                 keep[i] = false;
             } else if gc.reps.contains_key(&v) {
@@ -1549,7 +1549,7 @@ fn ps_slow_text(cx: &Cx, pd: u32, prod: &Producer) -> (String, String) {
     let mut call = Vec::new();
     let mut k = 0;
     for a in def.attributes() {
-        let v = vars.var(&a.name);
+        let v = vars.var(a.var_name());
         if v == prod.frame {
             call.push("b".to_string());
         } else if v == prod.retbuf {

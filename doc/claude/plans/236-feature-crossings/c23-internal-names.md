@@ -2,11 +2,19 @@
 
 **Status: evaluated 2026-12-09; C23-R3 to C23-R8 ruled: mechanism 1 taken with its filter
 where a written name is resolved (C23-R6); mechanism 2 taken as the kind of a name in its
-type (C23-R7), after its first form (not entered) was found not to hold.  Built: C23-R5, `(I-LoopWord)` in [formal/iteration.md](../../formal/iteration.md) — an assignment, a `&` argument and a `&` link of a loop word are refused on both front ends.  C23-R6, R2 and R8, `(F-Std)` in [formal/calls.md](../../formal/calls.md): a written name reaches the stdlib's `pub` items only (`Data::written_nr`), the compiler's `def_nr` answers a private stdlib item before a program's definition of that name, the nine types and `yield_frame` are `pub` and the five lowering targets are not, `OpAdd(…)` is unknown, the `parallel_` tests ask for the stdlib's definition, and the four self-hosted calls use the `pub` surface, and the self-hosted front end takes the same lookups (`el::def_nr`, `written_nr`, `written_or_own`, `look_written`); the guard is `tests/stdlib_namespace.rs` (446 names, 99235 on both backends: the 97461 above was counted before those `pub` changes).  Held: the lower-case rule keeps exempting a program's `fn Op…` while C23-R1's old hook spelling `fn OpDrop` still compiles; both go in the release after.**  Measured on `main` at
+type (C23-R7), after its first form (not entered) was found not to hold.  Built: C23-R5, `(I-LoopWord)` in [formal/iteration.md](../../formal/iteration.md) — an assignment, a `&` argument and a `&` link of a loop word are refused on both front ends.  C23-R6, R2 and R8, `(F-Std)` in [formal/calls.md](../../formal/calls.md): a written name reaches the stdlib's `pub` items only (`Data::written_nr`), the compiler's `def_nr` answers a private stdlib item before a program's definition of that name, the nine types and `yield_frame` are `pub` and the five lowering targets are not, `OpAdd(…)` is unknown, the `parallel_` tests ask for the stdlib's definition, and the four self-hosted calls use the `pub` surface, and the self-hosted front end takes the same lookups (`el::def_nr`, `written_nr`, `written_or_own`, `look_written`); the guard is `tests/stdlib_namespace.rs` (446 names, 99235 on both backends: the 97461 above was counted before those `pub` changes).  Built 2026-12-11, after the daily release of 2026-12-10: a program's `fn Op…` is refused for its capitals, with `retired-operator-function` naming the operator to write where one backs the name (`Parser::refuse_op_named_function`, `(Op-Std)`).**  Measured on `main` at
 `3a1ff6f65`, interpreter and `--native`.  The companion of
 [c23-named-hooks.md](c23-named-hooks.md), which holds the definitions the compiler calls by
 their name; the cells are in [probes/c23-named-hooks/](probes/c23-named-hooks/) (`inside/`,
 `helpers/`, `names/`, `reach/`, `private/`, `door/`).
+
+**What "a release" means for the steps held here (owner, 2026-12-10).**  A daily release counts
+([RELEASE.md § Release cadence](../../RELEASE.md#release-cadence)): a step held "for the release
+after" or "until a release carries it" may go once a daily build carries the step before it.  The PR of 2026-12-10 is that daily
+build for C23: after it the libraries' direction is settled, and the held steps continue on
+2026-12-11 —
+the lower-case exemption for a program's `fn Op…` (C23-R6), which goes with
+C23-R1's old hook spelling (built that day).
 
 ## The question, and the goal it serves
 
@@ -272,6 +280,103 @@ The loop words stay what they are, a surface the language chose: a fixed list a 
 reads.  Whether a program may assign one is a question of its own, below.
 
 The hooks are the third group and are ruled already: an `operator` definition (C23-R1).
+
+#### The build order — each phase compared before the next
+
+| phase | the change | compared against | goes red when |
+|---|---|---|---|
+| 0 | `VarName { text, kind: NameKind::{Written, Made, Spelled} }` on every constructor, lookup and `set_name`; two tables in `Function` (`names`, `made_names`); a lookup that misses its own table falls back to the other and says so under `LOFT_NAME_KIND=1`; `Attribute::name_made` carries a hidden parameter's kind | `scripts/introspect_diff.sh` against the build before: every corpus file byte-identical | a table operation that sees one map where it saw one before (`highest_minted` reading `names` only re-used `__ref_1` in a generic instance: the G-Mono tuple cell) |
+| 1 | the fallback goes | `names/n01`–`n03`, `n05` answer as written; the sentinel sweep at 0 crossings first | a site whose kind is wrong now misses its variable |
+| 2 | the readers of a `_` / `__` prefix and `is_compiler_generated` read the kind | `inside/v02`–`v04` answer as `v01` | a reader still taking `_e` for the compiler's |
+| 3 | compiler-made definitions (`__lambda_…`, `__tuple…`) carry the kind | `names/n04` | a program's `__lambda_main_0` reaching the lambda |
+
+`Spelled` is debt: a name whose kind is still read from its `_` prefix (a capture list, a
+closure record's field, a boxed scalar, a table read back from an image), exempt from the
+sentinel; its sites are counted (`grep -c 'VarName::spelled'`) and go to 0.  Each phase is
+mirrored in the self-hosted front end (`el_vars`) and its probes graduate to suite cells
+that pass `selfhost/bench/lil_check.py`.
+
+Phase 0 built 2026-12-10: byte-identical on the corpus (3283 files, IR and C), 0 crossings
+under `LOFT_NAME_KIND=1` over it, 32 `spelled` sites.  It changes no answer, so no
+loft-in-loft comparison can see it; its self-hosted mirror (the kind in `el_vars`' `VarName`
+and a second table) lands with phase 1, the first phase that does.
+
+Phase 1 built 2026-12-10: the fallback is gone for `Written` and `Made`; `n01`–`n03`, `v05`
+and `v07` answer as written on both backends and on both self-hosted halves, graduated to
+`rules/binding/B-Name/` under the new rule `(B-Name)` in [formal/binding.md](../../formal/binding.md).
+The stored name table carries the kind (`NameNr::made`, 12 bytes in), so a table read back from
+an image — and the self-hosted front end's table between its two passes — keeps it.  In the
+self-hosted front end a `Spelled` name lives in the program's table (most of its sites are
+still `Spelled`, and most of those name a program's variable), and every literal compiler
+label it binds or looks up is `Made`.  `inside/v06` belongs with `v02`–`v04` (phase 2).
+
+**Ruled — C23-R12 (owner, 2026-12-10): a leading `_` has one meaning a program can reach.**
+*"The only logic effect for a _e parameter is that we do not warn about it not being used."*
+*"the _ in front of any identifier means that it should not create a warning"*.  A local,
+loop variable or parameter the program names `_x` draws no `never-read`; every other reading
+of a `_` or `__` a program wrote goes — such a name is bound, copied, captured and freed as
+any other.
+
+Phase 2's form: a variable's **label** is its name when the compiler made it and empty when
+the program wrote it (`Function::label`, a parameter's `Attribute::label`).  Every test of a
+compiler prefix or a compiler name reads the label; messages and the C backend's local names
+read the name.  A test that reads the name where it meant the label answers as before for
+every program the corpus holds, so the gate is the corpus diff (each file whose output moves
+must spell a `_` name in its source) and the probes, one per compiler family's label written
+as a program's variable.
+
+Phase 2 built 2026-12-10.  About 400 Rust readers moved onto the label; a destructuring
+`for`'s loop variable is the compiler's (`Function::destructure_label`); a lambda's capture
+context offers only the program's names (`program_names_and_types`), which retired the
+`Spelled` capture lookups; the image stores each kind (`Attribute::name_made` at byte 54,
+`Variable::made` at byte 79, cache format 22), since a parameter or variable read back from
+a cache was otherwise judged by its spelling again.  The probe matrix — 35 compiler
+families written as a program's name, 9 positions each (an element and a field bind, its
+read after a write, a text and a vector local, a loop variable, parameters, a closure
+capture, a record beside a call) — answers as the `qx` control on both backends; before
+phase 2 every family failed the three bind positions and two the capture.  The corpus: 6
+of 3283 files change (IR), 5 (C), each spelling a `_` name, each passing as before on both
+backends; 0 crossings under `LOFT_NAME_KIND=1`.  The `Spelled` sites outside `el_vars` and
+`variables/mod.rs`: 0.  A made variable the compiler marks as the program's (`mark_user_named`:
+the discard `{ _q = value; }`) is the program's to every pass after, as `is_compiler_generated`
+read it before — it stays in the made table, so no written name reaches it.  Loft-in-loft:
+2333 of 2918 programs pass both halves, 0 unexpected (585 on the holdout list).
+
+Phase 3's form: a definition carries the kind as a variable does (`Definition::made`, stored
+in the image).  The compiler makes nine families whose names a program can also write —
+`__lambda_…` (2328 in the corpus), `__closure_…` (1385), `__dflt_…`, `__const_…`, `__cell_…`,
+`__upgrade_…`, `__fn_record`, `__par_…_w_…` workers and `__par_template`, `__iface_…`;
+`__tuple<…>`, `__nullable<…>` and a generic instance hold a character no identifier has, and
+the stdlib's own private names are `@FR-F-Std`'s.  A made definition is entered in a second
+index (`Data::made_nr` finds it); `def_nr` and `written_nr` answer only the other, and every
+test of a family prefix reads the definition's label.  It is built as phases 0–2 were, each
+compared before the next: 3a adds the kind and the index with a fallback reported under
+`LOFT_NAME_KIND=1` (the corpus byte-identical, 0 crossings); 3b removes the fallback and moves
+the prefix tests onto the label (`names/n04` answers `3 2`; the corpus files that change spell
+such a name).  C already gives two functions of one name distinct identifiers
+(`disambiguated_fn_ident`).  Graduated to `rules/binding/B-Name/`, two cells:
+`a-leading-underscore-gives-a-name-no-meaning` and `an-underscore-name-is-unused-on-purpose`.
+
+Phase 3 built 2026-12-10.  A made definition is keyed `<name>#made` in the one index
+(`made_key`), so neither name can reach the other's; `Definition::made` sits at image byte
+221 (cache format 23) and a function carries its definition's kind (`Function::made_def`,
+installed by one chokepoint, `Data::set_body`, so a body read back, copied or handed to a
+`par` worker keeps it).  Two places where two definitions of one name meet needed more than
+the index: the schema registers the second under its qualified name (the self-hosted front
+end now does as Rust, `qualified_type_name`, where it refused), and the C writer names a made
+function `<name>_made_m<hash>` when a written one shares its name and file.  A made function
+neither joins nor forms an overload set.  The 3a corpus comparison against phase 2:
+byte-identical, IR and C, 3283 of 3283; 0 crossings under `LOFT_NAME_KIND=1` through parse,
+scope, bytecode and the C writer.  The matrix (`__lambda_…`, a lambda inside one, `__closure_…`
+as a struct, `__cell_integer`, `__dflt_…`, `__fn_record`, `__par_template`, `__const_…`, and a
+`qx` control) answers on both backends and both self-hosted halves; phase 2 failed six of
+those, one by stopping the compiler.  Graduated as
+`rules/binding/B-Name/a-program-may-define-a-name-the-compiler-makes`.  The self-hosted front
+end carries the same sentinel (`el::name_kind`: a written lookup only a made definition
+answers, the reverse, a family name minted as written); it found the two lookups the port
+first missed, the hoisted field default and the capture-owner slots.  Loft-in-loft: 2336 of
+2919 programs pass both halves, 0 unexpected; two holdouts left the list (a struct named like
+a type the schema already has, which the self-hosted schema now qualifies as Rust does).
 
 ### What keeps it so
 

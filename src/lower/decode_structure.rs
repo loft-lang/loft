@@ -709,7 +709,7 @@ impl PWalk<'_> {
                 self.fail(|| "a recursive call with more arguments than parameters".into());
                 return;
             };
-            let pv = def.variables().var(&attr.name);
+            let pv = def.variables().var(attr.var_name());
             if pv == self.p.frame {
                 if !is_var(a, self.p.frame) {
                     self.fail(|| "a recursive call hands on another frame".into());
@@ -929,7 +929,7 @@ fn producer_params(
         if i == rb {
             continue;
         }
-        let pv = vars.var(&attr.name);
+        let pv = vars.var(attr.var_name());
         if frames.contains(&pv) {
             if frame.replace(pv).is_some() {
                 return Err("two frame parameters".into());
@@ -1072,7 +1072,7 @@ fn producer(data: &Data, stores: &Stores, dv: &DvPlan, def_nr: u32) -> Result<Pr
         return Err("answers no record through a buffer".into());
     };
     let mut prod = Producer {
-        retbuf: def.variables().var(&def.attributes()[rb].name),
+        retbuf: def.variables().var(def.attributes()[rb].var_name()),
         d_tp: record_tp(data, def.returned()).ok_or("its result names no record")?,
         ..Producer::default()
     };

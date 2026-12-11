@@ -91,7 +91,7 @@ impl Scopes<'_> {
     ) -> Option<(u16, OwnerHolders)> {
         let rec_v = *self.var_mapping.get(&rec).unwrap_or(&rec);
         let c = *self.var_mapping.get(&c).unwrap_or(&c);
-        if !function.name(rec_v).starts_with("___clos_") {
+        if !function.label(rec_v).starts_with("___clos_") {
             return None;
         }
         let Type::Reference(record, _) = function.tp(rec_v).base() else {
@@ -859,7 +859,7 @@ impl Scopes<'_> {
                         args.get(2).map(Value::unspan),
                     )
                     && function
-                        .name(*self.var_mapping.get(rec).unwrap_or(rec))
+                        .label(*self.var_mapping.get(rec).unwrap_or(rec))
                         .starts_with("___clos_")
                     && let Some(&cw) = self.owner_witness.get(self.var_mapping.get(c).unwrap_or(c))
                 {
@@ -922,7 +922,7 @@ impl Scopes<'_> {
                 if *d_nr == data.def_nr("OpCopyRecord")
                     && matches!(args.get(2).map(Value::unspan), Some(Value::Int(tp)) if tp & 0x8000 != 0)
                     && let Some(w) = args.first().and_then(|a| drop_bearing_source(a, function))
-                    && function.name(w).starts_with("__ref_")
+                    && function.label(w).starts_with("__ref_")
                     && !self.per_path_pairs.contains(&(u16::MAX, w))
                 {
                     self.drop_transferred
@@ -1139,7 +1139,7 @@ impl Scopes<'_> {
                 // for native codegen.
                 let is_lift_preamble = matches!(&scanned, Value::Insert(ops)
                     if ops.first().is_some_and(|op| matches!(op,
-                        Value::Set(v, _) if function.name(*v).starts_with("__lift_")))
+                        Value::Set(v, _) if function.label(*v).starts_with("__lift_")))
                         || Self::is_null_init_preamble(ops, function));
                 if is_lift_preamble {
                     scanned
@@ -1207,7 +1207,7 @@ impl Scopes<'_> {
             backings.extend(elems.iter().filter_map(|e| member_backing(function, e)));
         }
         for d in backings {
-            let name = function.name(d);
+            let name = function.label(d);
             if fn_ref
                 && name.starts_with("___clos_")
                 && let Some(pos) = self.var_order.iter().position(|&x| x == d)
@@ -1269,7 +1269,7 @@ impl Scopes<'_> {
             }
             Some(_) => return,
         };
-        if !function.name(t).starts_with("__ncc_")
+        if !function.label(t).starts_with("__ncc_")
             || !matches!(function.tp(t).base(), Type::Reference(_, _))
             || function.is_skip_free(t)
             || (0..function.count())
@@ -1281,7 +1281,7 @@ impl Scopes<'_> {
         // program local (`?? d`) is that local's, with its own scope.
         let holders = Self::ncc_fallback_holders(bl)
             .into_iter()
-            .filter(|h| function.name(*h).starts_with("__") && !function.is_skip_free(*h));
+            .filter(|h| function.label(*h).starts_with("__") && !function.is_skip_free(*h));
         for t in std::iter::once(t).chain(holders) {
             self.var_scope.remove(&t);
             self.var_order.retain(|x| *x != t);
@@ -1364,7 +1364,7 @@ impl Scopes<'_> {
             out.extend(
                 Scopes::ncc_fallback_holders(bl)
                     .into_iter()
-                    .filter(|h| function.name(*h).starts_with("__") && !function.is_skip_free(*h)),
+                    .filter(|h| function.label(*h).starts_with("__") && !function.is_skip_free(*h)),
             );
             let mut arms = Vec::new();
             if let Some(last) = bl.operators.last() {
@@ -1524,7 +1524,7 @@ impl Scopes<'_> {
                     _ => None,
                 };
                 if let Some(av) = arg_var {
-                    let n = function.name(av);
+                    let n = function.label(av);
                     if n.starts_with("__ref_") || n.starts_with("__rref_") {
                         // `av`'s scope is inherited from the enclosing
                         // assignment: `self.scope`.  `v`'s scope was

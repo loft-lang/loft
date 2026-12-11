@@ -237,6 +237,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
     }
     at = el_types::close_open(e, at, tbinds);
     na = el::attribute(a.name, at);
+    na.name_made = a.name_made;
     na.value = a.value;
     na.value_const = a.value_const;
     na.hidden = a.hidden;
@@ -500,13 +501,13 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     el_schema::int_store(e, 0, false);
   }
   for n in tv.names {
-    f.names += [ir::NameNr { name: n.name, nr: n.nr }];
+    f.names += [ir::NameNr { name: n.name, nr: n.nr, made: n.made }];
   }
   el_ex_object::drop_scalar_deps(f);
   // A match payload binding a `T` field was decided a view of the subject; bound to `text` it
   // is the owned copy its twin's is.
   for v in f.variables {
-    if (v.name.starts_with("_mv_") || v.name.starts_with("mv_")) && el_types::base(v.type_def[0] ?? ir::TyVoid) is TyText && v.skip_free {
+    if (own::label_of(v).starts_with("_mv_") || own::label_of(v).starts_with("mv_")) && el_types::base(v.type_def[0] ?? ir::TyVoid) is TyText && v.skip_free {
       f.variables[v#index].skip_free = false;
       f.variables[v#index].type_def = [el_types::without_deps(v.type_def[0] ?? ir::TyVoid)];
     }
@@ -658,6 +659,10 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     code = el_ex_base::promote_assigned_text_params(e, tpv, code);
     f = el_vars::stored(tpv);
   }
+  // `@FR-F-ParamValue` — a parameter bound to a value struct takes its shadow and copy.
+  vpv = el_vars::load(f);
+  code = el_ex_base::promote_value_params(e, vpv, code);
+  f = el_vars::stored(vpv);
   e.b.data.definitions[d].variables = f;
   e.b.data.definitions[d].code = [code];
   el_ex_link::settle_parametric_amp_links(e, d, tmpl.variables, h);
@@ -711,14 +716,16 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       jc = el::def(e, d).code[0] ?? ir::NdNull;
       jk = 1;
       for v in jf.variables {
-        if v.name.starts_with("___ret_join_") {
+        if own::label_of(v).starts_with("___ret_join_") {
           jk += 1;
         }
       }
       jtmp = len(jf.variables);
       e.b.data.definitions[d].returned = [el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid)];
-      jf.variables += [el_vars::fresh_variable("___ret_join_{jk}", el::def(e, d).returned[0] ?? ir::TyVoid)];
-      jf.names += [ir::NameNr { name: "___ret_join_{jk}", nr: jtmp }];
+      jv = el_vars::fresh_variable("___ret_join_{jk}", el::def(e, d).returned[0] ?? ir::TyVoid);
+      jv.made = true;
+      jf.variables += [jv];
+      jf.names += [ir::NameNr { name: "___ret_join_{jk}", nr: jtmp, made: true }];
       match jc {
         NdBlock { block } => {
           bl = block[0];
@@ -788,7 +795,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       NdBlock { block: sb } => {
         sbl = sb[0]!;
         for sx in f3.variables {
-          if sx#index >= sbefore && starts_with(sx.name, "__work_c") {
+          if sx#index >= sbefore && starts_with(own::label_of(sx), "__work_c") {
             sbl.operators = [el_ir::v_set(sx#index, ir::NdText { s: "" })] + sbl.operators;
           }
         }
@@ -1541,6 +1548,19 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
   }
 }
 
+// A plain scalar or a text, the kinds `validate_convert` is reported for here.
+fn plain_kind(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText { dep: _ } => true,
+    _ => false
+  }
+}
+
 // `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
 pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) -> ir::Node {
   zero = ir::NdInt { n: 0 };
@@ -2098,7 +2118,7 @@ pub fn text_work_buffers(d: ir::Definition) -> integer {
 pub fn view_root(e: el::El, f: ir::Function, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => view_root(e, f, inner),
-    NdVar { n: v } => if f.variables[v]!.argument && !f.variables[v]!.name.starts_with("__") { v } else { -1 },
+    NdVar { n: v } => if f.variables[v]!.argument && !own::var_label(f, v).starts_with("__") { v } else { -1 },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       // The chain's subject is its first argument.
@@ -2227,7 +2247,7 @@ pub fn answer_borrows(e: el::El, f: ir::Function, code: ir::Node, selfs: vector<
   params: vector<integer> = [];
   for v in f.variables {
     t = el_types::base(v.type_def[0] ?? ir::TyVoid);
-    if v.argument && !v.name.starts_with("__") && (t is TyText || el_ex_assign::dbref_type(t)) {
+    if v.argument && !own::label_of(v).starts_with("__") && (t is TyText || el_ex_assign::dbref_type(t)) {
       params += [v#index];
     }
   }
@@ -2545,8 +2565,16 @@ pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, 
 // `Parser::constant_arg_needs_copy` (loft#1729): argument `nr` of a call to `callee` is a
 // top-level vector constant's view handed to a by-value vector parameter of a loft function that
 // may write it — asked on both passes; a callee parsed at or after the caller is assumed to write.
+//
+// A PART of the constant (`bump(PTS[0])`) is the constant's as the whole is (heap.md
+// `@FR-H-WriteLocked-Static`): a record element copies as a vector does (`record_arg_copy`).
 fn constant_arg_needs_copy(e: el::El, callee: integer, nr: integer, arg: ir::Node, pt: ir::TypeT) -> boolean {
-  if !calls(e, el_ir::unspan(arg), "OpConstRef") || !(el_types::base(pt) is TyVector) || e.context < 0 {
+  whole = calls(e, el_ir::unspan(arg), "OpConstRef");
+  if !whole && !binds::projection_of_constant(e.b, arg) {
+    return false;
+  }
+  copies = if (el_types::base(pt) is TyVector) { whole } else { el_types::base(pt) is TyReference || el_types::struct_enum_def(pt) >= 0 };
+  if !copies || e.context < 0 {
     return false;
   }
   cd = el::def(e, callee);
@@ -2569,6 +2597,16 @@ fn constant_arg_copy(e: el::El, vars: el_vars::Vars, arg: ir::Node, pt: ir::Type
     NdInsert { items } => el_ir::v_block(items, m.tp, "Vector"),
     _ => arg
   }
+}
+
+// The record arm of `call_args`' constant copy: a record read out of the constant bound to a temp
+// of the caller's that owns its store, which the element copy fills (`FirstArm::ElementCopy`: no
+// deps, a projection of the constant), and handed to the callee.
+fn record_arg_copy(vars: el_vars::Vars, arg: ir::Node, pt: ir::TypeT) -> ir::Node {
+  param = el_types::without_deps(el_types::base(pt));
+  tmp = el_vars::create_unique(vars, "__blk_val", param);
+  el_vars::set_defined(vars, tmp);
+  el_ir::v_block([el_ir::v_set(tmp, arg), ir::NdVar { n: tmp }], param, "Record copy")
 }
 
 // `Parser::materialize_collection_value`: a collection value copied into a fresh `___blk_val_N`
@@ -2677,7 +2715,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   last_t = if n > 0 { def.attributes[-1].typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
   // `add_defaults` hands a fresh work ref to a left-out record, struct-enum or vector parameter
   // with no default that is hidden or compiler-named (`__…`, a dispatcher's forwarded buffer).
-  promoted = n > 0 && (def.attributes[-1].hidden || (starts_with(def.attributes[-1].name, "__") && el_ir::is_null(def.attributes[-1].value[0] ?? ir::NdNull)));
+  promoted = n > 0 && (def.attributes[-1].hidden || (starts_with(own::attr_label(def.attributes[-1]!), "__") && el_ir::is_null(def.attributes[-1].value[0] ?? ir::NdNull)));
   retbuf = n == len(given) + 1 && promoted && (last_t is TyReference || el_types::struct_enum_def(last_t) >= 0 || (last_t is TyVector && !(def.attributes[-1].work_buffer)));
 
   // `add_defaults`' `&text` arm: each trailing hidden text buffer is a fresh `__work_cN` of
@@ -2736,7 +2774,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         }
         // A hoisted default (`n___dflt_<fn>_<param>` / `t_…___dflt_…`) is called at each site
         // that leaves the parameter out, handed a buffer of the caller's as any call is.
-        hoisted = match el_ir::unspan(dv) { NdCall { def_nr: hdn } => if starts_with(el::def(e, hdn).name, "n___dflt_") || el::def(e, hdn).name.contains("___dflt_") { hdn } else { -1 }, _ => -1 };
+        hoisted = match el_ir::unspan(dv) { NdCall { def_nr: hdn } => if starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") || ir::def_label(el::def(e, hdn)).contains("___dflt_") { hdn } else { -1 }, _ => -1 };
         if hoisted >= 0 && !(pt is TyRefVar) {
           hda2 = match el_ir::unspan(dv) { NdCall { args: hargs } => hargs, _ => [] };
           hgiven: vector<ir::Node> = [];
@@ -2941,11 +2979,24 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       // loft#1729, `@FR-R-Const`: a constant's view handed to a parameter the callee may write
       // travels as a copy (`constant_arg_needs_copy`, `materialize_collection_value`).
       if constant_arg_needs_copy(e, d, a#index, c!, pt) {
-        conv += [constant_arg_copy(e, vars, c!, pt)];
+        conv += [if (el_types::base(pt) is TyVector) { constant_arg_copy(e, vars, c!, pt) } else { record_arg_copy(vars, c!, pt) }];
         continue;
       }
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
+      conv += [arg];
+    } else if !e.first_pass && plain_kind(at) && plain_kind(pt) {
+      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
+      // the program's error, reported as Rust reports it; a number, a flag or a character where
+      // text is taken names the format string that renders it.  (Any other pair stays refused:
+      // there the port may lack a conversion Rust has.)
+      ctx = "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}";
+      ab = el_types::base(at);
+      if el_types::base(pt) is TyText && (ab is TyInteger || ab is TyFloat || ab is TySingle || ab is TyBoolean || ab is TyCharacter) {
+        shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
+        ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
+      }
+      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}");
       conv += [arg];
     } else {
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
@@ -2992,7 +3043,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // answer is copied out of the buffer, `ref_return`'s D-own-2 — so its call lends nothing
     // through them.  One that only views its parameters keeps them, as Rust does.)
     rdeps = el_types::deps(rp);
-    hidden_dep = len([for hd in rdeps if hd < len(def.attributes) && def.attributes[hd].hidden && !starts_with(def.attributes[hd].name, "__") { 1 }]) > 0;
+    hidden_dep = len([for hd in rdeps if hd < len(def.attributes) && def.attributes[hd].hidden && !starts_with(own::attr_label(def.attributes[hd]!), "__") { 1 }]) > 0;
     visible_dep = len([for vd in rdeps if vd < len(def.attributes) && !def.attributes[vd].hidden { 1 }]) > 0;
     refused_callee = hidden_dep && visible_dep && len([for ri in e.refused_in if ri.fname == def.name { 1 }]) > 0;
     // An argument that is a variable is borrowed itself; any other value lends what its own
@@ -3015,7 +3066,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           NdBlock { block: lb } => {
             if !(lb[0].name == "Object" || lb[0].name == "EnumUnitLit") {
               for x in el_types::deps(types[i] ?? ir::TyVoid) {
-                if !ds.contains(x) && (!(ret is TyOptional) || !starts_with(el_vars::name_of(vars, x), "__")) {
+                if !ds.contains(x) && (!(ret is TyOptional) || !starts_with(el_vars::label(vars, x), "__")) {
                   ds += [x];
                 }
               }
@@ -3023,7 +3074,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           },
           _ => {
             for x in el_types::deps(types[i] ?? ir::TyVoid) {
-              if !ds.contains(x) && (!(ret is TyOptional) || !starts_with(el_vars::name_of(vars, x), "__")) {
+              if !ds.contains(x) && (!(ret is TyOptional) || !starts_with(el_vars::label(vars, x), "__")) {
                 ds += [x];
               }
             }
@@ -3107,7 +3158,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // A tuple of plain scalars travels as a value; one holding a text or a heap member is boxed
   // (`boxed_tuple_return`) — not carried.
   // (A nullable plain scalar carries no lifetime either: `(integer?, integer)` is a value.)
-  plain_tuple = match ret { TyTuple { elems } => len([for t in elems if !el_convert::plain_scalar(el_types::base(t)) { t }]) == 0, _ => false };
+  // (…and nor does a fn member: `has_lifetime_concern`, the rule the declaration boxes by.)
+  plain_tuple = match ret { TyTuple { elems } => len([for t in elems if el_ex_tuple::has_lifetime_concern(t) { t }]) == 0, _ => false };
   // `boxed_tuple_return`: a tuple holding a heap member is answered in a `__tuple<…>` record
   // the caller hands in (a fresh `__ref_N`) — carried where a destructure takes it apart.
   if vars.boxed_tuple_at >= 0 && vars.boxed_tuple_at == vars.call_at && !plain_tuple && !retbuf {
@@ -3265,6 +3317,11 @@ pub fn scalar(t: ir::TypeT) -> boolean {
 // any other operator calls its `Op…` candidates on the operands as written.  A comparison with
 // `null` and an operand that orders through `compare` are refused by name.
 pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer, r: integer) -> Ex {
+  // `@PLN102`'s non-associative comparison guard: a comparison whose left operand is another
+  // comparison, unparenthesised, would compare a boolean with the next operand.
+  if !e.first_pass && is_comparison(op) && match e.p.nodes[l] { SBin { op: lop } => is_comparison(lop), _ => false } {
+    el::diag_error(e, at, "comparison operators do not chain — `{op}` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`)");
+  }
   if op == "+" {
     return el_ex_vector::plus_run(e, vars, at, l, r);
   }
@@ -3629,7 +3686,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // `build_null_coalesce_default_inner` decides that buffer's flags on this pass all the same.)
   if e.first_pass && el_types::base(x.tp) is TyVector && el_ex_place::vec_lit_len(e, r) > 0 {
     for lv in vars.vars {
-      if lv#index >= first_new && starts_with(lv.name, "_vec_") {
+      if lv#index >= first_new && starts_with(own::label_of(lv), "_vec_") {
         register_default_literal(e, vars, el_ir::v_block([ir::NdVar { n: lv#index }], el_vars::tp(vars, lv#index), "Vector"), if x.code is NdVar { x.tp } else { el_types::base(x.tp) }, borrows: callee_result_borrows(e, x.code));
         break;
       }
@@ -4129,4 +4186,8 @@ fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn: ir:
     NdDrop { inner } => ir::NdDrop { inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) },
     _ => node
   }
+}
+
+fn is_comparison(op: text) -> boolean {
+  op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "<=>"
 }

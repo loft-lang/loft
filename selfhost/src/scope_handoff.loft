@@ -154,7 +154,7 @@ fn collection_copy_handoff(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, 
   }
   dst_deps = scope_fn::deps(f, dst);
   for bk in scope_fn::deps(f, src) {
-    nm = scope_fn::name(f, bk);
+    nm = scope_fn::fn_label(f, bk);
     if (nm.starts_with("__vdb_") || nm.starts_with("__ref_")) && !scope_fn::has(dst_deps, bk) && bk != dst {
       return if scope_drops::drop_hook(s, b, f, bk) != null { bk } else { -1 };
     }
@@ -183,7 +183,7 @@ fn collection_copy_ends(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, arg
   if d_nr == s.ops.copy_record && len(args) >= 2 {
     src = match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
     dst = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
-    if src >= 0 && dst >= 0 && scope_fn::name(f, dst).starts_with("_elm_") && scope_fn::base(scope_fn::tp(f, dst)) is TyVector {
+    if src >= 0 && dst >= 0 && scope_fn::fn_label(f, dst).starts_with("_elm_") && scope_fn::base(scope_fn::tp(f, dst)) is TyVector {
       return pair(dst, src);
     }
   }
@@ -318,7 +318,7 @@ pub fn caller_record_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> v
           continue;
         }
         sv = c % 65536;
-        if !(sv < scope_fn::count(f) && !scope_fn::name(f, sv).starts_with("__") && (scope_fn::is_argument(f, sv) || scope_fn::has(marked, sv)) && copy_carries_drop(b, f, t, scope_fn::tp(f, sv))) {
+        if !(sv < scope_fn::count(f) && !scope_fn::fn_label(f, sv).starts_with("__") && (scope_fn::is_argument(f, sv) || scope_fn::has(marked, sv)) && copy_carries_drop(b, f, t, scope_fn::tp(f, sv))) {
           all_caller = false;
         }
       }
@@ -332,7 +332,7 @@ pub fn caller_record_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> v
 }
 
 fn caller_record_candidate(b: ir::Bundle, f: ir::Function, v: integer, disqualified: vector<integer>) -> boolean {
-  if v >= scope_fn::count(f) || scope_fn::name(f, v).starts_with("__") || scope_fn::is_argument(f, v)
+  if v >= scope_fn::count(f) || scope_fn::fn_label(f, v).starts_with("__") || scope_fn::is_argument(f, v)
     || scope_fn::is_captured(f, v) || scope_fn::was_loop_var(f, v) || scope_fn::has(disqualified, v) {
     return false;
   }
@@ -400,7 +400,7 @@ fn local_copy_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
   match u {
     NdSet { var: dst, inner } => match scope_fn::unspan(inner) {
       NdVar { n: src } => if dst != src && dst < scope_fn::count(f) && src < scope_fn::count(f)
-        && !scope_fn::name(f, dst).starts_with("__") && !scope_fn::is_argument(f, dst)
+        && !scope_fn::fn_label(f, dst).starts_with("__") && !scope_fn::is_argument(f, dst)
         && !scope_fn::is_captured(f, dst) && !scope_fn::was_loop_var(f, dst)
         && copy_carries_drop(b, f, dst, scope_fn::tp(f, src)) {
         scope_scan::set_add(out, pair(dst, src));
@@ -470,11 +470,11 @@ pub fn drop_handoff_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
 pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> integer {
   src = scope_scan::drop_bearing_source(s, args[0]!, f);
   dst = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
-  to_buffer = dst >= 0 && (scope_fn::name(f, dst).starts_with("__ref") || scope_fn::name(f, dst) == "__retbuf" || scope_drops::is_promoted_ret_buffer(s, b, f, dst));
+  to_buffer = dst >= 0 && (scope_fn::fn_label(f, dst).starts_with("__ref") || scope_fn::fn_label(f, dst) == "__retbuf" || scope_drops::is_promoted_ret_buffer(s, b, f, dst));
   if src >= 0 && to_buffer {
     from = src;
     deps = scope_fn::deps(f, src);
-    if len(deps) == 1 && deps[0]! != src && !scope_fn::is_argument(f, src) && scope_fn::name(f, deps[0]!).starts_with("__ref_") {
+    if len(deps) == 1 && deps[0]! != src && !scope_fn::is_argument(f, src) && scope_fn::fn_label(f, deps[0]!).starts_with("__ref_") {
       from = deps[0]!;
     }
     moved = copy_moves_drop_from(s, b, f, dst, from, true);

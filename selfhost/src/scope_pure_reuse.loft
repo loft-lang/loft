@@ -1130,14 +1130,16 @@ fn swapped_var(x: integer, a: integer, b: integer) -> integer {
   if x == a { b } else if x == b { a } else { x }
 }
 
-fn upsert_name(f: ir::Function, nm: text, nr: integer) {
+// `rebind_own_name`: the entry that named the variable now at `nr` before the swap (`was`) names
+// `nr`, in its own kind (C23-R7); the program's and the compiler's entry of one text stay apart.
+fn upsert_name(f: ir::Function, nm: text, nr: integer, was: integer) {
   for n in f.names {
-    if n.name == nm {
+    if n.name == nm && n.nr == was {
       f.names[n#index].nr = nr;
       return;
     }
   }
-  f.names += [ir::NameNr { name: nm, nr: nr }];
+  f.names += [ir::NameNr { name: nm, nr: nr, made: false }];
 }
 
 fn swap_variables_in_fn(f: ir::Function, a: integer, b: integer) -> ir::Function {
@@ -1145,7 +1147,7 @@ fn swap_variables_in_fn(f: ir::Function, a: integer, b: integer) -> ir::Function
     name: f.name,
     file: f.file,
     variables: [],
-    names: [for n in f.names { ir::NameNr { name: n.name, nr: n.nr } }],
+    names: [for n in f.names { ir::NameNr { name: n.name, nr: n.nr, made: n.made } }],
     inline_refs: [for x in f.inline_refs { swapped_var(x, a, b) }]
   };
   for i in 0..len(f.variables) {
@@ -1155,8 +1157,8 @@ fn swap_variables_in_fn(f: ir::Function, a: integer, b: integer) -> ir::Function
     cp.owner_witness = swapped_var(cp.owner_witness, a, b);
     out.variables += [cp];
   }
-  upsert_name(out, out.variables[a]!.name, a);
-  upsert_name(out, out.variables[b]!.name, b);
+  upsert_name(out, out.variables[a]!.name, a, b);
+  upsert_name(out, out.variables[b]!.name, b, a);
   out
 }
 

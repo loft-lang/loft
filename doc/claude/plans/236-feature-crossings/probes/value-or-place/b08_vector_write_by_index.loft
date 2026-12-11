@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 2).
+// e01's cure: the element is replaced by its index and the loop variable still writes it.
+// TODAY: 1 1 1 10
+struct Unit { hp: integer, turns: integer }
+fn respawn(u: Unit) -> Unit { Unit { hp: 10, turns: u.turns } }
+fn main() {
+  units = [Unit { hp: 5, turns: 0 }, Unit { hp: 0, turns: 0 }, Unit { hp: 7, turns: 0 }];
+  for u in units { if u.hp == 0 { units[u#index] = respawn(u); } u.turns += 1; }
+  println("{units[0].turns} {units[1].turns} {units[2].turns} {units[1].hp}");
+}

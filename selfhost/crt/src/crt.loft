@@ -568,8 +568,6 @@ fn c_new_child_rec(out: vector<integer>, tp: integer, store: integer, rec: integ
 #c "loft_crt_new_child_rec" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t, const uint8_t*, int64_t)"
 fn c_fill_keyed(elem: integer, tp: integer, cs: integer, cr: integer, cp: integer, ss: integer, sr: integer, sp: integer, kind: integer, linked: integer, free_source: integer, held: integer, nullable: integer, ps: integer, pr: integer, pp: integer, keyed_src: integer, members: vector<integer>);
 #c "loft_crt_fill_keyed" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
-fn c_copy_closure(out: vector<integer>, tp: integer, store: integer, rec: integer, pos: integer, owned: vector<integer>) -> integer;
-#c "loft_crt_copy_closure" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_demote_rec(tp: integer, wkt: integer, pp: integer, store: integer, rec: integer, pos: integer, fld: integer);
 #c "loft_crt_demote_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_store_buf(out: vector<integer>, store: integer, rec: integer, pos: integer, only: integer) -> integer;
@@ -1104,12 +1102,6 @@ pub fn new_child_rec(out: vector<integer>, tp: integer, store: integer, rec: int
 // linked group as `group_finish` takes one, empty outside a group, held by `(ps, pr, pp)`.
 pub fn fill_keyed(elem: integer, tp: integer, cs: integer, cr: integer, cp: integer, ss: integer, sr: integer, sp: integer, kind: integer, linked: boolean, free_source: boolean, held: boolean, nullable: boolean, ps: integer, pr: integer, pp: integer, keyed_src: boolean, members: vector<integer>) {
   c_fill_keyed(elem, tp, cs, cr, cp, ss, sr, sp, kind, if linked { 1 } else { 0 }, if free_source { 1 } else { 0 }, if held { 1 } else { 0 }, if nullable { 1 } else { 0 }, ps, pr, pp, if keyed_src { 1 } else { 0 }, members);
-}
-
-// `OpCopyClosure`: a closure record of type `tp` copied, each of its `owned` capture slots (a
-// position) given a record of its own; in `out`.
-pub fn copy_closure(out: vector<integer>, tp: integer, store: integer, rec: integer, pos: integer, owned: vector<integer>) {
-  c_copy_closure(out, tp, store, rec, pos, owned);
 }
 
 // `OpDemoteRec`: the record's field `fld` of type `tp` demoted to a child record — a tagged

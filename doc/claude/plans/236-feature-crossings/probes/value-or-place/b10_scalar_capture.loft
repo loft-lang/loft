@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 2).
+// A scalar capture used as a working value: it is a value of its own.
+// TODAY: 10 4
+enum N { Num { v: integer }, Nil }
+fn main() {
+  n = Num { v: 4 }; got = 0;
+  match n { Num { v } => { v = 9; v += 1; got = v; }, _ => { } }
+  r = match n { Num { v } => v, _ => 0 };
+  println("{got} {r}");
+}

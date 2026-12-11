@@ -9,6 +9,7 @@
 
 use ir;
 use scope_fn;
+use own;
 use cgen_types;
 use opt_vr_layout;
 use ir_pass_tree;
@@ -199,7 +200,7 @@ fn plan(b: ir::Bundle, d: integer) -> Plan? {
   ranges: vector<Range> = [];
   for x in f.variables {
     v = x#index;
-    if !x.name.starts_with("__lift_") || x.argument || !scalar_tuple(x.type_def[0] ?? ir::TyVoid) {
+    if !own::label_of(x).starts_with("__lift_") || x.argument || !scalar_tuple(x.type_def[0] ?? ir::TyVoid) {
       continue;
     }
     r = live_range(ops, v);

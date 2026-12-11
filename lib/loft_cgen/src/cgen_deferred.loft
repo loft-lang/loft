@@ -734,7 +734,7 @@ fn elem_class(b: ir::Bundle, f: ir::Function, code: ir::Node, rhs: ir::Node, dep
       r
     },
     NdVar { n: t } => {
-      if depth < 3 && t >= 0 && t < len(f.variables) && f.variables[t]!.name.starts_with("_") && !f.variables[t]!.user_named {
+      if depth < 3 && t >= 0 && t < len(f.variables) && binds::is_compiler_generated(f, t) {
         if elem_source(b, f, code, t, depth + 1, cv, cs) { 1 } else { -1 }
       } else {
         -1
@@ -932,7 +932,7 @@ fn pointer_marker(dep: vector<integer>) -> boolean {
 // or a field/element path off one other variable; -1 otherwise.
 fn path_root(b: ir::Bundle, f: ir::Function, code: ir::Node, v: integer) -> integer {
   vv = f.variables[v]!;
-  if !(vv.name.starts_with("_") && !vv.user_named) || vv.argument {
+  if !binds::is_compiler_generated(f, v) || vv.argument {
     return -1;
   }
   found = [-1];

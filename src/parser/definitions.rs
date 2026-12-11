@@ -7,6 +7,7 @@ use super::{
     is_upper, rename, v_block, v_if,
 };
 use crate::data::AliasFact;
+use crate::variables::VarName;
 
 /// What a synthesised dispatcher (@F20) hands to the arm it calls.
 ///
@@ -506,6 +507,7 @@ impl Parser {
             // Synthesized receiver — no `&` / `const` token in any source file to point at.
             ref_pos: (0, 0),
             const_pos: (0, 0),
+            name_made: false,
         });
         for a in &attrs[..common] {
             args.push(Argument {
@@ -515,6 +517,7 @@ impl Parser {
                 constant: false,
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: a.name_made,
             });
         }
         // …and the HIDDEN attributes of whichever implementation has them.  The dispatcher
@@ -525,6 +528,8 @@ impl Parser {
         // because a body that returns a LITERAL is given none while its branching twin is:
         // reading only the first left the arm that needed a destination without one, which
         // `--native` renders as `let _ret = ;` (loft#1430).
+        // C23-R7 — the parameters from here on are the compiler's names.
+        let first_hidden = args.len();
         if let Some(hidden) = nrs
             .iter()
             .map(|nr| {
@@ -545,7 +550,7 @@ impl Parser {
                 // as the hidden slot.  An implementation's buffer can carry a USER name: a
                 // returned text local promoted to the buffer keeps its own (`acc`), and
                 // forwarded under it the buffer counted as one argument too many (loft#2780).
-                let name = if a.name.starts_with("__") {
+                let name = if a.label().starts_with("__") {
                     a.name.clone()
                 } else {
                     format!("__{}", a.name)
@@ -557,6 +562,7 @@ impl Parser {
                     constant: false,
                     ref_pos: (0, 0),
                     const_pos: (0, 0),
+                    name_made: true,
                 });
             }
         }
@@ -595,6 +601,9 @@ impl Parser {
             return;
         }
         self.data.mark_synthetic(fn_nr, "enum_dispatcher");
+        for attr in &mut self.data.definitions[fn_nr as usize].attributes[first_hidden..] {
+            attr.name_made = true;
+        }
         self.context = fn_nr;
         self.vars = Function::new(&name, self.data.def(from_nr).position().file.as_str());
         let mut returned = self.data.def(from_nr).returned().clone();
@@ -607,8 +616,13 @@ impl Parser {
         if ret_ref {
             self.data.definitions[fn_nr as usize].returned_ref_param = p_attr;
         }
-        for a in &args {
-            let v_nr = self.create_var(&a.name, &a.typedef);
+        for (i, a) in args.iter().enumerate() {
+            let kind = if i < first_hidden {
+                crate::variables::NameKind::Written
+            } else {
+                crate::variables::NameKind::Made
+            };
+            let v_nr = self.create_var(crate::variables::VarName::new(&a.name, kind), &a.typedef);
             if v_nr != u16::MAX {
                 self.vars.become_argument(v_nr);
             }
@@ -622,12 +636,17 @@ impl Parser {
         // returns a literal — and is therefore given no accumulator — is called with an
         // argument it does not have: *"Too many parameters for We.lab3"* (loft#1430).
         let mut forwarded = ForwardedArgs::default();
-        for a in &args[1..] {
-            let v = self.vars.var(&a.name);
+        for (i, a) in args.iter().enumerate().skip(1) {
+            let kind = if i < first_hidden {
+                crate::variables::NameKind::Written
+            } else {
+                crate::variables::NameKind::Made
+            };
+            let v = self.vars.var(crate::variables::VarName::new(&a.name, kind));
             if v == u16::MAX {
                 continue;
             }
-            if a.name.starts_with("__") {
+            if a.label().starts_with("__") {
                 forwarded.hidden.push(Value::Var(v));
                 forwarded.hidden_types.push(a.typedef.clone());
             } else {
@@ -661,7 +680,7 @@ impl Parser {
         };
         ls.push(Value::Return(Box::new(null)));
         self.data.definitions[fn_nr as usize].code = v_block(ls, returned, "dynamic_fn");
-        self.data.definitions[self.context as usize].variables = self.vars.clone();
+        self.data.set_body(self.context, self.vars.clone());
     }
 
     pub(crate) fn enum_fn(&mut self) {
@@ -1534,7 +1553,7 @@ impl Parser {
             }
             let name = format!("__const_{}", self.data.def(d_nr).name());
             let pos = *self.data.def(d_nr).position();
-            let c_nr = self.data.add_def(&name, &pos, DefType::Constant);
+            let c_nr = self.data.add_made_def(&name, &pos, DefType::Constant);
             self.data.set_returned(c_nr, tp);
             self.data.definitions[c_nr as usize].code = literal;
             self.data.definitions[c_nr as usize].synthetic = Some("literal_const");
@@ -1972,6 +1991,68 @@ impl Parser {
     /// record of its own — an inner collection, a struct or enum field — has data those
     /// writes never mention, so it would be built empty.  Returns the phrase naming the
     /// offending part, for the diagnostic to place in a sentence.
+    /// `@FR-H-ConstRecord` — a struct construction's block (`Set(r, Null)`, `OpDatabase(r, T)`,
+    /// the field writes, `r`) as a one-element vector literal's (`OpDatabase(r, main_vector<T>)`,
+    /// `OpNewRecord`, the same writes, `OpFinishRecord`), the shape the constant-store builders
+    /// read — so a struct constant is pre-built the way a vector constant's element is.  `None`
+    /// for an initialiser that is not that block, or that does anything but write a field of
+    /// the record it builds: nothing else is a field the element could hold.
+    fn struct_constant_as_vector(&mut self, val: &Value, elem: &Type) -> Option<Value> {
+        let vec_def = self.data.vector_def(&mut self.lexer, elem);
+        let Value::Block(bl) = val.unspan() else {
+            return None;
+        };
+        let db_nr = self.data.def_nr("OpDatabase");
+        let mut rec = None;
+        let mut writes = Vec::new();
+        for op in &bl.operators {
+            match op.unspan() {
+                Value::Set(_, inner) if matches!(inner.unspan(), Value::Null) => {}
+                Value::Call(d, args) if *d == db_nr => {
+                    let Some(Value::Var(r)) = args.first().map(Value::unspan) else {
+                        return None;
+                    };
+                    rec = Some(*r);
+                }
+                Value::Call(d, args)
+                    if self.data.def(*d).name().starts_with("OpSet")
+                        && rec.is_some()
+                        && matches!(args.first().map(Value::unspan), Some(Value::Var(r)) if Some(*r) == rec) =>
+                {
+                    writes.push(op.clone());
+                }
+                Value::Var(r) if Some(*r) == rec => {}
+                _ => return None,
+            }
+        }
+        let r = rec?;
+        let wrapper = i32::from(self.data.def(vec_def).known_type);
+        let vec_kt = i32::from(self.vector_of(elem));
+        let mut ops = vec![
+            self.cl("OpDatabase", &[Value::Var(r), Value::Int(wrapper)]),
+            Value::Set(
+                r,
+                Box::new(self.cl(
+                    "OpNewRecord",
+                    &[Value::Var(r), Value::Int(vec_kt), Value::Int(65535)],
+                )),
+            ),
+        ];
+        ops.extend(writes);
+        ops.push(self.cl(
+            "OpFinishRecord",
+            &[
+                Value::Var(r),
+                Value::Var(r),
+                Value::Int(vec_kt),
+                Value::Int(65535),
+            ],
+        ));
+        ops.push(Value::Var(r));
+        let vec_tp = Type::Vector(Box::new(elem.clone()), crate::data::Deps::none());
+        Some(v_block(ops, vec_tp, "Vector"))
+    }
+
     fn const_elem_unsupported(&self, elem: &Type) -> Option<String> {
         if crate::parser::vectors::is_collection(elem.base()) {
             return Some("a collection as its element".to_string());
@@ -2122,27 +2203,35 @@ impl Parser {
             if let Some(want) = declared {
                 tp = self.constant_into_declared(&id, &mut val, &tp, want);
             }
-            // A struct-valued file-scope constant (`P = Point { … }`) is NOT supported: its
-            // value is the constructor's field-writes with no allocated record, so every use
-            // inlines writes into a null record — silently reading `null` on `--interpret`,
-            // panicking codegen on a plain bind, and failing to compile (`E0308`) on
-            // `--native`.  Scalars inline fine and scalar-element vector constants ride the
-            // `OpConstRef` const-store path; a heap record has neither.  Reject with the
-            // working idiom (a zero-arg fn re-materialises the record per call).  Full
-            // support = a const-store record builder (see the routing-feedback triage doc).
-            if !self.first_pass
-                && let Type::Reference(a_nr, _) = tp.base()
+            // `@FR-H-ConstRecord` — a struct-valued constant (`ORIGIN = V2 { x: 0, y: 0 }`, a
+            // `value struct` alike) is pre-built in the constant store as the ONE element of a
+            // constant vector, and each use reads that element (`OpConstRef(k)[0]`, the use
+            // site in `objects.rs`).  So it is a constant's element everywhere after: a bind
+            // or a writing parameter copies it (`@FR-B-View-Base`, `@FR-H-WriteLocked-Static`)
+            // and a read reads it in place.  Its initialiser's field writes become the
+            // element's, so it holds what a vector constant's element can, and is refused where
+            // one is (`refused_as_unbuildable`, below).
+            let mut struct_unbuildable: Option<String> = None;
+            // (Pass 1 types a construction `Rewritten`: peeled, so the wrapper is registered on
+            // both passes and the type pass lays it out.)
+            if let Type::Reference(a_nr, _) = tp.peel_rewritten().base()
+                && self.data.def(*a_nr).def_type() == DefType::Struct
             {
-                let type_name = self.data.def(*a_nr).name().to_string();
-                let fn_name = id.to_lowercase();
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "a struct-valued constant ('{id}') is not supported — a record cannot be \
-                     materialised at each use site (it reads `null` on --interpret and fails \
-                     to compile on --native).  Wrap it in a zero-argument function instead: \
-                     `fn {fn_name}() -> {type_name} {{ … }}`, then call `{fn_name}()`"
-                );
+                let elem = tp.peel_rewritten().base().without_deps();
+                let built = self.struct_constant_as_vector(&val, &elem);
+                if !self.first_pass {
+                    struct_unbuildable = self
+                        .const_elem_unsupported(&elem)
+                        .map(|what| format!("has {what}, which a constant cannot hold"))
+                        .or_else(|| match &built {
+                            None => Some("is not built from its fields".to_string()),
+                            Some(v) => crate::const_literal::const_vector_blocker(v, &self.data)
+                                .map(|what| format!("is built from {what}")),
+                        });
+                }
+                if let Some(v) = built {
+                    val = v;
+                }
             }
             // loft#702 — the const store pre-builds a vector ELEMENT from the literal
             // field writes its initialiser emits, so it can hold only what those writes
@@ -2153,6 +2242,19 @@ impl Parser {
             // read length 0).  Say so here, where the reader can act on it, instead of at
             // whichever use first trusts the value.
             let mut refused_as_unbuildable = false;
+            if let Some(what) = struct_unbuildable {
+                refused_as_unbuildable = true;
+                let fn_name = id.to_lowercase();
+                let tn = tp.base().source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "constant '{id}' {what} — a struct constant is pre-built in the constant \
+                     store from its literal fields, and anything they do not describe reads \
+                     back empty.  Use a zero-argument function instead: \
+                     `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`"
+                );
+            }
             if !self.first_pass
                 && let Type::Vector(elem, _) = tp.base()
             {
@@ -2300,10 +2402,28 @@ impl Parser {
                 if self.prelude_shadowed(&id) {
                     existing = u32::MAX;
                 }
+                if self.release_unseen_stub(existing, &id) {
+                    existing = u32::MAX;
+                }
                 if existing == u32::MAX {
                     let c_nr = self.data.add_def(&id, self.lexer.pos(), DefType::Constant);
                     self.data.set_returned(c_nr, tp);
                     self.data.definitions[c_nr as usize].code = val;
+                } else if self.data.def_type(existing) == DefType::Unknown
+                    && matches!(
+                        self.data.definitions[existing as usize].returned,
+                        Type::Unknown(_)
+                    )
+                {
+                    // `@FR-F-Order` — a read above the declaration (`P.x`, a struct constant's field) left a
+                    // stub for the name: the constant ADOPTS it, as `parse_struct` and an enum
+                    // variant do (loft#801, loft#1046), and pass 2 reads the use against it.
+                    let c = existing as usize;
+                    self.data.definitions[c].position = *self.lexer.pos();
+                    self.data.definitions[c].def_type = DefType::Constant;
+                    self.data.note_stub_adopted(existing);
+                    self.data.definitions[c].returned = tp;
+                    self.data.definitions[c].code = val;
                 } else {
                     let prev_pos = *self.data.def(existing).position();
                     let prev_kind = self.data.def(existing).def_type().described();
@@ -2338,15 +2458,10 @@ impl Parser {
                 // re-stored with it — `const N = later() * 2;` picks its operator from the
                 // callee's return type, which pass 1 does not have.
                 //
-                // Not the struct-valued kind.  That one is REFUSED at the declaration
-                // above — a record cannot be materialised at each use — so its stored IR
-                // is never pasted by a program that compiles, and re-storing it only
-                // moves the diagnostics of one that does not.
+                // The struct-valued kind too (`@FR-H-ConstRecord`): its body is the constant
+                // store's literal, built from pass 2's field offsets.
                 let c_nr = self.data.def_nr(&id);
-                if c_nr != u32::MAX
-                    && self.data.def(c_nr).def_type() == DefType::Constant
-                    && !matches!(tp.base(), Type::Reference(_, _))
-                {
+                if c_nr != u32::MAX && self.data.def(c_nr).def_type() == DefType::Constant {
                     // Written straight into the slot rather than through `set_returned`,
                     // which is set-once: `data.reset()` between passes keeps definitions,
                     // so pass 1's answer is still sitting there and this is a REPLACEMENT.
@@ -2389,7 +2504,7 @@ impl Parser {
         }
         let visible: Vec<&crate::data::Argument> = arguments
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
+            .filter(|a| !a.label().starts_with("__"))
             .collect();
         // The symbol the form is written with, and how its signature is spelled in a message.
         let (symbol, other, answers) = match fn_name {
@@ -2422,6 +2537,20 @@ impl Parser {
         if self.default {
             return;
         }
+        // `@FR-Op-Shape` — `self` is the operand itself.  A `&` link to a type of the program's
+        // own is no built-in type, so it gets its own cure rather than `Op-Home`'s.
+        if let Type::RefVar(linked) = first.typedef.base()
+            && matches!(linked.base(), Type::Reference(..) | Type::Enum(..))
+        {
+            let plain = linked.source_name(&self.data);
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`operator {fn_name}` takes `self` as the operand itself, not a `&` link to it: \
+                 write `self: {plain}` — `operator {fn_name}(self: {plain}, …)`"
+            );
+            return;
+        }
         let own = match first.typedef.base() {
             Type::Reference(d, _) | Type::Enum(d, _, _) => Some(*d),
             _ => None,
@@ -2445,14 +2574,17 @@ impl Parser {
             );
             return;
         };
-        if self.data.def(own).source != self.data.def(self.context).source {
+        // An instance of a generic struct (`Pair<T>`, `Pair<integer>`) is minted wherever it is
+        // first spelled; its home is its template's (`@FR-Op-Home`, @PLN236 P5-G1).
+        let home = self.data.method_family(own);
+        if self.data.def(home).source != self.data.def(self.context).source {
             diagnostic!(
                 self.lexer,
                 Level::Error,
                 "`operator {fn_name}` on `{}` can only be defined where `{}` is declared; call \
                  an ordinary method by name instead",
-                self.data.def(own).name(),
-                self.data.def(own).name()
+                self.data.def(home).name(),
+                self.data.def(home).name()
             );
             return;
         }
@@ -2512,67 +2644,57 @@ impl Parser {
         }
     }
 
-    /// What a retired `fn Op…` of `arity` parameters does now, and what to write instead: the
-    /// diagnostic's level, its effect, and its cure; `None` for a name that backs no operator.
-    fn retired_operator_cure(fn_name: &str, arity: usize) -> Option<(Level, &'static str, String)> {
+    /// What a program's `fn Op…` of `arity` parameters would have meant, and what to write
+    /// instead: the operator it does not define, and the cure; `None` for a name that backs no
+    /// operator.
+    fn retired_operator_cure(fn_name: &str, arity: usize) -> Option<(&'static str, String)> {
         Some(match fn_name {
             "OpLt" | "OpLe" | "OpGt" | "OpGe" => (
-                Level::Advice,
                 "does not define `<`, `<=`, `>` or `>=`",
                 "write `operator compare(self: T, other: T) -> Ordering`".to_string(),
             ),
             "OpAdd" => (
-                Level::Advice,
                 "does not define `+`",
                 "write `operator plus(self: T, other: U) -> V`".to_string(),
             ),
             "OpMin" if arity == 2 => (
-                Level::Advice,
                 "does not define `-`",
                 "write `operator minus(self: T, other: U) -> V`".to_string(),
             ),
             "OpMul" => (
-                Level::Advice,
                 "does not define `*`",
                 "write `operator times(self: T, other: U) -> V`".to_string(),
             ),
             "OpEq" | "OpNe" => (
-                Level::Warning,
                 "is not called by `==` or `!=`, which compare the type field by field",
                 // @C134 — no type redefines `==`: the cure is the name, never an operator.
-                "keep it as a named method (`same_second(self, other)`) and call it by name"
+                "give it a lower-case name (`same_second(self, other)`) and call it by name"
                     .to_string(),
             ),
             "OpNot" => (
-                Level::Warning,
                 "is not called by `!x`, which asks whether the value is present",
-                "call it by name where you meant it".to_string(),
+                "give it a lower-case name and call it where you meant it".to_string(),
             ),
             "OpIndex" => (
-                Level::Advice,
                 "does not define `x[i]`",
-                "call it by name, or give the type a named method".to_string(),
+                "give the type a named method".to_string(),
             ),
             "OpMin" => (
-                Level::Advice,
                 "does not define the unary `-`",
                 "write `operator negate(self: T) -> V`".to_string(),
             ),
             "OpDiv" => (
-                Level::Advice,
                 "does not define `/`",
                 "write `operator divided_by(self: T, other: U) -> V`".to_string(),
             ),
             "OpRem" => (
-                Level::Advice,
                 "does not define `%`",
                 "write `operator remainder(self: T, other: U) -> V`".to_string(),
             ),
             "OpPow" | "OpLand" | "OpLor" | "OpEor" | "OpSLeft" | "OpSRight" | "OpBitNot"
             | "OpAppend" => (
-                Level::Advice,
                 "does not define its operator, which a type cannot define yet",
-                "call it by name".to_string(),
+                "give it a lower-case name and call it by name".to_string(),
             ),
             _ => {
                 let conversion = fn_name
@@ -2591,7 +2713,6 @@ impl Parser {
                     other => (crate::data::Data::snake_case_name(other), other.to_string()),
                 };
                 (
-                    Level::Advice,
                     "does not define an `as` conversion",
                     format!("write `operator to_{target}(self: S) -> {shown}`"),
                 )
@@ -2599,53 +2720,41 @@ impl Parser {
         })
     }
 
-    /// `@FR-Op-Hook` (C23-R1) — the form an old-spelling hook stands for: `fn OpDrop` and
-    /// `fn OpCopy` on `self`, `fn lit(self: T, s: text)` and `fn hole_<kind>(self: T, v: τ)`.
-    /// Any other shape is an ordinary method — a `lit(self: T, n: integer)` beside `operator
-    /// lit`, or a consumer's lighting `lit(sh: Shades, …)` — as the name stays free.
-    fn legacy_hook_form(fn_name: &str, arguments: &[crate::data::Argument]) -> Option<String> {
-        let visible: Vec<&crate::data::Argument> = arguments
+    /// `@FR-Op-Hook` (C23-R1) — the hook a `fn OpDrop` or `fn OpCopy` on `self` was written
+    /// for, in the spelling that was a hook before `operator drop` and `operator copy`.
+    fn hook_spelled_as_fn(
+        fn_name: &str,
+        arguments: &[crate::data::Argument],
+    ) -> Option<&'static str> {
+        let on_self = arguments
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
-            .collect();
-        if visible.first().is_none_or(|a| a.name != "self") {
-            return None;
-        }
+            .find(|a| !a.label().starts_with("__"))
+            .is_some_and(|a| a.name == "self");
         match fn_name {
-            "OpDrop" => Some("drop".to_string()),
-            "OpCopy" => Some("copy".to_string()),
-            "lit"
-                if visible.len() == 2
-                    && matches!(visible[1].typedef.peel_optional().0, Type::Text(_)) =>
-            {
-                Some("lit".to_string())
-            }
-            n if visible.len() == 2 && n.starts_with("hole_") => Some(n.to_string()),
+            "OpDrop" if on_self => Some("drop"),
+            "OpCopy" if on_self => Some("copy"),
             _ => None,
         }
     }
 
-    /// `@FR-Op-Hook` (C23-R1) — the old spelling still works in this release: advice, naming
-    /// the `operator` to write.  It answers nothing wrong while it works, so it does not gate.
-    fn legacy_hook_advice(
+    /// `@FR-Op-Hook` (C23-R1) — `fn OpDrop` is no hook: refused, naming the `operator` to write,
+    /// with the edit `loft fix --apply` makes.  Compiled as a plain function it would be a
+    /// release the compiler never calls, so it is refused, not passed over.
+    fn refuse_hook_spelled_as_fn(
         &mut self,
         form: &str,
         fn_at: crate::lexer::Position,
         name_at: crate::lexer::Position,
     ) {
-        let old = match form {
-            "drop" => "OpDrop",
-            "copy" => "OpCopy",
-            other => other,
-        };
-        diagnostic!(
+        let old = if form == "drop" { "OpDrop" } else { "OpCopy" };
+        diagnostic_at!(
             self.lexer,
-            Level::Advice,
+            &name_at,
+            Level::Error,
             code = "hook-written-as-fn",
-            "`fn {old}` is a hook the compiler calls on its own: write `operator {form}`, which no \
-             program calls by name — `fn {old}` stops being a hook in the next release"
+            "`fn {old}` is not a hook: write `operator {form}`, which the compiler calls on its \
+             own and no program calls by name"
         );
-        let hook = matches!(form, "drop" | "copy");
         // `fn OpDrop` → `operator drop`: the keyword through the name, when both share a line.
         let edit = (fn_at.line == name_at.line && name_at.pos >= fn_at.pos).then(|| {
             crate::diagnostics::Edit {
@@ -2666,42 +2775,52 @@ impl Parser {
                 .is_none()
                 .then(|| "the declaration's `fn` and its name stand on one line".to_string()),
             edit,
-            concept: if hook { "drop hooks" } else { "format targets" },
-            concept_ref: if hook { "@F115" } else { "@F94" },
+            concept: "drop hooks",
+            concept_ref: "@F115",
         });
     }
 
-    /// C132 (@PLN182 P5) — a program's `fn Op…` of an operator's name is an ordinary function
-    /// now (`@FR-Op-Std`).  Said where it is written, naming what to write instead.  A WARNING
-    /// for `OpEq` / `OpNe` / `OpNot`, whose forms keep answering — structurally, or as the
-    /// presence test — so a program relying on the function changes meaning without a word
-    /// (`warning` gates exactly what can answer wrong); ADVICE for the rest, whose every use
-    /// is now a compile-time refusal anyway.  `OpDrop`, `OpCopy` and `OpIterate` stay hooks.
-    fn report_retired_operator_function(
+    /// `@FR-Op-Std` (C23-R6) — a program's function name is lower case, `Op…` included: the
+    /// capitals are refused as `fn FooBar`'s are.  Where the name was written for a hook or an
+    /// operator the refusal names what to write: `operator drop`, `operator plus`, `operator
+    /// to_<type>`.
+    fn refuse_op_named_function(
         &mut self,
         fn_name: &str,
         arguments: &[crate::data::Argument],
+        fn_at: crate::lexer::Position,
+        name_at: crate::lexer::Position,
     ) {
+        if let Some(form) = Self::hook_spelled_as_fn(fn_name, arguments) {
+            self.refuse_hook_spelled_as_fn(form, fn_at, name_at);
+            return;
+        }
         let arity = arguments
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
+            .filter(|a| !a.label().starts_with("__"))
             .count();
-        let Some((level, now, cure)) = Self::retired_operator_cure(fn_name, arity) else {
+        let Some((now, cure)) = Self::retired_operator_cure(fn_name, arity) else {
+            diagnostic_at!(
+                self.lexer,
+                &name_at,
+                Level::Error,
+                "Expect function names to be in lower case style"
+            );
             return;
         };
-        diagnostic!(
+        diagnostic_at!(
             self.lexer,
-            level,
+            &name_at,
+            Level::Error,
             code = "retired-operator-function",
-            "`fn {fn_name}` is an ordinary function and {now}: {cure}"
+            "`fn {fn_name}` {now}, and a function's name is lower case: {cure}"
         );
         let conversion = fn_name.starts_with("OpConv") || fn_name.starts_with("OpCast");
         self.lexer.fix_last(crate::diagnostics::Fix {
             kind: crate::diagnostics::FixKind::Conditional,
             title: cure,
             condition: Some(format!(
-                "`{fn_name}` was written to give the type its operator — a function of that \
-                 name is called only by name now"
+                "`{fn_name}` was written to give the type its operator"
             )),
             edit: None,
             concept: if conversion {
@@ -2726,7 +2845,7 @@ impl Parser {
     ) {
         let visible: Vec<&crate::data::Argument> = arguments
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
+            .filter(|a| !a.label().starts_with("__"))
             .collect();
         let named = self.data.conversion_name(result.base());
         if named.as_deref() != Some(&fn_name["to_".len()..]) {
@@ -3276,22 +3395,6 @@ impl Parser {
             }
             self.lexer.token(")");
         }
-        // `@FR-Op-Hook` (C23-R1) — a hook written in its old spelling (`fn OpDrop(self: T)`,
-        // `fn OpCopy`, `fn lit` / `fn hole_<kind>` as a method) is keyed as its `operator`, so
-        // the compiler finds it the one way and no program calls it by name; it is told what
-        // to write where it is defined (`legacy_hook_advice`).
-        let legacy_hook = if !is_operator && !self.default && written_name.is_none() {
-            Self::legacy_hook_form(&fn_name, &arguments)
-        } else {
-            None
-        };
-        let fn_name = if let Some(form) = &legacy_hook {
-            let key = crate::data::Data::op_key(form);
-            self.vars.name.clone_from(&key);
-            key
-        } else {
-            fn_name
-        };
         // The entry point takes nothing, or the invocation arguments as one `vector<text>`.
         //
         // `State::execute_argv` fills exactly that one shape: it pushes a TEXT vector before
@@ -3307,7 +3410,7 @@ impl Parser {
         if !self.default && !self.first_pass && fn_name == "main" {
             let visible: Vec<&crate::data::Argument> = arguments
                 .iter()
-                .filter(|a| !a.name.starts_with("__work_") && !a.name.starts_with("__ref_"))
+                .filter(|a| !a.label().starts_with("__work_") && !a.label().starts_with("__ref_"))
                 .collect();
             let supported = visible.is_empty()
                 || (visible.len() == 1
@@ -3419,8 +3522,7 @@ impl Parser {
                 self.data.definitions[self.context as usize].test_mark = true;
             }
         }
-        // `@FR-Op-Hook` — an old-spelling hook is the operator it is keyed as.
-        if is_operator || legacy_hook.is_some() {
+        if is_operator {
             self.data.definitions[self.context as usize].operator_form = true;
         }
         // loft#1538's shape: a template refused at its declaration answers its declared
@@ -3547,16 +3649,17 @@ impl Parser {
         if wide_binding && self.context != u32::MAX {
             self.data.mark_wide_instance(self.context);
         }
+        // A refused `operator` definition's parameters are not linted: the refusal names what
+        // to write (`self: T` for a `&self`), and "remove the &" would say it twice.
+        let mut operator_refused = false;
         if is_operator && !self.first_pass {
             let written = written_name.as_deref().unwrap_or(&fn_name);
+            let before = self.lexer.diagnostics().error_count();
             self.check_operator_definition(written, &arguments, &result);
+            operator_refused = self.lexer.diagnostics().error_count() > before;
         }
-        if let Some(form) = &legacy_hook {
-            if !self.first_pass {
-                self.legacy_hook_advice(form, fn_at, name_at);
-            }
-        } else if !is_operator && !self.first_pass && !self.default {
-            self.report_retired_operator_function(&fn_name, &arguments);
+        if !is_operator && !self.first_pass && !self.default && is_op(&fn_name) {
+            self.refuse_op_named_function(&fn_name, &arguments, fn_at, name_at);
         }
         // `@FR-G-NoRefParam` — a generator takes no `&` parameter (loft#1680).  `(G-Call)` binds
         // the arguments into a frame that runs LATER, and `(F-ParamRef)` makes a `&` parameter
@@ -3798,7 +3901,7 @@ impl Parser {
         if self.fn_has_body {
             for (a_nr, a) in arguments.iter().enumerate() {
                 if self.first_pass {
-                    let v_nr = self.create_var(&a.name, &a.typedef);
+                    let v_nr = self.create_var(a.var_name(), &a.typedef);
                     if v_nr != u16::MAX {
                         self.vars.become_argument(v_nr);
                         self.var_usages(v_nr, false);
@@ -3880,7 +3983,8 @@ impl Parser {
                     self.data
                         .add_attribute(&mut self.lexer, self.context, "__retbuf", ret.clone());
                 self.data.definitions[self.context as usize].attributes[a].hidden = true;
-                let v = self.create_var("__retbuf", &ret);
+                self.data.definitions[self.context as usize].attributes[a].name_made = true;
+                let v = self.create_var(VarName::made("__retbuf"), &ret);
                 if v != u16::MAX {
                     self.vars.become_argument(v);
                     self.var_usages(v, false);
@@ -3893,20 +3997,26 @@ impl Parser {
             // its returns imply.  Seeded at entry: a copy, or the parameter itself where the
             // finished body only reads (`passes::MemberWalk::only_read`).
             // `LOFT_NO_TUPLE_PARAM_COPY=1` leaves the parameter the caller's tuple.
+            // `@FR-F-ParamValue` (@C198) — a plain value-struct parameter, `self` included, takes
+            // the same shadow, seeded with a copy (`value_param_seed`): a local from the start, so
+            // a closure that captures it, a whole write and its release are a local's.
             if self.first_pass
                 && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
             {
                 for v in 0..self.vars.count() {
                     if self.vars.is_argument(v)
-                        && !self.vars.name(v).starts_with("__")
+                        && !self.vars.label(v).starts_with("__")
                         && !matches!(self.vars.tp(v), Type::RefVar(_))
-                        && Self::tuple_carries_heap(self.vars.tp(v))
+                        && (Self::tuple_carries_heap(self.vars.tp(v))
+                            || self.is_value_param(self.vars.tp(v)))
                     {
                         let name = self.vars.name(v).to_string();
                         let tp = self.vars.tp(v).clone();
-                        let shadow =
-                            self.vars
-                                .add_variable(&format!("__tp_{name}"), &tp, &mut self.lexer);
+                        let shadow = self.vars.add_variable(
+                            VarName::made(&format!("__tp_{name}")),
+                            &tp,
+                            &mut self.lexer,
+                        );
                         self.vars.set_promoted_from(shadow, v);
                         if self.vars.is_value_const(v) {
                             self.vars.set_value_const(shadow);
@@ -3914,7 +4024,10 @@ impl Parser {
                         if self.vars.is_const_binding(v) {
                             self.vars.set_const_binding(shadow);
                         }
-                        self.vars.remap_name(&name, shadow);
+                        self.vars.remap_name(
+                            crate::variables::VarName::new(&name, self.vars.name_kind(v)),
+                            shadow,
+                        );
                         self.vars.defined(shadow);
                     }
                 }
@@ -3924,7 +4037,10 @@ impl Parser {
                 self.tuple_param_seeds.clear();
                 for (shadow, original) in self.vars.promoted_text_args() {
                     let orig_name = self.vars.name(original).to_string();
-                    self.vars.remap_name(&orig_name, shadow);
+                    self.vars.remap_name(
+                        crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
+                        shadow,
+                    );
                     // `@FR-F-ParamTuple` — a tuple shadow with a heap member is seeded with the
                     // whole-tuple bind's copy, and takes that copy's type BEFORE the body is
                     // read, as a user's `u = t` would: the members then name the frame-local
@@ -4033,7 +4149,7 @@ impl Parser {
             self.last_closure_work_var = u16::MAX;
             if !self.first_pass {
                 let body_had_errors = self.lexer.diagnostics().error_count() > errors_before_body;
-                self.check_ref_mutations(&arguments, body_had_errors);
+                self.check_ref_mutations(&arguments, body_had_errors || operator_refused);
                 self.warn_empty_body_return(self.context, body_had_errors);
                 self.warn_api_per_call_work();
                 // Plan-06 PRIORITY.md spine step 5 — analyse each
@@ -4253,7 +4369,7 @@ impl Parser {
         let params: Vec<crate::data::Type> = def
             .attributes()
             .iter()
-            .filter(|a| !a.name.starts_with("__") && !a.name.starts_with('#'))
+            .filter(|a| !a.label().starts_with("__") && !a.name.starts_with('#'))
             .map(|a| a.typedef.clone())
             .collect();
         let ret = def.returned().clone();
@@ -4569,7 +4685,7 @@ impl Parser {
         let declared = def
             .attributes()
             .iter()
-            .filter(|a| !a.name.starts_with("__"))
+            .filter(|a| !a.label().starts_with("__"))
             .count();
         let returns = !matches!(def.returned(), Type::Void);
         // The whole body is parsed before either check runs, so the cursor has already
@@ -4606,8 +4722,9 @@ impl Parser {
         // A walk that stops at the 301st: run on every function, so it allocates nothing.
         let Some(extra) = (0..self.vars.count())
             .filter(|&v| {
-                let name = self.vars.name(v);
-                !self.vars.is_argument(v) && !name.starts_with('_') && !name.contains('#')
+                !self.vars.is_argument(v)
+                    && !self.vars.label(v).starts_with('_')
+                    && !self.vars.name(v).contains('#')
             })
             .nth(self.data.limits.count as usize)
         else {
@@ -4736,10 +4853,12 @@ impl Parser {
                     if a.typedef.is_unknown() {
                         continue;
                     }
-                    if self.vars.var(&a.name) != u16::MAX {
+                    if self.vars.var(a.var_name()) != u16::MAX {
                         continue;
                     }
-                    let v = self.vars.add_variable(&a.name, &a.typedef, &mut self.lexer);
+                    let v = self
+                        .vars
+                        .add_variable(a.var_name(), &a.typedef, &mut self.lexer);
                     if v != u16::MAX {
                         self.vars.become_argument(v);
                         self.vars.defined(v);
@@ -4915,7 +5034,7 @@ impl Parser {
                 Value::Null
             };
             for (name, _, _) in &injected {
-                self.vars.remove_name(name);
+                self.vars.remove_name(VarName::written(name));
             }
             // @PLN86 §7.2 (F7) — an optional `group#default` lock after the parameter
             // (its default): `count: int = 1 spawn.count#default`.  Consumed on BOTH
@@ -4957,6 +5076,7 @@ impl Parser {
                 constant,
                 ref_pos,
                 const_pos,
+                name_made: false,
             });
             if !self.lexer.has_token(",") {
                 break;
@@ -4987,11 +5107,12 @@ impl Parser {
                     flag_tp.clone(),
                 );
                 self.data.definitions[self.context as usize].attributes[a].hidden = true;
-            } else if self.vars.var(&flag_name) != u16::MAX {
+                self.data.definitions[self.context as usize].attributes[a].name_made = true;
+            } else if self.vars.var(VarName::made(&flag_name)) != u16::MAX {
                 continue;
             }
             // A lambda's variable table is made again on each pass; its attributes are not.
-            let v = self.create_var(&flag_name, &flag_tp);
+            let v = self.create_var(VarName::made(&flag_name), &flag_tp);
             if v != u16::MAX {
                 self.vars.become_argument(v);
                 self.var_usages(v, false);
@@ -5978,7 +6099,7 @@ impl Parser {
         self.plain_declared.contains(&key)
             || self.abstract_vars.contains_key(&key)
             || self.vars.is_argument(vec)
-            || self.vars.name(vec) == "__retbuf"
+            || self.vars.label(vec) == "__retbuf"
     }
 
     /// True when `tp` is already a collection with a resolved element type.
@@ -7629,6 +7750,7 @@ impl Parser {
                 ))),
             );
             self.data.definitions[t_stub_nr as usize].attributes[a].hidden = true;
+            self.data.definitions[t_stub_nr as usize].attributes[a].name_made = true;
         }
         let buf_tp = t_ret_type.ret_promo_base().clone();
         if !child_ret_ref
@@ -7643,6 +7765,7 @@ impl Parser {
                 .data
                 .add_attribute(&mut self.lexer, t_stub_nr, "__retbuf", buf_tp.clone());
             self.data.definitions[t_stub_nr as usize].attributes[a].hidden = true;
+            self.data.definitions[t_stub_nr as usize].attributes[a].name_made = true;
             // Mirror ref_return's finalisation on concrete
             // implementations ("returned = {__retbuf}"): the
             // stub RETURNS its retbuf, so the returned type's
@@ -8354,6 +8477,7 @@ impl Parser {
                 constant: a.constant,
                 ref_pos: a.ref_pos,
                 const_pos: a.const_pos,
+                name_made: a.name_made,
             })
             .collect();
         let raw_ret = return_tp.unwrap_or(Type::Void);
@@ -8364,7 +8488,9 @@ impl Parser {
         };
         let key = crate::data::Data::iface_default_fn_name(iface_name, sub_args.len(), method_name);
         let tmpl_nr = if self.first_pass {
-            let d = self.data.add_def(&key, self.lexer.pos(), DefType::Generic);
+            let d = self
+                .data
+                .add_made_def(&key, self.lexer.pos(), DefType::Generic);
             self.data.definitions[d as usize].bounds = vec![iface_nr];
             for a in &sub_args {
                 let a_nr = self
@@ -8383,8 +8509,9 @@ impl Parser {
             self.pending_param_facts.clear();
             d
         } else {
-            let d = match self.data.source_nr(self.data.source, &key) {
-                u32::MAX => self.data.any_source_nr(&key),
+            let made = crate::data::made_key(&key, true);
+            let d = match self.data.source_nr(self.data.source, &made) {
+                u32::MAX => self.data.any_source_nr(&made),
                 found => found,
             };
             if d != u32::MAX {
@@ -8447,7 +8574,7 @@ impl Parser {
         }
         for (a_nr, a) in sub_args.iter().enumerate() {
             if self.first_pass {
-                let v_nr = self.create_var(&a.name, &a.typedef);
+                let v_nr = self.create_var(a.var_name(), &a.typedef);
                 if v_nr != u16::MAX {
                     self.vars.become_argument(v_nr);
                     self.var_usages(v_nr, false);
@@ -8484,7 +8611,8 @@ impl Parser {
                 .data
                 .add_attribute(&mut self.lexer, tmpl_nr, "__retbuf", ret.clone());
             self.data.definitions[tmpl_nr as usize].attributes[a].hidden = true;
-            let v = self.create_var("__retbuf", &ret);
+            self.data.definitions[tmpl_nr as usize].attributes[a].name_made = true;
+            let v = self.create_var(VarName::made("__retbuf"), &ret);
             if v != u16::MAX {
                 self.vars.become_argument(v);
                 self.var_usages(v, false);
@@ -8496,15 +8624,17 @@ impl Parser {
         {
             for v in 0..self.vars.count() {
                 if self.vars.is_argument(v)
-                    && !self.vars.name(v).starts_with("__")
+                    && !self.vars.label(v).starts_with("__")
                     && !matches!(self.vars.tp(v).base(), Type::RefVar(_))
                     && Self::tuple_carries_heap(self.vars.tp(v))
                 {
                     let name = self.vars.name(v).to_string();
                     let tp = self.vars.tp(v).clone();
-                    let shadow =
-                        self.vars
-                            .add_variable(&format!("__tp_{name}"), &tp, &mut self.lexer);
+                    let shadow = self.vars.add_variable(
+                        VarName::made(&format!("__tp_{name}")),
+                        &tp,
+                        &mut self.lexer,
+                    );
                     self.vars.set_promoted_from(shadow, v);
                     if self.vars.is_value_const(v) {
                         self.vars.set_value_const(shadow);
@@ -8512,7 +8642,10 @@ impl Parser {
                     if self.vars.is_const_binding(v) {
                         self.vars.set_const_binding(shadow);
                     }
-                    self.vars.remap_name(&name, shadow);
+                    self.vars.remap_name(
+                        crate::variables::VarName::new(&name, self.vars.name_kind(v)),
+                        shadow,
+                    );
                     self.vars.defined(shadow);
                 }
             }
@@ -8521,7 +8654,10 @@ impl Parser {
             self.tuple_param_seeds.clear();
             for (shadow, original) in self.vars.promoted_text_args() {
                 let orig_name = self.vars.name(original).to_string();
-                self.vars.remap_name(&orig_name, shadow);
+                self.vars.remap_name(
+                    crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
+                    shadow,
+                );
                 if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
                     && Self::tuple_carries_heap(self.vars.tp(original))
                 {
@@ -9200,6 +9336,7 @@ impl Parser {
                     constant: false,
                     ref_pos: (0, 0),
                     const_pos: (0, 0),
+                    name_made: false,
                 };
                 let outer = self.dollar_record.replace(d_nr);
                 *value = self.default_value_fn(&dflt_fn, &[record], a_type, vec![Value::Var(0)]);
@@ -9301,7 +9438,7 @@ impl Parser {
     /// definition pass 1 never minted — is rejected separately, because a definition may
     /// not first appear in pass 2.
     fn default_hoisted_in_pass_1(&self, fn_name: &str) -> bool {
-        !self.first_pass && self.data.def_nr(&format!("n_{fn_name}")) != u32::MAX
+        !self.first_pass && self.data.made_nr(&format!("n_{fn_name}")) != u32::MAX
     }
 
     /// The definition pass 1 minted for this default, under either key it could carry.
@@ -9311,14 +9448,14 @@ impl Parser {
     /// Which of the two pass 1 used depends on the tree pass 1 parsed, and pass 2 does
     /// not have that tree — so try both.
     fn minted_default_nr(&self, dflt_fn: &str, arguments: &[Argument]) -> u32 {
-        let plain = self.data.def_nr(&format!("n_{dflt_fn}"));
+        let plain = self.data.made_nr(&format!("n_{dflt_fn}"));
         if plain != u32::MAX {
             return plain;
         }
         let Some(key) = self.data.fn_key(dflt_fn, arguments) else {
             return u32::MAX;
         };
-        self.data.def_nr(&key)
+        self.data.made_nr(&key)
     }
 
     /// The signature pass 1 gave this default's function, as `(parameters, call
@@ -9363,6 +9500,7 @@ impl Parser {
                 constant: a.value_const,
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: a.name_made,
             })
             .collect();
         // Each parameter by NAME, because the call passes the caller's argument at that
@@ -9399,6 +9537,7 @@ impl Parser {
                 constant: arguments[*i as usize].constant,
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: arguments[*i as usize].name_made,
             })
             .collect();
         (params, used.iter().map(|i| Value::Var(*i)).collect())
@@ -9441,6 +9580,7 @@ impl Parser {
                 constant: arguments[*i as usize].constant,
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
+                name_made: arguments[*i as usize].name_made,
             })
             .collect();
         let call_args = used.iter().map(|i| Value::Var(*i)).collect();
@@ -9495,9 +9635,9 @@ impl Parser {
         let outer_loop = self.in_loop;
         self.in_loop = false;
         self.context = if self.first_pass {
-            self.data.add_fn(&mut self.lexer, fn_name, params)
+            self.data.add_made_fn(&mut self.lexer, fn_name, params)
         } else {
-            self.data.def_nr(&stored_name)
+            self.data.made_nr(&stored_name)
         };
         if self.context == u32::MAX {
             self.context = outer_context;
@@ -9520,7 +9660,7 @@ impl Parser {
         // order `call_args` passes them, so index `k` here is `call_args[k]` there.
         for (a_nr, a) in params.iter().enumerate() {
             if self.first_pass {
-                let v_nr = self.create_var(&a.name, &a.typedef);
+                let v_nr = self.create_var(a.var_name(), &a.typedef);
                 if v_nr != u16::MAX {
                     self.vars.become_argument(v_nr);
                     self.var_usages(v_nr, false);
@@ -9756,10 +9896,10 @@ impl Parser {
                 .add_attribute(&mut self.lexer, c_nr, "n", int_tp.clone());
             let file = self.data.def(d_nr).position().file;
             let mut vars = Function::new(&name, file.as_str());
-            let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+            let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
             vars.become_argument(self_var);
             vars.defined(self_var);
-            let n_var = vars.add_variable("n", &int_tp, &mut self.lexer);
+            let n_var = vars.add_variable(VarName::written("n"), &int_tp, &mut self.lexer);
             vars.become_argument(n_var);
             vars.defined(n_var);
             let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -9779,7 +9919,7 @@ impl Parser {
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -9874,7 +10014,11 @@ impl Parser {
                 if target == u32::MAX {
                     continue;
                 }
-                let self_var = self.data.def(target).variables.var("self");
+                let self_var = self
+                    .data
+                    .def(target)
+                    .variables
+                    .var(VarName::written("self"));
                 let code = &mut self.data.definitions[target as usize].code;
                 let armed = matches!(code, Value::Block(bl)
                     if matches!(bl.operators.first(), Some(Value::Call(d, _)) if *d == enter));
@@ -9929,15 +10073,7 @@ impl Parser {
             let wanted = match self.data.def_type(d_nr) {
                 // A STRUCT, and an enum VARIANT, both release their own droppable fields —
                 // a variant is a record whose attributes are its payload.
-                DefType::Struct | DefType::EnumValue => {
-                    self.data.def(d_nr).known_type() != u16::MAX
-                        && (!self.cascade_fields(d_nr).is_empty()
-                            || !self.cascade_vectors(d_nr).is_empty()
-                            || !self.cascade_shared_vectors(d_nr).is_empty()
-                            || !self.cascade_keyed(d_nr).is_empty()
-                            || !self.cascade_captures(d_nr).is_empty()
-                            || !self.cascade_fn_fields(d_nr).is_empty())
-                }
+                DefType::Struct | DefType::EnumValue => self.record_releases_members(d_nr),
                 // An ENUM releases through whichever variant it currently holds.
                 DefType::Enum => !self.cascade_variants(d_nr).is_empty(),
                 // `@FR-H-Drop` / D-heap-13 (loft#1551) — a bare `vector<T>` gets a cascade of its own, for
@@ -10015,7 +10151,7 @@ impl Parser {
         let mut excepts: Vec<(u32, u32)> = Vec::new();
         for &t in targets {
             if self.data.def_type(t) != DefType::Struct
-                || self.data.def(t).name().starts_with("__closure_")
+                || self.data.def(t).label().starts_with("__closure_")
                 || (self.cascade_fields(t).is_empty()
                     && self.cascade_vectors(t).is_empty()
                     && self.cascade_shared_vectors(t).is_empty()
@@ -10113,7 +10249,7 @@ impl Parser {
             .data
             .add_attribute(&mut self.lexer, f_nr, "self", self_tp.clone());
         let mut vars = Function::new(&name, pos.file.as_str());
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -10143,7 +10279,7 @@ impl Parser {
         // what declares the body's work-refs and work-texts at its entry.
         self.finish_body(v_block(vec![write], Type::Void, "block"), Type::Void);
         let built = std::mem::replace(&mut self.vars, outer_vars);
-        self.data.definitions[f_nr as usize].variables = built;
+        self.data.set_body(f_nr, built);
         self.context = outer_context;
         self.data.def_used(f_nr);
     }
@@ -10259,7 +10395,7 @@ impl Parser {
         let mut vars = Function::new(&name, pos.file.as_str());
         let mut args = Vec::new();
         for (n, t) in &params {
-            let v = vars.add_variable(n, t, &mut self.lexer);
+            let v = vars.add_variable(VarName::written(n), t, &mut self.lexer);
             vars.become_argument(v);
             vars.defined(v);
             args.push(Value::Var(v));
@@ -10270,7 +10406,7 @@ impl Parser {
         let call = Value::Call(r.routine, args);
         self.finish_body(v_block(vec![call], Type::Void, "block"), Type::Void);
         let built = std::mem::replace(&mut self.vars, outer_vars);
-        self.data.definitions[f_nr as usize].variables = built;
+        self.data.set_body(f_nr, built);
         self.context = outer_context;
         self.data.def_used(f_nr);
         self.data.def_used(r.routine);
@@ -10288,7 +10424,7 @@ impl Parser {
         let pos = *self.data.def(self.data.def_nr("n_store_load")).position();
         let f_nr = self
             .data
-            .add_def("n___upgrade_register", &pos, DefType::Function);
+            .add_made_def("n___upgrade_register", &pos, DefType::Function);
         self.data.set_returned(f_nr, Type::Void);
         let vars = Function::new("__upgrade_register", pos.file.as_str());
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -10301,7 +10437,7 @@ impl Parser {
             .collect();
         self.finish_body(v_block(body, Type::Void, "block"), Type::Void);
         let built = std::mem::replace(&mut self.vars, outer_vars);
-        self.data.definitions[f_nr as usize].variables = built;
+        self.data.set_body(f_nr, built);
         self.context = outer_context;
         self.data.def_used(f_nr);
         f_nr
@@ -10332,7 +10468,7 @@ impl Parser {
         if loads.is_empty() {
             return;
         }
-        let mut drain = self.data.def_nr("n___upgrade_drain");
+        let mut drain = self.data.made_nr("n___upgrade_drain");
         let callers: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| d != drain && Self::calls_unwrapped(&self.data.def(d).code, &loads, drain))
             .collect();
@@ -10344,7 +10480,7 @@ impl Parser {
             self.synth_upgrade_routines();
             drain = self.synth_drain_fn();
         }
-        let mut register = self.data.def_nr("n___upgrade_register");
+        let mut register = self.data.made_nr("n___upgrade_register");
         if register == u32::MAX {
             register = self.synth_upgrade_register();
         }
@@ -10416,15 +10552,15 @@ impl Parser {
         let pos = *self.data.def(self.data.def_nr("n_store_load")).position();
         let f_nr = self
             .data
-            .add_def("n___upgrade_drain", &pos, DefType::Function);
+            .add_made_def("n___upgrade_drain", &pos, DefType::Function);
         self.data.set_returned(f_nr, Type::Boolean);
         let _ = self
             .data
             .add_attribute(&mut self.lexer, f_nr, "ok", Type::Boolean);
         let mut vars = Function::new("__upgrade_drain", pos.file.as_str());
-        let ok = vars.add_variable("ok", &Type::Boolean, &mut self.lexer);
+        let ok = vars.add_variable(VarName::written("ok"), &Type::Boolean, &mut self.lexer);
         vars.become_argument(ok);
-        let k = vars.add_variable("k", &crate::data::I64, &mut self.lexer);
+        let k = vars.add_variable(VarName::written("k"), &crate::data::I64, &mut self.lexer);
         vars.defined(k);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
         let outer_context = self.context;
@@ -10476,7 +10612,7 @@ impl Parser {
         ];
         self.finish_body(v_block(body, Type::Boolean, "block"), Type::Boolean);
         let built = std::mem::replace(&mut self.vars, outer_vars);
-        self.data.definitions[f_nr as usize].variables = built;
+        self.data.set_body(f_nr, built);
         self.context = outer_context;
         self.data.def_used(f_nr);
         f_nr
@@ -10536,6 +10672,20 @@ impl Parser {
         self.cascade_variants_for(Hook::Drop, e_nr)
     }
 
+    /// `@FR-H-Drop`, `@FR-L-CapOwn` — does a struct or an enum variant own something its drop
+    /// cascade releases: a droppable field, a vector, a shared or keyed collection, a capture
+    /// slot, or a fn field's closure record?  The one test both for giving the record a
+    /// cascade and for an enum dispatching to the variant's (loft#2873).
+    fn record_releases_members(&self, d_nr: u32) -> bool {
+        self.data.def(d_nr).known_type() != u16::MAX
+            && (!self.cascade_fields(d_nr).is_empty()
+                || !self.cascade_vectors(d_nr).is_empty()
+                || !self.cascade_shared_vectors(d_nr).is_empty()
+                || !self.cascade_keyed(d_nr).is_empty()
+                || !self.cascade_captures(d_nr).is_empty()
+                || !self.cascade_fn_fields(d_nr).is_empty())
+    }
+
     /// [`Self::cascade_variants`] for either hook.
     fn cascade_variants_for(&self, hook: Hook, e_nr: u32) -> Vec<(u32, i32)> {
         let mut out = Vec::new();
@@ -10545,9 +10695,25 @@ impl Parser {
             {
                 continue;
             }
-            if self.cascade_fields_for(hook, v).is_empty()
-                && self.cascade_vectors_for(hook, v).is_empty()
-            {
+            // A variant is dispatched to exactly when it has a cascade of its own: for a drop,
+            // the test that selects the variant's cascade (a fn field's closure record counts
+            // as a droppable field does, loft#2873).  `LOFT_NO_VARIANT_RELEASES_MEMBERS=1`
+            // dispatches only to a variant with a droppable field or vector, which leaks what a
+            // variant's closure captured: the switch the store records' checker is held to.
+            let releases = match hook {
+                Hook::Drop
+                    if !crate::env_once!(
+                        std::env::var_os("LOFT_NO_VARIANT_RELEASES_MEMBERS").is_some()
+                    ) =>
+                {
+                    self.record_releases_members(v)
+                }
+                Hook::Drop | Hook::Copy => {
+                    !self.cascade_fields_for(hook, v).is_empty()
+                        || !self.cascade_vectors_for(hook, v).is_empty()
+                }
+            };
+            if !releases {
                 continue;
             }
             let vname = self.data.def(v).name().to_string();
@@ -10589,7 +10755,7 @@ impl Parser {
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -10630,7 +10796,7 @@ impl Parser {
         let built = std::mem::replace(&mut self.vars, outer_vars);
         self.context = outer_context;
         self.data.definitions[c_nr as usize].code = body;
-        self.data.definitions[c_nr as usize].variables = built;
+        self.data.set_body(c_nr, built);
         self.data.def_used(c_nr);
     }
 
@@ -10800,7 +10966,7 @@ impl Parser {
     /// @C75 — the struct owns what its closures adopted: its drop cascade releases their records.
     pub(crate) fn cascade_fn_fields(&self, d_nr: u32) -> Vec<(u16, u32)> {
         let def = self.data.def(d_nr);
-        if def.name.starts_with("__closure_") {
+        if def.label().starts_with("__closure_") {
             return Vec::new();
         }
         let kt = def.known_type();
@@ -10832,7 +10998,7 @@ impl Parser {
     /// [`Self::cascade_captures`] with the definition each slot's store holds.
     fn cascade_captures_held(&self, d_nr: u32) -> Vec<(u16, u32, String)> {
         let def = self.data.def(d_nr);
-        if def.def_type != DefType::Struct || !def.name.starts_with("__closure_") {
+        if def.def_type != DefType::Struct || !def.label().starts_with("__closure_") {
             return Vec::new();
         }
         let kt = def.known_type();
@@ -10925,12 +11091,16 @@ impl Parser {
             .def(self.data.def_nr("integer"))
             .returned()
             .clone();
-        let i_var = self
-            .vars
-            .add_variable(&format!("__dc_i{idx}"), &int_tp, &mut self.lexer);
-        let e_var = self
-            .vars
-            .add_variable(&format!("__dc_e{idx}"), elem_tp, &mut self.lexer);
+        let i_var = self.vars.add_variable(
+            VarName::made(&format!("__dc_i{idx}")),
+            &int_tp,
+            &mut self.lexer,
+        );
+        let e_var = self.vars.add_variable(
+            VarName::made(&format!("__dc_e{idx}")),
+            elem_tp,
+            &mut self.lexer,
+        );
         self.vars.set_skip_free(e_var);
         let len = self.cl("OpLengthVector", std::slice::from_ref(field));
         let past_end = self.cl("OpLeInt", &[len, Value::Var(i_var)]);
@@ -11042,7 +11212,7 @@ impl Parser {
         let name = self.data.def(w_nr).name.clone();
         let file = self.data.def(w_nr).position().file;
         let mut vars = Function::new(&name, file.as_str());
-        let self_var = vars.add_variable("self", tp, &mut self.lexer);
+        let self_var = vars.add_variable(VarName::written("self"), tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -11110,7 +11280,7 @@ impl Parser {
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -11137,12 +11307,12 @@ impl Parser {
         // The declaration's own answer, so the body and the signature cannot disagree about
         // what `self` is — a collection's cascade takes the collection (D-heap-13).
         let self_tp = self.cascade_self_type(t);
-        let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
+        let self_var = vars.add_variable(VarName::written("self"), &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
         let path = except.then(|| {
             let mut arg = |n: &str| {
-                let v = vars.add_variable(n, &crate::data::I32, &mut self.lexer);
+                let v = vars.add_variable(VarName::written(n), &crate::data::I32, &mut self.lexer);
                 vars.become_argument(v);
                 vars.defined(v);
                 v
@@ -11150,7 +11320,11 @@ impl Parser {
             let (skip, depth) = (arg("skip"), arg("depth"));
             // `at` names the one ELEMENT the closure captured (`mk(vs[0])`), by reference: an
             // element walk skips it; a path-only except is handed the null reference.
-            let at = vars.add_variable("at", &Self::except_at_type(&self.data), &mut self.lexer);
+            let at = vars.add_variable(
+                VarName::written("at"),
+                &Self::except_at_type(&self.data),
+                &mut self.lexer,
+            );
             vars.become_argument(at);
             vars.defined(at);
             (skip, depth, at)
@@ -11267,7 +11441,7 @@ impl Parser {
             // A CLOSURE record's capture is not such a field: the capture it releases is one
             // it owns, in whatever store it adopted (`@FR-L-CapOwn`), so that release stays
             // unconditional.
-            if pointer && !self.data.def(t).name().starts_with("__closure_") {
+            if pointer && !self.data.def(t).label().starts_with("__closure_") {
                 let elsewhere = self.cl("OpDistinctStore", &[field.clone(), Value::Var(self_var)]);
                 call = Value::If(Box::new(elsewhere), Box::new(Value::Null), Box::new(call));
             }
@@ -11332,7 +11506,7 @@ impl Parser {
             // adopted first: through its own cascade where the lambda is known, and where it is
             // a run-time fact through the d_nr beside it, as a fn-ref local's release is.
             let mut release = vec![];
-            if self.data.def(held).name.starts_with("__closure_") {
+            if self.data.def(held).label().starts_with("__closure_") {
                 let inner = self.data.drop_cascade_nr(held);
                 if inner != u32::MAX {
                     release.push(Value::Call(inner, vec![slot.clone()]));
@@ -11350,7 +11524,9 @@ impl Parser {
                 && self.data.any_closure_drop()
             {
                 let fn_tp = self.data.attr_type(t, a);
-                let tmp = self.vars.add_variable("__held_fn", &fn_tp, &mut self.lexer);
+                let tmp =
+                    self.vars
+                        .add_variable(VarName::made("__held_fn"), &fn_tp, &mut self.lexer);
                 // `@FR-H-FreeTwice` — `__held_fn` only NAMES the slot's record, which this
                 // release frees; as a fn-ref local it would take a scope-end release of its own,
                 // a second `OpDropFnRef` + `OpFreeRef` of the same record (loft#1869's `rebound`).
@@ -11436,7 +11612,7 @@ impl Parser {
         let built = std::mem::replace(&mut self.vars, outer_vars);
         self.context = outer_context;
         self.data.definitions[c_nr as usize].code = body;
-        self.data.definitions[c_nr as usize].variables = built;
+        self.data.set_body(c_nr, built);
         self.data.def_used(c_nr);
     }
 }

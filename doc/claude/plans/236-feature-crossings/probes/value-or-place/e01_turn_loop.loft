@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md).
+// A turn loop: a dead unit is replaced, then every unit's turn counter is advanced.
+// The counter is written to the collection for a unit that was not replaced, and to the
+// loop variable's own record for one that was: one statement, two targets.
+// TODAY: 1 0 1
+struct Unit { hp: integer, turns: integer }
+fn respawn(u: Unit) -> Unit { Unit { hp: 10, turns: u.turns } }
+fn main() {
+  units = [Unit { hp: 5, turns: 0 }, Unit { hp: 0, turns: 0 }, Unit { hp: 7, turns: 0 }];
+  for u in units {
+    if u.hp == 0 { u = respawn(u); }
+    u.turns += 1;
+  }
+  println("{units[0].turns} {units[1].turns} {units[2].turns}");
+}

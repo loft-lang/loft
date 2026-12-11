@@ -360,7 +360,7 @@ impl Parser {
         (0..n_args)
             .filter(|&a| {
                 !self.data.def(fn_d_nr).attributes()[a].hidden
-                    && !self.data.attr_name(fn_d_nr, a).starts_with("__")
+                    && !self.data.attr_label(fn_d_nr, a).starts_with("__")
             })
             .collect()
     }
@@ -513,7 +513,7 @@ impl Parser {
     /// (loft#1679: a fn-ref loop variable called after the loop was the one spelling the
     /// refusal missed, and it answered the exhausted sentinel as `null` instead).
     pub(crate) fn check_block_scope(&mut self, var: u16, name: &str, name_pos: &Position) {
-        let own = self.vars.name(var);
+        let own = self.vars.label(var);
         if self.vars.is_argument(var) || own.starts_with("__") {
             return;
         }
@@ -632,7 +632,7 @@ impl Parser {
         context: u32,
         var: u16,
     ) -> bool {
-        if vars.is_argument(var) || vars.name(var).starts_with("__") {
+        if vars.is_argument(var) || vars.label(var).starts_with("__") {
             return false;
         }
         self.bound_in_block
@@ -691,7 +691,10 @@ impl Parser {
         if self.first_pass {
             return self.vars.tp(old).is_unknown();
         }
-        self.vars.var(&self.rebind_names(old).1) != u16::MAX
+        self.vars.var(crate::variables::VarName::new(
+            &self.rebind_names(old).1,
+            self.vars.name_kind(old),
+        )) != u16::MAX
     }
 
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
@@ -711,13 +714,18 @@ impl Parser {
     pub(crate) fn rebind_after_block(&mut self, old: u16, tp: &Type) -> u16 {
         let (name, own) = self.rebind_names(old);
         // `Rewritten` is the literal's built-in-place signal, not a type a variable holds.
-        let v = self
-            .vars
-            .add_variable(&own, &tp.unrewritten(), &mut self.lexer);
+        let v = self.vars.add_variable(
+            crate::variables::VarName::new(&own, self.vars.name_kind(old)),
+            &tp.unrewritten(),
+            &mut self.lexer,
+        );
         if v != u16::MAX {
             // Assigned by the statement that split it; the caller's own mark went to `old`.
             self.vars.defined(v);
-            self.vars.set_name(&name, v);
+            self.vars.set_name(
+                crate::variables::VarName::new(&name, self.vars.name_kind(old)),
+                v,
+            );
             if let Some(frame) = self.block_rebinds.last_mut() {
                 frame.push((name, old));
             }
@@ -1033,7 +1041,9 @@ impl Parser {
         // chained comparison `first < integer > (a)`.  A local variable keeps that reading,
         // and a TYPE name (`hash<Row[id]>()`) keeps the refusal written for it.
         if self.lexer.peek_token("<")
-            && !self.vars.name_exists(&nm)
+            && !self
+                .vars
+                .name_exists(crate::variables::VarName::written(&nm))
             && !self.names_a_type(&nm)
             && self.type_arguments_then_call()
         {
@@ -1138,8 +1148,11 @@ impl Parser {
             self.var_usages(v_nr, true);
             *code = Value::Var(v_nr);
             t = Type::Unknown(0);
-        } else if self.vars.name_exists(name) {
-            let index_var = self.vars.var(name);
+        } else if self
+            .vars
+            .name_exists(crate::variables::VarName::written(name))
+        {
+            let index_var = self.vars.var(crate::variables::VarName::written(name));
             // Only when the variable IS the name written: a user's `s` can resolve to the
             // compiler's own `_mv_s_1` (a match binding), which stays the compiler's.
             if self.vars.name(index_var) == name {
@@ -1235,7 +1248,7 @@ impl Parser {
                 *code = self.store_text_link_place(index_var);
                 t = Type::Text(crate::data::Deps::frame1(index_var));
             } else if let Value::Var(into) = code {
-                let v_nr = self.vars.var(name);
+                let v_nr = self.vars.var(crate::variables::VarName::written(name));
                 if matches!(self.vars.tp(v_nr), Type::Text(_)) {
                     t = self.vars.tp(v_nr).clone();
                 } else {
@@ -1321,7 +1334,7 @@ impl Parser {
                 }
                 *code = Value::Var(v_nr);
             } else {
-                let v_nr = self.vars.var(name);
+                let v_nr = self.vars.var(crate::variables::VarName::written(name));
                 t = self.vars.tp(v_nr).depending(v_nr);
                 // @PLN25 DN3 flow-narrowing: proven non-null in this branch → peeled base.
                 if self.narrowed_non_null.contains(&v_nr) {
@@ -1386,7 +1399,7 @@ impl Parser {
             };
             if fnr == usize::MAX {
                 // First pass, no closure param, or field not found — placeholder variable.
-                let v_nr = self.create_var(name, &ctype);
+                let v_nr = self.create_var(crate::variables::VarName::written(name), &ctype);
                 self.vars.mark_user_named(v_nr);
                 self.vars.mark_capture_placeholder(v_nr);
                 if v_nr != u16::MAX && self.capture_const.contains(name) {
@@ -2057,7 +2070,10 @@ impl Parser {
                         // source needs to know one happened — see
                         // `Parser::unresolved_names`.
                         self.unresolved_names = self.unresolved_names.saturating_add(1);
-                        let v = self.create_var(name, &Type::Unknown(0));
+                        let v = self.create_var(
+                            crate::variables::VarName::written(name),
+                            &Type::Unknown(0),
+                        );
                         self.vars.mark_user_named(v);
                         // The binding's block, recorded where pass 1 creates it: pass 2 finds
                         // the name and records it in `check_block_scope`, and the two passes
@@ -3310,6 +3326,34 @@ impl Parser {
                 // from the constant store into a fresh runtime store.
                 // On pass 1 const_ref is None but we still emit the same IR
                 // shape so create_unique runs on both passes (counter sync).
+                // `@FR-H-ConstRecord` — a struct-valued constant is the one element of a
+                // constant vector, read in place: `OpConstRef(k)[0]`, the very IR of `C[0]` for a
+                // vector constant `C`, its anchor the same skip-free `const_view` borrow.  So a
+                // bind, an argument, a return and a field initialiser copy it where they copy a
+                // constant's element, and nothing frees the constant store.  Asked of the TYPE
+                // (not the body, which pass 1 may hold unbuilt) so both passes mint the anchor.
+                if let Type::Reference(s_nr, _) = const_tp.peel_rewritten().base()
+                    && self.data.def(*s_nr).def_type() == DefType::Struct
+                {
+                    let elem = const_tp.peel_rewritten().base().without_deps();
+                    let vec_tp = Type::Vector(Box::new(elem.clone()), crate::data::Deps::none());
+                    let anchor = self.vars.unique("const_view", &vec_tp, &mut self.lexer);
+                    self.vars.set_skip_free(anchor);
+                    self.vars.const_views.insert(anchor);
+                    let at = self.cl("OpConstRef", &[Value::Int(d_nr as i32)]);
+                    let known = self.data.def(*s_nr).known_type;
+                    *code = if known != u16::MAX && self.database.is_linked(known) {
+                        self.cl("OpVectorRef", &[at, Value::Int(0)])
+                    } else {
+                        let size = if known == u16::MAX {
+                            0
+                        } else {
+                            i32::from(self.database.size(known))
+                        };
+                        self.cl("OpGetVector", &[at, Value::Int(size), Value::Int(0)])
+                    };
+                    return elem.depending(anchor);
+                }
                 if matches!(const_tp, Type::Vector(_, _)) && matches!(const_code, Value::Block(_)) {
                     // Emit a simple Call to OpConstRef. The constant's DbRef
                     // will be deep-copied at the call site — the caller's
@@ -3326,6 +3370,7 @@ impl Parser {
                         self.vars
                             .unique("const_view", &const_tp.without_deps(), &mut self.lexer);
                     self.vars.set_skip_free(anchor);
+                    self.vars.const_views.insert(anchor);
                     // A constant returned whole is COPIED into the caller's buffer: the
                     // return ladder binds an anchor (`classify_ret_promotion_inner`), never
                     // renames it into the buffer, which would return the constant itself.
@@ -3416,7 +3461,9 @@ impl Parser {
         // it still passes — and the `ident :` / `ident ,` shape check (the same
         // `parse_block` uses) keeps a control-flow block from matching.
         if d_nr == u32::MAX
-            && !self.vars.name_exists(name)
+            && !self
+                .vars
+                .name_exists(crate::variables::VarName::written(name))
             && self.lexer.peek_token("{")
             && self.peek_struct_literal_body(super::is_camel(name))
         {
@@ -4514,8 +4561,8 @@ impl Parser {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "{nm} has no `fn hole_{kind}(self: {nm}, v: {})` — declare one to accept \
-                     this hole",
+                    "{nm} has no `operator hole_{kind}(self: {nm}, v: {})` — declare one to \
+                     accept this hole",
                     tp.source_name(&self.data)
                 );
             }
@@ -4763,7 +4810,7 @@ impl Parser {
     /// Does `name` name a variable with a value — not merely an entry pass 1 left behind for
     /// a name it could not resolve (the table keeps one, typed unknown)?
     fn names_a_variable(&self, name: &str) -> bool {
-        let v = self.vars.var(name);
+        let v = self.vars.var(crate::variables::VarName::written(name));
         v != u16::MAX && self.vars.is_defined(v) && !self.vars.tp(v).is_unknown()
     }
 
@@ -4979,7 +5026,10 @@ impl Parser {
             // loft#915 — the name this loop BINDS; its companions hang off it too.
             let id = self.vars.loop_binding(&src_id);
             // Create {id}#index first (always needed, regardless of type).
-            let index_var = self.create_var(&format!("{id}#index"), &self.count_type());
+            let index_var = self.create_var(
+                crate::variables::VarName::written(&format!("{id}#index")),
+                &self.count_type(),
+            );
             self.vars.defined(index_var);
             self.lexer.token("in");
             let loop_nr = self.vars.start_loop();
@@ -4995,7 +5045,10 @@ impl Parser {
             let (fmt_scratch_var, snapshot) = self.format_loop_source(&mut expr, &mut in_type);
             // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
             let (iter_var, pre_var) = if super::collections::walks_text(&in_type) {
-                let pos_var = self.create_var(&format!("{id}#next"), &self.count_type());
+                let pos_var = self.create_var(
+                    crate::variables::VarName::written(&format!("{id}#next")),
+                    &self.count_type(),
+                );
                 self.vars.defined(pos_var);
                 (pos_var, Some(index_var))
             } else {
@@ -5006,7 +5059,8 @@ impl Parser {
             let for_var = self.create_loop_var(&id, &var_tp);
             // The body reads the name the program wrote (loft#915).
             if id != src_id {
-                self.vars.set_name(&src_id, for_var);
+                self.vars
+                    .set_name(crate::variables::VarName::written(&src_id), for_var);
             }
             self.vars.defined(for_var);
             let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
@@ -5732,7 +5786,10 @@ impl Parser {
         let ivar = if name == "$" || name == "_" {
             self.create_unique("index", &in_type.clone())
         } else {
-            self.create_var(&format!("{name}#index"), &in_type)
+            self.create_var(
+                crate::variables::VarName::written(&format!("{name}#index")),
+                &in_type,
+            )
         };
         let mut ls = Vec::new();
         // A `rev(...)` wrapping a slice subscript (`rev(v[2..5])`) arrives via the
@@ -6028,7 +6085,7 @@ impl Parser {
         self.lexer.has_identifier();
         self.lexer.token("(");
         if let LexItem::Identifier(n) = &self.lexer.peek().has
-            && !self.vars.name_exists(n)
+            && !self.vars.name_exists(crate::variables::VarName::written(n))
             && self.data.def_nr(n) != u32::MAX
             && self.data.def_type(self.data.def_nr(n)) == DefType::Enum
         {
@@ -6195,7 +6252,7 @@ impl Parser {
         // `@FR-I-Enum` — `for c in Color`: the type is the set of its values, a range from
         // the first variant to the last (an enum whose variants carry fields is refused there).
         if let LexItem::Identifier(n) = &self.lexer.peek().has
-            && !self.vars.name_exists(n)
+            && !self.vars.name_exists(crate::variables::VarName::written(n))
             && self.data.def_nr(n) != u32::MAX
             && self.data.def_type(self.data.def_nr(n)) == DefType::Enum
         {
@@ -7357,7 +7414,7 @@ impl Parser {
                 .def(self.context)
                 .attributes()
                 .iter()
-                .any(|a| a.hidden && self.vars.var(&a.name) == v_nr)
+                .any(|a| a.hidden && self.vars.var(a.var_name()) == v_nr)
     }
 
     pub(crate) fn ensure_rebind_witness(&mut self, param: u16) -> u16 {

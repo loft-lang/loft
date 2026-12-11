@@ -1480,9 +1480,13 @@ pub fn shapes_answer(r: Run, st: State, call_node: ir::Node, call_nid: integer, 
   ret_opt = d >= 0 && d < len(r.b.data.definitions) && ((r.b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyOptional);
   may_null = ret_opt && !env_on("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER");
 
+  // A node an alternative did not answer was made on another path: it ends in this copy
+  // (`LOFT_RECORDS_SHAPES_NO_ALT_MINT_END=1` keeps it in every alternative).
+  keep_mints = env_on("LOFT_RECORDS_SHAPES_NO_ALT_MINT_END");
   out: vector<Graph> = [];
   for g0 in st.shapes.gs {
     g = clone_graph(g0);
+    before = len(g.nodes);
     alts: vector<integer> = [];
     if nm == "OpNullRefSentinel" || nm == "OpRefAlias" || nm == "OpFnRefClosure" || nm == "OpGetDbRef" {
       alts = [operand_tgt(r, g, call_node)];
@@ -1535,6 +1539,14 @@ pub fn shapes_answer(r: Run, st: State, call_node: ir::Node, call_nid: integer, 
     }
     for at in alts {
       h = clone_graph(g);
+      if !keep_mints {
+        for n in before..len(h.nodes) {
+          if at != n {
+            nd = h.nodes[n]!;
+            h.nodes[n] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param };
+          }
+        }
+      }
       g_put(h, RESULT_VAR, at);
       out += [h];
     }
@@ -2120,11 +2132,14 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     for g0 in st.shapes.gs {
       g = clone_graph(g0);
       t = g_get(g, x);
-      if is_node_tgt(t) && g.nodes[t]!.param != VMAX {
+      sm = same_ops(r, g, args[0]!, w_arg);
+      // A caller's store is judged at a guarded free only where the witness is certainly
+      // another store (`@FR-O-Buffer`).
+      if is_node_tgt(t) && g.nodes[t]!.param != VMAX
+          && !(guarded_rest_reports() && sm != null && !sm!) {
         out += [g];
         continue;
       }
-      sm = same_ops(r, g, args[0]!, w_arg);
       step_gs: vector<Graph> = [];
       if sm != null && sm! {
         step_gs = [g];

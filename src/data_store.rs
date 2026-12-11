@@ -246,6 +246,7 @@ pub(crate) const ATTR_CONST_FIELD: u32 = 50; // @PLN40 — write-once struct fie
 pub(crate) const ATTR_VALUE_CONST: u32 = 51; // C124 — a value-const field, or a `const` parameter
 pub(crate) const ATTR_WORK_BUFFER: u32 = 52; // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
 pub(crate) const ATTR_PUB_FIELD: u32 = 53; // @PLN187 — a field declared `pub`
+pub(crate) const ATTR_NAME_MADE: u32 = 54; // C23-R7 — the compiler made this parameter
 pub(crate) const ATTR_ALIAS_D_NR: u32 = 0;
 pub(crate) const ATTR_ASSIGNED_LAMBDA_D_NR: u32 = 8;
 
@@ -267,7 +268,7 @@ pub(crate) const POS_FILE: u32 = 16;
 
 /// `Variable` record (element of `Function.variables` = `vector<Variable>`) —
 /// the fifteen codegen-read fields the snapshot seam exposes.
-pub(crate) const VARIABLE_STRIDE: u32 = 80; // @PLN91 — +8 for was_loop_var, +8 for join_owners
+pub(crate) const VARIABLE_STRIDE: u32 = 88; // @PLN91 — +8 for was_loop_var, +8 for join_owners, +8 for pattern_capture
 pub(crate) const VAR_NAME: u32 = 40;
 pub(crate) const VAR_TYPE_DEF: u32 = 44; // vector<TypeT> (box-of-one)
 /// @PLN91 `Variable::viewed` — the deps each earlier bind ended with; the scope pass reads it.
@@ -324,6 +325,18 @@ pub(crate) const VAR_AMP_LINK: u32 = 77;
 /// `Function::is_materialised`, per variable: the copy arms of both backends and the scope
 /// pass's owner witness read it.
 pub(crate) const VAR_MATERIALISED: u32 = 78;
+/// `Function::is_place_argument_link`, per variable: the value-struct copy pass reads it.
+pub(crate) const VAR_PLACE_ARGUMENT_LINK: u32 = 79;
+/// `Function::pattern_captures`, per variable (`@FR-P-Cap-View`): a pattern's capture is a view,
+/// never a plain bind, so the copy rule leaves it out; the loft port's scope pass reads it.
+pub(crate) const VAR_PATTERN_CAPTURE: u32 = 80;
+/// `Function::const_views`, per variable (`@FR-B-View-Base`): the anchor a read of a top-level
+/// constant depends on, which the copy rule's walk opens a bind of it against; the loft port's
+/// scope pass reads it.
+pub(crate) const VAR_CONST_VIEW: u32 = 81;
+/// C23-R7 — the compiler made the variable (`Function::made`): a variable read back keeps the
+/// kind its parse gave, which [`Function::label`] reads.
+pub(crate) const VAR_MADE: u32 = 82;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -337,6 +350,7 @@ pub(crate) const FN_INLINE_REFS: u32 = 16; // vector<integer> (inline_ref_vars)
 pub(crate) const NAMENR_STRIDE: u32 = 16;
 pub(crate) const NAMENR_NR: u32 = 0; // integer (var_nr)
 pub(crate) const NAMENR_NAME: u32 = 8; // text
+pub(crate) const NAMENR_MADE: u32 = 12; // boolean (C23-R7: the compiler's name)
 
 /// `Definition` record (element of `Data.definitions` = `vector<Definition>`).
 /// Inlines `Position` (`DEF_POSITION` base) and `Function` (`DEF_VARIABLES`
@@ -390,6 +404,8 @@ pub(crate) const DEF_CONST_LINKED: u32 = 218;
 pub(crate) const DEF_RETURNED_REF: u32 = 219;
 /// `@FR-F-Test` (C23-R10) — `Definition::test_mark`: written `#test`.
 pub(crate) const DEF_TEST_MARK: u32 = 220;
+/// C23-R7 — `Definition::made`: the compiler made it, so the name index files it apart.
+pub(crate) const DEF_MADE: u32 = 221;
 /// @PLN91 `Function::ref_evacuations` (`@FR-H-RefHome`), flattened: holder, field, owner, type.
 pub(crate) const DEF_REF_EVACUATIONS: u32 = 200;
 /// @PLN237 `Definition::store_facts`: each store's facts, one line per store (`[state]`).
@@ -1760,6 +1776,7 @@ mod tests {
         assert_eq!(pos(ids.attribute, "value_const"), ATTR_VALUE_CONST);
         assert_eq!(pos(ids.attribute, "work_buffer"), ATTR_WORK_BUFFER);
         assert_eq!(pos(ids.attribute, "pub_field"), ATTR_PUB_FIELD);
+        assert_eq!(pos(ids.attribute, "name_made"), ATTR_NAME_MADE);
         assert_eq!(pos(ids.attribute, "alias_d_nr"), ATTR_ALIAS_D_NR);
         assert_eq!(
             pos(ids.attribute, "assigned_lambda_d_nr"),
@@ -1820,6 +1837,13 @@ mod tests {
         assert_eq!(pos(ids.variable, "walk_scratch"), VAR_WALK_SCRATCH);
         assert_eq!(pos(ids.variable, "amp_link"), VAR_AMP_LINK);
         assert_eq!(pos(ids.variable, "materialised"), VAR_MATERIALISED);
+        assert_eq!(
+            pos(ids.variable, "place_argument_link"),
+            VAR_PLACE_ARGUMENT_LINK
+        );
+        assert_eq!(pos(ids.variable, "pattern_capture"), VAR_PATTERN_CAPTURE);
+        assert_eq!(pos(ids.variable, "const_view"), VAR_CONST_VIEW);
+        assert_eq!(pos(ids.variable, "made"), VAR_MADE);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 
@@ -1834,6 +1858,7 @@ mod tests {
         assert_eq!(u32::from(stores.size(ids.name_nr)), NAMENR_STRIDE);
         assert_eq!(pos(ids.name_nr, "nr"), NAMENR_NR);
         assert_eq!(pos(ids.name_nr, "name"), NAMENR_NAME);
+        assert_eq!(pos(ids.name_nr, "made"), NAMENR_MADE);
 
         // Definition record (inlines Position + Function).
         assert_eq!(u32::from(stores.size(ids.definition)), DEFINITION_STRIDE);
@@ -1891,6 +1916,7 @@ mod tests {
         assert_eq!(pos(ids.definition, "const_linked"), DEF_CONST_LINKED);
         assert_eq!(pos(ids.definition, "returned_ref"), DEF_RETURNED_REF);
         assert_eq!(pos(ids.definition, "test_mark"), DEF_TEST_MARK);
+        assert_eq!(pos(ids.definition, "made"), DEF_MADE);
         assert_eq!(pos(ids.definition, "store_facts"), DEF_STORE_FACTS);
 
         // Data record (root).

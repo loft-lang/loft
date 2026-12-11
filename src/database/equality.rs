@@ -38,8 +38,9 @@ impl Stores {
         if !self.eq_walk(a, b, tp, &mut seen) {
             return false;
         }
-        // `@FR-L-OutOfLine` — the child records, compared as a loop rather than a recursion,
-        // so a chain of any length takes no stack per link.
+        // `@FR-L-OutOfLine` — the child records and the collection elements that can nest,
+        // compared as a loop rather than a recursion, so data of any depth takes no stack per
+        // level.
         while let Some((x, y, t)) = seen.children.pop() {
             if !self.eq_walk(&x, &y, t, &mut seen) {
                 return false;
@@ -182,7 +183,7 @@ impl Stores {
                 && ea
                     .iter()
                     .zip(eb)
-                    .all(|(x, y)| self.eq_walk(x, y, content, seen))
+                    .all(|(x, y)| self.eq_element(x, y, content, seen))
         };
         match &self.types[tp as usize].parts {
             Parts::Hash(_, _) => {
@@ -215,7 +216,7 @@ impl Stores {
                     match (ea.rec == 0, eb.rec == 0) {
                         (true, true) => return true,
                         (false, false) => {
-                            if !self.eq_walk(&ea, &eb, content, seen) {
+                            if !self.eq_element(&ea, &eb, content, seen) {
                                 return false;
                             }
                         }
@@ -224,6 +225,29 @@ impl Stores {
                 }
             }
         }
+    }
+
+    /// One pair of collection elements.  `@FR-F-Render-Child` — an element that can hold a
+    /// collection or a child record is compared later, from [`Self::eq_content`]'s loop, so
+    /// data nested through collections takes no stack per level; a scalar element is
+    /// compared now.
+    fn eq_element(&self, a: &DbRef, b: &DbRef, content: u16, seen: &mut EqState) -> bool {
+        let scalar = content <= 6
+            || matches!(
+                self.types[content as usize].parts,
+                Parts::Byte(..)
+                    | Parts::Short(..)
+                    | Parts::ShortRaw(..)
+                    | Parts::Int(..)
+                    | Parts::IntRaw(..)
+                    | Parts::DbRef
+                    | Parts::Base
+            );
+        if scalar {
+            return self.eq_walk(a, b, content, seen);
+        }
+        seen.children.push((*a, *b, content));
+        true
     }
 
     /// The fields of one record type, each with its own type's content `==`, a variant's `enum`

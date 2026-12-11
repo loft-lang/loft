@@ -340,7 +340,7 @@ impl State {
             // var with no frame slot has nothing to sentinel-init (no free
             // can reference it either).
             if !stack.function.is_argument(v)
-                && stack.function.name(v).starts_with("__vdb")
+                && stack.function.label(v).starts_with("__vdb")
                 && stack.function.stack(v) != u16::MAX
             {
                 let slot_offset = stack.var_pos(v);
@@ -482,7 +482,7 @@ impl State {
                 let v = v_nr as u16;
                 if pos == u16::MAX
                     || vars.is_argument(v)
-                    || vars.name(v).starts_with("__")
+                    || vars.label(v).starts_with("__")
                     || self.fused_away.contains(&v)
                 {
                     continue;
@@ -2071,7 +2071,7 @@ impl State {
         // The eager store buys nothing on the taken path either — `alloc_record_at`
         // allocates fresh from a null sentinel — and the function prologue already
         // sentinel-inits every `__vdb` slot (`def_code` above).  (loft#1081.)
-        let vdb_backing = stack.function.name(v).starts_with("__vdb");
+        let vdb_backing = stack.function.label(v).starts_with("__vdb");
         if dep.is_empty() {
             if vdb_backing || stack.function.is_inline_ref(v) || stack.function.is_skip_free(v) {
                 // Inline-ref temporaries must not allocate a database store at null-init
@@ -4764,6 +4764,17 @@ impl State {
                     );
                     let elem_abs = stack.function.stack(*tvar) + offsets[*tidx as usize] as u16;
                     let var_pos = stack.position - elem_abs;
+                    stack.add_op("OpVarInt", self);
+                    self.code_add(var_pos);
+                    tps.push(crate::data::I64.clone());
+                } else if stack.data.def(op).name() == "OpSetInt4"
+                    && let Value::Var(fv) = parameters[a_nr].unspan()
+                    && matches!(stack.function.tp(*fv).base(), Type::Function(..))
+                {
+                    // The same d_nr store from a fn-ref LOCAL: the tuple-fn mirror reads a
+                    // member through one (`__tfn_<t>_<i>`), and its slot starts with the d_nr
+                    // as an element's does.
+                    let var_pos = stack.position - stack.function.stack(*fv);
                     stack.add_op("OpVarInt", self);
                     self.code_add(var_pos);
                     tps.push(crate::data::I64.clone());
@@ -7646,7 +7657,7 @@ fn start_step(r: &Rotation) -> Option<Rotation> {
 /// The same test `scopes::handoff::promoted_ret_buffer` asks.
 fn is_promoted_return_buffer(stack: &Stack, v: u16) -> bool {
     let name = stack.function.name(v);
-    name != "__retbuf"
+    stack.function.label(v) != "__retbuf"
         && stack
             .data
             .def(stack.def_nr)
@@ -7661,8 +7672,7 @@ fn is_promoted_return_buffer(stack: &Stack, v: u16) -> bool {
 /// arm is the one that copies a result the callee may have borrowed; read as a borrow by its
 /// dep the temp never reached it.
 fn is_return_temp_owning_its_arms(stack: &Stack, v: u16) -> bool {
-    let name = stack.function.name(v);
-    if !name.starts_with("__ret_") {
+    if !stack.function.label(v).starts_with("__ret_") {
         return false;
     }
     let deps = stack.function.tp(v).depend();
@@ -7671,7 +7681,7 @@ fn is_return_temp_owning_its_arms(stack: &Stack, v: u16) -> bool {
             (d as usize) < stack.function.count() as usize && {
                 let n = stack.function.name(d);
                 let def = stack.data.def(stack.def_nr);
-                n == "__retbuf"
+                stack.function.label(d) == "__retbuf"
                     || def
                         .attr_names
                         .get(n)

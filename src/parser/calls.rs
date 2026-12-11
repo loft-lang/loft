@@ -589,7 +589,9 @@ impl Parser {
             && named_args.is_empty()
             && let Some(step) = self.cursor_step(&types[0])
         {
-            // `@FR-I-Cursor` — `next(c)` steps the cursor once: its `operator next`.
+            // `@FR-I-Cursor` (C23-R9) — the step is `c#next`: `next(c)` is refused, typed as the
+            // step so the refusal is the one thing said.
+            self.refuse_step_by_name(&list[0], name_pos, false);
             self.call_nr(code, step, list, types, true, arg_pos, Some(name_pos))
         } else if name == "next"
             && list.len() == 1
@@ -617,8 +619,15 @@ impl Parser {
             // Guarded on the report, so a diverging argument alone never hides a real
             // unknown function.
             Type::Never
-        } else if self.vars.name_exists(name)
-            && matches!(self.vars.tp(self.vars.var(name)).base(), Type::Never)
+        } else if self
+            .vars
+            .name_exists(crate::variables::VarName::written(name))
+            && matches!(
+                self.vars
+                    .tp(self.vars.var(crate::variables::VarName::written(name)))
+                    .base(),
+                Type::Never
+            )
         {
             // A local whose binding already failed holds no value (its type is poisoned
             // `never`, the way an errored assignment's is): the binding's diagnostic names
@@ -830,10 +839,17 @@ impl Parser {
         arg: &Value,
         param: &Type,
     ) -> bool {
-        if !self.is_const_view(arg) {
+        // A PART of the constant (`bump(PTS[0])`) is the constant's as the whole is
+        // (heap.md `(H-WriteLocked-Static)`): a record element copies as a vector does.
+        let whole = self.is_const_view(arg);
+        if !whole && !crate::use_analysis::projection_of_constant(&self.data, arg) {
             return false;
         }
-        if !matches!(param.base(), Type::Vector(_, _)) || self.context == u32::MAX {
+        let copies = match param.base() {
+            Type::Vector(_, _) => whole,
+            other => other.heap_def_nr().is_some(),
+        };
+        if !copies || self.context == u32::MAX {
             return false;
         }
         let def = self.data.def(callee);

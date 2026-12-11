@@ -526,7 +526,9 @@ impl Parser {
     /// the `rev( … )` when it is, so the subscript's `]` follows; leaves the lexer untouched
     /// otherwise.
     pub(crate) fn text_rev_subscript(&mut self) -> bool {
-        if self.vars.name_exists("rev")
+        if self
+            .vars
+            .name_exists(crate::variables::VarName::written("rev"))
             || !matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(t) if t == "rev")
         {
             return false;

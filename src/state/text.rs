@@ -535,8 +535,8 @@ impl State {
 
     #[inline]
     pub fn get_text_sub(&mut self) {
-        let till = self.get_stack::<i64>() as i32;
-        let from = self.get_stack::<i64>() as i32;
+        let till = text_offset(self.get_stack::<i64>());
+        let from = text_offset(self.get_stack::<i64>());
         let v1 = self.string();
         if v1.is_null() {
             self.put_stack(Str {
@@ -568,7 +568,7 @@ impl State {
         if crate::text_null::is_null(v1) {
             return 0;
         }
-        text_sub_range(v1.as_bytes(), from as i32, till as i32).0 as i64
+        text_sub_range(v1.as_bytes(), text_offset(from), text_offset(till)).0 as i64
     }
 
     #[must_use]
@@ -577,7 +577,7 @@ impl State {
         if crate::text_null::is_null(v1) {
             return 0;
         }
-        text_sub_range(v1.as_bytes(), from as i32, till as i32).1 as i64
+        text_sub_range(v1.as_bytes(), text_offset(from), text_offset(till)).1 as i64
     }
 
     pub fn clear_text(&mut self) {
@@ -893,6 +893,20 @@ impl State {
 /// snaps forward past continuation bytes (`till == i32::MIN` selects the single codepoint at
 /// `from`).
 #[must_use]
+/// A slice offset narrowed for [`text_sub_range`].  A text holds fewer than 2^31 bytes, so an
+/// offset past either end means that end: it is clamped before it narrows, where a plain `as i32`
+/// wrapped 2^32 + 2 onto 2.  `i32::MIN` (the one-character slice's `till`) and the null offset
+/// narrow as they always did.
+pub(crate) fn text_offset(v: i64) -> i32 {
+    if v == i64::from(i32::MIN) {
+        return i32::MIN;
+    }
+    if v == i64::MIN {
+        return 0;
+    }
+    v.clamp(i64::from(i32::MIN) + 1, i64::from(i32::MAX)) as i32
+}
+
 pub(crate) fn text_sub_range(bytes: &[u8], mut from: i32, mut till: i32) -> (usize, usize) {
     let n = bytes.len() as i32;
     if from < 0 {

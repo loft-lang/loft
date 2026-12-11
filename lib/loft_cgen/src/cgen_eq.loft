@@ -129,8 +129,8 @@ pub fn eq_code(x: Cx) -> text {
       PtArray { content } => keyed_eq(x, tp, content, 0),
       PtRadix { content, fields: _ } => keyed_eq(x, tp, content, 3),
       PtTrie { content, key: _ } => keyed_eq(x, tp, content, 3),
-      PtVector { content } => "    return loft_eq_vector(cx, a, b, {x.b.types[content]!.size}, {eq_fn(content)});\n",
-      PtSorted { content, keys: _ } => "    return loft_eq_vector(cx, a, b, {x.b.types[content]!.size}, {eq_fn(content)});\n",
+      PtVector { content } => "    return loft_eq_vector(cx, a, b, {x.b.types[content]!.size}, {eq_fn(content)}, {nests(x, content)});\n",
+      PtSorted { content, keys: _ } => "    return loft_eq_vector(cx, a, b, {x.b.types[content]!.size}, {eq_fn(content)}, {nests(x, content)});\n",
       PtChildRec { content } => "    return loft_eq_child(cx, a, b, {eq_fn(content)});\n",
       PtByte { start, nullable: _ } => "    (void) {start};\n    return loft_eq_byte(cx, a, b);\n",
       PtShort { start: _, nullable: _ } => "    return loft_eq_u16(cx, a, b);\n",
@@ -162,4 +162,22 @@ fn enum_eq(x: Cx, values: vector<ir::EnumPair>) -> text {
 fn keyed_eq(x: Cx, tp: integer, elem: integer, kind: integer) -> text {
   keys = cgen_tables::keys_name(x, tp);
   "    return loft_eq_keyed(cx, a, b, {kind}, {keys}, {len(x.b.types[tp]!.keys)}, {eq_fn(elem)});\n"
+}
+
+// `@FR-F-Render-Child`: 1 when an element of type `elem` can nest, so `loft_eq_vector` compares
+// it from `loft_eq_content`'s loop (`Stores::eq_element`); 0 for a scalar, compared at once.
+fn nests(x: Cx, elem: integer) -> integer {
+  if elem <= 6 {
+    return 0;
+  }
+  match x.b.types[elem]!.parts[0]! {
+    PtByte { start: _, nullable: _ } => 0,
+    PtShort { start: _, nullable: _ } => 0,
+    PtShortRaw { start: _, nullable: _ } => 0,
+    PtInt { start: _, nullable: _ } => 0,
+    PtIntRaw { start: _, nullable: _ } => 0,
+    PtDbRef => 0,
+    PtBase => 0,
+    _ => 1,
+  }
 }

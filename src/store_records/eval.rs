@@ -62,6 +62,76 @@ impl Run<'_> {
         out
     }
 
+    /// loft#2884, `@FR-L-CapOwn` — an assignment's capturing write into a fn field builds the
+    /// new closure record in the field's own slot (`___clos_N = OpChildRec(…)`), over the record
+    /// the field held.  That record is released by its cascade, bound first as `___oldrec_N`
+    /// (`parser::closures`); a rebuild with no such bind leaves whatever the record owned —
+    /// built by another call, or another lambda — with no release.
+    ///
+    /// And `@FR-H-FreeTwice`: the build's release of the store a slot displaces
+    /// (`OpFreeRefIfDistinct(OpGetDbRef(…, off), p)`) where the capture is a PARAMETER `p` frees
+    /// what that slot held on an earlier call — the caller's store then, which the caller
+    /// still names (`scopes::capture_adoption` strips that release).
+    fn field_write_releases_displaced(&mut self, ops: &[Value]) {
+        let function = self.data.def(self.d_nr).variables();
+        let (free_if, get_dbref) = (
+            self.data.def_nr("OpFreeRefIfDistinct"),
+            self.data.def_nr("OpGetDbRef"),
+        );
+        for op in ops {
+            let Value::If(_, then, _) = op.unspan() else {
+                continue;
+            };
+            let first = match then.unspan() {
+                Value::Insert(xs) => xs.first().map_or(&Value::Null, Value::unspan),
+                t => t,
+            };
+            if let Value::Call(d, args) = first
+                && *d == free_if
+                && let [held, fill] = args.as_slice()
+                && matches!(held.unspan(), Value::Call(g, _) if *g == get_dbref)
+                && let Value::Var(p) = fill.unspan()
+                && function.is_argument(*p)
+            {
+                let name = self.var_name(*p);
+                self.find(
+                    "wrong-end",
+                    u32::MAX,
+                    format!(
+                        "the fn field write that captures parameter `{name}` frees what its slot \
+                         held: on the call that wrote it, that was the caller's store"
+                    ),
+                );
+            }
+        }
+        let mut bound = false;
+        for op in ops {
+            let Value::Set(x, rhs) = op.unspan() else {
+                continue;
+            };
+            let name = function.name(*x);
+            if name.starts_with("___oldrec") {
+                bound = true;
+            } else if name.starts_with("___clos_")
+                && matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpChildRec")
+            {
+                if !bound {
+                    let name = self.var_name(*x);
+                    self.find(
+                        "leak",
+                        u32::MAX,
+                        format!(
+                            "the fn field write that builds `{name}` replaces the closure record \
+                             the field held without its release: what that record owned is \
+                             never freed"
+                        ),
+                    );
+                }
+                return;
+            }
+        }
+    }
+
     /// [`Self::eval`]'s one step per IR shape.
     #[expect(
         clippy::too_many_lines,
@@ -88,7 +158,15 @@ impl Run<'_> {
                 self.in_walk_switch -= 1;
                 out
             }
-            Value::Block(b) if matches!(b.name, "fn_ref_field_reset" | "fn_ref_field_set") => {
+            Value::Block(b)
+                if matches!(
+                    b.name,
+                    "fn_ref_field_reset" | "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE
+                ) =>
+            {
+                if b.name == crate::parser::FN_FIELD_REPLACE {
+                    self.field_write_releases_displaced(&b.operators);
+                }
                 self.in_field_reset += 1;
                 let out = self.seq(&b.operators, st);
                 self.in_field_reset -= 1;
@@ -347,7 +425,7 @@ impl Run<'_> {
                 if let Value::Var(x) = val.unspan() {
                     self.use_var(&s, *x, "the return");
                 }
-                self.answer = self.answer.join(self.summary_of(&value.pts));
+                self.answer_with(&s, &value.pts);
                 let x = match val.unspan() {
                     Value::Var(x) => Some(*x),
                     _ => None,
@@ -458,23 +536,34 @@ impl Run<'_> {
                 } else {
                     self.args(xs, st)?
                 };
-                match target {
-                    // A branch arm's tail literal for a tuple local: its members.
-                    Some(t) => {
-                        for (i, value) in vals.iter().enumerate() {
-                            if let Some(k) = u16::try_from(i).ok().and_then(|i| member_key(t, i)) {
-                                self.bind(&mut s, k, value);
-                            }
+                let mut whole = Val::null();
+                // A branch arm's tail literal for a tuple local: its members.
+                if let Some(t) = target {
+                    for (i, value) in vals.iter().enumerate() {
+                        if let Some(k) = u16::try_from(i).ok().and_then(|i| member_key(t, i)) {
+                            self.bind(&mut s, k, value);
                         }
-                        self.shapes_tuple_members(&mut s, t, xs);
                     }
-                    None => {
-                        for value in &vals {
-                            Self::hand_on(&mut s, value);
+                    self.shapes_tuple_members(&mut s, t, xs);
+                } else {
+                    // `@FR-L-CapOwn` — the closure records the tuple's fn members carry go
+                    // with it: a tuple in answer position answers them, so a caller binding
+                    // it whole holds what it must release (`tuple_fn_mirror`).
+                    // `LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` answers nothing, as before.
+                    let carries = !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_TUPLE_FN_FRESH").is_some()
+                    );
+                    for (x, value) in xs.iter().zip(&vals) {
+                        if carries && self.value_is_fn(x) {
+                            whole.pts.extend(value.pts.iter().copied());
+                            whole.corr.extend(value.corr.iter().copied());
                         }
+                        self.tuple_handed
+                            .extend(Self::stores_of(&value.pts).iter().map(|k| k.site));
+                        Self::hand_on(&mut s, value);
                     }
                 }
-                Some((s, Val::null()))
+                Some((s, whole))
             }
             Value::TupleGet(t, i) => match member_key(*t, *i).filter(|k| st.vars.contains_key(k)) {
                 Some(k) => {
@@ -500,6 +589,15 @@ impl Run<'_> {
                         corr: BTreeSet::new(),
                     },
                 )),
+                // A fn member of a tuple local held WHOLE (bound from a call's answer) names the
+                // closure records the tuple names: its mirror reads them (`tuple_fn_mirror`).
+                None if !self.params.contains(t)
+                    && st.vars.contains_key(t)
+                    && self.member_is_fn(*t, *i) =>
+                {
+                    let val = Self::read(&st, *t);
+                    Some((st, val))
+                }
                 None => Some((st, Val::unknown())),
             },
             // `(G-Own)` — a yield whose type hands over gives the consumer the stores its value
@@ -560,6 +658,76 @@ impl Run<'_> {
     /// every copy.
     pub(super) fn copied(&mut self, st: &mut State, node: &Value) -> Val {
         self.copied_into(st, node, true)
+    }
+
+    /// `@FR-L-CapOwn`, `@FR-H-View-Drop` — a record copy copies a fn field's closure record
+    /// with the slots it holds, so the copy names the stores the closure captured as its
+    /// source does, and each one's release ends them: a copy of a type holding a capturing
+    /// closure is a second owner of the captures (loft#2879).  What the source's store holds
+    /// for a callee's answer (`held_by_answer`) is held by the copy's store as well.
+    /// `LOFT_RECORDS_NO_COPY_SHARES_CAPTURES=1` reads the copy as owning only its own store.
+    /// [`Self::copied`] of a record, holding what its closures captured as its source does
+    /// ([`Self::share_closure_captures`]).
+    fn copied_sharing(
+        &mut self,
+        st: &mut State,
+        node: &Value,
+        tp: &crate::data::Type,
+        source: &Val,
+    ) -> Val {
+        let copy = self.copied(st, node);
+        self.share_closure_captures(st, tp, source, &copy);
+        copy
+    }
+
+    pub(super) fn share_closure_captures(
+        &mut self,
+        st: &mut State,
+        tp: &crate::data::Type,
+        source: &Val,
+        copy: &Val,
+    ) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPY_SHARES_CAPTURES").is_some())
+            || !self.holds_closure_field(tp, &mut Vec::new())
+        {
+            return;
+        }
+        let mut held = Val::null();
+        for k in Self::stores_of(&source.pts) {
+            if let Some(v) = st.slots.get(&k).and_then(|m| m.get(&super::HELD_SLOT)) {
+                held.pts.extend(v.pts.iter().copied());
+            }
+        }
+        if held.pts.is_empty() {
+            return;
+        }
+        self.copy_shared
+            .extend(Self::stores_of(&held.pts).iter().map(|k| k.site));
+        for k in Self::stores_of(&copy.pts) {
+            let into = st
+                .slots
+                .entry(k)
+                .or_default()
+                .entry(super::HELD_SLOT)
+                .or_default();
+            into.pts.extend(held.pts.iter().copied());
+            into.corr.clear();
+        }
+    }
+
+    /// The record `tp` names holds, at any depth of its record fields, a fn field whose
+    /// closure record is known (`Data::fn_field_record`).
+    fn holds_closure_field(&self, tp: &crate::data::Type, seen: &mut Vec<u32>) -> bool {
+        let Some(d) = tp.heap_def_nr() else {
+            return false;
+        };
+        if seen.contains(&d) || d >= self.data.fn_fields_settled {
+            return false;
+        }
+        seen.push(d);
+        self.data.def(d).attributes().iter().any(|a| {
+            self.data.fn_field_record(a).is_some() || self.holds_closure_field(&a.typedef, seen)
+        })
     }
 
     /// [`Self::copied`], with `in_place` false where the writers reset the variable before the
@@ -638,7 +806,10 @@ impl Run<'_> {
             // (`handed_off_drop`).  An argument's hook is its caller's, out of sight here.  A
             // copy whose source's drop a hand-off flag guards (`__hoff_<src>`, set as the copy
             // runs) is the move it stands for: the source's hook does not run.
-            let moved = function.var(&format!("__hoff_{}", function.name(*src))) != u16::MAX;
+            let moved = function.var(crate::variables::VarName::made(&format!(
+                "__hoff_{}",
+                function.name(*src)
+            ))) != u16::MAX;
             for k in Self::stores_of(&Self::pts(st, *src)) {
                 st.dropped.insert(k);
                 if !own_lease && !moved {
@@ -649,7 +820,7 @@ impl Run<'_> {
         }
         if own_lease
             || matches!(val.unspan(), Value::Var(src)
-                if function.var(&format!("__hoff_{}", function.name(*src))) != u16::MAX)
+                if function.var(crate::variables::VarName::made(&format!("__hoff_{}", function.name(*src)))) != u16::MAX)
         {
             return;
         }
@@ -909,7 +1080,9 @@ impl Run<'_> {
                 FirstArm::RecordCopyCall { .. }
                 | FirstArm::RecordVarCopy { .. }
                 | FirstArm::ElementCopy { .. }
-                | FirstArm::TupleElementCopy { .. } => self.copied(&mut s, node),
+                | FirstArm::TupleElementCopy { .. } => {
+                    self.copied_sharing(&mut s, node, function.tp(x), &value)
+                }
                 FirstArm::CallCopy { .. } | FirstArm::NullableCallCopy { .. } => {
                     if crate::use_analysis::call_return_frees_source(data, self.d_nr, val) {
                         Self::consume(&mut s, &value);
@@ -1050,7 +1223,7 @@ impl Run<'_> {
         let viewed: Vec<usize> = deps
             .iter()
             .map(|&p| usize::from(p))
-            .filter(|&i| i < def.attributes.len() && !def.attributes[i].name.starts_with("__"))
+            .filter(|&i| i < def.attributes.len() && !def.attributes[i].label().starts_with("__"))
             .collect();
         if viewed.is_empty() {
             // Only a PUBLIC declaration none of whose parameters holds a store: a native handed a
@@ -2029,6 +2202,28 @@ impl Run<'_> {
         t < vars.count()
             && matches!(vars.tp(t).base(), crate::data::Type::Tuple(elems)
                 if elems.get(i as usize).is_some_and(|e| matches!(e.base(), crate::data::Type::Tuple(_))))
+    }
+
+    pub(super) fn member_is_fn(&self, t: u16, i: u16) -> bool {
+        let vars = &self.data.def(self.d_nr).variables;
+        t < vars.count()
+            && matches!(vars.tp(t).base(), crate::data::Type::Tuple(elems)
+                if elems.get(i as usize).is_some_and(|e| matches!(e.base(), crate::data::Type::Function(..))))
+    }
+
+    /// Is the tuple member expression `x` a fn-ref: a fn local, a lambda's build, or a call
+    /// answering one?
+    pub(super) fn value_is_fn(&self, x: &Value) -> bool {
+        let is_fn = |t: &crate::data::Type| matches!(t.base(), crate::data::Type::Function(..));
+        match x.unspan() {
+            Value::Var(v) => {
+                let vars = &self.data.def(self.d_nr).variables;
+                *v < vars.count() && is_fn(vars.tp(*v))
+            }
+            Value::Block(b) => is_fn(&b.result),
+            Value::Call(d, _) => is_fn(self.data.def(*d).returned()),
+            _ => false,
+        }
     }
 
     pub(super) fn member_is_heap(&self, t: u16, i: u16) -> bool {

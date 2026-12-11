@@ -454,7 +454,7 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
             if let Some(c) = data
                 .definitions
                 .iter()
-                .position(|c| c.name == name && c.source == source)
+                .position(|c| c.made && c.name == name && c.source == source)
             {
                 data.definitions[i as usize].literal_const = c as u32;
             }
@@ -786,6 +786,7 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
             for &[a, b, c, d] in evs.as_chunks::<4>().0 {
                 f.add_ref_evacuation(a, b, c, d);
             }
+            f.made_def = r.field_bool(stores, ds::DEF_MADE);
             f
         },
         attributes,
@@ -837,6 +838,7 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         test_mark: r.field_bool(stores, ds::DEF_TEST_MARK),           // @FR-F-Test
         marks: Vec::new(),
         loop_marks: Vec::new(),
+        made: r.field_bool(stores, ds::DEF_MADE), // C23-R7
         returned_ref_param: u16::MAX,
         returned_ref_ool: false,
         store_facts: r.field_str(stores, ds::DEF_STORE_FACTS).to_string(), // @PLN237
@@ -898,6 +900,7 @@ fn read_attribute(stores: &Stores, r: Record) -> Attribute {
         nullable: r.field_bool(stores, ds::ATTR_NULLABLE),
         primary: r.field_bool(stores, ds::ATTR_PRIMARY),
         hidden: r.field_bool(stores, ds::ATTR_HIDDEN),
+        name_made: r.field_bool(stores, ds::ATTR_NAME_MADE),
         work_buffer: r.field_bool(stores, ds::ATTR_WORK_BUFFER),
         pub_field: r.field_bool(stores, ds::ATTR_PUB_FIELD),
         value: read_node_child(stores, r.field_vec(ds::ATTR_VALUE)),
@@ -937,7 +940,7 @@ fn read_field_groups(stores: &Stores, parent: Record) -> Vec<LinkedFieldGroup> {
 /// The variable flags `Function::from_snapshot` does not take: each store field with the setter
 /// that restores it once the function is built.  A flag stored and not listed here is lost on
 /// a cached run, so a new one is added to this table and to its writer together.
-const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 8] = [
+const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 11] = [
     (ds::VAR_ARM_CONSUMED, Function::set_arm_consumed),
     (ds::VAR_WAS_LOOP_VAR, Function::served_as_loop_var),
     (ds::VAR_PLACE_BUFFER, Function::mark_place_buffer),
@@ -947,6 +950,16 @@ const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 8] = [
     (ds::VAR_AMP_LINK, Function::set_amp_link),
     (ds::VAR_MATERIALISED, |f, v| {
         f.materialised_views.insert(v);
+    }),
+    (
+        ds::VAR_PLACE_ARGUMENT_LINK,
+        Function::set_place_argument_link,
+    ),
+    (ds::VAR_PATTERN_CAPTURE, |f, v| {
+        f.pattern_captures.insert(v);
+    }),
+    (ds::VAR_CONST_VIEW, |f, v| {
+        f.const_views.insert(v);
     }),
 ];
 
@@ -982,6 +995,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
             (
                 e.field_str(stores, ds::NAMENR_NAME).to_string(),
                 e.field_int(stores, ds::NAMENR_NR) as u16,
+                e.field_bool(stores, ds::NAMENR_MADE),
             )
         })
         .collect();
@@ -1020,6 +1034,7 @@ fn read_restored_var(stores: &Stores, vr: Record) -> RestoredVar {
         linked_narrow: vr.field_bool(stores, ds::VAR_LINKED_NARROW),
         store_text_link: vr.field_bool(stores, ds::VAR_STORE_TEXT_LINK),
         user_named: vr.field_bool(stores, ds::VAR_USER_NAMED),
+        made: vr.field_bool(stores, ds::VAR_MADE),
         user_appended: vr.field_bool(stores, ds::VAR_USER_APPENDED),
         copy_bound: vr.field_bool(stores, ds::VAR_COPY_BOUND),
         buffer_witnessed: vr.field_bool(stores, ds::VAR_BUFFER_WITNESSED),

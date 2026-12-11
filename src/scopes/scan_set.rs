@@ -812,7 +812,7 @@ impl Scopes<'_> {
         // the slot already reset.
         if transition_free.is_none()
             && was_in_scope
-            && function.name(v).starts_with("__ncc_")
+            && function.label(v).starts_with("__ncc_")
             // @FR-O-Override, consulted first: a hoist the parser marked never-free (a
             // projection subject) releases nothing here.
             && matches!(
@@ -1350,7 +1350,7 @@ impl Scopes<'_> {
                     let Value::Var(av) = arg.unspan() else {
                         continue;
                     };
-                    let n = function.name(*av);
+                    let n = function.label(*av);
                     if !(n.starts_with("__ref_") || n.starts_with("__rref_")) || *av == v {
                         continue;
                     }
@@ -1593,7 +1593,7 @@ impl Scopes<'_> {
                     _ => None,
                 };
                 if let Some(av) = av {
-                    let n = function.name(av);
+                    let n = function.label(av);
                     if n.starts_with("__ref_") || n.starts_with("__rref_") {
                         self.paired_witness.entry(av).or_insert(ov);
                     }
@@ -1666,7 +1666,12 @@ impl Scopes<'_> {
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
         ) || keyed_view)
             && let Some(cause) = self.views_to_materialise.get(&v).copied()
-            && let Some(container) = if is_loop_view {
+            // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root,
+            // no variable; the walk names the anchor that stands for the constant store
+            // (`Function::const_views`) as its container.
+            && let Some(container) = if is_loop_view
+                || function.const_views.contains(&cause.container)
+            {
                 Some(cause.container)
             } else {
                 base_container_var(unspanned_value, data)
@@ -1945,7 +1950,7 @@ impl Scopes<'_> {
         {
             for t in branch_tail_vars(value) {
                 if t != v
-                    && function.name(t).starts_with("_ncr_")
+                    && function.label(t).starts_with("_ncr_")
                     && self.var_scope.contains_key(&t)
                     && !viewed.contains(&t)
                 {
@@ -1961,7 +1966,7 @@ impl Scopes<'_> {
             && bl.name == "nullable_slot_read"
         {
             for d in bl.result.depend() {
-                if d != v && function.name(d).starts_with("__ref_") && !viewed.contains(&d) {
+                if d != v && function.label(d).starts_with("__ref_") && !viewed.contains(&d) {
                     viewed.push(d);
                 }
             }
@@ -1983,10 +1988,10 @@ impl Scopes<'_> {
                 function.tp(v).base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             )
-            && tails.iter().all(|&t| function.name(t).starts_with("_ncr_"))
+            && tails.iter().all(|&t| function.label(t).starts_with("_ncr_"))
         {
             viewed.retain(|&t| {
-                let moves = function.name(t).starts_with("_ncr_") && tails.contains(&t);
+                let moves = function.label(t).starts_with("_ncr_") && tails.contains(&t);
                 if moves {
                     self.moved_temps.push((ov, t));
                 }
@@ -3056,7 +3061,7 @@ fn call_view_root(value: &Value, data: &Data) -> Option<u16> {
     }
     deps.into_iter().find_map(|dep| {
         let i = usize::from(dep);
-        if i >= args.len() || i >= attrs.len() || attrs[i].name.starts_with("__") {
+        if i >= args.len() || i >= attrs.len() || attrs[i].label().starts_with("__") {
             return None;
         }
         match args[i].unspan() {

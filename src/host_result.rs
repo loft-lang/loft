@@ -292,7 +292,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
         return Err(NO_SELF_CALL);
     }
     let vars = def.variables();
-    let buf = vars.var(&def.attributes()[buf_at].name);
+    let buf = vars.var(def.attributes()[buf_at].var_name());
     if buf == u16::MAX || !vars.is_argument(buf) {
         return Err("the buffer is not a parameter");
     }
@@ -306,7 +306,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
         {
             binds += 1;
             let w = args.get(buf_at).and_then(var_of);
-            if !w.is_some_and(|w| w != buf && vars.name(w).starts_with("__ref_")) {
+            if !w.is_some_and(|w| w != buf && vars.label(w).starts_with("__ref_")) {
                 bad_bind = true;
             }
             if *l != buf && vars.is_argument(*l) {
@@ -342,7 +342,10 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
     if !once_per_path(code, d_nr, &mut Vec::new()) {
         return Err("a result bound twice on one path, or in a loop");
     }
-    let entry = vars.var(&format!("__rbw_{}", vars.name(buf)));
+    let entry = vars.var(crate::variables::VarName::made(&format!(
+        "__rbw_{}",
+        vars.name(buf)
+    )));
     let entry = (entry != u16::MAX).then_some(entry);
     // Every answer is a result, a literal, the copy of a result into the buffer, or null.
     let mut answer_vals: Vec<&Value> = Vec::new();
@@ -357,7 +360,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
             && !tracked.contains(&r)
         {
             // `__ret_N = <answer>; …; return __ret_N`
-            if !vars.name(r).starts_with("__ret_") {
+            if !vars.label(r).starts_with("__ret_") {
                 return Err("an answer is a local that is not a result");
             }
             code.walk(&mut |n| {
@@ -380,7 +383,7 @@ fn admit(data: &Data, d_nr: u32, ops: &Ops) -> Result<Shape, &'static str> {
             Value::Call(f, _) if data.def(*f).name() == "OpNullRefSentinel" => {}
             v => {
                 if let Some(w) = literal_ref(v, ops) {
-                    if !vars.name(w).starts_with("__ref_") {
+                    if !vars.label(w).starts_with("__ref_") {
                         return Err("a literal built into a named local");
                     }
                     if !minted.contains(&w) {
@@ -812,7 +815,7 @@ fn split_store_body(data: &mut Data, d_nr: u32, ops: &Ops, shape: &Shape) -> u32
             if i == shape.buf_at {
                 Value::Call(ops.store_buf, vec![Value::Var(store)])
             } else {
-                Value::Var(def.variables.var(&a.name))
+                Value::Var(def.variables.var(a.var_name()))
             }
         })
         .collect();

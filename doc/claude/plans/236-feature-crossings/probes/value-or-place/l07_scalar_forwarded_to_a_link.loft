@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 8).
+// A scalar parameter handed on to a `&` parameter: the parameter's own value changes.
+// TODAY: 3 1
+fn set(q: &integer) { q = 3; }
+fn f(n: integer) -> integer { set(n); n }
+fn main() { a = 1; r = f(a); println("{r} {a}"); }

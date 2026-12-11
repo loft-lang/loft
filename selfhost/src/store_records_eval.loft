@@ -12,6 +12,7 @@ use binds;
 use lower;
 use opt_names;
 use opt_lease;
+use opt_vr_leaves;
 use scope_lease_calls;
 use store_records_types::*;
 use store_records_state::*;
@@ -33,6 +34,53 @@ struct ShadowItem {
 struct ValSeqOut {
   st: State,
   vals: vector<Val>,
+}
+
+// port: eval.rs fn field_write_releases_displaced (loft#2884, `@FR-L-CapOwn`) — an assignment's
+// capturing write into a fn field rebuilds the record in the field's own slot; the record it
+// replaces is released by its cascade, bound first as `___oldrec_N`.  A rebuild with no such
+// bind leaves what that record owned unreleased; a release of a slot whose capture is a
+// PARAMETER frees what was the caller's store on the call that wrote it (`@FR-H-FreeTwice`).
+fn field_write_releases_displaced(r: Run, ops: vector<ir::Node>) {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  for op in ops {
+    match binds::unspan_node(op) {
+      NdIf { t: rt } => {
+        first = match binds::unspan_node(rt) { NdInsert { items } => binds::unspan_node(items[0] ?? ir::NdNull), _ => binds::unspan_node(rt) };
+        match first {
+          NdCall { def_nr: fd, args: fa } => if fd >= 0 && fd < len(r.b.data.definitions) && r.b.data.definitions[fd]!.name == "OpFreeRefIfDistinct" && len(fa) == 2 {
+            held_get = match binds::unspan_node(fa[0]!) { NdCall { def_nr: gd } => gd >= 0 && gd < len(r.b.data.definitions) && r.b.data.definitions[gd]!.name == "OpGetDbRef", _ => false };
+            p = match binds::unspan_node(fa[1]!) { NdVar { n: pv } => pv, _ => -1 };
+            if held_get && p >= 0 && p < len(f.variables) && f.variables[p]!.argument {
+              add_finding(r, "wrong-end", UMAX, "the fn field write that captures parameter `{var_name(r, p)}` frees what its slot held: on the call that wrote it, that was the caller's store");
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  bound = false;
+  for op in ops {
+    match binds::unspan_node(op) {
+      NdSet { var: x, inner: rhs } => {
+        if x < 0 || x >= len(f.variables) {
+          continue;
+        }
+        nm = f.variables[x]!.name;
+        if starts_with(nm, "___oldrec") {
+          bound = true;
+        } else if starts_with(nm, "___clos_") && match binds::unspan_node(rhs) { NdCall { def_nr: cn } => cn >= 0 && cn < len(r.b.data.definitions) && r.b.data.definitions[cn]!.name == "OpChildRec", _ => false } {
+          if !bound {
+            add_finding(r, "leak", UMAX, "the fn field write that builds `{var_name(r, x)}` replaces the closure record the field held without its release: what that record owned is never freed");
+          }
+          return;
+        }
+      },
+      _ => {}
+    }
+  }
 }
 
 fn find_var_idx(f: ir::Function, nm: text) -> integer {
@@ -280,7 +328,7 @@ fn sr_collect_handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out:
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
         attrs = b.data.definitions[def_nr]!.attributes;
         for a in args {
-          if a#index < len(attrs) && attrs[a#index]!.name.starts_with("__retbuf") {
+          if a#index < len(attrs) && own::attr_label(attrs[a#index]!).starts_with("__retbuf") {
             vv = first_var([a], 0) ?? -1;
             if vv >= 0 && sr_handed_temp(f, vv) {
               res = iset_add(res, vv);
@@ -1204,7 +1252,9 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
     } else if arm.arm == "F11" || arm.arm == "F12" {
       if null_init_mints(arm.arm, f, x) { copied_store(r, s, node, node_nid) } else { val_null() }
     } else if arm.arm == "F2" || arm.arm == "F3" || arm.arm == "F4" || arm.arm == "F5" {
-      copied_store(r, s, node, node_nid)
+      cp = copied_store(r, s, node, node_nid);
+      share_closure_captures(r, s, f.variables[x]!.type_def[0] ?? ir::TyVoid, value, cp);
+      cp
     } else if arm.arm == "F9c" {
       if binds::call_return_frees_source(r.b, r.ops.own_ops, r.d_nr, r.defs, val) {
         consume_val(s, value);
@@ -1537,9 +1587,11 @@ fn clone_run_for_shadow(r: Run) -> Run {
     defs: r.defs,
     summaries: r.summaries,
     has_summary: r.has_summary,
+    holds: r.holds,
     d_nr: r.d_nr,
     sub_size: r.sub_size,
     site_of: [for x in r.site_of { x }],
+    held_site_of: [for x in r.held_site_of { x }],
     sites: [for sr in r.sites {
       SiteRec {
         origin_kind: sr.origin_kind,
@@ -1560,6 +1612,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     reminted: [for rm in r.reminted { rm }],
     distinct_guards: [for dg in r.distinct_guards { dg }],
     answer: r.answer,
+    answer_holds: r.answer_holds,
     imprecise: r.imprecise,
     traced: false,
     facts_enabled: r.facts_enabled,
@@ -1863,7 +1916,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     NdBlock { block } => {
       bl = block[0]!;
       op_nids = child_nids(r.sub_size, nid, len(bl.operators));
-      if bl.name == "fn_ref_field_reset" || bl.name == "fn_ref_field_set" {
+      if bl.name == "fn_ref_field_reset" || bl.name == "fn_ref_field_set" || bl.name == "fn_ref_field_replace" {
+        if bl.name == "fn_ref_field_replace" {
+          field_write_releases_displaced(r, bl.operators);
+        }
         r.in_field_reset += 1;
         out = seq_ops(r, bl.operators, op_nids, st_in);
         r.in_field_reset -= 1;
@@ -2154,6 +2210,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         _ => null,
       };
       r.answer = summary_join(r.answer, summary_of(r, value.pts));
+      r.answer_holds = r.answer_holds || holds_own(s, value.pts);
       returned_after_drop(r, s, value, xv);
       check_leaving(r, s, value, xv);
       hand_on_var(s, xv, value);
@@ -2406,4 +2463,35 @@ pub fn eval_expr(r: Run, v: ir::Node, nid: integer, st: State) -> StepOut? {
     store_records_shapes::shapes_set_const_result(r, s, TGT_UNKNOWN);
   }
   StepOut { st: s, val: val }
+}
+
+// port: eval.rs fn share_closure_captures — `@FR-L-CapOwn`, `@FR-H-View-Drop`: a record copy
+// copies a fn field's closure record with the slots it holds, so the copy's store holds what the
+// source's store holds for a callee's answer (`held_by_answer`) as well (loft#2879).
+fn share_closure_captures(r: Run, st: State, tp: ir::TypeT, source: Val, copy: Val) {
+  if env_on("LOFT_RECORDS_NO_COPY_SHARES_CAPTURES") || !opt_vr_leaves::holds_closure_field(r.b, tp) {
+    return;
+  }
+  held: vector<Pt> = [];
+  for k in stores_of(source.pts) {
+    sm = slot_map_get(st.slots, k);
+    if sm != null {
+      v = slot_val_get(sm!, HELD_SLOT);
+      if v != null {
+        held = pts_union(held, v!.pts);
+      }
+    }
+  }
+  if len(held) == 0 {
+    return;
+  }
+  for h in stores_of(held) {
+    r.copy_shared = iset_add(r.copy_shared, skey_site(h));
+  }
+  for k in stores_of(copy.pts) {
+    sm = slot_map_get(st.slots, k) ?? [];
+    cur = slot_val_get(sm, HELD_SLOT);
+    cur_pts: vector<Pt> = if cur != null { cur!.pts } else { [] };
+    st.slots = store_slots_put(st.slots, k, slot_val_put(sm, HELD_SLOT, Val { pts: pts_union(cur_pts, held), corr: [] }));
+  }
 }

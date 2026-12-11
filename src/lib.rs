@@ -487,6 +487,8 @@ pub mod web_bytes;
 // a `wasm32-wasip2` binary links its `[native] crate` statically and still
 // needs the store handle (loft#967).
 pub use extensions::native_call;
+/// C23-R7 — whose a variable name is, for code that looks a variable up by name.
+pub use variables::{NameKind, VarName};
 pub mod compiled_stdlib;
 pub mod develop;
 #[cfg(any(test, feature = "fuzzing"))]

@@ -377,7 +377,7 @@ pub(crate) fn admit(data: &Data, d: u32) -> Result<Leaf, &'static str> {
     }
     let mut params = Vec::new();
     for a in &def.attributes {
-        let v = fv.var(&a.name);
+        let v = fv.var(a.var_name());
         if v == u16::MAX || !fv.is_argument(v) {
             return Err("a parameter without its variable");
         }

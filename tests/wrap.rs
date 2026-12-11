@@ -1269,19 +1269,20 @@ fn check_diagnostics(
 /// `fn test_*()` style entry points are exercised by `cargo test`, not only by
 /// `loft --tests`.
 fn entry_point_names(data: &Data, start_def: u32) -> Vec<String> {
-    let mut names = Vec::new();
-    for d_nr in start_def..data.definitions() {
-        let def = data.def(d_nr);
-        // `Definition::is_corpus_entry_point` is the ONE answer, shared with
-        // `tests/native.rs` — the two halves of a differential that run different sets of
-        // functions cannot report a divergence between them (loft#1293).
-        if !def.is_corpus_entry_point() {
-            continue;
-        }
-        let user_name = def.name.strip_prefix("n_").unwrap_or(&def.name);
-        names.push(user_name.to_string());
-    }
-    names
+    // `Definition::is_corpus_entry_point` is the ONE answer, shared with `tests/native.rs` —
+    // the two halves of a differential that run different sets of functions cannot report a
+    // divergence between them (loft#1293).  `@FR-F-Test`: a file that marks tests runs the
+    // marked ones only, narrowed by the rule `loft test` reads (`Data::narrow_to_tests`).
+    let mut nrs: Vec<u32> = (start_def..data.definitions())
+        .filter(|&d| data.def(d).is_corpus_entry_point())
+        .collect();
+    data.narrow_to_tests(&mut nrs);
+    nrs.into_iter()
+        .map(|d| {
+            let name = &data.def(d).name;
+            name.strip_prefix("n_").unwrap_or(name).to_string()
+        })
+        .collect()
 }
 
 /// Compile and run a single `.loft` script test.

@@ -1049,7 +1049,7 @@ pub fn function_value_type(e: el::El, d: integer) -> ir::TypeT {
   ts: vector<ir::TypeT> = [];
   bits = 0;
   for a in el::def(e, d).attributes {
-    if a.hidden || starts_with(a.name, "__") {
+    if a.hidden || starts_with(el::param_label(e, d, a#index), "__") {
       continue;
     }
     if a.value_const && len(ts) < 32 {

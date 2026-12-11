@@ -467,7 +467,7 @@ case without requiring a general garbage collector.
 `exhausted(gen)` is often called immediately after a `next()` that returned null.
 Optionally, `coroutine_exhausted` could call `free_coroutine(idx)` lazily when
 it first observes `Exhausted` status.  This handles the `explicit-advance` API
-path (`a = next(gen); if exhausted(gen) { ... }`).
+path (`a = gen#next; if exhausted(gen) { ... }`).
 
 **M12-c — Long term: reference counting for `COROUTINE_STORE` DbRefs**
 

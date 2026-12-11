@@ -192,6 +192,7 @@ operand must be **addressable** (a variable, struct field, or vector element —
 | `a = &(1 + 2)`, `a = &f()` (`f` is `-> T`) | ❌ error | operand is a temporary, not addressable. |
 | `f(&x)`, `&x + 1`, `[&a]`, `return &x` | ❌ error | `&` used as a general operator / sub-expression. |
 | `f(x)` where the param is `&T` | ✅ | the reference comes from the parameter's TYPE — call without `&`. |
+| `f(1)`, `f("lit")`, `f(g())`, `f(C)` (`C` a constant), `f(g().field)` where the param is `&T` | ❌ error | the argument is a temporary or a constant, not a place of the caller — a `&text` one included; assign it to a variable first (`@FR-F-ParamRef`). |
 | `&a = 4` (`&` on the assignment TARGET) | ❌ error | `&` is a bind-site marker, not an lvalue. |
 
 So a `&` parameter is called by passing the variable directly (`f(x)`), a `&` return writes the
@@ -255,14 +256,20 @@ declared value. Its elements are built from their fields, so they must be
 A field value may be computed from things already known at compile time, and is folded
 before the element is built: `[BASE + 1, BASE * 2]`, `[-5]`, `["a" + "b"]` all work.
 
-Three limits on what an initialiser may be, each rejected with the working idiom named:
-a **struct-valued** constant (`P = Point { … }`), because a record cannot be
-materialised at each use site; a vector constant whose element holds a **nested
-record** — an inner collection, or a struct/enum field (`NEST = [[7], [8]]`,
-`WS = [W { v: [2, 3] }]`) — because that data lives in a store of its own that no
-field write describes; and a vector constant with an element value that is only known
-at **run time** (`[seven(), 42]`), because there is nothing to pre-build. Wrap any of
-them in a zero-argument function.
+A **struct** constant (`ORIGIN = Point { x: 0, y: 0 }`, a `value struct` too) is built
+the same way, as the one element of a constant vector.  A read such as `ORIGIN.x` reads
+it in place.  Binding it to a local, handing it to a function that writes its parameter,
+returning it or storing it in a field makes a **copy**, so `ORIGIN` keeps its declared
+value (`p = ORIGIN; p.x = 5` leaves `ORIGIN.x` at 0).  Its fields follow the element
+rules below.
+
+Two limits on what an initialiser may be, each rejected with the working idiom named:
+an element, or a struct constant, that holds a **nested record** — an inner collection,
+or a struct/enum field (`NEST = [[7], [8]]`, `WS = [W { v: [2, 3] }]`,
+`L = Line { a: Point { … }, b: 5 }`) — because that data lives in a store of its own that
+no field write describes; and a value that is only known at **run time** (`[seven(), 42]`,
+`Point { x: seven(), y: 1 }`), because there is nothing to pre-build. Wrap either in a
+zero-argument function.
 
 Text initialisers such as `A = "x" + "y";` and `A = "p{1 + 1}q";` are fine. An
 all-literal one is folded to a single literal, so it is not rebuilt per use.

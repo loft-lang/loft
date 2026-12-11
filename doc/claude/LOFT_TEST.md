@@ -41,10 +41,6 @@ Helper functions, structs, and other definitions can coexist in the same file �
 once the file marks a test, the marked functions are the whole set and everything
 beside them is a helper, whatever its name.
 
-**This release only:** a file that marks no test still runs its zero-parameter
-`test_*` functions as tests, and each draws `test-by-name` advice; `loft fix --apply`
-writes the marks.
-
 **A file with no test at all is the other case, and it is the one that lets
 `--tests` be pointed at a plain program**: there, every zero-parameter function is
 run and counted, `main` included, and a parameter — even an unused one — is the only

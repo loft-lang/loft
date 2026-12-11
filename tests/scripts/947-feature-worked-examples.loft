@@ -185,26 +185,22 @@ fn field947(report: text, type_name: text, field: text) -> text {
 // the function only sees a copy and your original is left alone", @F95 promised a
 // value struct is one you can "hand to somebody and they cannot change yours", and
 // @F106's two rules — a whole-value bind copies, an element read is a view — never
-// mentioned a call at all.  Measured, that model holds for a SCALAR and for one
-// other case; for everything with a store behind it a callee's field or element
-// write lands in the caller's record, `&` or no `&`.
+// mentioned a call at all.  That model holds for a SCALAR and for a VALUE STRUCT
+// (`@FR-F-ParamValue`, @C198); for a vector or a plain struct a callee's field or
+// element write lands in the caller's record, `&` or no `&`.
 //
 //                       callee writes a FIELD/ELEMENT   callee REPLACES the binding
 //   integer / text          (no field to write)          lost         `&` → lands
 //   vector                  lands, with or without `&`   lost         `&` → lands
 //   struct                  lands, with or without `&`   lost         `&` → lands
-//   value struct            lands, with or without `&`   lost         `&` → lands
+//   value struct            `&` → lands                  lost         `&` → lands
 //
-// So `&` buys exactly two things: a SCALAR write-back, and replacing the whole
-// binding.  It buys nothing for a field write — and loft says so itself, in
+// So for a vector or a plain struct `&` buys exactly one thing: replacing the
+// whole binding.  It buys nothing for a field write, and loft says so itself, in
 // `advice[slow-reference-parameter]`, whose text is "field mutation already
-// propagates to the caller without it" and whose fix line points at @F21.  The
-// catalogue entry the advice sends the reader to said the opposite.
-//
-// The one place a value struct is a copy is a BIND: `p = path.pts[0]` snapshots,
-// which is @F95's own example — and handing `path.pts[0]` straight to a callee is
-// not that bind, so it writes through.  Both are asserted below, because the pair
-// is the whole distinction.
+// propagates to the caller without it".  A value struct is a value wherever it
+// goes, bound or handed over, so for it `&` is what makes a field write land.
+// Both halves are asserted below.
 // @EXPECT_WARNING: only slows it down here
 #test
 fn test_a_parameter_is_a_link_unless_it_is_a_scalar() {
@@ -233,23 +229,26 @@ fn test_a_parameter_is_a_link_unless_it_is_a_scalar() {
   assert(v947[0] == 777 && len(v947) == 2,
          "the callee's element write reached the caller's vector, got {v947[0]}");
 
-  // A VALUE STRUCT parameter is a link too — `hand one over and they cannot
-  // change yours` is false for the hand-over...
+  // A VALUE STRUCT parameter is the argument's value: `hand one over and they
+  // cannot change yours` holds for the hand-over...
   p947 = Point947 { x: 11 };
-  poke_value947(p947);
-  assert(p947.x == 777, "the callee changed the caller's value struct, got {p947.x}");
-
-  // ...and true for the BIND, which is the copy @F95's example shows.  Same
-  // element, two spellings, opposite answers.
+  got947 = poke_value947(p947);
+  assert(got947 == 777, "the callee wrote its own value, got {got947}");
+  assert(p947.x == 11, "and the caller's value struct is untouched, got {p947.x}");
   line947 = Line947 { pts: [Point947 { x: 11 }, Point947 { x: 12 }] };
+  poke_value947(line947.pts[1]);   // an element handed over is a value too
+  assert(line947.pts[1].x == 12,
+         "handing the element over leaves it, got {line947.pts[1].x}");
+
+  // ...and for the BIND, which is the copy @F95's example shows.
   bound = line947.pts[0];      // a bind: an independent copy
-  poke_value947(bound);
-  assert(bound.x == 777, "the copy moved, got {bound.x}");
-  assert(line947.pts[0].x == 11,
-         "and the element it was copied FROM did not, got {line947.pts[0].x}");
-  poke_value947(line947.pts[1]);   // no bind: the place itself is handed over
-  assert(line947.pts[1].x == 777,
-         "handing the element straight over writes through it, got {line947.pts[1].x}");
+  bound.x = 777;
+  assert(bound.x == 777 && line947.pts[0].x == 11,
+         "the copy moved and the element it was copied FROM did not, got {bound.x} {line947.pts[0].x}");
+
+  // `&` is the one spelling that writes a value struct back.
+  poke_value_ref947(line947.pts[0]);
+  assert(line947.pts[0].x == 999, "a `&` parameter writes the element, got {line947.pts[0].x}");
 
   // REPLACING the whole binding is the other thing `&` is for: without it the
   // callee's new value dies with the call, and nothing at the call site says so.
@@ -329,7 +328,9 @@ fn poke_ref947(c: &Cell947) { c.n = 888; }
 
 fn poke_vec947(v: vector<integer>) { v[0] = 777; }
 
-fn poke_value947(p: Point947) { p.x = 777; }
+fn poke_value947(p: Point947) -> integer { p.x = 777; p.x }
+
+fn poke_value_ref947(p: &Point947) { p.x = 999; }
 
 // Replacing the whole binding: the plain form cannot reach the caller.
 fn replace947(c: Cell947) { c = Cell947 { n: 555 }; }

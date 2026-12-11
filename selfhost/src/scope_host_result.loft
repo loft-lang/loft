@@ -278,7 +278,7 @@ fn count_walk(n: ir::Node, f: ir::Function, st: Scan) {
       NdCall { def_nr, args } => if def_nr == st.d_nr {
         st.binds += 1;
         w = var_of(args[st.buf_at] ?? ir::NdNull);
-        if !(w >= 0 && w != st.buf && scope_fn::name(f, w).starts_with("__ref_")) {
+        if !(w >= 0 && w != st.buf && scope_fn::fn_label(f, w).starts_with("__ref_")) {
           st.bad_bind = true;
         }
         if l != st.buf && scope_fn::is_argument(f, l) {
@@ -443,7 +443,7 @@ fn admit_shape(b: ir::Bundle, d_nr: integer, ops: Ops) -> Shape? {
   for a in st.answers {
     r = var_of(a);
     if r >= 0 && !scope_fn::has(tracked, r) {
-      if !scope_fn::name(f, r).starts_with("__ret_") {
+      if !scope_fn::fn_label(f, r).starts_with("__ret_") {
         return null;
       }
       ret_binds(code, r, expanded);
@@ -466,7 +466,7 @@ fn admit_shape(b: ir::Bundle, d_nr: integer, ops: Ops) -> Shape? {
     }
     w = literal_ref(u, ops);
     if w >= 0 {
-      if !scope_fn::name(f, w).starts_with("__ref_") {
+      if !scope_fn::fn_label(f, w).starts_with("__ref_") {
         return null;
       }
       if !scope_fn::has(minted, w) {

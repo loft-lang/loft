@@ -25,7 +25,10 @@ most of them — an unknown local draws no finding, so this too only drops findi
 - a call to an analysed function or method answers through its summary (`Summary`): fresh,
   an argument's store, a slot, a filled buffer, or one graph per alternative of a join; each
   argument's value is kept per graph while the call is evaluated, so an argument that is an
-  expression (a coalesce block) is followed too;
+  expression (a coalesce block) is followed too.  A node the answer mints is the store of the
+  graph that answers it: in the graph of another alternative (a `-> T?` callee's null, an
+  argument's store) it ends, since nothing was made on that path
+  (`LOFT_RECORDS_SHAPES_NO_ALT_MINT_END=1` keeps it in every graph);
 - a join bind (`OpBindOrCopy`, `Run::join_bound`) adopts the value's store where it is not
   the witness's, and copies it where it is;
 - a reassignment frees the store it displaces as its lowering does: before the value unless

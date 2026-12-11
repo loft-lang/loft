@@ -64,7 +64,7 @@ pub fn cell_name(e: el::El, t: ir::TypeT) -> text {
 // `boxed_cell_def`: the cell a type points at, or -1 — the one home for "is this a boxed scalar?".
 pub fn cell_of(e: el::El, t: ir::TypeT) -> integer {
   match t {
-    TyReference { n, dep: _ } => if n >= 0 && starts_with(el::def(e, n).name, "__cell_") { n } else { -1 },
+    TyReference { n, dep: _ } => if n >= 0 && starts_with(ir::def_label(el::def(e, n)), "__cell_") { n } else { -1 },
     _ => -1
   }
 }
@@ -76,11 +76,11 @@ pub fn ensure_cell(e: el::El, t: ir::TypeT, pos: ir::Position) -> integer {
   if nm == "" {
     return -1;
   }
-  d = el::def_nr(e, nm);
+  d = el::made_nr(e, nm);
   if d >= 0 {
     return d;
   }
-  d = el::add_def(e, nm, pos, el::DT_STRUCT);
+  d = el::add_made_def(e, nm, pos, el::DT_STRUCT);
   e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
   vt = value_type(t);
   a = el::attribute("value", vt);
@@ -110,12 +110,12 @@ pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
     if v < 0 || cell_of(e, el_vars::tp(vars, v)) >= 0 {
       continue;
     }
-    cd = el::def_nr(e, cell_name(e, el_vars::tp(vars, v)));
+    cd = el::made_nr(e, cell_name(e, el_vars::tp(vars, v)));
     if cd < 0 {
       continue;
     }
     if vars.vars[v].argument {
-      sh = el_vars::add_variable(vars, "__bx_{n.name}", el_vars::tp(vars, v));
+      sh = el_vars::add_variable(vars, "__bx_{n.name}", el_vars::tp(vars, v), el_vars::Made);
       el_vars::set_var_type(vars, sh, ir::TyReference { n: cd, dep: [] });
       el_vars::set_defined(vars, sh);
       el_vars::in_use(vars, v, true);
@@ -275,7 +275,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       fv = ir::NdVar { n: f };
       return ex(ir::NdInsert { items: [el_ir::v_set(f, cur.code), el::cl(e, "OpAppendText", [fv, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
     }
-    r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp]);
+    r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp], spelled: op);
     if el_types::is_unknown(r.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }

@@ -107,7 +107,7 @@ fn handle_http(req: server::Request) {
 fn handle_ws(ws: server::WebSocket) {
   println("dev-server: ws connected");
   while true {
-    raw = ws.next();
+    raw = ws#next;
     if raw == null { break; }
     // Parse <msg_id>:<payload>
     i = raw.find(":");
@@ -158,7 +158,7 @@ fn main() {
   // HTTP serving.  This convention matches the client's wsConnect URL
   // (`ws://hostname:18083/ws`).
   while true {
-    req = srv.next();
+    req = srv#next;
     if req == null { continue; }
     if req.path == "/ws" {
       ws = server::ws_upgrade();

@@ -1353,9 +1353,12 @@ jobs:
         uses: taiki-e/install-action@nextest
       # `native_scripts_` is the script corpus, which the `test` job's `native` shard
       # already runs and which links no package; the rest is every suite that links one.
+      # `--test` names the three binaries the filter runs: without it cargo links all of
+      # `tests/` first, and the runner's disk filled linking ones the filter never reaches.
       - name: Native suites, static link
         run: >
           cargo nextest run --profile ci --no-fail-fast
+          --test native --test n3_use_native --test n3_parity
           -E '(binary(native) or binary(n3_use_native) or binary(n3_parity)) and not test(/native_scripts_/)'
 
   # Doc-index hygiene (plan-37) — `make index` + broken `@`-tag / markdown-link

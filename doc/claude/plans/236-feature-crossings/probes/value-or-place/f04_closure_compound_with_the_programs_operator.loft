@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 9).
+// A closure that writes a captured record parameter with the program's operator: the caller's
+// record is updated, as point 1 rules for the function's own body.
+// TODAY: 11 11
+struct Pos { x: integer }
+operator plus(self: Pos, o: Pos) -> Pos { Pos { x: self.x + o.x } }
+fn f(p: Pos) -> integer { c = fn() { p += Pos { x: 10 }; }; c(); p.x }
+fn main() { a = Pos { x: 1 }; r = f(a); println("{r} {a.x}"); }

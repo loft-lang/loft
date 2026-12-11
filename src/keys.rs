@@ -1935,6 +1935,15 @@ pub fn rebind_place_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_REBIND_PLACE"))
 }
 
+/// `LOFT_NO_COMPOSE_VIEW_DECLINE=1` (parse time) — `(R-Rebind)`'s composition admits an outer
+/// callee that answers a view of a parameter again, so the inner result, filled in the
+/// caller's buffer, is freed against the caller's copy of the answer: the defect the decline
+/// cures, re-created for the static checker's sweep (`scripts/own_sweep.py --switch`).
+pub fn compose_view_decline_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_COMPOSE_VIEW_DECLINE"))
+}
+
 /// `LOFT_TRACE_REBIND=1` — name each `(R-Rebind)` site admitted and each declined, with the
 /// reason.
 pub fn trace_rebind() -> bool {
@@ -3725,6 +3734,32 @@ pub fn borrowed_displaced_strip() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_BORROWED_DISPLACED_STRIP"))
 }
 
+/// `LOFT_NO_FIELD_WRITE_RELEASE=1` — a capturing lambda written into a fn field binds no
+/// `___oldrec` for the record it replaces, so nothing releases what that record owned
+/// (`parser::closures`, loft#2884).
+#[must_use]
+pub fn field_write_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_FIELD_WRITE_RELEASE"))
+}
+
+/// loft#2885, `@FR-L-CapOwn` — does a closure record built in a fn field of a struct the frame
+/// hands to a call BORROW its captures?  `LOFT_NO_HANDED_HOST_BORROW=1` lets it adopt them: the
+/// callee that writes the field again then frees a store the frame still reads.
+#[must_use]
+pub fn handed_host_borrows() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
+}
+
+/// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
+/// or a parameter as it is, which its signature reads as a store the call made: the caller
+/// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883).
+#[must_use]
+pub fn lambda_instance_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LAMBDA_INSTANCE_COPY"))
+}
+
 /// `LOFT_NO_HELD_FN_SKIP_FREE=1` — a closure record's cascade releases a captured fn-ref's record
 /// through `__held_fn` and again at that local's scope end, as it did before (`definitions.rs`).
 #[must_use]
@@ -4005,6 +4040,17 @@ pub fn nullable_join_source() -> bool {
 pub fn join_backing_disarm() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_BACKING_DISARM"))
+}
+
+/// `LOFT_NO_ARM_TAIL_STORES=1` — the stores a captured local's join may hold stop at a branch
+/// arm whose tail is a block or a temp, as before loft#2877: the default arm's owner of a `??`
+/// inside the arm (`if p { f() ?? g() } else { h() }`) is not among them, so it is released
+/// plainly beside the closure record that adopted the same store
+/// (`scopes::capture_builds::branch_arm_stores`).
+#[must_use]
+pub fn arm_tail_stores() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ARM_TAIL_STORES"))
 }
 
 /// `LOFT_NO_LIFT_VIEW_CAPTURE=1` — a temp a captured local VIEWS on one path (a `?? return`

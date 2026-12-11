@@ -116,7 +116,7 @@ pub fn fresh(b: ir::Bundle, facts: Facts, t: integer) -> boolean {
     return false;
   }
   v = f.variables[t]!;
-  if v.name.starts_with("__vdb") {
+  if own::label_of(v).starts_with("__vdb") {
     return true;
   }
   tp = binds::base(v.type_def[0] ?? ir::TyVoid);

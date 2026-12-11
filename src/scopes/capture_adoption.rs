@@ -63,7 +63,9 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
             let delivered = claimed_into_delivered(data, function, d_nr);
             for group in adopters.values_mut() {
                 group.retain(|&(local, record, a)| {
-                    let c = function.var(&super::capture_builds::capture_name(data, record, a));
+                    let c = function.var(crate::variables::VarName::written(
+                        &super::capture_builds::capture_name(data, record, a),
+                    ));
                     let stays = !record_store_leaves_frame(data, function, d_nr, local)
                         && !delivered.contains(&local);
                     let borrows = c != u16::MAX
@@ -95,8 +97,8 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
                             // owning, and a borrow there leaves its stores to nobody (2357).
                             && assigned_from_call_buffer(data.def(d_nr).code(), function, c)
                             && builds.backing.get(&c).is_some_and(|&b| {
-                                (function.name(b).starts_with("__ref_")
-                                    || function.name(b).starts_with("__vdb_"))
+                                (function.label(b).starts_with("__ref_")
+                                    || function.label(b).starts_with("__vdb_"))
                                     && !super::capture_builds::capture_adoption_owns_free(
                                         data, function, &builds, b,
                                     )
@@ -247,7 +249,7 @@ impl ReleaseOps {
     fn holds_a_record(data: &Data, vars: &Function) -> bool {
         (0..vars.count()).any(|v| {
             matches!(vars.tp(v).base(), Type::Reference(r, _)
-                if data.def(*r).name.starts_with("__closure_")
+                if data.def(*r).label().starts_with("__closure_")
                     && data.drop_cascade_nr(*r) != u32::MAX)
         })
     }
@@ -342,7 +344,7 @@ impl ReleaseOps {
         let Type::Reference(r, _) = vars.tp(*v).base() else {
             return None;
         };
-        if !data.def(*r).name.starts_with("__closure_") {
+        if !data.def(*r).label().starts_with("__closure_") {
             return None;
         }
         let c = data.drop_cascade_nr(*r);
@@ -435,7 +437,7 @@ impl ReleaseOps {
                 continue;
             }
             let name = data.attr_name(r, a);
-            let x = vars.var(&name);
+            let x = vars.var(crate::variables::VarName::written(&name));
             if x == u16::MAX || x == v || vars.is_argument(x) {
                 continue;
             }
@@ -602,6 +604,19 @@ fn strip_borrowed_displaced_releases(
         data.def_nr("OpFreeRefIfDistinct"),
     );
     fn strip(v: &mut Value, vars: &Function, offs: &HashMap<u32, Vec<i32>>, gd: u32, fi: u32) {
+        // The release of slot `o` of the record `holder` reads: the build's local `w`, or —
+        // in a fn field's write, `fn_ref_field_set` — the record IN the field, which the
+        // write's leading ops read in its place (`parser::closures`), so any holder there.
+        let release_of = |then: &Value, w: Option<u16>, slots: &[i32]| {
+            let Value::Call(d, args) = then.unspan() else {
+                return false;
+            };
+            *d == fi
+                && matches!(args.first().map(Value::unspan),
+                    Some(Value::Call(g, ga)) if *g == gd
+                        && w.is_none_or(|w| matches!(ga.first().map(Value::unspan), Some(Value::Var(x)) if *x == w))
+                        && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(o)) if slots.contains(o)))
+        };
         if let Value::Block(bl) = v.unspan_mut()
             && bl.name == "fn_ref_with_closure"
             && let Some(Value::FnRef(_, w, _)) = bl.operators.last().map(Value::unspan)
@@ -610,13 +625,40 @@ fn strip_borrowed_displaced_releases(
         {
             let w = *w;
             bl.operators.retain(|op| {
-                let Value::If(_, then, _) = op.unspan() else { return true };
-                let Value::Call(d, args) = then.unspan() else { return true };
-                !(*d == fi
-                    && matches!(args.first().map(Value::unspan),
-                        Some(Value::Call(g, ga)) if *g == gd
-                            && matches!(ga.first().map(Value::unspan), Some(Value::Var(x)) if *x == w)
-                            && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(o)) if slots.contains(o))))
+                let Value::If(_, then, _) = op.unspan() else {
+                    return true;
+                };
+                !release_of(then, Some(w), slots)
+            });
+        }
+        // loft#2884 — a fn field's write: the release is `{ free; detach }` there, and the
+        // borrowed slot keeps both, the store and its place in the record the cascade reads.
+        if let Value::Block(bl) = v.unspan_mut()
+            && matches!(
+                bl.name,
+                "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE
+            )
+            && let Some(slots) = bl.operators.iter().find_map(|op| match op.unspan() {
+                Value::Set(w, rhs) if matches!(rhs.unspan(), Value::Call(..)) => {
+                    match vars.tp(*w).base() {
+                        Type::Reference(r, _) if vars.name(*w).starts_with("___clos_") => {
+                            offs.get(r)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+        {
+            bl.operators.retain(|op| {
+                let Value::If(_, then, _) = op.unspan() else {
+                    return true;
+                };
+                let first = match then.unspan() {
+                    Value::Insert(ops) => ops.first().unwrap_or(then),
+                    _ => then,
+                };
+                !release_of(first, None, slots)
             });
         }
         v.for_each_child_mut(&mut |c| strip(c, vars, offs, gd, fi));
@@ -710,7 +752,7 @@ fn vector_param_with_owner_slot(data: &Data, function: &Function, record: u32, a
     if data.attr(record, &format!("{name}__own")) == usize::MAX {
         return false;
     }
-    let v = function.var(&name);
+    let v = function.var(crate::variables::VarName::written(&name));
     v != u16::MAX
         && function.is_argument(v)
         && matches!(function.tp(v).peel_link().base(), Type::Vector(..))
@@ -1021,12 +1063,12 @@ pub(super) fn capture_store_adopters(
             continue;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             continue;
         }
         // loft#1874 — a fn field's UNION record carries every lambda's captures; this local's
         // build writes only its own, and an attribute it does not write is not its question.
-        let united = data.def(record).name.starts_with("__closure_u_");
+        let united = data.def(record).label().starts_with("__closure_u_");
         for a in 0..data.attributes(record) {
             if !capture_attr_is_cascade_relevant(data, record, a) {
                 continue;
@@ -1045,7 +1087,7 @@ pub(super) fn capture_store_adopters(
             // record by IDENTITY and the slot never enters the one-store grouping below.  With
             // no witness nothing writes it, and it leaves the cascade.
             if let Some(cap) = super::capture_builds::owner_slot_capture(data, record, a) {
-                let c = function.var(&cap);
+                let c = function.var(crate::variables::VarName::written(&cap));
                 // @C180 — a captured PARAMETER's owner slot is filled by the CALLER, where the
                 // closure outlives the argument's owner (`capture_takeover`): the record's.
                 if c != u16::MAX && function.is_argument(c) {
@@ -1134,7 +1176,11 @@ pub(super) fn per_run_capture_owners(
     for group in adopters.values() {
         let holds = |&(_, record, a): &(u16, u32, usize)| {
             let attr = super::capture_builds::capture_name(data, record, a);
-            attr == name || builds.backing.get(&function.var(&attr)) == Some(&v)
+            attr == name
+                || builds
+                    .backing
+                    .get(&function.var(crate::variables::VarName::written(&attr)))
+                    == Some(&v)
         };
         if group.iter().any(holds) && group_leaver_is_per_run(data, function, d_nr, group) {
             return group.iter().copied().filter(holds).collect();
@@ -1148,7 +1194,11 @@ pub(super) fn per_run_capture_owners(
         .flat_map(|g| g.iter().copied())
         .filter(|&(_, record, a)| {
             let attr = super::capture_builds::capture_name(data, record, a);
-            attr == name || builds.backing.get(&function.var(&attr)) == Some(&v)
+            attr == name
+                || builds
+                    .backing
+                    .get(&function.var(crate::variables::VarName::written(&attr)))
+                    == Some(&v)
         })
         .collect();
     if union.len() > 1 && assigned_once(data.def(d_nr).code(), v) && {
@@ -1254,7 +1304,10 @@ pub(super) fn owning_record_locals(
             let attr = super::capture_builds::capture_name(data, record, a);
             if attr == name
                 || arg_name.as_deref() == Some(attr.as_str())
-                || builds.backing.get(&function.var(&attr)) == Some(&v)
+                || builds
+                    .backing
+                    .get(&function.var(crate::variables::VarName::written(&attr)))
+                    == Some(&v)
             {
                 locals.push(local);
             }
@@ -1303,7 +1356,11 @@ pub(super) fn shared_slot_keeps_frame_release(
             && shared_owner_slot(group, adoption_owner_index(data, function, d_nr, group))
             && group.iter().any(|&(_, record, a)| {
                 let attr = super::capture_builds::capture_name(data, record, a);
-                attr == name || builds.backing.get(&function.var(&attr)) == Some(&v)
+                attr == name
+                    || builds
+                        .backing
+                        .get(&function.var(crate::variables::VarName::written(&attr)))
+                        == Some(&v)
             })
     })
 }
@@ -1333,7 +1390,9 @@ fn adopted_store_key(
         u16::MAX,
         (u32::from(record_local) << 16) | (a as u32 & 0xFFFF),
     );
-    let capture = function.var(&super::capture_builds::capture_name(data, record, a));
+    let capture = function.var(crate::variables::VarName::written(
+        &super::capture_builds::capture_name(data, record, a),
+    ));
     // `@FR-L-CapOne` — a capture the loop re-assigns still names ONE store between two of its
     // assignments, on every pass: two records built there (`h.f`, `h.g` over `v`) coexist and
     // adopt it, so the build walk's generation groups them like any other pair.  The stores of
@@ -1414,7 +1473,7 @@ pub(super) fn closure_record_leaves_frame(
     d_nr: u32,
     v: u16,
 ) -> bool {
-    matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).name.starts_with("__closure_"))
+    matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).label().starts_with("__closure_"))
         && (record_store_leaves_frame(data, function, d_nr, v)
             || record_held_by_a_leaving_record(data, function, d_nr, v))
 }
@@ -1506,7 +1565,7 @@ pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32
     let def = data.def(d_nr);
     let retbuf = def
         .hidden_return_buffer_attr()
-        .map_or(u16::MAX, |a| function.var(&def.attributes()[a].name));
+        .map_or(u16::MAX, |a| function.var(def.attributes()[a].var_name()));
     body.walk(&mut |n| {
         if let Value::Set(w, value) = n.unspan()
             && let Value::Call(op, args) = value.unspan()
@@ -1520,6 +1579,79 @@ pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32
         }
     });
     out
+}
+
+/// loft#2885, `@FR-L-CapOwn` — the closure record TYPES built IN a fn field of a local struct
+/// (`W = OpChildRec(OpGetField(h, …), …)`) that this frame passes to a function.  The callee
+/// may write the field again and release the record it replaces (`@FR-L-CapOwn`'s "whichever
+/// outlives the other"): that record then ends inside the callee, while the frame still names
+/// the locals it captured, so it must borrow them.  A host the frame returns, or one that is
+/// itself an argument, is left out: its record leaves with it and takes the release over.
+pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value) -> HashSet<u32> {
+    let child_rec = data.def_nr("OpChildRec");
+    let get_field = data.def_nr("OpGetField");
+    let copy_record = data.def_nr("OpCopyRecord");
+    let mut host_of: Vec<(u16, u16)> = Vec::new();
+    let mut handed: HashSet<u16> = HashSet::default();
+    // A struct literal nested in another is built in a temporary and copied into its field
+    // (`OpCopyRecord({…; tmp}, o.h, _)`): the copy's record lives in `o`, so the temporary is
+    // handed wherever `o` is.
+    let mut copied_into: Vec<(u16, u16)> = Vec::new();
+    let mut sources: Vec<u16> = Vec::new();
+    code.walk(&mut |n| match n.unspan() {
+        Value::Set(w, rhs) if function.label(*w).starts_with("___clos_") => {
+            if let Value::Call(d, args) = rhs.unspan()
+                && *d == child_rec
+                && let Some(Value::Call(g, gargs)) = args.first().map(Value::unspan)
+                && *g == get_field
+                && let Some(h) = gargs.first().and_then(Value::base_var)
+            {
+                host_of.push((*w, h));
+            }
+        }
+        Value::Call(d, args) if *d == copy_record && args.len() > 1 => {
+            let src = match args[0].unspan() {
+                Value::Block(bl) => bl.operators.last().and_then(Value::base_var),
+                other => other.base_var(),
+            };
+            if let (Some(src), Some(dst)) = (src, args[1].base_var()) {
+                copied_into.push((src, dst));
+            }
+        }
+        Value::Call(d, args) if !data.def(*d).is_operator() && !data.is_drop_function(*d) => {
+            // The host itself, a `&` to it (`OpCreateStack(h)`) or a place inside it (`h.inner`):
+            // each lets the callee reach the field.
+            handed.extend(args.iter().filter_map(Value::base_var));
+        }
+        Value::Return(inner) => collect_return_sources(inner, data, &mut sources),
+        _ => {}
+    });
+    if host_of.is_empty() {
+        return HashSet::default();
+    }
+    if let Some(tail) = last_non_free_result(std::slice::from_ref(code), data) {
+        collect_return_sources(tail, data, &mut sources);
+    }
+    // A host copied into a struct the frame returns leaves with it; one copied into a handed
+    // struct is handed.  Followed to a fixed point over the copies, which are few.
+    for _ in 0..copied_into.len() {
+        for &(src, dst) in &copied_into {
+            if sources.contains(&dst) && !sources.contains(&src) {
+                sources.push(src);
+            }
+            if handed.contains(&dst) {
+                handed.insert(src);
+            }
+        }
+    }
+    host_of
+        .into_iter()
+        .filter(|&(_, h)| handed.contains(&h) && !function.is_argument(h) && !sources.contains(&h))
+        .filter_map(|(w, _)| match function.tp(w).base() {
+            Type::Reference(r, _) => Some(*r),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Does the closure record held by local `v` itself leave the frame — the record's own STORE,
@@ -1599,7 +1731,7 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
     let hoisted: Vec<u16> = sources
         .iter()
         .copied()
-        .filter(|&t| t < function.count() && function.name(t).starts_with("__ret_"))
+        .filter(|&t| t < function.count() && function.label(t).starts_with("__ret_"))
         .collect();
     if !hoisted.is_empty() {
         body.walk(&mut |n| {
@@ -1632,6 +1764,12 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
                 delivered.push(f);
             }
             Value::Return(inner) => delivered.push(inner),
+            // A tuple in return position delivers each member: `(fn() { … }, 3)` hands the
+            // caller the closure as a bare `fn() { … }` would, and its record leaves with it.
+            // `LOFT_NO_TUPLE_FN_DELIVERY=1` (STORE_RECORDS.md § The checks) leaves them kept.
+            Value::Tuple(members) if !super::returns::tuple_fn_delivery_off() => {
+                delivered.extend(members.iter());
+            }
             other => collect_return_sources(other, data, &mut sources),
         }
     }
@@ -1681,7 +1819,7 @@ pub(super) fn closure_records_of_source(
         }
         // The record itself, delivered directly.
         Type::Reference(record, _)
-            if data.def(*record).name.starts_with("__closure_") && !out.contains(&v) =>
+            if data.def(*record).label().starts_with("__closure_") && !out.contains(&v) =>
         {
             out.push(v);
         }
@@ -1850,7 +1988,7 @@ pub(super) fn join_arm_holders(function: &Function, builds: &CaptureBuilds, c: u
                 .filter(|&h| {
                     h < function.count()
                         && h != c
-                        && function.name(h).starts_with("__")
+                        && function.label(h).starts_with("__")
                         && !function.is_argument(h)
                         && function.tp(h).base().heap_def_nr().is_some()
                         && frame_owns_capture_store(function, h)
@@ -1868,6 +2006,13 @@ pub(super) fn record_adopts_capture(
     record: u32,
     a: usize,
 ) -> bool {
+    // loft#2885 — a record built in a fn field of a struct this frame hands to a call: the
+    // callee may write the field again and release this record while the frame still names
+    // what it captured, so the record does not outlive the capture's owner and borrows —
+    // a `__cell_` the frame reads through as well.
+    if builds.handed_host.contains(&record) && crate::keys::handed_host_borrows() {
+        return false;
+    }
     // A `__cell_<T>` boxes a mutated scalar or text capture specifically for this
     // closure, making the record its sole owner regardless of how the original
     // binding was reached — provided this frame actually declares that binding.
@@ -1875,8 +2020,10 @@ pub(super) fn record_adopts_capture(
     // name and reads the handle from its enclosing closure record; adopting there
     // would free an outer cell when the enclosing lambda returns (loft#1236).
     if let Type::Reference(cell, _) = data.attr_type(record, a)
-        && data.def(cell).name.starts_with("__cell_")
-        && function.var(&data.attr_name(record, a)) != u16::MAX
+        && data.def(cell).label().starts_with("__cell_")
+        && function.var(crate::variables::VarName::written(
+            &data.attr_name(record, a),
+        )) != u16::MAX
     {
         return true;
     }
@@ -1887,7 +2034,9 @@ pub(super) fn record_adopts_capture(
     if builds.pass_confined.contains(&record) {
         return false;
     }
-    let v = function.var(&super::capture_builds::capture_name(data, record, a));
+    let v = function.var(crate::variables::VarName::written(
+        &super::capture_builds::capture_name(data, record, a),
+    ));
     // An unresolvable name defaults to BORROW: an unfreed store is a leak the
     // store checker reports, while an extra free silently corrupts a caller.
     // A parameter never enters the scope-exit sweep at all (`variables()`:
@@ -1907,7 +2056,7 @@ pub(super) fn record_adopts_capture(
                 caps.iter().all(|(c, _)| *c != v)
                     && caps
                         .iter()
-                        .any(|(c, _)| function.name(*c).starts_with("_build_src_"))
+                        .any(|(c, _)| function.label(*c).starts_with("_build_src_"))
             })
     });
     if redirected_to_snapshot {

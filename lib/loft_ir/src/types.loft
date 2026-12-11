@@ -59,6 +59,8 @@ pub struct Row {
   pub fields: vector<FieldRow>,
   pub variants: vector<integer>,
   pub keys: vector<KeyRow>,
+  // A plain enum's variant count, which a loaded image's bytes are held to (0 otherwise).
+  pub enum_top: integer,
 }
 
 fn schema(ts: vector<ir::DbType>, tp: integer) -> ir::DbType? {
@@ -494,6 +496,7 @@ pub fn row(ts: vector<ir::DbType>, tp: integer) -> Row {
     fields: [],
     variants: [],
     keys: [],
+    enum_top: 0,
   };
   for k in t.keys {
     r.keys += [KeyRow { tp: k.type_nr, pos: k.position, start: k.start }];
@@ -536,6 +539,8 @@ pub fn row(ts: vector<ir::DbType>, tp: integer) -> Row {
         for v in values {
           r.variants += [v.nr];
         }
+      } else {
+        r.enum_top = len(values);
       }
     }
     PtDbRef => { r.kind = T_DBREF; }
@@ -575,7 +580,7 @@ pub fn render(r: Row) -> text {
 pub fn flat(rows: vector<Row>) -> vector<integer> {
   out: vector<integer> = [];
   for r in rows {
-    out += [r.tp, r.kind, r.size, r.elem, len(r.fields), if r.owns_heap { 1 } else { 0 }, if r.linked { 1 } else { 0 }, len(r.variants), len(r.keys)];
+    out += [r.tp, r.kind, r.size, r.elem, len(r.fields), if r.owns_heap { 1 } else { 0 }, if r.linked { 1 } else { 0 }, len(r.variants), len(r.keys), r.enum_top];
     for f in r.fields {
       out += [f.pos, f.tp, f.view, f.hidden, f.group];
     }

@@ -341,7 +341,7 @@ pub(super) fn run_scan_phase(
     // too (`LOFT_NO_ADOPT_BUFFER_REUSE`): a rebind frees what it displaces only through this
     // witness (`bind_lowering`, @PLN220), so without it the store a rebind displaced leaked.
     if let Some(buf) = hidden_return_buffer_var(d_nr, &function, data)
-        && function.name(buf) != "__retbuf"
+        && function.label(buf) != "__retbuf"
         && let Some(record) = function.tp(buf).heap_def_nr()
     {
         let name = Function::entry_witness_name(function.name(buf));
@@ -790,7 +790,7 @@ pub(super) fn run_scan_phase(
     function.set_capture_builds(std::mem::take(&mut scopes.capture_build_backing));
     function.set_adopter_released(scopes.adopter_released.drain().collect());
     data.definitions[d_nr as usize].code = code;
-    data.definitions[d_nr as usize].variables = function;
+    data.set_body(d_nr, function);
     #[cfg(debug_assertions)]
     check_ref_leaks(
         &data.definitions[d_nr as usize].code,
@@ -1195,8 +1195,7 @@ pub(crate) fn var_mentions_in(node: &Value) -> HashMap<u16, usize> {
 pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Data) -> Option<u16> {
     let def = data.def(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
-    let name = def.attributes().get(idx)?.name.clone();
-    let v = function.var(&name);
+    let v = function.var(def.attributes().get(idx)?.var_name());
     (v != u16::MAX).then_some(v)
 }
 
@@ -1265,7 +1264,7 @@ fn amp_rebind_params(code: &Value, function: &Function, data: &Data, d_nr: u32) 
         data.def(d_nr)
             .attributes()
             .iter()
-            .any(|a| a.hidden && function.var(&a.name) == v)
+            .any(|a| a.hidden && function.var(a.var_name()) == v)
     }
     fn walk(n: &Value, w: &mut Walk) {
         if let Value::Call(callee, args) = n.unspan() {

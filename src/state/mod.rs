@@ -9422,7 +9422,7 @@ impl State {
             let mut buf = 0;
             let mut heap = 0;
             for a in def.attributes() {
-                if a.name == "__closure" {
+                if a.label() == "__closure" {
                     st.put_stack(closure);
                     continue;
                 }

@@ -44,7 +44,7 @@ impl Parser {
             || list.iter().enumerate().any(|(i, arg)| {
                 attrs[i].hidden
                     && !matches!(arg.unspan(), Value::Var(v)
-                        if *v < self.vars.count() && self.vars.name(*v).starts_with("__"))
+                        if *v < self.vars.count() && self.vars.label(*v).starts_with("__"))
             });
         if overfilled {
             if report {
@@ -190,8 +190,8 @@ impl Parser {
             // string record in a store, and a `&text` parameter today reaches only a text
             // variable, so `convert` would hand the callee a work copy and drop its write.
             // `(B-Ref-Reshape)`: refuse a link that cannot be honoured rather than downgrade it
-            // to a copy.  A temporary (a literal, a computed text) keeps its work copy: nothing
-            // names it, so nothing can miss the write.
+            // to a copy.  A text that is no place (a literal, a computed text, a constant's) is
+            // refused below, as any other `&` argument that is no place is (loft#2876).
             // @PLN167 C3 — the parameter links that place: the argument is the slot's `DbRef`
             // (the place a `&` bind of it takes), and after pass 2 the call is pointed at the
             // callee's STORE instance, whose parameter reads and writes through the field ops
@@ -244,8 +244,14 @@ impl Parser {
             }
             let callref_place = matches!(&actual_code.unspan(), Value::CallRef(v, _)
                 if self.vars.tp(*v).function_consts().is_some_and(crate::data::ConstParams::ret_ref));
+            // `@FR-F-ParamRef`, `@FR-H-WriteLocked-Static` — a `&` argument is a place of the
+            // caller, a text one too: a text literal, a call's text and a constant's text are
+            // refused, never handed a work copy whose write nobody reads (loft#2876).  A text
+            // place — a field or element read off one, a store-text link, a tuple local's
+            // member — is linked (`is_amp_place`, the `&` bind's own test).
             if let Type::RefVar(inner) = &tp
-                && !matches!(inner.as_ref(), Type::Text(_))
+                && !(matches!(inner.as_ref(), Type::Text(_))
+                    && Self::is_amp_place(&actual_code, &self.data))
                 && !matches!(&actual_code, Value::Var(_))
                 && !scalar_place
                 && !callref_place
@@ -441,7 +447,25 @@ impl Parser {
             // loft#1729, @FR-R-Const — a top-level constant's use site is a VIEW of the
             // write-locked constant store, and a callee that writes its by-value parameter
             // writes through it: `(R-Const)` makes that hand-off B-Copy's copy.
-            if accepted && self.constant_arg_needs_copy(d_nr, nr, &actual_code, &tp) {
+            if accepted
+                && self.constant_arg_needs_copy(d_nr, nr, &actual_code, &tp)
+                && !matches!(tp.base(), Type::Vector(_, _))
+            {
+                // A record read out of the constant (`bump(PTS[0])`): bound to a temp of the
+                // caller's that owns its store, which the element copy fills (`bind_lowering`'s
+                // F4: no deps, a projection of the constant), and handed to the callee.
+                let param = tp.base().without_deps();
+                let tmp = self.create_unique("__blk_val", &param);
+                if tmp != u16::MAX {
+                    self.vars.defined(tmp);
+                    let read = std::mem::replace(&mut actual_code, Value::Null);
+                    actual_code = v_block(
+                        vec![v_set(tmp, read), Value::Var(tmp)],
+                        param,
+                        "Record copy",
+                    );
+                }
+            } else if accepted && self.constant_arg_needs_copy(d_nr, nr, &actual_code, &tp) {
                 let param = tp.base().without_deps();
                 let tmp = self.materialize_collection_value(&mut actual_code, &param);
                 // A VALUE, typed by the temp's own deps — the buffer the copy lives in — the
@@ -815,7 +839,7 @@ impl Parser {
                 // A hidden buffer is the callee's own allocation, handed over: OWNED.
                 Some(at) if at.hidden => false,
                 // The caller's own record — a borrow, but only where the tail READS it.
-                Some(at) if at.name == "__closure" => place_tail,
+                Some(at) if at.label() == "__closure" => place_tail,
                 // A visible parameter: the caller maps it through its own argument.
                 Some(_) => true,
                 // Past the attribute list: the same closure question in a grown spelling.
@@ -1107,7 +1131,7 @@ impl Parser {
         // (`close_cursor_breaks`, or its type says `#break`) — pass its own flag.
         let own = cursor.filter(|_| level.is_none()).map(|v| {
             let n = format!("__brk_{}", self.vars.name(v));
-            self.vars.var(&n)
+            self.vars.var(crate::variables::VarName::made(&n))
         });
         if let Some(flag) = own.filter(|f| *f != u16::MAX) {
             self.break_checks.push((flag, u16::MAX));
@@ -1155,7 +1179,7 @@ impl Parser {
         let Some(param) = def
             .attributes()
             .iter()
-            .filter_map(|a| a.name.strip_prefix("__brk_"))
+            .filter_map(|a| a.label().strip_prefix("__brk_"))
             .find(|p| {
                 let j = self.data.attr(d_nr, p);
                 j == usize::MAX || !self.data.attr_type(d_nr, j).declares_break()
@@ -1186,7 +1210,7 @@ impl Parser {
                 && self.vars.exists(v)
                 && self.vars.is_argument(v)
                 && self.vars.loop_of_cursor(v).is_none()
-                && self.break_cursor(self.vars.name(v)).is_some()
+                && self.break_cursor(self.vars.var_name(v)).is_some()
             {
                 let name = self.vars.name(v).to_string();
                 self.cursor_param_edges
@@ -1243,12 +1267,12 @@ impl Parser {
                 //    `return tv[0]` keeps the local's name, so `returned.depend()` names that index).
                 // Pass 1 defers (a forward-ref `&` arg lowers to Null and only looks missing then);
                 // the named-param feature made an internal Null slot normal, which lost this check.
-                let (a_name, a_hidden) = {
+                let (a_name, a_label, a_hidden) = {
                     let a = &self.data.def(d_nr).attributes()[a_nr];
-                    (a.name.clone(), a.hidden)
+                    (a.name.clone(), a.label().to_string(), a.hidden)
                 };
                 let promoted = a_hidden
-                    || a_name.starts_with("__")
+                    || a_label.starts_with("__")
                     || self
                         .data
                         .def(d_nr)
@@ -1283,7 +1307,7 @@ impl Parser {
                 // typed yet, a forward-ref `&` argument).  Handed a buffer there, it left an
                 // unused work ref, flagged a caller buffer, in the frame's table; the second
                 // pass has the argument's value and never comes here for it.
-                if self.first_pass && a_nr < supplied && !a_hidden && !a_name.starts_with("__") {
+                if self.first_pass && a_nr < supplied && !a_hidden && !a_label.starts_with("__") {
                     continue;
                 }
                 // The three heap arms below allocate a caller-side BUFFER for a slot that
@@ -1295,7 +1319,7 @@ impl Parser {
                 // caller hands a fresh flag when a loop here walks that cursor, and `call_nr`
                 // leaves that loop right after the call if the flag is set.  Anywhere else the
                 // break would have no loop to end: refused.
-                if let Some(param) = a_name.strip_prefix("__brk_") {
+                if let Some(param) = a_label.strip_prefix("__brk_") {
                     let j = self.data.attr(d_nr, param);
                     let arg = (j != usize::MAX).then(|| actual[j].clone());
                     let fname = self.data.def(d_nr).display_name().to_string();

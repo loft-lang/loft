@@ -21,12 +21,10 @@ static loft_text loft_web_copy(loft_cx *cx, const loft_text *t) { return loft_te
 /* `http_do(method, url, body, headers) -> status`: the body and the headers (`Key: Value` lines)
  * wait for `http_body` / `http_headers`.  An HTTP error status carries its body; a transport
  * failure is status 0. */
-/* `net::max_download_bytes`: the most a response body may hold — `LOFT_MAX_DOWNLOAD` (bytes, or
- * a number with K, M or G; 0 for no limit), else 512 MiB.  A body is the server's to end, and
- * it is collected in memory. */
-static uint64_t loft_web_max_body(loft_cx *cx) {
-    const uint64_t standard = (uint64_t) 512 << 20;
-    const char *v = getenv("LOFT_MAX_DOWNLOAD");
+/* A size limit set by the environment variable `name`: bytes, or a number with K, M or G, and
+ * 0 for no limit.  `standard` when it is unset or does not read as a size. */
+static uint64_t loft_web_size_env(const char *name, uint64_t standard) {
+    const char *v = getenv(name);
     if (!v || !*v) return standard;
     char *end;
     unsigned long long n = strtoull(v, &end, 10);
@@ -35,6 +33,21 @@ static uint64_t loft_web_max_body(loft_cx *cx) {
     else if (*end == 'M' || *end == 'm') { n <<= 20; end++; }
     else if (*end == 'G' || *end == 'g') { n <<= 30; end++; }
     return *end ? standard : (uint64_t) n;
+}
+
+/* `net::max_download_bytes`: the most a response body may hold — `LOFT_MAX_DOWNLOAD`, else
+ * 512 MiB.  A body is the server's to end, and it is collected in memory. */
+static uint64_t loft_web_max_body(loft_cx *cx) {
+    (void) cx;
+    return loft_web_size_env("LOFT_MAX_DOWNLOAD", (uint64_t) 512 << 20);
+}
+
+/* The most one WebSocket frame a client receives may hold — `LOFT_MAX_WS_FRAME`, else 256 MiB.
+ * A frame past it drops the connection.  The payload grows with the bytes that arrive, so the
+ * limit bounds what a server can make the client hold by sending, not by claiming. */
+static uint64_t loft_web_max_frame(void) {
+    uint64_t n = loft_web_size_env("LOFT_MAX_WS_FRAME", (uint64_t) 256 << 20);
+    return n ? n : UINT64_MAX;
 }
 
 static int64_t loft_web_http_do(loft_cx *cx, loft_str method, loft_str url, loft_str body, loft_str headers) {
@@ -238,7 +251,7 @@ static int loft_web_write_frame(loft_cx *cx, loft_stream *s, int opcode, const c
 
 /* One frame: 1 with its opcode and payload, 0 when the stream failed or ended. */
 static int loft_web_read_frame(loft_cx *cx, loft_stream *s, int *opcode, loft_text *payload) {
-    return loft_ws_read_frame(cx, s, opcode, payload, 256u * 1024 * 1024, 0);
+    return loft_ws_read_frame(cx, s, opcode, payload, loft_web_max_frame(), 0);
 }
 
 /* The upgrade; the head is read a byte at a time, so a frame sent right after the 101 stays

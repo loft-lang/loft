@@ -54,17 +54,28 @@ pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
 // `Parser::operator_called_by_name` for the hooks (`@FR-Op-Hook`, C23-R1): a call of a type's
 // `operator drop` / `copy` / `lit` / `hole_<kind>` by name — `OpDrop` and `OpCopy` being their
 // old names — is refused, saying what the hook is.  "" where the call names no hook.
+// The other forms (`@FR-Op-Name`, `operator_by_name_message`) name the form to write:
+// `a.plus(b)` is `a + b`, `x.to_text()` is `x as text`.
 pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
   form = if name == "OpDrop" { "drop" } else if name == "OpCopy" { "copy" } else { name };
-  if !(form == "drop" || form == "copy" || form == "lit" || form.starts_with("hole_")) {
+  if !el::is_operator_form_name(form) || form == "next" {
     return "";
   }
-  d = match el_types::base(tp) {
-    TyReference { n, dep: _ } => n,
-    _ => -1
-  };
-  if d < 0 || type_method(e, d, el::op_key(form)) < 0 {
+  // (The stdlib's own operators are asked too: `n.compare(4)` on an integer.)
+  d = if el_types::is_unknown(tp) { -1 } else { type_def_nr(e, el_types::base(tp)) };
+  m = if d < 0 { -1 } else { type_method(e, d, el::op_key(form)) };
+  if m >= 0 && !el::def(e, m).operator_form {
+    m = -1;
+  }
+  // A type variable whose bound declares the operator (fields.rs, `has_bound_for_method`):
+  // reached by its form too, the conversion's target unnamed.
+  tv = if el_types::is_unknown(tp) { -1 } else { el_types::type_var(e, el_types::base(tp)) };
+  if m < 0 && !(tv >= 0 && bound_declares(e, tv, el::op_key(form))) {
     return "";
+  }
+  if !(form == "drop" || form == "copy" || form == "lit" || form.starts_with("hole_")) {
+    write = if form == "plus" { "a + b" } else if form == "minus" { "a - b" } else if form == "times" { "a * b" } else if form == "divided_by" { "a / b" } else if form == "remainder" { "a % b" } else if form == "negate" { "-a" } else if form == "compare" { "a <=> b" } else if form == "to_text" { "x as text" } else if m < 0 { "x as …" } else { "x as {display_type_name(e, el_types::base(el::def(e, m).returned[0] ?? ir::TyVoid))}" };
+    return "`{form}` is an `operator` definition and is not called by name — write `{write}`";
   }
   if form == "drop" {
     return "`drop` is an `operator` the compiler runs when the value's owner ends, and is not called by name";
@@ -73,6 +84,18 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
     return "`copy` is an `operator` the compiler runs on the new value a copy makes, and is not called by name";
   }
   "`{form}` is an `operator` a format string reaches with each piece it builds, and is not called by name — write the format string"
+}
+
+// Does a bound of type variable `tv` declare the member `key`, at any arity?
+fn bound_declares(e: el::El, tv: integer, key: text) -> boolean {
+  for iface in el::def(e, tv).bounds {
+    for c in e.b.data.definitions {
+      if c.parent == iface && el_definitions::interface_method_name(c.name) == key {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 // `Parser::type_method`: the method `name` of type `d` (`t_<LEN><Type>_<name>`), looked up in the
@@ -937,20 +960,46 @@ pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir:
 fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text, w: ir::Node, val: ir::Node, tp: ir::TypeT, n: integer, f: Fmt) -> boolean {
   o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
   od = el::def(e, o);
-  tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text"), o, -1);
-  tts = if f.radix < 0 { -1 } else if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
+  // (An instance of a generic struct keys its members on the template, `method_family`, P5-G1.)
+  fam = el::method_family(e, o);
+  kn = el::def(e, fam).name;
+  tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(kn)}{kn}_#to_text"), o, -1);
+  tts = if f.radix < 0 { -1 } else if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(kn)}{kn}_to_text") };
   if tts < 0 {
     return false;
   }
   ttd = el::def(e, tts);
-  names_self = match ttd.attributes[0] ?? el::attribute("", ir::TyVoid) { _ => match (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid { TyReference { n: sn } => sn == o, TyEnum { n: sn } => sn == o, _ => false } };
+  names_self = match ttd.attributes[0] ?? el::attribute("", ir::TyVoid) { _ => match (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid { TyReference { n: sn } => el::method_family(e, sn) == fam, TyEnum { n: sn } => el::method_family(e, sn) == fam, _ => false } };
   if !names_self || !ttd.operator_form {
     if od.def_type != el::DT_STRUCT {
       // An enum's plain `to_text` is not its rendering (`render_override`): the built-in one is.
       return false;
     }
-    el::refuse(e, "a formatted record whose `to_text` is no operator of its own");
+    // `@FR-Op-Mark`: `"{x}"` reaches only an `operator to_text`; a plain `fn to_text` of the
+    // type itself makes the format the program's error, naming the operator (collections.rs).
+    if names_self && !e.first_pass {
+      el::diag_error(e, -1, "`{od.name}` has a method `to_text`, but `\"{{…}}\"` reaches only one written with `operator`: declare it `operator to_text(self: {od.name}) -> text`");
+    } else if !names_self {
+      el::refuse(e, "a formatted record whose `to_text` is no operator of its own");
+    }
     return true;
+  }
+  // `@FR-Op-Back`: a generic struct's `operator to_text<T>(self: Pair<T>)` is a template, called
+  // as its instance for this type (`operator_instance`); the first pass, before the instance can
+  // be made, takes the built-in rendering.
+  if ttd.def_type == el::DT_GENERIC {
+    if e.first_pass {
+      return false;
+    }
+    ity: vector<ir::TypeT> = [ir::TyReference { n: o, dep: [] }];
+    if len([for va in ttd.attributes if !va.hidden { 1 }]) == 2 {
+      ity += [ir::TyText { dep: [] }];
+    }
+    tts = el_ex_call::instance_for(e, tts, ity);
+    if tts < 0 {
+      return true;
+    }
+    ttd = el::def(e, tts);
   }
   targs: vector<ir::Node> = [val];
   for ta in ttd.attributes {

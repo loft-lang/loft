@@ -23,19 +23,19 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>markdown source</h1>
 <article>
-<p><a href="lib-markdown.html">← markdown</a> · <a href="lib-markdown-api.html">API reference</a> · version 0.2.6</p>
-<p class="lib-legend">3 file(s), 1355 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-markdown.html">← markdown</a> · <a href="lib-markdown-api.html">API reference</a> · version 0.2.7</p>
+<p class="lib-legend">3 file(s), 1445 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
 <tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
-<tr><td><code>html_escape</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L83">83</a></td><td><a href="#tests-02-worked-examples-loft-L36">MKD-003</a></td><td><a href="#src-markdown-loft-L137">137</a> <a href="#src-markdown-loft-L138">138</a> <a href="#src-markdown-loft-L156">156</a> <a href="#src-markdown-loft-L164">164</a> <a href="#src-markdown-loft-L246">246</a> <a href="#src-markdown-loft-L279">279</a> … (18 total)</td></tr>
-<tr><td><code>render</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L115">115</a></td><td><a href="#tests-02-worked-examples-loft-L8">MKD-001</a></td><td><a href="#tests-01-render-loft-L64">64</a> <a href="#tests-01-render-loft-L66">66</a> <a href="#tests-01-render-loft-L69">69</a> <a href="#tests-01-render-loft-L72">72</a> <a href="#tests-01-render-loft-L76">76</a> <a href="#tests-01-render-loft-L78">78</a> … (47 total)</td></tr>
-<tr><td><code>slugify</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L446">446</a></td><td>—</td><td><a href="#src-markdown-loft-L155">155</a> <a href="#src-markdown-loft-L163">163</a> <a href="#src-markdown-loft-L278">278</a> <a href="#src-markdown-loft-L985">985</a> <a href="#src-markdown-loft-L994">994</a> <a href="#src-markdown-loft-L1011">1011</a> … (10 total)</td></tr>
-<tr><td><code>render_inline</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L596">596</a></td><td>—</td><td><a href="#src-markdown-loft-L157">157</a> <a href="#src-markdown-loft-L165">165</a> <a href="#src-markdown-loft-L233">233</a> <a href="#src-markdown-loft-L260">260</a> <a href="#src-markdown-loft-L269">269</a> <a href="#src-markdown-loft-L280">280</a> … (23 total)</td></tr>
-<tr><td><code>rewrite_link</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L841">841</a></td><td><a href="#tests-02-worked-examples-loft-L8">MKD-001</a></td><td><a href="#src-markdown-loft-L777">777</a> <a href="#tests-01-render-loft-L49">49</a> <a href="#tests-01-render-loft-L51">51</a> <a href="#tests-01-render-loft-L52">52</a> <a href="#tests-01-render-loft-L54">54</a> <a href="#tests-01-render-loft-L56">56</a> … (12 total)</td></tr>
-<tr><td><code>Heading</code> <span class="search-kind">struct</span></td><td><a href="#src-markdown-loft-L946">946</a></td><td>—</td><td><a href="#src-markdown-loft-L963">963</a> <a href="#src-markdown-loft-L964">964</a> <a href="#src-markdown-loft-L982">982</a> <a href="#src-markdown-loft-L991">991</a> <a href="#src-markdown-loft-L1008">1008</a></td></tr>
-<tr><td><code>extract_headings</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L963">963</a></td><td><a href="#tests-02-worked-examples-loft-L24">MKD-002</a></td><td><a href="#tests-01-render-loft-L258">258</a> <a href="#tests-01-render-loft-L260">260</a> <a href="#tests-01-render-loft-L264">264</a> <a href="#tests-01-render-loft-L266">266</a> <a href="#tests-01-render-loft-L267">267</a> <a href="#tests-01-render-loft-L268">268</a> … (15 total)</td></tr>
+<tr><td><code>html_escape</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L83">83</a></td><td><a href="#tests-02-worked-examples-loft-L36">MKD-003</a></td><td><a href="#src-markdown-loft-L137">137</a> <a href="#src-markdown-loft-L138">138</a> <a href="#src-markdown-loft-L156">156</a> <a href="#src-markdown-loft-L164">164</a> <a href="#src-markdown-loft-L246">246</a> <a href="#src-markdown-loft-L279">279</a> … (20 total)</td></tr>
+<tr><td><code>render</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L115">115</a></td><td><a href="#tests-02-worked-examples-loft-L8">MKD-001</a></td><td><a href="#tests-01-render-loft-L64">64</a> <a href="#tests-01-render-loft-L66">66</a> <a href="#tests-01-render-loft-L69">69</a> <a href="#tests-01-render-loft-L72">72</a> <a href="#tests-01-render-loft-L76">76</a> <a href="#tests-01-render-loft-L78">78</a> … (59 total)</td></tr>
+<tr><td><code>slugify</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L446">446</a></td><td>—</td><td><a href="#src-markdown-loft-L155">155</a> <a href="#src-markdown-loft-L163">163</a> <a href="#src-markdown-loft-L278">278</a> <a href="#src-markdown-loft-L1051">1051</a> <a href="#src-markdown-loft-L1060">1060</a> <a href="#src-markdown-loft-L1077">1077</a> … (10 total)</td></tr>
+<tr><td><code>render_inline</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L596">596</a></td><td>—</td><td><a href="#src-markdown-loft-L157">157</a> <a href="#src-markdown-loft-L165">165</a> <a href="#src-markdown-loft-L233">233</a> <a href="#src-markdown-loft-L260">260</a> <a href="#src-markdown-loft-L269">269</a> <a href="#src-markdown-loft-L280">280</a> … (19 total)</td></tr>
+<tr><td><code>rewrite_link</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L907">907</a></td><td><a href="#tests-02-worked-examples-loft-L8">MKD-001</a></td><td><a href="#src-markdown-loft-L838">838</a> <a href="#tests-01-render-loft-L49">49</a> <a href="#tests-01-render-loft-L51">51</a> <a href="#tests-01-render-loft-L52">52</a> <a href="#tests-01-render-loft-L54">54</a> <a href="#tests-01-render-loft-L56">56</a> … (12 total)</td></tr>
+<tr><td><code>Heading</code> <span class="search-kind">struct</span></td><td><a href="#src-markdown-loft-L1012">1012</a></td><td>—</td><td><a href="#src-markdown-loft-L1029">1029</a> <a href="#src-markdown-loft-L1030">1030</a> <a href="#src-markdown-loft-L1048">1048</a> <a href="#src-markdown-loft-L1057">1057</a> <a href="#src-markdown-loft-L1074">1074</a></td></tr>
+<tr><td><code>extract_headings</code> <span class="search-kind">fn</span></td><td><a href="#src-markdown-loft-L1029">1029</a></td><td><a href="#tests-02-worked-examples-loft-L24">MKD-002</a></td><td><a href="#tests-01-render-loft-L258">258</a> <a href="#tests-01-render-loft-L260">260</a> <a href="#tests-01-render-loft-L264">264</a> <a href="#tests-01-render-loft-L266">266</a> <a href="#tests-01-render-loft-L267">267</a> <a href="#tests-01-render-loft-L268">268</a> … (15 total)</td></tr>
 </table>
 <h2 id="src-markdown-loft">src/markdown.loft</h2>
 <pre class="src"><code><span id="src-markdown-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -634,434 +634,500 @@
 <span id="src-markdown-loft-L594"><span class="cm">// paragraph or block wrapper.  What a title, a table cell or a tooltip wants,</span></span>
 <span id="src-markdown-loft-L595"><span class="cm">// where `render` would wrap the result in `&lt;p&gt;`.</span></span>
 <span id="src-markdown-loft-L596"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">render_inline</span>(src: <span class="ty"><a href="stdlib-types.html">text</a></span>, base_dir: <span class="ty"><a href="stdlib-types.html">text</a></span>, tag_url_prefix: <span class="ty"><a href="stdlib-types.html">text</a></span>, image_url_prefix: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-markdown-loft-L597">    out = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L598">    n = src.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
-<span id="src-markdown-loft-L599">    i = <span class="nm">0</span>;</span>
-<span id="src-markdown-loft-L600">    while i &lt; n {</span>
-<span id="src-markdown-loft-L601">        b = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i);</span>
-<span id="src-markdown-loft-L602">        <span class="cm">// Hard line break: trailing `  \n` is detected at the</span></span>
-<span id="src-markdown-loft-L603">        <span class="cm">// line-split level (paragraphs join with ' '); this branch</span></span>
-<span id="src-markdown-loft-L604">        <span class="cm">// catches the literal in-string `\n` in para_buf if any.</span></span>
-<span id="src-markdown-loft-L605">        <span class="kw">if</span> b == <span class="ch">'\n'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L606">            out += <span class="st">"&lt;br&gt;"</span>;</span>
-<span id="src-markdown-loft-L607">            i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L608">            <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L609">        }</span>
-<span id="src-markdown-loft-L610">        <span class="cm">// Backslash escape</span></span>
-<span id="src-markdown-loft-L611">        <span class="kw">if</span> b == <span class="ch">'\\'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i + <span class="nm">1</span> &lt; n {</span>
-<span id="src-markdown-loft-L612">            next_b = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>);</span>
-<span id="src-markdown-loft-L613">            <span class="kw">if</span> next_b == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'`'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'\\'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span></span>
-<span id="src-markdown-loft-L614">                || next_b == <span class="ch">'|'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'['</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">']'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span></span>
-<span id="src-markdown-loft-L615">                || next_b == <span class="ch">'('</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">')'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'!'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span></span>
-<span id="src-markdown-loft-L616">                || next_b == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L617">                out += src[i + <span class="nm">1..</span>i + <span class="nm">2</span>];</span>
-<span id="src-markdown-loft-L618">                i = i + <span class="nm">2</span>;</span>
-<span id="src-markdown-loft-L619">                <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L620">            }</span>
-<span id="src-markdown-loft-L621">        }</span>
-<span id="src-markdown-loft-L622">        <span class="kw">if</span> b == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L623">            i = i + <span class="nm">2</span>;</span>
-<span id="src-markdown-loft-L624">            inner_start = i;</span>
-<span id="src-markdown-loft-L625">            while i + <span class="nm">1</span> &lt; n &amp;&amp; !(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
-<span id="src-markdown-loft-L626">                i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L627">            }</span>
-<span id="src-markdown-loft-L628">            inner = src[inner_start..i];</span>
-<span id="src-markdown-loft-L629">            <span class="kw">if</span> i + <span class="nm">1</span> &lt; n { i = i + <span class="nm">2</span>; }</span>
-<span id="src-markdown-loft-L630">            out += <span class="st">"&lt;del&gt;{render_inline(inner, base_dir, tag_url_prefix, image_url_prefix)}&lt;/del&gt;"</span>;</span>
-<span id="src-markdown-loft-L631">            <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L632">        }</span>
-<span id="src-markdown-loft-L633">        <span class="kw">if</span> b == <span class="ch">'&lt;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L634">            close = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L635">            ok = <span class="kw">true</span>;</span>
-<span id="src-markdown-loft-L636">            while close &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(close) != <span class="ch">'&gt;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L637">                cb = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(close);</span>
-<span id="src-markdown-loft-L638">                <span class="kw">if</span> cb == <span class="ch">' '</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || cb == <span class="ch">'\n'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { ok = <span class="kw">false</span>; <span class="kw">break</span>; }</span>
-<span id="src-markdown-loft-L639">                close = close + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L640">            }</span>
-<span id="src-markdown-loft-L641">            <span class="kw">if</span> ok &amp;&amp; close &lt; n {</span>
-<span id="src-markdown-loft-L642">                inner = src[i + <span class="nm">1..</span>close];</span>
-<span id="src-markdown-loft-L643">                is_url = inner.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">"://"</span>) &gt;= <span class="nm">0</span>;</span>
-<span id="src-markdown-loft-L644">                is_email = !is_url &amp;&amp; inner.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">"@"</span>) &gt;= <span class="nm">0</span>;</span>
-<span id="src-markdown-loft-L645">                <span class="kw">if</span> is_url {</span>
-<span id="src-markdown-loft-L646">                    esc = <span class="fn-call">html_escape</span>(inner);</span>
-<span id="src-markdown-loft-L647">                    out += <span class="st">"&lt;a href=\"</span>{esc}\<span class="st">"&gt;{esc}&lt;/a&gt;"</span>;</span>
-<span id="src-markdown-loft-L648">                    i = close + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L649">                    <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L650">                }</span>
-<span id="src-markdown-loft-L651">                <span class="kw">if</span> is_email {</span>
-<span id="src-markdown-loft-L652">                    esc = <span class="fn-call">html_escape</span>(inner);</span>
-<span id="src-markdown-loft-L653">                    out += <span class="st">"&lt;a href=\"</span>mailto:{esc}\<span class="st">"&gt;{esc}&lt;/a&gt;"</span>;</span>
-<span id="src-markdown-loft-L654">                    i = close + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L655">                    <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L656">                }</span>
+<span id="src-markdown-loft-L597">    <span class="fn-call">inline_at</span>(src, base_dir, tag_url_prefix, image_url_prefix, <span class="nm">0</span>)</span>
+<span id="src-markdown-loft-L598">}</span>
+<span id="src-markdown-loft-L599"></span>
+<span id="src-markdown-loft-L600"><span class="cm">// How deep link text may hold further links.  Deeper link text is written as plain text: a link</span></span>
+<span id="src-markdown-loft-L601"><span class="cm">// inside a link is no HTML a browser follows, and each level is one more call.</span></span>
+<span id="src-markdown-loft-L602"><span class="en">LINK_NEST_MAX</span> = <span class="nm">8</span>;</span>
+<span id="src-markdown-loft-L603"></span>
+<span id="src-markdown-loft-L604"><span class="cm">// The positions `render_inline` looks ahead to, found once for the whole text, so no `[`, `(`</span></span>
+<span id="src-markdown-loft-L605"><span class="cm">// or `&lt;` rescans to the end of it: each `[`'s matching `]` (-1 when none), and from each position</span></span>
+<span id="src-markdown-loft-L606"><span class="cm">// the next `)` and the next byte that ends an autolink (`&gt;`, a space or a line end), `n` when</span></span>
+<span id="src-markdown-loft-L607"><span class="cm">// none.</span></span>
+<span id="src-markdown-loft-L608"><span class="kw">struct</span> <span class="en">Ahead</span> {</span>
+<span id="src-markdown-loft-L609">    close: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;,</span>
+<span id="src-markdown-loft-L610">    paren: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;,</span>
+<span id="src-markdown-loft-L611">    angle: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;,</span>
+<span id="src-markdown-loft-L612">}</span>
+<span id="src-markdown-loft-L613"></span>
+<span id="src-markdown-loft-L614"><span class="kw">fn</span> <span class="fn-call">ahead_of</span>(src: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="en">Ahead</span> {</span>
+<span id="src-markdown-loft-L615">    n = src.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-markdown-loft-L616">    close: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n { -<span class="nm">1</span> }];</span>
+<span id="src-markdown-loft-L617">    open: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n { <span class="nm">0</span> }];</span>
+<span id="src-markdown-loft-L618">    top = <span class="nm">0</span>;</span>
+<span id="src-markdown-loft-L619">    <span class="kw">for</span> p <span class="kw">in</span> <span class="nm">0..</span>n {</span>
+<span id="src-markdown-loft-L620">        c = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(p);</span>
+<span id="src-markdown-loft-L621">        <span class="kw">if</span> c == <span class="ch">'['</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L622">            open[top] = p;</span>
+<span id="src-markdown-loft-L623">            top += <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L624">        } <span class="kw">else</span> <span class="kw">if</span> c == <span class="ch">']'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; top &gt; <span class="nm">0</span> {</span>
+<span id="src-markdown-loft-L625">            top -= <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L626">            close[open[top] ?? <span class="nm">0</span>] = p;</span>
+<span id="src-markdown-loft-L627">        }</span>
+<span id="src-markdown-loft-L628">    }</span>
+<span id="src-markdown-loft-L629">    paren: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n + <span class="nm">1</span> { n }];</span>
+<span id="src-markdown-loft-L630">    angle: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span>n + <span class="nm">1</span> { n }];</span>
+<span id="src-markdown-loft-L631">    q = n - <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L632">    while q &gt;= <span class="nm">0</span> {</span>
+<span id="src-markdown-loft-L633">        c = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(q);</span>
+<span id="src-markdown-loft-L634">        paren[q] = <span class="kw">if</span> c == <span class="ch">')'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { q } <span class="kw">else</span> { paren[q + <span class="nm">1</span>] ?? n };</span>
+<span id="src-markdown-loft-L635">        angle[q] = <span class="kw">if</span> c == <span class="ch">'&gt;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || c == <span class="ch">' '</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || c == <span class="ch">'\n'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { q } <span class="kw">else</span> { angle[q + <span class="nm">1</span>] ?? n };</span>
+<span id="src-markdown-loft-L636">        q = q - <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L637">    }</span>
+<span id="src-markdown-loft-L638">    <span class="en">Ahead</span> { close: close, paren: paren, angle: angle }</span>
+<span id="src-markdown-loft-L639">}</span>
+<span id="src-markdown-loft-L640"></span>
+<span id="src-markdown-loft-L641"><span class="cm">// A link or image target the page may follow: a relative or root-relative path, a `#` anchor, an</span></span>
+<span id="src-markdown-loft-L642"><span class="cm">// `http:`, `https:` or `mailto:` URL, and for an image a `data:` one.  Any other scheme</span></span>
+<span id="src-markdown-loft-L643"><span class="cm">// (`javascript:`, `vbscript:`, a `data:` link) runs or loads what the markdown's author chose in</span></span>
+<span id="src-markdown-loft-L644"><span class="cm">// the reader's page, so it is written as `#`.  The scheme is read as a browser reads it: ASCII</span></span>
+<span id="src-markdown-loft-L645"><span class="cm">// whitespace and control bytes dropped, case ignored.</span></span>
+<span id="src-markdown-loft-L646"><span class="kw">fn</span> <span class="fn-call">safe_target</span>(url: <span class="ty"><a href="stdlib-types.html">text</a></span>, image: <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-markdown-loft-L647">    scheme = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L648">    <span class="kw">for</span> p <span class="kw">in</span> <span class="nm">0..</span>url.<span class="fn-call"><a href="stdlib-text.html">size</a></span>() {</span>
+<span id="src-markdown-loft-L649">        c = url.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(p);</span>
+<span id="src-markdown-loft-L650">        <span class="kw">if</span> c &lt;= <span class="nm">32</span> {</span>
+<span id="src-markdown-loft-L651">            <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L652">        }</span>
+<span id="src-markdown-loft-L653">        <span class="kw">if</span> c == <span class="ch">':'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L654">            s = scheme.<span class="fn-call"><a href="stdlib-text-case-and-classification.html">to_lowercase</a></span>();</span>
+<span id="src-markdown-loft-L655">            <span class="kw">if</span> s == <span class="st">"http"</span> || s == <span class="st">"https"</span> || (s == <span class="st">"mailto"</span> &amp;&amp; !image) || (s == <span class="st">"data"</span> &amp;&amp; image) {</span>
+<span id="src-markdown-loft-L656">                <span class="kw">return</span> url;</span>
 <span id="src-markdown-loft-L657">            }</span>
-<span id="src-markdown-loft-L658">        }</span>
-<span id="src-markdown-loft-L659">        <span class="kw">if</span> b == <span class="ch">'!'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'['</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L660">            text_start = i + <span class="nm">2</span>;</span>
-<span id="src-markdown-loft-L661">            j = text_start;</span>
-<span id="src-markdown-loft-L662">            depth = <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L663">            while j &lt; n &amp;&amp; depth &gt; <span class="nm">0</span> {</span>
-<span id="src-markdown-loft-L664">                jb = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(j);</span>
-<span id="src-markdown-loft-L665">                <span class="kw">if</span> jb == <span class="ch">']'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { depth = depth - <span class="nm">1</span>; <span class="kw">if</span> depth == <span class="nm">0</span> { <span class="kw">break</span>; } }</span>
-<span id="src-markdown-loft-L666">                <span class="kw">else</span> <span class="kw">if</span> jb == <span class="ch">'['</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { depth = depth + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L667">                j = j + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L668">            }</span>
-<span id="src-markdown-loft-L669">            <span class="kw">if</span> j + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(j + <span class="nm">1</span>) == <span class="ch">'('</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L670">                alt_text = src[text_start..j];</span>
-<span id="src-markdown-loft-L671">                url_start = j + <span class="nm">2</span>;</span>
-<span id="src-markdown-loft-L672">                k = url_start;</span>
-<span id="src-markdown-loft-L673">                while k &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(k) != <span class="ch">')'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L674">                    k = k + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L675">                }</span>
-<span id="src-markdown-loft-L676">                <span class="kw">if</span> k &lt; n {</span>
-<span id="src-markdown-loft-L677">                    raw = src[url_start..k];</span>
-<span id="src-markdown-loft-L678">                    url = <span class="fn-call">url_part_of</span>(raw);</span>
-<span id="src-markdown-loft-L679">                    final_url = <span class="fn-call">rewrite_image</span>(url, base_dir, image_url_prefix);</span>
-<span id="src-markdown-loft-L680">                    esc_url = <span class="fn-call">html_escape</span>(final_url);</span>
-<span id="src-markdown-loft-L681">                    esc_alt = <span class="fn-call">html_escape</span>(alt_text);</span>
-<span id="src-markdown-loft-L682">                    out += <span class="st">"&lt;img src=\"</span>{esc_url}\<span class="st">" alt=\"</span>{esc_alt}\<span class="st">"&gt;"</span>;</span>
-<span id="src-markdown-loft-L683">                    i = k + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L684">                    <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L685">                }</span>
-<span id="src-markdown-loft-L686">            }</span>
-<span id="src-markdown-loft-L687">        }</span>
-<span id="src-markdown-loft-L688">        <span class="cm">// Tracker-tag autolink: `@P\d+([a-z])?` and</span></span>
-<span id="src-markdown-loft-L689">        <span class="cm">// `@PLAN\d+(-[\w]+)*` patterns get linked when</span></span>
-<span id="src-markdown-loft-L690">        <span class="cm">// `tag_url_prefix` is non-empty.  Detection requires</span></span>
-<span id="src-markdown-loft-L691">        <span class="cm">// the `@` to be at a word boundary (not inside</span></span>
-<span id="src-markdown-loft-L692">        <span class="cm">// identifier-ish text) — cheap heuristic: previous</span></span>
-<span id="src-markdown-loft-L693">        <span class="cm">// char must be non-alnum.</span></span>
-<span id="src-markdown-loft-L694">        <span class="kw">if</span> b == <span class="ch">'@'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; tag_url_prefix != <span class="st">""</span> &amp;&amp; i + <span class="nm">1</span> &lt; n {</span>
-<span id="src-markdown-loft-L695">            at_boundary = <span class="kw">true</span>;</span>
-<span id="src-markdown-loft-L696">            <span class="kw">if</span> i &gt; <span class="nm">0</span> {</span>
-<span id="src-markdown-loft-L697">                prev = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i - <span class="nm">1</span>);</span>
-<span id="src-markdown-loft-L698">                <span class="kw">if</span> <span class="fn-call">is_word_byte</span>(prev) || prev == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L699">                    at_boundary = <span class="kw">false</span>;</span>
-<span id="src-markdown-loft-L700">                }</span>
+<span id="src-markdown-loft-L658">            <span class="kw">return</span> <span class="st">"#"</span>;</span>
+<span id="src-markdown-loft-L659">        }</span>
+<span id="src-markdown-loft-L660">        <span class="kw">if</span> c == <span class="ch">'/'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || c == <span class="ch">'?'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || c == <span class="ch">'#'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L661">            <span class="kw">return</span> url;</span>
+<span id="src-markdown-loft-L662">        }</span>
+<span id="src-markdown-loft-L663">        scheme += url[p..p + <span class="nm">1</span>];</span>
+<span id="src-markdown-loft-L664">    }</span>
+<span id="src-markdown-loft-L665">    url</span>
+<span id="src-markdown-loft-L666">}</span>
+<span id="src-markdown-loft-L667"></span>
+<span id="src-markdown-loft-L668"><span class="kw">fn</span> <span class="fn-call">inline_at</span>(src: <span class="ty"><a href="stdlib-types.html">text</a></span>, base_dir: <span class="ty"><a href="stdlib-types.html">text</a></span>, tag_url_prefix: <span class="ty"><a href="stdlib-types.html">text</a></span>, image_url_prefix: <span class="ty"><a href="stdlib-types.html">text</a></span>, depth: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-markdown-loft-L669">    out = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L670">    n = src.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-markdown-loft-L671">    i = <span class="nm">0</span>;</span>
+<span id="src-markdown-loft-L672">    ahead = <span class="en">Ahead</span> { close: [], paren: [], angle: [] };</span>
+<span id="src-markdown-loft-L673">    looked = <span class="kw">false</span>;</span>
+<span id="src-markdown-loft-L674">    while i &lt; n {</span>
+<span id="src-markdown-loft-L675">        b = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i);</span>
+<span id="src-markdown-loft-L676">        <span class="cm">// Hard line break: trailing `  \n` is detected at the</span></span>
+<span id="src-markdown-loft-L677">        <span class="cm">// line-split level (paragraphs join with ' '); this branch</span></span>
+<span id="src-markdown-loft-L678">        <span class="cm">// catches the literal in-string `\n` in para_buf if any.</span></span>
+<span id="src-markdown-loft-L679">        <span class="kw">if</span> b == <span class="ch">'\n'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L680">            out += <span class="st">"&lt;br&gt;"</span>;</span>
+<span id="src-markdown-loft-L681">            i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L682">            <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L683">        }</span>
+<span id="src-markdown-loft-L684">        <span class="cm">// Backslash escape</span></span>
+<span id="src-markdown-loft-L685">        <span class="kw">if</span> b == <span class="ch">'\\'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i + <span class="nm">1</span> &lt; n {</span>
+<span id="src-markdown-loft-L686">            next_b = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>);</span>
+<span id="src-markdown-loft-L687">            <span class="kw">if</span> next_b == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'`'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'\\'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span></span>
+<span id="src-markdown-loft-L688">                || next_b == <span class="ch">'|'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'['</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">']'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span></span>
+<span id="src-markdown-loft-L689">                || next_b == <span class="ch">'('</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">')'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || next_b == <span class="ch">'!'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span></span>
+<span id="src-markdown-loft-L690">                || next_b == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L691">                out += src[i + <span class="nm">1..</span>i + <span class="nm">2</span>];</span>
+<span id="src-markdown-loft-L692">                i = i + <span class="nm">2</span>;</span>
+<span id="src-markdown-loft-L693">                <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L694">            }</span>
+<span id="src-markdown-loft-L695">        }</span>
+<span id="src-markdown-loft-L696">        <span class="kw">if</span> b == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L697">            i = i + <span class="nm">2</span>;</span>
+<span id="src-markdown-loft-L698">            inner_start = i;</span>
+<span id="src-markdown-loft-L699">            while i + <span class="nm">1</span> &lt; n &amp;&amp; !(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'~'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
+<span id="src-markdown-loft-L700">                i = i + <span class="nm">1</span>;</span>
 <span id="src-markdown-loft-L701">            }</span>
-<span id="src-markdown-loft-L702">            <span class="kw">if</span> at_boundary {</span>
-<span id="src-markdown-loft-L703">                tag_start = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L704">                tag_end = <span class="fn-call">match_tracker_tag</span>(src, tag_start, n);</span>
-<span id="src-markdown-loft-L705">                <span class="kw">if</span> tag_end &gt; tag_start &amp;&amp; tag_end &lt;= n {</span>
-<span id="src-markdown-loft-L706">                    esc_bare = <span class="fn-call">html_escape</span>(src[tag_start..tag_end]);</span>
-<span id="src-markdown-loft-L707">                    out += <span class="st">"&lt;a class=\"</span>tag-ref\<span class="st">" href=\"</span>{tag_url_prefix}{esc_bare}\<span class="st">"&gt;@{esc_bare}&lt;/a&gt;"</span>;</span>
-<span id="src-markdown-loft-L708">                    i = tag_end;</span>
-<span id="src-markdown-loft-L709">                    <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L710">                }</span>
+<span id="src-markdown-loft-L702">            inner = src[inner_start..i];</span>
+<span id="src-markdown-loft-L703">            <span class="kw">if</span> i + <span class="nm">1</span> &lt; n { i = i + <span class="nm">2</span>; }</span>
+<span id="src-markdown-loft-L704">            out += <span class="st">"&lt;del&gt;{inline_at(inner, base_dir, tag_url_prefix, image_url_prefix, depth)}&lt;/del&gt;"</span>;</span>
+<span id="src-markdown-loft-L705">            <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L706">        }</span>
+<span id="src-markdown-loft-L707">        <span class="kw">if</span> b == <span class="ch">'&lt;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L708">            <span class="kw">if</span> !looked {</span>
+<span id="src-markdown-loft-L709">                ahead = <span class="fn-call">ahead_of</span>(src);</span>
+<span id="src-markdown-loft-L710">                looked = <span class="kw">true</span>;</span>
 <span id="src-markdown-loft-L711">            }</span>
-<span id="src-markdown-loft-L712">        }</span>
-<span id="src-markdown-loft-L713">        <span class="kw">if</span> b == <span class="ch">'`'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L714">            i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L715">            code_start = i;</span>
-<span id="src-markdown-loft-L716">            while i &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) != <span class="ch">'`'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L717">                i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L718">            }</span>
-<span id="src-markdown-loft-L719">            code = src[code_start..i];</span>
-<span id="src-markdown-loft-L720">            <span class="kw">if</span> i &lt; n { i = i + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L721">            esc_code = <span class="fn-call">html_escape</span>(code);</span>
-<span id="src-markdown-loft-L722">            out += <span class="st">"&lt;code&gt;{esc_code}&lt;/code&gt;"</span>;</span>
-<span id="src-markdown-loft-L723">            <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L724">        }</span>
-<span id="src-markdown-loft-L725">        <span class="kw">if</span> b == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L726">            i = i + <span class="nm">2</span>;</span>
-<span id="src-markdown-loft-L727">            inner_start = i;</span>
-<span id="src-markdown-loft-L728">            while i + <span class="nm">1</span> &lt; n &amp;&amp; !(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
-<span id="src-markdown-loft-L729">                i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L712">            close = ahead.angle[i + <span class="nm">1</span>] ?? n;</span>
+<span id="src-markdown-loft-L713">            ok = close &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(close) == <span class="ch">'&gt;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-markdown-loft-L714">            <span class="kw">if</span> ok {</span>
+<span id="src-markdown-loft-L715">                inner = src[i + <span class="nm">1..</span>close];</span>
+<span id="src-markdown-loft-L716">                is_url = inner.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">"://"</span>) &gt;= <span class="nm">0</span>;</span>
+<span id="src-markdown-loft-L717">                is_email = !is_url &amp;&amp; inner.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">"@"</span>) &gt;= <span class="nm">0</span>;</span>
+<span id="src-markdown-loft-L718">                <span class="kw">if</span> is_url {</span>
+<span id="src-markdown-loft-L719">                    esc = <span class="fn-call">html_escape</span>(inner);</span>
+<span id="src-markdown-loft-L720">                    out += <span class="st">"&lt;a href=\"</span>{<span class="fn-call">html_escape</span>(<span class="fn-call">safe_target</span>(inner, <span class="kw">false</span>))}\<span class="st">"&gt;{esc}&lt;/a&gt;"</span>;</span>
+<span id="src-markdown-loft-L721">                    i = close + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L722">                    <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L723">                }</span>
+<span id="src-markdown-loft-L724">                <span class="kw">if</span> is_email {</span>
+<span id="src-markdown-loft-L725">                    esc = <span class="fn-call">html_escape</span>(inner);</span>
+<span id="src-markdown-loft-L726">                    out += <span class="st">"&lt;a href=\"</span>mailto:{esc}\<span class="st">"&gt;{esc}&lt;/a&gt;"</span>;</span>
+<span id="src-markdown-loft-L727">                    i = close + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L728">                    <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L729">                }</span>
 <span id="src-markdown-loft-L730">            }</span>
-<span id="src-markdown-loft-L731">            inner = src[inner_start..i];</span>
-<span id="src-markdown-loft-L732">            <span class="kw">if</span> i + <span class="nm">1</span> &lt; n { i = i + <span class="nm">2</span>; }</span>
-<span id="src-markdown-loft-L733">            out += <span class="st">"&lt;strong&gt;{render_inline(inner, base_dir, tag_url_prefix, image_url_prefix)}&lt;/strong&gt;"</span>;</span>
-<span id="src-markdown-loft-L734">            <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L735">        }</span>
-<span id="src-markdown-loft-L736">        <span class="kw">if</span> b == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || b == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L737">            open = b;</span>
-<span id="src-markdown-loft-L738">            looks_like_italic = <span class="kw">true</span>;</span>
-<span id="src-markdown-loft-L739">            <span class="kw">if</span> open == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i &gt; <span class="nm">0</span> {</span>
-<span id="src-markdown-loft-L740">                <span class="kw">if</span> <span class="fn-call">is_word_byte</span>(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i - <span class="nm">1</span>)) {</span>
-<span id="src-markdown-loft-L741">                    looks_like_italic = <span class="kw">false</span>;</span>
-<span id="src-markdown-loft-L742">                }</span>
-<span id="src-markdown-loft-L743">            }</span>
-<span id="src-markdown-loft-L744">            <span class="kw">if</span> looks_like_italic {</span>
-<span id="src-markdown-loft-L745">                i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L746">                inner_start = i;</span>
-<span id="src-markdown-loft-L747">                while i &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) != open {</span>
-<span id="src-markdown-loft-L748">                    i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L749">                }</span>
-<span id="src-markdown-loft-L750">                inner = src[inner_start..i];</span>
-<span id="src-markdown-loft-L751">                <span class="kw">if</span> i &lt; n { i = i + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L752">                out += <span class="st">"&lt;em&gt;{render_inline(inner, base_dir, tag_url_prefix, image_url_prefix)}&lt;/em&gt;"</span>;</span>
-<span id="src-markdown-loft-L753">                <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L754">            }</span>
-<span id="src-markdown-loft-L755">        }</span>
-<span id="src-markdown-loft-L756">        <span class="kw">if</span> b == <span class="ch">'['</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L757">            text_start = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L758">            j = text_start;</span>
-<span id="src-markdown-loft-L759">            depth = <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L760">            while j &lt; n &amp;&amp; depth &gt; <span class="nm">0</span> {</span>
-<span id="src-markdown-loft-L761">                jb = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(j);</span>
-<span id="src-markdown-loft-L762">                <span class="kw">if</span> jb == <span class="ch">']'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { depth = depth - <span class="nm">1</span>; <span class="kw">if</span> depth == <span class="nm">0</span> { <span class="kw">break</span>; } }</span>
-<span id="src-markdown-loft-L763">                <span class="kw">else</span> <span class="kw">if</span> jb == <span class="ch">'['</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { depth = depth + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L764">                j = j + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L765">            }</span>
-<span id="src-markdown-loft-L766">            <span class="kw">if</span> j + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(j + <span class="nm">1</span>) == <span class="ch">'('</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L767">                link_text = src[text_start..j];</span>
-<span id="src-markdown-loft-L768">                url_start = j + <span class="nm">2</span>;</span>
-<span id="src-markdown-loft-L769">                k = url_start;</span>
-<span id="src-markdown-loft-L770">                while k &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(k) != <span class="ch">')'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L771">                    k = k + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L772">                }</span>
-<span id="src-markdown-loft-L773">                <span class="kw">if</span> k &lt; n {</span>
-<span id="src-markdown-loft-L774">                    raw = src[url_start..k];</span>
-<span id="src-markdown-loft-L775">                    url = <span class="fn-call">url_part_of</span>(raw);</span>
-<span id="src-markdown-loft-L776">                    title = <span class="fn-call">title_part_of</span>(raw);</span>
-<span id="src-markdown-loft-L777">                    rewritten = <span class="fn-call">rewrite_link</span>(url, base_dir);</span>
-<span id="src-markdown-loft-L778">                    esc_url = <span class="fn-call">html_escape</span>(rewritten);</span>
-<span id="src-markdown-loft-L779">                    title_attr = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L780">                    <span class="kw">if</span> title != <span class="st">""</span> {</span>
-<span id="src-markdown-loft-L781">                        esc_title = <span class="fn-call">html_escape</span>(title);</span>
-<span id="src-markdown-loft-L782">                        title_attr = <span class="st">" title=\"</span>{esc_title}\<span class="st">""</span>;</span>
-<span id="src-markdown-loft-L783">                    }</span>
-<span id="src-markdown-loft-L784">                    out += <span class="st">"&lt;a href=\"</span>{esc_url}\<span class="st">"{title_attr}&gt;{render_inline(link_text, base_dir, tag_url_prefix, image_url_prefix)}&lt;/a&gt;"</span>;</span>
-<span id="src-markdown-loft-L785">                    i = k + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L786">                    <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L787">                }</span>
-<span id="src-markdown-loft-L788">            }</span>
-<span id="src-markdown-loft-L789">        }</span>
-<span id="src-markdown-loft-L790">        <span class="kw">if</span> b == <span class="ch">'&amp;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { out += <span class="st">"&amp;amp;"</span>; i = i + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L791">        <span class="kw">else</span> <span class="kw">if</span> b == <span class="ch">'&lt;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { out += <span class="st">"&amp;lt;"</span>; i = i + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L792">        <span class="kw">else</span> <span class="kw">if</span> b == <span class="ch">'&gt;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { out += <span class="st">"&amp;gt;"</span>; i = i + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L793">        <span class="kw">else</span> <span class="kw">if</span> b == <span class="ch">'"'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { out += <span class="st">"&amp;quot;"</span>; i = i + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L794">        <span class="kw">else</span> {</span>
-<span id="src-markdown-loft-L795">            char_str = <span class="st">"{src[i] ?? '\0'}"</span>;</span>
-<span id="src-markdown-loft-L796">            out += char_str;</span>
-<span id="src-markdown-loft-L797">            i = i + char_str.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
-<span id="src-markdown-loft-L798">        }</span>
-<span id="src-markdown-loft-L799">    }</span>
-<span id="src-markdown-loft-L800">    out</span>
-<span id="src-markdown-loft-L801">}</span>
-<span id="src-markdown-loft-L802"></span>
-<span id="src-markdown-loft-L803"><span class="cm">// ── Inline helpers ───────────────────────────────────────────</span></span>
-<span id="src-markdown-loft-L804"></span>
-<span id="src-markdown-loft-L805"><span class="cm">// Split `url "title"` form into (url, title).  `url_part_of`</span></span>
-<span id="src-markdown-loft-L806"><span class="cm">// returns the URL portion; `title_part_of` returns the title</span></span>
-<span id="src-markdown-loft-L807"><span class="cm">// (without quotes) or empty.</span></span>
-<span id="src-markdown-loft-L808"><span class="kw">fn</span> <span class="fn-call">url_part_of</span>(raw: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-markdown-loft-L809">    n = raw.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
-<span id="src-markdown-loft-L810">    i = <span class="nm">0</span>;</span>
-<span id="src-markdown-loft-L811">    <span class="cm">// Skip leading whitespace</span></span>
-<span id="src-markdown-loft-L812">    while i &lt; n &amp;&amp; raw.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">' '</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { i = i + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L813">    start = i;</span>
-<span id="src-markdown-loft-L814">    <span class="cm">// Read up to first space (which would precede `"title"`).</span></span>
-<span id="src-markdown-loft-L815">    while i &lt; n &amp;&amp; raw.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) != <span class="ch">' '</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { i = i + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L816">    raw[start..i]</span>
-<span id="src-markdown-loft-L817">}</span>
-<span id="src-markdown-loft-L818"></span>
-<span id="src-markdown-loft-L819"><span class="kw">fn</span> <span class="fn-call">title_part_of</span>(raw: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-markdown-loft-L820">    n = raw.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
-<span id="src-markdown-loft-L821">    <span class="cm">// Find a `"` after a space.</span></span>
-<span id="src-markdown-loft-L822">    quote_at = -<span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L823">    i = <span class="nm">0</span>;</span>
-<span id="src-markdown-loft-L824">    while i &lt; n {</span>
-<span id="src-markdown-loft-L825">        <span class="kw">if</span> raw.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">'"'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { quote_at = i; <span class="kw">break</span>; }</span>
-<span id="src-markdown-loft-L826">        i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L827">    }</span>
-<span id="src-markdown-loft-L828">    <span class="kw">if</span> quote_at &lt; <span class="nm">0</span> { <span class="kw">return</span> <span class="st">""</span>; }</span>
-<span id="src-markdown-loft-L829">    end = quote_at + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L830">    while end &lt; n &amp;&amp; raw.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(end) != <span class="ch">'"'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { end = end + <span class="nm">1</span>; }</span>
-<span id="src-markdown-loft-L831">    <span class="kw">if</span> end &gt;= n { <span class="kw">return</span> <span class="st">""</span>; }</span>
-<span id="src-markdown-loft-L832">    raw[quote_at + <span class="nm">1..</span>end]</span>
-<span id="src-markdown-loft-L833">}</span>
-<span id="src-markdown-loft-L834"></span>
-<span id="src-markdown-loft-L835"><span class="cm">// Resolve one relative URL the way a link in the body would be: joined onto</span></span>
-<span id="src-markdown-loft-L836"><span class="cm">// `base_dir` and routed through `/file/`.  Absolute URLs and anchors are left</span></span>
-<span id="src-markdown-loft-L837"><span class="cm">// alone — a scheme, an anchor, and a root-relative `/...` are all already</span></span>
-<span id="src-markdown-loft-L838"><span class="cm">// absolute.  For a caller that builds its own navigation and needs it to agree</span></span>
-<span id="src-markdown-loft-L839"><span class="cm">// with the links inside the rendered page.</span></span>
-<span id="src-markdown-loft-L840"><span class="cm">// Example: @MKD-001</span></span>
-<span id="src-markdown-loft-L841"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rewrite_link</span>(url: <span class="ty"><a href="stdlib-types.html">text</a></span>, base_dir: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-markdown-loft-L842">    <span class="kw">if</span> url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"http://"</span>) || url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"https://"</span>) || url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"mailto:"</span>) {</span>
-<span id="src-markdown-loft-L843">        <span class="kw">return</span> url;</span>
-<span id="src-markdown-loft-L844">    }</span>
-<span id="src-markdown-loft-L845">    <span class="kw">if</span> url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"#"</span>) {</span>
-<span id="src-markdown-loft-L846">        <span class="kw">return</span> url;</span>
-<span id="src-markdown-loft-L847">    }</span>
-<span id="src-markdown-loft-L848">    <span class="cm">// Root-relative already: resolving it against `base_dir` treated it as a</span></span>
-<span id="src-markdown-loft-L849">    <span class="cm">// relative path and produced `/file/&lt;base&gt;//abs/p.md` — a doubled separator on</span></span>
-<span id="src-markdown-loft-L850">    <span class="cm">// a URL that was never relative.  Left alone, like every other absolute form.</span></span>
-<span id="src-markdown-loft-L851">    <span class="kw">if</span> url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"/"</span>) {</span>
-<span id="src-markdown-loft-L852">        <span class="kw">return</span> url;</span>
-<span id="src-markdown-loft-L853">    }</span>
-<span id="src-markdown-loft-L854">    <span class="kw">if</span> base_dir == <span class="st">""</span> {</span>
-<span id="src-markdown-loft-L855">        <span class="cm">// No relative-path resolution requested.</span></span>
-<span id="src-markdown-loft-L856">        <span class="kw">return</span> url;</span>
-<span id="src-markdown-loft-L857">    }</span>
-<span id="src-markdown-loft-L858">    anchor = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L859">    target = url;</span>
-<span id="src-markdown-loft-L860">    <span class="cm">// `find` answers `integer?` — null for a miss, which the `&gt;= 0` test below reads as</span></span>
-<span id="src-markdown-loft-L861">    <span class="cm">// absent.  `?? -1` names that miss once, so the two slices below are byte offsets.</span></span>
-<span id="src-markdown-loft-L862">    hash_at = url.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">"#"</span>) ?? -<span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L863">    <span class="kw">if</span> hash_at &gt;= <span class="nm">0</span> {</span>
-<span id="src-markdown-loft-L864">        ulen = url.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
-<span id="src-markdown-loft-L865">        target = url[<span class="nm">0..</span>hash_at];</span>
-<span id="src-markdown-loft-L866">        anchor = url[hash_at..ulen];</span>
-<span id="src-markdown-loft-L867">    }</span>
-<span id="src-markdown-loft-L868">    cleaned = target;</span>
-<span id="src-markdown-loft-L869">    while cleaned.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"./"</span>) {</span>
-<span id="src-markdown-loft-L870">        cl = cleaned.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
-<span id="src-markdown-loft-L871">        cleaned = cleaned[<span class="nm">2..</span>cl];</span>
-<span id="src-markdown-loft-L872">    }</span>
-<span id="src-markdown-loft-L873">    cur_base = base_dir;</span>
-<span id="src-markdown-loft-L874">    while cleaned.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"../"</span>) {</span>
-<span id="src-markdown-loft-L875">        cur_base = <span class="fn-call">parent_dir</span>(cur_base);</span>
-<span id="src-markdown-loft-L876">        cl = cleaned.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
-<span id="src-markdown-loft-L877">        cleaned = cleaned[<span class="nm">3..</span>cl];</span>
-<span id="src-markdown-loft-L878">    }</span>
-<span id="src-markdown-loft-L879">    <span class="kw">if</span> cur_base == <span class="st">""</span> {</span>
-<span id="src-markdown-loft-L880">        <span class="kw">return</span> <span class="st">"/file/{cleaned}{anchor}"</span>;</span>
-<span id="src-markdown-loft-L881">    }</span>
-<span id="src-markdown-loft-L882">    <span class="st">"/file/{cur_base}/{cleaned}{anchor}"</span></span>
+<span id="src-markdown-loft-L731">        }</span>
+<span id="src-markdown-loft-L732">        <span class="kw">if</span> b == <span class="ch">'!'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'['</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L733">            <span class="kw">if</span> !looked {</span>
+<span id="src-markdown-loft-L734">                ahead = <span class="fn-call">ahead_of</span>(src);</span>
+<span id="src-markdown-loft-L735">                looked = <span class="kw">true</span>;</span>
+<span id="src-markdown-loft-L736">            }</span>
+<span id="src-markdown-loft-L737">            text_start = i + <span class="nm">2</span>;</span>
+<span id="src-markdown-loft-L738">            j = ahead.close[i + <span class="nm">1</span>] ?? -<span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L739">            <span class="kw">if</span> j &gt;= <span class="nm">0</span> &amp;&amp; j + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(j + <span class="nm">1</span>) == <span class="ch">'('</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L740">                alt_text = src[text_start..j];</span>
+<span id="src-markdown-loft-L741">                url_start = j + <span class="nm">2</span>;</span>
+<span id="src-markdown-loft-L742">                k = ahead.paren[url_start] ?? n;</span>
+<span id="src-markdown-loft-L743">                <span class="kw">if</span> k &lt; n {</span>
+<span id="src-markdown-loft-L744">                    raw = src[url_start..k];</span>
+<span id="src-markdown-loft-L745">                    url = <span class="fn-call">url_part_of</span>(raw);</span>
+<span id="src-markdown-loft-L746">                    final_url = <span class="fn-call">rewrite_image</span>(url, base_dir, image_url_prefix);</span>
+<span id="src-markdown-loft-L747">                    esc_url = <span class="fn-call">html_escape</span>(<span class="fn-call">safe_target</span>(final_url, <span class="kw">true</span>));</span>
+<span id="src-markdown-loft-L748">                    esc_alt = <span class="fn-call">html_escape</span>(alt_text);</span>
+<span id="src-markdown-loft-L749">                    out += <span class="st">"&lt;img src=\"</span>{esc_url}\<span class="st">" alt=\"</span>{esc_alt}\<span class="st">"&gt;"</span>;</span>
+<span id="src-markdown-loft-L750">                    i = k + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L751">                    <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L752">                }</span>
+<span id="src-markdown-loft-L753">            }</span>
+<span id="src-markdown-loft-L754">        }</span>
+<span id="src-markdown-loft-L755">        <span class="cm">// Tracker-tag autolink: `@P\d+([a-z])?` and</span></span>
+<span id="src-markdown-loft-L756">        <span class="cm">// `@PLAN\d+(-[\w]+)*` patterns get linked when</span></span>
+<span id="src-markdown-loft-L757">        <span class="cm">// `tag_url_prefix` is non-empty.  Detection requires</span></span>
+<span id="src-markdown-loft-L758">        <span class="cm">// the `@` to be at a word boundary (not inside</span></span>
+<span id="src-markdown-loft-L759">        <span class="cm">// identifier-ish text) — cheap heuristic: previous</span></span>
+<span id="src-markdown-loft-L760">        <span class="cm">// char must be non-alnum.</span></span>
+<span id="src-markdown-loft-L761">        <span class="kw">if</span> b == <span class="ch">'@'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; tag_url_prefix != <span class="st">""</span> &amp;&amp; i + <span class="nm">1</span> &lt; n {</span>
+<span id="src-markdown-loft-L762">            at_boundary = <span class="kw">true</span>;</span>
+<span id="src-markdown-loft-L763">            <span class="kw">if</span> i &gt; <span class="nm">0</span> {</span>
+<span id="src-markdown-loft-L764">                prev = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i - <span class="nm">1</span>);</span>
+<span id="src-markdown-loft-L765">                <span class="kw">if</span> <span class="fn-call">is_word_byte</span>(prev) || prev == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L766">                    at_boundary = <span class="kw">false</span>;</span>
+<span id="src-markdown-loft-L767">                }</span>
+<span id="src-markdown-loft-L768">            }</span>
+<span id="src-markdown-loft-L769">            <span class="kw">if</span> at_boundary {</span>
+<span id="src-markdown-loft-L770">                tag_start = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L771">                tag_end = <span class="fn-call">match_tracker_tag</span>(src, tag_start, n);</span>
+<span id="src-markdown-loft-L772">                <span class="kw">if</span> tag_end &gt; tag_start &amp;&amp; tag_end &lt;= n {</span>
+<span id="src-markdown-loft-L773">                    esc_bare = <span class="fn-call">html_escape</span>(src[tag_start..tag_end]);</span>
+<span id="src-markdown-loft-L774">                    out += <span class="st">"&lt;a class=\"</span>tag-ref\<span class="st">" href=\"</span>{tag_url_prefix}{esc_bare}\<span class="st">"&gt;@{esc_bare}&lt;/a&gt;"</span>;</span>
+<span id="src-markdown-loft-L775">                    i = tag_end;</span>
+<span id="src-markdown-loft-L776">                    <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L777">                }</span>
+<span id="src-markdown-loft-L778">            }</span>
+<span id="src-markdown-loft-L779">        }</span>
+<span id="src-markdown-loft-L780">        <span class="kw">if</span> b == <span class="ch">'`'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L781">            i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L782">            code_start = i;</span>
+<span id="src-markdown-loft-L783">            while i &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) != <span class="ch">'`'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L784">                i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L785">            }</span>
+<span id="src-markdown-loft-L786">            code = src[code_start..i];</span>
+<span id="src-markdown-loft-L787">            <span class="kw">if</span> i &lt; n { i = i + <span class="nm">1</span>; }</span>
+<span id="src-markdown-loft-L788">            esc_code = <span class="fn-call">html_escape</span>(code);</span>
+<span id="src-markdown-loft-L789">            out += <span class="st">"&lt;code&gt;{esc_code}&lt;/code&gt;"</span>;</span>
+<span id="src-markdown-loft-L790">            <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L791">        }</span>
+<span id="src-markdown-loft-L792">        <span class="kw">if</span> b == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L793">            i = i + <span class="nm">2</span>;</span>
+<span id="src-markdown-loft-L794">            inner_start = i;</span>
+<span id="src-markdown-loft-L795">            while i + <span class="nm">1</span> &lt; n &amp;&amp; !(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i + <span class="nm">1</span>) == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
+<span id="src-markdown-loft-L796">                i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L797">            }</span>
+<span id="src-markdown-loft-L798">            inner = src[inner_start..i];</span>
+<span id="src-markdown-loft-L799">            <span class="kw">if</span> i + <span class="nm">1</span> &lt; n { i = i + <span class="nm">2</span>; }</span>
+<span id="src-markdown-loft-L800">            out += <span class="st">"&lt;strong&gt;{inline_at(inner, base_dir, tag_url_prefix, image_url_prefix, depth)}&lt;/strong&gt;"</span>;</span>
+<span id="src-markdown-loft-L801">            <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L802">        }</span>
+<span id="src-markdown-loft-L803">        <span class="kw">if</span> b == <span class="ch">'*'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || b == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L804">            open = b;</span>
+<span id="src-markdown-loft-L805">            looks_like_italic = <span class="kw">true</span>;</span>
+<span id="src-markdown-loft-L806">            <span class="kw">if</span> open == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; i &gt; <span class="nm">0</span> {</span>
+<span id="src-markdown-loft-L807">                <span class="kw">if</span> <span class="fn-call">is_word_byte</span>(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i - <span class="nm">1</span>)) {</span>
+<span id="src-markdown-loft-L808">                    looks_like_italic = <span class="kw">false</span>;</span>
+<span id="src-markdown-loft-L809">                }</span>
+<span id="src-markdown-loft-L810">            }</span>
+<span id="src-markdown-loft-L811">            <span class="kw">if</span> looks_like_italic {</span>
+<span id="src-markdown-loft-L812">                i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L813">                inner_start = i;</span>
+<span id="src-markdown-loft-L814">                while i &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) != open {</span>
+<span id="src-markdown-loft-L815">                    i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L816">                }</span>
+<span id="src-markdown-loft-L817">                inner = src[inner_start..i];</span>
+<span id="src-markdown-loft-L818">                <span class="kw">if</span> i &lt; n { i = i + <span class="nm">1</span>; }</span>
+<span id="src-markdown-loft-L819">                out += <span class="st">"&lt;em&gt;{inline_at(inner, base_dir, tag_url_prefix, image_url_prefix, depth)}&lt;/em&gt;"</span>;</span>
+<span id="src-markdown-loft-L820">                <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L821">            }</span>
+<span id="src-markdown-loft-L822">        }</span>
+<span id="src-markdown-loft-L823">        <span class="kw">if</span> b == <span class="ch">'['</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L824">            <span class="kw">if</span> !looked {</span>
+<span id="src-markdown-loft-L825">                ahead = <span class="fn-call">ahead_of</span>(src);</span>
+<span id="src-markdown-loft-L826">                looked = <span class="kw">true</span>;</span>
+<span id="src-markdown-loft-L827">            }</span>
+<span id="src-markdown-loft-L828">            text_start = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L829">            j = ahead.close[i] ?? -<span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L830">            <span class="kw">if</span> j &gt;= <span class="nm">0</span> &amp;&amp; j + <span class="nm">1</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(j + <span class="nm">1</span>) == <span class="ch">'('</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L831">                link_text = src[text_start..j];</span>
+<span id="src-markdown-loft-L832">                url_start = j + <span class="nm">2</span>;</span>
+<span id="src-markdown-loft-L833">                k = ahead.paren[url_start] ?? n;</span>
+<span id="src-markdown-loft-L834">                <span class="kw">if</span> k &lt; n {</span>
+<span id="src-markdown-loft-L835">                    raw = src[url_start..k];</span>
+<span id="src-markdown-loft-L836">                    url = <span class="fn-call">url_part_of</span>(raw);</span>
+<span id="src-markdown-loft-L837">                    title = <span class="fn-call">title_part_of</span>(raw);</span>
+<span id="src-markdown-loft-L838">                    rewritten = <span class="fn-call">rewrite_link</span>(url, base_dir);</span>
+<span id="src-markdown-loft-L839">                    esc_url = <span class="fn-call">html_escape</span>(<span class="fn-call">safe_target</span>(rewritten, <span class="kw">false</span>));</span>
+<span id="src-markdown-loft-L840">                    title_attr = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L841">                    <span class="kw">if</span> title != <span class="st">""</span> {</span>
+<span id="src-markdown-loft-L842">                        esc_title = <span class="fn-call">html_escape</span>(title);</span>
+<span id="src-markdown-loft-L843">                        title_attr = <span class="st">" title=\"</span>{esc_title}\<span class="st">""</span>;</span>
+<span id="src-markdown-loft-L844">                    }</span>
+<span id="src-markdown-loft-L845">                    shown = <span class="kw">if</span> depth &lt; <span class="en">LINK_NEST_MAX</span> {</span>
+<span id="src-markdown-loft-L846">                        <span class="fn-call">inline_at</span>(link_text, base_dir, tag_url_prefix, image_url_prefix, depth + <span class="nm">1</span>)</span>
+<span id="src-markdown-loft-L847">                    } <span class="kw">else</span> {</span>
+<span id="src-markdown-loft-L848">                        <span class="fn-call">html_escape</span>(link_text)</span>
+<span id="src-markdown-loft-L849">                    };</span>
+<span id="src-markdown-loft-L850">                    out += <span class="st">"&lt;a href=\"</span>{esc_url}\<span class="st">"{title_attr}&gt;{shown}&lt;/a&gt;"</span>;</span>
+<span id="src-markdown-loft-L851">                    i = k + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L852">                    <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L853">                }</span>
+<span id="src-markdown-loft-L854">            }</span>
+<span id="src-markdown-loft-L855">        }</span>
+<span id="src-markdown-loft-L856">        <span class="kw">if</span> b == <span class="ch">'&amp;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { out += <span class="st">"&amp;amp;"</span>; i = i + <span class="nm">1</span>; }</span>
+<span id="src-markdown-loft-L857">        <span class="kw">else</span> <span class="kw">if</span> b == <span class="ch">'&lt;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { out += <span class="st">"&amp;lt;"</span>; i = i + <span class="nm">1</span>; }</span>
+<span id="src-markdown-loft-L858">        <span class="kw">else</span> <span class="kw">if</span> b == <span class="ch">'&gt;'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { out += <span class="st">"&amp;gt;"</span>; i = i + <span class="nm">1</span>; }</span>
+<span id="src-markdown-loft-L859">        <span class="kw">else</span> <span class="kw">if</span> b == <span class="ch">'"'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { out += <span class="st">"&amp;quot;"</span>; i = i + <span class="nm">1</span>; }</span>
+<span id="src-markdown-loft-L860">        <span class="kw">else</span> {</span>
+<span id="src-markdown-loft-L861">            char_str = <span class="st">"{src[i] ?? '\0'}"</span>;</span>
+<span id="src-markdown-loft-L862">            out += char_str;</span>
+<span id="src-markdown-loft-L863">            i = i + char_str.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-markdown-loft-L864">        }</span>
+<span id="src-markdown-loft-L865">    }</span>
+<span id="src-markdown-loft-L866">    out</span>
+<span id="src-markdown-loft-L867">}</span>
+<span id="src-markdown-loft-L868"></span>
+<span id="src-markdown-loft-L869"><span class="cm">// ── Inline helpers ───────────────────────────────────────────</span></span>
+<span id="src-markdown-loft-L870"></span>
+<span id="src-markdown-loft-L871"><span class="cm">// Split `url "title"` form into (url, title).  `url_part_of`</span></span>
+<span id="src-markdown-loft-L872"><span class="cm">// returns the URL portion; `title_part_of` returns the title</span></span>
+<span id="src-markdown-loft-L873"><span class="cm">// (without quotes) or empty.</span></span>
+<span id="src-markdown-loft-L874"><span class="kw">fn</span> <span class="fn-call">url_part_of</span>(raw: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-markdown-loft-L875">    n = raw.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-markdown-loft-L876">    i = <span class="nm">0</span>;</span>
+<span id="src-markdown-loft-L877">    <span class="cm">// Skip leading whitespace</span></span>
+<span id="src-markdown-loft-L878">    while i &lt; n &amp;&amp; raw.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">' '</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { i = i + <span class="nm">1</span>; }</span>
+<span id="src-markdown-loft-L879">    start = i;</span>
+<span id="src-markdown-loft-L880">    <span class="cm">// Read up to first space (which would precede `"title"`).</span></span>
+<span id="src-markdown-loft-L881">    while i &lt; n &amp;&amp; raw.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) != <span class="ch">' '</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { i = i + <span class="nm">1</span>; }</span>
+<span id="src-markdown-loft-L882">    raw[start..i]</span>
 <span id="src-markdown-loft-L883">}</span>
 <span id="src-markdown-loft-L884"></span>
-<span id="src-markdown-loft-L885"><span class="kw">fn</span> <span class="fn-call">parent_dir</span>(p: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
-<span id="src-markdown-loft-L886">    last_slash = p.<span class="fn-call"><a href="stdlib-text.html">rfind</a></span>(<span class="st">"/"</span>) ?? -<span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L887">    <span class="kw">if</span> last_slash &lt; <span class="nm">0</span> { <span class="kw">return</span> <span class="st">""</span>; }</span>
-<span id="src-markdown-loft-L888">    p[<span class="nm">0..l</span>ast_slash]</span>
-<span id="src-markdown-loft-L889">}</span>
-<span id="src-markdown-loft-L890"></span>
-<span id="src-markdown-loft-L891"><span class="cm">// Try to match a tracker-tag identifier starting at `start`</span></span>
-<span id="src-markdown-loft-L892"><span class="cm">// in `src`.  Returns the END byte offset of a successful</span></span>
-<span id="src-markdown-loft-L893"><span class="cm">// match (so `src[start..end]` is the bare-name like "P259"</span></span>
-<span id="src-markdown-loft-L894"><span class="cm">// or "PLAN35-01"), or `start` itself if no match.</span></span>
-<span id="src-markdown-loft-L895"><span class="cm">//</span></span>
-<span id="src-markdown-loft-L896"><span class="cm">// Patterns:</span></span>
-<span id="src-markdown-loft-L897"><span class="cm">//   P\d+([a-z])?          — P-issues like P259, P229b</span></span>
-<span id="src-markdown-loft-L898"><span class="cm">//   PLAN\d+(-[\w]+)*      — plans + phases like PLAN35-01,</span></span>
-<span id="src-markdown-loft-L899"><span class="cm">//                          PLAN22-2d-iii.a</span></span>
-<span id="src-markdown-loft-L900"><span class="kw">fn</span> <span class="fn-call">match_tracker_tag</span>(src: <span class="ty"><a href="stdlib-types.html">text</a></span>, start: <span class="ty"><a href="stdlib-types.html">integer</a></span>, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L901">    <span class="kw">if</span> start &gt;= n { <span class="kw">return</span> start; }</span>
-<span id="src-markdown-loft-L902">    <span class="kw">if</span> src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(start) != <span class="ch">'P'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="kw">return</span> start; }</span>
-<span id="src-markdown-loft-L903">    <span class="cm">// Try PLAN prefix first (longer match).</span></span>
-<span id="src-markdown-loft-L904">    <span class="kw">if</span> start + <span class="nm">4</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(start + <span class="nm">1</span>) == <span class="ch">'L'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(start + <span class="nm">2</span>) == <span class="ch">'A'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(start + <span class="nm">3</span>) == <span class="ch">'N'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L905">        i = start + <span class="nm">4</span>;</span>
-<span id="src-markdown-loft-L906">        <span class="cm">// Must have at least one digit after PLAN.</span></span>
-<span id="src-markdown-loft-L907">        digits = <span class="nm">0</span>;</span>
-<span id="src-markdown-loft-L908">        while i &lt; n &amp;&amp; <span class="fn-call">is_digit_byte</span>(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i)) {</span>
-<span id="src-markdown-loft-L909">            i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L910">            digits = digits + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L911">        }</span>
-<span id="src-markdown-loft-L912">        <span class="kw">if</span> digits == <span class="nm">0</span> { <span class="kw">return</span> start; }</span>
-<span id="src-markdown-loft-L913">        <span class="cm">// Optionally consume `-segment` parts: -[a-zA-Z0-9_.]+</span></span>
-<span id="src-markdown-loft-L914">        while i &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">'-'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L915">            j = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L916">            seg = <span class="nm">0</span>;</span>
-<span id="src-markdown-loft-L917">            while j &lt; n {</span>
-<span id="src-markdown-loft-L918">                cj = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(j);</span>
-<span id="src-markdown-loft-L919">                ok = <span class="fn-call">is_word_byte</span>(cj) || cj == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || cj == <span class="ch">'.'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
-<span id="src-markdown-loft-L920">                <span class="kw">if</span> !ok { <span class="kw">break</span>; }</span>
-<span id="src-markdown-loft-L921">                j = j + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L922">                seg = seg + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L923">            }</span>
-<span id="src-markdown-loft-L924">            <span class="kw">if</span> seg == <span class="nm">0</span> { <span class="kw">break</span>; }</span>
-<span id="src-markdown-loft-L925">            i = j;</span>
-<span id="src-markdown-loft-L926">        }</span>
-<span id="src-markdown-loft-L927">        <span class="kw">return</span> i;</span>
-<span id="src-markdown-loft-L928">    }</span>
-<span id="src-markdown-loft-L929">    <span class="cm">// P&lt;digits&gt;([a-z])?</span></span>
-<span id="src-markdown-loft-L930">    i = start + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L931">    digits = <span class="nm">0</span>;</span>
-<span id="src-markdown-loft-L932">    while i &lt; n &amp;&amp; <span class="fn-call">is_digit_byte</span>(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i)) {</span>
-<span id="src-markdown-loft-L933">        i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L934">        digits = digits + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L935">    }</span>
-<span id="src-markdown-loft-L936">    <span class="kw">if</span> digits == <span class="nm">0</span> { <span class="kw">return</span> start; }</span>
-<span id="src-markdown-loft-L937">    <span class="kw">if</span> i &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) &gt;= <span class="ch">'a'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) &lt;= <span class="ch">'z'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-markdown-loft-L938">        i = i + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L939">    }</span>
-<span id="src-markdown-loft-L940">    i</span>
-<span id="src-markdown-loft-L941">}</span>
-<span id="src-markdown-loft-L942"></span>
-<span id="src-markdown-loft-L943"><span class="cm">// ── TOC extraction ───────────────────────────────────────────</span></span>
-<span id="src-markdown-loft-L944"></span>
-<span id="src-markdown-loft-L945"><span class="cm">// One heading of a document: its level (1..6), its raw text, and its anchor slug.</span></span>
-<span id="src-markdown-loft-L946"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Heading</span> {</span>
-<span id="src-markdown-loft-L947">    <span class="kw">pub</span> level: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
-<span id="src-markdown-loft-L948">    <span class="kw">pub</span> <span class="ty"><a href="stdlib-types.html">text</a></span>: <span class="ty"><a href="stdlib-types.html">text</a></span>,</span>
-<span id="src-markdown-loft-L949">    <span class="kw">pub</span> slug: <span class="ty"><a href="stdlib-types.html">text</a></span></span>
-<span id="src-markdown-loft-L950">}</span>
-<span id="src-markdown-loft-L951"></span>
-<span id="src-markdown-loft-L952"><span class="cm">// Extract every heading from `source` in source order — both</span></span>
-<span id="src-markdown-loft-L953"><span class="cm">// ATX (`# Title`) and setext (`Title\n===` / `Title\n---`).</span></span>
-<span id="src-markdown-loft-L954"><span class="cm">// Each entry carries the level (1..6), the heading's plain</span></span>
-<span id="src-markdown-loft-L955"><span class="cm">// text (BEFORE inline rendering — the caller can pass it</span></span>
-<span id="src-markdown-loft-L956"><span class="cm">// through render_inline if needed), and a GitHub-compatible</span></span>
-<span id="src-markdown-loft-L957"><span class="cm">// slug (the same one the rendered headings get as `id=`).</span></span>
-<span id="src-markdown-loft-L958"><span class="cm">//</span></span>
-<span id="src-markdown-loft-L959"><span class="cm">// Useful for building an in-page table of contents: walk the</span></span>
-<span id="src-markdown-loft-L960"><span class="cm">// returned vector, indent by `level`, link each entry to</span></span>
-<span id="src-markdown-loft-L961"><span class="cm">// `#&lt;slug&gt;`.</span></span>
-<span id="src-markdown-loft-L962"><span class="cm">// Example: @MKD-002 — raw text, and the slug `render` puts on the heading.</span></span>
-<span id="src-markdown-loft-L963"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">extract_headings</span>(source: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Heading</span>&gt; {</span>
-<span id="src-markdown-loft-L964">    out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Heading</span>&gt; = [];</span>
-<span id="src-markdown-loft-L965">    src = <span class="fn-call">strip_cr</span>(source);</span>
-<span id="src-markdown-loft-L966">    lines = src.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">'\n'</span>);</span>
-<span id="src-markdown-loft-L967">    in_code = <span class="kw">false</span>;</span>
-<span id="src-markdown-loft-L968">    prev = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L969">    <span class="kw">for</span> line <span class="kw">in</span> lines {</span>
-<span id="src-markdown-loft-L970">        <span class="kw">if</span> in_code {</span>
-<span id="src-markdown-loft-L971">            <span class="kw">if</span> line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"```"</span>) { in_code = <span class="kw">false</span>; }</span>
-<span id="src-markdown-loft-L972">            prev = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L973">            <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L974">        }</span>
-<span id="src-markdown-loft-L975">        <span class="kw">if</span> line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"```"</span>) {</span>
-<span id="src-markdown-loft-L976">            in_code = <span class="kw">true</span>;</span>
-<span id="src-markdown-loft-L977">            prev = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L978">            <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L979">        }</span>
-<span id="src-markdown-loft-L980">        <span class="kw">if</span> prev != <span class="st">""</span> {</span>
-<span id="src-markdown-loft-L981">            <span class="kw">if</span> <span class="fn-call">is_setext_underline</span>(line, <span class="ch">'='</span>) {</span>
-<span id="src-markdown-loft-L982">                out += [<span class="en">Heading</span> {</span>
-<span id="src-markdown-loft-L983">                    level: <span class="nm">1</span>,</span>
-<span id="src-markdown-loft-L984">                    <span class="ty"><a href="stdlib-types.html">text</a></span>: prev,</span>
-<span id="src-markdown-loft-L985">                    slug: <span class="fn-call">slugify</span>(prev)</span>
-<span id="src-markdown-loft-L986">                }];</span>
-<span id="src-markdown-loft-L987">                prev = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L988">                <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L885"><span class="kw">fn</span> <span class="fn-call">title_part_of</span>(raw: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-markdown-loft-L886">    n = raw.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-markdown-loft-L887">    <span class="cm">// Find a `"` after a space.</span></span>
+<span id="src-markdown-loft-L888">    quote_at = -<span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L889">    i = <span class="nm">0</span>;</span>
+<span id="src-markdown-loft-L890">    while i &lt; n {</span>
+<span id="src-markdown-loft-L891">        <span class="kw">if</span> raw.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">'"'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { quote_at = i; <span class="kw">break</span>; }</span>
+<span id="src-markdown-loft-L892">        i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L893">    }</span>
+<span id="src-markdown-loft-L894">    <span class="kw">if</span> quote_at &lt; <span class="nm">0</span> { <span class="kw">return</span> <span class="st">""</span>; }</span>
+<span id="src-markdown-loft-L895">    end = quote_at + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L896">    while end &lt; n &amp;&amp; raw.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(end) != <span class="ch">'"'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { end = end + <span class="nm">1</span>; }</span>
+<span id="src-markdown-loft-L897">    <span class="kw">if</span> end &gt;= n { <span class="kw">return</span> <span class="st">""</span>; }</span>
+<span id="src-markdown-loft-L898">    raw[quote_at + <span class="nm">1..</span>end]</span>
+<span id="src-markdown-loft-L899">}</span>
+<span id="src-markdown-loft-L900"></span>
+<span id="src-markdown-loft-L901"><span class="cm">// Resolve one relative URL the way a link in the body would be: joined onto</span></span>
+<span id="src-markdown-loft-L902"><span class="cm">// `base_dir` and routed through `/file/`.  Absolute URLs and anchors are left</span></span>
+<span id="src-markdown-loft-L903"><span class="cm">// alone — a scheme, an anchor, and a root-relative `/...` are all already</span></span>
+<span id="src-markdown-loft-L904"><span class="cm">// absolute.  For a caller that builds its own navigation and needs it to agree</span></span>
+<span id="src-markdown-loft-L905"><span class="cm">// with the links inside the rendered page.</span></span>
+<span id="src-markdown-loft-L906"><span class="cm">// Example: @MKD-001</span></span>
+<span id="src-markdown-loft-L907"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">rewrite_link</span>(url: <span class="ty"><a href="stdlib-types.html">text</a></span>, base_dir: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-markdown-loft-L908">    <span class="kw">if</span> url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"http://"</span>) || url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"https://"</span>) || url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"mailto:"</span>) {</span>
+<span id="src-markdown-loft-L909">        <span class="kw">return</span> url;</span>
+<span id="src-markdown-loft-L910">    }</span>
+<span id="src-markdown-loft-L911">    <span class="kw">if</span> url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"#"</span>) {</span>
+<span id="src-markdown-loft-L912">        <span class="kw">return</span> url;</span>
+<span id="src-markdown-loft-L913">    }</span>
+<span id="src-markdown-loft-L914">    <span class="cm">// Root-relative already: resolving it against `base_dir` treated it as a</span></span>
+<span id="src-markdown-loft-L915">    <span class="cm">// relative path and produced `/file/&lt;base&gt;//abs/p.md` — a doubled separator on</span></span>
+<span id="src-markdown-loft-L916">    <span class="cm">// a URL that was never relative.  Left alone, like every other absolute form.</span></span>
+<span id="src-markdown-loft-L917">    <span class="kw">if</span> url.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"/"</span>) {</span>
+<span id="src-markdown-loft-L918">        <span class="kw">return</span> url;</span>
+<span id="src-markdown-loft-L919">    }</span>
+<span id="src-markdown-loft-L920">    <span class="kw">if</span> base_dir == <span class="st">""</span> {</span>
+<span id="src-markdown-loft-L921">        <span class="cm">// No relative-path resolution requested.</span></span>
+<span id="src-markdown-loft-L922">        <span class="kw">return</span> url;</span>
+<span id="src-markdown-loft-L923">    }</span>
+<span id="src-markdown-loft-L924">    anchor = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L925">    target = url;</span>
+<span id="src-markdown-loft-L926">    <span class="cm">// `find` answers `integer?` — null for a miss, which the `&gt;= 0` test below reads as</span></span>
+<span id="src-markdown-loft-L927">    <span class="cm">// absent.  `?? -1` names that miss once, so the two slices below are byte offsets.</span></span>
+<span id="src-markdown-loft-L928">    hash_at = url.<span class="fn-call"><a href="stdlib-text.html">find</a></span>(<span class="st">"#"</span>) ?? -<span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L929">    <span class="kw">if</span> hash_at &gt;= <span class="nm">0</span> {</span>
+<span id="src-markdown-loft-L930">        ulen = url.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-markdown-loft-L931">        target = url[<span class="nm">0..</span>hash_at];</span>
+<span id="src-markdown-loft-L932">        anchor = url[hash_at..ulen];</span>
+<span id="src-markdown-loft-L933">    }</span>
+<span id="src-markdown-loft-L934">    cleaned = target;</span>
+<span id="src-markdown-loft-L935">    while cleaned.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"./"</span>) {</span>
+<span id="src-markdown-loft-L936">        cl = cleaned.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-markdown-loft-L937">        cleaned = cleaned[<span class="nm">2..</span>cl];</span>
+<span id="src-markdown-loft-L938">    }</span>
+<span id="src-markdown-loft-L939">    cur_base = base_dir;</span>
+<span id="src-markdown-loft-L940">    while cleaned.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"../"</span>) {</span>
+<span id="src-markdown-loft-L941">        cur_base = <span class="fn-call">parent_dir</span>(cur_base);</span>
+<span id="src-markdown-loft-L942">        cl = cleaned.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-markdown-loft-L943">        cleaned = cleaned[<span class="nm">3..</span>cl];</span>
+<span id="src-markdown-loft-L944">    }</span>
+<span id="src-markdown-loft-L945">    <span class="kw">if</span> cur_base == <span class="st">""</span> {</span>
+<span id="src-markdown-loft-L946">        <span class="kw">return</span> <span class="st">"/file/{cleaned}{anchor}"</span>;</span>
+<span id="src-markdown-loft-L947">    }</span>
+<span id="src-markdown-loft-L948">    <span class="st">"/file/{cur_base}/{cleaned}{anchor}"</span></span>
+<span id="src-markdown-loft-L949">}</span>
+<span id="src-markdown-loft-L950"></span>
+<span id="src-markdown-loft-L951"><span class="kw">fn</span> <span class="fn-call">parent_dir</span>(p: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {</span>
+<span id="src-markdown-loft-L952">    last_slash = p.<span class="fn-call"><a href="stdlib-text.html">rfind</a></span>(<span class="st">"/"</span>) ?? -<span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L953">    <span class="kw">if</span> last_slash &lt; <span class="nm">0</span> { <span class="kw">return</span> <span class="st">""</span>; }</span>
+<span id="src-markdown-loft-L954">    p[<span class="nm">0..l</span>ast_slash]</span>
+<span id="src-markdown-loft-L955">}</span>
+<span id="src-markdown-loft-L956"></span>
+<span id="src-markdown-loft-L957"><span class="cm">// Try to match a tracker-tag identifier starting at `start`</span></span>
+<span id="src-markdown-loft-L958"><span class="cm">// in `src`.  Returns the END byte offset of a successful</span></span>
+<span id="src-markdown-loft-L959"><span class="cm">// match (so `src[start..end]` is the bare-name like "P259"</span></span>
+<span id="src-markdown-loft-L960"><span class="cm">// or "PLAN35-01"), or `start` itself if no match.</span></span>
+<span id="src-markdown-loft-L961"><span class="cm">//</span></span>
+<span id="src-markdown-loft-L962"><span class="cm">// Patterns:</span></span>
+<span id="src-markdown-loft-L963"><span class="cm">//   P\d+([a-z])?          — P-issues like P259, P229b</span></span>
+<span id="src-markdown-loft-L964"><span class="cm">//   PLAN\d+(-[\w]+)*      — plans + phases like PLAN35-01,</span></span>
+<span id="src-markdown-loft-L965"><span class="cm">//                          PLAN22-2d-iii.a</span></span>
+<span id="src-markdown-loft-L966"><span class="kw">fn</span> <span class="fn-call">match_tracker_tag</span>(src: <span class="ty"><a href="stdlib-types.html">text</a></span>, start: <span class="ty"><a href="stdlib-types.html">integer</a></span>, n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L967">    <span class="kw">if</span> start &gt;= n { <span class="kw">return</span> start; }</span>
+<span id="src-markdown-loft-L968">    <span class="kw">if</span> src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(start) != <span class="ch">'P'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> { <span class="kw">return</span> start; }</span>
+<span id="src-markdown-loft-L969">    <span class="cm">// Try PLAN prefix first (longer match).</span></span>
+<span id="src-markdown-loft-L970">    <span class="kw">if</span> start + <span class="nm">4</span> &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(start + <span class="nm">1</span>) == <span class="ch">'L'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(start + <span class="nm">2</span>) == <span class="ch">'A'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(start + <span class="nm">3</span>) == <span class="ch">'N'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L971">        i = start + <span class="nm">4</span>;</span>
+<span id="src-markdown-loft-L972">        <span class="cm">// Must have at least one digit after PLAN.</span></span>
+<span id="src-markdown-loft-L973">        digits = <span class="nm">0</span>;</span>
+<span id="src-markdown-loft-L974">        while i &lt; n &amp;&amp; <span class="fn-call">is_digit_byte</span>(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i)) {</span>
+<span id="src-markdown-loft-L975">            i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L976">            digits = digits + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L977">        }</span>
+<span id="src-markdown-loft-L978">        <span class="kw">if</span> digits == <span class="nm">0</span> { <span class="kw">return</span> start; }</span>
+<span id="src-markdown-loft-L979">        <span class="cm">// Optionally consume `-segment` parts: -[a-zA-Z0-9_.]+</span></span>
+<span id="src-markdown-loft-L980">        while i &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) == <span class="ch">'-'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L981">            j = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L982">            seg = <span class="nm">0</span>;</span>
+<span id="src-markdown-loft-L983">            while j &lt; n {</span>
+<span id="src-markdown-loft-L984">                cj = src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(j);</span>
+<span id="src-markdown-loft-L985">                ok = <span class="fn-call">is_word_byte</span>(cj) || cj == <span class="ch">'_'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> || cj == <span class="ch">'.'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span>;</span>
+<span id="src-markdown-loft-L986">                <span class="kw">if</span> !ok { <span class="kw">break</span>; }</span>
+<span id="src-markdown-loft-L987">                j = j + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L988">                seg = seg + <span class="nm">1</span>;</span>
 <span id="src-markdown-loft-L989">            }</span>
-<span id="src-markdown-loft-L990">            <span class="kw">if</span> <span class="fn-call">is_setext_underline</span>(line, <span class="ch">'-'</span>) {</span>
-<span id="src-markdown-loft-L991">                out += [<span class="en">Heading</span> {</span>
-<span id="src-markdown-loft-L992">                    level: <span class="nm">2</span>,</span>
-<span id="src-markdown-loft-L993">                    <span class="ty"><a href="stdlib-types.html">text</a></span>: prev,</span>
-<span id="src-markdown-loft-L994">                    slug: <span class="fn-call">slugify</span>(prev)</span>
-<span id="src-markdown-loft-L995">                }];</span>
-<span id="src-markdown-loft-L996">                prev = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L997">                <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L998">            }</span>
-<span id="src-markdown-loft-L999">            prev = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L1000">        }</span>
-<span id="src-markdown-loft-L1001">        hlevel = <span class="fn-call">atx_heading_level</span>(line);</span>
-<span id="src-markdown-loft-L1002">        <span class="kw">if</span> hlevel &gt; <span class="nm">0</span> {</span>
-<span id="src-markdown-loft-L1003">            ln = line.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
-<span id="src-markdown-loft-L1004">            start = hlevel + <span class="nm">1</span>;</span>
-<span id="src-markdown-loft-L1005">            txt = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L1006">            <span class="kw">if</span> start &lt; ln { txt = line[start..ln]; }</span>
-<span id="src-markdown-loft-L1007">            txt = <span class="fn-call">strip_trailing_hashes</span>(txt);</span>
-<span id="src-markdown-loft-L1008">            out += [<span class="en">Heading</span> {</span>
-<span id="src-markdown-loft-L1009">                level: hlevel,</span>
-<span id="src-markdown-loft-L1010">                <span class="ty"><a href="stdlib-types.html">text</a></span>: txt,</span>
-<span id="src-markdown-loft-L1011">                slug: <span class="fn-call">slugify</span>(txt)</span>
-<span id="src-markdown-loft-L1012">            }];</span>
-<span id="src-markdown-loft-L1013">            <span class="kw">continue</span>;</span>
-<span id="src-markdown-loft-L1014">        }</span>
-<span id="src-markdown-loft-L1015">        <span class="kw">if</span> line != <span class="st">""</span> &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"- "</span>) &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"* "</span>)</span>
-<span id="src-markdown-loft-L1016">            &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"&gt; "</span>) &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"|"</span>)</span>
-<span id="src-markdown-loft-L1017">            &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"    "</span>) {</span>
-<span id="src-markdown-loft-L1018">            prev = line;</span>
-<span id="src-markdown-loft-L1019">        } <span class="kw">else</span> {</span>
-<span id="src-markdown-loft-L1020">            prev = <span class="st">""</span>;</span>
-<span id="src-markdown-loft-L1021">        }</span>
-<span id="src-markdown-loft-L1022">    }</span>
-<span id="src-markdown-loft-L1023">    out</span>
-<span id="src-markdown-loft-L1024">}</span>
+<span id="src-markdown-loft-L990">            <span class="kw">if</span> seg == <span class="nm">0</span> { <span class="kw">break</span>; }</span>
+<span id="src-markdown-loft-L991">            i = j;</span>
+<span id="src-markdown-loft-L992">        }</span>
+<span id="src-markdown-loft-L993">        <span class="kw">return</span> i;</span>
+<span id="src-markdown-loft-L994">    }</span>
+<span id="src-markdown-loft-L995">    <span class="cm">// P&lt;digits&gt;([a-z])?</span></span>
+<span id="src-markdown-loft-L996">    i = start + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L997">    digits = <span class="nm">0</span>;</span>
+<span id="src-markdown-loft-L998">    while i &lt; n &amp;&amp; <span class="fn-call">is_digit_byte</span>(src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i)) {</span>
+<span id="src-markdown-loft-L999">        i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L1000">        digits = digits + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L1001">    }</span>
+<span id="src-markdown-loft-L1002">    <span class="kw">if</span> digits == <span class="nm">0</span> { <span class="kw">return</span> start; }</span>
+<span id="src-markdown-loft-L1003">    <span class="kw">if</span> i &lt; n &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) &gt;= <span class="ch">'a'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &amp;&amp; src.<span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(i) &lt;= <span class="ch">'z'</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-markdown-loft-L1004">        i = i + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L1005">    }</span>
+<span id="src-markdown-loft-L1006">    i</span>
+<span id="src-markdown-loft-L1007">}</span>
+<span id="src-markdown-loft-L1008"></span>
+<span id="src-markdown-loft-L1009"><span class="cm">// ── TOC extraction ───────────────────────────────────────────</span></span>
+<span id="src-markdown-loft-L1010"></span>
+<span id="src-markdown-loft-L1011"><span class="cm">// One heading of a document: its level (1..6), its raw text, and its anchor slug.</span></span>
+<span id="src-markdown-loft-L1012"><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Heading</span> {</span>
+<span id="src-markdown-loft-L1013">    <span class="kw">pub</span> level: <span class="ty"><a href="stdlib-types.html">integer</a></span>,</span>
+<span id="src-markdown-loft-L1014">    <span class="kw">pub</span> <span class="ty"><a href="stdlib-types.html">text</a></span>: <span class="ty"><a href="stdlib-types.html">text</a></span>,</span>
+<span id="src-markdown-loft-L1015">    <span class="kw">pub</span> slug: <span class="ty"><a href="stdlib-types.html">text</a></span></span>
+<span id="src-markdown-loft-L1016">}</span>
+<span id="src-markdown-loft-L1017"></span>
+<span id="src-markdown-loft-L1018"><span class="cm">// Extract every heading from `source` in source order — both</span></span>
+<span id="src-markdown-loft-L1019"><span class="cm">// ATX (`# Title`) and setext (`Title\n===` / `Title\n---`).</span></span>
+<span id="src-markdown-loft-L1020"><span class="cm">// Each entry carries the level (1..6), the heading's plain</span></span>
+<span id="src-markdown-loft-L1021"><span class="cm">// text (BEFORE inline rendering — the caller can pass it</span></span>
+<span id="src-markdown-loft-L1022"><span class="cm">// through render_inline if needed), and a GitHub-compatible</span></span>
+<span id="src-markdown-loft-L1023"><span class="cm">// slug (the same one the rendered headings get as `id=`).</span></span>
+<span id="src-markdown-loft-L1024"><span class="cm">//</span></span>
+<span id="src-markdown-loft-L1025"><span class="cm">// Useful for building an in-page table of contents: walk the</span></span>
+<span id="src-markdown-loft-L1026"><span class="cm">// returned vector, indent by `level`, link each entry to</span></span>
+<span id="src-markdown-loft-L1027"><span class="cm">// `#&lt;slug&gt;`.</span></span>
+<span id="src-markdown-loft-L1028"><span class="cm">// Example: @MKD-002 — raw text, and the slug `render` puts on the heading.</span></span>
+<span id="src-markdown-loft-L1029"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">extract_headings</span>(source: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Heading</span>&gt; {</span>
+<span id="src-markdown-loft-L1030">    out: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Heading</span>&gt; = [];</span>
+<span id="src-markdown-loft-L1031">    src = <span class="fn-call">strip_cr</span>(source);</span>
+<span id="src-markdown-loft-L1032">    lines = src.<span class="fn-call"><a href="stdlib-text.html">split</a></span>(<span class="ch">'\n'</span>);</span>
+<span id="src-markdown-loft-L1033">    in_code = <span class="kw">false</span>;</span>
+<span id="src-markdown-loft-L1034">    prev = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L1035">    <span class="kw">for</span> line <span class="kw">in</span> lines {</span>
+<span id="src-markdown-loft-L1036">        <span class="kw">if</span> in_code {</span>
+<span id="src-markdown-loft-L1037">            <span class="kw">if</span> line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"```"</span>) { in_code = <span class="kw">false</span>; }</span>
+<span id="src-markdown-loft-L1038">            prev = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L1039">            <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L1040">        }</span>
+<span id="src-markdown-loft-L1041">        <span class="kw">if</span> line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"```"</span>) {</span>
+<span id="src-markdown-loft-L1042">            in_code = <span class="kw">true</span>;</span>
+<span id="src-markdown-loft-L1043">            prev = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L1044">            <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L1045">        }</span>
+<span id="src-markdown-loft-L1046">        <span class="kw">if</span> prev != <span class="st">""</span> {</span>
+<span id="src-markdown-loft-L1047">            <span class="kw">if</span> <span class="fn-call">is_setext_underline</span>(line, <span class="ch">'='</span>) {</span>
+<span id="src-markdown-loft-L1048">                out += [<span class="en">Heading</span> {</span>
+<span id="src-markdown-loft-L1049">                    level: <span class="nm">1</span>,</span>
+<span id="src-markdown-loft-L1050">                    <span class="ty"><a href="stdlib-types.html">text</a></span>: prev,</span>
+<span id="src-markdown-loft-L1051">                    slug: <span class="fn-call">slugify</span>(prev)</span>
+<span id="src-markdown-loft-L1052">                }];</span>
+<span id="src-markdown-loft-L1053">                prev = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L1054">                <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L1055">            }</span>
+<span id="src-markdown-loft-L1056">            <span class="kw">if</span> <span class="fn-call">is_setext_underline</span>(line, <span class="ch">'-'</span>) {</span>
+<span id="src-markdown-loft-L1057">                out += [<span class="en">Heading</span> {</span>
+<span id="src-markdown-loft-L1058">                    level: <span class="nm">2</span>,</span>
+<span id="src-markdown-loft-L1059">                    <span class="ty"><a href="stdlib-types.html">text</a></span>: prev,</span>
+<span id="src-markdown-loft-L1060">                    slug: <span class="fn-call">slugify</span>(prev)</span>
+<span id="src-markdown-loft-L1061">                }];</span>
+<span id="src-markdown-loft-L1062">                prev = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L1063">                <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L1064">            }</span>
+<span id="src-markdown-loft-L1065">            prev = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L1066">        }</span>
+<span id="src-markdown-loft-L1067">        hlevel = <span class="fn-call">atx_heading_level</span>(line);</span>
+<span id="src-markdown-loft-L1068">        <span class="kw">if</span> hlevel &gt; <span class="nm">0</span> {</span>
+<span id="src-markdown-loft-L1069">            ln = line.<span class="fn-call"><a href="stdlib-text.html">size</a></span>();</span>
+<span id="src-markdown-loft-L1070">            start = hlevel + <span class="nm">1</span>;</span>
+<span id="src-markdown-loft-L1071">            txt = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L1072">            <span class="kw">if</span> start &lt; ln { txt = line[start..ln]; }</span>
+<span id="src-markdown-loft-L1073">            txt = <span class="fn-call">strip_trailing_hashes</span>(txt);</span>
+<span id="src-markdown-loft-L1074">            out += [<span class="en">Heading</span> {</span>
+<span id="src-markdown-loft-L1075">                level: hlevel,</span>
+<span id="src-markdown-loft-L1076">                <span class="ty"><a href="stdlib-types.html">text</a></span>: txt,</span>
+<span id="src-markdown-loft-L1077">                slug: <span class="fn-call">slugify</span>(txt)</span>
+<span id="src-markdown-loft-L1078">            }];</span>
+<span id="src-markdown-loft-L1079">            <span class="kw">continue</span>;</span>
+<span id="src-markdown-loft-L1080">        }</span>
+<span id="src-markdown-loft-L1081">        <span class="kw">if</span> line != <span class="st">""</span> &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"- "</span>) &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"* "</span>)</span>
+<span id="src-markdown-loft-L1082">            &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"&gt; "</span>) &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"|"</span>)</span>
+<span id="src-markdown-loft-L1083">            &amp;&amp; !line.<span class="fn-call"><a href="stdlib-path-helpers.html">starts_with</a></span>(<span class="st">"    "</span>) {</span>
+<span id="src-markdown-loft-L1084">            prev = line;</span>
+<span id="src-markdown-loft-L1085">        } <span class="kw">else</span> {</span>
+<span id="src-markdown-loft-L1086">            prev = <span class="st">""</span>;</span>
+<span id="src-markdown-loft-L1087">        }</span>
+<span id="src-markdown-loft-L1088">    }</span>
+<span id="src-markdown-loft-L1089">    out</span>
+<span id="src-markdown-loft-L1090">}</span>
 </code></pre>
 <h2 id="tests-01-render-loft">tests/01-render.loft</h2>
 <pre class="src"><code><span id="tests-01-render-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -1347,8 +1413,32 @@
 <span id="tests-01-render-loft-L281">        <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"extract_headings skip code-fenced"</span>);</span>
 <span id="tests-01-render-loft-L282">    }</span>
 <span id="tests-01-render-loft-L283"></span>
-<span id="tests-01-render-loft-L284">    <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"ALL TESTS PASSED"</span>);</span>
-<span id="tests-01-render-loft-L285">}</span>
+<span id="tests-01-render-loft-L284">    <span class="cm">// ── link targets: only a scheme the page may follow ────────</span></span>
+<span id="tests-01-render-loft-L285">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"[x](javascript:alert(1))"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"href=\"</span>#\<span class="st">""</span>, <span class="st">"javascript: link"</span>);</span>
+<span id="tests-01-render-loft-L286">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"[x](JavaScript:alert(1))"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"href=\"</span>#\<span class="st">""</span>, <span class="st">"scheme case"</span>);</span>
+<span id="tests-01-render-loft-L287">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"[x](java\tscript:alert(1))"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"href=\"</span>#\<span class="st">""</span>, <span class="st">"tab in scheme"</span>);</span>
+<span id="tests-01-render-loft-L288">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"[x](data:text/html,x)"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"href=\"</span>#\<span class="st">""</span>, <span class="st">"data: link"</span>);</span>
+<span id="tests-01-render-loft-L289">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"&lt;javascript://%0aalert(1)&gt;"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"href=\"</span>#\<span class="st">""</span>, <span class="st">"javascript: autolink"</span>);</span>
+<span id="tests-01-render-loft-L290">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"![x](javascript:alert(1))"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"src=\"</span>#\<span class="st">""</span>, <span class="st">"javascript: image"</span>);</span>
+<span id="tests-01-render-loft-L291">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"![x](data:image/png;base64,AA)"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"src=\"</span>data:image/png;base64,<span class="en">AA</span>\<span class="st">""</span>, <span class="st">"data: image kept"</span>);</span>
+<span id="tests-01-render-loft-L292">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"[x](https://a.b/c)"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"href=\"</span>https:<span class="cm">//a.b/c\"", "https kept");</span></span>
+<span id="tests-01-render-loft-L293">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"[x](mailto:a@b.c)"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"href=\"</span>mailto:a@b.c\<span class="st">""</span>, <span class="st">"mailto kept"</span>);</span>
+<span id="tests-01-render-loft-L294">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(<span class="st">"[x](a/b:c.md)"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"href=\"</span>a/b:c.md\<span class="st">""</span>, <span class="st">"a colon after a slash is a path"</span>);</span>
+<span id="tests-01-render-loft-L295"></span>
+<span id="tests-01-render-loft-L296">    <span class="cm">// ── input of any shape renders in time linear in its length ─</span></span>
+<span id="tests-01-render-loft-L297">    deep = <span class="st">""</span>;</span>
+<span id="tests-01-render-loft-L298">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..20000</span> { deep += <span class="st">"["</span>; }</span>
+<span id="tests-01-render-loft-L299">    deep += <span class="st">"x"</span>;</span>
+<span id="tests-01-render-loft-L300">    <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..20000</span> { deep += <span class="st">"](u)"</span>; }</span>
+<span id="tests-01-render-loft-L301">    <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(deep, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"&lt;a href=\"</span>u\<span class="st">"&gt;"</span>, <span class="st">"links nested 20000 deep"</span>);</span>
+<span id="tests-01-render-loft-L302">    <span class="kw">for</span> shape <span class="kw">in</span> [<span class="st">"["</span>, <span class="st">"!["</span>, <span class="st">"[a]("</span>, <span class="st">"&lt;"</span>, <span class="st">"&lt;a"</span>] {</span>
+<span id="tests-01-render-loft-L303">        many = <span class="st">""</span>;</span>
+<span id="tests-01-render-loft-L304">        <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..50000</span> { many += shape; }</span>
+<span id="tests-01-render-loft-L305">        <span class="fn-call">must_contain</span>(markdown::<span class="fn-call">render</span>(many, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>), <span class="st">"&lt;p&gt;"</span>, <span class="st">"50000 times {shape}"</span>);</span>
+<span id="tests-01-render-loft-L306">    }</span>
+<span id="tests-01-render-loft-L307"></span>
+<span id="tests-01-render-loft-L308">    <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"ALL TESTS PASSED"</span>);</span>
+<span id="tests-01-render-loft-L309">}</span>
 </code></pre>
 <h2 id="tests-02-worked-examples-loft">tests/02-worked-examples.loft</h2>
 <pre class="src"><code><span id="tests-02-worked-examples-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>

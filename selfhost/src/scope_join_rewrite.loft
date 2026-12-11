@@ -182,7 +182,7 @@ fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
 fn appends_to_element(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(dest) {
     NdVar { n: dv } => {
-      if !scope_fn::name(f, dv).starts_with("_elm_") {
+      if !scope_fn::fn_label(f, dv).starts_with("_elm_") {
         return false;
       }
       ed = match scope_fn::base(scope_fn::tp(f, dv)) {

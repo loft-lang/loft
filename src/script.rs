@@ -169,7 +169,13 @@ pub fn split_top_level(src: &str) -> Vec<&str> {
         // statement gets the newline boundary while a def does not — this is what keeps
         // a brace-less def whole AND lets `;`-less loose statements separate correctly,
         // even a def sitting between two of them.
-        i = scan_item_end(src, start, !item_at_is_def(src, start));
+        let core = strip_leading_annotations(&src[start..]);
+        i = scan_item_end(
+            src,
+            start,
+            !item_at_is_def(src, start),
+            is_top_level_const(core),
+        );
         if i <= start {
             break; // no-progress guard (should not happen)
         }
@@ -313,7 +319,11 @@ fn scan_string_end(b: &[u8], open: usize) -> usize {
 /// the expression form (`y = if c { 1 } else { 0 }`), which is why the `if` half alone
 /// appeared to work. The loop re-checks after each arm, so `else if … else …` chains
 /// stay whole.
-fn scan_item_end(src: &str, start: usize, stmt_boundary: bool) -> usize {
+///
+/// When `to_semi` is true (a top-level constant) only its depth-0 `;` ends it: the value
+/// may be a struct literal (`ORIGIN = V2 { x: 0, y: 0 };`, `@FR-H-ConstRecord`), whose
+/// closing `}` is not the item's end.
+fn scan_item_end(src: &str, start: usize, stmt_boundary: bool, to_semi: bool) -> usize {
     let b = src.as_bytes();
     let n = b.len();
     let mut i = start;
@@ -352,7 +362,7 @@ fn scan_item_end(src: &str, start: usize, stmt_boundary: bool) -> usize {
             b')' | b']' => depth -= 1,
             b'}' => {
                 depth -= 1;
-                if depth <= 0 && !continues_with_else(b, i + 1) {
+                if depth <= 0 && !to_semi && !continues_with_else(b, i + 1) {
                     return i + 1; // a top-level body closed
                 }
             }
@@ -604,6 +614,19 @@ mod tests {
     fn loose_statements_are_a_script() {
         assert!(is_script("print(\"hi\")\n"));
         assert!(is_script("x = 5\nprint(\"x={x}\")\n"));
+    }
+    #[test]
+    fn a_struct_constant_is_one_item() {
+        // `@FR-H-ConstRecord` — a constant's struct literal closes with `}` and the constant
+        // ends at its `;`: a `}` boundary left the `;` a loose statement, read as a script.
+        let items = split_top_level("struct P { x: integer }\nO = P { x: 3 };\nfn test() {}\n");
+        assert_eq!(
+            items,
+            ["struct P { x: integer }", "O = P { x: 3 };", "fn test() {}"]
+        );
+        assert!(!is_script(
+            "struct P { x: integer }\nO = P { x: 3 };\nfn test() {}\n"
+        ));
     }
     #[test]
     fn all_defs_is_not_a_script() {

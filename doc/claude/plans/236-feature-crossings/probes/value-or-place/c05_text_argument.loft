@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 5).
+// A text argument and a later argument that writes it: text is the argument's value at the
+// call (F-ParamText), `const` or not.
+// TODAY: ar ar a!
+struct T { s: text }
+fn bump(t: T) -> text { t.s += "!"; "r" }
+fn cat(a: text, b: text) -> text { a + b }
+fn cat_const(a: const text, b: const text) -> text { a + b }
+fn main() {
+  t = T { s: "a" }; x = cat(t.s, bump(t));
+  t = T { s: "a" }; y = cat_const(t.s, bump(t));
+  println("{x} {y} {t.s}");
+}

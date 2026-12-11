@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § The other uses of the link).
+// A `&` parameter re-pointed to a local of the callee: the later write stays in the callee.
+// TODAY: 1 9
+struct Pos { x: integer }
+fn f(a: &Pos) -> integer { t = Pos { x: 7 }; a = &t; a = Pos { x: 9 }; t.x }
+fn main() { p = Pos { x: 1 }; r = f(p); println("{p.x} {r}"); }

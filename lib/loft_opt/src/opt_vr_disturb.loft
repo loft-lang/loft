@@ -116,6 +116,8 @@ fn projection_place(b: ir::Bundle, value: ir::Node) -> Place {
           _ => { cur = next; },
         }
       },
+      // `@FR-B-Copy` — a tuple local's member is a place inside the tuple (loft#2880).
+      NdTupleGet { var: t } => return if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null { Place { v: t, f: field, depth: elems } } else { no_place() },
       _ => return no_place(),
     }
   }

@@ -27,7 +27,7 @@ pub fn block_tail_var(v: ir::Node) -> integer {
 }
 
 fn work_ref_name(f: ir::Function, v: integer) -> boolean {
-  n = scope_fn::name(f, v);
+  n = scope_fn::fn_label(f, v);
   n.starts_with("__ref_") || n.starts_with("__rref_")
 }
 
@@ -232,7 +232,7 @@ pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer)
       continue;
     }
     match scope_fn::unspan(arg!) {
-      NdVar { n: l } => if l != v && scope_fn::name(f, l).starts_with("__lift_") { return l; },
+      NdVar { n: l } => if l != v && scope_fn::fn_label(f, l).starts_with("__lift_") { return l; },
       _ => {}
     }
   }
@@ -273,7 +273,7 @@ pub fn literal_backing_of(rhs: ir::Node, f: ir::Function, get_field: integer) ->
         return -1;
       }
       match scope_fn::unspan(args[0]!) {
-        NdVar { n: bv } => if bv < scope_fn::count(f) && scope_fn::name(f, bv).starts_with("__vdb_") { bv } else { -1 },
+        NdVar { n: bv } => if bv < scope_fn::count(f) && scope_fn::fn_label(f, bv).starts_with("__vdb_") { bv } else { -1 },
         _ => -1
       }
     },
@@ -287,7 +287,7 @@ pub fn call_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
     NdCall { args } => {
       for a in args {
         match scope_fn::unspan(a) {
-          NdVar { n: bv } => if bv < scope_fn::count(f) && scope_fn::name(f, bv).starts_with("__ref_") && scope_fn::base(scope_fn::tp(f, bv)) is TyVector {
+          NdVar { n: bv } => if bv < scope_fn::count(f) && scope_fn::fn_label(f, bv).starts_with("__ref_") && scope_fn::base(scope_fn::tp(f, bv)) is TyVector {
             return bv;
           },
           _ => {}
@@ -334,7 +334,7 @@ fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: bool
 
 // port: backings.rs fn is_backing_name — a vector local's `__vdb_N` or a call's `__ref_N`.
 fn is_backing_name(f: ir::Function, bv: integer) -> boolean {
-  nm = scope_fn::name(f, bv);
+  nm = scope_fn::fn_label(f, bv);
   nm.starts_with("__vdb_") || nm.starts_with("__ref_")
 }
 
@@ -350,7 +350,12 @@ pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
     return -1;
   }
   bk = deps[0]!;
-  n = scope_fn::name(f, bk);
+  // A dependency the member carries from a call (`??`, the callee's own buffer: `(mkf(), 1)`)
+  // names no variable of this function, so nothing here backs it.
+  if bk >= scope_fn::count(f) {
+    return -1;
+  }
+  n = scope_fn::fn_label(f, bk);
   if n.starts_with("__vdb_") || n.starts_with("__ref_") {
     return bk;
   }
@@ -359,7 +364,7 @@ pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
     if len(inner) != 1 {
       return -1;
     }
-    n2 = scope_fn::name(f, inner[0]!);
+    n2 = scope_fn::fn_label(f, inner[0]!);
     return if n2.starts_with("__vdb_") || n2.starts_with("__ref_") { inner[0]! } else { -1 };
   }
   -1

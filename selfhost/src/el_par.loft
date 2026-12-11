@@ -16,6 +16,7 @@ use el_ex_match;
 use el_ex_loop;
 use el_ex_object;
 use el_ex_call;
+use own;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -216,8 +217,8 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     for j in 0..len(extras) {
       at = extra_tps[j] ?? ir::TyVoid;
       if !el_types::is_unknown(at) && is_dbref_extra(el_types::base(at)) && !(el_ir::unspan(extras[j]!) is NdVar) {
-        kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !starts_with(el_vars::name_of(vars, dep_v), "__ref_p2_") { dep_v }];
-        ex_v = el_vars::add_variable(vars, "_par_ex{w.loop_nr}_{j}", el_types::with_deps(el_types::without_deps(at), kept));
+        kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !starts_with(el_vars::label(vars, dep_v), "__ref_p2_") { dep_v }];
+        ex_v = el_vars::add_variable(vars, "_par_ex{w.loop_nr}_{j}", el_types::with_deps(el_types::without_deps(at), kept), el_vars::Made);
         el_vars::set_defined(vars, ex_v);
         ex_inits += [el_ir::v_set(ex_v, extras[j]!)];
         extras[j] = ir::NdVar { n: ex_v };
@@ -236,13 +237,13 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     el_vars::set_defined(vars, pr);
   }
   int_t = el_ex_base::count_type(e);
-  idx = el_vars::add_variable(vars, "{result}#index", int_t);
+  idx = el_vars::add_variable(vars, "{result}#index", int_t, el_vars::Written);
   el_vars::set_defined(vars, idx);
   len_var = el_vars::create_unique(vars, "par_len", int_t);
   el_vars::set_defined(vars, len_var);
   // port: collections.rs par_result_borrows (`@FR-O-Borrow-Final`)
   b_tp = par_result_borrows(vars, if el_types::base(ret) is TyText { el_types::with_deps(ret, []) } else { ret }, lv, extras);
-  bv = el_vars::add_variable(vars, "_{result}_par{w.loop_nr}", b_tp);
+  bv = el_vars::add_variable(vars, "_{result}_par{w.loop_nr}", b_tp, el_vars::Made);
   if el_types::without_deps(el_vars::tp(vars, bv)) == el_types::without_deps(b_tp) {
     el_vars::set_type(vars, bv, b_tp);
   }
@@ -607,7 +608,7 @@ fn empty_body(n: ir::Node) -> boolean {
 fn visible_params(e: el::El, d: integer) -> vector<integer> {
   out: vector<integer> = [];
   for a in el::def(e, d).attributes {
-    if !starts_with(a.name, "__") && !a.hidden {
+    if !starts_with(own::attr_label(a), "__") && !a.hidden {
       out += [a#index];
     }
   }
@@ -786,11 +787,11 @@ fn synth_narrow_int_par_wrapper(e: el::El, par: integer, worker: integer, is_met
   wname = "__par_narrow_w_{pos.line}_{pos.pos}_{label}";
   ref_d_nr = el::def_nr(e, "reference");
   e_ref_tp = ir::TyReference { n: ref_d_nr, dep: [] };
-  w_d_nr = el::add_def(e, wname, pos, el::DT_FUNCTION);
+  w_d_nr = el::add_made_def(e, wname, pos, el::DT_FUNCTION);
   e.b.data.definitions[w_d_nr].attributes += [el::attribute("e", e_ref_tp)];
   el::set_returned(e, w_d_nr, ret);
   wvars = el_vars::new_vars(wname, pos.file);
-  e_var = el_vars::add_variable(wvars, "e", e_ref_tp);
+  e_var = el_vars::add_variable(wvars, "e", e_ref_tp, el_vars::Written);
   el_vars::become_argument(wvars, e_var);
   el_vars::set_defined(wvars, e_var);
   decoded = el_ex_base::elem_read(e, elem, ir::NdVar { n: e_var });
@@ -809,8 +810,9 @@ fn synth_narrow_int_par_wrapper(e: el::El, par: integer, worker: integer, is_met
     src_hidden = wattrs[i]!.hidden;
     wat = el::attribute(pname, ptype);
     wat.hidden = src_hidden;
+    wat.name_made = wattrs[i]!.name_made;
     e.b.data.definitions[w_d_nr].attributes += [wat];
-    pvar = el_vars::add_variable(wvars, pname, ptype);
+    pvar = el_vars::add_variable(wvars, pname, ptype, el_vars::kind_of(wattrs[i]!.name_made));
     el_vars::become_argument(wvars, pvar);
     el_vars::set_defined(wvars, pvar);
     call_args += [ir::NdVar { n: pvar }];
@@ -827,11 +829,11 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
   pos = el::pos_at(e, par_comma_tok(e, par));
   work_id = worker_label(e, worker, false);
   wname = "__par_destructure_w_{pos.line}_{pos.pos}_{work_id}";
-  w_d_nr = el::add_def(e, wname, pos, el::DT_FUNCTION);
+  w_d_nr = el::add_made_def(e, wname, pos, el::DT_FUNCTION);
   e.b.data.definitions[w_d_nr].attributes += [el::attribute("t", tuple_tp)];
   el::set_returned(e, w_d_nr, ret);
   wvars = el_vars::new_vars(wname, pos.file);
-  t_var = el_vars::add_variable(wvars, "t", tuple_tp);
+  t_var = el_vars::add_variable(wvars, "t", tuple_tp, el_vars::Written);
   el_vars::become_argument(wvars, t_var);
   el_vars::set_defined(wvars, t_var);
   vis = visible_params(e, work_d_nr);
@@ -892,7 +894,7 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
       ex_idx = len(extras);
       ex_name = "ex_{ex_idx}";
       e.b.data.definitions[w_d_nr].attributes += [el::attribute(ex_name, ptp)];
-      ex_var = el_vars::add_variable(wvars, ex_name, ptp);
+      ex_var = el_vars::add_variable(wvars, ex_name, ptp, el_vars::Written);
       el_vars::become_argument(wvars, ex_var);
       el_vars::set_defined(wvars, ex_var);
       w_call_args += [ir::NdVar { n: ex_var }];
@@ -904,14 +906,15 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
   for ai in 0..len(wattrs) {
     pname = wattrs[ai]!.name;
     src_hidden = wattrs[ai]!.hidden;
-    if !src_hidden && !starts_with(pname, "__") {
+    if !src_hidden && !starts_with(own::attr_label(wattrs[ai]!), "__") {
       continue;
     }
     ptype = wattrs[ai]!.typedef[0] ?? ir::TyVoid;
     wat = el::attribute(pname, ptype);
     wat.hidden = src_hidden;
+    wat.name_made = wattrs[ai]!.name_made;
     e.b.data.definitions[w_d_nr].attributes += [wat];
-    pvar = el_vars::add_variable(wvars, pname, ptype);
+    pvar = el_vars::add_variable(wvars, pname, ptype, el_vars::kind_of(wattrs[ai]!.name_made));
     el_vars::become_argument(wvars, pvar);
     el_vars::set_defined(wvars, pvar);
     w_call_args += [ir::NdVar { n: pvar }];
@@ -939,12 +942,12 @@ fn predict_worker_ret(e: el::El, d: integer, arg_tps: vector<ir::TypeT>) -> ir::
 }
 
 fn par_marker_def(e: el::El, body: integer) -> integer {
-  have = el::def_nr(e, "n___par_template");
+  have = el::made_nr(e, "n___par_template");
   if have >= 0 {
     return have;
   }
   bend = match e.p.nodes[body] { SBlock { end: rbe } => rbe + 1, _ => 0 };
-  md = el::add_def(e, "n___par_template", el::pos_at(e, bend), el::DT_FUNCTION);
+  md = el::add_made_def(e, "n___par_template", el::pos_at(e, bend), el::DT_FUNCTION);
   e.b.data.definitions[md].pub_visible = true;
   el::set_returned(e, md, ir::TyVoid);
   md
@@ -1005,7 +1008,7 @@ fn replace_deferred_par_sites(n: ir::Node, marker: integer, ids: vector<integer>
 
 // port: generics.rs expand_deferred_par (loft#1040)
 pub fn expand_deferred_par(e: el::El, d_nr: integer, h: integer, bound: ir::TypeT) {
-  marker = el::def_nr(e, "n___par_template");
+  marker = el::made_nr(e, "n___par_template");
   if marker < 0 || len(e.par_deferred) == 0 {
     return;
   }
@@ -1060,12 +1063,12 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, h: integer, bound: ir::Type
     fill = s.args[4]!;
     extras = s.args[5..];
     int_t = el_ex_base::count_type(e);
-    idx = el_vars::add_variable(vars, "{plan.result_name}#index", int_t);
+    idx = el_vars::add_variable(vars, "{plan.result_name}#index", int_t, el_vars::Written);
     el_vars::set_defined(vars, idx);
     len_var = el_vars::create_unique(vars, "par_len", int_t);
     el_vars::set_defined(vars, len_var);
     b_tp = par_result_borrows(vars, if el_types::base(ret) is TyText { el_types::with_deps(ret, []) } else { ret }, plan.elem_var, extras);
-    bv = el_vars::add_variable(vars, "_{plan.result_name}_par{plan.loop_nr}", b_tp);
+    bv = el_vars::add_variable(vars, "_{plan.result_name}_par{plan.loop_nr}", b_tp, el_vars::Made);
     if el_types::without_deps(el_vars::tp(vars, bv)) == el_types::without_deps(b_tp) {
       el_vars::set_type(vars, bv, b_tp);
     }

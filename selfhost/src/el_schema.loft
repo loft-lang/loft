@@ -9,6 +9,7 @@
 use ir;
 use el;
 use el_types;
+use el_diag;
 
 // One field's storage, as `finish_type` collects it.
 pub struct SizeAlign {
@@ -41,7 +42,9 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
     if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
-      el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+      if !el_diag::undefined_type(e, d) {
+        el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+      }
     }
     if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
       copy_unknown_fields(e, d);
@@ -63,7 +66,9 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
     if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
-      el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+      if !el_diag::undefined_type(e, d) {
+        el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+      }
     }
     if df.def_type == el::DT_FUNCTION || ((df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0)) && df.known_type == NO_TYPE) {
       copy_unknown_fields(e, d);
@@ -74,6 +79,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       register_enum(e, d#index);
     }
   }
+  recursive_structs(e, start_def);
   note_stored_ref_targets(e);
   synth_nullable_struct_fields(e);
   // A unit variant of a struct enum is a record too: its one field, `enum`, holds its ordinal.
@@ -487,7 +493,7 @@ fn register_enum(e: el::El, d: integer) {
 pub fn note_stored_ref_targets(e: el::El) {
   targets: vector<integer> = [];
   for d in e.b.data.definitions {
-    if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(d.name, "__closure_") {
+    if !(d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) || starts_with(ir::def_label(d), "__closure_") {
       continue;
     }
     for at in d.attributes {
@@ -636,6 +642,36 @@ pub fn fill_wrapper(e: el::El, d: integer) {
   }
 }
 
+// `Data::qualified_type_name`: definition `d`'s name qualified by the library its source was
+// loaded under — the most qualified spelling, ties alphabetical — else `src<N>::<name>`.  The
+// schema registers a second definition of a name under it (a program's struct named like a
+// closure record the compiler made, two libraries' structs of one name).
+fn qualified_type_name(e: el::El, d: integer) -> text {
+  def = el::def(e, d);
+  best = "";
+  for u in e.use_names {
+    if u.source != def.source || u.name == "" || u.name == "std" {
+      continue;
+    }
+    if best == "" || colons(u.name) > colons(best) || (colons(u.name) == colons(best) && u.name < best) {
+      best = u.name;
+    }
+  }
+  if best == "" { "src{def.source}::{def.name}" } else { "{best}::{def.name}" }
+}
+
+fn colons(t: text) -> integer {
+  n = 0;
+  i = 0;
+  while i + 1 < len(t) {
+    if t[i..i + 2] == "::" {
+      n += 1;
+    }
+    i += 1;
+  }
+  n
+}
+
 // `typedef::fill_database` for a plain struct: a schema type under the struct's name, each
 // stored attribute a field of its content type, in declaration order.
 // `typedef::lay_out_late`: a struct whose layout waited for pass 2 (a closure record's
@@ -723,10 +759,6 @@ fn fill_database(e: el::El, d: integer) {
     if schema_type(e, q) >= 0 && def.def_type == el::DT_ENUM_VALUE && el::def(e, def.parent).known_type != NO_TYPE {
       pq = "{e.b.types[el::def(e, def.parent).known_type].name}::{def.name}";
       q = if schema_type(e, pq) >= 0 { q } else { pq };
-    }
-    if schema_type(e, q) >= 0 {
-      el::refuse(e, "a struct named like a type the schema already has");
-      return;
     }
     reg = q;
   }
@@ -873,6 +905,61 @@ fn fill_database(e: el::El, d: integer) {
       }
     }
   }
+}
+
+// `typedef::fill_all`'s `@FR-T-Recursive` pass: a struct whose recursion runs through a non-null
+// out-of-line field has no finite value — every one contains another — so each such field of a
+// struct the program wrote is the program's error.  (An enum's other variants end its recursion,
+// so only a struct host is asked.)
+fn recursive_structs(e: el::El, start_def: integer) {
+  for d in 0..len(e.b.data.definitions) {
+    df = el::def(e, d);
+    if d < start_def || df.def_type != el::DT_STRUCT || starts_with(df.name, "__") || starts_with(df.name, "Self") || df.name.contains("<") {
+      continue;
+    }
+    for a in df.attributes {
+      ft = a.typedef[0] ?? ir::TyVoid;
+      if ft is TyOptional || !out_of_line(e, d, a#index) {
+        continue;
+      }
+      target = match el_types::base(ft) { TyReference { n: t } => t, _ => -1 };
+      if target < 0 || !reaches_present(e, target, d) {
+        continue;
+      }
+      tn = el::def(e, target).name;
+      el::diag_error(e, -1, "`{df.name}.{a.name}: {tn}` makes every {df.name} contain another {df.name} — make it `{tn}?`");
+    }
+  }
+}
+
+// `Data::reaches_through_present_fields`: does struct `from` reach `goal` through non-null struct
+// fields alone?  A nullable field or an enum on the way can end the recursion.
+fn reaches_present(e: el::El, from: integer, goal: integer) -> boolean {
+  seen: vector<integer> = [];
+  work: vector<integer> = [from];
+  next = 0;
+  while next < len(work) {
+    d = work[next]!;
+    next += 1;
+    if d == goal {
+      return true;
+    }
+    if seen.contains(d) || el::def(e, d).def_type != el::DT_STRUCT {
+      continue;
+    }
+    seen += [d];
+    for a in el::def(e, d).attributes {
+      ft = a.typedef[0] ?? ir::TyVoid;
+      if a.constant || ft is TyOptional || el_types::is_pointer(ft) {
+        continue;
+      }
+      match el_types::base(ft) {
+        TyReference { n: t } => { work += [t]; },
+        _ => {}
+      }
+    }
+  }
+  false
 }
 
 // `Data::field_is_out_of_line` (`@FR-L-OutOfLine`, @C159): attribute `a` of `d` is a record or

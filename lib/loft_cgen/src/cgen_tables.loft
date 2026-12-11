@@ -239,7 +239,7 @@ fn copy_table(x: Cx) -> text {
     file = if x.b.types[tp]!.name == "File" { 2 } else if holds_file(x.b.types, tp, []) { 1 } else { 0 };
     owns = if r.owns_heap { 1 } else { 0 };
     linked = if r.linked { 1 } else { 0 };
-    rows += ["    [{tp}] = {{ {head}, {owns}, {keys}, {linked}, {file} }},"];
+    rows += ["    [{tp}] = {{ {head}, {owns}, {keys}, {linked}, {file}, {r.enum_top} }},"];
   }
   out += "static const loft_tdesc loft_types[{max + 1}] = {{\n{rows.join("\n")}\n}};\n";
   out += "static const uint32_t loft_ntypes = {max + 1};\n";

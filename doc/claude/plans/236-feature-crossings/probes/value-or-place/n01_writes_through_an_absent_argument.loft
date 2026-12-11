@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Crossings the rules already settle).
+// A field write, an append and a compound write through a nullable parameter: an absent argument
+// stays absent (heap.md H-WriteNull), a present one is written.
+// TODAY: true true true | 5 [1,7]
+struct Pos { x: integer }
+operator plus(self: Pos, o: Pos) -> Pos { Pos { x: self.x + o.x } }
+fn setx(p: Pos?) { p.x = 5; }
+fn app(v: vector<integer>?) { v += [7]; }
+fn add(p: Pos?, o: Pos) { p += o; }
+fn main() {
+  n: Pos? = null; setx(n);
+  m: vector<integer>? = null; app(m);
+  k: Pos? = null; add(k, Pos { x: 3 });
+  a: Pos? = Pos { x: 1 }; setx(a);
+  b: vector<integer>? = [1]; app(b);
+  println("{n == null} {m == null} {k == null} | {a.x} {b}");
+}

@@ -62,8 +62,8 @@ pub fn record_copy_type(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer
     _ => {}
   }
   match e.p.nodes[rhs] {
-    SName { name: sn, member: sm } => {
-      w = if sm == "" { el_vars::var(vars, sn) } else { -1 };
+    SName { name: sn, member: sm, made: smade } => {
+      w = if sm == "" { el_vars::var(vars, sn, el_vars::node_kind(smade)) } else { -1 };
       dd = heap_def(el_vars::tp(vars, v));
       vd = if w >= 0 { heap_def(el_vars::tp(vars, w)) } else { -1 };
       if dd >= 0 && vd >= 0 && copies_as(e, dd, vd) && !(el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == vd) {
@@ -158,7 +158,7 @@ pub fn keyed_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> 
       if call || be == null {
         return -1;
       }
-      rv = match e.p.nodes[be!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+      rv = match e.p.nodes[be!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       rd = if rv < 0 { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
       fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
       ft = if fa < 0 { ir::TyVoid } else { el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid };
@@ -175,7 +175,7 @@ pub fn file_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> b
       if call || be == null {
         return false;
       }
-      rv = match e.p.nodes[be!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+      rv = match e.p.nodes[be!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       rd = if rv < 0 { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
       fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
       fa >= 0 && el_ex_pattern::is_file(e, el_types::base(el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid))
@@ -200,7 +200,7 @@ pub fn linked_tuple_record_member(e: el::El, vars: el_vars::Vars, target: intege
       if tpe == null {
         return false;
       }
-      v = match e.p.nodes[tpe!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+      v = match e.p.nodes[tpe!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       if v < 0 {
         return false;
       }
@@ -334,7 +334,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // its own minted (`OpClearVector`, `OpAppendVector`).
   // (From a FIELD's read, or a lambda's grown buffer: a copy of another vector local in a plain
   // function keeps its own store in Rust, the buffer filled at the tail.)
-  if !e.first_pass && (field_read || starts_with(el::def(e, e.context).name, "n___lambda_")) && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
+  if !e.first_pass && (field_read || starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_")) && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
     bnm = el_types::elem_name(e, elm);
     brec = match el_types::base(elm) {
       TyReference { n } => el::def(e, n).known_type,
@@ -641,7 +641,7 @@ fn arm_bind_stores(e: el::El, vars: el_vars::Vars, node: ir::Node, var_nr: integ
             } else {
               for a in args {
                 match el_ir::unspan(a) {
-                  NdVar { n: b } => if el_vars::is_compiler_generated(vars, b) && starts_with(el_vars::name_of(vars, b), "__ref_") && el_types::base(el_vars::tp(vars, b)) is TyVector && !out.contains(b) {
+                  NdVar { n: b } => if el_vars::is_compiler_generated(vars, b) && starts_with(el_vars::label(vars, b), "__ref_") && el_types::base(el_vars::tp(vars, b)) is TyVector && !out.contains(b) {
                     out += [b];
                     break;
                   },
@@ -813,7 +813,7 @@ pub fn empty_cast_bind(e: el::El, vars: el_vars::Vars, n: integer, op: text, tar
   if e.cast_decls.contains(n) {
     return name;
   }
-  if e.first_pass && vars.names[name] == null {
+  if e.first_pass && el_vars::var(vars, name, el_vars::Written) < 0 {
     e.cast_decls += [n];
     return name;
   }
@@ -886,7 +886,7 @@ pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target:
   if !discharge && (el_types::base(ftp) is TyVector || el_types::is_collection(el_types::base(ftp))) {
     vars.field_places += [pl];
   }
-  e.p.nodes += [SName { at: at, name: el_vars::name_of(vars, pl), member: "" }];
+  e.p.nodes += [SName { at: at, name: el_vars::name_of(vars, pl), member: "", made: el_vars::made(vars, pl) }];
   through = len(e.p.nodes) - 1;
   e.p.nodes += [SMember { at: at, e: through, name: field, args: [], call: false }];
   w = el_ex_place::place_assignment(e, vars, op, len(e.p.nodes) - 1, rhs);
@@ -896,7 +896,7 @@ pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target:
   // (An element the write makes through the place borrows what the place views, not the
   // place: `_elm_N: ref(Pt)["c"]`.)
   for pv in vars.vars {
-    if starts_with(pv.name, "_elm_") && el_types::deps(pv.type_def[0] ?? ir::TyVoid) == [pl] {
+    if starts_with(own::label_of(pv), "_elm_") && el_types::deps(pv.type_def[0] ?? ir::TyVoid) == [pl] {
       el_vars::set_var_type(vars, pv#index, el_types::with_deps(pv.type_def[0] ?? ir::TyVoid, el_types::deps(s.tp)));
     }
   }

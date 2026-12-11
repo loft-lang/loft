@@ -207,6 +207,21 @@ fn formatter_spaces_bitwise_operators_and_keeps_closure_bars_tight() {
     assert_eq!(out, Value::Text(want.into()));
 }
 
+/// `@FR-Op-Order` — the three-way comparison `<=>` is one operator, spaced as a comparison is
+/// (`a <=> b`), whatever spacing it was written with.  The formatter read `<=` then `>` and wrote
+/// `a <= > b`, which does not compile (@PLN236 P5-T1).
+#[test]
+fn formatter_keeps_the_three_way_comparison_one_operator() {
+    let src = fa::read_to_string("tools/fmt/whole.loft").expect("formatter source");
+    let mut p = Program::from_source(&src).expect("formatter compiles");
+    let input = "fn f(a: integer, b: integer) -> integer {\n  c = a <=> b;\n  d = a<=>b;\n  e = a <= b;\n  c + d\n}\n";
+    let want = "fn f(a: integer, b: integer) -> integer {\n  c = a <=> b;\n  d = a <=> b;\n  e = a <= b;\n  c + d\n}\n";
+    let out = p
+        .call("format", &[Value::Text(input.into())])
+        .expect("format runs");
+    assert_eq!(out, Value::Text(want.into()));
+}
+
 /// `@FR-N-Present` beside the closure bars: a postfix `!` hugs the value it discharges and what
 /// follows spaces as after any value (`v[0]! | 1`, `x! * 2`), a prefix `!` hugs its operand, and a
 /// closure's bars still hug their parameters when its body ends in a discharge (`|i| v[i]!`).

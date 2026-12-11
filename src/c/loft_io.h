@@ -1108,14 +1108,33 @@ static int64_t loft_read_file_in(loft_cx *cx, loft_ref f, int64_t n, int text, i
         return -1;
     }
     loft_path_free(cx, path);
-    size_t want = n < 0 ? 0 : (size_t) n;
-    *out = buf && want + 1 <= cap ? buf : (uint8_t *) malloc(want + 1);
-    if (!*out) { fputs("loft: out of memory\n", stderr); abort(); }
+    /* The buffer grows with the bytes that arrive, never to the count asked for: a count read
+     * from the file itself (a length prefix) asks for what it likes, and what the file holds
+     * bounds what is kept (State::read_file). */
+    uint64_t want = n < 0 ? 0 : (uint64_t) n;
+    if (want > (uint64_t) SIZE_MAX - 1) want = (uint64_t) SIZE_MAX - 1;
     size_t got = 0;
-    if (text || n >= width) {
-        got = loft_fh_read(cx, h, *out, want, next);
-        if (!text && got < want) got = 0;
+    if (buf && want + 1 <= cap) {
+        *out = buf;
+        if (text || n >= width) got = loft_fh_read(cx, h, *out, (size_t) want, next);
+    } else {
+        size_t room = want < 65536 ? (size_t) want : 65536;
+        *out = (uint8_t *) malloc(room + 1);
+        if (!*out) { fputs("loft: out of memory\n", stderr); abort(); }
+        while (text || n >= width) {
+            size_t ask = room - got;
+            size_t r = loft_fh_read(cx, h, *out + got, ask, next + (loft_word) got);
+            got += r;
+            if (r < ask || got >= want) break;
+            size_t more = room * 2;
+            if (more > want || more < room) more = (size_t) want;
+            uint8_t *grown = (uint8_t *) realloc(*out, more + 1);
+            if (!grown) { fputs("loft: out of memory\n", stderr); abort(); }
+            *out = grown;
+            room = more;
+        }
     }
+    if (!text && got < want) got = 0;
     loft_file_put(cx, h);
     loft_file_set_long(cx, f, 16, next + (int64_t) got);
     return (int64_t) got;
@@ -1731,7 +1750,10 @@ static void loft_unmap(void *bytes, size_t n) {
  * read_bytes reads it; so is every file where there is no mmap.  Windows maps it too, as the
  * interpreter's `memmap2` does there: read into a store of its own instead, the bytes reached a
  * library call beside a vector of another store through that other store (`Stores::bridge_args`
- * copies a FOREIGN vector into the store the library is handed, and only a foreign one). */
+ * copies a FOREIGN vector into the store the library is handed, and only a foreign one).
+ * The mapping trusts other programs not to change the file while the vector lives (@C197).
+ * It is shared, as `memmap2` maps it: a read of a page the file no longer holds then faults on
+ * every POSIX host, where a private map on macOS goes on answering the bytes it already read. */
 static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
 #if defined(_WIN32)
     char *path = loft_resolve(cx, raw);
@@ -1774,7 +1796,7 @@ static loft_ref loft_file_map(loft_cx *cx, loft_str raw) {
         return loft_read_bytes(cx, raw);
     }
     size_t n = (size_t) st.st_size;
-    void *map = mmap(0, n, PROT_READ, MAP_PRIVATE, fd, 0);
+    void *map = mmap(0, n, PROT_READ, MAP_SHARED, fd, 0);
     close(fd);
     if (map == MAP_FAILED) return loft_ref_null(cx);
 #endif

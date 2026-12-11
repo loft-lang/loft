@@ -5195,8 +5195,10 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  `LOFT_NO_MOVE_CHILD=1`; guard
                  `loft-suite/rules/binding/B-OutOfLine/an-unlink-moves-and-a-literal-is-built-in-its-child.loft`.
 
-  (R-NoThreads)  a C unit that runs no `par` loop on threads (`loft_par_run`) and reaches no
-                 engine kernel — the two ways loft code runs on a second thread — is
+  (R-NoThreads)  a C unit that runs no `par` loop on threads (`loft_par_run`), reaches no
+                 engine kernel, and renders or typed-reads no type that nests (a deep walk
+                 continues on a fresh thread stack, `loft_deep_call`) — the three ways loft
+                 code runs on a second thread — is
                  compiled with `LOFT_NO_THREADS`: it starts no thread and links no thread
                  library (`LOFT_THREADS` stays undefined, `loft_cc.h`).  Its loft code runs on
                  one thread either way, so nothing observable changes.  Switch
@@ -5935,7 +5937,9 @@ answered here rather than decided in the code.
                  of an inner call `f(…, d, …)` that is handed B too and is safe for d.
                  That inner hand-off — the COMPOSITION, `tick(score(d))` — holds at every
                  call, rebind or not: where f answers its buffer on every exit, g is safe
-                 with its parameter as its buffer, nothing before f names B and no other
+                 with its parameter as its buffer and its result is no view of a
+                 parameter (a view the caller copies out leaves f's result, which is the
+                 caller's store, to its own free — O-Buffer), nothing before f names B and no other
                  argument of f or g reads B or f's result, f fills B and g updates it in
                  place, one copy of the record where there were two.  The CHILD clause
                  holds at every call too: inside a literal built into B, a call whose

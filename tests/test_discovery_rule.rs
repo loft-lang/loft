@@ -9,20 +9,15 @@
 //! * a file that marks a function `#test` has said which functions are tests, so the
 //!   marked ones are the whole set and every helper beside them is a helper, whatever
 //!   its name (C23-R10);
-//! * for this release, a file that marks none but names a `test_*` runs those, each with
-//!   `test-by-name` advice;
-//! * a file that names NONE keeps arity — every zero-parameter function runs, `main`
-//!   included, and a parameter is the only way to say "not an entry point" (loft#1010).
+//! * a name means nothing: a file that marks none keeps arity — every zero-parameter
+//!   function runs, `test_*` or not and `main` included, and a parameter is the only way to
+//!   say "not an entry point" (loft#1010).
 //!
 //! The counted total is the half a loft file cannot check about itself:
 //! `tests/scripts/1010-test-runner-discovery.loft` says so in its own header, and
 //! predicted that a move to a name-based rule would leave it passing — which is what
 //! happened, and why the count is asserted from out here instead. The `(N fns: …)` line
 //! is the cheapest reading of the rule there is.
-//!
-//! The underscore matters and nothing reports it: `testify`, or a function called exactly
-//! `test`, beside a `test_*` is not a test — the run says `ok` having never called it. A
-//! camel-case `testDouble` cannot reach that trap, because loft refuses the NAME.
 
 use loft::file_access as fa;
 use std::path::{Path, PathBuf};
@@ -80,6 +75,9 @@ fn test() { println(\"BARE_TEST RAN\"); }
 fn test_the_only_one() { assert(1 + 1 == 2, \"the named test runs\"); }
 ";
 
+/// What `NAMED` runs: all four of its functions, none of them for its name.
+const NAMED_SET: &str = "4 fns: helper_that_is_not_a_test, testify, test, test_the_only_one";
+
 const MARKED: &str = "\
 fn test_data() -> integer { println(\"HELPER RAN\"); 7 }
 fn setup() { println(\"SETUP RAN\"); }
@@ -93,33 +91,23 @@ fn second_entry() { println(\"SECOND RAN\"); }
 fn opted_out(unused: integer) { println(\"PARAM RAN\"); assert(unused < 0, \"must not run\"); }
 ";
 
+/// C23-R10 — the name gives nothing: an unmarked `test_*` beside a helper, `testify` and a
+/// function called exactly `test` all run, as every zero-parameter function of a file that
+/// marks none does, and nothing is said about the name.
 #[test]
-fn one_test_underscore_makes_the_rest_helpers() {
+fn a_name_makes_no_test() {
     let report = run_tests("named", NAMED, &[]);
     assert_eq!(
         ran_set(&report),
-        "1 fn: test_the_only_one",
-        "a file naming a `test_*` runs only those:\n{report}"
+        NAMED_SET,
+        "a file that marks none runs every zero-parameter function:\n{report}"
     );
-    assert!(
-        !report.contains("HELPER RAN"),
-        "the helper beside a `test_*` must not run:\n{report}"
-    );
-    // The silent half: without the underscore it is not a test, and nothing says so.
-    // (A camel-case spelling like `testDouble` cannot reach this — loft refuses it as a
-    // function name, so lower-case near-misses are the whole hazard.)
-    assert!(
-        !report.contains("NO_UNDERSCORE RAN"),
-        "`testify` has no underscore and is not a test:\n{report}"
-    );
-    assert!(
-        !report.contains("BARE_TEST RAN"),
-        "a function called exactly `test` is not a `test_*` either:\n{report}"
-    );
-    assert!(
-        report.contains("test result: ok."),
-        "and the run still reports ok, which is why this is worth a guard:\n{report}"
-    );
+    for ran in ["HELPER RAN", "NO_UNDERSCORE RAN", "BARE_TEST RAN"] {
+        assert!(
+            report.contains(ran),
+            "`{ran}`: the name decides nothing:\n{report}"
+        );
+    }
 }
 
 #[test]
@@ -133,19 +121,6 @@ fn a_mark_makes_the_rest_helpers_whatever_their_name() {
     assert!(
         !report.contains("SETUP RAN"),
         "a helper beside a marked test must not run:\n{report}"
-    );
-    assert!(
-        !report.contains("test-by-name"),
-        "a file that marks its tests draws no advice:\n{report}"
-    );
-}
-
-#[test]
-fn a_test_by_name_still_runs_this_release_and_says_so() {
-    let report = run_tests("by_name", NAMED, &[]);
-    assert!(
-        report.contains("test-by-name") && report.contains("`test_the_only_one`"),
-        "an unmarked `test_*` that runs as a test says so:\n{report}"
     );
 }
 
@@ -177,7 +152,7 @@ fn the_native_entry_point_runs_the_same_set() {
         return;
     }
     for (case, source, want) in [
-        ("named_native", NAMED, "1 fn: test_the_only_one"),
+        ("named_native", NAMED, NAMED_SET),
         ("marked_native", MARKED, "1 fn: reads_the_helper"),
         (
             "unnamed_native",

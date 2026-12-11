@@ -146,7 +146,7 @@ pub fn site_temp(e: el::El, vars: el_vars::Vars, family: text, site: integer, t:
       // port: variables/mod.rs site_temp (`@FR-O-Borrow-Final`: adopt pass 2's borrows at same shape)
       full = e.subject_names[k#index] ?? "";
       el_vars::adopt_remint_deps(vars, full, t);
-      return el_vars::add_variable(vars, full, t);
+      return el_vars::add_variable(vars, full, t, el_vars::Made);
     }
   }
   -1
@@ -320,7 +320,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     // `["w"]` — but not a store a literal argument minted for the call, `__vdb_N`.)
     // (And it is held never nullable, as any held subject is.)
     if view_call {
-      ht = el_types::with_deps(el_types::base(ht), [for hd2 in el_types::deps(ht) if hd2 >= len(vars.vars) || !starts_with(el_vars::name_of(vars, hd2), "__vdb_") { hd2 }]);
+      ht = el_types::with_deps(el_types::base(ht), [for hd2 in el_types::deps(ht) if hd2 >= len(vars.vars) || !starts_with(el_vars::label(vars, hd2), "__vdb_") { hd2 }]);
     }
     held = match_subject(e, vars, ht);
     el_vars::set_defined(vars, held);
@@ -687,7 +687,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           for vx in outside_deps(e, b.code, el_types::deps(b.tp)) {
             // (The first pass joins the arms' borrows of program locals and parameters only — a
             // call's own hidden buffer, `__ref_N`, keeps the first arm's.)
-            if !vjoined.contains(vx) && (!e.first_pass || vx >= 0 && vx < len(vars.vars) && !starts_with(el_vars::name_of(vars, vx), "_")) {
+            if !vjoined.contains(vx) && (!e.first_pass || vx >= 0 && vx < len(vars.vars) && !starts_with(el_vars::label(vars, vx), "_")) {
               vjoined += [vx];
             }
           }
@@ -2203,7 +2203,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     out = fixed_arms;
     result = if nullable || result is TyOptional { ir::TyOptional { inner: rt } } else { rt };
   }
-  if len(vars.cursor) == 0 && starts_with(el::def(e, e.context).name, "n___lambda_") && !bind && is_tail_match && el_types::base(result) is TyReference {
+  if len(vars.cursor) == 0 && starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") && !bind && is_tail_match && el_types::base(result) is TyReference {
     lam_nullable = false;
     lam_arms: vector<SMArm> = [];
     for a in out {

@@ -397,7 +397,7 @@ fn handed_temps(data: &Data, val: &Value, temp: &impl Fn(u16) -> bool, out: &mut
         Value::Call(d, args) => {
             for (a, arg) in data.def(*d).attributes().iter().zip(args) {
                 if let Value::Var(v) = arg.unspan()
-                    && a.name.starts_with("__retbuf")
+                    && a.label().starts_with("__retbuf")
                     && temp(*v)
                 {
                     out.push(*v);

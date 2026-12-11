@@ -33,7 +33,7 @@ impl Parser {
             // `sizeof(T)` inside a generic: `T` is the type variable, whose placeholder no source
             // can spell (`T#1`), so the bare name resolved nowhere and was read as an unknown
             // variable (loft#2054).
-            if self.vars.var(&id) == u16::MAX
+            if self.vars.var(crate::variables::VarName::written(&id)) == u16::MAX
                 && self.data.def_nr(&id) == u32::MAX
                 && self.data.is_type_var_spelling(&id)
                 && let Some(tp) = self.parse_type(u32::MAX, &id, false)
@@ -231,7 +231,7 @@ impl Parser {
         } else {
             self.lexer.has_identifier().is_some_and(|id| {
                 let d_nr = self.data.def_nr(&id);
-                self.vars.var(&id) == u16::MAX
+                self.vars.var(crate::variables::VarName::written(&id)) == u16::MAX
                     && d_nr != u32::MAX
                     && matches!(
                         self.data.def_type(d_nr),

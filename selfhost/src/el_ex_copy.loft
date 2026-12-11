@@ -338,7 +338,7 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
     // views a local: copied with the branch.
     NdTupleGet { var: tgv, idx: tgi } => {
       tm = match el_vars::tp(vars, tgv) { TyTuple { elems: tge } => tge[tgi] ?? ir::TyVoid, _ => ir::TyVoid };
-      if starts_with(el_vars::name_of(vars, tgv), "__tp_") && heap_def(tm) >= 0 && !(tm is TyOptional) { 1 } else { -1 }
+      if starts_with(el_vars::label(vars, tgv), "__tp_") && heap_def(tm) >= 0 && !(tm is TyOptional) { 1 } else { -1 }
     },
     NdIf { cond: _, t, f } => {
       a = branch_view_leaves(e, vars, t, bound);
@@ -369,7 +369,7 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
         return 0;
       }
       // A work ref is `Bind` with `substitute` (the buffer takes its place): not this copy.
-      vn = el_vars::name_of(vars, v);
+      vn = el_vars::label(vars, v);
       if starts_with(vn, "__ref_") || starts_with(vn, "__rref_") {
         return -1;
       }
@@ -417,6 +417,13 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
   for a in el::def(e, e.context).attributes {
     if !a.hidden && heap_def(a.typedef[0]) == td {
       p = el_vars::var(vars, a.name);
+      // `@FR-F-ParamValue` — during the parse a value-struct parameter's name names its
+      // shadow; the parameter is the one it stands for.
+      for sh in vars.promoted_shadows {
+        if sh == p {
+          p = vars.promoted_params[sh#index];
+        }
+      }
       if p >= 0 && vars.vars[p].argument {
         params += [p];
       }
@@ -425,9 +432,9 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
   if len(params) == 0 {
     return ops;
   }
-  viewers = params;
+  viewers: vector<integer> = [];
   for p in params {
-    for w in store_viewers(vars, p) {
+    for w in param_record_readers(vars, p) {
       if !viewers.contains(w) {
         viewers += [w];
       }
@@ -491,7 +498,7 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
           }
           if reads {
             tp = el::def(e, def_nr).attributes[len(args) - 1]!.typedef[0];
-            tmp = el_vars::add_variable(vars, "__stg_p2_{el_vars::count(vars)}", tp);
+            tmp = el_vars::add_variable(vars, "__stg_p2_{el_vars::count(vars)}", tp, el_vars::Made);
             staged += [el_ir::v_set(tmp, args[-1])];
             x = ir::NdCall { def_nr: def_nr, args: args[..-1] + [ir::NdVar { n: tmp }] };
           }
@@ -559,6 +566,26 @@ pub fn dep_closure(vars: el_vars::Vars, start: integer) -> vector<integer> {
     }
   }
   seen
+}
+
+// `Function::param_record_readers` (`@FR-R-Rebind`, `@FR-F-ParamValue`): `p`, its store viewers,
+// and a shadow of `p` with its viewers — the shadow's reads are `p`'s record's once the drop pass
+// removes the copy.
+pub fn param_record_readers(vars: el_vars::Vars, p: integer) -> vector<integer> {
+  readers = store_viewers(vars, p);
+  if !readers.contains(p) {
+    readers += [p];
+  }
+  for sh in vars.promoted_shadows {
+    if vars.promoted_params[sh#index] == p {
+      for w in store_viewers(vars, sh) + [sh] {
+        if !readers.contains(w) {
+          readers += [w];
+        }
+      }
+    }
+  }
+  readers
 }
 
 // `Function::store_viewers`: every other variable that may view the store `root` reaches — one
@@ -1186,7 +1213,7 @@ pub fn returned_local(vars: el_vars::Vars, tail: ir::Node) -> integer {
 // The literal backing (`__vdb_N`) a vector local lives in — its one dep — or -1.
 pub fn literal_backing(vars: el_vars::Vars, v: integer) -> integer {
   ds = el_types::deps(el_vars::tp(vars, v));
-  if len(ds) == 1 && starts_with(el_vars::name_of(vars, ds[0]), "__vdb_") { ds[0] } else { -1 }
+  if len(ds) == 1 && starts_with(el_vars::label(vars, ds[0]), "__vdb_") { ds[0] } else { -1 }
 }
 
 // `ref_return` at the body tail of a function returning a plain vector through its hidden
@@ -1223,7 +1250,7 @@ pub fn views_a_local(vars: el_vars::Vars, v: integer) -> boolean {
       if d < 0 || d >= len(vars.vars) || work.contains(d) || vars.vars[d].argument {
         continue;
       }
-      nm = el_vars::name_of(vars, d);
+      nm = el_vars::label(vars, d);
       if !(starts_with(nm, "__vdb_") || starts_with(nm, "__ref_")) {
         return true;
       }

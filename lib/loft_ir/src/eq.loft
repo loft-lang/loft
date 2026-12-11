@@ -102,6 +102,17 @@ pub fn eq_content(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer)
   true
 }
 
+// A nested pair: a base value compared at once, any other left to `eq_content`'s loop, so data
+// of any depth takes no stack per level (`@FR-F-Render-Child`).  Equality has no order, so the
+// pairs may be compared in any.
+fn nested(x: crt::Pos, y: crt::Pos, tp: integer, st: EqState) -> boolean {
+  if tp <= 6 && x.r != 0 && y.r != 0 && x != y {
+    return base(x, y, tp);
+  }
+  st.kids += [Pair { x: x, y: y, tp: tp }];
+  true
+}
+
 // The element `i` of `size` bytes of the vector at `at`.
 fn element(at: crt::Pos, size: integer, i: integer) -> crt::Pos {
   crt::vec_pos(at.s, at.r, at.p, size, i)
@@ -136,7 +147,7 @@ fn keyed(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, on: integer, arg: int
     if ea.r == 0 || eb.r == 0 {
       return ea.r == 0 && eb.r == 0;
     }
-    if !walk(ts, ea, eb, content, st) {
+    if !nested(ea, eb, content, st) {
       return false;
     }
   }
@@ -263,7 +274,7 @@ fn walk(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer, st: EqSta
       }
       size = ts[content]!.size;
       for i in 0..n {
-        if !walk(ts, element(x, size, i), element(y, size, i), content, st) {
+        if !nested(element(x, size, i), element(y, size, i), content, st) {
           return false;
         }
       }
@@ -289,7 +300,7 @@ fn walk(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer, st: EqSta
         return false;
       }
       for i in 0..len(xa) / 3 {
-        if !walk(ts, listed(xa, i), listed(xb, i), content, st) {
+        if !nested(listed(xa, i), listed(xb, i), content, st) {
           return false;
         }
       }
@@ -338,7 +349,7 @@ fn fields_eq(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, fields: vector<ir
       if !reference(ts, a, c, f.target, st) {
         return false;
       }
-    } else if !walk(ts, a, c, f.content, st) {
+    } else if !nested(a, c, f.content, st) {
       return false;
     }
   }
@@ -358,5 +369,5 @@ fn reference(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, target: integer, 
     }
   }
   st.pairs += [Pair { x: a, y: c, tp: target }];
-  walk(ts, a, c, target, st)
+  nested(a, c, target, st)
 }

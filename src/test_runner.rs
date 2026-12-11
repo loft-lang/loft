@@ -2265,7 +2265,7 @@ pub(crate) fn run_tests(
                 // silently count only the free functions — `arguments` reported 4 of
                 // its 21 that way.  Lambdas are generated, not written, so they are not
                 // the author's to cover.
-                if def.name.starts_with("n___lambda_") {
+                if def.label().starts_with("n___lambda_") {
                     continue;
                 }
                 let Some((_kind, shown)) = loft::api_surface::classify(&clean_data, d_nr) else {

@@ -558,8 +558,8 @@ fn gen() -> iterator<P> { yield P { k: \"b\", v: 2 }; }
 fn mkp() -> P { P { k: \"m\", v: 9 } }
 fn main() {
   it = gen();
-  a = \"{(next(it) ?? mkp()).k}\";
-  s = \"{(next(it) ?? mkp()).k}\";
+  a = \"{(it#next ?? mkp()).k}\";
+  s = \"{(it#next ?? mkp()).k}\";
   println(\"{a}{s}\");
 }
 ";
