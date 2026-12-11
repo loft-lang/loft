@@ -1,0 +1,86 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index ed1c983f..fbacea1a 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -5981,6 +5981,52 @@ use a separate collection or add after the loop"
+         skip_validate: bool,
+     ) -> Type {
+         self.assign_value_deps = None;
++        if !self.first_pass
++            && std::env::var_os("LOFT_VP_CENSUS").is_some()
++            && let Value::Var(tv) = to.unspan()
++            && self.vars.exists(*tv)
++        {
++            let tv = *tv;
++            let tp = self.vars.tp(tv).clone();
++            let link = matches!(tp, Type::RefVar(_));
++            let hidden = self
++                .data
++                .def(self.context)
++                .attributes()
++                .iter()
++                .any(|a| a.hidden && self.vars.var(&a.name) == tv);
++            let declared = self
++                .data
++                .def(self.context)
++                .attributes()
++                .iter()
++                .any(|a| !a.hidden && self.vars.var(&a.name) == tv);
++            let kind = if hidden {
++                ""
++            } else if self.vars.is_argument(tv) && !declared {
++                ""
++            } else if self.vars.is_argument(tv) {
++                if link { "linkparam" } else { "param" }
++            } else if self.vars.is_active_loop_var(tv) {
++                "loopvar"
++            } else if self.vars.pattern_captures.contains(&tv) {
++                "capture"
++            } else {
++                ""
++            };
++            if !kind.is_empty() {
++                let at = self.lexer.at();
++                eprintln!(
++                    "VPCENSUS\tassign:{kind}:{}\t{}\t{}\t{}:{}\t{}",
++                    if op == "=" { "set" } else { "compound" },
++                    self.data.def(self.context).name,
++                    self.vars.name(tv),
++                    at.0,
++                    at.1,
++                    format!("{tp:?}").chars().take(30).collect::<String>().replace(['\t', '\n'], " ")
++                );
++            }
++        }
+         // loft#2441 — a field the variants lay out at different offsets is READ through the
+         // tag-switching getter (`variant_field_getter`); a write has no such route, so it is
+         // refused rather than landing in another field's bytes.
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index 82e29202..54ee1b23 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -7360,7 +7360,13 @@ impl Parser {
+                 .any(|a| a.hidden && self.vars.var(&a.name) == v_nr)
+     }
+ 
++    #[track_caller]
+     pub(crate) fn ensure_rebind_witness(&mut self, param: u16) -> u16 {
++        if std::env::var_os("LOFT_VP_CENSUS").is_some() {
++            let at = self.lexer.at();
++            let c = std::panic::Location::caller();
++            eprintln!("VPCENSUS\tparam-rebind@{}:{}\t{}\t{}\t{}:{}", c.file().rsplit('/').next().unwrap_or(""), c.line(), self.data.def(self.context).name, self.vars.name(param), at.0, at.1);
++        }
+         if let Some(orig) = self.vars.rebind_orig(param) {
+             return orig;
+         }
+@@ -8716,6 +8722,10 @@ impl Parser {
+         {
+             return;
+         }
++        if std::env::var_os("LOFT_VP_CENSUS").is_some() {
++            let at = self.lexer.at();
++            eprintln!("VPCENSUS\tloopvar-rebind\t{}\t{}\t{}:{}", self.data.def(self.context).name, self.vars.name(v), at.0, at.1);
++        }
+         // `LOFT_NO_LOOP_REBIND_ABSENT=1` binds a value that may be absent, and a dense value
+         // rebound to a variable walking a `vector<S?>`, directly — the bisect step for the
+         // tagged and the guarded rebinds below.
