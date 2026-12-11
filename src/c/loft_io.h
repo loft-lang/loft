@@ -1114,7 +1114,7 @@ static int64_t loft_read_file_in(loft_cx *cx, loft_ref f, int64_t n, int text, i
         if (!*out) { fputs("loft: out of memory\n", stderr); abort(); }
         while (text || n >= width) {
             size_t ask = room - got;
-            size_t r = loft_fh_read(cx, h, *out + got, ask, next + (int64_t) got);
+            size_t r = loft_fh_read(cx, h, *out + got, ask, next + (loft_word) got);
             got += r;
             if (r < ask || got >= want) break;
             size_t more = room * 2;

@@ -1202,11 +1202,11 @@ static void loft_text_sub_range(loft_cx *cx, loft_str v, int32_t from, int32_t t
 /* A slice offset narrowed for loft_text_sub_range (state::text::text_offset): a text holds fewer
  * than 2^31 bytes, so an offset past either end means that end and is clamped before it
  * narrows; INT32_MIN (the one-character slice's `till`) and the null offset narrow as before. */
-static int32_t loft_text_off(int64_t v) {
-    if (v == (int64_t) INT32_MIN) return INT32_MIN;
+static int32_t loft_text_off(loft_word v) {
+    if (v == (loft_word) INT32_MIN) return INT32_MIN;
     if (v == INT64_MIN) return 0;
-    if (v > (int64_t) INT32_MAX) return INT32_MAX;
-    if (v < (int64_t) INT32_MIN + 1) return INT32_MIN + 1;
+    if (v > (loft_word) INT32_MAX) return INT32_MAX;
+    if (v < (loft_word) INT32_MIN + 1) return INT32_MIN + 1;
     return (int32_t) v;
 }
 
@@ -1227,13 +1227,13 @@ LOFT_TEXT_SUB_INLINE loft_str loft_text_sub(loft_cx *cx, loft_str v, int64_t fro
 
 static loft_int loft_text_slice_start(loft_cx *cx, loft_str v, loft_int from_in, loft_int till_in) {
     int32_t s, e;
-    loft_text_sub_range(cx, v, loft_text_off((int64_t) from_in), loft_text_off((int64_t) till_in), &s, &e);
+    loft_text_sub_range(cx, v, loft_text_off((loft_word) from_in), loft_text_off((loft_word) till_in), &s, &e);
     return (loft_int) s;
 }
 
 static loft_int loft_text_slice_end(loft_cx *cx, loft_str v, loft_int from_in, loft_int till_in) {
     int32_t s, e;
-    loft_text_sub_range(cx, v, loft_text_off((int64_t) from_in), loft_text_off((int64_t) till_in), &s, &e);
+    loft_text_sub_range(cx, v, loft_text_off((loft_word) from_in), loft_text_off((loft_word) till_in), &s, &e);
     return (loft_int) e;
 }
 

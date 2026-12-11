@@ -476,16 +476,16 @@ static int64_t loft_pw_out_of(loft_cx *cx, int32_t from, int64_t span) {
 /* `Stores::narrow_fits`: whether `n` fits the narrow encoding of `t`.  A value read from a
  * document has no author to name its fallback (`@FR-L-Narrow-Spare`), so a walker reads one that
  * does not fit as a misfit, as it reads a string in that field.  The wide null fits every width. */
-static int loft_pw_fits(loft_cx *cx, const loft_ptype *t, int64_t n) {
+static int loft_pw_fits(loft_cx *cx, const loft_ptype *t, loft_word n) {
     if (n == INT64_MIN) return 1;
     int narrow = n > INT32_MIN && n <= INT32_MAX;
     switch (t->kind) {
     /* The nullable byte spends its top code on null. */
-    case LOFT_P_BYTE: return narrow && n >= t->min && n <= (int64_t) t->min + (t->nullable ? 254 : 255);
-    case LOFT_P_SHORT: return narrow && n >= t->min && n <= (int64_t) t->min + 65534;
-    case LOFT_P_SHORTRAW: return narrow && n >= t->min && n <= (int64_t) t->min + 65535;
+    case LOFT_P_BYTE: return narrow && n >= t->min && n <= (loft_word) t->min + (t->nullable ? 254 : 255);
+    case LOFT_P_SHORT: return narrow && n >= t->min && n <= (loft_word) t->min + 65534;
+    case LOFT_P_SHORTRAW: return narrow && n >= t->min && n <= (loft_word) t->min + 65535;
     case LOFT_P_NINT: return narrow && n >= t->min;
-    default: return n >= t->min && n <= (int64_t) 0xFFFFFFFFu && !(t->nullable && n == (int64_t) 0xFFFFFFFFu);
+    default: return n >= t->min && n <= (loft_word) 0xFFFFFFFFu && !(t->nullable && n == (loft_word) 0xFFFFFFFFu);
     }
 }
 static void loft_pw_narrow(loft_cx *cx, const loft_ptype *t, int64_t n, loft_ref to) {
