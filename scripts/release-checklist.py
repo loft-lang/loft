@@ -1622,7 +1622,9 @@ def build_items(version: str, network: bool) -> list[tuple[str, list[Item]]]:
             "M-perf-pass",
             "Performance pass — loft AND its libraries, routines pull their weight",
             "make speed; per library: python3 bench/compare.py   # the drawing library's "
-            "bench/ is the model (loft#1426); @PLN158 adopts it as the standard",
+            "bench/ is the model (loft#1426); @PLN158 adopts it as the standard\n"
+            "make alloc-census ARGS='--libs --horizon 64'   # what each routine asks of the "
+            "OS heap once warm (plans/244)",
             "the BAR is read by `bench/stats.py` (the C ship lane against the Rust twin, the "
             "perf portal), and an open `D-perf-*` deviation blocks through `A-deviations` — so "
             "this is the READ of what is left over the bar and why.  "
@@ -1634,7 +1636,12 @@ def build_items(version: str, network: bool) -> list[tuple[str, list[Item]]]:
             "bench.loft` with `LOFT_NO_NATIVE_LIBS=1` for library routines (a used library "
             "is a cdylib the sampler cannot enter), `make profile PROFILE_FLAGS=--engine` "
             "for the native side — a slow routine whose profile matches its reference's hot "
-            "loop is an engine-class finding (file it, like loft#1426), not a library bug",
+            "loop is an engine-class finding (file it, like loft#1426), not a library bug.  "
+            "MEMORY: the allocation census holds every bench routine, the published "
+            "libraries' included, to NASA/JPL rule 3 — once warm, no call reaches the OS "
+            "heap (`clean`) — and `--horizon 64` to a loop that holds no more after 64 ops "
+            "than after 2.  A routine that left `clean` since the last release, or a row "
+            "in `alloc_steady.raised.tsv` whose reason no longer holds, is read here",
             cadence="mid pre",
             report=True,
         ),
