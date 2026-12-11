@@ -22,6 +22,11 @@ Each is one function, `render_enum`, called for the `{` that follows `enum Name`
 | **B** | an enum whose variants all have no fields, and that holds no comment, is packed to the width like a vector of scalars; any other enum is A |
 | **C** | inside any enum, a run of variants with no fields is packed to the width; a variant with fields, and a comment, takes its own line |
 | **D** | the whole definition on one line when it fits and holds no comment; otherwise A |
+| **E** | on one line when it has at most *N* variants, each with at most *M* fields, holds no comment, and fits; otherwise A |
+
+E is the owner's shape for an inline rule ([validation.md § Rulings](validation.md#rulings-the-owner-makes)):
+what the container holds and how many, and then that it fits — never that it fits alone.
+It was built with *N* and *M* as parameters and run at three settings.
 
 ```loft
 // A                    // B and C                 // D
@@ -51,20 +56,31 @@ enum Tok {
 Enum definitions whose line structure comes out as it was written (spacing and a trailing
 comma added are not counted as a change):
 
-| Tree | Definitions | A | B | C | D |
-|---|---:|---:|---:|---:|---:|
-| `selfhost/src` | 13 | **11** | 11 | 7 | 10 |
-| `lib/` | 5 | **5** | 2 | 2 | 3 |
-| `default/` + `tools/` | 14 | **14** | 10 | 8 | 5 |
-| **code that is not a test** | **32** | **30** | 23 | 17 | 18 |
-| `selfhost/front/cells` + `selfhost/kernels` | 57 | 1 | 1 | 1 | **54** |
-| `tests/scripts` + `tests/docs` | 165 | 76 | 56 | 55 | **98** |
-| **test programs** | **222** | 77 | 57 | 56 | **152** |
+| Tree | Definitions | A | B | C | D | E 2,2 | E 3,1 | E 3,2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `selfhost/src` | 13 | 11 | 11 | 7 | 10 | 11 | 11 | 11 |
+| `lib/` | 5 | 5 | 2 | 2 | 3 | 5 | 3 | 3 |
+| `default/` + `tools/` | 14 | 14 | 10 | 8 | 5 | 14 | 13 | 13 |
+| **code that is not a test** | **32** | **30** | 23 | 17 | 18 | **30** | 27 | 27 |
+| `selfhost/front/cells` + `selfhost/kernels` | 57 | 1 | 1 | 1 | 54 | 35 | 42 | 53 |
+| `tests/scripts` + `tests/docs` | 165 | 76 | 56 | 55 | 98 | 89 | 97 | 100 |
+| **test programs** | **222** | 77 | 57 | 56 | 152 | 124 | 139 | **153** |
+| **all** | **254** | 107 | 80 | 73 | 170 | 154 | 166 | **180** |
+
+*E N,M*: at most *N* variants of at most *M* fields each.
 
 The two trees disagree, and each agrees with itself.  Code that is not a test writes an enum
 one variant per line — also the twelve that would fit a line (`Ordering`, `Format`,
 `FileResult`, `CoroutineStatus`, `Level`, `Status`, the formatter's own `Node`).  A test program writes it on
 one line (`enum Hue { Red, Green, Blue }`) because the enum is scaffolding there.
+
+What the one-line enums have in common is what E states.  Of the 139 definitions written on
+one line, none has more than five variants, 132 have at most three, and none has a variant
+of more than two fields; their median width is 49 columns.  The seven definitions in the
+trees with a variant of three fields or more that would still fit a line are all written
+one variant per line.  So E at 3 and 2 leaves more definitions as written than D does, and
+rewrites three in the code that is not a test (`Ordering`, `Level`, `Status`, each three
+variants without fields) where D rewrites twelve.
 
 The two definitions A does not leave as written:
 
@@ -76,11 +92,11 @@ The two definitions A does not leave as written:
 
 The lines an alternative writes for all the definitions of a tree:
 
-| Tree | As written | A | B | C | D |
-|---|---:|---:|---:|---:|---:|
-| code that is not a test | 709 | 953 | 925 | 713 | 902 |
-| `selfhost` cells and kernels | 63 | 257 | 247 | 247 | 72 |
-| tests | 464 | 1,027 | 708 | 702 | 520 |
+| Tree | As written | A | B | C | D | E 2,2 | E 3,2 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| code that is not a test | 709 | 953 | 925 | 713 | 902 | 953 | 941 |
+| `selfhost` cells and kernels | 63 | 257 | 247 | 247 | 72 | 149 | 77 |
+| tests | 464 | 1,027 | 708 | 702 | 520 | 759 | 587 |
 
 ## The premises, probed
 
@@ -113,22 +129,34 @@ The lines an alternative writes for all the definitions of a tree:
   variant switches between.
 - **B, C**: leave no more definitions as written than A in any tree, and fewer than D in
   the tests.
+- **E**: a definition has two layouts, and the bound is where it switches: a fourth variant
+  added to a one-line enum of three, or a first comment, rewrites 1 line into 6.  Under A
+  either is a diff of one line.  At 3 and 2 it puts `Ordering`, `Level` and `Status` on one
+  line; at 2 and 2 it moves nothing in the code that is not a test and breaks 19 of the
+  cells' 54 one-line enums.
 
 ## Recommendation
 
-**A — one variant per line, always.  The formatter's rule stays as it is; the plan's first
-recommendation is withdrawn.**  It is how the code that is not a test is written (30 of 32),
-it is one layout that no comment, added variant or width changes, it is the struct rule and
-`rustfmt`'s.  Its cost is `Tok` and the vertical space of the cells.
+**E at 3 and 2: an enum of at most three variants, each of at most two fields, with no
+comment, stays on one line when it fits; every other enum is one variant per line.**  It
+leaves 180 of the 254 definitions as written, against 107 for A and 170 for D, and it is the
+only alternative that is right for both trees: the large and the commented enums of the code
+stay one per line (27 of 32, with `Tok` and `Syn` the other two), and a test's scaffolding
+enum stays on its line (153 of 222).  The bounds are read from how the trees are written, not
+chosen: seven of the 139 one-line definitions pass them, all by having four or five
+variants.
 
-D is the choice if a test cell's brevity is valued above one layout for a definition; it
-would be ruled together with `Q4`, as "a definition that fits a line stays on it".  C is the
-choice only if `Tok`'s rows are worth a second layout; a file-level opt-out is not offered,
-since a format with an opt-out is not one format.
+A is the choice if one layout for a definition is valued above the cells' brevity; it was
+the recommendation before E was built.  E at 2 and 2 is the choice if the standard library's
+three-variant enums must not move.  D, B and C lose to E in every tree.
+
+Packing is withdrawn whichever is ruled: the plan's first recommendation, to pack variants
+without fields like scalars, rested on `Tok` alone.
 
 ## Re-running it
 
-`render_enum` in each variant is the rule in the table.  Each file is formatted with a
+`render_enum` in each variant is the rule in the table; E reads its two bounds from the
+environment, so one build gives every setting.  Each file is formatted with a
 variant through the harness
 (`LOFT_FMT_FILE=<file> LOFT_FMT_PRINT=1 loft --interpret <variant>.loft`); a definition
 counts as left as written when its lines, with white space, commas and comments removed,
