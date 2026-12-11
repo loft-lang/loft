@@ -10278,10 +10278,11 @@ fn a_scratch_past_its_frame_room_and_a_kept_block_answer_as_the_heap_did() {
 /// `(R-Transient)`: a site that marks the arena gives the mark back when it returns.  The IR
 /// frees a root's backing store, not the root, so the release at the root's free never came,
 /// and every call left its runs in the arena: a function called once per frame grew the
-/// process by a block each call.  Counted with the allocation probe (Linux): the blocks still
-/// live when the program ends are the same after 10 calls and after 40.  Hand-computed:
+/// process by a block each call.  Read from the written C: in a function that takes the mark,
+/// every `return` follows the give-back.  The blocks themselves are counted by the allocation
+/// census (`bench/portal/alloc_steady.py`, its `L` column, gated on Linux), where the in-repo
+/// `catalog_churn` and `truncate_to` left blocks behind until the fix.  Hand-computed:
 /// `straight` answers 3000 and `in_if` 3000 + 2999, so 8999 a round.
-#[cfg(target_os = "linux")]
 #[test]
 fn a_site_gives_its_arena_back_when_it_returns() {
     if !have_cc() {
@@ -10295,36 +10296,43 @@ fn a_site_gives_its_arena_back_when_it_returns() {
           t = len(r) + (r[k - 1]?).style;\n  }\n  return t;\n}\n\
         fn main(args: vector<text>) {\n  n = (args[0] as integer?) ?? 0;\n  s = 0;\n  \
           for _ in 0..n { s += straight(3000) + in_if(3000); }\n  println(\"{s}\");\n}\n";
-    let probe = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bench/portal/alloc_probe.c");
-    let probe = probe.to_string_lossy().into_owned();
-    let flags = [
-        "-no-pie",
-        probe.as_str(),
-        "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=clock_gettime",
-    ];
-    let live_after = |n: &str| {
-        let dir = scratch("arena-back");
-        let trace = dir.join(format!("probe-{n}.txt"));
-        // SAFETY: the test sets the probe's output file and spawns; nothing reads it meanwhile.
-        unsafe { std::env::set_var("LOFT_ALLOC_PROBE_OUT", &trace) };
-        let (out, unit) = c_run("arena-back", src, &flags, &[n]);
-        unsafe { std::env::remove_var("LOFT_ALLOC_PROBE_OUT") };
-        assert_eq!(out, format!("{}\n", 8999 * n.parse::<i64>().unwrap()));
-        assert_eq!(
-            unit.matches("loft_ta_mark_t loft_tmf").count(),
-            2,
-            "both sites read their runs from the arena"
-        );
-        fa::read_to_string(&trace)
-            .expect("the probe's trace")
-            .lines()
-            .filter_map(|l| l.strip_prefix("I "))
-            .map(|l| l.split(' ').nth(3).unwrap().parse::<i64>().unwrap())
-            .sum::<i64>()
+    let (out, unit) = c_run("arena-back", src, &[], &["10"]);
+    assert_eq!(out, format!("{}\n", 8999 * 10));
+    // The `return`s of each function that takes the mark, and whether each follows the
+    // give-back.  A function's body is the lines up to its closing `}` at column 0.
+    let returns = |unit: &str| -> Vec<bool> {
+        let mut seen = Vec::new();
+        let mut marked = false;
+        let mut prev = "";
+        for line in unit.lines() {
+            let t = line.trim();
+            if line == "}" {
+                marked = false;
+            } else if t == "loft_ta_mark_t loft_tmf = loft_ta_mark(cx);" {
+                marked = true;
+            } else if marked && t.starts_with("return") {
+                seen.push(prev == "loft_ta_back(cx, loft_tmf);");
+            }
+            if !t.is_empty() {
+                prev = t;
+            }
+        }
+        seen
     };
+    let now = returns(&unit);
     assert_eq!(
-        live_after("10"),
-        live_after("40"),
-        "the blocks live at the end do not grow with the calls"
+        unit.matches("loft_ta_mark_t loft_tmf").count(),
+        2,
+        "both sites read their runs from the arena"
+    );
+    assert!(
+        !now.is_empty() && now.iter().all(|b| *b),
+        "a marking site returns without giving the mark back: {now:?}"
+    );
+    // The check fails on the unit as it was written before the fix.
+    let before = unit.replace("loft_ta_back(cx, loft_tmf);\n    return", "return");
+    assert!(
+        returns(&before).contains(&false),
+        "the check cannot see a missing give-back"
     );
 }
