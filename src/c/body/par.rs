@@ -169,7 +169,7 @@ impl FnWriter<'_> {
             _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape),
             _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
             CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
-            CType::Text => format!("loft_b[loft_i].t = {call};"),
+            CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
             // A result is ADOPTED when the worker made its store (`n_parallel_buf_drop_ref`
             // frees only those); a pass-through of the element names the source's.
             CType::Ref => format!(
@@ -260,7 +260,7 @@ impl FnWriter<'_> {
                 _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape),
                 _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
                 CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
-                CType::Text => format!("loft_b[loft_i].t = {call};"),
+                CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
                 CType::Ref => format!(
                     "{{ uint64_t loft_s = cx->stores_allocated; loft_b[loft_i].r = {call}; \
                      loft_b[loft_i].adopted = (uint8_t) loft_fnref_minted(cx, loft_b[loft_i].r, loft_s, loft_ref_null(cx)); }}"
@@ -397,7 +397,7 @@ impl FnWriter<'_> {
             _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape),
             _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
             CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
-            CType::Text => format!("loft_b[loft_i].t = {call};"),
+            CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
             // As the in-order route: the row's own store is ADOPTED when the worker made it.
             CType::Ref => format!(
                 "{{ uint64_t loft_s = cx->stores_allocated; loft_b[loft_i].r = {call}; \

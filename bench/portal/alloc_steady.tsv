@@ -10,7 +10,7 @@ lane	routine	I	S	W	kB_op	L	verdict
 08_word_count	word_count	8	0	8	0.0	0	clean
 09_matrix_mul	dot_product	0	0	0	0.0	0	clean
 10_sort	sort	1	0	1	0.0	0	clean
-11_par	par	12	6	0	829.5	0	none
+11_par	par	0	0	0	0.0	0	clean
 12_drawing	hash	0	0	0	0.0	0	clean
 12_drawing	lock	33	0	33	0.0	0	clean
 13_stdlib_text	split	1	0	1	0.0	0	clean
@@ -60,7 +60,7 @@ lane	routine	I	S	W	kB_op	L	verdict
 17_consumer_moros_dryopea	panel_build	17	0	17	0.0	0	clean
 17_consumer_moros_dryopea	slope_path_with_undo	8	0	8	0.0	0	clean
 17_consumer_moros_dryopea	emit_to_material	19	0	19	0.0	0	clean
-17_consumer_moros_dryopea	map_json	30	0	30	0.0	0	clean
+17_consumer_moros_dryopea	map_json	29	0	29	0.0	0	clean
 17_consumer_moros_dryopea	reload_and_record	15	0	15	0.0	0	clean
 17_consumer_moros_dryopea	mapfile_to_painted	0	0	0	0.0	0	clean
 17_consumer_moros_dryopea	truncate_to	1	0	1	0.0	0	clean
@@ -75,11 +75,11 @@ lane	routine	I	S	W	kB_op	L	verdict
 18_consumer_crawler	binary_map	10	5	0	0.6	0	none
 18_consumer_crawler	sort_floats	0	0	0	0.0	0	clean
 18_consumer_crawler	format_specs	0	0	0	0.0	0	clean
-19_stdlib_par	par_map_float	24	6	12	1610.7	0	none
-19_stdlib_par	par_records	23	6	11	829.5	0	none
-19_stdlib_par	par_reduce	15	6	3	1610.7	0	none
-19_stdlib_par	par_text	199986	99951	84	12545.2	0	none
-19_stdlib_par	par_small	3072	1536	0	12472.0	0	none
+19_stdlib_par	par_map_float	13	0	13	0.0	0	clean
+19_stdlib_par	par_records	11	0	11	0.0	0	clean
+19_stdlib_par	par_reduce	3	0	3	0.0	0	clean
+19_stdlib_par	par_text	60	0	60	0.0	0	clean
+19_stdlib_par	par_small	0	0	0	0.0	0	clean
 20_interpreter	interp_fib	2	0	2	0.0	0	clean
 20_interpreter	interp_mix	0	0	0	0.0	0	clean
 20_interpreter	interp_collatz	0	0	0	0.0	0	clean

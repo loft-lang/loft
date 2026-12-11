@@ -203,7 +203,7 @@ separated from the work.
 | Implementation | Its context | A worker's |
 |---|---|---|
 | Interpreter | the `State` and the `Stores` it holds | `Stores::clone_for_light_worker`, made before the worker starts: the parent's stores borrowed read-only, a few scratch stores its own |
-| C runtime | `loft_cx *cx`, first argument of every runtime and emitted function ([C_BACKEND.md](C_BACKEND.md), the store context) | `loft_par_job_init` makes it before the thread starts; `loft_cx_end` releases what it holds |
+| C runtime | `loft_cx *cx`, first argument of every runtime and emitted function ([C_BACKEND.md](C_BACKEND.md), the store context) | `loft_par_job_init` makes it before the thread starts; `loft_cx_end` releases what it holds, except the memory it allocates from, which the starter keeps for the worker in its place next loop (`loft_cx_alloc`) |
 
 `cx` is written at every call and in every signature, never supplied by a macro,
 which would hide the argument the way a thread-local hides the state.

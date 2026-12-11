@@ -10318,6 +10318,78 @@ int main(int argc, char **argv) {
     }
 }
 
+/// plans/244 C3: a `par` loop's parts are kept by the context that starts it, and a row's text
+/// result is a view of a slab its worker filled, given back when the rows' buffer is dropped
+/// (`loft_par_text_in`, `loft_slab_back`).  The program crosses what the slab must survive: a
+/// `par` loop nested in the reading loop of another (its drop gives back only its own texts),
+/// a `par` inside each worker (`@FR-C-Nest`), texts past the text pool's 4 KiB, empty texts,
+/// one thread and four, three rounds so every kept part is reused — and each answer is the
+/// sequential one (`@FR-C-Det`).  Run plain, under AddressSanitizer (the kept blocks off, so a
+/// text read after its slab went back is reported), ThreadSanitizer and `-DLOFT_POISON`.
+///
+/// Hand-computed: of `0..40`, the 8 multiples of 5 are empty, the 11 other multiples of 3 are
+/// `4100 + i` bytes (45,328 together) and the other 21 are `w{i + salt}`, 58 bytes together at
+/// salts 0 and 1 and 59 at 2 — `one` is 45,386, 45,386, 45,387; `total` adds the 40 rows again
+/// at salt 100 twice over and the `nested` texts, `n{inner}:` before each row.
+///
+/// @falsified-at: cbc69223c0 + this change — by hand: with `loft_slab_back` giving back every
+/// block, not only those above the mark, the inner loop's drop gives back the outer rows' texts,
+/// the next loop's slab reuses the block, and the plain build already answers `0 181829 …`.
+#[test]
+fn a_par_loops_text_results_outlive_a_nested_loop_and_its_parts_are_kept() {
+    if !have_cc() {
+        return;
+    }
+    let src = "fn word(i: integer, salt: integer) -> text {\n\
+        \x20 if i % 5 == 0 { return \"\"; }\n\
+        \x20 if i % 3 == 0 {\n    r = \"\";\n    for _ in 0..(4100 + i) { r += \"x\"; }\n    return r;\n  }\n\
+        \x20 \"w{i + salt}\"\n}\n\
+        fn inner(i: integer) -> integer {\n  v = [1, 2, 3, 4];\n  acc = 0;\n  \
+          for x in v par(s = word(x, i), 2) { acc += len(s); }\n  acc\n}\n\
+        fn nested(i: integer, salt: integer) -> text { \"n{inner(i)}:{word(i, salt)}\" }\n\
+        fn main() {\n  vals: vector<integer> = [];\n  for k in 0..40 { vals += [k]; }\n  \
+          for round in 0..3 {\n    total = 0;\n    seen = 0;\n    firsts = \"\";\n    \
+            for x in vals par(t = word(x, round), 4) {\n      total += len(t);\n      \
+              if seen < 3 { firsts += \"{t}|\"; }\n      seen += 1;\n      \
+              if seen == 10 { for y in vals par(w = word(y, 100), 3) { total += len(w) * 2; } }\n    }\n    \
+            for x in vals par(t = nested(x, round), 4) { total += len(t); }\n    \
+            one = 0;\n    for x in vals par(t = word(x, round), 1) { one += len(t); }\n    \
+            println(\"{round} {total} {one} {firsts}\");\n  }\n}\n";
+    let want = "0 181836 45386 |w1|w2|\n1 181836 45386 |w2|w3|\n2 181838 45387 |w3|w4|\n";
+    let (out, unit) = c_run("par-slab", src, &[], &[]);
+    assert_eq!(out, want, "plain");
+    assert!(
+        unit.contains("loft_par_text_in(cx, "),
+        "a text result goes through the slab"
+    );
+    let dir = scratch("par-slab-probe");
+    let mut builds: Vec<(&str, Vec<&str>)> = vec![("poison", vec!["-DLOFT_POISON"])];
+    if have_asan(&dir) {
+        builds.push((
+            "asan",
+            vec!["-fsanitize=address", "-fno-omit-frame-pointer"],
+        ));
+    }
+    fa::write(dir.join("tsan.c"), "int main(void) { return 0; }\n").expect("write probe");
+    if loft::platform::process::harness_command("cc")
+        .arg("-fsanitize=thread")
+        .arg(dir.join("tsan.c"))
+        .arg("-o")
+        .arg(dir.join("tsan"))
+        .output()
+        .is_ok_and(|o| o.status.success())
+        && loft::platform::process::harness_command(dir.join("tsan"))
+            .output()
+            .is_ok_and(|o| o.status.success())
+    {
+        builds.push(("tsan", vec!["-fsanitize=thread"]));
+    }
+    for (name, flags) in builds {
+        let (out, _) = c_run(&format!("par-slab-{name}"), src, &flags, &[]);
+        assert_eq!(out, want, "{name}");
+    }
+}
+
 /// plans/244 C1 and C2: a call's scratch is in its frame up to a bound — a split table's 32
 /// pieces, a struct parse's 8 frames, a prepend's 256 bytes, a `#c` text argument's 512 — and a
 /// buffer past it comes from the context's kept blocks, at the block's real size.  Each case
