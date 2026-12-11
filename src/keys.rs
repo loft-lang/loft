@@ -1935,6 +1935,15 @@ pub fn rebind_place_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_REBIND_PLACE"))
 }
 
+/// `LOFT_NO_COMPOSE_VIEW_DECLINE=1` (parse time) — `(R-Rebind)`'s composition admits an outer
+/// callee that answers a view of a parameter again, so the inner result, filled in the
+/// caller's buffer, is freed against the caller's copy of the answer: the defect the decline
+/// cures, re-created for the static checker's sweep (`scripts/own_sweep.py --switch`).
+pub fn compose_view_decline_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_COMPOSE_VIEW_DECLINE"))
+}
+
 /// `LOFT_TRACE_REBIND=1` — name each `(R-Rebind)` site admitted and each declined, with the
 /// reason.
 pub fn trace_rebind() -> bool {

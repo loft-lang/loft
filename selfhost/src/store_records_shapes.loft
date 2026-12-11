@@ -2132,11 +2132,14 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     for g0 in st.shapes.gs {
       g = clone_graph(g0);
       t = g_get(g, x);
-      if is_node_tgt(t) && g.nodes[t]!.param != VMAX {
+      sm = same_ops(r, g, args[0]!, w_arg);
+      // A caller's store is judged at a guarded free only where the witness is certainly
+      // another store (`@FR-O-Buffer`).
+      if is_node_tgt(t) && g.nodes[t]!.param != VMAX
+          && !(guarded_rest_reports() && sm != null && !sm!) {
         out += [g];
         continue;
       }
-      sm = same_ops(r, g, args[0]!, w_arg);
       step_gs: vector<Graph> = [];
       if sm != null && sm! {
         step_gs = [g];

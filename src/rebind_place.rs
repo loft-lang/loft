@@ -868,6 +868,23 @@ fn compose_at(
     {
         return fail(reason);
     }
+    // `@FR-O-Buffer` — the composition makes the inner result the CALLER's buffer, and the
+    // inner result's own free (`OpFreeRefIfDistinct(inner, result)`) declines only where the
+    // outer call answers that same store.  An outer callee that answers a view of a
+    // parameter (`fn id(r: R) -> R { r }`) is copied out into a store of the caller's
+    // own, so that free would release the caller's buffer while the caller still holds it.
+    let outer = data.def(*outer_fn);
+    if crate::keys::compose_view_decline_enabled()
+        && outer.returned().depend().iter().any(|&d| {
+            d != u16::MAX
+                && !outer
+                    .attributes()
+                    .get(usize::from(d))
+                    .is_some_and(|a| a.hidden)
+        })
+    {
+        return fail("the outer callee answers a view of a parameter, which the caller copies");
+    }
     Ok(Some(fb))
 }
 

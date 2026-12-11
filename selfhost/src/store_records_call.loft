@@ -364,6 +364,21 @@ fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
           any_outer = true;
         }
       }
+      // `@FR-O-Buffer` — a caller's store `x` may name and the witness never can: the guard is
+      // distinct on that path, so the free releases the caller's store under it.
+      if guarded_rest_reports() {
+        w_unknown = false;
+        for wq in wp {
+          if wq.kind == PT_UNKNOWN { w_unknown = true; }
+        }
+        caller_only = false;
+        for p in xp {
+          if p.kind == PT_PARAM && !pts_has(wp, p) { caller_only = true; }
+        }
+        if caller_only && !w_unknown {
+          add_finding(r, "wrong-end", UMAX, "`{var_name(r, x)}` may be the caller's store, which its witness never names, and {nm} releases it");
+        }
+      }
       if any_nonnull && all_covered && any_outer {
         // Declines on every path
       } else if len(shared) == 0 {
