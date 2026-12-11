@@ -10438,8 +10438,8 @@ fn a_site_gives_its_arena_back_when_it_returns() {
 /// (`-DLOFT_POISON`) and under ASan.
 ///
 /// @falsified-at: 37ba8196fd + this change — by hand: `loft_normalize`'s name scratch told
-/// `loft_scratch` its room was `1024` bytes (it is `256`); the ASan build reports a
-/// stack-buffer-overflow in `loft_normalize`.
+/// `loft_scratch` its room was `1024` bytes (it is `256`); the plain and poison builds still
+/// answer right, the ASan build fails (`path-room-asan`).
 #[test]
 fn a_resolved_paths_scratch_and_block_answer_as_the_heap_did() {
     if !have_cc() {
