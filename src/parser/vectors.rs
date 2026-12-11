@@ -370,14 +370,15 @@ impl Parser {
         // type must carry the ADOPTED store's dep so `change_var` re-points `a` to
         // what it truly owns (else the orphaned backing leaks on escape — N).
         let mut adopt_dep: Option<u16> = None;
-        // A first operand that READS `v` (`out = out[0..at] + [g] + …`) is no store `v` adopts:
-        // `create_vector` materialises it into a temp and appends that into `v`'s own store.
-        // Typed with the operand's deps, `v` named the slice's scratch store (`__vdb_N`) as its
-        // own, and the exit never freed that store, one per call (the self-hosted elaborator's
-        // `sorted_groups`; main, both backends).  `v` keeps the deps it has.
+        // A first operand that READS `v` — `v` itself (`v = v + [g]`) or a slice of it
+        // (`out = out[0..at] + [g] + …`) — is no store `v` adopts: the concat grows `v` where
+        // it stands, or appends a materialised temp into `v`'s own store.  `v` keeps the deps
+        // it has (`@FR-Col-Concat`).  Typed with the operand's deps instead, `v` names a store it
+        // does not own: a slice's scratch `__vdb_N`, never freed at the exit (the self-hosted
+        // elaborator's `sorted_groups`), or `v` itself, a dependency the next `v += [x]` reads as "no
+        // backing yet" and answers with a fresh empty store, dropping every element (loft#2895).
         // `LOFT_NO_SELF_SLICE_DEPS=1` takes the operand's deps again.
         let self_slice_keep: Option<Vec<u16>> = (orig_var != u16::MAX
-            && !matches!(code.unspan(), Value::Var(v) if *v == orig_var)
             && code.reads_var(orig_var)
             && !crate::env_once!(std::env::var_os("LOFT_NO_SELF_SLICE_DEPS").is_some()))
         .then(|| self.vars.tp(orig_var).depend());
