@@ -877,6 +877,13 @@ subject in a temp typed with the subject's borrows, so the temp releases nothing
 `v`'s store at the end of the statement
 (`loft-suite/rules/ownership/O-Borrow-Final/a-format-holes-subject-held-aside-borrows-what-it-views.loft`).
 
+**A cast into a narrowed integer converts through `to_integer`, then narrows (`@FR-Op-Conv`,
+`@FR-I-Narrow`, `@FR-W-Call`, default-ON, parse time, both backends)**: `k as integer` in a
+`#width 32` file, or `k as i32?`, `k as u8 ?? 0` anywhere, calls the type's `operator
+to_integer` and narrows its 64-bit answer as any integer is narrowed.  **`LOFT_NO_CONVERSION_NARROW=1`**
+finds no conversion, and the cast is refused as an unknown cast
+(`loft-suite/rules/operators/Op-Conv/a-cast-into-a-narrowed-integer-converts-through-to-integer-then-narrows.loft`).
+
 **A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
 @PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies
 on no cycle is a child record, so a link, a `-> &Tree?` place return and a link of one fill and

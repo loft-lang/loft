@@ -458,6 +458,17 @@ integer (a float) is the 64-bit conversion, then the i32 (the `single`) of it, n
 does not fit", and `(Op-Conv)` says that in a regime file the i32 and the `single` are
 reached that way, never named.
 
+**Built (owner, 2026-12-11): B+ through `(I-Narrow)`.**  The assumption above did not hold:
+an `i64` cast `as integer` in a regime file is not nulled but REFUSED (`(I-Narrow)`: a bare
+narrowing is refused, `as integer?` and `as integer ?? v` are the checked forms), while a
+float is nulled.  The owner chose the composition: `x as σ` into a narrowed integer is
+`to_integer(x)`, then narrowed as any 64-bit integer is, so a type's conversion narrows exactly
+as the integer it answers.  A 64-bit callee's plain `integer` answer crosses at the regime's
+width first (`(W-Call)`), as any call's does.  The rule is written in `(Op-Conv)`.  The cells:
+`w01` refused naming `-> i64`; `w03` `true` (W-Call's null); `w06` refused by `(I-Narrow)`,
+`as integer?` `7`; `w02`, `w04`, `w05`, `w07` as before.  `LOFT_NO_CONVERSION_NARROW=1`
+restores the old refusal.
+
 ## The accumulator: C17's second form, widened
 
 `t03` and `t04` are P4's reducer again (`s = step(s)`), reached through an operator:
