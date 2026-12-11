@@ -6166,6 +6166,8 @@ fn main() {{
   println(\"{{even(4)}} {{down(3)}} {{apply(b.f, b.f, 1)}} {{total(b)}} {{n}} {{long()}} {{count(b)}}\");
 }}
 fn count(b: Box?) -> integer {{ if b == null {{ 0 }} else {{ len(b!.items) }} }}
+enum Hue {{ Red, Green, Blue }}
+fn closed(k: integer) -> integer {{ s = 0; for i in 0..=k {{ s += i; }} for h in Red..Blue {{ s += 1; }} s }}
 "
     );
     let dir = std::env::temp_dir().join("loft_cs_census");
@@ -6216,7 +6218,7 @@ fn count(b: Box?) -> integer {{ if b == null {{ 0 }} else {{ len(b!.items) }} }}
     assert_eq!(
         sites.len(),
         want.len(),
-        "an extra site (the closed range on line 128, `grow`'s write, a stdlib routine):\n{err}"
+        "an extra site (a closed range on line 128 or 133, an enum range, `grow`'s write, a stdlib routine):\n{err}"
     );
 }
 

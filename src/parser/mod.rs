@@ -1476,6 +1476,10 @@ pub struct Parser {
     /// when the block is its iterable and walks the items without the vector.
     pub(crate) literal_walk: Option<(Value, Vec<Value>, Type)>,
     pub(crate) last_range_till: Option<Value>,
+    /// The source `parse_in_range` read last: `None` when it was no range, `Some(true)` for
+    /// `a..` before a loop's body, which has no end of its own (`@FR-I-RangeFrom`), `Some(false)`
+    /// for any other range.  Read by the coding standard's census only.
+    pub(crate) last_range_open: Option<bool>,
     /// The default arms of the `??`s built last, each with the type it SYNTHESISED before it
     /// was brought to the coalesce's type.  A store whose value is a `??` checks its default
     /// against the slot (`range_guard_inside_discharge`), and a `u8` field read lowers to an
@@ -2671,6 +2675,7 @@ impl Parser {
             last_range_from: None,
             literal_walk: None,
             last_range_till: None,
+            last_range_open: None,
             coalesce_defaults: Vec::new(),
             block_path: Vec::new(),
             pending_loop_binders: Vec::new(),
