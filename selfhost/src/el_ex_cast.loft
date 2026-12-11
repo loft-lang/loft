@@ -49,7 +49,9 @@ fn user_conversion(e: el::El, from: ir::TypeT, to: ir::TypeT) -> integer {
   // (A `&` link converts as what it names, `@FR-Op-Left`, P5-G3: `p as Sum` on `p: &V2`.)
   fb = el_types::base(el_types::unlink(from));
   tb = el_types::base(to);
-  if el_types::is_unknown(fb) || el_types::is_unknown(tb) || to is TyOptional {
+  // (`x as T?` asks for the same conversion as `x as T`: the `?` is read after the type, as
+  // `Parser::handle_operator`'s `nullable_cast` is, and the answer is the conversion's own.)
+  if el_types::is_unknown(fb) || el_types::is_unknown(tb) {
     return -1;
   }
   // (A type with no conversion name — a narrowed integer — has no `to_` operator of its own,
