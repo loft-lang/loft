@@ -36,6 +36,13 @@ pub struct CapWrite {
   pub name: text
 }
 
+// The lambdas a lambda's body built (`fn_lambdas` of the lambda): the records' names, kept past
+// the body's end for `share_unchanged_value_captures`.
+pub struct LambdaNest {
+  pub lam: integer,
+  pub inner: vector<text>
+}
+
 pub struct Capture {
   pub name: text,
   pub tp: ir::TypeT,
@@ -291,6 +298,7 @@ pub struct El {
   // the `__closure` parameter they are read through (-1 where there is none yet).
   pub captures: vector<Capture>,
   pub cap_writes: vector<CapWrite> = [],
+  pub lambda_nests: vector<LambdaNest> = [],
   pub shared_vecs: vector<SharedVec>,
   pub closure_rec: integer,
   pub closure_var: integer,

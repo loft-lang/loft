@@ -1338,3 +1338,185 @@ fn summarised_param_writes(data: &Data, fn_nr: u32) -> Option<Vec<bool>> {
         |m: Option<&mut ParamWrites>| m.as_ref()?.get(&fn_nr).cloned(),
     )
 }
+
+impl Parser {
+    /// `@FR-L-CapScalar` (@C198) — is `tp`, an attribute of a closure record, a value struct
+    /// held INLINE: the record's own copy (`Reference` with no deps), or the tagged slot of a
+    /// `V?` (`__nullable<V>`)?  A shared capture is a `Reference` with the share marker.
+    pub(crate) fn inline_value_capture(&self, tp: &Type) -> bool {
+        match tp {
+            Type::Enum(syn, true, _) => self
+                .nullable_payload_struct(*syn)
+                .is_some_and(|d| self.data.is_value_struct(d)),
+            _ => matches!(tp.base(), Type::Reference(d, deps)
+                if self.data.is_value_struct(*d) && deps.is_empty()),
+        }
+    }
+
+    /// `@FR-L-CapScalar` (@C198) — a closure that reads a value struct answers the value the
+    /// variable had at the build.  Where nothing can change the variable from the build on, the
+    /// variable's own store holds exactly that value for as long as the closure can be called,
+    /// so the record shares it instead of holding a copy (GOALS.md § No gun to shoot yourself
+    /// in the foot with: the code says what is wanted, how is loft's).  At `parent_d`'s pass-1
+    /// body end, before `fill_all` lays the records out.
+    ///
+    /// The copy stays where the variable can change: a write that can run after a build that
+    /// captures it ([`writes_after_build`]: a later statement, anything in a loop around the
+    /// build), a closure that writes it, a parameter (whose store is the caller's while the
+    /// call runs and after a closure escapes it), a variable that is a view of another place
+    /// (its type carries deps), and one a written view depends on.  A rebind counts as a write.
+    pub(crate) fn share_unchanged_value_captures(&mut self, parent_d: u32) {
+        if !self.first_pass
+            || parent_d == u32::MAX
+            || (parent_d as usize) >= self.data.definitions.len()
+            || crate::keys::value_capture_share_off()
+        {
+            return;
+        }
+        let Some(direct) = self.fn_lambdas.get(&parent_d).cloned() else {
+            return;
+        };
+        let mut nested: Vec<u32> = Vec::new();
+        let mut todo: Vec<u32> = direct
+            .iter()
+            .filter_map(|d| self.fn_lambdas.get(d).cloned())
+            .flatten()
+            .collect();
+        while let Some(lam) = todo.pop() {
+            if nested.contains(&lam) || direct.contains(&lam) {
+                continue;
+            }
+            nested.push(lam);
+            if let Some(inner) = self.fn_lambdas.get(&lam) {
+                todo.extend(inner.iter().copied());
+            }
+        }
+        let code = self.data.def(parent_d).code().clone();
+        let closure_writes = self
+            .value_capture_writes
+            .get(&parent_d)
+            .cloned()
+            .unwrap_or_default();
+        // (lambda, attribute, name) of every inline value-struct capture of a direct lambda.
+        let mut inline: Vec<(u32, String)> = Vec::new();
+        for lam in &direct {
+            let rec = self.data.def(*lam).closure_record();
+            if rec == u32::MAX {
+                continue;
+            }
+            for a in 0..self.data.attributes(rec) {
+                if self.inline_value_capture(&self.data.attr_type(rec, a)) {
+                    inline.push((*lam, self.data.attr_name(rec, a)));
+                }
+            }
+        }
+        let mut names: Vec<String> = inline.iter().map(|(_, n)| n.clone()).collect();
+        names.sort();
+        names.dedup();
+        for name in names {
+            let v = self.vars.var(crate::variables::VarName::written(&name));
+            // @FR-O-Proxy asks copy — a view of another place may change with it: keep the copy.
+            if v == u16::MAX
+                || self.vars.is_argument(v)
+                || self.vars.is_value_param_shadow(v)
+                || closure_writes.contains(&name)
+                || !self.vars.tp(v).depend().is_empty()
+            {
+                continue;
+            }
+            let mut unchanged = true;
+            for (lam, _) in inline.iter().filter(|(_, n)| *n == name) {
+                // A build this body does not show is no proof of anything: the copy stays.
+                if !builds_lambda(&code, *lam) {
+                    unchanged = false;
+                    break;
+                }
+                let after = writes_after_build(&code, *lam, &self.data, &self.vars);
+                if after.contains(&v)
+                    || after
+                        .iter()
+                        .any(|w| *w != v && self.vars.tp(*w).depend().contains(&v))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+            if !unchanged {
+                continue;
+            }
+            let shared = self.closure_attr_type(&self.vars.tp(v).clone());
+            for lam in direct.iter().chain(nested.iter()) {
+                let rec = self.data.def(*lam).closure_record();
+                if rec == u32::MAX {
+                    continue;
+                }
+                let a = self.capture_attr(*lam, rec, &name);
+                if a != usize::MAX && self.inline_value_capture(&self.data.attr_type(rec, a)) {
+                    self.data.retype_capture_attr(rec, a, shared.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Does `code` build lambda `lambda`'s closure — hold its `FnRef`?
+fn builds_lambda(code: &Value, lambda: u32) -> bool {
+    if let Value::FnRef(d, _, _) = code
+        && u32::try_from(*d) == Ok(lambda)
+    {
+        return true;
+    }
+    let mut found = false;
+    code.for_each_child(&mut |c| found = found || builds_lambda(c, lambda));
+    found
+}
+
+/// The variables a write can reach after lambda `lambda`'s closure is built in `code`: every
+/// later statement of each block around the build, everything in a loop around it (a later pass
+/// runs after it), and the rest of the statement that holds it.  An over-count only keeps a
+/// copy, so a statement whose order inside is not followed counts whole.
+fn writes_after_build(
+    code: &Value,
+    lambda: u32,
+    data: &Data,
+    vars: &crate::variables::Function,
+) -> crate::fxhash::FxHashSet<u16> {
+    let mut out = crate::fxhash::FxHashSet::default();
+    let mut cache = crate::fxhash::FxHashMap::default();
+    collect_after(code, lambda, data, vars, &mut out, &mut cache);
+    out
+}
+
+fn collect_after(
+    code: &Value,
+    lambda: u32,
+    data: &Data,
+    vars: &crate::variables::Function,
+    out: &mut crate::fxhash::FxHashSet<u16>,
+    cache: &mut crate::fxhash::FxHashMap<u32, Vec<bool>>,
+) -> bool {
+    if !builds_lambda(code, lambda) {
+        return false;
+    }
+    match code {
+        Value::Block(block) => {
+            let mut built = false;
+            for item in &block.operators {
+                if built {
+                    find_written_vars(item, data, vars, out, cache);
+                } else {
+                    built = collect_after(item, lambda, data, vars, out, cache);
+                }
+            }
+        }
+        Value::If(cond, then, els) if !builds_lambda(cond, lambda) => {
+            collect_after(then, lambda, data, vars, out, cache);
+            collect_after(els, lambda, data, vars, out, cache);
+        }
+        Value::Span(b) => {
+            collect_after(&b.1, lambda, data, vars, out, cache);
+        }
+        _ => find_written_vars(code, data, vars, out, cache),
+    }
+    true
+}

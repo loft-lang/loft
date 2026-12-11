@@ -2862,19 +2862,12 @@ or build a local and use that."
                 ));
                 // `@FR-L-CapScalar` — a value struct held inline is a copy the record owns, not a
                 // store it shares: the variable stays its frame's own (`Parser::capture_storage`).
-                let inline_nullable = match self.data.attr_type(closure_rec_d, aid) {
-                    Type::Enum(syn, true, _)
-                        if self
-                            .nullable_payload_struct(syn)
-                            .is_some_and(|d| self.data.is_value_struct(d)) =>
-                    {
-                        Some(syn)
-                    }
+                let attr_tp = self.data.attr_type(closure_rec_d, aid);
+                let inline_copy = self.inline_value_capture(&attr_tp);
+                let inline_nullable = match attr_tp {
+                    Type::Enum(syn, true, _) if inline_copy => Some(syn),
                     _ => None,
                 };
-                let inline_copy = inline_nullable.is_some()
-                    || matches!(self.data.attr_type(closure_rec_d, aid).base(), Type::Reference(d, deps)
-                        if self.data.is_value_struct(*d) && deps.is_empty());
                 if v_nr != u16::MAX && !inline_copy {
                     captured_var_nrs.push(v_nr);
                     *self
@@ -3096,10 +3089,36 @@ or build a local and use that."
                 crate::data::ConstParams::NONE,
             );
             *code = Value::FnRef(d_nr as i32, u16::MAX, Box::new(tp));
+        } else if closure_rec_d != u32::MAX {
+            // Pass 1 builds no record, but the build's PLACE is a fact the body end reads
+            // (`Parser::share_unchanged_value_captures`): a capturing lambda answers the node
+            // pass 2 builds it with, `FnRef`, never its bare number, which an integer the
+            // program wrote would match.
+            let value_d = self.fn_value_def(d_nr);
+            let tp = self.lambda_fn_type(value_d);
+            *code = Value::FnRef(value_d as i32, u16::MAX, Box::new(tp));
         } else {
             let d_nr = self.fn_value_def(d_nr);
             *code = Value::Int(d_nr as i32);
         }
+    }
+
+    /// The `fn(…) -> …` type of lambda `d_nr`: its written parameters and its return.
+    fn lambda_fn_type(&self, d_nr: u32) -> Type {
+        let params: Vec<Type> = self
+            .data
+            .def(d_nr)
+            .attributes()
+            .iter()
+            .filter(|a| !a.hidden && a.label() != "__closure")
+            .map(|a| a.typedef.clone())
+            .collect();
+        Type::Function(
+            params,
+            Box::new(self.data.def(d_nr).returned().clone()),
+            Deps::none(),
+            crate::data::ConstParams::NONE,
+        )
     }
 
     /// A lambda written inside a TEMPLATE is a template itself (`interfaces.md (G-Mono)`): its

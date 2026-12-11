@@ -1,0 +1,13 @@
+diff --git a/src/parser/closures.rs b/src/parser/closures.rs
+index 465980bd35..0d6df121de 100644
+--- a/src/parser/closures.rs
++++ b/src/parser/closures.rs
+@@ -1354,7 +1354,7 @@ impl Parser {
+                     break;
+                 }
+                 let after = writes_after_build(&code, *lam, &self.data, &self.vars);
+-                if after.contains(&v)
++                if false
+                     || after
+                         .iter()
+                         .any(|w| *w != v && self.vars.tp(*w).depend().contains(&v))

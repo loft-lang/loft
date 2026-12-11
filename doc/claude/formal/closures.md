@@ -70,9 +70,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
   (L-CapScalar)  a captured SCALAR is captured BY VALUE at closure creation: the closure sees the
                  value the variable had when the closure was formed.  So is a VALUE STRUCT
                  (`V`, `V?`) the closure does not write — neither its body nor a lambda nested
-                 in it: a value struct is a value (@C198), and the record holds a copy of its
-                 own, released with the record.  One the closure writes, and a `&V`
-                 (L-CapRef), is shared by (L-CapHeap), so the write reaches the variable.
+                 in it: a value struct is a value (@C198), so a later write to the variable,
+                 by the frame, another closure or a callee, does not reach the closure.  One the
+                 closure writes, and a `&V` (L-CapRef), is shared by (L-CapHeap), so the write
+                 reaches the variable.
   (L-CapHeap)    a captured HEAP value (struct/vector) is SHARED: a mutation-through the source
                  AFTER capture is visible inside the closure (consistent with calls.md
                  F-ParamHeap — capture, like a call, shares heap state, copies scalars).  A

@@ -14,6 +14,7 @@ use el_types;
 use el_retpromo;
 use el_expressions;
 use el_ex_object;
+use el_ex_closure;
 use el_ex_base;
 use consts;
 use el_ex_assign;
@@ -3905,6 +3906,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   el_walk_replace::store(e, vars, e.context);
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
+  if e.first_pass {
+    // A lambda's nested lambdas outlive its body; a function's value captures settle now.
+    if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") {
+      e.lambda_nests += [el::LambdaNest { lam: e.context, inner: vars.lambda_recs }];
+    } else {
+      el_ex_closure::share_unchanged_value_captures(e, vars, e.context);
+    }
+  }
   el::body_end(e, e.context);
   if len(annots) > 0 && !apply_annotations(e, e.context, annots) {
     e.context = -1;
