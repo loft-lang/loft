@@ -6739,11 +6739,16 @@ impl FnWriter<'_> {
         // `__ref_N = __lift.code`, which the bytecode writer binds as the view it is): the copy
         // had no owner and leaked one record per bind (the self-hosted elaborator's
         // `sink_ncc`; C only).  `LOFT_C_SKIPFREE_ELEMENT_COPY=1` copies there too.
-        // A witnessed CAPTURE the copy rule materialised copies too (`bind_lowering::re_arm`'s
-        // captured arm): its witness exists because it is captured, and releases by identity.
+        // A witnessed local the copy rule materialised copies too (`bind_lowering`'s copy
+        // arms): its witness releases the copy by identity, so the never-free mark it carries
+        // is the witness's and says nothing about an owner.
+        let witnessed_copy = self.vars.owner_witness(v).is_some()
+            && self.vars.copies_witnessed_projection(v)
+            && !x.reads_var(v);
         (tp.depend().is_empty()
-            && (self.vars.owner_witness(v).is_none() || self.vars.copies_captured_projection(v))
+            && (self.vars.owner_witness(v).is_none() || witnessed_copy)
             && (!self.vars.is_skip_free(v)
+                || witnessed_copy
                 || crate::env_once!(std::env::var_os("LOFT_C_SKIPFREE_ELEMENT_COPY").is_some()))
             && crate::use_analysis::is_copyable_projection(self.cx.data, x))
         .then(|| self.cx.data.def(d).known_type())
