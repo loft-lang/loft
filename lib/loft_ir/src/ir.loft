@@ -526,10 +526,8 @@ pub struct Bundle {
 // the ones marked `#test` when it marks any.  A name means nothing: a file that marks none
 // keeps every function.
 pub fn narrow_to_tests(data: Data, fns: vector<integer>) -> vector<integer> {
-  if len([for f in fns if data.definitions[f]!.test_mark { f }]) == 0 {
-    return fns;
-  }
-  [for f in fns if data.definitions[f]!.test_mark { f }]
+  none_marked = len([for f in fns if data.definitions[f]!.test_mark { f }]) == 0;
+  [for f in fns if none_marked || data.definitions[f]!.test_mark { f }]
 }
 
 // @FTR-078 — the compiler's whole IR vocabulary written as loft types: 24 `Type` variants,
