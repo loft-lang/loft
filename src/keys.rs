@@ -4015,6 +4015,15 @@ pub fn release_after_cascade_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_RELEASE_AFTER_CASCADE"))
 }
 
+/// `LOFT_NO_CAPTURED_PARAM_HANDOVER=1` — a closure build hands a rebound heap parameter's
+/// store to no owner slot, and the parameter's guards keep releasing it
+/// (`Scopes::owner_slot_handoff`, `@FR-F-ParamRebind`).
+#[must_use]
+pub fn captured_param_handover_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_PARAM_HANDOVER"))
+}
+
 /// `LOFT_NO_VALUE_CAPTURE_SHARE=1` — every value-struct capture no closure writes keeps the
 /// copy the build takes, even where nothing can change the variable after it
 /// (`Parser::share_unchanged_value_captures`).

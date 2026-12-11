@@ -311,6 +311,9 @@ struct Scopes<'s> {
     /// RETURNED.  Where it is not, the buffer's plain free is the store's only release and
     /// has to stay plain.
     literal_buffer: HashMap<u16, u16>,
+    /// `@FR-F-ParamRebind` — per heap parameter, the buffers its rebinds mint its store in
+    /// (`Scopes::param_mint_buffers`): reset where a closure build takes that store.
+    param_mint_buffers: HashMap<u16, Vec<u16>>,
     /// The literal buffers `pair_literal_buffers` leaves without any exit free because their
     /// adopting local is an owner assigned more than once (`@FR-H-FreeTwice`): that local's
     /// rebinds and its own free release the store.  Handed to the [`Function`] for the static

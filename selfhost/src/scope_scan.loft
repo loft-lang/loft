@@ -202,6 +202,9 @@ pub struct Scopes {
   // buffers (`witness_buffer`, per witness).
   pub paired_witness: vector<integer>,
   pub literal_buffer: vector<integer>,
+  // `@FR-F-ParamRebind` — per heap parameter `p`, each buffer `b` its rebinds mint its store in,
+  // as `p * 65536 + b` (`param_mint_buffers`): reset where a closure build takes that store.
+  pub param_mint_buffers: vector<integer>,
   pub witness_buffer: vector<VarList>,
   pub minted_pairs: vector<integer>,
   // loft#1257 — the witness a lifted join's free compares against, and the loop depth a lift
@@ -1445,6 +1448,10 @@ fn asks_minted_summary(b: ir::Bundle, value: ir::Node) -> boolean {
 
 // The `Value::Call` arm of `scan_inner`.
 fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> ir::Node {
+  slots_release = param_owner_slots_release(s, b, d_nr, args, f);
+  if slots_release != null {
+    return slots_release!;
+  }
   // loft#1510 / D-heap-4 — an IN-PLACE literal rebuild on a witnessed local: its hook runs
   // through the witness first, and the witness re-points at the rebuilt record after.
   if d_nr == s.ops.database && len(args) > 0 {
@@ -1495,6 +1502,37 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
         } else {
           ops += [ir::NdCall { def_nr: d_nr, args: [rec_arg, ir::NdInt { n: oh!.own }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] }];
         }
+        // A rebound parameter hands over the store it minted, never the caller's; a buffer it
+        // was bound from still names that store, and is reset so its next mint in a loop makes
+        // a fresh one.
+        if oh!.stash >= 0 {
+          w = oh!.stash;
+          hand: vector<ir::Node> = [
+            ir::NdCall { def_nr: d_nr, args: [rec_arg, ir::NdInt { n: oh!.own }, ir::NdVar { n: c_v }] },
+            scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: c_v }] })
+          ];
+          bufs: vector<integer> = [];
+          for pr in s.param_mint_buffers {
+            if mapped(s, pr / 65536) == c_v {
+              bm = mapped(s, pr % 65536);
+              if !scope_fn::has(bufs, bm) {
+                bufs += [bm];
+              }
+            }
+          }
+          for bb in scope_handles::sorted(bufs) {
+            hand += [ir::NdIf {
+              cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: bb }, ir::NdVar { n: c_v }] },
+              t: ir::NdNull,
+              f: scope_fn::v_set(bb, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
+            }];
+          }
+          ops += [ir::NdIf {
+            cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: c_v }, ir::NdVar { n: w }] },
+            t: ir::NdInsert { items: hand },
+            f: ir::NdNull
+          }];
+        }
         for h in oh!.temps {
           ops += [ir::NdIf {
             cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: h }, ir::NdVar { n: c_v }] },
@@ -1538,8 +1576,13 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
               return ir::NdNull;
             }
             c_v = mapped(s, c);
-            back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
             held = ir::NdCall { def_nr: g, args: [ir::NdVar { n: rec_v }, ir::NdInt { n: oh!.own }] };
+            // A parameter's owner slot was released before the record's mint
+            // (`param_owner_slots_release`), for a record and a collection capture alike.
+            if oh!.stash >= 0 {
+              return ir::NdNull;
+            }
+            back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
             return ir::NdIf {
               cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] },
               t: ir::NdCall { def_nr: s.ops.free_ref, args: [held] },
@@ -2043,7 +2086,11 @@ fn var_node(n: ir::Node) -> integer {
 pub struct OwnerHolders {
   pub own: integer,
   pub witness: integer,
-  pub temps: vector<integer>
+  pub temps: vector<integer>,
+  // `@FR-F-ParamRebind` — a rebound PARAMETER's entry stash (`rebind_orig`), -1 for none: it
+  // names the parameter's store the frame does NOT own.  A build hands the store the parameter
+  // minted to the owner slot and re-points the stash at it; a give-back points it at nothing.
+  pub stash: integer
 }
 
 // port: scan.rs fn record_field_pos — the byte position of `field` in record local `rec`'s
@@ -2086,7 +2133,18 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
     TyReference { n } => n,
     _ => -1
   };
-  if record < 0 || !scope_capture_adoption::owner_slot_takes(b, f, s.capture_build_backing, record, c) {
+  if record < 0 {
+    return null;
+  }
+  st = handed_param_stash(s, b, f, record, c);
+  if st >= 0 {
+    sp = record_field_pos(s, b, f, rec, "{scope_fn::name(f, c)}__own");
+    if sp < 0 {
+      return null;
+    }
+    return OwnerHolders { own: sp, witness: -1, temps: [], stash: st };
+  }
+  if !scope_capture_adoption::owner_slot_takes(b, f, s.capture_build_backing, record, c) {
     return null;
   }
   own_pos = record_field_pos(s, b, f, rec, "{scope_fn::name(f, c)}__own");
@@ -2114,5 +2172,150 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
   if w < 0 && len(temps) == 0 {
     return null;
   }
-  OwnerHolders { own: own_pos, witness: w, temps: temps }
+  OwnerHolders { own: own_pos, witness: w, temps: temps, stash: -1 }
+}
+
+// port: scan.rs fn param_owner_slots_release — `@FR-F-ParamRebind`, `@FR-L-CapOwn`: the mint
+// `OpDatabase(rec)` of a closure record whose owner slots take rebound parameters' stores,
+// preceded by the release of what a live record's slots hold — freed where the parameter moved
+// on (a stash naming it cleared), handed back to the frame where it still names it.  `null` for
+// any other call.
+fn param_owner_slots_release(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> ir::Node? {
+  if d_nr != s.ops.database || len(args) == 0 {
+    return null;
+  }
+  rec = var_node(args[0]!);
+  if rec < 0 {
+    return null;
+  }
+  rec_v = mapped(s, rec);
+  if !scope_fn::fn_label(f, rec_v).starts_with("___clos_") {
+    return null;
+  }
+  record = match scope_fn::base(scope_fn::tp(f, rec_v)) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  d = if record >= 0 { b.data.definitions[record] } else { null };
+  if d == null {
+    return null;
+  }
+  ops: vector<ir::Node> = [];
+  for a in d!.attributes {
+    if !a.name.ends_with("__own") {
+      continue;
+    }
+    c = scope_fn::var(f, a.name[0..len(a.name) - 5]);
+    if c < 0 {
+      continue;
+    }
+    oh = owner_slot_handoff(s, b, f, rec_v, c);
+    if oh == null || oh!.stash < 0 {
+      continue;
+    }
+    w = oh!.stash;
+    c_v = mapped(s, c);
+    held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: rec_v }, ir::NdInt { n: oh!.own }] };
+    clear = scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] });
+    release = ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] },
+      t: ir::NdInsert { items: [
+        ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: w }, held] }, t: ir::NdNull, f: clear },
+        ir::NdCall { def_nr: s.ops.free_ref, args: [held] }
+      ] },
+      f: clear
+    };
+    live = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: rec_v }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: rec_v }] } };
+    ops += [ir::NdIf { cond: live, t: release, f: ir::NdNull }];
+  }
+  if len(ops) == 0 {
+    return null;
+  }
+  call_args: vector<ir::Node> = [ir::NdVar { n: rec_v }];
+  for i in 1..len(args) {
+    call_args += [args[i]!];
+  }
+  ops += [ir::NdCall { def_nr: d_nr, args: call_args }];
+  ir::NdInsert { items: ops }
+}
+
+// port: scan.rs fn param_mint_buffers — `@FR-F-ParamRebind`: per heap parameter, the buffers its
+// rebinds mint its store in (a record literal's buffer, a vector literal's `__vdb_` backing), as
+// `p * 65536 + b`.  Read off the whole body before the scan.
+pub fn param_mint_buffers(f: ir::Function, get_field: integer, n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSet { var: p, inner: rhs } => if p >= 0 && scope_fn::is_argument(f, p) {
+      bb = match scope_fn::unspan(rhs) {
+        NdBlock { block } => if block[0].name == "Object" && len(block[0].operators) > 0 {
+          var_node(block[0].operators[len(block[0].operators) - 1]!)
+        } else { -1 },
+        NdCall { def_nr: g, args: ga } => if g == get_field && len(ga) > 0 && var_node(ga[0]!) >= 0 && scope_fn::fn_label(f, var_node(ga[0]!)).starts_with("__vdb_") {
+          var_node(ga[0]!)
+        } else { -1 },
+        _ => -1
+      };
+      if bb >= 0 && !scope_fn::has(out, p * 65536 + bb) {
+        out += [p * 65536 + bb];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    param_mint_buffers(f, get_field, c, out);
+  }
+}
+
+// port: scan.rs fn handed_param_stash — `@FR-F-ParamRebind` with `@FR-L-CapHeap`: the entry
+// stash of heap parameter `c` where a build of `record` hands it the store `c` minted, -1 for
+// none.  Not a parameter the function hands back, nor one whose capture slot the record adopts.
+// `LOFT_NO_CAPTURED_PARAM_HANDOVER=1` leaves the guards alone.
+fn handed_param_stash(s: Scopes, b: ir::Bundle, f: ir::Function, record: integer, c: integer) -> integer {
+  if env_variable("LOFT_NO_CAPTURED_PARAM_HANDOVER") != null || !scope_fn::is_argument(f, c) {
+    return -1;
+  }
+  stash = scope_fn::rebind_orig(f, c);
+  if stash < 0 {
+    return -1;
+  }
+  nm = scope_fn::name(f, c);
+  a = scope_capture_builds::attr(b, record, nm);
+  if a < 0 || scope_capture_builds::attr(b, record, "{nm}__own") < 0
+    || scope_fn::has(scope_fn::depend(b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid), c)
+    || scope_capture_adoption::record_adopts_capture(b, f, s.capture_build_backing, record, a) {
+    return -1;
+  }
+  stash
+}
+
+// port: scan.rs fn owner_slot_give_back — `@FR-L-CapKeep`, loft#2131: the statement that gives
+// the OWNER slot of record `rec` for capture `c` back to the frame's holder where the capture
+// still names the store it holds; run before every release of a live record that could have
+// adopted `c` through its owner slot.  `null` where the record has no owner slot for `c`.
+pub fn owner_slot_give_back(s: Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c: integer) -> ir::Node? {
+  oh = owner_slot_handoff(s, b, f, rec, c);
+  if oh == null {
+    return null;
+  }
+  c_v = mapped(s, c);
+  held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }] };
+  live = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: rec }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: rec }] } };
+  sentinel = ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] };
+  clear_own = ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }, sentinel] };
+  if oh!.stash >= 0 {
+    // The parameter still names the store: the frame owns it again, so the stash names
+    // nothing.  It moved on: the record releases the store, and a stash naming it is cleared.
+    w = oh!.stash;
+    give = ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] },
+      t: ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: w }, held] }, t: ir::NdNull, f: scope_fn::v_set(w, sentinel) },
+      f: ir::NdInsert { items: [scope_fn::v_set(w, sentinel), clear_own] }
+    };
+    return ir::NdIf { cond: live, t: give, f: ir::NdNull };
+  }
+  back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
+  give_back = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] }, t: ir::NdNull, f: ir::NdInsert { items: [
+    scope_fn::v_set(back, held),
+    clear_own
+  ] } };
+  ir::NdIf { cond: live, t: give_back, f: ir::NdNull }
 }

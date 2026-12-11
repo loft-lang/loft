@@ -82,11 +82,6 @@ collection that is a field of a local record as the place it is — with it off
 before the record is released.  The bisect step for a keyed result that reads wrong or a store
 freed twice after such a return; the store records report the switched build
 (`store-use-after-end`).
-**`LOFT_NO_ENDED_CAPTURE_SCOPE=1`** (`@FR-B-Scope`, parse time, BOTH backends) offers a lambda
-the locals whose block ended before it, so a closure written after a loop shares the loop body's
-local — with it off (`Parser::enter_capture_scope`), such a name does not exist in the lambda:
-an assignment there binds a local of the lambda's own and a read is refused.  The bisect step
-for a closure after a block that reads or writes that block's local.
 **`LOFT_AMP_FIELD_ONLY=1`** (`@FR-B-Ref-Write`, parse time, BOTH backends) copies a record written
 whole through a `&` parameter or link only where the value is a field read or a bare variable —
 with it off (`Parser::amp_rhs_is_place`), an element read is copied too, bare or
@@ -107,23 +102,6 @@ record tail's copy into the return buffer whenever the function's whole last STA
 the buffer local — with it off (`Parser::delivered_leaf_reads`), only a delivered leaf that
 reads it declines, so a tail after an early `return` of that local is copied into the buffer.
 The bisect step for a nullable-record function that answers an empty record from its tail.
-**`LOFT_LOOP_LOCAL_CAPTURE_UNCONFINES=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) reads a
-scalar capture, or a local the loop body binds, as a capture the loop REBINDS, so a closure
-built as an argument in that loop is not confined to the pass — with it off
-(`closure_keep::capture_set_in`), only a store-holding capture set both in the loop and outside
-it unconfines the record, and a confined record borrows the function-scope stores it captures.
-The bisect step for a closure built in a loop that frees an outer collection it captured.
-**`LOFT_NO_REBOUND_CAPTURES=1`** (`@FR-L-CapKeep`, after the scope pass, BOTH backends) leaves
-a loop-built closure over a local the loop re-assigns with the scope pass's releases alone — with
-it off (`scopes/rebound_captures.rs`), a re-mint of a backing a record holds mints fresh, a rebuild
-frees the capture no other name holds, the frame's end leaves a returned record its capture and
-releases what a confined record's last pass detached after its cascade, by store identity
-(**`LOFT_NO_RELEASE_AFTER_CASCADE=1`** puts them between cascade and free: it runs twice).
-**`LOFT_NO_OWNER_HANDOVER=1`** (`@FR-L-CapOne`, after the scope pass, BOTH backends) leaves a
-closure record that owns a capture through its owner slot (`<capture>__own`) releasing it at its
-cascade — with it off (`scopes/owner_handover.rs`), a record released while another live record
-captures the same store hands the ownership over.  The bisect step for a closure that reads a
-store an earlier sibling closure released.
 **`LOFT_NO_EXIT_RECORD=1`** (`(R-ExitVector)`'s record clause, the scope pass right after it,
 BOTH backends) keeps a local RECORD returned inside the exit literal (`lb = ListBox { … };
 Panel { list: lb, … }`) in a store of its own, deep-copied into the return buffer's field —
@@ -956,6 +934,12 @@ place-returning call.  **`LOFT_NO_LITERAL_MEMBER_VIEW=1`** (`@FR-H-Drop`, `@FR-H
 **`LOFT_NO_TUPLE_PAR_EX=1`** (`@FR-O-Borrow`, `@FR-C-Det`, default-ON, parse time, BOTH backends)
 skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
 frame `_par_ex` slot, leaving minted tuple member copies as unrooted call temporaries.
+
+## Closures and captures
+
+Which switch turns off a rewrite of a closure's captures — the scope a lambda sees, a closure
+built in a loop, a record's owner slots and their release, a parameter handed to a record — is in
+[BOTH_BACKEND_CLOSURE_SWITCHES.md](BOTH_BACKEND_CLOSURE_SWITCHES.md).
 
 ## Walks
 
