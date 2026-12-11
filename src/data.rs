@@ -13898,11 +13898,16 @@ impl Data {
     /// wrong kind misses its definition).
     #[track_caller]
     fn crossed(&self, name: &str, written: bool) -> u32 {
+        // A miss is common (a name probed before it is declared), so the other table is read
+        // only when the report is on: its key costs an allocation.
+        if !crate::variables::name_kind_check() {
+            return u32::MAX;
+        }
         let other = self
             .def_names
             .get_or_std(&made_key(name, written), self.source)
             .unwrap_or(u32::MAX);
-        if other != u32::MAX && crate::variables::name_kind_check() {
+        if other != u32::MAX {
             eprintln!(
                 "[name-kind] definition `{name}` asked as {} found {} at {}",
                 if written { "written" } else { "made" },

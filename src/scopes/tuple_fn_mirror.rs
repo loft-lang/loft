@@ -36,8 +36,16 @@ pub(super) fn is_mirror(function: &Function, v: u16) -> bool {
     function.is_compiler_generated(v) && function.name(v).starts_with(MIRROR_PREFIX)
 }
 
+/// Whether `tp` is a tuple with a fn member: only such a local is given mirrors.
+fn holds_fn_member(tp: &Type) -> bool {
+    matches!(tp.base(), Type::Tuple(members) if members.iter().any(|m| matches!(m.base(), Type::Function(..))))
+}
+
 /// The mirrors of the tuple local `t`, in member order.
 pub(super) fn mirrors_of(function: &Function, t: u16) -> Vec<u16> {
+    if t >= function.count() || !holds_fn_member(function.tp(t)) {
+        return Vec::new();
+    }
     let prefix = format!("{MIRROR_PREFIX}{t}_");
     (0..function.count())
         .filter(|&v| function.is_compiler_generated(v) && function.name(v).starts_with(&prefix))
@@ -48,6 +56,9 @@ pub(super) fn mirrors_of(function: &Function, t: u16) -> Vec<u16> {
 /// and read the mirror wherever the body reads the member.
 pub(super) fn mirror_tuple_fn_members(code: &mut Value, function: &mut Function) {
     if crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_FN_MIRROR").is_some()) {
+        return;
+    }
+    if !(0..function.count()).any(|v| !function.is_argument(v) && holds_fn_member(function.tp(v))) {
         return;
     }
     let mut written: Vec<u16> = Vec::new();

@@ -636,7 +636,8 @@ fn name_kind(el: El, what: text, name: text) {
 // definition of the same name is `def_nr`'s, never this one's.
 pub fn made_nr(el: El, name: text) -> integer {
   d = own_or_std(el, made_key(name, true));
-  if d < 0 && own_or_std(el, name) >= 0 {
+  // The other table is read only when the report is on, as `Data::crossed` does.
+  if d < 0 && len(env_variable("LOFT_NAME_KIND") ?? "") > 0 && own_or_std(el, name) >= 0 {
     name_kind(el, "made lookup of a written definition", name);
   }
   d
@@ -1106,7 +1107,7 @@ pub fn variant_of(el: El, d: integer, name: text) -> integer {
 // source made for itself.
 pub fn def_nr(el: El, name: text) -> integer {
   d = own_or_std(el, name);
-  if d < 0 && made_family(name) && own_or_std(el, made_key(name, true)) >= 0 {
+  if d < 0 && len(env_variable("LOFT_NAME_KIND") ?? "") > 0 && made_family(name) && own_or_std(el, made_key(name, true)) >= 0 {
     name_kind(el, "written lookup of a made definition", name);
   }
   if d >= 0 && def(el, d).source != STD_SOURCE {
