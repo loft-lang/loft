@@ -24,6 +24,7 @@ use el_trace;
 use own;
 use el_ex_assign;
 use el_ex_call;
+use el_op_def;
 use el_ex_format;
 use el_ex_null;
 use el_ex_pattern;
@@ -51,6 +52,11 @@ fn user_conversion(e: el::El, from: ir::TypeT, to: ir::TypeT) -> integer {
   if el_types::is_unknown(fb) || el_types::is_unknown(tb) || to is TyOptional {
     return -1;
   }
+  // (A type with no conversion name — a narrowed integer — has no `to_` operator of its own,
+  // as `Parser::operator_conversion` asks first: C26 converts through `to_integer` instead.)
+  if el_op_def::conversion_name(e, tb) == "" {
+    return -1;
+  }
   c = conversion_from(e, fb, tb);
   // `@FR-C-Var`, `@FR-Op-Left` (`Parser::op_left_enum`): a VARIANT with no conversion of its own
   // converts through its enum's, as `a + b` reaches the enum's `plus` (P5-G5).
@@ -59,6 +65,25 @@ fn user_conversion(e: el::El, from: ir::TypeT, to: ir::TypeT) -> integer {
     c = conversion_from(e, ir::TyEnum { n: el::def(e, vd).parent, is_ref: true, dep: [] }, tb);
   }
   c
+}
+
+// `@FR-Op-Conv` with `@FR-I-Narrow` (C26): the `operator to_integer` of a value of type `from` —
+// the conversion to the 64-bit integer, whichever file spells its answer (`integer` at 64 bits,
+// `i64` under the regime) — or -1.
+fn integer_conversion(e: el::El, from: ir::TypeT) -> integer {
+  fb = el_types::base(el_types::unlink(from));
+  if !(fb is TyReference || fb is TyEnum) {
+    return -1;
+  }
+  for d in e.b.data.definitions {
+    if d.operator_form && (ends_with(d.name, "_#to_integer") || ends_with(d.name, "_to_integer")) && len(d.attributes) >= 1 && len(d.returned) > 0 {
+      st = el_types::base(d.attributes[0]!.typedef[0] ?? ir::TyVoid);
+      if el_types::is_equal(e, el_types::without_deps(st), el_types::without_deps(fb)) && el_op_def::conversion_name(e, d.returned[0]!) == "integer" {
+        return d#index;
+      }
+    }
+  }
+  -1
 }
 
 // The `operator to_<t>` whose `self` is `fb` and whose answer is `tb`, or -1.
@@ -135,6 +160,18 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     ucr = el_ex_call::call_args(e, vars, uc, uc_args, uc_tps);
     if ucr != null {
       return ucr!;
+    }
+  }
+  // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer has no `to_` name: `x as σ`
+  // into a narrowed integer σ is the value's conversion to the 64-bit integer, crossing at this
+  // file's width (`@FR-W-Call`), then narrowed as any integer is.
+  if uc < 0 && el_types::base(to) is TyInteger && el_op_def::conversion_name(e, to) == "" && env_variable("LOFT_NO_CONVERSION_NARROW") == null {
+    ic = integer_conversion(e, x.tp);
+    if ic >= 0 {
+      icr = el_ex_call::call_args(e, vars, ic, [x.code], [x.tp]);
+      if icr != null {
+        x = el_ex_call::width32_call_result(e, icr!);
+      }
     }
   }
   // port: operators.rs parse_cast (`convert` identity arm + source dep graft)
