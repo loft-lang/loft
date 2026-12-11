@@ -1477,8 +1477,8 @@ pub struct Parser {
     pub(crate) literal_walk: Option<(Value, Vec<Value>, Type)>,
     pub(crate) last_range_till: Option<Value>,
     /// The source `parse_in_range` read last: `None` when it was no range, `Some(true)` for
-    /// `a..` before a loop's body, which has no end of its own (`@FR-I-RangeFrom`), `Some(false)`
-    /// for any other range.  Read by the coding standard's census only.
+    /// `a..` before a loop's body, which counts on until the body leaves, `Some(false)` for any
+    /// other range.  Read by the coding standard's census only.
     pub(crate) last_range_open: Option<bool>,
     /// The default arms of the `??`s built last, each with the type it SYNTHESISED before it
     /// was brought to the coalesce's type.  A store whose value is a `??` checks its default
