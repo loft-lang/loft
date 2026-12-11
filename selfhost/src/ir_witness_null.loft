@@ -1,0 +1,306 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @PLN239 P3 S5 — `src/opt/witness_null.rs` transcribed: remove an owner witness's
+// release (`if OpDistinctStore(__own_x, x) { … }` or the unguarded release) where the witness
+// holds the null sentinel on every path to it.  Forward over the structured IR: a `Set` of the
+// sentinel makes the fact, any other slot write ends it (a free leaves it), an `if` keeps what
+// both arms keep, a loop ends it for every witness its body writes, and a whole-local bind of
+// the owner (a possible deferred copy in the C writer) ends it for the rest of the path.
+
+use ir;
+use scope_fn;
+use lower;
+use ir_pass_tree;
+use ir_buffer_guards;
+use binds;
+
+struct Facts {
+  known: vector<integer>,
+  tainted: vector<integer>
+}
+
+struct Ctx {
+  b: ir::Bundle,
+  owners: vector<integer>,
+  witnesses: vector<integer>,
+  sentinel: integer,
+  distinct: integer,
+  present: integer,
+  removed: integer,
+  changed: boolean
+}
+
+fn copy_facts(f: Facts) -> Facts {
+  Facts { known: [for x in f.known { x }], tainted: [for x in f.tainted { x }] }
+}
+
+fn has(v: vector<integer>, x: integer) -> boolean {
+  for y in v {
+    if y == x {
+      return true;
+    }
+  }
+  false
+}
+
+fn without(v: vector<integer>, x: integer) -> vector<integer> {
+  [for y in v if y != x { y }]
+}
+
+// The facts both `a` and `other` keep: the null witnesses of both, the taint of either.
+fn meet(a: Facts, other: Facts) {
+  a.known = [for x in a.known if has(other.known, x) { x }];
+  for x in other.tainted {
+    if !has(a.tainted, x) {
+      a.tainted += [x];
+    }
+  }
+}
+
+fn is_witness(cx: Ctx, w: integer) -> boolean {
+  has(cx.witnesses, w)
+}
+
+// The witness of owner `x`, or -1.
+fn witness_of(cx: Ctx, x: integer) -> integer {
+  for o in cx.owners {
+    if o == x {
+      return cx.witnesses[o#index] ?? -1;
+    }
+  }
+  -1
+}
+
+fn is_sentinel(cx: Ctx, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr: d, args } => d == cx.sentinel && len(args) == 0,
+    _ => false
+  }
+}
+
+fn var_is(n: ir::Node, w: integer) -> boolean {
+  (ir_pass_tree::var_of(n) ?? -1) == w
+}
+
+// Does `s` do nothing when witness `w` holds the null sentinel?
+fn noop(cx: Ctx, s: ir::Node, w: integer) -> boolean {
+  match scope_fn::unspan(s) {
+    NdNull => true,
+    NdCall { def_nr: d, args } => ir_pass_tree::def_name(cx.b, d) == "OpFreeRef" && len(args) == 1 && var_is(args[0]!, w),
+    NdSet { var: x, inner } => x == w && is_sentinel(cx, inner),
+    NdIf { cond, t, f } => {
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr: d, args } => {
+          if d == cx.present && len(args) == 1 && var_is(args[0]!, w) {
+            return noop(cx, f, w);
+          }
+          if d == cx.distinct && len(args) == 2 && var_is(args[0]!, w) && ir_pass_tree::var_of(args[1]!) != null {
+            return noop(cx, t, w) && noop(cx, f, w);
+          }
+          false
+        },
+        NdVar => noop(cx, t, w) && noop(cx, f, w),
+        _ => false
+      }
+    },
+    NdInsert { items } => {
+      for o in items {
+        if !noop(cx, o, w) {
+          return false;
+        }
+      }
+      true
+    },
+    NdBlock { block } => {
+      for o in block[0].operators {
+        if !noop(cx, o, w) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// The null witness `s` releases when `s` is a release that does nothing here, or -1.
+fn dead_release(cx: Ctx, s: ir::Node, facts: Facts) -> integer {
+  w = -1;
+  match scope_fn::unspan(s) {
+    NdIf { cond } => match scope_fn::unspan(cond) {
+      NdCall { def_nr: d, args } => if d == cx.distinct && len(args) > 0 {
+        w = ir_pass_tree::var_of(args[0]!) ?? -1;
+      },
+      _ => {}
+    },
+    NdInsert { items } => {
+      for o in items {
+        if w < 0 {
+          match scope_fn::unspan(o) {
+            NdSet { var: x, inner } => if is_sentinel(cx, inner) { w = x; },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  if w >= 0 && is_witness(cx, w) && has(facts.known, w) && noop(cx, s, w) { w } else { -1 }
+}
+
+// Kill every fact a write by this one node ends.
+fn effect(cx: Ctx, n: ir::Node, facts: Facts) {
+  match n {
+    NdSet { var: x, inner } => {
+      if is_witness(cx, x) {
+        if is_sentinel(cx, inner) && !has(facts.tainted, x) {
+          if !has(facts.known, x) {
+            facts.known += [x];
+          }
+        } else {
+          facts.known = without(facts.known, x);
+        }
+      }
+      w = witness_of(cx, x);
+      if w >= 0 && scope_fn::unspan(inner) is NdVar {
+        facts.known = without(facts.known, w);
+        if !has(facts.tainted, w) {
+          facts.tainted += [w];
+        }
+      }
+      return;
+    },
+    NdCall { def_nr: d } => if ir_pass_tree::def_name(cx.b, d).starts_with("OpFree") {
+      return;
+    },
+    _ => {}
+  }
+  facts.known = [for x in facts.known if !ir_buffer_guards::writes_slot_here(cx.b, n, x, false) { x }];
+}
+
+// End, at a loop's head, the fact of every witness the loop's body writes.
+// A `Set` of the sentinel in the body does not make the fact at the head.
+fn writes_under(cx: Ctx, n: ir::Node, facts: Facts) {
+  match n {
+    NdSet { var: x } => {
+      was = has(facts.known, x);
+      effect(cx, n, facts);
+      if !was {
+        facts.known = without(facts.known, x);
+      }
+    },
+    _ => effect(cx, n, facts)
+  }
+  for c in scope_fn::children(n) {
+    writes_under(cx, c, facts);
+  }
+}
+
+fn list(cx: Ctx, ops: vector<ir::Node>, facts: Facts, keep_last: boolean) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  total = len(ops);
+  for o in ops {
+    i = o#index;
+    if !(keep_last && i + 1 == total) && dead_release(cx, o, facts) >= 0 {
+      cx.removed += count_distinct(cx, o);
+      cx.changed = true;
+      continue;
+    }
+    out += [walk(cx, o, facts)];
+  }
+  out
+}
+
+fn count_distinct(cx: Ctx, n: ir::Node) -> integer {
+  c = 0;
+  match n {
+    NdCall { def_nr: d } => if d == cx.distinct { c = 1; },
+    _ => {}
+  }
+  for k in scope_fn::children(n) {
+    c += count_distinct(cx, k);
+  }
+  c
+}
+
+fn is_void(bl: ir::Block) -> boolean {
+  (bl.result[0] ?? ir::TyVoid) is TyVoid
+}
+
+fn walk(cx: Ctx, n: ir::Node, facts: Facts) -> ir::Node {
+  match n {
+    NdBlock { block } => {
+      bl = block[0]!;
+      return ir::NdBlock { block: [ir_pass_tree::with_operators(bl, list(cx, bl.operators, facts, !is_void(bl)))] };
+    },
+    NdInsert { items } => return ir::NdInsert { items: list(cx, items, facts, true) },
+    NdLoop { block } => {
+      writes_under(cx, n, facts);
+      inner = copy_facts(facts);
+      bl = block[0]!;
+      res = ir::NdLoop { block: [ir_pass_tree::with_operators(bl, list(cx, bl.operators, inner, false))] };
+      for x in inner.tainted {
+        if !has(facts.tainted, x) {
+          facts.tainted += [x];
+        }
+      }
+      return res;
+    },
+    NdIf { cond, t, f } => {
+      c2 = walk(cx, cond, facts);
+      tf = copy_facts(facts);
+      t2 = walk(cx, t, tf);
+      f2 = walk(cx, f, facts);
+      meet(facts, tf);
+      return ir::NdIf { cond: c2, t: t2, f: f2 };
+    },
+    NdSet { var: x, inner } => {
+      v2 = walk(cx, inner, facts);
+      effect(cx, n, facts);
+      return ir::NdSet { var: x, inner: v2 };
+    },
+    _ => {
+      kids = scope_fn::children(n);
+      at = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for k in kids { walk(cx, k, facts) }]) };
+      effect(cx, n, facts);
+      return at;
+    }
+  }
+}
+
+pub fn rewrite_program(b: ir::Bundle) {
+  if env_variable("LOFT_NO_WITNESS_NULL") != null {
+    return;
+  }
+  sentinel = lower::find(b, "OpNullRefSentinel") ?? -1;
+  distinct = lower::find(b, "OpDistinctStore") ?? -1;
+  present = lower::find(b, "OpConvBoolFromRef") ?? -1;
+  if sentinel < 0 {
+    return;
+  }
+  for d in b.data.definitions {
+    if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
+      continue;
+    }
+    f = d.variables;
+    owners: vector<integer> = [];
+    witnesses: vector<integer> = [];
+    for x in 0..scope_fn::count(f) {
+      w = scope_fn::owner_witness(f, x);
+      if w >= 0 && !scope_fn::is_argument(f, w) && !scope_fn::is_captured(f, w) {
+        owners += [x];
+        witnesses += [w];
+      }
+    }
+    if len(owners) == 0 {
+      continue;
+    }
+    cx = Ctx { b: b, owners: owners, witnesses: witnesses, sentinel: sentinel, distinct: distinct, present: present, removed: 0, changed: false };
+    facts = Facts { known: [], tainted: [] };
+    code = walk(cx, d.code[0]!, facts);
+    if cx.changed {
+      b.data.definitions[d#index].code = [code];
+    }
+  }
+}

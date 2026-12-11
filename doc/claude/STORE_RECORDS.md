@@ -559,6 +559,10 @@ go of nothing.  `LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets it go regardless.
 The same holds for a viewer whose ownership is decided per rebind: on the closed program, a
 let-go whose rebind `re_bind` answers with no displaced free, a plain bind or a slot-resetting
 copy, is removed (`opt::viewer_let_go`); `LOFT_NO_VIEWER_LET_GO_CUT=1` keeps it.
+A witness release (`@FR-O-Witness`) where the witness holds the null sentinel on every path to
+it does nothing and is removed with its store test (`opt::witness_null`, a forward fact over the
+closed program; a whole-local bind of the owner ends it, for the C writer's deferred copy);
+`LOFT_NO_WITNESS_NULL=1` keeps it.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member

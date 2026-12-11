@@ -601,6 +601,27 @@ the B-Copy re-bind cell −3, 1752 −2, the value-branch cell −1, 2372 −1. 
 does not clear and the scope-end form `if OpDistinctStore(v, l) OpFreeRef(v)`. `LOFT_NO_VIEWER_LET_GO_CUT=1`; the
 port carries the pass (`ir_viewer_let_go`).
 
+*Record (2026-12-11) — a witness that holds nothing releases nothing.*  The `own` class was
+239 deciders, and 198 of them are the rebind test `if OpDistinctStore(__own_x, x) { release
+__own_x }`. On many paths the witness is the null sentinel there: set so by the prologue or by
+an earlier release, and written by nothing since (`c14` of the B-Copy 1612 cell: the arm that
+binds `b` from a `??` chain never set `__own_b`). The release then does nothing: its hook is
+guarded by the witness's presence, the free of a sentinel frees nothing, and the witness is set
+to what it holds. `opt::witness_null` computes the fact forward over the closed program. A `Set`
+of the sentinel makes it. Any other slot write ends it (`slots_written_here`, every spelling); a
+free leaves it. An `if` keeps what both arms keep, and a loop ends it for every witness its body
+writes. A release, guarded or not, of a witness known null is removed. One write is outside the
+IR: the C writer's deferred copy sets `__own_x` at a copy point after a whole-local bind `x =
+y`. So such a bind ends the fact for the rest of the path. No corpus program reaches that
+clause (the census is the same without it), and it stays as the guard of a write the IR does
+not show. Ignoring the fact fails 90 cells of O-Witness, B-Copy and H-Drop. −162 deciders in 49
+programs (census 7148 → 6986, `own` 239 → 77). The suite passes on both backends;
+O-Witness, B-Copy, B-View, O-Override, H-FreeTwice, H-Free, H-Drop, O-Complete, H-Move,
+O-Detach and B-Ref pass under poison and strict stores; `own_sweep` is CLEAN on the ownership,
+binding, heap and calls chapters. The port carries the pass (`ir_witness_null`): the passes
+gate gives the same agreement over the 49 programs with the pass on and off.
+`LOFT_NO_WITNESS_NULL=1`.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
