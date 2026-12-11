@@ -2096,7 +2096,7 @@ or build a local and use that."
             if closure_rec != u32::MAX {
                 // #686 — repair any attribute pass 1 had to leave unresolved BEFORE the
                 // body reads it for its type-check and storage shape.
-                self.resolve_forward_captures(closure_rec);
+                self.resolve_forward_captures(d_nr, closure_rec);
                 let closure_tp = Type::Reference(closure_rec, Deps::none());
                 // Add as definition attribute so codegen positions it on the stack.
                 let a =
@@ -2167,6 +2167,7 @@ or build a local and use that."
                 outer_context,
                 &self.capture_owner,
             );
+            self.note_value_capture_writes(d_nr, outer_context);
             self.synthesize_closure_record(d_nr, &lambda_name);
             // #314: remember this lambda so the enclosing body's end
             // can reject shared-mutable-scalar captures once
@@ -2647,6 +2648,7 @@ or build a local and use that."
                 outer_context,
                 &self.capture_owner,
             );
+            self.note_value_capture_writes(d_nr, outer_context);
             self.synthesize_closure_record(d_nr, &lambda_name);
             // #314: remember this lambda so the enclosing body's end
             // can reject shared-mutable-scalar captures once
@@ -2858,7 +2860,22 @@ or build a local and use that."
                 let v_nr = self.vars.var(crate::variables::VarName::written(
                     fn_ref_half.as_deref().unwrap_or(&cap_name),
                 ));
-                if v_nr != u16::MAX {
+                // `@FR-L-CapScalar` — a value struct held inline is a copy the record owns, not a
+                // store it shares: the variable stays its frame's own (`Parser::capture_storage`).
+                let inline_nullable = match self.data.attr_type(closure_rec_d, aid) {
+                    Type::Enum(syn, true, _)
+                        if self
+                            .nullable_payload_struct(syn)
+                            .is_some_and(|d| self.data.is_value_struct(d)) =>
+                    {
+                        Some(syn)
+                    }
+                    _ => None,
+                };
+                let inline_copy = inline_nullable.is_some()
+                    || matches!(self.data.attr_type(closure_rec_d, aid).base(), Type::Reference(d, deps)
+                        if self.data.is_value_struct(*d) && deps.is_empty());
+                if v_nr != u16::MAX && !inline_copy {
                     captured_var_nrs.push(v_nr);
                     *self
                         .closure_capture_builds
@@ -2868,6 +2885,9 @@ or build a local and use that."
                     // a false "never read" warning.  Do NOT call var_usages —
                     // that would interfere with the dead-assignment check.
                     self.vars.set_captured(v_nr);
+                } else if v_nr != u16::MAX {
+                    // The copy reads the variable here, as `b = a` does.
+                    self.var_usages(v_nr, true);
                 }
                 // loft#1236 — fill from however THIS scope NAMES the capture, and its own
                 // closure field comes first: a lambda that names an outer binding gets a
@@ -2912,6 +2932,7 @@ or build a local and use that."
                                 crate::data::Deps::none(),
                             )));
                     if v_nr != u16::MAX
+                        && !inline_copy
                         && self.assign_target != v_nr
                         && !snapshot_releases
                         && !crate::parser::vectors::is_collection(self.vars.tp(v_nr))
@@ -2931,6 +2952,7 @@ or build a local and use that."
                         let exists = crate::data::v_if(is_null, Value::Boolean(false), has_store);
                         displaced.push(crate::data::v_if(exists, release, Value::Null));
                     } else if v_nr != u16::MAX
+                        && !inline_copy
                         && self.assign_target != v_nr
                         && snapshot_releases
                         && crate::keys::snapshot_keeps_refill()
@@ -2957,13 +2979,43 @@ or build a local and use that."
                         let exists = crate::data::v_if(is_null, Value::Boolean(false), has_store);
                         displaced.push(crate::data::v_if(exists, keep, Value::Null));
                     }
-                    alloc_steps.push(self.set_field_no_check(
-                        closure_rec_d,
-                        aid,
-                        0,
-                        Value::Var(w),
-                        fill,
-                    ));
+                    if let Some(syn) = inline_nullable {
+                        // `@FR-L-CapScalar` — a `V?` held inline is the tagged slot a struct's
+                        // `V?` field is, written as one (`emit_nullable_slot_write`); the record
+                        // was minted just above, so the slot holds nothing yet.
+                        let pos = self
+                            .database
+                            .position(self.data.def(closure_rec_d).known_type(), &slot_name);
+                        let enum_kt = i32::from(self.data.def(syn).known_type());
+                        let slot = self.cl(
+                            "OpGetField",
+                            &[
+                                Value::Var(w),
+                                Value::Int(i32::from(pos)),
+                                Value::Int(enum_kt),
+                            ],
+                        );
+                        // A slot relayed from the enclosing lambda's record is that record's
+                        // tagged slot: copied whole, tag and payload.
+                        let relayed_slot = self.relayed_capture_attr(&cap_name).is_some_and(
+                            |(rec, fnr)| matches!(self.data.attr_type(rec, fnr), Type::Enum(s, true, _) if s == syn),
+                        );
+                        if relayed_slot {
+                            alloc_steps
+                                .push(self.cl("OpCopyRecord", &[fill, slot, Value::Int(enum_kt)]));
+                        } else {
+                            let write = self.emit_nullable_slot_write(syn, &slot, fill, true);
+                            alloc_steps.extend(write);
+                        }
+                    } else {
+                        alloc_steps.push(self.set_field_no_check(
+                            closure_rec_d,
+                            aid,
+                            0,
+                            Value::Var(w),
+                            fill,
+                        ));
+                    }
                     if v_nr != u16::MAX && self.vars.rebind_must_mint(v_nr) {
                         let pos = self
                             .database
@@ -3922,6 +3974,76 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
+    /// `@FR-L-CapScalar`, `@FR-L-CapHeap` (@C198) — the storage of capture `name` of type `tp` in
+    /// lambda `lambda_d_nr`'s record.  A value struct the closure does not write is stored
+    /// INLINE: the build copies it into the record, so the closure answers the value it had at
+    /// creation and the record releases the copy with itself.  One the closure writes — or a
+    /// lambda nested in it writes through it — is shared as every heap capture is
+    /// ([`Self::closure_attr_type`]), so the write reaches the variable.  A `V?` is held as the
+    /// tagged slot a struct's `V?` field is.  A `&V` parameter is shared whatever the closure
+    /// does (`@FR-L-CapRef`): the `&` is the link to the caller's value
+    /// ([`Self::note_value_capture_writes`] counts it written).
+    pub(crate) fn capture_storage(&mut self, lambda_d_nr: u32, name: &str, tp: &Type) -> Type {
+        if let Type::Reference(d, _) = tp.base()
+            && !crate::keys::value_capture_copy_off()
+            && self.data.is_value_struct(*d)
+            && !self
+                .value_capture_writes
+                .get(&lambda_d_nr)
+                .is_some_and(|w| w.iter().any(|n| n == name))
+        {
+            let inline = Type::Reference(*d, Deps::none());
+            return if tp.is_optional() {
+                Type::optional(inline)
+            } else {
+                inline
+            };
+        }
+        self.closure_attr_type(tp)
+    }
+
+    /// `@FR-L-CapScalar` — record the value-struct captures lambda `d_nr` writes (its
+    /// `mutated_captures`, and every write `find_written_vars` sees: a `&` hand-off, a callee
+    /// that writes the parameter), with a `&V` it captures and those its nested lambdas wrote
+    /// through it, and hand them to the enclosing definition `outer`: a capture a nested
+    /// lambda writes is written by every lambda that relays it.  Pass 1, before the record is
+    /// synthesized; a nested lambda's record is synthesized before its enclosing one's.
+    fn note_value_capture_writes(&mut self, d_nr: u32, outer: u32) {
+        let mut written = self
+            .value_capture_writes
+            .get(&d_nr)
+            .cloned()
+            .unwrap_or_default();
+        for (name, tp) in &self.captured_names {
+            let value_struct =
+                matches!(tp.base(), Type::Reference(d, _) if self.data.is_value_struct(*d));
+            // A `&V` the lambda captures stays shared whatever it does (`@FR-L-CapRef`): the
+            // capture context holds the pointee, so the `&` is read off the parameter of the
+            // definition that binds the name.
+            let linked = self.capture_owner.get(name).is_some_and(|&o| {
+                let a = self.data.attr(o, name);
+                a != usize::MAX && matches!(self.data.attr_type(o, a), Type::RefVar(_))
+            });
+            if value_struct
+                && !written.contains(name)
+                && (linked
+                    || self.data.def(d_nr).mutated_captures.contains(name)
+                    || capture_written(&self.data, d_nr, name))
+            {
+                written.push(name.clone());
+            }
+        }
+        if outer != u32::MAX {
+            let up = self.value_capture_writes.entry(outer).or_default();
+            for n in &written {
+                if !up.contains(n) {
+                    up.push(n.clone());
+                }
+            }
+        }
+        self.value_capture_writes.insert(d_nr, written);
+    }
+
     /// The closure-record ATTRIBUTE type for a capture whose logical type is `tp` —
     /// the STORAGE encoding, which is deliberately not the same thing.
     ///
@@ -3946,6 +4068,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// native mirror, and closure records are its sole producer, so none of this reaches
     /// user-defined struct fields.  Ownership (which marker) is decided later, after
     /// scope analysis — see `scopes::mark_borrowed_captures` (#682).
+    ///
+    /// A value struct no closure writes is the exception, decided before this is asked
+    /// ([`Self::capture_storage`]): a value, so a copy is what the closure must hold (@C198).
     pub(crate) fn closure_attr_type(&mut self, tp: &Type) -> Type {
         // `@FR-L-CapHeap` — a capture whose type names a type declared further down is
         // unresolved in pass 1, wherever the stub sits: a record, a vector's element, a `?`.
@@ -4031,7 +4156,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// (`has_nameless_unknown_attr`), because registering it then bakes a field with no
     /// position.  Field positions still come from `Stores::finish()` at the end of the
     /// pass, so laying out early only fixes the ORDER, not the mechanism.
-    fn resolve_forward_captures(&mut self, closure_rec: u32) {
+    fn resolve_forward_captures(&mut self, lambda_d_nr: u32, closure_rec: u32) {
         if self.first_pass || closure_rec == u32::MAX {
             return;
         }
@@ -4055,7 +4180,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 continue;
             }
             ensure_tuple_defs_for_capture(&mut self.data, &mut self.lexer, &ctype);
-            let attr_tp = self.closure_attr_type(&ctype);
+            let attr_tp = self.capture_storage(lambda_d_nr, &name, &ctype);
             self.data.set_attr_type(closure_rec, a_nr, attr_tp);
             self.note_shared_vector(closure_rec, &name, &ctype);
         }
@@ -4112,7 +4237,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 // panicking with "Incomplete record" at
                 // `src/store.rs:227`.
                 ensure_tuple_defs_for_capture(&mut self.data, &mut self.lexer, tp);
-                let attr_tp = self.closure_attr_type(tp);
+                let attr_tp = self.capture_storage(lambda_d_nr, name, tp);
                 let a_nr = self
                     .data
                     .add_attribute(&mut self.lexer, record_d_nr, name, attr_tp);
@@ -10751,6 +10876,21 @@ fn accumulate_scalars_to_box(
 /// Detection-only: no IR rewrite, no codegen change, no behavior
 /// difference between this commit and the prior state.  The
 /// stored result is consulted by later phases.
+/// `@FR-L-CapScalar` — does the lambda's body write its capture `name`: a field write, a
+/// whole write, a hand-off to a `&` parameter, or a callee that writes the parameter it is
+/// handed (`find_written_vars`, the parser's one write finder)?  Asked in pass 1, where the
+/// body reads a capture through a placeholder local of the capture's name.
+fn capture_written(data: &crate::data::Data, lambda_d_nr: u32, name: &str) -> bool {
+    let def = data.def(lambda_d_nr);
+    let vars = def.variables();
+    let mut written = crate::fxhash::FxHashSet::default();
+    let mut cache = crate::fxhash::FxHashMap::default();
+    crate::parser::find_written_vars(def.code(), data, vars, &mut written, &mut cache);
+    written
+        .iter()
+        .any(|&v| v < vars.count() && vars.name(v) == name)
+}
+
 fn collect_mutated_captures(
     data: &mut crate::data::Data,
     lambda_d_nr: u32,

@@ -29,10 +29,20 @@ pub struct TypeVar {
 }
 
 // A local of the enclosing function a lambda reads (`Parser::captured_names`): its name and type.
+// `Parser::value_capture_writes` (`@FR-L-CapScalar`): lambda `d` writes its value-struct
+// capture `name` — by its own body, or through a lambda nested in it.
+pub struct CapWrite {
+  pub d: integer,
+  pub name: text
+}
+
 pub struct Capture {
   pub name: text,
   pub tp: ir::TypeT,
-  pub held_d: integer = -1
+  pub held_d: integer = -1,
+  // A `&` parameter's pointee, bound here or relayed from one (`@FR-L-CapRef`): `tp` holds the
+  // pointee, so the link is kept beside it.
+  pub linked: boolean = false
 }
 
 // `closure_shared_vectors`: a closure record's attribute that shares a captured VECTOR (its
@@ -280,6 +290,7 @@ pub struct El {
   // The lambda being read: the enclosing function's locals it captures, its closure record and
   // the `__closure` parameter they are read through (-1 where there is none yet).
   pub captures: vector<Capture>,
+  pub cap_writes: vector<CapWrite> = [],
   pub shared_vecs: vector<SharedVec>,
   pub closure_rec: integer,
   pub closure_var: integer,

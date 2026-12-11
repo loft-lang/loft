@@ -1763,6 +1763,11 @@ pub struct Parser {
     /// loft#2886 — `(union record, slot)` → the frame whose lambdas fill that slot.  A slot of a
     /// fn field's union record belongs to ONE frame ([`Parser::merge_closure_attrs`]).
     pub(crate) union_slot_frames: std::collections::HashMap<(u32, String), u32>,
+    /// `@FR-L-CapScalar` — definition → the value-struct captures written in it: by its own
+    /// body when it is a lambda, or by a lambda nested in it that captures the name through it
+    /// ([`Parser::note_value_capture_writes`]).  A value struct the closure does not write is
+    /// stored inline in its record ([`Parser::capture_storage`]).
+    pub(crate) value_capture_writes: std::collections::HashMap<u32, Vec<String>>,
     /// Variable number of the __closure parameter inside a lambda body (second pass).
     /// `u16::MAX` when not inside a capturing lambda.
     pub(crate) closure_param: u16,
@@ -2772,6 +2777,7 @@ impl Parser {
             capture_alias: std::collections::HashMap::new(),
             lambda_frames: std::collections::HashMap::new(),
             union_slot_frames: std::collections::HashMap::new(),
+            value_capture_writes: std::collections::HashMap::new(),
             fn_lambdas: std::collections::HashMap::new(),
             closure_param: u16::MAX,
             cur_type_vars: Vec::new(),

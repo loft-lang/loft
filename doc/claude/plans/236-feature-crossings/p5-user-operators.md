@@ -158,7 +158,7 @@ leaves the source; `&` is the only link; a write to a field's own place is no ne
 | a plain parameter, written in the callee | **no** — the caller's changes | `e02`, `value/v01`, `v02`, `design/a02` |
 | a method's `self`, written in the method | **no** — the receiver changes | `e03` |
 | the argument's place written by a second route during the call | **no** — the parameter reads the new value | `e09`, `value/v03` |
-| a lambda that only READS its capture holds the value of its creation, as a captured scalar does (`(L-CapScalar)`) | **no** — it reads the outer's later write | `e05b` |
+| a lambda that only READS its capture holds the value of its creation, as a captured scalar does (`(L-CapScalar)`) | yes (R1 push 2) | `e05b` |
 
 The last row is the ruling carried to a capture by the scalar's own rules; it was not
 named when the question was put, so it is said here apart.
@@ -732,8 +732,10 @@ reads is `lost-write`; `advice[slow-reference-parameter]` no longer names a valu
 - **Cells**: `rules/calls/F-ParamValue/` (the callee's write, by field, whole and `self`,
   over four argument kinds, and `&`; another route's write during the call); the
   `lost-write` guard in `tests/dead_code_lint.rs`.
-- **Left**: `everywhere/e05b`, a value struct a reading closure captures — the second half
-  of P5-R1, its own push.  The table below still holds the crossings of the third column.
+- **Push 2** holds a value struct a closure only reads inline in its record, copied when the
+  closure is built (`everywhere/e05b`); one a closure writes, and a `&V`, stays shared.  Cells:
+  the value-struct cells under `rules/closures/L-CapScalar`, `L-CapHeap`, `L-CapRef`.  The
+  table below still holds the crossings of the third column.
 
 ## What waits on the build
 

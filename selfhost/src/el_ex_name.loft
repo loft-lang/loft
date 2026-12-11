@@ -939,6 +939,12 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         if cc >= 0 {
           return el_cell::read(e, got!, cc);
         }
+        // An inline `V?` (`@FR-L-CapScalar`) is the record's tagged slot, read as a struct's `V?`
+        // field is: its `__nullable<V>` type, which `!`, `?.` and `??` read through.
+        cat = el::def(e, e.closure_rec).attributes[a]!.typedef[0] ?? ir::TyVoid;
+        if el_ex_base::is_nullable_wrapper(e, cat) && el_ex_closure::inline_capture(e, e.closure_rec, cslot) {
+          return ex(got!, el_types::with_deps(cat, [e.closure_var]));
+        }
         // A shared record or vector reads as the captured value's own type; a NULLABLE one as
         // its closure-record field, the dense pointer borrowing `__closure` (`closure_capture_read`).
         if el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {

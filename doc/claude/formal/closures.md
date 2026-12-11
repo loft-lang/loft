@@ -68,7 +68,11 @@ available). A bare `f` (a function's name used as a value) is a first-class func
 
 ```
   (L-CapScalar)  a captured SCALAR is captured BY VALUE at closure creation: the closure sees the
-                 value the variable had when the closure was formed.
+                 value the variable had when the closure was formed.  So is a VALUE STRUCT
+                 (`V`, `V?`) the closure does not write — neither its body nor a lambda nested
+                 in it: a value struct is a value (@C198), and the record holds a copy of its
+                 own, released with the record.  One the closure writes, and a `&V`
+                 (L-CapRef), is shared by (L-CapHeap), so the write reaches the variable.
   (L-CapHeap)    a captured HEAP value (struct/vector) is SHARED: a mutation-through the source
                  AFTER capture is visible inside the closure (consistent with calls.md
                  F-ParamHeap — capture, like a call, shares heap state, copies scalars).  A
@@ -374,7 +378,9 @@ the companion [closures-history.md](closures-history.md).
   (`b.v=8; [1].map(|z| { z+b.v })[0]` is `9`). A non-capturing `[1,2,3].map(|x| { x*2 })` is
   unchanged (`2`). (Guard `tests/scripts/85-short-lambda-capture.loft`.)
 - **Capture semantics (`L-CapScalar` / `L-CapHeap`)** — a captured scalar reads its
-  creation-time value; a captured struct reads its *current* field value (`b.v=9` ⇒ `9`).
+  creation-time value; a captured struct reads its *current* field value (`b.v=9` ⇒ `9`); a
+  captured value struct the closure only reads reads its creation-time value, and one it writes
+  shares the variable (guards: the `loft-suite` cells under `closures/L-CapScalar`).
 - **First-class (`L-Escape`)** — a closure returned from a function, or stored in a struct field,
   works: `mk(7)()` is `7`; `h.f()` is `42`.
 - **A fn-ref reaches every CONTAINER (`L-Escape`, measured 2026-08-22)** — vector element by
