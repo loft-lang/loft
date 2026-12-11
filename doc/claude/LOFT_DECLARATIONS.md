@@ -545,13 +545,18 @@ The numbers the compiler gives definitions and hidden stores do follow the posit
 A routine or a loop that departs from the coding standard on purpose says so, with its reason,
 on the line above it (`@FR-F-Mark`, @C199).  The markers change no answer.
 
+<!-- from tests/reference/deviation-markers.loft -->
 ```loft
-#recursive "depth: the nesting of the expression being parsed"
-fn parse_expr(p: Parser) -> Node { … }
+#recursive "depth: n, one less on every call"
+fn count_down(n: integer) -> integer {
+  if n <= 0 { 0 } else { count_down(n - 1) + 1 }
+}
 
-fn drain(work: vector<Task>) {
+fn drain(work: vector<integer>) -> integer {
+  done = 0;
   #bound len(work)
-  while len(work) > 0 { … }
+  while done < len(work) { done += 1; }
+  done
 }
 ```
 
