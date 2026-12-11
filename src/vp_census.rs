@@ -11,6 +11,9 @@
 //! VPCENSUS <kind> <function> <name> <file>:<line>:<col> <detail>
 //! ```
 //!
+//! On, the program cache is not read ([`crate::cache::program_cache_enabled`]): every run
+//! parses, so a program censused twice reports twice.
+//!
 //! A corpus sweep greps the lines (`probes/value-or-place/census_run.sh`, `census_pkg.sh`)
 //! and counts them per kind.  The kinds, each with the build step that changes its sites:
 //!
