@@ -1,0 +1,106 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN244 — the coding standard: the build
+
+**Status: steps written, nothing built.**  What is built is ruled in
+[coding-standard.md](coding-standard.md) (owner, 2026-12-11).  The sites are anchors found
+by a `grep` on `tuxedo-main-next` at `d82d3e7b`, not a read diff: each step starts by
+opening them.  This work wants a plan issue of its own; until one is filed these steps live
+here.
+
+- [What is built](#what-is-built)
+- [How every step is done](#how-every-step-is-done)
+- [The steps](#the-steps)
+- [Order](#order)
+- [Documentation](#documentation)
+
+## What is built
+
+| Id | The sentence | Rule |
+|---|---|---|
+| CS-1 | A routine that may call itself says `#recursive "<what bounds the depth>"`, or `#recursive unbounded "<why>"` | 1 |
+| CS-2 | A loop with no end of its own says `#ends "<why>"`, `#bound <expression>` (checked) or `#endless "<why>"`; a `for` that ends says nothing | 2, 5 |
+| CS-3 | A routine is measured for what it claims once warm, or says `#unmeasured "<why>"`; one measured to claim says `#allocates "<what keeps it safe>"` | 3 |
+| CS-4 | A routine over 100 lines says `#long "<why>"` | 4 |
+| CS-5 | A record or collection parameter its routine never writes says `const` | 6 |
+| CS-6 | A call's result is used, or dropped with `_ = …` | 7 |
+| CS-7 | A function type lists what the function it holds may do; a plain one only computes | 9 |
+| CS-8 | Warnings are denied wherever our loft code is built; one named warning may be switched off by a user's project and by nothing else | 10 |
+| CS-9 | The C that stays hand-written says its target on a conditional and its reason on a variadic or multi-line macro | 8 |
+
+Each missing marker, each marker with no text and each marker on a routine that no longer
+deviates is a `warning`.
+
+## How every step is done
+
+- **Count before gate.**  A step that adds a warning first lands it as a count
+  (`LOFT_CS_CENSUS=1`, no answer changed), run over `lib/`, `selfhost/`, the libraries and
+  copies of the projects, the way @PLN236's census ran
+  (`../236-feature-crossings/probes/value-or-place/census_run.sh`).  The count is written
+  into [coding-standard.md § What was found](coding-standard.md#what-was-found); then our
+  own sources are cleaned; then the warning gates.
+- **Both generators.**  A marker and a warning land in the Rust compiler and in `selfhost/`
+  together, checked with `selfhost/bench/lil_check.py`.
+- **A diagnostic says what the program expresses**, and names the marker or the word that
+  clears it; its cure is run before the message ships.
+- **A switch.**  Each new diagnostic has its `LOFT_NO_*` switch (DIAGNOSTICS.md § Switching
+  a diagnostic off).
+- **A marker is surface.**  Each lands with its formal sentence, its `@C` id and a falsified
+  guard, and the PR carries `freeze:broken` where a program that compiled is now warned in
+  a gated build.
+
+## The steps
+
+`Verify` is what goes red if the step is done wrong.
+
+| Step | What | Sites (Rust; selfhost) | Verify | Size |
+|---|---|---|---|---|
+| **0 — the markers parse** | `#recursive`, `#long`, `#unmeasured`, `#allocates` above a routine; `#ends`, `#bound`, `#endless` above a loop.  Kept on the definition and on the loop node; they change no answer yet.  A marker in a place it does not belong, and one with no text where text is asked, are refused | `parser/mod.rs:3125` (*Unknown file directive*), `build_phase.rs:40` and `test_runner.rs:433` (how `#native` and `#test` are read), `parser/expressions.rs:1835` (`parse_while`), `parser/collections.rs:5520` (`parse_for`); the self-host's lexer and `el_*` statement parse | a cell per marker in each position compiles and answers as without it; `x#break` and `e#index` beside a marked loop still parse; `introspect` of an unmarked corpus program is byte-identical before and after | S |
+| **1 — the count** | One census run of every deviation the later steps warn of: routines in a call cycle (a call through a function value counted as *may call anything*), loops with no end of their own, routines over 100 lines, read-only record parameters without `const`, dropped results, parameters and fields of function type | the call graph the tail-call lint already walks (`parser/generics.rs:2773`), `parser/advice.rs:122` (where `function-complexity` counts a routine at parse), `variables/mod.rs` (the write tracker `never-read` reads), `parser/places.rs:903` | each count against the text counts of coding-standard.md, which are floors or reading aids: 729 `while`, 321 routines over 100 lines, about 83 function-typed declarations; every site a reader opens is a real one | S–M |
+| **2 — a long routine** (CS-4) | A loft routine over 100 lines without `#long` is warned; with it and no longer over, warned as stale | `parser/advice.rs` beside `function-complexity`; `post_scope_lints.loft` | a 101-line routine warns, 100 does not, `#long` clears it, `#long` on a short routine warns; `lib/` and `selfhost/` clean under `LOFT_DENY_WARNINGS=1` after 321 routines are split or marked | S, and the cleaning M |
+| **3 — a loop with no end of its own** (CS-2) | `while`, an open range, a custom iterator and a `for` over what its body can grow, without `#ends`, `#bound` or `#endless`, are warned.  `#bound e` evaluates `e` once at entry and counts rounds: past it, a development run halts and names the loop, `--production` logs and goes on, a ship build carries no check | `parser/expressions.rs::parse_while`, `parser/collections.rs::parse_for`, `scopes/view_walk.rs` (which already knows a body that grows its collection), the `assert` lowering for the halt-or-log (`parser/control.rs:15696`); `el_*`, `scope_check.loft` | cells: each loop kind unmarked warns, marked does not; a `#bound 3` loop that runs four rounds halts in `--interpret` and `--native`, logs under `--production`, and a `--ship` build runs on; a `for` that ends draws nothing; the C the backend emits for a `#bound` loop in ship is byte-identical to the unmarked loop's | M, and the cleaning M (729 loops) |
+| **4 — a recursion** (CS-1) | A routine on a call cycle without `#recursive` is warned, every routine of the cycle; a call through a function value puts its caller on a cycle unless the function type rules it out (step 7).  `#recursive` on a routine on no cycle is stale | the call graph of step 1; `parser/definitions.rs:4180` (`MAX_CALL_DEPTH`, unchanged) | direct, mutual (`even`/`odd`) and through-a-function-value cells warn unmarked; a tail self-call that runs as a loop still counts as recursion in the source; the development stop at 10,000 frames is unchanged; a ship build has no stop | M |
+| **5 — a read-only parameter says `const`** (CS-5) | A record or collection parameter the routine never writes, hands to no writing callee and returns no place of, without `const`, is warned.  An implementation of an interface method and a function used as a function value keep their declared type | where the `&` check reads its write facts (`parser/places.rs:903`), `parser/hints.rs:179` (`const-to-plain-parameter`, the other direction of the same fact) | read-only, field-written, appended-to and handed-on cells; adding `const` where warned changes no answer (`lil_check.py` on the package); the count of step 1 falls to zero in `lib/` and `selfhost/` | M, and the cleaning H |
+| **6 — a dropped result** (CS-6) | An expression statement that is a call of a non-void routine is warned; `_ = f()` and `_name = f()` are not.  A routine may be declared as answering only for chaining if the count shows such routines exist | the statement parse in `parser/expressions.rs`; `variables/mod.rs` | the five drops of the probe (a value, a record whose `ok` is false, an absent optional, a false status, a failed `delete`) each warn; `_ =` clears each; a void call draws nothing | S–M, and the cleaning sized by step 1 |
+| **7 — a function type's list** (CS-7) | `fn(A) -> B[#write, …]` in a parameter's or a field's type: what the function held may do — write something it captured, reach a host capability, call back into the routine it is handed to.  Checked where a lambda or a named function is handed over; a plain function type refuses one that does any of them.  The parallel worker's refusal becomes this check | the function type's parse (where the capability suffix is read today), `parser/vectors.rs::reject_rebound_heap_parameter_captures` and `flip_scalars_to_box_types` (what a closure writes), `sandbox.rs::admit_capabilities`; `(I-Keep)` in formal/iteration.md as the model | cells: a counting closure handed to a plain type is refused and to `[#write]` accepted; the `par` cells of P17 answer as today; first, one cell that says what `f: fn(text) -> boolean fs#update` enforces today, which was not read | H |
+| **8 — warnings denied for our own code** (CS-8) | `selfhost/` built under `LOFT_DENY_WARNINGS=1` in its gate; the blanket `.allow_warnings` removed from the compiler, `make test-packages` and the library workflow; an opt-out of one named warning in a project's `loft.toml`, refused in a package that is published and in this repository | `parser/definitions.rs:199`, `main.rs:3406`, `Makefile:1645`, `.github/workflows/library-ci-reusable.yml:200`, `.github/workflows/loft-in-loft.yml`; `manifest.rs` for the `loft.toml` key | a project with the key is silent on that warning and still told every other; a library with the key is refused; `selfhost/` gate red on a planted warning; reported to their streams: `dryopea` and `crawler` (no deny), `moros` (five `.allow_warnings`) | M |
+| **9 — the measured set** (CS-3) | `bench/portal/alloc_steady.py` lists, beside its verdicts, the routines of a package no measurement reaches; such a routine carries `#unmeasured` or is added to a lane.  A frame of a game and a run of the compiler are lanes | `bench/portal/alloc_steady.py`, the lanes under `bench/`; [README.md § The measurement and the gate](README.md#the-measurement-and-the-gate-a0) | the list is empty for a package whose every public routine is measured or marked; a `none` verdict without `#allocates` fails the census; a frame lane for one project reads clean or names its sites | M |
+| **10 — the C skin** (CS-9) | In the files @PLN243 leaves hand-written: `/* @target: … */` on every conditional, `/* @macro: … */` on every variadic or multi-line macro; a script lists a conditional or macro with none | `src/c/loft_cc.h`, `loft_width.h`, `loft_os.h`, `loft_cx.h`, `loft_sock.h`, `loft_mapped.h` (114 conditionals, 3 variadic, 20 multi-line macros across the runtime today); a script beside `scripts/` | the script reports zero on the six files and fails on a planted bare `#ifdef`; it also names what the `setjmp` in `loft_lazy.h` guards | S |
+| **11 — the listing** | One command prints, for a routine, its markers and those of what it calls, generated from the compiler's facts and never edited; it runs on the nightly schedule with the health runs | `main.rs` (a subcommand or an `introspect` mode); `.github/workflows/lib-main-health.yml` | for a routine with a known call chain the listing names each marker on the chain; a nightly on a planted unmarked recursion is red | S |
+| **12 — the advices re-read** | The 22 `advice` codes read against the tier's test — a wrong result, or code that tells its reader what the program does not mean — and moved where it holds; `narrow-fallback` first (a step past a narrow type takes the default).  The same step as @PLN236's 10c: built once | DIAGNOSTICS.md's index; [../236-feature-crossings/value-or-place-build.md](../236-feature-crossings/value-or-place-build.md) | the table of codes, each kept or moved, in DIAGNOSTICS.md | M |
+
+## Order
+
+`0` and `1` first: nothing else can be sized without them.  `2` and `6` are the simple
+checks and go next.  `3` before `4`: the loop marker's halt-or-log is what `#bound` needs
+and nothing in `4` depends on it, but a recursion's reason often cites a loop's.  `7` before
+`4` gates, or every routine that takes a function value is warned as recursive with no way
+to say otherwise.  `5` waits for @PLN236's own `&` warning (its step 10a), which reads the
+same write facts and must not disagree with it.  `8` last among the warnings: it is what
+makes the others bite, so it lands when `lib/` and `selfhost/` are clean of them.  `9`,
+`10` and `11` are independent.
+
+## Documentation
+
+- [ ] `doc/claude/formal/` — a sentence per marker and per new warning; `(I-Keep)`'s
+  sibling for a function type.
+- [ ] LOFT_DECLARATIONS.md and LOFT_CONTROL.md — the markers on a routine and on a loop;
+  LOFT_LITERALS.md § Closures and INTERFACES.md — the function type's list.
+- [ ] [DIAGNOSTICS.md](../../DIAGNOSTICS.md) and [WARNING_FIXES.md](../../WARNING_FIXES.md) —
+  every new code, its switch and its cure; the tier's second half; the opt-out of one named
+  warning.
+- [ ] [CODE.md](../../CODE.md) § Functions — the 100-line bar for a loft routine beside
+  Rust's; the standard as the rule for our loft code, with a link here.
+- [ ] [LIBRARY_AUTHORING.md](../../LIBRARY_AUTHORING.md) and LIBRARY_CHECKLIST.md —
+  `.allow_warnings` gone, the markers a library carries, the dropped result and `const`.
+- [ ] [CAVEATS.md](../../CAVEATS.md) § Recursion depth — `#recursive`, and that a ship
+  build has no stop by ruling.
+- [ ] [RUN_BOUNDS.md](../../RUN_BOUNDS.md) — `#bound` beside the hang guard.
+- [ ] The `loft-write` skill — the markers, `_ = …`, `const`, the function type's list.
+- [ ] @PLN243 — its own section on the standard already points here.
+- [ ] CHANGELOG.md — the new warnings, each with its cure, under *May need a change*.
+- [ ] The projects' handoffs — the counts of step 1 for `dryopea`, `moros` and `crawler`,
+  and step 8's report.

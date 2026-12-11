@@ -5,15 +5,16 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN244 — the coding standard held against our loft code
 
-**Status: ruled clause by clause (owner, 2026-12-11); nothing of it is built.**  The ten
+**Status: ruled clause by clause (owner, 2026-12-11); nothing of it is built, and the
+steps to build it are in [coding-standard-build.md](coding-standard-build.md).**  The ten
 rules, the owner's direction and rulings, what a read of our code found, and the spelling
-proposed for the markers.  [README.md](README.md) measures Rule 3; the rest is work that
+of the markers.  [README.md](README.md) measures Rule 3; the rest is work that
 wants a plan of its own, and this file is what that plan starts from.
 
 - [The ten rules](#the-ten-rules)
 - [The rulings](#the-rulings)
 - [What was found](#what-was-found)
-- [The markers — proposed](#the-markers--proposed)
+- [The markers](#the-markers)
 - [Not settled](#not-settled)
 
 ## The ten rules
@@ -155,9 +156,9 @@ of `tuxedo-loft2` at `a3d38b08`, which agree.
 | 9 | No pointer arithmetic, no pointer to a pointer; 6 `reference<T>` fields; no `interface` is declared in `lib/`, `selfhost/src` or the libraries read.  A function type already takes a capability suffix (`f: fn(text) -> boolean fs#update` compiles; what it enforces there was not checked), and whether a closure writes a capture is decided where it is compiled (P17-R1) | about 83 parameters or fields are typed `fn(…)` (`loft-libs-core` 38, `loft-libs-world` 23, `lib/` 17, `loft-libs-graphics` 4, `selfhost/src` 1).  A function value may write what it captured and may call back into the routine it was handed to, and no signature says so (probes) | the function type's list, above |
 | 10 | Warnings are denied in the published libraries' CI and in `make test-packages` for `lib/`, where no package carries `.allow_warnings`; `miri`, the library and consumer health runs and the switch comparison run nightly, CodeQL weekly | no gate denies warnings for `selfhost/`; `dryopea` and `crawler` set no deny; `moros` sets it and switches it off with `.allow_warnings` in five of its packages; the 22 advice codes never gate.  How many warnings our own packages draw was not measured | the rulings above; the projects' part is reported to their streams |
 
-## The markers — proposed
+## The markers
 
-**Proposed 2026-12-11, not ruled.**  A deviation is said by a `#` marker with its reason, on
+**Ruled (owner, 2026-12-11): this spelling, read by the compiler.**  A deviation is said by a `#` marker with its reason, on
 the line above the routine or the loop it speaks for, and the compiler reads it:
 
 ```loft
@@ -214,7 +215,6 @@ exception.  A mutual recursion carries the marker on every routine of its cycle.
 
 ## Not settled
 
-- **The spelling**, above.
 - **Counts not taken:** the recursive routines; the read-only record parameters that do not
   say `const`; the dropped results; the warnings our own packages draw today.  The last three
   need a count line in the compiler, as @PLN236's census had.
