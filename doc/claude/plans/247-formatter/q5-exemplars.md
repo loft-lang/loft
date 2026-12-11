@@ -46,7 +46,7 @@ two away.
 
 ## Recommendation
 
-**C, with A on top.**  The list is a file in the repository, written by the formatter's own
+**Ruled (owner, 2026-12-11): C, with A on top.**  The list is a file in the repository, written by the formatter's own
 run and only ever growing: a change to the formatter that takes a file off it fails a test
 and has to say which ruling did it.  It needs no judgement to start and it records each
 ruling's effect as the list grows.  A file the owner names that is not yet unchanged is
