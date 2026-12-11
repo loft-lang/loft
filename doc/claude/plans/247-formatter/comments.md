@@ -1,0 +1,96 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# 247 — Comments
+
+Phase V3 of [the formatter plan](README.md): what `loft fmt` does with a comment, and how
+loft source organises comments that run over several lines and comments that document a
+declaration.
+
+## What loft has
+
+- **One comment form.**  `//` to the end of the line.  There is no block comment, so a
+  comment of several lines is several `//` lines in a row.
+- **A doc comment is a position, not a spelling.**  The comment block directly above a
+  declaration documents it; `loft hover`, the language server and the library docs read it
+  there.  Both `//` and `///` count.  In `default/` the two differ: `///` is published as the
+  user's reference and `//` is a maintainer's note that never is
+  ([CODE.md § Doc Comments](../../CODE.md#doc-comments)).
+- **A section marker** (`// ── name ──`) names the group below it and belongs to no
+  declaration.
+- **Machine-read comments.**  `// @NAME:`, `@TITLE`, `@EXPECT_ERROR`, `@ARGS`, `// Example:
+  @AAA-###`, the `@FR-` and `@C` citations, `@falsified-at`, `@no-split`, and the licence
+  header are read by tools, some by line and column.
+
+How the tree writes them (`selfhost/` and `lib/`, 304,713 lines; then `default/`):
+
+| | `selfhost/` + `lib/` | `default/` |
+|---|---:|---:|
+| comment lines on their own line | 29,989 | 2,452 |
+| trailing comments (after code) | 83 | 1 |
+| … of those padded to a column | 15 | 0 |
+| comment lines over 100 columns | 363 | 10 |
+| a comment line continuing a trailing comment, aligned under it | 0 | 0 |
+| section markers | 96 | 41 |
+| declarations documented with `//` | 7,863 | 202 |
+| declarations documented with `///` | 34 | 305 |
+| … with a blank line between the comment and the declaration | 336 | 39 |
+
+A loft comment is a block above the code it speaks of.  The trailing comment is one line in
+3,700.
+
+## What the formatter does now
+
+A comment's text is kept as written.  A comment alone on a line is indented with the code
+around it.  A trailing comment stays on its line, one space after the code.  A comment
+inside a container breaks the container, one element a line.  The blank line between a doc
+comment and its declaration is kept, and so is a missing blank line before the comment.
+
+## The rules proposed
+
+1. **A comment's text never changes.**  No rewrapping, no joining of short lines, no space
+   put after `//`, no `//` turned into `///`.  A tool reads some comments by line, a table or
+   a drawing in a comment is laid out by hand, and commented-out code is code.  A comment
+   line over the budget is reported by the census and is the writer's to shorten.
+2. **A comment block stays whole.**  Consecutive comment lines stay consecutive, in order,
+   at one indent, and nothing the formatter moves is put between them.
+3. **A comment alone on a line takes the indent of the code that follows it.**  Before a
+   closing `}` it takes the indent of the block's body.
+4. **A doc comment touches its declaration** (`Q6`).
+5. **A trailing comment stays after its statement's last token, one space after it**
+   (`Q7`).  When phase T breaks the statement over lines, the comment follows the last line.
+6. **A section marker has a blank line above it and below it** (`Q8`).
+7. **The licence header is the file's first lines and a blank line follows it.**
+
+## Rulings the owner makes
+
+- **`Q6` — the blank line between a doc comment and its declaration.**  375 declarations
+  have one.  The readers skip it, so it changes no documentation; but a comment that touches
+  the declaration is its doc, and one set apart by a blank line reads as a note about the
+  group.  *Recommended: the formatter removes the blank line when the comment block is
+  directly followed by a declaration and is no section marker, and puts one blank line above
+  the block.*  A probe first: the reader's rule for what ends a block
+  (`src/lsp.rs::doc_block_above`) and the formatter's must be the same rule, or the
+  formatter attaches a note to a declaration it did not document.
+- **`Q7` — trailing comments in a column.**  The first design aligned a run of trailing
+  comments to one column.  The tree has 83 trailing comments and pads 15.  *Recommended: no
+  alignment.*  A column makes a one-line change rewrite its neighbours, `rustfmt` does not
+  align, and the case is too rare to carry a rule with an outlier threshold.
+- **`Q8` — blank lines around a section marker and between top-level items.**  The formatter
+  inserts no blank line anywhere.  *Recommended: one blank line between two top-level items
+  when either is more than one line; one above and below a section marker; runs of one-line
+  items (`use`, constants, one-line `fn` signatures in an interface) stay together.*
+- **`Q9` — `//` or `///` for a doc comment outside `default/`.**  The tree says `//` 7,863
+  times to 34.  This is a convention for writers and for a lint, not for the formatter,
+  which under rule 1 changes no marker.  *Recommended: `//` everywhere but `default/`, where
+  the two spellings mean two things; the 34 are left to their authors.*
+
+## Verify
+
+- **No comment's text changes**: the sequence of comment texts of a file and of its formatted
+  text is byte-identical, over the whole tree.  Today's harness compares the count only.
+- **Each rule**: a golden test in `tests/host_call.rs`, red first.
+- **`Q6`**: `loft hover` on a sample of declarations answers the same documentation before
+  and after formatting.
