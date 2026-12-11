@@ -106,6 +106,8 @@ tests write a struct on one line at every size.
 
 ## Recommendation
 
+**Ruled (owner, 2026-12-11): both as recommended.**
+
 1. **A function body: K.**  A lambda or an operator whose body is one value stays on one
    line when it fits; a named `fn` is always broken, and so is any body that holds a
    statement or a block.  `D6` is then not a defect: an operator's one-line body is the
