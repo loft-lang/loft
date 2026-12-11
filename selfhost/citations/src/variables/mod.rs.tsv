@@ -1,0 +1,16 @@
+uncarried	133
+port	lib/loft_ir/src/binds.loft
+port	lib/loft_ir/src/frame.loft
+port	lib/loft_ir/src/ir.loft
+port	lib/loft_ir/src/lower.loft
+port	lib/loft_ir/src/own.loft
+port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_match.loft
+port	selfhost/src/el_vars.loft
+port	selfhost/src/scope_args.loft
+port	selfhost/src/scope_capture_builds.loft
+port	selfhost/src/scope_convert.loft
+port	selfhost/src/scope_fn.loft
+port	selfhost/src/scope_literal_host.loft
+port	selfhost/src/scope_move_elide.loft
+port	selfhost/src/scope_tuple_members.loft

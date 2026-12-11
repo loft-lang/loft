@@ -1,0 +1,4 @@
+uncarried	7
+port	lib/loft_bgen/src/bgen.loft
+port	lib/loft_ir/src/ir.loft
+port	selfhost/src/sidecars.loft

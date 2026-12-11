@@ -1,0 +1,3 @@
+uncarried	1
+port	lib/loft_cgen/src/cgen_eq.loft
+port	lib/loft_cgen/src/cgen_ref.loft

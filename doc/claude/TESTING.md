@@ -921,6 +921,13 @@ self-hosted CLI wrapper (`selfhost/bench/lil_loft.py`):
 the rule live in `selfhost/bench/loft_in_loft.fails.tsv`, enforced as a shrink-only ceiling by
 `tests/doc_hygiene.rs`.
 
+**What the port cites is held against the Rust it answers for** (@PLN246):
+`scripts/port_citations.py check` (the same hygiene test runs it) reads one register per Rust
+file in `selfhost/citations/` — the port files that answer for it, the citations they do not
+carry with a reason, and the pinned count still to judge — or its line in `NONE.tsv`.  A new
+Rust file gets a register or a line; a pin only falls (`table` ranks them, `file <rust>` lists
+one).
+
 **The verdict cache** (`selfhost/bench/verdict_cache.py`) answers a program whose stages saw
 the same inputs before.  By default every record is keyed on the Rust binary, so a Rust rebuild
 re-runs the whole corpus.  `--keep-stages` keys the self-hosted stages' records on what they

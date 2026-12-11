@@ -4486,6 +4486,46 @@ fn vector_shift_sites_notify_active_walks() {
     );
 }
 
+/// Every Rust source file is accounted for in `selfhost/citations/` (@PLN246 P0, R3): a
+/// register naming the port files that answer for it, whose pinned count of citations still to
+/// judge is exact, or one line in `NONE.tsv` saying why it has none.  The pins only fall: a
+/// catch-up batch lowers the pin of the register it worked on
+/// (`doc/claude/plans/246-port-rule-citations/README.md` § The register).
+///
+/// `scripts/port_citations.py check` is the command a person runs, so the gate and the tool
+/// cannot drift; `selftest` plants each failure the check reports in a copy of the tree and
+/// fails when one is not reported, so this test cannot pass on a check gone blind.
+///
+/// @falsified-at: pending — the plants are scored once the frame is committed.
+#[test]
+fn every_rust_file_is_accounted_for_in_the_port_citations() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for step in ["check", "selftest"] {
+        let out = match loft::platform::process::harness_command("python3")
+            .arg(root.join("scripts/port_citations.py"))
+            .arg(step)
+            .current_dir(root)
+            .output()
+        {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!(
+                    "SKIP every_rust_file_is_accounted_for_in_the_port_citations: python3 unavailable ({e})"
+                );
+                return;
+            }
+        };
+        assert!(
+            out.status.success(),
+            "the port's citation registers are inconsistent:\n{}{}\n\
+             Run `python3 scripts/port_citations.py {step}` to reproduce; `file <rust file>` \
+             lists one register's citations left to judge.",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+}
+
 /// The loft-in-loft holdout list (`selfhost/bench/loft_in_loft.fails.tsv`) is a shrink-only
 /// ratchet (@PLN91, `doc/claude/plans/91-self-host/test-runner.md` Sub-arcs C–E): every new defined
 /// `.loft` test (including `@EXPECT_ERROR` and `@EXPECT_WARNING` diagnostic tests) must pass both

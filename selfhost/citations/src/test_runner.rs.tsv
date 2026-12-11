@@ -1,0 +1,5 @@
+uncarried	29
+port	selfhost/src/debug_log.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/lil_test_run.loft
+port	selfhost/src/sandbox.loft

@@ -1,0 +1,8 @@
+uncarried	296
+port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_ex_assign.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_place.loft
+port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_refhome.loft

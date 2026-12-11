@@ -1,0 +1,4 @@
+uncarried	12
+port	selfhost/src/el_buffers.loft
+port	selfhost/src/el_expressions.loft
+port	selfhost/src/scope_copy_view.loft

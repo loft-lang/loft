@@ -1,0 +1,8 @@
+uncarried	169
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/scope_buffers.loft
+port	selfhost/src/scope_capture_adoption.loft
+port	selfhost/src/scope_use_analysis.loft
+port	selfhost/src/scope_value_struct.loft

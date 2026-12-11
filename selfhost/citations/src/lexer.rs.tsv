@@ -1,0 +1,3 @@
+uncarried	37
+port	lib/loft_syntax/src/lex.loft
+port	lib/loft_syntax/src/lex_syntax_diag.loft
