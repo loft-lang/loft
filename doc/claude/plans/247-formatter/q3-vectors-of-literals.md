@@ -99,7 +99,7 @@ against 233, of the 800 in the tests 385 against 222, and 47 more vectors do.
 
 ## Recommendation
 
-**B2, for the vector and for the literal that holds a literal: it stays on one line when no
+**Ruled (owner, 2026-12-11): B2, for the vector and for the literal that holds a literal: it stays on one line when no
 element spans lines and it fits; otherwise one element per line.**  The trees give no count
 to state, so the precise part of this rule is its kind and rule 2, and the width is what
 decides.  It leaves 3,767 of 4,519 vectors as written where today's rule leaves 573.
