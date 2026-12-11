@@ -1040,6 +1040,47 @@ impl Run<'_> {
     pub(super) fn leaving(&mut self, s: &State, value: &Val, answer: Option<u16>) {
         self.leaving_captures(s, value);
         self.leaving_points(s, answer);
+        self.answer_claims_made(value);
+    }
+
+    /// A record or vector answer whose signature says the call MADE it — no return buffer and
+    /// no deps — is released by every caller as a store of its own.  Handing back a store a
+    /// parameter brought in, or one a parameter's slot names (a capture read off `__closure`),
+    /// ends the caller's store a second time (`@FR-G-Mono`, `@FR-H-FreeTwice`; loft#2883's
+    /// generic lambda instance answered its capture so).
+    fn answer_claims_made(&mut self, value: &Val) {
+        let def = self.data.def(self.d_nr);
+        // A nullable record answer (`-> S?`, in either spelling) has a delivery of its own,
+        // which its callers read by store identity: its signature makes no such claim.
+        if def.returned_ref
+            || self.data.nullable_struct_payload(def.returned()).is_some()
+            || matches!(def.returned(), crate::data::Type::Optional(_))
+            || !def.returned().takes_ret_buffer()
+            || !def.returned().depend().is_empty()
+            || def.attr_names.contains_key("__retbuf")
+        {
+            return;
+        }
+        let vars = def.variables();
+        let borrowed = value.pts.iter().find_map(|pt| match pt {
+            Pt::Param(p) | Pt::Slot(p, _)
+                if !vars.label(*p).starts_with("__") || vars.label(*p) == "__closure" =>
+            {
+                Some(*p)
+            }
+            _ => None,
+        });
+        if let Some(p) = borrowed {
+            let name = self.var_name(p);
+            self.find(
+                "wrong-end",
+                u32::MAX,
+                format!(
+                    "the answer is `{name}`'s store, or one it names, while the signature says the \
+                     call made it: the caller releases it as its own"
+                ),
+            );
+        }
     }
 
     /// A closure record the function hands back takes what its slots hold to the caller, which

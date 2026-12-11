@@ -3743,6 +3743,15 @@ pub fn field_write_release() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_FIELD_WRITE_RELEASE"))
 }
 
+/// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
+/// or a parameter as it is, which its signature reads as a store the call made: the caller
+/// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883).
+#[must_use]
+pub fn lambda_instance_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LAMBDA_INSTANCE_COPY"))
+}
+
 /// `LOFT_NO_HELD_FN_SKIP_FREE=1` — a closure record's cascade releases a captured fn-ref's record
 /// through `__held_fn` and again at that local's scope end, as it did before (`definitions.rs`).
 #[must_use]

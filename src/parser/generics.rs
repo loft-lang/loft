@@ -1472,6 +1472,7 @@ impl Parser {
             );
         }
         self.fill_monomorph_body(inst, d, code, &tmpl_vars, &bindings);
+        self.lambda_instance_returns_own(inst);
         // The `__closure` parameter names the TEMPLATE's record in the copied table; the
         // instance reads its own.
         if rec != u32::MAX {
@@ -1488,6 +1489,133 @@ impl Parser {
             self.lower_monomorph_place_calls(inst);
         }
         inst
+    }
+
+    /// `@FR-G-Mono`, `@FR-B-Copy` — a generic lambda's instance hands its caller a store of the
+    /// caller's own, as its concrete twin does (loft#2883).
+    ///
+    /// The twin delivers a record or vector answer through its return buffer, copying a view
+    /// (a capture, a parameter, an element of either, or a local bound from one) and placing a
+    /// store it made.  The instance is the template's body with its types substituted, and
+    /// the template decided its return before `T` had a shape, so it has no buffer and its
+    /// signature carries no deps: every caller reads its answer as a store the call made.
+    /// Each `return x` therefore binds `x` into an owned local first and returns that, and
+    /// the bind's own lowering copies a view and adopts a fresh store.  An `x` that already
+    /// is an owned local needs nothing.  `LOFT_NO_LAMBDA_INSTANCE_COPY=1` switches it off.
+    fn lambda_instance_returns_own(&mut self, inst: u32) {
+        let ret = self.data.def(inst).returned().clone();
+        if !ret.takes_ret_buffer()
+            // By name: `__closure` is a hidden reference attribute too, so the general
+            // `hidden_return_buffer_attr` reads every capturing lambda as buffered.
+            || self.data.def(inst).attr_names.contains_key("__retbuf")
+            || !crate::keys::lambda_instance_copy()
+        {
+            return;
+        }
+        let owned_tp = ret.ret_promo_base().without_deps();
+        // A vector has no copying bind: it is copied by appending into a fresh one, as the
+        // twin appends into its buffer.
+        let vec_copy = match &owned_tp {
+            Type::Vector(elm, _) => {
+                let elm = (**elm).clone();
+                Some((
+                    self.data.def_nr("OpAppendVector"),
+                    self.append_elem_tp(&elm),
+                ))
+            }
+            _ => None,
+        };
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[inst as usize].code, Value::Null);
+        let vars = &mut self.data.definitions[inst as usize].variables;
+        Self::bind_returns_into_owned(&mut code, vars, &owned_tp, vec_copy);
+        // The body's own answer is its block's TAIL: the `return` around it comes later.
+        if let Value::Block(bl) = &mut code
+            && let Some(last) = bl.operators.last_mut()
+            && !matches!(last, Value::Return(_) | Value::Insert(_))
+            && !Self::is_owned_local(last, vars)
+        {
+            let x = std::mem::replace(last, Value::Null);
+            let (binds, rv) = Self::owned_answer(x, vars, &owned_tp, vec_copy);
+            *last = Value::Var(rv);
+            let at = bl.operators.len() - 1;
+            for (i, b) in binds.into_iter().enumerate() {
+                bl.operators.insert(at + i, b);
+            }
+        }
+        self.data.definitions[inst as usize].code = code;
+    }
+
+    fn is_owned_local(x: &Value, vars: &Function) -> bool {
+        matches!(x.unspan(), Value::Var(v)
+            if !vars.is_argument(*v) && vars.tp(*v).depend().is_empty())
+    }
+
+    /// The binds that give `x` an owned local, and that local.  A variable is copied by the
+    /// bind (`@FR-B-Copy`'s `v = src`).  Any other answer is read into a VIEW of the arguments
+    /// it reads first — inside a lambda a capture read binds as a view of the capture
+    /// (`@FR-L-CapHeap`), so a direct bind would not copy — and the view is then copied the
+    /// same way.  A view that reads no argument holds a store the body made, which the copy
+    /// leaves to the view's own release.
+    fn owned_answer(
+        x: Value,
+        vars: &mut Function,
+        owned_tp: &Type,
+        vec_copy: Option<(u32, i32)>,
+    ) -> (Vec<Value>, u16) {
+        let mut binds = Vec::new();
+        let src = if let Value::Var(v) = x.unspan() {
+            *v
+        } else {
+            let mut read = Vec::new();
+            Self::arguments_read(&x, vars, &mut read);
+            let view = vars.add_unique(
+                "lambda_view",
+                &owned_tp.with_deps(&crate::data::Deps::frame(read)),
+                u16::MAX,
+            );
+            binds.push(crate::data::v_set(view, x));
+            view
+        };
+        let rv = vars.add_unique("lambda_ret", owned_tp, u16::MAX);
+        if let Some((append, elm_tp)) = vec_copy {
+            binds.push(crate::data::v_set(rv, Value::Null));
+            binds.push(Value::Call(
+                append,
+                vec![Value::Var(rv), Value::Var(src), Value::Int(elm_tp)],
+            ));
+        } else {
+            binds.push(crate::data::v_set(rv, Value::Var(src)));
+        }
+        (binds, rv)
+    }
+
+    fn arguments_read(x: &Value, vars: &Function, out: &mut Vec<u16>) {
+        if let Value::Var(v) = x
+            && vars.is_argument(*v)
+            && !out.contains(v)
+        {
+            out.push(*v);
+        }
+        x.for_each_child(&mut |c| Self::arguments_read(c, vars, out));
+    }
+
+    fn bind_returns_into_owned(
+        op: &mut Value,
+        vars: &mut Function,
+        owned_tp: &Type,
+        vec_copy: Option<(u32, i32)>,
+    ) {
+        if let Value::Return(x) = op {
+            if !Self::is_owned_local(x, vars) {
+                let x = std::mem::replace(&mut **x, Value::Null);
+                let (mut binds, rv) = Self::owned_answer(x, vars, owned_tp, vec_copy);
+                binds.push(Value::Return(Box::new(Value::Var(rv))));
+                *op = Value::Insert(binds);
+            }
+            return;
+        }
+        op.for_each_child_mut(&mut |c| Self::bind_returns_into_owned(c, vars, owned_tp, vec_copy));
     }
 
     /// Keep a lambda's `__closure` parameter LAST.  A closure call hands the record over after
