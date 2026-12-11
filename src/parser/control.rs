@@ -5062,14 +5062,16 @@ impl Parser {
         })
     }
 
-    /// `@FR-F-Ret` — is local `v` a compiler WORK-REF holding a record of another definition
-    /// than the return type `ret` names?  Such a record is never the return's buffer: the
+    /// `@FR-F-Ret` — is local `v` holding a record of another definition than the return type
+    /// `ret` names?  Such a record is never the return's buffer: the
     /// container a projection tail reads (`decode(n).items[0]` from a `-> In`, the `Dec` temp of
     /// the `inline_container`) renamed onto `__retbuf` had a `Dec` built in the caller's `In`
     /// buffer, and the displaced free released the caller's store.
     ///
-    /// Asked of a work-ref only: a parameter of another type is the attribute rung's (its dep
-    /// still merges).  A variant is its enum's record, and a record ENUM result is the same heap
+    /// A named local is asked too: a pattern binding of a nullable element (`[a, ..] => a` in a
+    /// `-> S?` lambda binds `a: __nullable<S>`) renamed onto the buffer made the caller's
+    /// vector the record the lambda freed.  A parameter of another type is the attribute
+    /// rung's (its dep still merges).  A variant is its enum's record, and a record ENUM result is the same heap
     /// record as a struct one (`heap_def_nr`): spelled for `Reference` alone, `-> T { def(e,
     /// 0).ts[0]! }` over a record enum `T` bound the call's `D` container as the buffer and
     /// freed the caller's store twice (loft#2515).  `LOFT_NO_RET_TYPE_MATCH=1` answers false.
@@ -5090,7 +5092,6 @@ impl Parser {
         v < self.vars.count()
             && matches!((self.vars.tp(v).heap_def_nr(), ret.heap_def_nr()),
                 (Some(vd), Some(rd)) if is_record(vd) && is_record(rd) && record_of(vd) != record_of(rd))
-            && self.vars.label(v).starts_with("__ref_")
             && !self.vars.is_argument(v)
             && !crate::env_once!(std::env::var_os("LOFT_NO_RET_TYPE_MATCH").is_some())
     }
