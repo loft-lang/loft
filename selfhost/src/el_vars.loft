@@ -385,6 +385,9 @@ pub struct Vars {
   // The member an assignment writes (its token): a fn field there is a place, not a read
   // that keeps the closure (`@FR-L-FieldCall`).
   pub field_place_at: integer = -1,
+  // The struct whose fn field that member is, as its read found it (`set_field_check`'s `d_nr`):
+  // a local's record, a nested field's or a `&` parameter's alike; -1 when the place is none.
+  pub field_place_host: integer = -1,
   // The subject node of the `match` being read: its temp is named for this site.
   pub match_site: integer = -1,
   // The hole a format is rendering, by its expression's node: the site its subject's temp is
