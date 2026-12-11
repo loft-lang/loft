@@ -98,7 +98,7 @@ about a marker.
 
 ## Recommendation
 
-**A — no rule, and the formatter changes no marker.**  Under every alternative the
+**Ruled (owner, 2026-12-11): A — no rule, and the formatter changes no marker.**  Under every alternative the
 formatter leaves the marker alone, so that half is not in question.  A spelling rule
 outside `default/` would change no answer any reader gives; it costs 884 blocks at the
 least, and the one that has a reason behind it — a library is published as the standard
