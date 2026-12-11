@@ -146,7 +146,7 @@ pub(crate) fn capture_adoption_owns_free(
     !built_with.reassigned_after_build.contains(&v)
         && !rebound_fn_in_loop
         && !copied
-        && ((function.is_captured(v) && !captured_only_by_confined(data, function, built_with, v))
+        && ((function.is_captured(v) && !captured_only_by_borrowers(data, function, built_with, v))
             || backs_an_adopted_capture(data, function, built_with, v))
         && (crate::data::is_dbref(function.tp(v).base()) || fn_ref_half_captured(data, function, v))
 }
@@ -166,26 +166,28 @@ fn fn_ref_half_captured(data: &Data, function: &Function, v: u16) -> bool {
     })
 }
 
-/// loft#1610 — is every closure record that captures local `v` confined to one loop pass
-/// ([`pass_confined_records`])?  Then no record adopts `v` and the frame's release stands.  A
-/// local captured by no record this frame can see keeps the old answer (`false`).
-fn captured_only_by_confined(
+/// loft#1610 — is every closure record that captures local `v` one that BORROWS its captures:
+/// confined to one loop pass ([`pass_confined_records`]), or built in a fn field of a struct
+/// the frame hands to a call (loft#2885, `CaptureBuilds::handed_host`)?  Then no record adopts
+/// `v` and the frame's release stands.  A local captured by no record this frame can see keeps
+/// the old answer (`false`).
+fn captured_only_by_borrowers(
     data: &Data,
     function: &Function,
     built_with: &CaptureBuilds,
     v: u16,
 ) -> bool {
-    if built_with.pass_confined.is_empty() {
+    let handed = crate::keys::handed_host_borrows() && !built_with.handed_host.is_empty();
+    if built_with.pass_confined.is_empty() && !handed {
         return false;
     }
-    // A boxed `__cell_` a closure mutates is minted FOR the record, which adopts it confined
-    // or not (it is the cell's only owner): the frame's release would be a second one, and
-    // the next pass's displaced record released the store again after the frame had handed
-    // its number to the new cell (LOFT_POISON: the pass read a poisoned counter).
-    if matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).label().starts_with("__cell_"))
-    {
-        return false;
-    }
+    // A boxed `__cell_` a closure mutates is minted FOR the record, which adopts it when the
+    // record is confined to a pass (it is the cell's only owner there): the frame's release
+    // would be a second one, and the next pass's displaced record released the store again
+    // after the frame had handed its number to the new cell (LOFT_POISON: the pass read a
+    // poisoned counter).  A record in a handed struct borrows the cell as it borrows any
+    // capture: the callee may release that record while the frame still reads the cell.
+    let cell = matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).label().starts_with("__cell_"));
     let name = function.name(v);
     let mut any = false;
     for w in 0..function.next_var() {
@@ -200,7 +202,9 @@ fn captured_only_by_confined(
         {
             continue;
         }
-        if !built_with.pass_confined.contains(record) {
+        let borrows = (handed && built_with.handed_host.contains(record))
+            || (!cell && built_with.pass_confined.contains(record));
+        if !borrows {
             return false;
         }
         any = true;
@@ -381,6 +385,7 @@ pub(crate) fn capture_build_backings(
     captures_built_in_a_loop(code, set_dbref, fn_closure, false, &mut out.rebuilt_in_loop);
     captures_rebound_in_a_loop(code, set_dbref, fn_closure, &mut out.rebound_in_loop);
     out.pass_confined = pass_confined_records(data, function, code);
+    out.handed_host = super::capture_adoption::handed_host_records(data, function, code);
     captures_built_conditionally(
         code,
         set_dbref,

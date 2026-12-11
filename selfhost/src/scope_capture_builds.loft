@@ -121,6 +121,9 @@ pub struct CaptureBuilds {
   pub rebound_in_loop: vector<integer>,
   // The closure record TYPES confined to one pass of a loop (loft#1610).
   pub pass_confined: vector<integer>,
+  // The closure record TYPES built in a fn field of a local struct the frame hands to a call
+  // (loft#2885): they borrow every capture.
+  pub handed_host: vector<integer>,
   pub assigned: vector<integer>,
   pub built_conditionally: vector<integer>,
   // Per closure-record local: `capture * 65536 + generation` at its build, repeats kept.
@@ -133,7 +136,7 @@ pub struct CaptureBuilds {
 pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
     backing: [], backings_at_builds: [], join_bound_builds: [], reassigned_after_build: [],
-    rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], assigned: [],
+    rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], assigned: [],
     built_conditionally: [], adopted: [], buffer_adopted: [], join_arms_at_build: []
   }
 }
@@ -300,7 +303,7 @@ pub fn capture_adoption_owns_free(b: ir::Bundle, f: ir::Function, builds: Captur
   !scope_fn::has(builds.reassigned_after_build, v)
     && !rebound_fn_in_loop
     && !copied
-    && ((scope_fn::is_captured(f, v) && !captured_only_by_confined(b, f, builds, v))
+    && ((scope_fn::is_captured(f, v) && !captured_only_by_borrowers(b, f, builds, v))
       || backs_an_adopted_capture(b, f, builds, v))
     && (scope_fn::is_dbref(scope_fn::base(scope_fn::tp(f, v))) || fn_ref_half_captured(b, f, v))
 }
@@ -325,18 +328,19 @@ fn fn_ref_half_captured(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   false
 }
 
-// port: capture_builds.rs fn captured_only_by_confined — loft#1610: is every closure record that
-// captures `v` confined to one loop pass?  A `__cell_` is minted for its record and stays adopted.
-fn captured_only_by_confined(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> boolean {
-  if len(builds.pass_confined) == 0 {
+// port: capture_builds.rs fn captured_only_by_borrowers — loft#1610, loft#2885: is every closure
+// record that captures `v` one that borrows its captures: confined to one loop pass, or built in a
+// fn field of a struct the frame hands to a call?  A `__cell_` is minted for a confined record and
+// stays adopted; a record in a handed struct borrows it as any capture.
+fn captured_only_by_borrowers(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> boolean {
+  handed = env_variable("LOFT_NO_HANDED_HOST_BORROW") == null && len(builds.handed_host) > 0;
+  if len(builds.pass_confined) == 0 && !handed {
     return false;
   }
-  match scope_fn::base(scope_fn::tp(f, v)) {
-    TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__cell_") {
-      return false;
-    },
-    _ => {}
-  }
+  cell = match scope_fn::base(scope_fn::tp(f, v)) {
+    TyReference { n: r } => ir::def_label(b.data.definitions[r]!).starts_with("__cell_"),
+    _ => false
+  };
   nm = scope_fn::name(f, v);
   any = false;
   for w in 0..scope_fn::count(f) {
@@ -350,7 +354,8 @@ fn captured_only_by_confined(b: ir::Bundle, f: ir::Function, builds: CaptureBuil
     if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") || attr(b, record, nm) < 0 {
       continue;
     }
-    if !scope_fn::has(builds.pass_confined, record) {
+    borrows = (handed && scope_fn::has(builds.handed_host, record)) || (!cell && scope_fn::has(builds.pass_confined, record));
+    if !borrows {
       return false;
     }
     any = true;
@@ -907,7 +912,7 @@ struct ArmJoin {
 
 // port: capture_builds.rs fn capture_build_backings — the closure-build facts of one body.
 // A body with no captured local and no closure record has none any reader asks about.
-pub fn capture_build_backings(b: ir::Bundle, set_dbref: integer, f: ir::Function, code: ir::Node, materialised: vector<integer>) -> CaptureBuilds {
+pub fn capture_build_backings(s: scope_scan::Scopes, b: ir::Bundle, set_dbref: integer, f: ir::Function, code: ir::Node, materialised: vector<integer>) -> CaptureBuilds {
   out = no_capture_builds();
   if !builds_closures(f) {
     return out;
@@ -934,6 +939,7 @@ pub fn capture_build_backings(b: ir::Bundle, set_dbref: integer, f: ir::Function
   captures_built_in_a_loop(code, set_dbref, fn_closure, false, out.rebuilt_in_loop);
   captures_rebound_in_a_loop(code, set_dbref, fn_closure, out.rebound_in_loop);
   out.pass_confined = scope_closure_keep::pass_confined_records(b, f, code);
+  out.handed_host = scope_capture_adoption::handed_host_records(s, b, f, code);
   captures_built_conditionally(code, set_dbref, fn_closure, false, out.built_conditionally);
   captures_of_displaced_records(f, code, set_dbref, out.built_conditionally);
   build_walk(b, set_dbref, f, code, out, w);

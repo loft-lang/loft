@@ -320,8 +320,8 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
   f = d.variables;
   code = d.code[0]!;
   mat = scope_view_walk::collect_views_to_materialise(b, code, f, ops.disturbed);
-  builds = scope_capture_builds::capture_build_backings(b, ops.set_dbref, f, code, mat);
   s = scope_phase::new_scopes(b, ops, d_nr, code, f, [], [], [], [], code);
+  builds = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, f, code, mat);
   s.capture_build_backing = builds;
   sets = capture_store_adopters(b, f, builds);
   for np in sets.never {
@@ -1648,6 +1648,103 @@ fn claimed_walk(n: ir::Node, f: ir::Function, child_rec: integer, retbuf: intege
   }
 }
 
+// port: capture_adoption.rs fn handed_host_records — loft#2885: the closure record TYPES built
+// in a fn field of a local struct (`W = OpChildRec(OpGetField(h, …), …)`) that the frame passes
+// to a function.  A host the frame returns, or one that is an argument, is left out; a nested
+// literal's temporary copied into a struct (`OpCopyRecord({…; tmp}, o.h, _)`) is handed, or
+// returned, with it.
+pub fn handed_host_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  hosts: vector<integer> = [];
+  handed: vector<integer> = [];
+  copies: vector<integer> = [];
+  sources: vector<integer> = [];
+  handed_walk(s, b, f, code, scope_fn::def_nr(b, "OpChildRec"), scope_fn::def_nr(b, "OpGetField"), scope_fn::def_nr(b, "OpCopyRecord"), hosts, handed, copies, sources);
+  out: vector<integer> = [];
+  if len(hosts) == 0 {
+    return out;
+  }
+  if scope_free_vars::last_non_free_result(s, [code]) >= 0 {
+    scope_free_vars::collect_return_sources(s, code, sources);
+  }
+  c = len(copies) / 2;
+  for _r in 0..c {
+    for ci in 0..c {
+      src = copies[2 * ci]!;
+      dst = copies[2 * ci + 1]!;
+      if scope_fn::has(sources, dst) && !scope_fn::has(sources, src) {
+        sources += [src];
+      }
+      if scope_fn::has(handed, dst) && !scope_fn::has(handed, src) {
+        handed += [src];
+      }
+    }
+  }
+  for hi in 0..len(hosts) / 2 {
+    w = hosts[2 * hi]!;
+    h = hosts[2 * hi + 1]!;
+    if !scope_fn::has(handed, h) || scope_fn::is_argument(f, h) || scope_fn::has(sources, h) {
+      continue;
+    }
+    match scope_fn::base(scope_fn::tp(f, w)) {
+      TyReference { n: r } => if !scope_fn::has(out, r) { out += [r]; },
+      _ => {}
+    }
+  }
+  out
+}
+
+fn handed_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node, child_rec: integer, get_field: integer, copy_record: integer, hosts: vector<integer>, handed: vector<integer>, copies: vector<integer>, sources: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: w, inner } => if scope_fn::name(f, w).starts_with("___clos_") {
+      match scope_fn::unspan(inner) {
+        NdCall { def_nr: op, args } => if op == child_rec && len(args) > 0 {
+          match scope_fn::unspan(args[0]!) {
+            NdCall { def_nr: g, args: gargs } => if g == get_field && len(gargs) > 0 {
+              h = base_var(gargs[0]!);
+              if h >= 0 {
+                hosts += [w, h];
+              }
+            },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
+    },
+    NdCall { def_nr: d, args } => {
+      if d == copy_record && len(args) > 1 {
+        src = match scope_fn::unspan(args[0]!) {
+          NdBlock { block } => if len(block[0].operators) > 0 { base_var(block[0].operators[len(block[0].operators) - 1]!) } else { -1 },
+          _ => base_var(args[0]!)
+        };
+        dst = base_var(args[1]!);
+        if src >= 0 && dst >= 0 {
+          copies += [src, dst];
+        }
+      } else if d >= 0 && !ir_pass_tree::is_operator(b.data.definitions[d]!) && !is_drop_def(b.data.definitions[d]!) {
+        for a in args {
+          h = base_var(a);
+          if h >= 0 && !scope_fn::has(handed, h) {
+            handed += [h];
+          }
+        }
+      }
+    },
+    NdReturn { inner } => scope_free_vars::collect_return_sources(s, inner, sources),
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    handed_walk(s, b, f, ch, child_rec, get_field, copy_record, hosts, handed, copies, sources);
+  }
+}
+
+// port: data.rs fn is_drop_function — a type's `OpDrop` hook, its `OpDropAll` cascade, or the
+// skip-capable `OpDropAllExcept`.
+fn is_drop_def(d: ir::Definition) -> boolean {
+  d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept"))
+}
+
 // port: data.rs fn base_var — the variable an accessor chain is rooted at, -1 for none.
 fn base_var(n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
@@ -1903,6 +2000,11 @@ fn records_of_link_write(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, 
 // store its capture `a` names (its cascade frees it), rather than borrow it?
 pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record: integer, a: integer) -> boolean {
   at = b.data.definitions[record]!.attributes[a]!;
+  // loft#2885 — a record built in a fn field of a struct this frame hands to a call borrows:
+  // the callee may release it while the frame still names what it captured, a cell included.
+  if scope_fn::has(builds.handed_host, record) && env_variable("LOFT_NO_HANDED_HOST_BORROW") == null {
+    return false;
+  }
   match scope_fn::base(at.typedef[0] ?? ir::TyVoid) {
     TyReference { n: cell } => if cell >= 0 && ir::def_label(b.data.definitions[cell]!).starts_with("__cell_") && scope_fn::var(f, at.name) >= 0 {
       return true;

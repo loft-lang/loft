@@ -2152,6 +2152,7 @@ impl Run<'_> {
     /// writes a borrowed value, is not followed: `w` keeps what it held, which can only keep a
     /// finding (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1` leaves every write-back unfollowed).
     pub(super) fn call_write_backs(&mut self, s: &mut State, d: u32, args: &[Value]) {
+        self.call_field_rewrites(s, d, args);
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CALL_WRITE_BACK").is_some()) {
             return;
         }
@@ -2224,6 +2225,66 @@ impl Run<'_> {
         }
     }
 
+    /// loft#2885, `@FR-L-CapOwn` at the call: a callee that writes a fn field of its struct
+    /// parameter `i` again ([`rewrites_fn_field`]) releases the record that field held by its
+    /// cascade.  A record this frame built in a field of the struct it passes there ends with
+    /// it, and so does every store that record took over: a later read of one is a read after
+    /// its end.  `LOFT_RECORDS_NO_FIELD_REWRITE_END=1` reads the call as ending nothing.
+    fn call_field_rewrites(&mut self, s: &mut State, d: u32, args: &[Value]) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FIELD_REWRITE_END").is_some()) {
+            return;
+        }
+        for (i, a) in args.iter().enumerate() {
+            let Some(h) = a.base_var() else {
+                continue;
+            };
+            if s.field_captures.is_empty() || !rewrites_fn_field(self.data, d, i, 0) {
+                continue;
+            }
+            let host = Self::stores_of(&Self::pts(s, h));
+            let built: Vec<u16> = s
+                .field_captures
+                .keys()
+                .copied()
+                .filter(|w| {
+                    Self::stores_of(&Self::pts(s, *w))
+                        .iter()
+                        .any(|k| host.contains(k))
+                })
+                .collect();
+            let count = self.data.def(self.d_nr).variables.count();
+            for w in built {
+                self.end_slots(s, w, "its cascade");
+                // A store the record took over (`HANDED`, captured by it) is the frame's no
+                // longer, so `end_slots` passed it by; the cascade in the callee ends it under
+                // every variable here that still names it.
+                for k in s
+                    .field_captures
+                    .get(&w)
+                    .map(Self::stores_of)
+                    .unwrap_or_default()
+                {
+                    let info = info_of(s, k);
+                    if !info.has(HANDED) || !info.captured_by.contains(&w) {
+                        continue;
+                    }
+                    let mut next = info.clone();
+                    next.ended = (0..count)
+                        .filter(|v| Self::pts(s, *v).contains(&Pt::Store(k)))
+                        .collect();
+                    next.status = (info.status & !(HANDED | LIVE)) | ENDED;
+                    next.captured_by.remove(&w);
+                    let label = format!("the fn field rewrite in the call({})", self.var_name(w));
+                    self.sites[k.site as usize].ends.insert(label);
+                    s.stores.insert(k, next);
+                }
+                // The field holds the callee's record: this record's captures are ended above,
+                // and the host's own cascade does not reach them again.
+                s.field_captures.remove(&w);
+            }
+        }
+    }
+
     /// Does the advance with these operands answer a RECORD (a struct or a struct enum)?  The
     /// op carries no type: the cursor it advances does (`iterator<R>`).
     fn advances_a_record(&self, args: &[Value]) -> bool {
@@ -2272,6 +2333,33 @@ impl Run<'_> {
 }
 
 /// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag` (`@PLN219`)?
+/// loft#2885 — does callee `d` write a fn field of its parameter `i` again, directly or through
+/// a call it passes the parameter to?  The write binds the record the field held as
+/// `___oldrec_N` before its cascade releases it (`emit_fn_field_set`).
+fn rewrites_fn_field(data: &Data, d: u32, i: usize, depth: u8) -> bool {
+    if depth > 6 || (d as usize) >= data.definitions.len() {
+        return false;
+    }
+    let def = data.def(d);
+    if i >= def.attributes.len() || def.is_operator() || data.is_drop_function(d) {
+        return false;
+    }
+    let vars = &def.variables;
+    let p = i as u16;
+    def.code.any_node(&mut |n| match n.unspan() {
+        Value::Set(x, rhs) => {
+            (*x as usize) < vars.count() as usize
+                && vars.name(*x).starts_with("___oldrec")
+                && rhs.base_var() == Some(p)
+        }
+        Value::Call(c, cargs) if *c != d && !data.def(*c).is_operator() => cargs
+            .iter()
+            .enumerate()
+            .any(|(j, a)| a.base_var() == Some(p) && rewrites_fn_field(data, *c, j, depth + 1)),
+        _ => false,
+    })
+}
+
 fn is_slot_cell(data: &Data, d_nr: u32, w: u16) -> bool {
     data.def(d_nr).code.any_node(&mut |n| {
         matches!(n.unspan(), Value::Set(v, rhs) if *v == w

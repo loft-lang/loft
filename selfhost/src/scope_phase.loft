@@ -197,7 +197,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       function.variables[mv].materialised = true;
     }
   }
-  s.capture_build_backing = scope_capture_builds::capture_build_backings(b, ops.set_dbref, function, orig_code, s.views_to_materialise);
+  s.capture_build_backing = scope_capture_builds::capture_build_backings(s, b, ops.set_dbref, function, orig_code, s.views_to_materialise);
   if env_variable("LOFT_TRACE_CAPTURE_BUILDS") != null && scope_capture_builds::builds_closures(function) {
     t = scope_capture_builds::trace(b.data.definitions[d_nr]!.name, s.capture_build_backing);
     eprintln("{t}");

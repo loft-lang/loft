@@ -3743,6 +3743,14 @@ pub fn field_write_release() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_FIELD_WRITE_RELEASE"))
 }
 
+/// loft#2885, `@FR-L-CapOwn` — does a closure record built in a fn field of a struct the frame
+/// hands to a call BORROW its captures?  `LOFT_NO_HANDED_HOST_BORROW=1` lets it adopt them: the
+/// callee that writes the field again then frees a store the frame still reads.
+#[must_use]
+pub fn handed_host_borrows() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
+}
+
 /// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
 /// or a parameter as it is, which its signature reads as a store the call made: the caller
 /// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883).

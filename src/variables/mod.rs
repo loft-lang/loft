@@ -655,6 +655,11 @@ pub(crate) struct CaptureBuilds {
     /// outlive what it captured, so it BORROWS every capture and the frame keeps its release,
     /// at the local's own scope end ([`pass_confined_records`]).
     pub(crate) pass_confined: crate::fxhash::FxHashSet<u32>,
+    /// loft#2885, `@FR-L-CapOwn` — the closure record TYPES this frame builds IN a fn field of
+    /// a local struct it then hands to a call (`scopes::capture_adoption::handed_host_records`).  The callee can write
+    /// the field again and release the record it replaces, so that record ends before the frame
+    /// that owns what it captured: it BORROWS its captures and the frame keeps their release.
+    pub(crate) handed_host: crate::fxhash::FxHashSet<u32>,
     /// loft#2504, `@FR-L-CapOwn` — every local this body ASSIGNS somewhere.  A variable of a
     /// capture's name that is not among them is no binding of this frame: a lambda nested in a
     /// lambda relays the capture out of its own closure record, and a write through it
