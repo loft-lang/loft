@@ -80,6 +80,7 @@ its class is counted again.
 | `D6` | An `operator` body stays inline where the same `fn` body is broken. | `tests/scripts/the-reference-bounds-permit-what-it-lists.loft:37` |
 | `D7` | An element that spans lines shares a line with the element after it, or with the other fields of a literal the formatter broke: `}), 2];`, `p: P { a: 1 }, v: [], n: apply(⏎`.  85 places in formatted `selfhost/`, `lib/`, `default/` and `tools/`.  The cause: a container is taken to fit when the characters of its inline form, line ends included, are within the width (`render_container`), so the same call is kept or broken by how long its closure's body is. | `selfhost/src/el_ex_deliver.loft:1801`, `selfhost/src/cgen_clibs.loft:300` (formatted) |
 | `D8` | A struct literal is recognised by a type name that holds a lower-case letter (`is_camel`), so a literal of a type named `P` or `IO` is laid out by other rules than one named `Pt`: `[P { a: 1 }]` stays inline where `[Pt { a: 1 }]` is broken.  405 vectors in the test programs. | `selfhost/front/cells/a-field-of-a-struct-declared-below.loft:13` |
+| `D9` | Not the formatter's: the documentation reader (`src/lsp.rs::doc_block_above`) answers a file's licence header as the documentation of its first declaration — `loft def TopItem selfhost/src/script.loft` prints the copyright line.  6 files of the code that is not a test, 222 cells and kernels, 480 test programs.  Closed with `Q6`. | `selfhost/src/script.loft:10` |
 
 ## Rulings the owner makes
 
@@ -90,7 +91,7 @@ rule in FORMATTER.md, a golden test, and a verdict on its class.
 is built as a variant of the formatter and run over the trees — or, when a run over all of
 them passes a few minutes, over a subset shown to have the proportions of the whole — so the
 ruling is made on what each one changes and costs; and each premise the recommendation rests on is probed, not
-stated.  `Q1`–`Q5`, `Q10` and `Q11` are prepared this way; the comment rulings are still
+stated.  `Q1`–`Q6`, `Q10` and `Q11` are prepared this way; `Q7`–`Q9` are still
 recommendations from a read of the census, and are prepared the same way before they are
 ruled.
 
@@ -165,9 +166,10 @@ others and reports whether the two rules fit that structure.
   [q10-wide-containers.md](q10-wide-containers.md).
 - **`Q11` — an element that spans lines as the only or the last element: does its container
   stay on the opening line?**  `walk(code, fn(n: ir::Node) {⏎ … ⏎});`, `[ir::Block {⏎ … ⏎}]`.
-  *Recommended: a call keeps its opening line around a last argument that spans lines when
-  the arguments before it fit on that line; a vector or a struct literal keeps it around an
-  only element; anything else that holds a spanning element is one element per line.*  The
+  **Ruled (owner, 2026-12-11): a call keeps its opening line around a last argument that
+  spans lines when the arguments before it fit on that line; a vector or a struct literal
+  keeps it around an only element; anything else that holds a spanning element is one
+  element per line.**  The
   code writes a call or a vector that way 315 times of 318 and never breaks one around such
   an element; rule 2 read strictly leaves none of them as written; it is `rustfmt`'s rule.
   It amends `Q3` for a vector whose only element is a literal that spans lines.  The five

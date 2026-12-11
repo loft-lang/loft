@@ -37,6 +37,7 @@ How the tree writes them (`selfhost/` and `lib/`, 304,713 lines; then `default/`
 | declarations documented with `//` | 7,863 | 202 |
 | declarations documented with `///` | 34 | 305 |
 | … with a blank line between the comment and the declaration | 336 | 39 |
+| … of those, the licence header or the comment that opens the file | 179 | 0 |
 
 A loft comment is a block above the code it speaks of.  The trailing comment is one line in
 3,700.
@@ -66,14 +67,16 @@ comment and its declaration is kept, and so is a missing blank line before the c
 
 ## Rulings the owner makes
 
-- **`Q6` — the blank line between a doc comment and its declaration.**  375 declarations
-  have one.  The readers skip it, so it changes no documentation; but a comment that touches
-  the declaration is its doc, and one set apart by a blank line reads as a note about the
-  group.  *Recommended: the formatter removes the blank line when the comment block is
-  directly followed by a declaration and is no section marker, and puts one blank line above
-  the block.*  A probe first: the reader's rule for what ends a block
-  (`src/lsp.rs::doc_block_above`) and the formatter's must be the same rule, or the
-  formatter attaches a note to a declaration it did not document.
+- **`Q6` — the blank line between a doc comment and its declaration.**  *Recommended: the
+  formatter takes it out and puts one blank line above the block; the comment that opens a
+  file — the licence header, or the first block when a blank line follows it — is the file's
+  and keeps a blank line after it; the reader (`src/lsp.rs::doc_block_above`) is given the
+  same exception.*  The reader skips the blank line already, so 105 blocks in the code and
+  the standard library are documentation the source shows as set apart (34 of them `///`
+  lines of the published reference).  The same reader answers a licence header as the
+  documentation of the first declaration in 708 files, which the exception closes
+  ([validation.md](validation.md#defects) `D9`).  The four alternatives and the sites:
+  [q6-doc-comment-blank-line.md](q6-doc-comment-blank-line.md).
 - **`Q7` — trailing comments in a column.**  The first design aligned a run of trailing
   comments to one column.  The tree has 83 trailing comments and pads 15.  *Recommended: no
   alignment.*  A column makes a one-line change rewrite its neighbours, `rustfmt` does not
