@@ -1294,7 +1294,8 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     ht = el_types::base(vts[m#index]!);
     rec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && struct_ref(e, mt) >= 0 && struct_ref(e, mt) == struct_ref(e, ht);
     vec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
-    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit || vec_fit;
+    fn_fit = mt is TyFunction && ht is TyFunction;
+    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit || vec_fit || fn_fit;
     item = items[m#index]!;
     // `@FR-C-Tuple` over `@FR-C-Num`: an integer member widens into a float one.
     plain_int = match ht { TyInteger { spec: hs } => hs.forced_size == 0 && el_types::narrow_width(hs) == 0, _ => false };
@@ -1323,6 +1324,19 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
         ops += [el::cl(e, "OpClearVector", [fref])];
       } else {
         ops += [el::cl(e, "OpReplaceVector", [fref, item, ir::NdInt { n: el_ex_vector::append_row(e, mvin2) }])];
+      }
+    } else if fn_fit {
+      // `@FR-L-Ref`: the member's function id.  A member of a tuple local goes as it is (the
+      // writer pushes the id alone); a name or a fn local as a struct field's fn does.
+      if el_ir::unspan(item) is NdTupleGet {
+        ops += [el::cl(e, "OpSetInt4", [r, mpos, item])];
+      } else {
+        // (A named function reaches a tuple as its `FnRef`; the write takes its number.)
+        fw = fn_number_write(e, vars, r, mpos, match el_ir::unspan(item) { NdFnRef { def_nr: fd } => ir::NdInt { n: fd }, _ => item }, m);
+        if fw == null {
+          return null;
+        }
+        ops += [fw!];
       }
     } else {
       ops += [write_at(e, ta, r, mpos, item)];
