@@ -1746,11 +1746,29 @@ fn re_arm(
         && rb.rhs_reads_v
         && !rb.rhs_is_new_record
         && let Some(rec) = tp.base().heap_def_nr()
-        && answers_a_view_to_copy(data, d_nr, value)
+        && answers_a_view_to_copy(data, d_nr, function, value)
     {
         return ReArm::ElementCopy { d_nr: rec };
     }
     ReArm::Plain
+}
+
+/// `@FR-H-Move` — is `value` an owned-join `??` a bind moved into its local
+/// (`Function::is_join_moved` on the "ncc" block's subject temp)?  Its subject temp holds the
+/// call's answer in a store of its own (a borrowed answer is copied at the temp's `Set`) and
+/// every default is a store this frame mints, so the join answers a fresh store on every path,
+/// whatever the call's signature lends: the local takes it, and the scope pass resets the temps
+/// behind the bind.  Copied instead, as a view is, the store the copy read was owned by no one.
+/// The fallback is `false` — any other value keeps the copy its view reading asks for.
+fn binds_a_moved_join(function: &Function, value: &Value) -> bool {
+    let Value::Block(b) = value.unspan() else {
+        return false;
+    };
+    b.name == "ncc"
+        && b.operators.iter().any(|op| {
+            matches!(op.unspan(), Value::Set(t, _)
+                if *t < function.count() && function.is_join_moved(*t))
+        })
 }
 
 /// The record a runtime JOIN bind (`OpBindOrCopy`: adopt a fresh answer, copy a borrowed one)
@@ -2029,10 +2047,12 @@ pub fn lazy_buffer_mints_at(function: &Function, v: u16, value: &Value) -> bool 
 /// `Body::reading_view_copy`): a value that answers a VIEW on some path — another local, a
 /// stored reference's record — and is not a call's answer, whose delivery is its own (bare, or
 /// the tail of the insert that hands it a literal: `s = me(Bx { … })`, where a copy orphans the
-/// handed store).  `LOFT_NO_READING_VIEW_COPY=1` answers no.
+/// handed store).  An owned-join `??` a bind moved answers no view (`binds_a_moved_join`).
+/// `LOFT_NO_READING_VIEW_COPY=1` answers no.
 #[must_use]
-pub fn answers_a_view_to_copy(data: &Data, d_nr: u32, value: &Value) -> bool {
+pub fn answers_a_view_to_copy(data: &Data, d_nr: u32, function: &Function, value: &Value) -> bool {
     !crate::keys::reading_view_copy_off()
+        && !binds_a_moved_join(function, value)
         && !matches!(
             delivered_tail(value).unspan(),
             Value::Var(_) | Value::Call(_, _) | Value::CallRef(_, _)

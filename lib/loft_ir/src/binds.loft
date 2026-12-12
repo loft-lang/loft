@@ -2073,14 +2073,40 @@ fn delivered_tail(n: ir::Node) -> ir::Node {
 }
 
 // src/bind_lowering.rs fn answers_a_view_to_copy (`@FR-B-Copy`): a value that answers a VIEW on
-// some path and is not a call's answer or a bare variable.  `LOFT_NO_READING_VIEW_COPY` unset.
-pub fn answers_a_view_to_copy(b: ir::Bundle, ops: own::Ops, d: integer, value: ir::Node) -> boolean {
+// some path and is not a call's answer or a bare variable — nor an owned-join `??` a bind moved
+// (`binds_a_moved_join`).  `LOFT_NO_READING_VIEW_COPY` unset.
+pub fn answers_a_view_to_copy(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, value: ir::Node) -> boolean {
+  if binds_a_moved_join(f, value) {
+    return false;
+  }
   tail = delivered_tail(value);
   if tail is NdVar || tail is NdCall || tail is NdCallRef {
     return false;
   }
   o = own::ownership_of(b, ops, d, value);
   own::is_borrowed(o) || own::is_join(o)
+}
+
+// src/bind_lowering.rs fn binds_a_moved_join (`@FR-H-Move`): `value` is an owned-join `??` a bind
+// moved into its local — an "ncc" block one of whose `Set`s writes a temp marked `join_moved`.  Its
+// subject temp holds a store of its own and every default is a mint, so the join answers a fresh
+// store on every path.  Any other value answers no.
+pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
+  match unspan_node(value) {
+    NdBlock { block } => {
+      if block[0]!.name != "ncc" {
+        return false;
+      }
+      for op in block[0]!.operators {
+        t = match unspan_node(op) { NdSet { var } => var, _ => -1 };
+        if t >= 0 && in_range(f, t) && f.variables[t]!.join_moved {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
 }
 
 // src/bind_lowering.rs fn join_record — the record a runtime JOIN bind copies into: a heap
@@ -2775,7 +2801,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     return rb;
   }
   if owned_r && stashed && reads_v && !new_record && hd != null
-      && answers_a_view_to_copy(b, own_ops, d, value) {
+      && answers_a_view_to_copy(b, own_ops, d, f, value) {
     rb.arm = "R2d";
     rb.rec = hd!;
   }

@@ -569,7 +569,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     return;
   }
   // `reading_view_copy`.
-  if !first && hd != null && binds::reads_var(value, var) && binds::owns_displaced_store(b, f, var, value) && binds::answers_a_view_to_copy(b, x.ops, d, value) {
+  if !first && hd != null && binds::reads_var(value, var) && binds::owns_displaced_store(b, f, var, value) && binds::answers_a_view_to_copy(b, x.ops, d, f, value) {
     bytes = b.data.definitions[hd!]!.known_type;
     e = cgen_fn::expr(x, w, value, ind);
     r = temp(w, "ref");
