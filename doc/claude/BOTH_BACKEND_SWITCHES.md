@@ -962,6 +962,7 @@ frame `_par_ex` slot, leaving minted tuple member copies as unrooted call tempor
 Which switch turns off a rewrite of a closure's captures — the scope a lambda sees, a closure
 built in a loop, a record's owner slots and their release, a parameter handed to a record — is in
 [BOTH_BACKEND_CLOSURE_SWITCHES.md](BOTH_BACKEND_CLOSURE_SWITCHES.md).
+
 ## Lowering: a write through a shared name
 
 The switches of a write to a name that stands for a place — a concatenation into a `&vector`,
