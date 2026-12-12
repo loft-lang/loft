@@ -3384,6 +3384,10 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
     if e.first_pass {
       if attr_nr(el::def(e, d), "__retbuf") >= 0 && !buffer_bound(e) {
         rename_onto(e, vars, rb, mw);
+        // (A buffer the copy's work ref took is no chain's: a literal `return` keeps its own.)
+        if !e.view_renamed.contains(d) {
+          e.view_renamed += [d];
+        }
       } else {
         el_trace::retpromo(e, vars, mw, "Bind");
         el_vars::unregister_work_ref(vars, mw);
