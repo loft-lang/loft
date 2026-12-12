@@ -1,0 +1,29 @@
+cell	function	rung	answer	report	why
+ctl_walk_push_from	walk_push_from	ok	0 800	-	the right call: a body 0.1 from a wall is pushed a radius, 0.2, off it
+stretch_heights_reversed	walk_push_from	5	0 900	-	a wall whose two heights are the wrong way round pushes nothing, and the body stays in it, as on a spot clear of every wall
+ctl_body_new	body_new	ok	1000 0	-	the right call: a yaw of 90 degrees walks east
+body_new_yaw_in_radians	body_new	5	27 1000	-	a quarter turn given as PI / 2 is read as 1.57 degrees, and the body walks north
+ctl_walk_step	walk_step	ok	179 0 800	-	the right calls: a frame's walk is 0.179, and a wall across the way stops the body a radius off it
+walk_step_go_past_1	walk_step	5	-893	-	`go` 5 walks five frames' way in one, as a walker of five times the pace does
+walk_step_walker_sub_zero	walk_step	5	0 0	-	a walker whose `wk_sub` is 0 takes no step: after 30 frames the body is where it stood, as a body standing is
+ctl_walk_ease	walk_ease	ok	0 -1000 0 375	-	the right calls: no stop within the look answers (0, -1), and a wall across the way a stop and no sidestep
+walk_ease_way_not_unit	walk_ease	5	25 281	-	a way of length 5 answers a sidestep of 0.025 and a stop 0.281 ahead, as a doorway near by does, with no wall within the look
+ctl_ladder_at	ladder_at	ok	0 -1	-	the right calls: a body at the ladder's foot is on it, one 50 m off is on none
+ladder_at_side_zero	ladder_at	5	0 0	-	a ladder whose side has no length is under every body: one 50 m off answers its number, as a body at its foot does
+ctl_walk_settle	walk_settle	ok	3679	-	the right call: a head turned 10 degrees settles to 10 / e in one time constant
+walk_settle_dt_negative	walk_settle	5	73891 true	-	a negative dt turns the head on to 73.9 degrees, past this walker's neck of 70, as a head with a wider neck stands
+ctl_look_way	look_way	ok	1000 0 0	-	the right call: a yaw of 90 degrees looks east
+look_way_yaw_pitch_swapped	look_way	5	0 0 1000	-	`look_way(0.0, 90.0)` for east and level looks straight up
+ctl_look_ray	look_ray	ok	1 1000 -1	-	the right call: the pixel right and under the window's middle looks a thousandth off straight ahead
+look_ray_window_zero	look_ray	4	0 1 -inf	-	a window of no size answers a way whose third part is minus infinity, which no unit way holds
+ctl_leaf_set	leaf_set	ok	100 -500 1000 309 1588	-	the right call: a leaf 1 wide, a tenth of a turn open
+leaf_set_in_degrees	leaf_set	5	250	-	45 meant as degrees is kept as a quarter turn, the leaf fully open; documented
+ctl_leaf_ends	leaf_ends	ok	-500 1000 -500 2000	-	the right call: fully open, the leaf stands square to its wall
+leaf_ends_past_open	leaf_ends	5	-500 1000 -1500 1000	-	half a turn, past `LEAF_OPEN`, answers the leaf folded back through its wall, as a leaf of a wall running west lies shut
+ctl_leaf_of	leaf_of	ok	-500 1000 500 1000 false	-	the right call: a shut leaf lies along its wall, and a body in it is not clear of it
+leaf_of_width_negative	leaf_of	5	-500 1000 -1500 1000	-	a leaf of width -1 hangs the other side of its hinge, as a leaf of a wall running west does
+leaf_of_heights_reversed	leaf_of	5	true	-	a leaf whose two heights are the wrong way round stops nothing: a body in it is clear, as of a leaf it does not reach
+ctl_walk_floors	walk_floors	ok	[0,0.4] 400	-	the right calls: the ground and the platform over it, and the feet step up 0.4
+floor_heights_x_y_swapped	floor_heights	5	[0]	-	x and y the wrong way round answer the ground alone, as a point beside the platform does
+walk_floors_cell_zero	walk_floors	5	[] 0 9000	-	cells of no width hold no floor: a point answers no height and the feet stay where they were, 9 up as on the ground, as where nothing is drawn
+walk_floors_from_negative	walk_floors	5	[0,0.4,0.4]	-	`from` -1 takes the last face twice, and the platform is two floors at one height
