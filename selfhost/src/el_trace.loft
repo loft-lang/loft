@@ -231,6 +231,20 @@ fn shape(e: el::El, t: ir::TypeT) -> text {
 // decision this port takes for candidate `v` — `Rename` (the local becomes the buffer) or `Bind`
 // (it keeps its store and is copied in) — in the Rust line's shape, so `elab_probe.py one` sets
 // the two side by side.
+// `literal_exits_into_buffer`'s line (`LOFT_TRACE_RETPROMO`), as Rust words it: how many
+// mid-body literal exits were built into the buffer `buf`, or that one exit declined them all.
+pub fn literal_exits(e: el::El, vars: el_vars::Vars, count: integer, buf: integer) {
+  if len(env_variable("LOFT_TRACE_RETPROMO")) == 0 || e.source == el::STD_SOURCE {
+    return;
+  }
+  name = el::def(e, e.context).name;
+  if buf < 0 {
+    eprintln("[retpromo] literal-exits fn={name} DECLINED: an exit is not a fresh literal");
+  } else {
+    eprintln("[retpromo] literal-exits fn={name} {count} mid-body exit(s) built into `{el_vars::name_of(vars, buf)}`");
+  }
+}
+
 pub fn retpromo(e: el::El, vars: el_vars::Vars, v: integer, verdict: text) {
   if e.first_pass && (verdict == "Bind" || verdict == "Rename") && !e.p1_bind.contains(e.context) {
     e.p1_bind += [e.context];

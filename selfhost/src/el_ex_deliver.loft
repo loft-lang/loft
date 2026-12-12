@@ -3961,6 +3961,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
   exits: vector<ir::Node> = [];
   returns_of(code, exits);
   refs: vector<integer> = [];
+  all_literal = true;
   for x in exits {
     arms: vector<integer> = [];
     if exit_literal_refs(x, arms) {
@@ -3973,7 +3974,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
             refs += [w];
           }
         } else {
-          return code;
+          all_literal = false;
         }
       }
       continue;
@@ -3985,11 +3986,17 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
     if pv >= 0 && params.contains(pv) {
       continue;
     }
+    all_literal = false;
+  }
+  // (Any exit that is not a literal keeps every exit's own store; the trace says so only when
+  // there were literals to build in.)
+  if !all_literal || len(refs) == 0 {
+    if len(refs) > 0 {
+      el_trace::literal_exits(e, vars, 0, -1);
+    }
     return code;
   }
-  if len(refs) == 0 {
-    return code;
-  }
+  el_trace::literal_exits(e, vars, len(refs), rb);
   build_literal_exits(e, vars, code, rb, result)
 }
 
