@@ -126,7 +126,7 @@ struct Leaf   { name: text }
 struct Pick   { leaves: vector<Leaf>, best: reference<Leaf>? }
 struct Link   { label: text, to: reference<Leaf> }
 
-#long "inherited"
+#long "the page itself: its sections, in reading order"
 fn main() {
   u = User { id: 42, name: "Alice", email: "alice@example.com" };
   json = "{u:j}";

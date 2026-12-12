@@ -36,7 +36,7 @@ fn shape(self: Query) -> text {
   return out;
 }
 
-#long "inherited"
+#long "the page itself: its sections, in reading order"
 fn main() {
   name = "world";
   assert("hello {name}" == "hello world", "basic interpolation");

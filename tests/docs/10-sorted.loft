@@ -33,7 +33,7 @@ struct OptDb {
 
 // @FTR-037 — a `sorted` collection keeps its order as records arrive, descending on a
 // `-key`, and answers a lookup by that key
-#long "inherited"
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Adding Elements
   // You initialise a sorted collection the same way as a vector.

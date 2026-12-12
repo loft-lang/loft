@@ -52,7 +52,8 @@
 <p>A field with a declared default, beside one without.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Tile</span>      { name: <span class="ty"><a href="stdlib-types.html">text</a></span>, palette_pick: <span class="ty"><a href="stdlib-types.html">integer</a></span> = -<span class="nm">1</span> }
 <span class="kw">struct</span> <span class="en">PlainTile</span> { name: <span class="ty"><a href="stdlib-types.html">text</a></span>, palette_pick: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="null-values-hidden-reserved-values">Null values — hidden reserved values</h2>
 <p>Every type reserves one special value to mean "nothing here" (null). Be aware of what it is for each type:</p>
 <ul>
@@ -283,6 +284,7 @@ struct Catalogue {
 struct Tile      { name: text, palette_pick: integer = -1 }
 struct PlainTile { name: text, palette_pick: integer }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Null values — hidden reserved values
   // Every type reserves one special value to mean "nothing here" (null).

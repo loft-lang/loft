@@ -1048,6 +1048,7 @@ Downside Python's \*\* additionally handles complex numbers, and its three-argum
 This page covers the building blocks that shape how your program makes decisions and repeats work: conditions, loops, breaks, and a few loop helpers that make common patterns shorter. Every example is verified: most with an assert naming the exact expected result, and the first with a panic that would fire if the rule it shows did not hold.
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -1215,6 +1216,7 @@ Text is one of the most frequently used types in any real program — for output
 The key thing to know upfront: Loft stores text as a sequence of bytes using UTF-8 encoding — the same format used on the web. Plain ASCII letters, digits, and punctuation each take exactly one byte. Accented letters, emoji, and many non-Latin scripts take 2–4 bytes. So there are two different counts, and which one you get depends on the operation: anything that takes a POSITION — indexing, slicing, 'find' — counts bytes, while 'len()' and iterating a text count characters. Positions in bytes are fast and simple; the thing to watch is mixing the two counts, which has its own section below.
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -1343,6 +1345,7 @@ Numbers are at the heart of almost every program. This page covers the integer t
 The default number type is 'integer': a 64-bit signed whole number, the same as i64 in Rust. It can hold values from about −9 quintillion to +9 quintillion (roughly ±9.2 × 10^18), so everyday counts and very large numbers both fit in the one type — there is no separate 'long'. For decimal (fractional) numbers, see the Float page.
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -2031,6 +2034,7 @@ fn replace_all(v: &vector<integer>) {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -2386,6 +2390,7 @@ fn touch8(w8: vector<integer>) {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -2719,6 +2724,7 @@ fn opposite(self: Direction) -> Direction {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -2909,6 +2915,7 @@ struct OptDb {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -3452,6 +3459,7 @@ struct Buffer {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
   cleanup();
 ```
@@ -3993,6 +4001,7 @@ fn shifted(self: testlib::Point, dx: float, dy: float) -> testlib::Point {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -4823,6 +4832,7 @@ struct PlainTile { name: text, palette_pick: integer }
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -5249,6 +5259,7 @@ struct Link   { label: text, to: reference<Leaf> }
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
   u = User { id: 42, name: "Alice", email: "alice@example.com" };
   json = "{u:j}";
@@ -5853,6 +5864,7 @@ fn make_adder(base_val: integer) -> fn(integer) -> integer {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -6140,6 +6152,7 @@ fn first_positive(v: vector<integer>) -> iterator<integer> {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -6551,6 +6564,7 @@ fn total(v: vector<integer>) -> integer {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
   assert(direction_name(North) == "north", "simple enum match");
   assert(direction_name(West) == "west", "west");
@@ -6838,6 +6852,7 @@ fn shape(self: Query) -> text {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
   name = "world";
   assert("hello {name}" == "hello world", "basic interpolation");

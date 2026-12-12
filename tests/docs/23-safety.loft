@@ -51,7 +51,7 @@ struct Catalogue {
 struct Tile      { name: text, palette_pick: integer = -1 }
 struct PlainTile { name: text, palette_pick: integer }
 
-#long "inherited"
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Null values — hidden reserved values
   // Every type reserves one special value to mean "nothing here" (null).

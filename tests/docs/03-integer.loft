@@ -17,7 +17,7 @@
 // +9 quintillion (roughly ±9.2 × 10^18), so everyday counts and very large
 // numbers both fit in the one type — there is no separate 'long'.
 // For decimal (fractional) numbers, see the Float page.
-#long "inherited"
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Converting between numbers and text
   // Wrapping a value in '{...}' inside a string formats it as text.
