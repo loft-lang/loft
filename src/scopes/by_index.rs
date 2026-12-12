@@ -411,7 +411,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     while at < queue.len() {
         let caller = queue[at];
         at += 1;
-        crate::data::checkpoint_def("parse/reshape-refusals", data, caller);
+        crate::data::checkpoint_def("parse/reshape-refusals/by-index", data, caller);
         let mut hazards: Vec<GrowthHazard> = Vec::new();
         def_reshape_hazards(
             data,
