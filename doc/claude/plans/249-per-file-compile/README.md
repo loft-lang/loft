@@ -25,7 +25,7 @@ changes only when that source or one of those headers does.
 ## Effort + design
 
 - **Effort:** H
-- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q9` are open)
+- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` are open)
 
 ## The design in one rule
 
@@ -218,6 +218,23 @@ bodies are 95 % of a used file — so the plan does not count on it.
 9. **`Q9` — the declaration scan.**  A parser entry that reads a file's declarations and
    steps over its bodies, or the first pass run with bodies skipped.  And which of `Q4`'s
    facts can become declared, or be derived from the signature, so that fewer wait for step 3.
+10. **`Q10` — a definition's identifier.**  Its identity is its key TEXT: the file — its
+    package and its path inside the package, never an absolute path — its parent where it
+    has one, and its name ([probe.md](probe.md#does-a-definition-have-a-name-that-no-other-file-moves)).
+    A name therefore need not be unique outside its file.  A 64-bit hash of the key is
+    carried beside it as the fast way to FIND it, the way a hash table uses one: a lookup
+    that hits compares the text, so two keys with one hash cost a second compare and can
+    never be taken for each other.  That is what makes 64 bits enough — nothing rests on the
+    hash being unique.  Where a fixed-width number must stand alone (none is known yet: a C
+    symbol is text, a header's own records hold local numbers), the same compare at the load
+    turns a shared hash into a refusal that names both keys.
+    A second hash, of the declaration as the header holds it with other definitions written
+    as their keys, is the definition's SHAPE.  A user records the shape of each definition it
+    names, so a function added to a file reaches no user that does not call it — finer than a
+    stamp over the whole header.  One hash for both would give a definition a new identity at
+    every edit.
+    Inside the compiler a definition keeps its dense number: the key is looked up once for
+    each outside name a header holds.
 
 ## Cross-arc dependencies
 

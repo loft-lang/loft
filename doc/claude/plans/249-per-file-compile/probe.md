@@ -111,6 +111,31 @@ the rest is the hot runtime every unit carries.  One compile, `gcc -O1`, sequent
 The runtime's share of a unit's compile is therefore about 0.2 s; a precompiled header for it
 is not measured.
 
+## Does a definition have a name that no other file moves?
+
+`probes/ids/`: one file, `x`, with a struct, two enums, a tuple result, a generic, two lambdas
+and a closure, compiled inside two programs — alone (`p1`), and after a neighbour `y` that
+makes lambdas, tuples and generic instances of its own first (`p2`).  `names.loft` prints every
+definition of each image.
+
+| What | Result |
+|---|---|
+| the 20 names `x` declares or the compiler makes for it | the same in both programs: `n___lambda_run_0`, `__closure_run_0`, `i_6text@x_n_first` count within their function or spell their type |
+| `__tuple<integer,text>`, which both files spell | in `x` in `p1`, in `y` in `p2`: a type spelled from other types belongs to whichever file named it first |
+| a name held twice in one file | `Dot`, a variant of two enums; `vector<float>`, made twice |
+| a name two files hold (`Box`, `helper`) | told apart by the file's label only |
+
+So a definition's text key is its file's label, its parent where it has one, and its name; a
+type spelled from other types is its spelling alone and belongs to no file.  The label is the
+file's `use` name today and `main` for the program's own file, so one file has two labels.
+
+Hashed (BLAKE2b over the 2,875 distinct keys of three programs' images): no two keys share
+a hash at 64 bits or at 32; at 16 bits 124 keys do, so the count can fail.  The chance of any
+shared 64-bit hash among a million definitions is 3 in 10^8 — small, and not zero.
+
+An image names a file by its absolute path today, so a key made from that would change with
+the directory a tree is checked out in.
+
 ## Is a file current?
 
 For one 8.8 KB source file: a `stat` is 1.2 µs, reading it and taking its SHA-256 is 10.4 µs.

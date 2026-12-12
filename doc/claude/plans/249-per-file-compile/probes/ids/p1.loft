@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — `x` used alone.  Prints `57 1`.  Run from this directory with `--lib lib`.
+use x;
+fn main() {
+  println("{x::run(3)} {len(x::xvec())}");
+}
