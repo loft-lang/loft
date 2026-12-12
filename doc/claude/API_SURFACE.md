@@ -171,9 +171,45 @@ blocking anyone's release.
 
 ---
 
+## Open work
+
+**Hard to misuse, kind to errors.**  The bar is stated above — S1's safe default, S4 and S6 are
+its first half, and [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s "errors bound the language"
+is its second — and nothing measures it: `scripts/api_lint.py` checks S3, S3q and S1's exact
+duplicate, so a library whose every function takes four texts in a row reads clean.  Two
+instruments close that, and a third is a design call.  The first census and the first misuse
+cells are in [API_SURFACE-history.md](API_SURFACE-history.md).
+
+| Item | What | Done when |
+|---|---|---|
+| **The signature census** (S4) | `api_lint.py` counts, for a target, the `pub fn`s whose signature invites a wrong call: two adjacent parameters of one primitive type after the receiver; the receiver and the parameter after it of one type, counted apart, since `line.search(pattern)` reads in order; a bare `boolean` parameter; a nullable result.  A `boolean` result is not counted: it flags every predicate. | each library and the stdlib has a count in the tool's baseline that only shrinks; a new `pub fn` that adds to it fails `--check` |
+| **The misuse suite** (S4, S6, errors) | Each library's tests call it wrongly on purpose: two arguments swapped wherever their types allow it, a value outside the documented domain, an absent value, a call out of its order.  Each cell asserts the rung it lands on (below). | every `pub fn` the census flags has a cell; no cell is on rung 5; a cell on rung 4 names why its failure value cannot be a real answer |
+| **The positional-call lint** | An advice-tier diagnostic for a call that passes two adjacent arguments of one type by position to a function of another package, cured by naming them: named arguments work at every call site.  A diagnostic code is a frozen surface, so this is the owner's call.  A failure answer nobody reads is the analyzer's ([@PLN248](plans/248-analyzer/README.md)). | decided; if built, its code is in [DIAGNOSTICS.md](DIAGNOSTICS.md) |
+| **The checklist rows** | With the census and the suite in place, [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s `[review]` rows for swap footguns and brittle setup become `[auto]`, and its Goal F row for errors names the misuse suite. | the rows cite the two tools |
+
+**The rungs a misuse lands on**, best first:
+
+1. refused when the program is compiled;
+2. stops with a message that names the cure;
+3. answers a failure value and reports it where the user reads it;
+4. answers a failure value and reports nothing;
+5. answers wrong, and nothing says so.
+
+A failure value on rung 3 or 4 must not be a value the function also answers when it succeeds:
+an empty text that means both "forged" and "an authentic empty message" is rung 5 for its
+caller.
+
+**What cures a flagged signature**, cheapest first: the two parameters in one record that
+travels together (a range, a point, a key with its nonce); an enum where a flag or a text
+selects a mode; an order in which the types alternate; and, where the signature stays, the
+library's own examples calling it with named arguments.
+
+---
+
 ## See also
 - [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md) — the full correct-library bar; its API-quality items are this audit applied to a library.
 - [GOALS.md](GOALS.md) — Goal F (friction-free) + Goal B (legibility), which this serves at the named-API level.
 - [DOC_QUALITY.md](DOC_QUALITY.md) — the standard a doc comment must meet (S3): present-tense why-to-use, plain language.
 - [CODE.md](CODE.md) — the naming conventions S5 enforces (`n_`/`t_<LEN><Type>_`).
 - [DOC.md](DOC.md) — `gendoc`, whose API walk the enumerator reuses.
+- [API_SURFACE-history.md](API_SURFACE-history.md) — the measurements behind the open work.

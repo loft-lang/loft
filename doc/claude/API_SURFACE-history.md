@@ -1,0 +1,66 @@
+<!-- size-exempt: a record companion, read by anchor and grep (DOC_QUALITY § Maintainer docs 2) -->
+
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# API_SURFACE-history.md — the measurements behind the open work
+
+The record behind [API_SURFACE.md § Open work](API_SURFACE.md#open-work).
+
+## The first census and the first misuse cells, 2026-12-12
+
+Taken to see whether "hard to misuse, kind to errors" separates one library from another, and
+whether today's tool sees any of it.  `scripts/api_lint.py -c` on the crypto library read 0
+findings.
+
+### The signature census
+
+A throwaway script over every `pub fn` of each library's `src/*.loft` (`loft-libs-core`, the
+non-compiler libraries under `lib/`, and `default/`).  "Swap": two adjacent parameters after
+the receiver share one primitive type (`integer`, `float`, `single`, `text`, `boolean`,
+`character`, `long`; a `?` ignored).  "With the receiver": only the receiver and the first
+parameter do.
+
+| Library | `pub fn` | Swap | With the receiver | Bare flag | Nullable result |
+|---|---|---|---|---|---|
+| arguments | 21 | 6 | 0 | 0 | 2 |
+| cbor | 2 | 0 | 0 | 0 | 0 |
+| crypto | 27 | 16 | 0 | 0 | 0 |
+| random | 16 | 2 | 0 | 0 | 5 |
+| regex | 8 | 1 | 5 | 0 | 4 |
+| script | 10 | 1 | 3 | 2 | 0 |
+| zttext | 65 | 15 | 0 | 2 | 0 |
+| `lib/process` | 13 | 0 | 0 | 0 | 1 |
+| `lib/git` | 14 | 1 | 0 | 0 | 0 |
+| `lib/audience_crystal` | 40 | 20 | 0 | 0 | 0 |
+| `lib/engine_host` | 37 | 4 | 0 | 1 | 0 |
+| stdlib | 219 | 19 | 17 | 2 | 27 |
+
+Read by hand, the swaps are real: `aes256gcm_seal(key_b64, nonce_b64, aad_b64, plaintext_b64)`,
+`ed25519_verify(public_key_b64, message_b64, signature_b64)`,
+`option(self, opt_short, opt_long, arg_name, desc)`, `hex_distance(x1, y1, x2, y2)`,
+`delete_range(d, a, b)`.  A fifth count, a `boolean` result of a function whose name is no
+predicate, was dropped: its hits were `has`, `ok`, `wants_help`, `alive`, `…_verify`.
+
+### The misuse cells
+
+Run on the interpreter against the libraries' sources (`--lib <library>/src`).  The right call
+came first in each program, so a cell that answered nothing could not pass for a failure: the
+right `aes256gcm_seal` gave 40 characters that opened to the message, the right `search` gave
+offset 6.
+
+| Call | Answer | Reported | Rung |
+|---|---|---|---|
+| `aes256gcm_seal(nonce, key, aad, msg)` — key and nonce swapped | `""` | nothing | 4 |
+| `aes256gcm_seal(key, nonce, msg, aad)` — associated data and message swapped | 36 characters that open, under the same swap, to the associated data | nothing | 5 |
+| `aes256gcm_seal("not base64 !!", nonce, aad, msg)` | `""` | nothing | 4 |
+| `aes256gcm_seal(key, nonce, aad, "attack at dawn")` — a message that is not base64 | `""` | nothing | 4 |
+| `aes256gcm_open` of an authentic empty message | `""`, the answer for a forged one | nothing; the function's doc says so | 5 |
+| `line.search("([0-9]+")` — a pattern that does not compile | null, the answer for no match | a warning with the cause in `.loft/log.txt`, nothing on stderr | 3 for the report; its value is also the answer for no match |
+| `line.replace_on("#", "[0-9]+")` — pattern and replacement swapped | the line unchanged | nothing | 5 |
+| `"[0-9]+".search(line)` — subject and pattern swapped | null | nothing | 5 |
+
+`aes256gcm_seal(key_b64: key, nonce_b64: nonce, aad_b64: aad, plaintext_b64: msg)` answered
+the same bytes as the positional call: named arguments are there for the cure.
