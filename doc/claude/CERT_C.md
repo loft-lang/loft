@@ -122,6 +122,12 @@ grep -rnE '^\s*([A-Za-z_][A-Za-z0-9_.]*\.)?(delete|move|mkdir|mkdir_all|rmdir|wr
   --include=*.loft selfhost lib default tools | wc -l      # ERR33-C: a file call's answer discarded
 ```
 
+The sites the "defined" rules leave to the programmer are listed before a run: a divide,
+remainder, add, subtract, multiply or index read whose null nothing reads
+(`scripts/analyze_listing.py`, [plans/248-analyzer](plans/248-analyzer/README.md)).  The
+listing is the first phase of the analyzer that plan builds for the "defined" and "open" rows
+above; `--dev-soft-halt` names the same sites when a run reaches them.
+
 ### The C this project writes
 
 The runtime headers and the C a program compiles to are one translation unit, so one command

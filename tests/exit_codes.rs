@@ -2352,8 +2352,8 @@ fn the_exit_code_names_the_phase_that_stopped_the_run() {
 /// What it names is held against the run: every position `--dev-soft-halt` reports for the
 /// program is a line of the listing, so a site that faults is never one the listing left out.
 ///
-/// @falsified-at: 0696e869e + this change with the twin test turned round (a site is a call
-/// of the `Nullable` operator): the listing names lines 6, 7 and 10 and none of the five.
+/// @falsified-at: 3ec3271fa with the twin test turned round (a site is a call of the
+/// `Nullable` operator): the listing names lines 6, 7 and 10 and none of the five.
 #[test]
 fn the_listing_names_every_unguarded_site_and_no_guarded_one() {
     let tmp = std::env::temp_dir().join(format!("loft_listing_{}", std::process::id()));
@@ -2369,9 +2369,11 @@ fn the_listing_names_every_unguarded_site_and_no_guarded_one() {
          p = a * 3;\n  println(\"{q1} {q2} {q3} {r1} {r2} {m} {p}\");\n}\n",
     )
     .expect("write");
+    // No startup cache: writing the tool's entry costs minutes on a debug build, a run seconds.
     let loft = |args: &[&std::ffi::OsStr]| {
         loft::platform::process::harness_command(loft_bin())
             .args(args)
+            .env("LOFT_NO_CACHE", "1")
             .current_dir(workspace_root())
             .output()
             .expect("run loft")
@@ -2384,8 +2386,6 @@ fn the_listing_names_every_unguarded_site_and_no_guarded_one() {
         String::from_utf8_lossy(&emit.stderr)
     );
     let listed = loft(&[
-        os("--lib"),
-        os("lib"),
         os("--lib"),
         os("lib/loft_ir/src"),
         os("tools/analyze/listing.loft"),
