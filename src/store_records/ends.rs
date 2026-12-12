@@ -494,6 +494,64 @@ impl Run<'_> {
         }
     }
 
+    /// The slots the cascade of closure record type `d` frees: the offsets its live
+    /// `_OpDropAll` releases (`OpFreeRef(OpGetDbRef(self, off))`), none for a retired cascade.
+    pub(super) fn type_cascade_frees(&self, d: u32) -> BTreeSet<i32> {
+        let name = self.data.def(d).label();
+        let drop = self
+            .data
+            .def_nr(&format!("t_{}{name}_OpDropAll", name.len()));
+        let mut offs = BTreeSet::new();
+        if drop != u32::MAX {
+            let (free, get) = (
+                self.data.def_nr("OpFreeRef"),
+                self.data.def_nr("OpGetDbRef"),
+            );
+            self.data.def(drop).code.walk(&mut |n| {
+                if let Value::Call(op, a) = n.unspan()
+                    && *op == free
+                    && let [inner] = a.as_slice()
+                    && let Value::Call(g, b) = inner.unspan()
+                    && *g == get
+                    && let [_, off] = b.as_slice()
+                    && let Value::Int(o) = off.unspan()
+                {
+                    offs.insert(*o);
+                }
+            });
+        }
+        offs
+    }
+
+    /// `@FR-L-CapOwn` (loft#2889) — is `OpSetDbRef(place, off, _)` a write into a slot the
+    /// cascade of the fn field's record frees, the record read in place
+    /// (`OpRefFromChildRec(OpGetField(h, pos, tp))`)?  That record takes the store over: it
+    /// leaves or is dropped with the host, and its cascade releases the slot once.
+    pub(super) fn owning_field_record_slot(&self, place: Option<&Value>, off: Option<i32>) -> bool {
+        let (Some(place), Some(off)) = (place, off) else {
+            return false;
+        };
+        let Value::Call(rf, ra) = place.unspan() else {
+            return false;
+        };
+        let Some(Value::Call(gf, ga)) = ra.first().map(Value::unspan) else {
+            return false;
+        };
+        let Some(Value::Int(tp)) = ga.get(2).map(Value::unspan) else {
+            return false;
+        };
+        if self.data.def(*rf).name() != "OpRefFromChildRec"
+            || self.data.def(*gf).name() != "OpGetField"
+        {
+            return false;
+        }
+        (0..self.data.definitions()).any(|d| {
+            i32::from(self.data.def(d).known_type()) == *tp
+                && self.data.def(d).label().starts_with("__closure_")
+                && self.type_cascade_frees(d).contains(&off)
+        })
+    }
+
     /// The capture slots the closure record minted at `k`'s site releases when a fn-ref's drop
     /// runs its cascade: the offsets its type's live `_OpDropAll` frees
     /// (`OpFreeRef(OpGetDbRef(self, off))`).  `None` where the site minted no closure variable
@@ -515,28 +573,7 @@ impl Run<'_> {
             if !name.starts_with("__closure_") {
                 continue;
             }
-            let drop = self
-                .data
-                .def_nr(&format!("t_{}{name}_OpDropAll", name.len()));
-            let mut offs = BTreeSet::new();
-            if drop != u32::MAX {
-                let (free, get) = (
-                    self.data.def_nr("OpFreeRef"),
-                    self.data.def_nr("OpGetDbRef"),
-                );
-                self.data.def(drop).code.walk(&mut |n| {
-                    if let Value::Call(op, a) = n.unspan()
-                        && *op == free
-                        && let [inner] = a.as_slice()
-                        && let Value::Call(g, b) = inner.unspan()
-                        && *g == get
-                        && let [_, off] = b.as_slice()
-                        && let Value::Int(o) = off.unspan()
-                    {
-                        offs.insert(*o);
-                    }
-                });
-            }
+            let offs = self.type_cascade_frees(*d);
             match &out {
                 Some(o) if *o != offs => return None,
                 _ => out = Some(offs),

@@ -1457,6 +1457,10 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         }
       }
       hand_on_var(s, first_var(args, 2), v2);
+    } else if wv == null && !env_on("LOFT_RECORDS_NO_EXIT_SLOT_HAND") && owning_field_record_slot(r, args[0]!, off) {
+      // `@FR-L-CapOwn` (loft#2889) — a store the frame hands, at its release, to the slot of the
+      // record its fn field holds: that record releases it.
+      hand_on_var(s, first_var(args, 2), v2);
     } else {
       f_me = r.b.data.definitions[r.d_nr]!.variables;
       host_ks = if len(vals) > 0 { stores_of(vals[0]!.pts) } else { [] };
