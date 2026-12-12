@@ -543,7 +543,8 @@ The numbers the compiler gives definitions and hidden stores do follow the posit
 ## Deviation markers (`#recursive`, `#ends`, …)
 
 A routine or a loop that departs from the coding standard on purpose says so, with its reason,
-on the line above it (`@FR-F-Mark`, @C199).  The markers change no answer.
+on the line above it (`@FR-F-Mark`, @C199).  The markers change no answer, except a `#bound` a
+loop runs past.
 
 <!-- from tests/reference/deviation-markers.loft -->
 ```loft
@@ -568,7 +569,7 @@ fn drain(work: vector<integer>) -> integer {
 | `#unmeasured "<why>"` | a function | it is outside the measured set on purpose |
 | `#allocates "<what keeps that safe>"` | a function | it reaches the heap once warm, and was measured to |
 | `#ends "<what ends it>"` | a `for` or `while` | why a loop with no end of its own terminates |
-| `#bound <expression>` | a `for` or `while` | at most that many rounds |
+| `#bound <expression>` | a `for` or `while` | at most that many rounds, checked |
 | `#endless "<why>"` | a `for` or `while` | it runs until something outside stops it |
 
 A function's markers stand before or after `pub` and on either side of `#test`.  A marker with
@@ -576,7 +577,12 @@ no text, a function's marker above anything but a function and a loop's above an
 `for` or `while` are refused.  A function over 100 lines, from its `fn` line to its `}`, that
 does not say `#long` is warned, and so is a `#long` on one within the bar (`@FR-F-Long`); a
 package is measured once its `loft` floor is a loft that reads the marker.
-Guards: `loft-suite/rules/calls/F-Mark/`, `…/F-Long/`.  The standard itself:
+
+`#bound e` is checked (`@FR-F-Bound`).  `e`, an integer, is read once, before the loop, and
+every time the body is entered counts a round.  The round past `e` fails as
+`assert(false, …)` does, at the loop's line: a development run stops with *"this loop ran past
+its `#bound`"*, and `--production` logs it and goes on.  A `--ship` build has no check.
+Guards: `loft-suite/rules/calls/F-Mark/`, `…/F-Long/`, `…/F-Bound/`.  The standard itself:
 [plans/244 coding-standard.md](plans/244-steady-state-allocation-reuse/coding-standard.md).
 
 ## External function annotations (`#rust`, `#iterator`)

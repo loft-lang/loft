@@ -5523,6 +5523,7 @@ use #count instead"
     // @F28 — for-in loops (ranges, loop attributes, filtered, rev())
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_for(&mut self, code: &mut Value) {
+        let round = self.loop_round.take();
         // P235: tuple destructure — `for (a, b, ...) in items { ... }`.
         // Parse the parenthesised name list now; later (after the iter
         // type is known) we synthesize a temp loop var and prepend
@@ -6047,6 +6048,7 @@ use #count instead"
             let spelling = self.loop_spelling.take();
             let facts = self.assume_range(&range_bounds, for_var);
             self.parse_block("for", &mut block, &Type::Void);
+            Self::add_loop_round(&mut block, round);
             self.loop_lasts.pop();
             self.forget_facts(facts);
             if id == "_"

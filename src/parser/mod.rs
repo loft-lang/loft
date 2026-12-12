@@ -1569,6 +1569,9 @@ pub struct Parser {
     /// @PLN244 — a marker read at a statement's start, which the `for` or `while` after it
     /// takes (`expression_inner`).
     pending_loop_mark: Option<crate::data::LoopMarkKind>,
+    /// `@FR-F-Bound` — the per-round check of a `#bound` loop (`Parser::loop_bound_check`),
+    /// which the loop takes before its header and puts at the start of its body.
+    pub(crate) loop_round: Option<Value>,
     /// every (for_source, lib_source, ImportSpec) pair that
     /// `apply_pending_imports` applied during this parse pass.  Retained so
     /// that `resolve_deferred_unknowns` can re-apply them with overwrite
@@ -2774,6 +2777,7 @@ impl Parser {
             routine_marks: Vec::new(),
             routine_marks_at: None,
             pending_loop_mark: None,
+            loop_round: None,
             applied_imports: Vec::new(),
             width_decided: std::collections::BTreeSet::new(),
             machine_types: false,
@@ -3269,7 +3273,17 @@ impl Parser {
             }
             Some("bound") => {
                 let mut v = Value::Null;
-                self.expression(&mut v);
+                let tp = self.expression(&mut v);
+                if !self.first_pass && !matches!(tp, Type::Integer(_)) {
+                    diagnostic_at!(
+                        self.lexer,
+                        &pos,
+                        Level::Error,
+                        "`#bound` takes the most rounds the loop may run, an integer; this \
+                         expression is {}",
+                        tp.name(&self.data)
+                    );
+                }
                 crate::data::LoopMarkKind::Bound(v)
             }
             Some(other) => {
@@ -3300,6 +3314,50 @@ impl Parser {
         }
         self.pending_loop_mark = Some(kind);
         true
+    }
+
+    /// `@FR-F-Bound` — `#bound e` is checked: `e` is read once, before the loop, into a counter's
+    /// limit, and every round adds one where the body starts; past the limit the round fails as
+    /// `assert(false, …)` does at the loop's line — a development run halts, `--production`
+    /// logs and goes on.  Answers the statements that run before the loop and the round's
+    /// check.  A shipped build carries no check (`arm_drop_marks` adds none there either), so
+    /// it is not called for one.
+    pub(crate) fn loop_bound_check(
+        &mut self,
+        bound: Value,
+        at: &crate::lexer::Position,
+    ) -> (Vec<Value>, Value) {
+        // Plain `integer` in both passes: a pass that types the bound differently must not
+        // change the counters' type.
+        let tp = crate::data::I32.clone();
+        let limit = self.create_unique("bound", &tp);
+        let rounds = self.create_unique("rounds", &tp);
+        let before = vec![v_set(limit, bound), v_set(rounds, Value::Int(0))];
+        let fail = Value::Call(
+            self.data.def_nr("n_assert"),
+            vec![
+                Value::Boolean(false),
+                Value::str("this loop ran past its `#bound`"),
+                self.site_file(at.file.as_str()),
+                Value::Int(at.line as i32),
+            ],
+        );
+        let step = self.cl("OpAddInt", &[Value::Var(rounds), Value::Int(1)]);
+        let past = self.cl("OpLtInt", &[Value::Var(limit), Value::Var(rounds)]);
+        let round = v_block(
+            vec![v_set(rounds, step), v_if(past, fail, Value::Null)],
+            Type::Void,
+            "round",
+        );
+        (before, round)
+    }
+
+    /// `@FR-F-Bound` — a `#bound` loop's round check, put first in its body; the loop takes it
+    /// before its header, so a marked loop inside that header keeps its own.
+    pub(crate) fn add_loop_round(body: &mut Value, round: Option<Value>) {
+        if let Some(round) = round {
+            Self::prepend_destructure(body, vec![round], &Type::Void);
+        }
     }
 
     /// The coding standard's census (`crate::cs_census`): `marked` when the loop whose keyword

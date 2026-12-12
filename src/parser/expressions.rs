@@ -1453,18 +1453,28 @@ impl Parser {
         let expr_pos = *self.lexer.peek_pos();
         // `@FR-F-Mark` — a marker read at this statement's start belongs to this loop; taken
         // whatever the context, so it never reaches a later one.
+        let mut bound_before = None;
         if let Some(kind) = self.pending_loop_mark.take()
             && self.context != u32::MAX
         {
+            if let crate::data::LoopMarkKind::Bound(b) = &kind
+                && !crate::ship_tier::shipped_units()
+            {
+                let (before, round) = self.loop_bound_check(b.clone(), &expr_pos);
+                self.loop_round = Some(round);
+                bound_before = Some(before);
+            }
             self.data.definitions[self.context as usize]
                 .loop_marks
                 .push(crate::data::LoopMark { at: expr_pos, kind });
         }
         if self.lexer.has_token("for") {
             self.parse_for(val);
+            Self::add_bound_before(val, bound_before);
             Type::Void
         } else if self.lexer.has_token("while") {
             self.parse_while(val);
+            Self::add_bound_before(val, bound_before);
             Type::Void
         // @F31 — break / continue (+ labelled forms)
         } else if self.lexer.has_token("continue") {
@@ -1841,7 +1851,18 @@ impl Parser {
     ///
     /// `@FR-I-While`: the condition is reduced before every round, the last one included —
     /// the desugaring writes it once, inside the loop, and nothing hoists it out.
+    /// `@FR-F-Bound` — the statements a `#bound` reads before its loop, in one block with it.
+    fn add_bound_before(code: &mut Value, before: Option<Vec<Value>>) {
+        if let Some(mut ops) = before
+            && !matches!(code, Value::Null)
+        {
+            ops.push(std::mem::replace(code, Value::Null));
+            *code = v_block(ops, Type::Void, "bound");
+        }
+    }
+
     pub(crate) fn parse_while(&mut self, code: &mut Value) {
+        let round = self.loop_round.take();
         // @PLN86 3.1 — the `while`'s position, taken before the condition so an
         // unbounded-loop diagnostic points at the `while` itself.
         let while_pos = *self.lexer.peek_pos();
@@ -1922,6 +1943,7 @@ impl Parser {
         let mut body = Value::Null;
         let loop_write_state = self.vars.save_and_clear_write_state();
         self.parse_block("while", &mut body, &Type::Void);
+        Self::add_loop_round(&mut body, round);
         if !while_is_bindings.is_empty()
             && let Value::Block(bl) = &mut body
         {

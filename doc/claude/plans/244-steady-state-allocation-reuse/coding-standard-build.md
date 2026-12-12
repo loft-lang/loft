@@ -194,6 +194,41 @@ deviates is a `warning`.
   `loft-suite/rules/heap/H-Drop/a-value-dropped-with-underscore-dies-at-its-statement.loft`;
   `tests/diagnostic_reach.rs` (a library under each floor).
 
+### Step 3, the design
+
+Three parts, each able to fail alone, in this order: the bound is a checked claim before any
+warning tells an author to write it.
+
+- **3a — `#bound e` is checked.**  The marker's expression is parsed where it stands, above
+  the loop, and must be an integer.  Outside a shipped build the loop is lowered as if written
+  `{ bound = e; rounds = 0; <loop> { rounds += 1; if rounds > bound { assert(false, …) } <body> } }`:
+  `e` is read once, at entry; a round is counted where the body starts, so a `continue` counts
+  and the test that ends the loop does not.  The failure is `n_assert`'s, at the loop's line, so
+  a development run halts and names the loop and `--production` logs and goes on, as the
+  ruling asks.  A shipped build (`ship_tier::shipped_units`) gets no lowering at all, as
+  `arm_drop_marks` adds no development check there: its IR, and so its C, is the unmarked
+  loop's.  The self-host has no ship tier and always lowers.  The check is carried to the loop
+  the marker stands above, and each loop takes it before its own header, so a marked loop in a
+  lambda in that header keeps its own.
+- **3b — the warning.**  A `while`, a `for` over an open range, over a program's own iterator
+  or generator, with none of `#ends`, `#bound`, `#endless`, is warned (`loop-without-end`); a
+  marker on a loop that ends of its own is warned as stale (`stale-loop-mark`).  Both reach a
+  package as the length warnings do.  The cleaning marks each existing site
+  `#ends "inherited"`, as step 2 marked its routines `#long "inherited"`: a reason nobody has
+  written yet, and a grep for the ones still owed.
+- **3a as built.**  Rust: `Parser::loop_bound_check` (`src/parser/mod.rs`) builds the
+  check where `expression_inner` takes the marker; `parse_while` and `parse_for` take the
+  round (`Parser::loop_round`) before their header and put it first in the body.  The
+  `#fields` unrolling and `par` loops end of their own and take none: a `#bound` there is the
+  stale marker of 3b.  Self-host: `el_ex_assign::bound_check`, from `loop_marker`, keys the
+  round by the body's syntax node (`el_vars::LoopRound`) and `parse_block` takes it, the one
+  place every `for` builder's body passes.  Rule `formal/calls.md` (F-Bound).  Guards:
+  `loft-suite/rules/calls/F-Bound/` (three cells); `tests/panic_halts_both_backends.rs` —
+  the halt on both backends, a `bound` row of the production test, and the ship C byte for
+  byte the unmarked loop's with the development C as its control.
+- **3c — a `for` over what its body grows.**  Needs the scope pass's disturbance fact (step 1
+  did not count it); warned like 3b once that fact is read.
+
 ## Order
 
 `0` and `1` first: nothing else can be sized without them.  `2` and `6` are the simple

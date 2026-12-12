@@ -272,7 +272,18 @@ fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
       return alone;
     }
     if bound != null {
-      _ = expression(e, vars, bound!);
+      bx = expression(e, vars, bound!);
+      if !e.first_pass && !(bx.tp is TyInteger) {
+        el::diag_error(e, at, "`#bound` takes the most rounds the loop may run, an integer; this expression is {display_type_name(e, bx.tp)}");
+      }
+      body = match e.p.nodes[n] {
+        SWhile { body: wb } => wb,
+        SFor { body: fb } => fb,
+        _ => null
+      };
+      if body != null && !alone {
+        bound_check(e, vars, at, bx.code, body!);
+      }
     } else {
       el::marker_reason(e, at, name, why);
     }
@@ -283,7 +294,35 @@ fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   alone
 }
 
+// `@FR-F-Bound` — `#bound e` is checked (`Parser::loop_bound_check`): `e` is read once, before the
+// loop, into a counter's limit, and every round adds one where the body starts; past the limit
+// the round fails as `assert(false, …)` does at the loop's line.  The self-host has no shipped
+// tier, so it always checks.
+fn bound_check(e: el::El, vars: el_vars::Vars, at: integer, bound: ir::Node, body: integer) {
+  limit = el_vars::create_unique(vars, "bound", ir::TyInteger { spec: i32_spec() });
+  rounds = el_vars::create_unique(vars, "rounds", ir::TyInteger { spec: i32_spec() });
+  vars.bound_before = [el_ir::v_set(limit, bound), el_ir::v_set(rounds, ir::NdInt { n: 0 })];
+  pos = el::pos_at(e, at);
+  fail = el::cl(e, "n_assert", [ir::NdBoolean { b: false }, ir::NdText { s: "this loop ran past its `#bound`" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }]);
+  step = el::cl(e, "OpAddInt", [ir::NdVar { n: rounds }, ir::NdInt { n: 1 }]);
+  past = el::cl(e, "OpLtInt", [ir::NdVar { n: limit }, ir::NdVar { n: rounds }]);
+  vars.rounds += [el_vars::LoopRound { body: body, code: el_ir::v_block([el_ir::v_set(rounds, step), el_ir::v_if(past, fail, ir::NdNull)], ir::TyVoid, "round") }];
+}
+
+// The round check waiting for the body `n`, taken; null when no `#bound` loop has that body.
+fn take_round(vars: el_vars::Vars, n: integer) -> ir::Node? {
+  for i in 0..len(vars.rounds) {
+    if vars.rounds[i].body == n {
+      code = vars.rounds[i].code;
+      vars.rounds = vars.rounds[..i] + vars.rounds[i + 1..];
+      return code;
+    }
+  }
+  null
+}
+
 pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, result: ir::TypeT) -> Ex {
+  round = take_round(vars, n);
   el_vars::open_block(vars);
   // A loop's variable belongs to the loop's BODY: the `for` header binds it, this block is where.
   if (context == "for" || context == "parallel for") && el_vars::current_loop(vars) >= 0 {
@@ -295,6 +334,13 @@ pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, re
   }
   r = block_body(e, vars, n, context, result);
   el_vars::close_block(vars);
+  if round != null {
+    // `Parser::add_loop_round`: first in the body's own block.
+    r.code = match r.code {
+      NdBlock { block } if len(block) > 0 => ir::NdBlock { block: [ir::Block { name: block[0]!.name, operators: [round!] + block[0]!.operators, result: block[0]!.result, scope: block[0]!.scope, var_size: block[0]!.var_size }] },
+      _ => el_ir::v_block([round!, r.code], ir::TyVoid, "round_body")
+    };
+  }
   r
 }
 
@@ -342,6 +388,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if loop_marker(e, vars, se!) {
           continue;
         }
+        if !e.first_pass {
+          l += vars.bound_before;
+        }
+        vars.bound_before = [];
         settle_loop_write(e, vars, se!);
         if el_trace::on() {
           el_trace::state(e, vars, "stmt", at, se!);
