@@ -1351,7 +1351,10 @@ impl Parser {
                 )),
                 _ => None,
             };
-            let known_receiver = known_receiver || subscripted;
+            // `@FR-E-Eq` — a compared literal (`c = [1, 2] == v`) is an operand, not the value
+            // its destination receives: the comparison's boolean is.
+            let compared = matches!(follow, Some(Ls::Compared));
+            let known_receiver = known_receiver || subscripted || compared;
             if known_receiver {
                 *val = Value::Null;
             }
@@ -1392,7 +1395,11 @@ impl Parser {
             // parent is the FIELD's holder, and a temp minted against it is a borrow of that
             // holder that no scope ever declares.
             let unowned = Type::Unknown(0);
-            let lit_parent = if subscripted { &unowned } else { &*parent_tp };
+            let lit_parent = if subscripted || compared {
+                &unowned
+            } else {
+                &*parent_tp
+            };
             let t = self.parse_vector(elem_tp, val, lit_parent);
             // The field half of the post-parse recognition: record it for pass 2, and mint
             // the accumulator pass 2 will build in, so both passes number their temps alike.
@@ -1422,10 +1429,15 @@ impl Parser {
             // numbering stays aligned.
             // An `as iterator<…>` makes it a receiver too: `it = [1, 2] as iterator<integer>`
             // (`@FR-I-Cursor`).  Any other `as` types the literal (`[] as vector<text>`).
+            // So does a comparison: `c = [1, 2] == v` binds the boolean, not the literal
+            // (`@FR-E-Eq`).
             if let Some(lhs) = orig_lhs
                 && (self.lexer.peek_token(".")
                     || self.lexer.peek_token("[")
-                    || self.as_iterator_follows())
+                    || self.as_iterator_follows()
+                    || ["==", "!=", "<", "<=", ">", ">="]
+                        .iter()
+                        .any(|op| self.lexer.peek_token(op)))
             {
                 // loft#945 — record it, so the NEXT pass knows this literal is a receiver
                 // before it starts building (see `known_receiver` above).  By the end of
