@@ -261,7 +261,12 @@ def main():
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--keep", help="write each side's output per channel under this directory")
     ap.add_argument("--tsv", help="write one row per channel to this file")
+    ap.add_argument("--any-loft", action="store_true",
+                    help="compare with a loft binary that is not this tree's current build")
     o = ap.parse_args()
+    why = scratch.loft_not_of_tree(ROOT, o.loft)
+    if why and not o.any_loft:
+        sys.exit(f"lil_diff: {why}.  The Rust side would not be this tree's (--any-loft to compare anyway).")
 
     prog = os.path.abspath(o.prog)
     if not os.path.isfile(prog):

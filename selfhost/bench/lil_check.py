@@ -1555,6 +1555,9 @@ def main():
         sys.exit("--discover cannot be combined with candidate files")
     shard = parse_shard(o.shard) if o.shard else None
     suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
+    stale = scratch.loft_not_of_tree(ROOT, o.loft)
+    if stale:
+        print(f"lil_check: warning: {stale}; every program reads its Rust side through it", file=sys.stderr)
     env = scratch.shared_native_env(ROOT, o.loft, {**os.environ, "LOFT_NO_WARNINGS": "1"})
     if o.build_tool:
         default_out = os.path.join(ROOT, "target", "selfhost-tools", "lil-cli") if o.build_tool == "cli" else scratch.run_dir("loft-lil-tool-")
@@ -1673,6 +1676,8 @@ def main():
     for n in unexpected:
         fr, co = results[n]
         print(f"FAIL\t{n}\tinterpreter: {fr}\tcompiler: {co}")
+    if unexpected:
+        print(f"where the two implementations part: make lil-diff P={unexpected[0]}  (DEBUG_LOFT_IN_LOFT.md)")
     for n in fixed:
         old_fr, old_co = known_fails[n]
         print(f"FIXED\t{n}\twas interpreter: {old_fr}\tcompiler: {old_co}")

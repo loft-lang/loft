@@ -414,7 +414,7 @@ CI_LIVE_GATES = $$( n=0; seen=""; for f in .ci-running ../*/.ci-running; do [ -f
 # mostly contention), best of two runs, and prints what drifted.  `speed-discover`
 # is the wide parallel pass that finds which tests deserve an annotation.
 # Nothing here fails: correctness fails a build, speed is what you read.
-.PHONY: wide-ledger wide-ledger-bless c-sweep c-lint-census seed seed-check gate-census speed profile profile-corpus speed-gate interp-gap janitor-install reason-census rewrite-census rewrite-census-bless alloc-census alloc-census-bless walk-census walk-census-bless decline-census speed-discover speed-bless sweep-scratch sweep-target claims fences sections
+.PHONY: lil-diff wide-ledger wide-ledger-bless c-sweep c-lint-census seed seed-check gate-census speed profile profile-corpus speed-gate interp-gap janitor-install reason-census rewrite-census rewrite-census-bless alloc-census alloc-census-bless walk-census walk-census-bless decline-census speed-discover speed-bless sweep-scratch sweep-target claims fences sections
 
 sweep-scratch:  ## Reclaim loft's scratch: dead-process native artefacts, aged test caches, old sessions
 	@# What loft writes to a temp dir and what removes it — RUN_BOUNDS.md § Scratch hygiene.
@@ -1008,6 +1008,9 @@ nullable-road:  ## @PLN160: where does the nullable lowering leave its dense twi
 #   make suite ARGS="@FR-B-Copy --mode both"  # one rule, both backends
 #   make suite ARGS="--chapter ownership"
 .PHONY: suite
+lil-diff:  ## Every debug output of P=<prog.loft> from the Rust side and loft in loft, compared [ARGS="--show CH --native …"]
+	@python3 selfhost/bench/lil_diff.py $(P) --loft $(or $(LOFT),$(CURDIR)/target/release/loft) $(ARGS)
+
 suite:  ## @PLN193: the language suite beside this checkout (../loft-suite or LOFT_SUITE_DIR) against target/release/loft
 	@python3 $${LOFT_SUITE_DIR:-../loft-suite}/loft-suite run --loft $(or $(LOFT),$(CURDIR)/target/release/loft) $(ARGS)
 
