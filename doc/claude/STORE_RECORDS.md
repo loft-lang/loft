@@ -594,7 +594,11 @@ its cascade never frees that slot: two closures written into one fn field share 
 union record type, so each borrows a store they all capture and the frame keeps its release
 (`@FR-L-CapOwn`; `LOFT_NO_SHARED_SLOT_FRAME_RELEASE=1` demotes all but one owner, which marks
 the TYPE's slot borrowed for the owner too, and the store leaks).  The records hold such a
-capture (`LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD=1` hands it over, and that leak reads clean).  Where
+capture (`LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD=1` hands it over, and that leak reads clean).  A
+store the frame writes, at its release, into a slot the cascade of the record its fn field holds
+frees (the exit hand-over, `OpSetDbRef(OpRefFromChildRec(field), off, v)`) is handed to that
+record (`LOFT_RECORDS_NO_EXIT_SLOT_HAND=1` keeps it the frame's, a leak on a path the host is
+dropped).  Where
 the frame frees a capture only on the paths a record does not hold it, the records keep the
 correlation: the records at least one of which names a record wherever the store is live, and
 those null there.

@@ -1027,6 +1027,51 @@ fn walk_drop_offsets(b: ir::Bundle, n: ir::Node, free_ref: integer, get_dbref: i
 // `Run::cascade_frees(k)` (`ends.rs:465-509`): `null` when `k`'s site holds no `__closure_`
 // variable (or two closure types disagree), `[]` when its `_OpDropAll` was retired or absent,
 // else the sorted capture slot offsets its `_OpDropAll` frees.
+// port: ends.rs fn type_cascade_frees — the slots the cascade of closure record type `d` frees:
+// the offsets its live `_OpDropAll` releases, none for a retired cascade.
+pub fn type_cascade_frees(r: Run, d: integer) -> vector<integer> {
+  nm = ir::def_label(r.b.data.definitions[d]!);
+  dd = scope_fn::def_nr(r.b, "t_{len(nm)}{nm}_OpDropAll");
+  if dd >= 0 && len(r.b.data.definitions[dd]!.code) > 0 {
+    drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref)
+  } else {
+    []
+  }
+}
+
+// port: ends.rs fn owning_field_record_slot — `@FR-L-CapOwn` (loft#2889): is
+// `OpSetDbRef(place, off, _)` a write into a slot the cascade of the fn field's record frees, the
+// record read in place (`OpRefFromChildRec(OpGetField(h, pos, tp))`)?  That record takes the
+// store over: it leaves or is dropped with the host, and its cascade releases the slot once.
+pub fn owning_field_record_slot(r: Run, place: ir::Node, off: integer?) -> boolean {
+  if off == null {
+    return false;
+  }
+  tp = match scope_fn::unspan(place) {
+    NdCall { def_nr: rf, args: ra } => if rf >= 0 && r.b.data.definitions[rf]!.name == "OpRefFromChildRec" && len(ra) > 0 {
+      match scope_fn::unspan(ra[0]!) {
+        NdCall { def_nr: gf, args: ga } => if gf >= 0 && r.b.data.definitions[gf]!.name == "OpGetField" && len(ga) > 2 {
+          match scope_fn::unspan(ga[2]!) {
+            NdInt { n } => n,
+            _ => -1
+          }
+        } else { -1 },
+        _ => -1
+      }
+    } else { -1 },
+    _ => -1
+  };
+  if tp < 0 {
+    return false;
+  }
+  for df in r.b.data.definitions {
+    if df.known_type == tp && ir::def_label(df).starts_with("__closure_") && type_cascade_frees(r, df#index).contains(off!) {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
   site = skey_site(sk);
   if site < 0 || site >= len(r.sites) {
@@ -1050,13 +1095,7 @@ pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
     if !nm.starts_with("__closure_") {
       continue;
     }
-    drop_nm = "t_{len(nm)}{nm}_OpDropAll";
-    dd = scope_fn::def_nr(r.b, drop_nm);
-    offs: vector<integer> = if dd >= 0 && len(r.b.data.definitions[dd]!.code) > 0 {
-      drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref)
-    } else {
-      []
-    };
+    offs = type_cascade_frees(r, cd);
     if has_out && !iset_eq(out, offs) {
       return null;
     }

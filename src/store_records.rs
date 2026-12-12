@@ -440,6 +440,13 @@ fn borrowed_capture_hold() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD").is_none())
 }
 
+/// `LOFT_RECORDS_NO_EXIT_SLOT_HAND=1`: a store written into a slot the cascade of a fn field's
+/// record frees, the record read in place, stays the frame's (loft#2889's exit hand-over).
+fn exit_slot_hand() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_EXIT_SLOT_HAND").is_none())
+}
+
 /// `LOFT_RECORDS_NO_FIELD_RECORD_HOLDS=1`: a fn field's record is no holder of a store its slot
 /// was found to name, and leaves nothing with its host (the records' bisect switch).
 fn field_record_holds() -> bool {

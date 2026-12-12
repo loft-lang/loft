@@ -1508,7 +1508,15 @@ impl Run<'_> {
         if d == ops.set_dbref
             && let Some(value) = vals.get(2)
         {
+            let exit_hand = super::exit_slot_hand()
+                && Self::first_var(args, 0).is_none()
+                && self.owning_field_record_slot(args.first(), Self::const_offset(args.get(1)));
             match Self::first_var(args, 0) {
+                // `@FR-L-CapOwn` (loft#2889) — a store the frame hands, at its release, to the
+                // slot of the record its fn field holds: that record releases it.
+                None if exit_hand => {
+                    Self::hand_on_var(&mut s, Self::first_var(args, 2), value);
+                }
                 // A capture into a closure record that stays in this frame: the record holds
                 // the store for as long as it lives, and the frame still releases it.
                 Some(w) if self.is_closure_record(w) && !self.leaving.contains(&w) => {
