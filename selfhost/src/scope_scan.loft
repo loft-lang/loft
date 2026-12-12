@@ -1136,12 +1136,21 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     NdBlock { block } => if block[0]!.name == scope_variants::LET_GO {
       bl = block[0]!;
       ops2: vector<ir::Node> = [];
+      // A witnessed local's witness lets the moved store go too, to the sentinel, unreleased.
+      witness_resets: vector<ir::Node> = [];
       for op in bl.operators {
         ops2 += [match op {
-          NdSet { var: ov, inner } => ir::NdSet { var: mapped(s, ov), inner: inner },
+          NdSet { var: ov, inner } => {
+            w = get(s.owner_witness, mapped(s, ov));
+            if w >= 0 && env_variable("LOFT_NO_LET_GO_WITNESS") == null {
+              witness_resets += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+            }
+            ir::NdSet { var: mapped(s, ov), inner: inner }
+          },
           _ => op
         }];
       }
+      ops2 += witness_resets;
       return ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops2)] };
     },
     _ => {}
