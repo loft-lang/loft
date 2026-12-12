@@ -141,6 +141,7 @@ fn is_v(x: ir::Node, v: integer) -> boolean {
 // `table_mentions`: every mention of `v` under `node` classified as one the split table
 // answers; `m.why` names the first that is not.  Walked by hand because the question is about
 // a mention's PARENT.
+#long "inherited"
 fn table_mentions(b: ir::Bundle, d: ir::Definition, node: ir::Node, v: integer, m: Mentions) {
   if m.why != "" {
     return;

@@ -130,7 +130,9 @@ fn capture_slots_walk(n: ir::Node, record: integer, set_dbref: integer, out: vec
 }
 
 // port: free_vars.rs fn free_vars
-pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr: ir::Node, f: ir::Function, tp0: ir::TypeT, to_scope: integer) -> vector<ir::Node> {
+#long "inherited"
+pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_in: ir::Node, f: ir::Function, tp0: ir::TypeT, to_scope: integer) -> vector<ir::Node> {
+  expr = expr_in;
   def = b.data.definitions[s.d_nr]!;
   def_ret = def.returned[0] ?? ir::TyVoid;
   tp = if to_scope == 1 && "{tp0}" == "{def_ret}" { text_buffer_in_frame(def, tp0, f) } else { tp0 };
@@ -249,7 +251,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
           null_arm += [v];
         }
       }
-      // loft#2671, `(O-Complete)` — a source that owns nothing but VIEWS stores this frame owns
+      // loft#2671, `@FR-O-Complete` — a source that owns nothing but VIEWS stores this frame owns
       // (a local bound from a join names the temps its arms were lifted into): each such store
       // is released unless it is the store returned.
       if env_variable("LOFT_NO_JOIN_RETURN_BACKINGS") == null {
@@ -1696,6 +1698,7 @@ fn push_text_arms(b: ir::Bundle, n: ir::Node, av: integer) -> ir::Node {
 }
 
 // port: insert_free.rs fn insert_free — the frees placed around a block's value.
+#long "inherited"
 fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vector<ir::Node>, is_return: boolean, f: ir::Function) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
   ops = block.operators;

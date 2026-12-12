@@ -6,7 +6,7 @@
 // (`src/parser/`): reserved stdlib names, `fn OpEq` / `fn OpNe` warning, duplicate type/field
 // declarations, `const virtual(…)`, empty keyed-collection keys, generator `yield` / `return`
 // rules, `const` parameter/local mutation, `&` reference misuse, `#index` / `#remove` outside an
-// active `for` loop, format-spec mismatches, and `(I-Narrow)` / `(N-Reserve)` / `(N-Store)`
+// active `for` loop, format-spec mismatches, and `@FR-I-Narrow` / `@FR-N-Reserve` / `@FR-N-Store`
 // store-type checks.
 
 use lex::*;
@@ -571,6 +571,7 @@ fn walk_call_arg_diag(
   }
 }
 
+#long "inherited"
 fn walk_fn_syn_diags(
   cx: el::El,
   b: ir::Bundle,
@@ -780,7 +781,8 @@ fn walk_fn_syn_diags(
         ci = find_const_bind(st.consts, root_nm);
         if ci >= 0 {
           cb = st.consts[ci]!;
-          if !(is_plain_rebind && cb.kind == "param" && !cb.scalar) {
+          // A plain rebind of a parameter is refused where it is parsed (`@FR-F-ParamNoAssign`).
+          if !(is_plain_rebind && cb.kind == "param") {
             emit_const_modify_err(cx, at, cb);
           }
         }
@@ -1110,6 +1112,7 @@ fn walk_fn_syn_diags(
 }
 
 // Run read-only syntax + declaration semantic diagnostics over `tree`.
+#long "inherited"
 pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer) {
   if tree < 0 || tree >= len(e.p.nodes) {
     return;

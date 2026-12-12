@@ -273,6 +273,7 @@ fn run_elab(files: vector<text>) {
   }
 }
 
+#long "inherited"
 fn main() {
   raw_a = arguments();
   a: vector<text> = [];

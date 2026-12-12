@@ -1,0 +1,4 @@
+uncarried	22
+port	lib/loft_ir/src/types.loft
+port	lib/loft_vm/src/natives.loft
+port	lib/loft_vm/src/state_ops.loft

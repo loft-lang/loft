@@ -269,6 +269,7 @@ fn d2(v: vector<T>, c: boolean) -> T? {
   }
 }
 
+#long "inherited"
 fn main() {
   x = S { a: 41 };
   q: vector<S> = [S { a: 7 }];

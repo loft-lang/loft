@@ -385,6 +385,7 @@ fn data_field(self: state::State, kt: integer, position: integer) -> integer {
 // inline record field — as a `ValueInfo` in a store of its own, its reference pushed.  A
 // position no data field begins at, or a null record, answers `OtherKind` with nothing read;
 // a scalar's null is its own kind's sentinel.
+#long "inherited"
 fn field_value_push(self: state::State, vs: integer, vr: integer, vp: integer, kt0: integer, path: vector<integer>) {
   self.load_table();
   fv = self.type_nr("ValueInfo");

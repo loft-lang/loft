@@ -121,7 +121,7 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
     }
     elem = ir::NdTupleGet { var: v, idx: idx };
     if claim != -2 {
-      // loft#1511 / `(H-Drop)` — a member its own call minted runs the type's cascade before
+      // loft#1511 / `@FR-H-Drop` — a member its own call minted runs the type's cascade before
       // the free, then the call's buffer is disarmed.
       handed_off = claim >= 0 && scope_fn::has(facts.handed, claim);
       d = own::heap_def_nr(scope_fn::base(elems[idx]!));

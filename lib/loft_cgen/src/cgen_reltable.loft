@@ -3,7 +3,7 @@
 
 // `@FR-R-CTable` (src/c/reltable.rs): a parted function's runs of releases are written as data.
 //
-// A function `(R-CSplit)` writes in parts keeps its locals in a frame struct (`loft_fr`), and
+// A function `@FR-R-CSplit` writes in parts keeps its locals in a frame struct (`loft_fr`), and
 // each exit of a part releases what the function still owns, one statement per variable.  This
 // pass reads a function's finished parts and writes each run of `MIN_RUN` or more such statements
 // as one call, `loft_release_run(cx, loft_fr, <alphabet>, <run>, n)`: the alphabet holds each
@@ -228,7 +228,7 @@ fn trim_end(s: text) -> text {
   s[0..e]
 }
 
-// `parts` — the text `(R-CSplit)` wrote for function `fr` (its frame struct `<fr>__frame`) — with
+// `parts` — the text `@FR-R-CSplit` wrote for function `fr` (its frame struct `<fr>__frame`) — with
 // every run of `MIN_RUN` or more releases written as one `loft_release_run` call over tables
 // placed after the frame struct.  `parts` as it is when the pass is off, finds no run, or cannot
 // place its tables.

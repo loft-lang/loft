@@ -678,6 +678,7 @@ fn leave(g: Gen, nr: integer, out: boolean) -> ir::TypeT {
 
 // `gen_if_test`: the test and its jump over the true arm; answers where the jump's step is
 // to be written.
+#long "inherited"
 fn if_test(g: Gen, test: ir::Node) -> integer {
   // The test as it stands: a call under a source span is written as any value is.
   spanned = match test {
@@ -1161,6 +1162,7 @@ fn push_create_stack(g: Gen, dep_offset: integer) {
 
 // The calls `generate_call` writes in a way of their own, in its order.  True when the call
 // was written (or needs nothing written); a form not ported yet stops the function.
+#long "inherited"
 fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   name = def_of(g, op).name;
   first = if len(args) > 0 { plain_var(args[0]!) } else { -1 };
@@ -1339,6 +1341,7 @@ fn gather_key(g: Gen, args: vector<ir::Node>, from: integer) {
 // `State::generate_call`: an operator with its stack arguments written first and its constant
 // operands after its number; a native by its number (`OpStaticCall`); a function by its
 // definition, its arguments' size and its code position (`OpCall`).
+#long "inherited"
 fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
   def = def_of(g, op);
   ret = def.returned[0] ?? ir::TyVoid;
@@ -2073,6 +2076,7 @@ fn join_bind(g: Gen, v: integer, value: ir::Node, rec: integer, base_var: intege
 // `gen_set_first_at_tos`: a first bind of a value that is no scalar and no text, by the arm
 // `bind_lowering::first_arm` decides, in its order.  An arm not ported yet stops the function
 // under its name.
+#long "inherited"
 fn first_bind(g: Gen, v: integer, value: ir::Node) {
   f = def_of(g, g.d).variables;
   var = var_of(g, v);
@@ -2330,6 +2334,7 @@ fn optional_shape(t: ir::TypeT) -> boolean {
 // `State::generate_set` for a scalar local: its first value written where it is pushed and
 // stored (`FirstArm::Plain`), a later one through `set_var` — an integer operator over locals
 // stored by the operator itself (`OpIntVVPut` / `OpIntVCPut`).
+#long "inherited"
 fn assign(g: Gen, v: integer, value: ir::Node) {
   note_var(g, v);
   var = var_of(g, v);
@@ -2437,8 +2442,8 @@ fn assign(g: Gen, v: integer, value: ir::Node) {
   narrow_operands(g, narrow_sl);
 }
 
-// `Data::has_default`: does a value of `t` take a default when nothing chooses one (`@FR-D-*`)?
-// A record does when every field supplies one (`(D-Rec)`): an explicit default, a constant, a
+// `Data::has_default`: does a value of `t` take a default when nothing chooses one (`@FR-N-Default`)?
+// A record does when every field supplies one (`@FR-D-Rec`): an explicit default, a constant, a
 // hidden or a computed field, a nullable one; a bare enum field needs an explicit choice, and a
 // `reference<T>` pointer has none.
 fn has_default(g: Gen, t: ir::TypeT) -> boolean {
@@ -2579,6 +2584,7 @@ fn narrow_operands(g: Gen, sl: narrow::Slot?) {
 }
 
 // `State::generate_var`: a variable's value pushed, by its type.
+#long "inherited"
 fn variable(g: Gen, v: integer) -> ir::TypeT {
   var = var_of(g, v);
   tp = var.type_def[0] ?? ir::TyVoid;
@@ -3014,6 +3020,7 @@ fn block(g: Gen, bl: ir::Block, top: boolean) -> ir::TypeT {
 }
 
 // `State::generate_inner`: one node.
+#long "inherited"
 fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
   if g.why != "" {
     return ir::TyVoid;
@@ -3438,6 +3445,7 @@ pub fn function(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, n
   function_texts(b, ops, d, starts, natives, why, texts)
 }
 
+#long "inherited"
 pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, natives: vector<text>, why: vector<text>, texts: ConstTexts) -> vector<u8>? {
   def = b.data.definitions[d]!;
   ret = def.returned[0] ?? ir::TyVoid;

@@ -1,0 +1,3 @@
+uncarried	2
+port	lib/loft_vm/src/run.loft
+port	selfhost/src/create.loft

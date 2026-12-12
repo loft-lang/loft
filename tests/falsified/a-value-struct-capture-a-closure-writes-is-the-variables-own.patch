@@ -1,0 +1,14 @@
+diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
+--- a/src/parser/vectors.rs
++++ b/src/parser/vectors.rs
+@@ -3975,10 +3975,6 @@
+         if let Type::Reference(d, _) = tp.base()
+             && !crate::keys::value_capture_copy_off()
+             && self.data.is_value_struct(*d)
+-            && !self
+-                .value_capture_writes
+-                .get(&lambda_d_nr)
+-                .is_some_and(|w| w.iter().any(|n| n == name))
+         {
+             let inline = Type::Reference(*d, Deps::none());
+             return if tp.is_optional() {

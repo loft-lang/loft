@@ -891,6 +891,7 @@ struct WalkHead {
 }
 
 // `for e in v { body }` over a position vector, in either form the parser writes (`walk`).
+#long "inherited"
 fn walk(s: CScan, bl: ir::Block, p: text) -> Walk? {
   ops: vector<ir::Node> = [];
   for o in bl.operators {
@@ -1291,6 +1292,7 @@ fn copy_consumer(c: Consumer) -> Consumer {
 }
 
 // Admit each decode-view root whose chain holds every decoded value as a position (`roots`).
+#long "inherited"
 pub fn roots(b: ir::Bundle, dv: DvPlan, plan: PsPlan) {
   rs: vector<integer> = [];
   for f in dv.fns {

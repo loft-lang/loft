@@ -750,6 +750,7 @@ pub fn ncc_fallback_holders(ops: vector<ir::Node>) -> vector<integer> {
 // ── the decision ──
 
 // port: inline_returns.rs fn inline_struct_return — the lifted temp's type, null for `None`.
+#long "inherited"
 pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
   place_ret = match scope_fn::unspan(val) {
     NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref,
@@ -969,7 +970,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   if binds::is_loft_defined(def) && scope_fn::is_dbref(returned) && !is_record_type(returned) && len(scope_fn::depend(returned)) == 0 {
     return reopt(opt, with_deps(returned, []));
   }
-  // #490 — a native constructor: a struct-enum or a vector minted fresh.
+  // loft#490 — a native constructor: a struct-enum or a vector minted fresh.
   if !has_body && len(scope_fn::depend(returned)) == 0 {
     match returned {
       TyEnum { n, is_ref } => if is_ref {

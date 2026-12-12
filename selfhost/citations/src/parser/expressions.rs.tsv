@@ -1,0 +1,11 @@
+uncarried	291
+port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_ex_assign.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_place.loft
+port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_refhome.loft
+registered	@PLN10	no plan file in the repo (R2): a stamp
+registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
+registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc

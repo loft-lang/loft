@@ -912,12 +912,20 @@ fn h(w: W) { n = &w.f; n.b = 9; }\n\
 fn main() { x = W { f: Foo { a: 0, b: 5 } }; g(x); h(x); print(\"r={x.f.a},{x.f.b}\"); }\n";
 
 fn run_body(body: &str, backend: &str, tag: &str) -> (String, String) {
+    run_body_env(body, backend, tag, &[])
+}
+
+fn run_body_env(body: &str, backend: &str, tag: &str, env: &[(&str, &str)]) -> (String, String) {
     let path = std::env::temp_dir().join(format!("loft_dcl_{}_{tag}.loft", std::process::id()));
     fa::write(&path, body).expect("write script");
-    let (out, diag, _code) = run_env(backend, &path, &[]);
+    let (out, diag, _code) = run_env(backend, &path, env);
     let _ = fa::remove_file(&path);
     (out, diag)
 }
+
+/// `=` on a parameter is refused (`@FR-F-ParamNoAssign`); the lints a rebound parameter draws are
+/// pinned under the switch that admits it, until they go with the rebind lowering.
+const PARAM_ASSIGN: &[(&str, &str)] = &[("LOFT_NO_VP_PARAM_ASSIGN", "1")];
 
 #[test]
 fn a_mutated_copy_of_a_parameter_is_a_lost_write() {
@@ -1001,7 +1009,12 @@ fn main() { s = \"q\"; print(\"r={read_after(\"a\")},{read_before(\"a\")},{self_
 #[test]
 fn a_returned_text_parameter_replaced_unread_is_reported() {
     // The lints run in the front end, which both backends share: one backend measures them.
-    let (out, diag) = run_body(RETURNED_TEXT_PARAM, "--interpret", "ret_text_param");
+    let (out, diag) = run_body_env(
+        RETURNED_TEXT_PARAM,
+        "--interpret",
+        "ret_text_param",
+        PARAM_ASSIGN,
+    );
     assert!(
         out.contains("r=x,xa,ax,ax,x,x,x"),
         "values: {out:?}\n{diag}"
@@ -1312,7 +1325,12 @@ fn main() {\n\
 
 #[test]
 fn a_rebound_parameter_written_after_the_rebind_is_not_a_lost_write() {
-    let (out, diag) = run_body(REBIND_THEN_WRITE, "--interpret", "rebind_write");
+    let (out, diag) = run_body_env(
+        REBIND_THEN_WRITE,
+        "--interpret",
+        "rebind_write",
+        PARAM_ASSIGN,
+    );
     // 11 + 7 + 1 + 5 + 2 + 7 + 7: the caller's `h` is untouched.
     assert!(out.contains("r=1,40"), "values: {out:?}\n{diag}");
     for (callee, reported) in [

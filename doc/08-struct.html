@@ -110,7 +110,8 @@
 <pre><code><span class="kw">fn</span> <span class="fn-call">touch8</span>(w8: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) {
   w8[<span class="nm">0</span>] = <span class="nm">99</span>;
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <p>Constructing a struct: name the fields you want to set. When a variable already has the field's name, write <code>Product { name, price, stock: 50 }</code> as shorthand for <code>name: name, price: price</code>. Fields you leave out default to zero (or null for nullable fields).</p>
 <pre><code>  name = <span class="st">"Apple"</span>;
   price = <span class="nm">120</span>;
@@ -418,6 +419,7 @@ fn touch8(w8: vector&lt;integer&gt;) {
   w8[0] = 99;
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // Constructing a struct: name the fields you want to set.
   // When a variable already has the field's name, write 'Product { name, price, stock: 50 }'

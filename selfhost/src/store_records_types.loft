@@ -727,6 +727,8 @@ pub struct State {
   pub slots: vector<StoreSlots>,
   pub slot_src: vector<StoreSlotSrcs>,
   pub field_captures: vector<VarPts>,
+  // loft#2889 — record locals a callee that writes their fn field again may have released.
+  pub stale_records: vector<integer>,
   pub flags: vector<FlagEntry>,
   pub points: vector<VarPts>,
   pub nonnull: vector<integer>,

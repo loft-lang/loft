@@ -20,6 +20,7 @@
 //   inf` and `inf * 0.0` are the NaN null.
 // @FR-E-NullArg: a null float equals null, differs from every real value and orders at the low
 //   extreme.
+#long "inherited"
 fn main() {
   // --- Arithmetic (f64) ---
   assert(1.5 + 0.5 == 2.0, "float add");

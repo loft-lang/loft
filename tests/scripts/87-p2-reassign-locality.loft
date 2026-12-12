@@ -1,8 +1,9 @@
 // @PLN87 P2 — reassignment-locality / write-back CONSISTENCY contract.
 //
 // The uniform model: for a parameter of ANY type,
-//   * a non-`&` whole-binding reassignment (`o = X`) is LOCAL — it rebinds the
-//     parameter, leaving the caller's value untouched;
+//   * a non-`&` parameter is not assigned (`o = X` is refused); the new value takes a
+//     name of its own — here a local bound to the parameter first, a copy — and the
+//     caller's value is untouched;
 //   * a `&` whole-binding reassignment writes BACK — the caller sees the new value;
 //   * field / element mutation (`o.x = 9`, `v[0] = 9`) always PROPAGATES
 //     (reference-default), independent of `&`.
@@ -15,7 +16,7 @@
 // write-back store leak (P2.2) — are pinned as lock-in tests in tests/issues.rs
 // (search @PLN87) until they land, then move here.
 //
-// @FR-F-ParamRebind: `o = Obj {…}` / `v = [7, 8, 9]` on a non-`&` parameter leave the caller alone.
+// @FR-F-ParamNoAssign: `o = Obj {…}` / `v = [7, 8, 9]` go to a name of the callee's own and leave the caller alone.
 // @FR-F-ParamRef: the same reassign through `&` reaches the caller (9, [7, 8, 9], 5).
 // @FR-F-ParamHeap: a field or element write and `+=` through the parameter reach the caller.
 
@@ -23,8 +24,9 @@ struct Obj {
   x: integer,
 }
 
-// --- struct, non-& : whole reassign is LOCAL ---
-fn o_rebind(o: Obj) {
+// --- struct, non-& : the new whole value is the callee's own ---
+fn o_rebind(o_in: Obj) {
+  o = o_in;
   o = Obj { x: 9 };
 }
 // --- struct, & : whole reassign WRITES BACK (caller sees the new value), leak-free ---
@@ -36,29 +38,34 @@ fn o_field(o: Obj) {
   o.x = 7;
 }
 // --- struct, non-& : conditional rebind, both paths sound ---
-fn o_cond(o: Obj, c: boolean) {
+fn o_cond(o_in: Obj, c: boolean) {
+  o = o_in;
   if c {
     o = Obj { x: 9 };
   }
 }
 // --- struct, non-& : repeated rebind, no leak ---
-fn o_multi(o: Obj) {
+fn o_multi(o_in: Obj) {
+  o = o_in;
   o = Obj { x: 2 }; o = Obj { x: 3 };
 }
-// --- struct : field write (propagates) THEN whole rebind (local) ---
-fn o_field_then(o: Obj) {
-  o.x = 5; o = Obj { x: 9 };
+// --- struct : field write (propagates) THEN a new whole value of the callee's own ---
+fn o_field_then(o: Obj) -> integer {
+  o.x = 5; next = Obj { x: 9 }; next.x
 }
 // --- vector, non-& : whole reassign is LOCAL (rebind to a fresh backing) ---
-fn v_rebind(v: vector<integer>) {
+fn v_rebind(v_in: vector<integer>) {
+  v = v_in;
   v = [7, 8, 9];
 }
 // --- vector, non-& : conditional rebind, both paths sound ---
-fn v_cond(v: vector<integer>, c: boolean) {
+fn v_cond(v_in: vector<integer>, c: boolean) {
+  v = v_in;
   if c { v = [9]; }
 }
 // --- vector, non-& : repeated rebind, no leak ---
-fn v_multi(v: vector<integer>) {
+fn v_multi(v_in: vector<integer>) {
+  v = v_in;
   v = [2]; v = [3, 4];
 }
 // --- vector, & : whole reassign WRITES BACK (clear + refill the caller in place) ---
@@ -74,7 +81,8 @@ fn v_grow(v: vector<integer>) {
   v += [7];
 }
 // --- scalar, non-& : reassign is LOCAL (by value) ---
-fn n_local(n: integer) {
+fn n_local(n_in: integer) {
+  n = n_in;
   n = n * 2;
 }
 // --- scalar, & : reassign writes BACK ---

@@ -127,6 +127,7 @@ fn tr_tgt(map: vector<integer>, t: integer) -> integer {
   }
 }
 
+#long "inherited"
 pub fn graph_canon(g: Graph) -> Graph {
   nn = len(g.nodes);
   if nn == 0 {
@@ -1582,6 +1583,7 @@ fn set_var_in_graph(g: Graph, v: ir::Node, tgt: integer) -> Graph {
   h
 }
 
+#long "inherited"
 fn split_one_graph(r: Run, cond: ir::Node, g: Graph) -> SplitPair {
   u = binds::unspan_node(cond);
   match u {
@@ -1938,6 +1940,7 @@ fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
   }
 }
 
+#long "inherited"
 fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: vector<ir::Node>) {
   if st.shapes.mode != SHAPES_SET || d < 0 || d >= len(r.b.data.definitions) {
     return;

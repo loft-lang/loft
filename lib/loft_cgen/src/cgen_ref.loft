@@ -326,6 +326,7 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
 
 // A group of `ref_operator`'s arms: one function of them all is more than a C compiler
 // optimises in reasonable time.
+#long "inherited"
 fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   count = len(args);
@@ -431,6 +432,7 @@ fn ref_ops_2(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
 
 // A group of `ref_operator`'s arms: one function of them all is more than a C compiler
 // optimises in reasonable time.
+#long "inherited"
 fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   count = len(args);
@@ -668,6 +670,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
 
 // A group of `ref_operator`'s arms: one function of them all is more than a C compiler
 // optimises in reasonable time.
+#long "inherited"
 fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   count = len(args);
@@ -1149,6 +1152,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
 
 // A group of `ref_operator`'s arms: one function of them all is more than a C compiler
 // optimises in reasonable time.
+#long "inherited"
 fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   count = len(args);
@@ -1269,6 +1273,7 @@ fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
 
 // A group of `ref_operator`'s arms: one function of them all is more than a C compiler
 // optimises in reasonable time.
+#long "inherited"
 fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   count = len(args);
@@ -1387,6 +1392,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
 
 // A group of `ref_operator`'s arms: one function of them all is more than a C compiler
 // optimises in reasonable time.
+#long "inherited"
 fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   count = len(args);
@@ -1537,6 +1543,7 @@ fn ref_ops_7(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
 
 // A group of `ref_operator`'s arms: one function of them all is more than a C compiler
 // optimises in reasonable time.
+#long "inherited"
 fn ref_ops_8(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   count = len(args);
@@ -2440,7 +2447,7 @@ fn get_record(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E {
       }
     }
     if len(ints) == given {
-      // `(R-TableHandle)`: the one-integer lookup goes through the place's handle.
+      // `@FR-R-TableHandle`: the one-integer lookup goes through the place's handle.
       found = if given == 1 { cgen_table::handle(x, w, args[0]) } else { "" };
       kpos = keys[0]!.position;
       typed = if given == 1 && filed { "((!LOFT_WRITE_REFUSED(loft_store_of(cx, {data})) && {data}.rec != 0 && cx->h_filed.rec != 0 && loft_get_int(cx, cx->h_filed, {kpos}) == {ints[0]}) ? cx->h_filed : loft_h_find_i64(cx, {data}, {key_table}, {ints[0]}))" } else if given == 1 { if found != "" { "loft_hh_find_i64(cx, &{found}, {data}, {key_table}, {ints[0]})" } else { "loft_h_find_i64(cx, {data}, {key_table}, {ints[0]})" } } else { "loft_h_find_ints(cx, {data}, {key_table}, {given}, (int64_t[]){{ {ints.join(", ")} }})" };

@@ -62,6 +62,7 @@ fn inc(self: Counter) {
   self.count += 1;
 }
 
+#long "inherited"
 fn main() {
   // --- Basic constructor and field access ---
   p = Point { r: 128, b: 64 };

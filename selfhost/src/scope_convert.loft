@@ -23,6 +23,7 @@ use scope_closure_keep;
 use binds;
 
 // port: convert.rs fn convert
+#long "inherited"
 pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_return: boolean) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
   at_end: vector<ir::Node> = [];

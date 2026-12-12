@@ -25,7 +25,7 @@ use own;
 use el_ex_assign;
 use el_ex_call;
 use el_ex_null;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_bind;
@@ -249,7 +249,9 @@ pub fn text_value_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Ty
 // `T` is linked (`OpCreateStack`), and a local that is itself a `&T` link is forwarded as it is
 // (a link to the link would point at this frame's slot).  A place — a field, an element, a tuple
 // member — a narrow or collection local and any other value are refused by name.
-pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT, reason: text = "convert_store_as") -> ir::Node? {
+#long "inherited"
+pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::TypeT, pt: ir::TypeT, reason: text = "convert_store_as") -> ir::Node? {
+  arg = arg_in;
   inner = match pt {
     TyRefVar { inner } => inner,
     _ => pt
@@ -361,7 +363,10 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
       }
       return arg;
     }
-    is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector");
+    // (A call answering a place, `replace_enemy(first(s))` with `fn first(s: State) -> &Enemy`,
+    // is held and linked as a field is: its answer is the record in the caller's store.)
+    ref_call = match place { NdCall { def_nr: rcd } => rcd >= 0 && rcd < len(e.b.data.definitions) && el::def(e, rcd).returned_ref, _ => false };
+    is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || ref_call;
     same = !el_types::is_unknown(at) && !(at is TyOptional) && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
     narrow = match el_types::base(at) { TyInteger { spec } => spec.forced_size > 0, _ => false };
     // (`scalar_place_ref` / `tuple_member_type` of a TUPLE member, `@FR-B-Ref-Lvalue` /
@@ -403,8 +408,12 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
     // (A keyed collection in a field is held and linked the same way.)
     // (So is a struct enum in a field — its inline record, dense or `E?` slot.)
     senum_opt_slot = at is TyOptional && inner is TyOptional && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, at) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(inner));
-    if (same || senum_opt_slot) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
-      wv = el_vars::work_ref(vars, if senum_opt_slot { el_types::base(at) } else { at });
+    // (And a record element at an index loft cannot prove in range, `rep(v[nxt(k)])`: read as
+    // `S?`, it is the same record place — Rust's general road links it, with the nullable-store
+    // warning the call already gives.)
+    opt_record = at is TyOptional && !(inner is TyOptional) && !is_nullable_wrapper(e, at) && struct_ref(e, el_types::base(at)) >= 0 && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
+    if (same || senum_opt_slot || opt_record) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
+      wv = el_vars::work_ref(vars, if senum_opt_slot || opt_record { el_types::base(at) } else { at });
       if !e.first_pass {
         el_vars::set_skip_free(vars, wv, reason);
         // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
@@ -521,7 +530,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
         if len(el_types::deps(vt)) == 0 {
           nrows = vector_rows(e, nle, 0, true);
           if nrows != null {
-            nops = el_ex_pattern::literal_store(e, vars, v, nrows!, slot: -1);
+            nops = el_ex_literal::literal_store(e, vars, v, nrows!, slot: -1);
             for ndb in el_types::deps(el_vars::tp(vars, v)) {
               el_vars::mark_inline(vars, ndb, "vector_db_init");
             }
@@ -1413,7 +1422,8 @@ fn create_stack_var_of(e: el::El, val: ir::Node) -> integer {
   }
 }
 
-pub fn wrap_slot_place_call(e: el::El, vars: el_vars::Vars, call: ir::Node, param_idx: integer, ret_tp: ir::TypeT, pre_ops: vector<ir::Node>) -> Ex {
+pub fn wrap_slot_place_call(e: el::El, vars: el_vars::Vars, call_in: ir::Node, param_idx: integer, ret_tp: ir::TypeT, pre_ops: vector<ir::Node>) -> Ex {
+  call = call_in;
   sd = binds::out_of_line_def(e.b, ret_tp);
   if sd == null {
     return ex(call, ret_tp);

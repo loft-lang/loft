@@ -36,7 +36,10 @@ fn introspect(src: &std::path::Path, env: &[(&str, &str)]) -> String {
     cmd.arg("introspect")
         .arg(src)
         .env("LOFT_TIMEOUT", "120")
-        .env("LOFT_NO_IR_VALUE_RECORD", "1");
+        .env("LOFT_NO_IR_VALUE_RECORD", "1")
+        // `c11`'s `v = other` rebinds a parameter, which `@FR-F-ParamNoAssign` refuses; the
+        // switch admits it until the rebind lowering is removed, with that cell.
+        .env("LOFT_NO_VP_PARAM_ASSIGN", "1");
     for (k, v) in env {
         cmd.env(k, v);
     }

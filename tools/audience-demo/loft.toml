@@ -14,7 +14,7 @@
 [package]
 name    = "audience_demo"
 version = "0.0.0"
-loft    = ">=2026.10.0"
+loft    = ">=2026.12.20261212"
 
 [dependencies]
 # Floors at the first releases that carry `pub` on what this reads: a field is private

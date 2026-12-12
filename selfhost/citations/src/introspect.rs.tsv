@@ -1,0 +1,4 @@
+uncarried	8
+port	lib/loft_ir/src/own.loft
+port	selfhost/src/debug_log.loft
+port	selfhost/src/scope_closure_keep.loft

@@ -249,6 +249,7 @@ pub fn new_stack() -> integer {
 
 // A run on stack store `stk`, which the caller releases (`crt::stack_free`), with the constant
 // stores `consts::build` made.
+#long "inherited"
 pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer, consts: vector<integer>) -> Outcome {
   stk_cap = STACK_START;
   progs: vector<lower::Lowering> = [];

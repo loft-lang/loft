@@ -39,6 +39,7 @@ fn names_as_operand(args: vector<ir::Node>, v: integer) -> boolean {
   false
 }
 
+#long "inherited"
 pub fn ret_adopt(b: ir::Bundle, d: integer) -> RetAdopt? {
   def = b.data.definitions[d]!;
   if !binds::is_loft_defined(def) || len(def.code) == 0 {

@@ -24,6 +24,7 @@ use scope_capture_adoption;
 use opt_names;
 
 // port: get_free_vars.rs fn get_free_vars
+#long "inherited"
 pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_scope: integer, tp: ir::TypeT, ret_var: integer, delivered: scope_free_vars::Delivered) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
   // `fnref_releases`: each fn-ref this sweep released, with the records it carries.
@@ -195,14 +196,14 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       if orig < 0 || !scope_fn::is_argument(f, p) {
         continue;
       }
-      // A rebound parameter this exit HANDS OUT is the caller's to take (`(F-ParamRebind)`).
+      // A rebound parameter this exit HANDS OUT is the caller's to take (`@FR-F-ParamRebind`).
       if p == ret_var || scope_fn::has(delivered.sources, p) {
         continue;
       }
       // Its CURRENT store is freed iff it differs from the caller's original.
       ls += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: p }, ir::NdVar { n: orig }] }];
     }
-    // `(G-Hold)`, loft#1708 — a generator HOLDS every handle it was handed, and gives it back at
+    // `@FR-G-Hold`, loft#1708 — a generator HOLDS every handle it was handed, and gives it back at
     // its end.
     if scope_fn::base(b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid) is TyIterator {
       for p in 0..scope_fn::count(f) {
@@ -618,6 +619,7 @@ fn owns_text_copy(f: ir::Function, v: integer) -> boolean {
 }
 
 // The heap leg of `get_free_vars` for one RECORD or VECTOR local.
+#long "inherited"
 fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>, pass_records: vector<integer>) {
   // `closure_keep`, `outer_collection_backing`, `outer_tuple_backings`: a closure record, a
   // vector, a tuple's members — refused where they are made.
@@ -677,7 +679,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   // A keyed local backed by its own store carries the self-dep `[v]`: an owner.
   owns = scope_fn::proxy_says_owned(f, v) || scope_fn::has(s.late_owners, v) || scope_scan::get(s.lift_join_witness, v) >= 0
     || (len(dep) == 1 && dep[0] == v && scope_fn::is_keyed(scope_fn::tp(f, v)));
-  // #323 — a captured heap store is OWNED by the closure record that adopted it
+  // loft#323 — a captured heap store is OWNED by the closure record that adopted it
   // (`capture_adoption_owns_free`): its cascade is the release, so the frame's is suppressed.
   captured_ref = scope_capture_builds::capture_adoption_owns_free(b, f, s.capture_build_backing, v)
     && !scope_capture_adoption::shared_slot_keeps_frame_release(s, b, f, s.capture_build_backing, v);
@@ -764,7 +766,15 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   jw = scope_scan::get(s.lift_join_witness, v);
   pw = scope_scan::get(s.paired_witness, v);
   lw = scope_scan::get(s.literal_buffer, v);
-  if jw >= 0 {
+  hand = scope_capture_builds::exit_handover(b, f, s.capture_build_backing, v);
+  if hand != null {
+    // loft#2889, `@FR-L-CapOwn` — the store goes to the record the field holds on the way out,
+    // which releases it once.
+    ls += [hand!];
+  } else if jw >= 0 && lift_frees_nothing(s, f, v, jw) {
+    // port: get_free_vars.rs — every leaf of the lift's value is a store a guard names: neither
+    // the hook nor the free can fire (@PLN239 P3 S5).
+  } else if jw >= 0 {
     hook = scope_free_vars::unless_moved(s, b, delivered, v, scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped));
     if hook != null {
       hk = hook!;
@@ -1083,6 +1093,7 @@ fn hook_of_var(st: ir::Node, x: integer) -> boolean {
 }
 
 // port: get_free_vars.rs fn captured_record_stand_down
+#long "inherited"
 fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>) {
   if env_variable("LOFT_NO_CAPTURED_RECORD_STAND_DOWN") != null || len(ls) == 0 {
     return;
@@ -1344,4 +1355,34 @@ fn record_stand_down_stmt(s: scope_scan::Scopes, store_live_nr: integer, ad: Ado
   };
   live = ir::NdCall { def_nr: store_live_nr, args: [ir::NdVar { n: ad.big }] };
   ir::NdIf { cond: live, t: hand_over, f: ir::NdNull }
+}
+
+// port: get_free_vars.rs fn lift_frees_nothing — every leaf of lift `v`'s value is one of the
+// variables its join free is guarded against.
+fn lift_frees_nothing(s: scope_scan::Scopes, f: ir::Function, v: integer, jw: integer) -> boolean {
+  if len(env_variable("LOFT_NO_LIFT_LEAF_GUARDS")) > 0 || len(env_variable("LOFT_NO_LIFT_WITNESS_HOOK_GUARD")) > 0 {
+    return false;
+  }
+  if scope_scan::get(s.lift_leaves_known, v) != 1 {
+    return false;
+  }
+  leaves = scope_scan::list_of(s.lift_store_leaves, v);
+  guards: vector<integer> = [jw];
+  if len(env_variable("LOFT_NO_VIEW_TEMP_SCOPE_END_GUARD")) == 0 {
+    for t in scope_scan::list_of(s.view_temps, v) {
+      if t != v && t != jw && !scope_fn::is_skip_free(f, t) {
+        guards += [t];
+      }
+    }
+  }
+  guards += scope_scan::list_of(s.lift_extra_witnesses, v);
+  if len(leaves) == 0 {
+    return false;
+  }
+  for l in leaves {
+    if !scope_fn::has(guards, l) {
+      return false;
+    }
+  }
+  true
 }

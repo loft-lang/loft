@@ -7,6 +7,14 @@
 
 OPEN: **0**.
 
+- **D-opr-2** *(opened 2026-12-11, CLOSED 2026-12-11; @PLN236 VP step 2)* — `(Op-Compound)`
+  through an enum PARAMETER rebound the name instead of writing the caller's place: a caller's
+  local typed as one variant (`s = Box { … }`) would otherwise have held another variant.  The
+  owner ruled QR on VP-Q1: such a place is refused at the call, as `&Shape` refuses it, so the
+  parameter takes the write and the rebind's leak goes.  Guards: `Op-Compound/a-place-typed-as-
+  one-variant-is-not-handed-to-an-enum-parameter-written-by-a-compound`, and the shared-name
+  cell's enum section.
+
 - **D-opr-1** *(opened 2026-10-05, CLOSED 2026-10-05; the 2026.10 review of `time` and
   `server`)* — `(Op-Left)` for a type declared in a library reached through a bare `use lib;`
   (@C98: the `lib::` qualifier only).  Each operator site asked the caller's scope for the

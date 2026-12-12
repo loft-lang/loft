@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F95 — Value structs: a parameter's entry copy, dropped where it cannot be told apart.
 //
 // @PLN91 — `src/opt/param_value_copy.rs` transcribed (`@FR-F-ParamValue`, @C198): a value-struct
 // parameter's entry copy is dropped where the view is the same value.  The parser gives every

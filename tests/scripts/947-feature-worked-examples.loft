@@ -312,7 +312,8 @@ value struct Point947 { x: integer }
 struct Line947 { pts: vector<Point947> }
 
 // A scalar has to travel home in the RETURN...
-fn add_inside947(v: integer) -> integer {
+fn add_inside947(v_in: integer) -> integer {
+  v = v_in;
   v = v + 766;
   v
 }
@@ -333,7 +334,7 @@ fn poke_value947(p: Point947) -> integer { p.x = 777; p.x }
 fn poke_value_ref947(p: &Point947) { p.x = 999; }
 
 // Replacing the whole binding: the plain form cannot reach the caller.
-fn replace947(c: Cell947) { c = Cell947 { n: 555 }; }
+fn replace947(c_in: Cell947) { c = c_in; c = Cell947 { n: 555 }; }
 
 fn replace_ref947(c: &Cell947) { c = Cell947 { n: 555 }; }
 

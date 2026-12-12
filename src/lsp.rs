@@ -432,8 +432,13 @@ fn doc_block_above(src: &str, decl_line: u32, stdlib: bool) -> Vec<String> {
     // (`default/01_code.loft`'s `exp` is written marker / comment / blank / `pub fn`), and
     // breaking on it silently dropped those docs the same way `//` did.  Only blanks are
     // skipped: code, a `}` or an attribute line still ends the block, so a comment belonging
-    // to the PREVIOUS declaration can never be pulled onto this one.
-    while i >= 0 && lines[i as usize].trim().is_empty() {
+    // to the PREVIOUS declaration can never be pulled onto this one.  The routine's own head
+    // is passed over too: `#test` and a deviation marker belong to the declaration below
+    // them (`@FR-F-Mark`), wherever the author put them against the doc.
+    while i >= 0 && {
+        let t = lines[i as usize].trim();
+        t.is_empty() || is_routine_head(t)
+    } {
         i -= 1;
     }
     while i >= 0 {
@@ -465,6 +470,21 @@ fn doc_block_above(src: &str, decl_line: u32, stdlib: bool) -> Vec<String> {
         doc.pop();
     }
     doc
+}
+
+/// Is this line a routine's own head: `#test` or a deviation marker (`@FR-F-Mark`)?  A
+/// loop's markers and `#rust` are not: they sit inside or after a declaration.
+fn is_routine_head(t: &str) -> bool {
+    let Some(rest) = t.strip_prefix('#') else {
+        return false;
+    };
+    let word_end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(rest.len());
+    matches!(
+        &rest[..word_end],
+        "test" | "recursive" | "long" | "unmeasured" | "allocates"
+    )
 }
 
 /// Is this comment line a section HEADING rather than prose?
@@ -2263,9 +2283,20 @@ pub fn extract_function(
         return None;
     }
     let ty = |v: u16| data.display_type_name(vars.tp(v));
+    // An input the selection writes is taken as `<name>_in` and named again at the top of the
+    // body (`total = total_in;`): a parameter is never the target of `=`
+    // (`@FR-F-ParamNoAssign`), and the copied lines write the name the author wrote.
+    let mut writes: Vec<u16> = Vec::new();
+    for op in &b.operators[first_op..=last_op] {
+        collect_writes(op, &mut writes);
+    }
+    let renamed = |v: u16| writes.contains(&v);
     let params: Vec<String> = inputs
         .iter()
-        .map(|&v| format!("{}: {}", vars.written_name(v), ty(v)))
+        .map(|&v| {
+            let suffix = if renamed(v) { "_in" } else { "" };
+            format!("{}{suffix}: {}", vars.written_name(v), ty(v))
+        })
         .collect();
     // The selected lines are copied verbatim, so they spell each variable as the author wrote
     // it (`f`, never the second loop's `f#1`); the signature and the call must match them.
@@ -2285,11 +2316,17 @@ pub fn extract_function(
     if hi >= lines.len() {
         return None;
     }
-    let body = lines[lo..=hi].join("\n");
     let indent: String = lines[lo]
         .chars()
         .take_while(|c| c.is_whitespace())
         .collect();
+    let mut rebinds = String::new();
+    for &v in inputs.iter().filter(|&&v| renamed(v)) {
+        use std::fmt::Write as _;
+        let n = vars.written_name(v);
+        let _ = writeln!(rebinds, "{indent}{n} = {n}_in;");
+    }
+    let body = format!("{rebinds}{}", lines[lo..=hi].join("\n"));
 
     let ret_type = match out_types.len() {
         0 => String::new(),

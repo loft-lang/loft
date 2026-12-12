@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/take_local.rs` transcribed: `(R-MoveLast)`'s LOCAL clause, a vector local
+// @PLN91 — `src/take_local.rs` transcribed: `@FR-R-MoveLast`'s LOCAL clause, a vector local
 // rebound from another local that is DEAD after the rebind takes that local's store instead of
 // copying it.  The rebind group `OpDatabase(W, tp); x = OpGetField(W, 0, ft); OpSetInt4(W, 0,
 // 0); OpAppendVector(x, y, et)` becomes one `Insert` that gives `y`'s store up into `W`
@@ -10,7 +10,7 @@
 // owns its store through its own witness, minted earlier in the same statement list with the
 // same wrapper type, and is named only between that mint and the rebind, there only as the
 // destination of a write and the rebind's one read.  Run by `check` on the settled body, after
-// `(R-Compact)`.
+// `@FR-R-Compact`.
 
 use ir;
 use scope_fn;

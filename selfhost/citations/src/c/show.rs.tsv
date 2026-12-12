@@ -1,0 +1,3 @@
+uncarried	5
+port	lib/loft_cgen/src/cgen_show.loft
+port	lib/loft_ir/src/show.loft

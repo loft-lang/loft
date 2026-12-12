@@ -3,6 +3,7 @@
 //
 // Expression elaboration, part: appends, slices, vector element reads and views.
 use el_ex_base::*;
+use el_vp_census;
 use ir;
 use syntax::*;
 use lex;
@@ -27,6 +28,8 @@ use el_ex_call;
 use el_ex_format;
 use el_ex_null;
 use el_ex_pattern;
+use el_ex_literal;
+use el_ex_for;
 use el_ex_object;
 use el_ex_deliver;
 use narrow;
@@ -55,7 +58,7 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
   // `ensure_io_type`, on both passes: a 1- or 2-byte integer — or a vector of one — registers its
   // `byte` / `short` row before the write takes its own (`get_type`, `short_raw` for a 2-byte
   // local).
-  el_ex_pattern::io_rows(e, vt);
+  el_ex_literal::io_rows(e, vt);
   obj_lit = match el_ir::unspan(x.code) { NdBlock { block: ob } => ob[0].name == "Object", _ => false };
   wf_tp = if obj_lit && vt is TyReference { el_types::without_deps(vt) } else { x.tp };
   tmp = el_vars::create_unique(vars, "wf", wf_tp);
@@ -138,6 +141,7 @@ pub fn append_row(e: el::El, elem: ir::TypeT) -> integer {
 // `Parser::parse_text_index`'s range: `s[lo..hi]` is `OpGetTextSub(s, lo, hi)` — an open start
 // `0`, an open end `i32::MAX`, `..=` one past its bound.  A range over anything but a text (a
 // vector slice: `Slice-Value`'s iterator lowering) is refused by name.
+#long "inherited"
 pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   at = 0;
   c: integer? = null;
@@ -225,7 +229,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if !e.first_pass {
     code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
   }
-  // A nullable bound answers null where a bound is (`(N-Prop)`'s guard, `wrap_null_transparent`,
+  // A nullable bound answers null where a bound is (`@FR-N-Prop`'s guard, `wrap_null_transparent`,
   // loft#2306): the code is wrapped on the second pass.  Its TYPE is the subject's text, as any
   // slice's — `parse_index` keeps `elm_type` and drops `text_slice_type`'s `text?`.
   if (btypes[1] ?? ir::TyVoid) is TyOptional || (btypes[2] ?? ir::TyVoid) is TyOptional {
@@ -270,6 +274,7 @@ fn sliced_subject(e: el::El, x: Ex, vec_lit: boolean = false) -> integer {
 // clamped (`slice_clamp_bound`), the walk's `_next_N` and `_index_N` — carried as an `NdIter`
 // whose `init` the bind keeps (`materialize_iterator`).  Any other subject, a record element and
 // a nullable bound are refused by name.
+#long "inherited"
 pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, hi: vector<integer>, inclusive: boolean, vec_lit: boolean = false) -> Ex {
   elem = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
   // (A nullable element is read as the element it is stored as: `get_val`'s `Optional(τ)`.)
@@ -462,7 +467,7 @@ pub fn slice_start(e: el::El, vars: el_vars::Vars, x: Ex, id: text) -> SliceStar
   subj = ir::NdNull;
   walk = -1;
   match x.code { NdIter { var, create, init: ii } => { walk = var; subj = create; init = ii; }, _ => {} }
-  idx = el_ex_pattern::loop_index(e, vars, id);
+  idx = el_ex_for::loop_index(e, vars, id);
   // A record element walked is a view of the vector's local, and so is a vector element: freed
   // as its own each step, a walk of two or more frees the subject's store twice.
   match elem {
@@ -568,7 +573,7 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   // `@FR-I-Replace` (`begin_walk_replace`, `extract_walk_source`): the slice's subject is the
   // walk's source; its index the anchor a copy at the walk's start retargets.
   walk_active = el_walk_replace::begin(e, vars, st.subj);
-  fc = el_ex_pattern::loop_filter(e, vars, h.filter);
+  fc = el_ex_for::loop_filter(e, vars, h.filter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   el_walk_replace::finish(e, vars, walk_active, el_walk_replace::direct(st.idx, st.subj, ir::TyVector { inner: st.elem, dep: [] }, lv, -1));
   cnt = el_vars::pop_loop(vars);
@@ -670,6 +675,7 @@ pub fn slice_null_flag(vars: el_vars::Vars, x: Ex) -> integer {
 // temps minted (`unique_elm_var`, `slice_elm`), the local's store allocated, the slice's preamble
 // kept, its range copied in by `OpSliceView`.  Null (refused by name) for a local that already
 // holds a store or an element type with no rows.
+#long "inherited"
 pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? {
   elem = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
   // (A nullable element is copied as the element it is stored as: `get_val`'s `Optional(τ)`.)
@@ -934,6 +940,7 @@ pub fn linked_vector(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+#long "inherited"
 pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vector<integer>, ranged: boolean, hi: vector<integer> = [], limit: integer? = null) -> Ex {
   if c == null || len(keys) == 0 {
     el::refuse(e, "an index that is a range, a key list or a limit");
@@ -941,7 +948,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   }
   // A literal indexed where it stands has no context for its element type: its element temp
   // keeps the bare reference (`unique_elm_var`'s `was`), as a literal a `for` walks does.
-  x = if e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items } => len(items) > 0, _ => false } { el_ex_pattern::vector_value(e, vars, c!, hinted: false).x } else { el_ex_assign::expression(e, vars, c!) };
+  x = if e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items } => len(items) > 0, _ => false } { el_ex_literal::vector_value(e, vars, c!, hinted: false).x } else { el_ex_assign::expression(e, vars, c!) };
   // `@FR-B-Ref-Uniform`: a `&vector` is indexed as the vector it links (`peel_link`).
   lx = ex(x.code, linked_vector(x.tp));
   // loft#2477: through a local — `x` may name a lifted call's field.
@@ -1142,6 +1149,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
 // A keyed FIELD of a local record (`box.data += R { … }`): `v` is the owner, `fd` its record
 // and `fnr` the field's number — each record made through the owner and the field's position,
 // `OpNewRecord(box, <Box>, 0)`, as Rust spells a field append; the element borrows the owner.
+#long "inherited"
 pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: integer = -1, fnr: integer = -1, link: integer = -1, ktype: ir::TypeT = ir::TyVoid, dest: ir::Node = ir::NdNull) -> vector<ir::Node>? {
   ct = if !(ktype is TyVoid) { el_types::base(ktype) } else if fd >= 0 { el_types::base(el::def(e, fd).attributes[fnr]!.typedef[0] ?? ir::TyVoid) } else { el_types::base(el_vars::tp(vars, v)) };
   // (Through a link — `c: &hash<Row[id]>` — the collection the link names.)
@@ -1160,7 +1168,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
   // (An anonymous `{ f: … }` item is a literal of the collection's record.)
   if el_d >= 0 {
     for nit in items {
-      el_ex_pattern::name_anonymous(e, nit, ir::TyReference { n: el_d, dep: [] });
+      el_ex_literal::name_anonymous(e, nit, ir::TyReference { n: el_d, dep: [] });
     }
   }
   elm = -1;
@@ -1216,7 +1224,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       return null;
     }
     if e.first_pass {
-      el_ex_pattern::literal_field_exprs(e, vars, it);
+      el_ex_literal::literal_field_exprs(e, vars, it);
       continue;
     }
     el_vars::set_var_type(vars, elm, ir::TyReference { n: sd, dep: [if link >= 0 { link } else { v }] });
@@ -1286,7 +1294,8 @@ pub fn keyed_tail_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
 
 // `parse_vector` under a keyed hint `ct`: the literal built as that collection in a `__kvb_N` of
 // its own — nulled, given its store, each item a record of it — and answered ("Vector").
-pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct: ir::TypeT) -> Ex? {
+pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct_in: ir::TypeT) -> Ex? {
+  ct = ct_in;
   // (`parse_vector` with the element known mints its temp even for an empty `[]`, `unique_elm_var`:
   // it is minted after the accumulator, below.)
   empty = match e.p.nodes[n] { SVecLit { items } => len(items) == 0, _ => false };
@@ -1327,7 +1336,8 @@ pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct: ir::TypeT) 
 // walks — `n_trie_prefix(c, tp, pre, limit)`, `n_spatial_range(c, tp, from…, has_till, till…,
 // limit)` with each coordinate tuple padded to three axes, an absent limit uncapped.  A trie
 // range with an upper bound (an interval, not a prefix) is refused by name.
-pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, hi: vector<integer>, limit: integer?) -> Ex {
+pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>, hi: vector<integer>, limit: integer?) -> Ex {
+  lo = lo_in;
   ct = x.tp;
   el_d = el_types::keyed_elem(ct);
   names = el_types::key_names(ct);
@@ -1391,6 +1401,7 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, h
 // field's type, `OpGetRecord(c, type, n, keys…)` — the element `τ?` (`@FR-Col-Lookup`, a miss
 // answers null) borrowing what the container does.  A partial key of an ordered collection
 // (an iterator) and a tuple key are refused by name.
+#long "inherited"
 pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vector<integer>) -> Ex {
   ct = el_types::base(x.tp);
   el_d = el_types::keyed_elem(ct);
@@ -1637,7 +1648,7 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
   facts = el_ex_proof::assume_condition(e, vars, a.code, !is_or);
   b = el_ex_assign::expression(e, vars, r);
   forget_facts(vars, facts);
-  // `(E-Truthy)`: an operand of another type is its truth — absence alone is false (a vector
+  // `@FR-E-Truthy`: an operand of another type is its truth — absence alone is false (a vector
   // by `OpNot(OpVectorIsNull)`, even a non-optional one; a record by its reference; a text by
   // `OpConvBoolFromText`).
   if !e.first_pass {
@@ -1802,6 +1813,7 @@ fn same_read(a: ir::Node, b: ir::Node) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   if n == null {
     el::refuse(e, "a prefix operator with no operand");
@@ -1834,6 +1846,8 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       },
       _ => {}
     }
+    // @PLN236 value-or-place census: a link made of a binder.
+    el_vp_census::amp_operand(e, vars, a.code);
     lv = match a.code { NdVar { n: x } => x, _ => -1 };
     if e.first_pass && lv >= 0 && lv < len(vars.vars) && vars.vars[lv]!.argument && (el_types::base(el_vars::tp(vars, lv)) is TyText) && !(el_vars::tp(vars, lv) is TyRefVar) && !hidden_param(e, vars, lv) {
       lv = el_vars::promote_text_param(vars, lv);
@@ -1888,7 +1902,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
             // the tuple a link into a heap member needs: `c = &a.0` makes
             // `__tuple<vector<integer>,integer>`.)
             if idx < len(elems) && el_types::base(elems[idx]) is TyVector {
-              _ = el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], el::pos_at(e, el_ex_pattern::statement_end(e, if e.at >= 0 { e.at } else { 0 })));
+              _ = el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 })));
             }
           },
           _ => {}
@@ -1991,7 +2005,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
         if !(a.tp is TyOptional) && (rb is TyTuple) && !vars.vars[rv].argument && !(el_vars::tp(vars, rv) is TyRefVar) {
           rel = [for m in (match rb { TyTuple { elems: re0 } => re0, _ => [] }) { el_types::without_deps(m) }];
           rok = len(rel) > 0 && len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple { 1 }]) == 0;
-          rtd = if rok { el_types::tuple_def(e, rel, el::pos_at(e, el_ex_pattern::statement_end(e, if e.at >= 0 { e.at } else { 0 }))) } else { -1 };
+          rtd = if rok { el_types::tuple_def(e, rel, el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 }))) } else { -1 };
           if rtd >= 0 {
             rnm = el_vars::name_of(vars, rv);
             if len([for rl in e.ref_tuple_links if rl.d == e.context && rl.name == rnm { 1 }]) == 0 {
@@ -2016,7 +2030,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       return a;
     }
     // (A tuple's record is made first: `r = &b` of a tuple local makes `__tuple<integer,integer>`.)
-    match el_types::base(a.tp) { TyTuple { elems: re } => { _ = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], el::pos_at(e, el_ex_pattern::statement_end(e, if e.at >= 0 { e.at } else { 0 }))); }, _ => {} }
+    match el_types::base(a.tp) { TyTuple { elems: re } => { _ = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 }))); }, _ => {} }
     el::refuse(e, "a `&` reference to something other than a scalar or a vector place: {type_kind(el_types::base(a.tp))}");
     // Refused; a link to a KEYED collection keeps Rust's type (`@FR-B-Ref-Uniform`: `&τ` is a
     // link to the place of any `τ`): unknown, the link's next use read its operand untyped, so
@@ -2100,6 +2114,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
 // `Parser::level_run_inner`'s `+` arm: a run of `+` at one level (the tree nests it to the left)
 // whose FIRST operand is a text concatenates — every operand of the run read in order, then
 // `parse_append_text` — and any other run applies the builtin `+` left to right.
+#long "inherited"
 pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: integer) -> Ex {
   rights: vector<integer> = [r];
   ats: vector<integer> = [at];
@@ -2125,7 +2140,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   // A vector literal leading a bound `+` chain builds directly into `dest` (`parse_append_vector`'s
   // `Value::Insert(elms)` arm).
   a = if lit_first {
-    flit = el_ex_pattern::vector_into(e, vars, dest, first, ir::TyUnknown { n: 0 });
+    flit = el_ex_literal::vector_into(e, vars, dest, first, ir::TyUnknown { n: 0 });
     ex(flit.code, el_vars::tp(vars, dest))
   } else {
     el_ex_assign::expression(e, vars, first)
@@ -2152,7 +2167,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     celm = match el_types::base(a.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
     narrow_elm = match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false };
     for n in rights {
-      parts += [if narrow_elm && !e.first_pass && e.p.nodes[n] is SVecLit { el_ex_pattern::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
+      parts += [if narrow_elm && !e.first_pass && e.p.nodes[n] is SVecLit { el_ex_literal::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
     }
     return vector_concat(e, vars, dest, a, parts, lit_first: lit_first);
   }
@@ -2226,11 +2241,13 @@ fn fresh_vector_block(n: ir::Node) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts: vector<Ex>, lit_first: boolean = false) -> Ex {
   vt = el_types::without_deps(el_types::base(a.tp));
   elm = match vt { TyVector { inner } => inner, _ => ir::TyVoid };
+  // (`@FR-B-Ref-Uniform`: an operand reached through a `&` link is the vector it names.)
   for p in parts {
-    if !el_types::is_unknown(p.tp) && !el_types::is_equal(e, el_types::base(p.tp), vt) {
+    if !el_types::is_unknown(p.tp) && !el_types::is_equal(e, el_types::without_deps(el_types::peel_link(p.tp)), vt) {
       el::refuse(e, "a concatenation of vectors of different element types");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -2494,7 +2511,8 @@ pub fn append_text(e: el::El, vars: el_vars::Vars, first: Ex, parts: vector<Ex>)
 // (`@FR-E-NullArg`): the rendering is guarded by the operand's null test, and the whole step by
 // the accumulator still being present.  An operand that is not a variable or a literal is bound
 // first in the Rust, which is refused by name here.
-pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, acc: integer, x: Ex) {
+pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, acc: integer, x_in: Ex) {
+  x = x_in;
   w = ir::NdVar { n: acc };
   // A promoted `&text` accumulator is written through (`OpAppendStackText`).
   stack = el_vars::tp(vars, acc) is TyRefVar;

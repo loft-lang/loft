@@ -169,6 +169,7 @@ fn no_window() {
   println("crystal_editor: could not create window");
 }
 
+#long "inherited"
 fn main() {
   smoke = false;
   shot_path = "/tmp/crystal_editor.png";   // --smoke screenshot target

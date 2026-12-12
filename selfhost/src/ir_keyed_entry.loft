@@ -323,6 +323,7 @@ fn no_site() -> Site {
 }
 
 // port: keyed_entry.rs fn site — the insert headed by statement `at` of `ops`.
+#long "inherited"
 fn site(b: ir::Bundle, ops: vector<ir::Node>, at: integer, code: ir::Node) -> Site {
   buf = -1;
   mint = ir::NdNull;
@@ -474,6 +475,7 @@ fn no_tp(t: ir::TypeT) -> boolean {
 
 // The statements that replace the insert opened by `ops[at]` (empty for none); `last` takes the
 // index of its last statement.
+#long "inherited"
 fn replacement(b: ir::Bundle, ops: vector<ir::Node>, at: integer, code: ir::Node, calls: Calls, scope: integer, temps: Temps, last: &integer) -> vector<ir::Node> {
   ke = site(b, ops, at, code);
   if ke.last < 0 {

@@ -44,7 +44,8 @@ pub fn seed_hash(hseed: integer, hidx: integer, hsalt: integer) -> float {
   ((hx as float) / 4294967295.0 ?? 0.0) * 2.0 - 1.0
 }
 
-fn shifted(a: integer, b: integer) -> integer {
+fn shifted(a_in: integer, b: integer) -> integer {
+  a = a_in;
   a = a * 2;
   a + b
 }

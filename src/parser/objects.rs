@@ -5388,8 +5388,13 @@ impl Parser {
         // counter past every value the loop variable's type holds.  A computed `integer`
         // keeps `i64::MAX`: its spec's `max` describes a value, not the type's storage.
         let mut open_end_tp = None;
-        let mut open_end = std::mem::take(&mut self.whole_enum_range)
-            || (*data == Value::Null && !incl && self.lexer.peek_token("{"));
+        let whole_enum = std::mem::take(&mut self.whole_enum_range);
+        let range_from = *data == Value::Null && !incl && self.lexer.peek_token("{");
+        // The coding standard's census (`crate::cs_census`): a counter with no end of its own.
+        // A plain enum's open end is its last variant, so that range has one.
+        self.last_range_open =
+            Some(range_from && !whole_enum && !matches!(in_type.base(), Type::Enum(..)));
+        let mut open_end = whole_enum || range_from;
         if open_end {
             incl = true;
             till = Value::Long(i64::MAX);

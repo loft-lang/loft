@@ -590,6 +590,7 @@ fn field_nullable(b: ir::Bundle, tp: integer, off: integer) -> boolean {
 
 // `literal`: `{ if … OpDatabase(buf, tp); …; buf }` — or ending in `return buf` — whose
 // statements fill every field of `l` exactly once.  `n` is read as it stands (callers unspan).
+#long "inherited"
 pub fn literal(b: ir::Bundle, n: ir::Node, buf: integer, l: Layout, ops: Ops) -> Literal? {
   bl = match n { NdBlock { block } => block[0]!, _ => return null };
   body = code_ops(n);
@@ -928,6 +929,7 @@ pub fn exit_value(b: ir::Bundle, n: ir::Node, buf: integer, l: Layout, ops: Ops,
 }
 
 // `body_shape`: does `n` use the return buffer `buf` only the ways the tuple form can drop?
+#long "inherited"
 pub fn body_shape(b: ir::Bundle, n: ir::Node, buf: integer, l: Layout, ops: Ops, tail: boolean, sh: BodyShape) -> boolean {
   u = scope_fn::unspan(n);
   lit = literal(b, u, buf, l, ops);

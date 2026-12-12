@@ -1323,7 +1323,7 @@ fn move_elide_fresh_construction_values_and_conservative_skips() {
 
 // ── @PLN90 phase B (B1.4) — allow a NEVER-WRITTEN parameter as a hoisted field value ──
 // A param's value is constant, so hoisting `a`'s construction past `base`'s build reads the same
-// value → SAFE to elide. But a param that IS mutated (reassigned, OR mutated via a callee's
+// value → SAFE to elide. But a param that IS mutated (a compound write, OR via a callee's
 // `&`-param in ANY arg position — caught by the interprocedural `find_written_vars`) must stay a
 // copy, else the hoist would read a stale value. This is the soundness line B1.4 rides on.
 const MOVE_ELIDE_PARAM_SRC: &str = r#"
@@ -1334,9 +1334,9 @@ fn p1_const(n: integer) -> integer {         // n never written → hoist-safe �
     a = Bag { id: n, items: base };
     (a.items[1] ?? 0) + a.id                 // 20 + n
 }
-fn p2_reassigned(n: integer) -> integer {    // n reassigned → written → SKIP (stale-read guard)
+fn p2_reassigned(n: integer) -> integer {    // n written → SKIP (stale-read guard)
     base: vector<integer> = [10, 20, 30];
-    n = n * 10;
+    n *= 10;
     a = Bag { id: n, items: base };
     (a.items[2] ?? 0) + a.id                 // 30 + n*10
 }
@@ -1363,7 +1363,7 @@ fn move_elide_param_field_widening_is_sound() {
             == op_count(&off, "p1_const", "OpAppendVector") - 1,
         "p1_const: a never-written param field value should elide"
     );
-    // A mutated param (reassigned, or mutated via a callee's arg1 &-param) must stay a copy.
+    // A mutated param (a compound write, or via a callee's arg1 &-param) must stay a copy.
     for skipped in ["p2_reassigned", "p3_argmut"] {
         assert_eq!(
             op_count(&on, skipped, "OpAppendVector"),

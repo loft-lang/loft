@@ -117,6 +117,7 @@ fn work_view_bind(def: ir::Definition, borrowed: vector<boolean>, v: ir::Node) -
 // `borrowed_texts`: the text locals of function `d` the C holds as a `loft_str` view rather
 // than an owned copy.  A local is kept only when EVERY bind of it is a shape the view form
 // writes without a temporary.
+#long "inherited"
 pub fn borrowed_texts(b: ir::Bundle, d: integer) -> Texts {
   def = b.data.definitions[d]!;
   vars = def.variables.variables;

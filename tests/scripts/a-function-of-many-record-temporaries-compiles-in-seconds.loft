@@ -26,6 +26,7 @@ fn add_vertex(self: Mesh, av: Vertex) -> integer {
   idx
 }
 
+#long "inherited"
 fn build() -> Mesh {
   m = Mesh { name: "many" };
   m.add_vertex(vertex(vec3(0.0, 0.5, 0.5), vec3(0.0, 0.0, 1.0), vec2(0.0, 0.0)));

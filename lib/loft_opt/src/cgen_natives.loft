@@ -7,6 +7,7 @@
 // standard-library native (`native_c` with `host_native_c` and `json_native_c`), or null
 // for a name the runtime carries no function for.
 
+#long "generated: one arm per native the C runtime implements"
 pub fn native_c(name: text) -> text? {
   match name {
     // native_c
@@ -16,10 +17,8 @@ pub fn native_c(name: text) -> text? {
     "n___ledger" => "loft_ledger",
     "n___log_on" => "loft_log_on",
     "n___ledger_div" => "loft_ledger_div",
-    "n_protect_store_frees" => "loft_protect",
     "t_4text_to_lowercase" | "t_4text_to_uppercase" => "loft_unicode",
     "t_9character_is_lowercase" | "t_9character_is_uppercase" | "t_9character_is_numeric" | "t_9character_is_alphanumeric" | "t_9character_is_alphabetic" | "t_9character_is_whitespace" | "t_9character_is_control" => "loft_unicode",
-    "n_unprotect_store_frees" => "loft_unprotect",
     "n_ticks" => "loft_ticks",
     "n_host_input" => "loft_host_input",
     "n_host_output" => "loft_host_output",

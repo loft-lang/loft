@@ -15,6 +15,7 @@ fn add(self: Gen, name: text, desc: text, expect: text, leak: text, body: text) 
   self.probes += [Probe { name: name, desc: desc, expect: expect, leak: leak, body: trim(body) + "\n" }];
 }
 
+#long "inherited"
 fn main() {
   mkdir_all("probes");
   detail = "enum Detail {{ Ship {{ carrier: text }}, Pickup {{ store: integer }} }}";

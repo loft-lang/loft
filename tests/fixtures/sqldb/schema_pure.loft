@@ -184,6 +184,7 @@ fn no_col() -> ColumnDef { return ColumnDef { nm: "?", kind: ColOther }; }
 fn no_index() -> IndexDef { return IndexDef { nm: "?" }; }
 fn no_ti() -> TypeInfo { return TypeInfo { name: "?", kind: OtherKind, collection: NotKeyed }; }
 
+#long "inherited"
 fn main() {
   // Every `type_of` is bound to a LOCAL before it is passed. A reflected record
   // used directly as a call argument leaks on the interpreter — one record per

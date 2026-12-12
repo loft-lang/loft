@@ -57,13 +57,18 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
 
 // port: drops.rs fn scope_hook_var — the variable whose scope-end hook `op` is (-1 for none).
 pub fn scope_hook_var(s: scope_scan::Scopes, b: ir::Bundle, op: ir::Node) -> integer {
+  hook_var(s.ops, b, op)
+}
+
+// `scope_hook_var` for a pass that holds the operators but no `Scopes`.
+pub fn hook_var(ops: scope_scan::Ops, b: ir::Bundle, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdIf { cond, t, f } => {
       if !(scope_fn::unspan(f) is NdNull) {
         return -1;
       }
       w = match scope_fn::unspan(cond) {
-        NdCall { def_nr, args } => if def_nr == s.ops.conv_bool_from_ref && len(args) > 0 {
+        NdCall { def_nr, args } => if def_nr == ops.conv_bool_from_ref && len(args) > 0 {
           match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 }
         } else { -1 },
         _ => -1

@@ -24,6 +24,19 @@ base language so [@C135](../DESIGN_DECISIONS.md) holds) — `~7,300` lines (`~16
 algorithms and Floor-0 store/text/vector primitives (Wave 4), leaving only the `~2,200`-line
 irreducible OS/syscall/ABI/macro skin in handwritten C.
 
+## Held to the coding standard (owner, 2026-12-11)
+
+Two rules from [@PLN244, the coding standard](244-steady-state-allocation-reuse/coding-standard.md):
+
+- **A routine arrives in loft already meeting the standard** — a loop with no end of its own
+  annotated or asserted, a reason on a routine over 100 lines, `const` on a parameter it only
+  reads, no dropped result.  A C function of two thousand lines is not ported as one loft
+  routine of two thousand lines.
+- **The skin that stays in hand-written C is held to the standard, with annotations.**  It is
+  where the target conditionals of the rewritten part end up (`platform #if never enters
+  .loft`), so each conditional names the target it serves and each variadic or multi-line macro
+  says why a function would not do.  The C this plan rewrites is left as it is until its wave.
+
 ## Effort + design
 
 - **Effort:** VH (seven bounded `S`–`H` sub-arcs across Waves 1–4, taken one routine family at a time after `@PLN91` Stage 4)

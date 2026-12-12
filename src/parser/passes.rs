@@ -278,6 +278,8 @@ impl Parser {
             crate::timeout::checkpoint_phase("parse/running-world");
             self.check_running_world();
         }
+        // The coding standard's census, for a program whose error stops it before the scope pass.
+        crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
         self.diagnostics.fill(self.lexer.diagnostics());
         self.diagnostics.is_empty()
     }
@@ -1035,6 +1037,7 @@ impl Parser {
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
         self.record_deferred_lambda_fields();
+        self.add_field_exit_slots();
         if let Some(start) = self.deferred_layout_from.take() {
             self.lay_out_types(start);
         }

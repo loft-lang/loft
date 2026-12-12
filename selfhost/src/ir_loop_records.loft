@@ -228,6 +228,7 @@ fn contains_node(list: vector<ir::Node>, n: ir::Node) -> boolean {
 // port: loop_records.rs fn group_covers_type — do the statements following `at` in `ops` cover
 // every field position of `tp` with contiguous writes on `target`?  `fresh` holds the
 // fresh-field copies (`CompleteWrites::fresh_fields`).
+#long "inherited"
 pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: integer, tp: integer, fresh: vector<ir::Node>) -> boolean {
   if tp < 0 || tp >= len(b.types) {
     return false;
@@ -1041,6 +1042,7 @@ fn call_bind_owns_store(b: ir::Bundle, f: ir::Function, sets: Counts, dst: integ
 }
 
 // port: loop_records.rs fn loop_records' `check` — every mention of `v`, judged by its parent.
+#long "inherited"
 fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check) {
   n = scope_fn::unspan(node);
   v = c.v;

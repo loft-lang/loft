@@ -201,6 +201,7 @@ fn mark(m: vector<boolean>, v: integer) {
   }
 }
 
+#long "inherited"
 fn walk(w: Walk, x: ir::Node) {
   b = w.b;
   rv = read(b, x);

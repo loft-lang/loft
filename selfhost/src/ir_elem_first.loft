@@ -292,6 +292,7 @@ fn has_off(p: ir_elem_pairs::ElemFirst, off: integer?) -> boolean {
 
 // port: elem_first.rs fn statement — `stmts[at]` (or what replaces it) into `out`; answers how
 // many statements it consumed.
+#long "inherited"
 fn statement(stmts: vector<ir::Node>, at: integer, pairs: vector<ir_elem_pairs::ElemFirst>, plan: Plan, ops: Ops, minted: vector<boolean>, out: vector<ir::Node>) -> integer {
   stmt = stmts[at]!;
   match scope_fn::unspan(stmt) {

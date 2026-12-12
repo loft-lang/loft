@@ -12,6 +12,7 @@ fn cleanup() {
   delete("test_loft_dst.txt");
 }
 
+#long "inherited"
 fn main() {
   cleanup();
   // --- file() format detection ---

@@ -193,6 +193,7 @@ pub fn dest_of(d: Dest, s: integer) -> ir::Node? {
 
 // port: move_elide.rs fn move_elide, for one function — "" when laid out as Rust lays it out,
 // else the refusal of a decision the image cannot take.
+#long "inherited"
 pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> text {
   if env_variable("LOFT_NO_MOVE_ELIDE") != null {
     return "";

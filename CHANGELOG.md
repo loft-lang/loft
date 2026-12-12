@@ -16,6 +16,14 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A function over 100 lines says why it is one.**  Counted from its `fn` line to the `}` that
+ends it, a function longer than 100 lines without `#long "<why it is one routine>"` on the
+line above it is warned (`long-routine`), and `#long` on a function of 100 lines or fewer is
+warned as stale (`stale-long-mark`).  Both are warnings, so `LOFT_DENY_WARNINGS=1` and a
+library's own CI fail on them; a program is not warned about the libraries it uses, and a
+library is warned only once its `loft` floor is a loft that reads `#long`.  Split
+the function, or write its reason; `LOFT_NO_LONG_ROUTINE=1` silences both for a run.
+
 **Two closures over one value no longer travel in one tuple.**  `(fn() { v += [1]; },
 fn() -> integer { len(v) })`, and the same tuple built from fn locals or from calls that
 answer closures over `v`, is refused: the tuple's members are released separately, and the
@@ -342,6 +350,8 @@ vector on only some paths, the call is refused with a message that says what to 
 and then stopped the program with "a store was freed twice": the write released the record
 the field lives in.  The field now holds what was written, and the record is untouched
 (loft#2857).
+**`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
+`a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
 
 **`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
 `a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.

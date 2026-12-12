@@ -429,6 +429,7 @@ fn freed_var(op: ir::Node, fr: integer) -> integer {
 // port: last_use.rs fn lastuse_reclaim — each relocatable store's null-init moved in front of
 // its build, and each dead store freed before the next one is built (its scope-exit free
 // dropped).  Answers the rewritten body.
+#long "inherited"
 pub fn lastuse_reclaim(code: ir::Node, f: ir::Function, db: integer, gf: integer, fr: integer, drop_bearing: vector<integer>, if_distinct: integer) -> ir::Node {
   plan = reclaim_free_intent(code, f, db, gf, fr, drop_bearing);
   if len(plan.owning) == 0 {

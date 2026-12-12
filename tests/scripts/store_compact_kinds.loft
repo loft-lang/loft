@@ -43,6 +43,7 @@ fn h_rec(id: integer, n: integer, label: text) -> integer {
   h
 }
 
+#long "inherited"
 fn main() {
   path = env_variable("LOFT_PERSIST_TEST_PATH") ?? "";
   if path == "" { println("no path"); return }

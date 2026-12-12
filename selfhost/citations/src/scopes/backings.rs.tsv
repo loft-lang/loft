@@ -1,0 +1,4 @@
+uncarried	7
+port	selfhost/src/scope_backings.loft
+port	selfhost/src/scope_capture_adoption.loft
+port	selfhost/src/scope_tuple_members.loft

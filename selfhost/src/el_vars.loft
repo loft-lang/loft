@@ -308,7 +308,7 @@ pub struct Vars {
   // against zero proves `> 0` (`sign_vals` SIGN_POS) or `>= 0` (SIGN_NONNEG), latest last.
   pub sign_vars: vector<integer>,
   pub sign_vals: vector<integer>,
-  // `(N-Guard)`: the record locals a test proves present where they are read
+  // `@FR-N-Guard`: the record locals a test proves present where they are read
   pub present: vector<integer>,
   // Projections a condition proved present in the arm being read (`narrowed_non_null_exprs`),
   // compared by their IR without spans.
@@ -368,6 +368,9 @@ pub struct Vars {
   // local it captured, pairwise.
   pub cap_of_w: vector<integer>,
   pub cap_of_v: vector<integer>,
+  // The name of every capture a closure built in this body takes, inline or shared, in parse
+  // order: `Parser::local_captured_by_closure_here` reads its closure records' attributes.
+  pub cap_names: vector<text> = [],
   // `Parser::field_closure_captures` (`@FR-L-CapFields`): each closure field written on a host
   // local and a shared local its closure captured, one entry per pair.
   pub fcap_host: vector<integer>,
@@ -1108,6 +1111,7 @@ pub fn change_var_type(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean
   ok
 }
 
+#long "inherited"
 fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean {
   // A local bound again is no longer what a guard (or a loop range) proved of it.
   v.present = [for x in v.present if x != nr { x }];
@@ -1158,7 +1162,7 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     set_type(v, nr, t);
     return true;
   }
-  // `(N-Join)`: a bare `null` written to a local typed `τ` — a plain scalar, a text, a struct —
+  // `@FR-N-Join`: a bare `null` written to a local typed `τ` — a plain scalar, a text, a struct —
   // widens the local to `τ?` (on the first pass, which types every bind of it on the second).
   // A vector takes a store of its own there and a parameter warns (`@FR-N-Store`): not this arm.
   if t is TyNull && !v.vars[nr].argument {
@@ -1195,12 +1199,12 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
   }
   declared = v.vars[nr].argument || v.annotated.contains(nr);
   bt = el_types::base(t);
-  // `(N-Join)`: a local first bound to `null` and then to a scalar or a record is `τ?`.
+  // `@FR-N-Join`: a local first bound to `null` and then to a scalar or a record is `τ?`.
   if cur is TyNull && (null_scalar(bt) || is_dbref(bt)) {
     set_type(v, nr, el_types::with_deps(ir::TyOptional { inner: bt }, el_types::deps(t)));
     return true;
   }
-  // `(N-Join)`: an inferred local bound to `τ` and then to `τ?` is `τ?` — over the wider of two
+  // `@FR-N-Join`: an inferred local bound to `τ` and then to `τ?` is `τ?` — over the wider of two
   // integer widths.
   if !declared && !(cur is TyOptional || cur is TyNull || cur is TyRefVar) {
     match t {
@@ -1214,7 +1218,7 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       _ => {}
     }
   }
-  // `(C-Var)`: an inferred local bound to two variants of one struct enum is the enum.
+  // `@FR-C-Var`: an inferred local bound to two variants of one struct enum is the enum.
   if !declared {
     j = variant_join(e, cur, t);
     if j != null {
@@ -1699,7 +1703,7 @@ pub fn minted_parameters(v: Vars) -> vector<RefSite> {
 }
 
 // `Parser::promote_text_param`: a text PARAMETER that is written takes an owned local,
-// `__tp_<name>`, which its name reads as from here on (`(F-ParamScalar)`'s copy): the parameter
+// `__tp_<name>`, which its name reads as from here on (`@FR-F-ParamScalar`'s copy): the parameter
 // is the caller's text, passed borrowed.  It inherits the const mark; first pass only.
 pub fn promote_text_param(v: Vars, p: integer) -> integer {
   name = v.vars[p]!.name;

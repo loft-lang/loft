@@ -1,0 +1,7 @@
+uncarried	21
+port	lib/loft_ir/src/binds.loft
+port	lib/loft_ir/src/own.loft
+port	selfhost/src/scope.loft
+port	selfhost/src/scope_buffers.loft
+port	selfhost/src/scope_capture_builds.loft
+port	selfhost/src/scope_phase.loft

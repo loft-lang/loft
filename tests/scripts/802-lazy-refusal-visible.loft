@@ -35,6 +35,7 @@ struct RfPt { const x: integer, const y: integer, v: integer }
 struct RfRow { const id: integer, v: integer }
 struct RfBig { const id: integer, tags: vector<text> }
 
+#long "inherited"
 fn main() {
   base = env_variable("LOFT_PERSIST_TEST_PATH") ?? "";
   if base == "" { return }

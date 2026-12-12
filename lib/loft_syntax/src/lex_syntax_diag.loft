@@ -53,6 +53,7 @@ pub fn emit_lex_errors(p: syntax::Syntax, target_file: text, d: diagnostics::Dia
 }
 
 // Emit a positioned syntax error at `p.farthest` when `parse_file(p)` returned `null`.
+#long "inherited"
 pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) {
   if emit_lex_errors(p, target_file, d) {
     return;

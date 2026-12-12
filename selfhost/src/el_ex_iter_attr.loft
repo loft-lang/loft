@@ -493,6 +493,7 @@ pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
 }
 
 // General `var#remove` (`src/parser/collections.rs:3456-3640`).
+#long "inherited"
 pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: integer) -> Ex {
   k = len(vars.active_loops) - 1;
   while k >= 0 && vars.active_loops[k] != lv {

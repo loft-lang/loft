@@ -87,6 +87,7 @@ pub fn synth_copy_cascades(e: el::El) {
   }
 }
 
+#long "inherited"
 fn synth_cascades(e: el::El, h: Hook) {
   // A closure record that shares a captured store releases it in its drop cascade, whatever
   // hooks the program declares.
@@ -235,8 +236,8 @@ fn arm_drop_marks(e: el::El, h: Hook) {
     if hook < 0 || d.known_type == el::NO_TYPE || d.def_type != el::DT_STRUCT || starts_with(d.name, "__") {
       continue;
     }
-    own_c = el::source_nr(e, d.source, cascade_name(e, t, h));
-    tg = if own_c >= 0 { own_c } else { el::def_nr(e, cascade_name(e, t, h)) };
+    own_c = ir::kept_hook(e.b.data, el::source_nr(e, d.source, cascade_name(e, t, h)), t, -1);
+    tg = if own_c >= 0 { own_c } else { ir::kept_hook(e.b.data, el::def_nr(e, cascade_name(e, t, h)), t, -1) };
     if tg < 0 {
       tg = hook;
     }
@@ -260,7 +261,10 @@ fn arm_drop_marks(e: el::El, h: Hook) {
     void_block = match code { NdBlock { block } => (block[0]!.result[0] ?? ir::TyVoid) is TyVoid, _ => false };
     if void_block {
       bl = match code { NdBlock { block } => block[0]!, _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
-      bl.operators = [first] + bl.operators + [last];
+      // A cascade ending in the release of a child of its own type (released last for
+      // `@FR-R-TailSelf`) marks this record released before it, so the self-call stays its tail.
+      tail_self = match el_ir::unspan(el_ir::last(bl.operators)) { NdIf { cond: _, t: tc, f: _ } => match el_ir::unspan(tc) { NdCall { def_nr: cd } => cd == tg, _ => false }, _ => false };
+      bl.operators = if tail_self { [first] + bl.operators[..len(bl.operators) - 1] + [last, el_ir::last(bl.operators)] } else { [first] + bl.operators + [last] };
       e.b.data.definitions[tg].code = [ir::NdBlock { block: [bl] }];
     } else {
       e.b.data.definitions[tg].code = [el_ir::v_block([first, code, last], ir::TyVoid, "drop_once")];
@@ -373,7 +377,10 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
       continue;
     }
     fd = field_record(e, a.typedef[0] ?? ir::TyVoid, h);
-    if fd < 0 || fd == t || !(el_types::owns_hook(e, fd, h.own, []) || (!h.forward && fd == it_def)) {
+    // A member of the record's own type, or of a type that reaches it, is out of line (an
+    // inline one is a refused size cycle), so the cascade follows it like any other member
+    // (`@FR-H-Drop`); `field_get` reads it through its child record (`@FR-L-OutOfLine`).
+    if fd < 0 || !(el_types::owns_hook(e, fd, h.own, []) || (!h.forward && fd == it_def)) {
       continue;
     }
     if el_schema::field_position(e, el::def(e, t).known_type, a.name) == el::NO_TYPE {
@@ -382,6 +389,11 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
     r += [a#index];
   }
   r
+}
+
+// A member holding a child of the record's own type: out of line (`@FR-L-OutOfLine`).
+fn self_child(e: el::El, t: integer, a: integer, h: Hook) -> boolean {
+  field_record(e, el::def(e, t).attributes[a]!.typedef[0] ?? ir::TyVoid, h) == t && el_schema::out_of_line(e, t, a)
 }
 
 // `cascade_field_target`: the record definition a field of type `t` holds, through a `?`.
@@ -517,6 +529,7 @@ fn variant_number(e: el::El, t: integer, v: integer) -> integer {
 }
 
 // `fill_drop_cascade` / `fill_copy_cascade`: cascade `c` of type `t`.
+#long "inherited"
 fn fill(e: el::El, t: integer, c: integer, h: Hook) {
   vars = el_vars::new_vars(cascade_name(e, t, h), el::def(e, t).position.file);
   sv = el_vars::add_variable(vars, "self", self_type(e, t), el_vars::Written);
@@ -612,9 +625,19 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       ops += [ir::NdCall { def_nr: walk, args: [kfield!] }];
     }
   }
-  fs = cascade_fields(e, t, h);
+  // A drop releases its members last declared first, and a child of the record's own type
+  // after every other member: the self-call is the cascade's tail, which `@FR-R-TailSelf`
+  // makes a jump, so a list of any length releases with no frame per link.
+  fs0 = cascade_fields(e, t, h);
+  fs: vector<integer> = [];
+  for k in 0..len(fs0) {
+    fs += [fs0[if h.forward { k } else { len(fs0) - 1 - k }]!];
+  }
+  if !h.forward {
+    fs = [for x in fs if !self_child(e, t, x, h) { x }] + [for x in fs if self_child(e, t, x, h) { x }];
+  }
   for k in 0..len(fs) {
-    a = fs[if h.forward { k } else { len(fs) - 1 - k }]!;
+    a = fs[k]!;
     at = el::def(e, t).attributes[a]!;
     fd = field_record(e, at.typedef[0] ?? ir::TyVoid, h);
     tg = target(e, fd, h);

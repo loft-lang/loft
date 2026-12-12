@@ -41,6 +41,7 @@ rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-t
 rules/closures/L-CapHeap/a-projection-bound-into-a-captured-local-is-a-copy-the-frame-releases-once.loft	LOFT_NO_CAPTURED_ELEMENT_COPY	MISS
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_LAZY_BUFFER	MISS
 rules/closures/L-CapWrite/a-closure-that-writes-its-capture-writes-the-copy-its-bind-made.loft	LOFT_NO_CLOSURE_WRITE_THROUGH	MISS
+rules/collections/Col-Concat/a-concatenation-is-a-new-vector-and-neither-operand-changes-wherever-it-stands.loft	LOFT_NO_SELF_SLICE_DEPS	MISS
 rules/concurrency/C-Own/a-walk-inside-a-par-worker-follows-its-elements-in-the-workers-own-table.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/heap/H-Drop/2741-a-coalesce-read-inline-releases-at-its-statements-end.loft	LOFT_NO_NCC_STATEMENT_SCOPE	MISS
 rules/heap/H-Drop/2742-a-null-answer-runs-no-hook.loft	LOFT_NO_OPTIONAL_ANSWER_UNPOOLED	MISS

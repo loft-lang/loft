@@ -1,0 +1,12 @@
+diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
+--- a/src/parser/vectors.rs
++++ b/src/parser/vectors.rs
+@@ -4003,7 +4003,7 @@
+             });
+             if value_struct
+                 && !written.contains(name)
+-                && (linked
++                && (false && linked
+                     || self.data.def(d_nr).mutated_captures.contains(name)
+                     || capture_written(&self.data, d_nr, name))
+             {

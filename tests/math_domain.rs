@@ -93,13 +93,14 @@ fn main() { }
 // proves the WRONG fact, or proves it on the WRONG side, must leave the arg `float?`.  Each is
 // a cell a wrong implementation passes: `u1` takes the else of `x >= 0.0` (so `x < 0`), `u2`
 // proves non-zero rather than a sign, `u3` bounds only from above, `u4` proves `NonNeg` where
-// `ln` needs strictly `Pos`, and `u5` reassigns the slot after the guard.
+// `ln` needs strictly `Pos`, and `u5` reassigns the slot after the guard (a local: a parameter
+// is never the target of `=`, `@FR-F-ParamNoAssign`).
 const GUARD_UNSOUND: &str = "\
 fn a(x: float) { if x >= 0.0 { } else { u1: float = sqrt(x); } }
 fn b(x: float) { if x != 0.0 { u2: float = sqrt(x); } }
 fn c(x: float) { if x < 5.0 { u3: float = sqrt(x); } }
 fn d(x: float) { if x >= 0.0 { u4: float = ln(x); } }
-fn e(x: float) { if x >= 0.0 { x = 0.0 - 1.0; u5: float = sqrt(x); } }
+fn e(x: float) { y = x; if y >= 0.0 { y = 0.0 - 1.0; u5: float = sqrt(y); } }
 fn main() { }
 ";
 

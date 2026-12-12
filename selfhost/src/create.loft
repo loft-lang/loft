@@ -221,18 +221,18 @@ fn operator_fn(def: ir::Definition, body: text) -> text {
 
 // ── The dispatch loop (`run`): the Rust interpreter's executor rules, generated. ──────────
 //
-// `(R-RegisterTable)`: the code position `ip`, the stack top `sp` and the stack's capacity
+// `@FR-R-RegisterTable`: the code position `ip`, the stack top `sp` and the stack's capacity
 // `cap` are locals of ONE function, and an operator whose template needs no more of the
-// `State` than those runs as an arm of it.  `(R-CodeBase)`: the code is a parameter, read at
-// `ip`.  `(R-OperandSpan)`: one test covers an operator's whole operand span.
-// `(R-FrameHeadroom)`: a call and a plain return are arms too, on the frame list's base and
+// `State` than those runs as an arm of it.  `@FR-R-CodeBase`: the code is a parameter, read at
+// `ip`.  `@FR-R-OperandSpan`: one test covers an operator's whole operand span.
+// `@FR-R-FrameHeadroom`: a call and a plain return are arms too, on the frame list's base and
 // the depth `fd`, another local.
-// `(R-StackBase)`: a slot is read through the stack store's base, taken again after an operator
+// `@FR-R-StackBase`: a slot is read through the stack store's base, taken again after an operator
 // that ran on the `State`, which can grow the stack.  The code's base is taken once: it is
 // the address of the copy the `State` holds for the run (`code_held`), which no store's growth
 // moves.  One test at the loop's head covers a step's reads of the code and the top it
 // pushes at, so an arm reads and writes through the bases with no test of its own
-// (`crt::peek_*`, `crt::poke_*`).  `(R-DispatchStop)`: only
+// (`crt::peek_*`, `crt::poke_*`).  `@FR-R-DispatchStop`: only
 // an operator run through the `State` can stop the run, and one flag says so.  Every check
 // the accessors make is one compare in the arm's guard; where it fails the operator runs
 // through its function, which reports it.
@@ -477,6 +477,7 @@ fn pool(names: vector<text>, locals: vector<text>, name: text, kind: text) -> te
 // (`tmp0`…).  Before it: `slots:` (every `u16` operand is a frame slot the guard tests),
 // `slots(a, b):` (those alone), `guard(<test>):` (a test of its own).  A text answer the form
 // pushes itself, and so does a `State` method behind `answer:`.
+#long "inherited"
 fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
   // A slot past 254 is two bytes in the code — 255, then the slot less 255: its arm is one of
   // the second byte's (`run_fn`), its operands a byte further.
@@ -650,7 +651,7 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
       return "";
     }
   }
-  // `(R-OperandSpan)`: `safe` is the last position a whole operand span of any arm fits at.
+  // `@FR-R-OperandSpan`: `safe` is the last position a whole operand span of any arm fits at.
   if span > OPERAND_SPAN {
     return "";
   }
@@ -713,6 +714,7 @@ fn run_fn(arms: text, wide_arms: text) -> text {
   out = "\n// The dispatch loop: `s` run from its code position until that is `end`, the run stops, or\n";
   out += "// a native is to be called (`s.native`).  The positions are locals; the `State` holds them\n";
   out += "// whenever an operator runs through it.\n";
+  out += "#long \"generated: one arm per operator\"\n";
   out += "pub fn run(s: state::State, end: integer) {{\n";
   out += "  stk = s.stk;\n  ip = s.code_pos;\n  sp = s.stack_pos;\n  cap = s.stack_cap;\n";
   out += "  base = crt::stack_base(stk);\n  cbase = s.code_held;\n  fbase = s.fbase;\n  fd = s.depth;\n  rp = -1;\n";
@@ -756,6 +758,7 @@ pub fn generate(e: el::El, state_src: text) -> text {
     }
   }
   out += "\n// The operator in slot `op` run on `s`; false for an operator without a `#loft` template.\n";
+  out += "#long \"generated: one arm per operator\"\n";
   out += "pub fn execute(s: state::State, op: integer) -> boolean {{\n  match op {{\n";
   for slot in 0..len(order) {
     d = order[slot] ?? 0;

@@ -186,6 +186,7 @@ pub fn close_window(x: Cx, w: W, ind: integer) {
 }
 
 // `windowed`: a reservation on, or a scalar push onto, a path a window is open for.
+#long "inherited"
 pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = false;
   if name == "OpPreAllocVector" {

@@ -1,0 +1,13 @@
+diff --git a/src/cs_census.rs b/src/cs_census.rs
+index 87af7a58e8..f2b58501de 100644
+--- a/src/cs_census.rs
++++ b/src/cs_census.rs
+@@ -51,7 +51,7 @@ pub const LONG_ROUTINE: u32 = 100;
+ /// off.
+ #[must_use]
+ pub fn long_routine_warned() -> bool {
+-    crate::env_once!(std::env::var_os("LOFT_NO_LONG_ROUTINE").is_none())
++    crate::env_once!(std::env::var_os("LOFT_NO_LONG_ROUTINE").is_some())
+ }
+ 
+ /// Whether definition `d` is counted: a function or record a program's author wrote, outside the

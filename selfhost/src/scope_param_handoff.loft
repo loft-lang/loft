@@ -1157,7 +1157,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
   }
 }
 
-fn source_name_of_key(key: text) -> text {
+pub fn source_name_of_key(key: text) -> text {
   k = key;
   for _ in 0..len(key) {
     if k.starts_with("n_") {

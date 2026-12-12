@@ -1,0 +1,3 @@
+uncarried	3
+port	selfhost/src/scope_const_fn.loft
+port	selfhost/src/scope_copy_view.loft

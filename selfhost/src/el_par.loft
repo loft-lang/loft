@@ -42,6 +42,7 @@ pub struct Walk {
 // text.  A method worker, a generic worker, a worker of a nullable or struct-enum element, a
 // narrow, record, function, tuple or optional result, and an element that is no plain scalar,
 // text or record are refused by name.
+#long "inherited"
 pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: integer) -> el_ex_base::Ex {
   void = el_ex_base::Ex { code: ir::NdNull, tp: ir::TyVoid };
   x = w.x;
@@ -1007,6 +1008,7 @@ fn replace_deferred_par_sites(n: ir::Node, marker: integer, ids: vector<integer>
 }
 
 // port: generics.rs expand_deferred_par (loft#1040)
+#long "inherited"
 pub fn expand_deferred_par(e: el::El, d_nr: integer, h: integer, bound: ir::TypeT) {
   marker = el::made_nr(e, "n___par_template");
   if marker < 0 || len(e.par_deferred) == 0 {

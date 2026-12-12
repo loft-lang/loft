@@ -152,6 +152,7 @@ fn collect_derived_links(e: el::El, n: ir::Node, links: &vector<integer>) {
   }
 }
 
+#long "inherited"
 fn rewrite_store_text(e: el::El, vars: el_vars::Vars, node: ir::Node, links: vector<integer>, work: integer) -> ir::Node {
   match node {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_store_text(e, vars, inner, links, work) },

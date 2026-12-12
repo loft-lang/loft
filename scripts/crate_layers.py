@@ -59,7 +59,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "api_diff", "api_surface", "arena", "base64", "bound_append", "btree", "build_phase",
         "byte_copy", "c_libs", "c_shim", "c_signature", "cache", "cache_gc", "calc",
         "call_frames", "cargo_layout", "compact", "components", "const_eval", "coroutine_host",
-        "coroutine_layout", "crash_report", "data", "data_ref", "data_store", "database",
+        "coroutine_layout", "crash_report", "cs_census", "data", "data_ref", "data_store", "database",
         "debug_token", "develop", "diagnostic_render", "diagnostics", "doc_catalogue",
         "doc_construct", "doc_render", "documentation", "engine_host", "exit_record",
         "exit_vector", "fault_log", "ffi_deliver", "file_access", "fixpoint", "fnref",
@@ -80,7 +80,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "stdlib_sources", "store", "store_budget", "store_census", "store_guard", "store_trace",
         "take_local", "text_calls", "text_null", "text_run", "timeout", "tls", "trace", "trie_db",
         "triggers", "tuple_links", "twins", "type_schema", "variables", "vec_copy", "vector",
-        "verify_self", "walks", "wasm", "wasm_assets", "web_browser", "web_bytes",
+        "verify_self", "vp_census", "walks", "wasm", "wasm_assets", "web_browser", "web_bytes",
         "wrapper_inline", "ws_handshake",
     ]),
     ("front", [

@@ -326,6 +326,14 @@ mod tests {
             "Write to read-only store",
             "P17-D7",
         ),
+        // Plan 236 value-or-place step 9 (value-or-place-build.md, VP-R9): a closure that
+        // assigns a scalar loop variable it captures reaches the call with a slot too small for
+        // a fn-ref; VP-R9 refuses the `=`, and the probe leaves this list when step 9 lands.
+        (
+            "value-or-place/f09_closure_writes_a_scalar_loop_variable.loft",
+            "fn_call_ref: fn_var=",
+            "VP-D9",
+        ),
     ];
 
     /// Replay `classify_source` over every `.loft` file in the repo. Each file

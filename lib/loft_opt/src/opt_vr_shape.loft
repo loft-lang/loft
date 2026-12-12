@@ -315,6 +315,7 @@ pub fn join_layout(a: integer, b: integer) -> integer {
 }
 
 // `value_shape`: the layout key `node`'s result positions carry, -1 when it is no value shape.
+#long "inherited"
 pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
   u = loop_shape::unspan(node);
   match u {

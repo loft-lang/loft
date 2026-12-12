@@ -90,8 +90,14 @@ SRC = os.path.join(ROOT, "src")
 # a rule a template enforces is cited THERE, once, and nowhere in `src/`.  Scanning `src/`
 # alone read `@FR-H-WriteNull` as unannotated while its one home carried the tag (2026-09-25).
 DEFAULT = os.path.join(ROOT, "default")
+# The loft-in-loft port is code that enforces the same rules (@PLN246 P1): its citations are
+# sites like the Rust ones, so `sites` lists them and `check` resolves them.
+# A library's `tests/` are guards, read as such by `coverage`; its `src/` is the code.
+PORT = [os.path.join(ROOT, d) for d in ("selfhost/src", "lib/loft_syntax/src", "lib/loft_ir/src",
+                                        "lib/loft_opt/src", "lib/loft_bgen/src",
+                                        "lib/loft_vm/src", "lib/loft_cgen/src")]
 CITE_DIRS = (os.environ["CITE_DIRS"].split(":")
-             if os.environ.get("CITE_DIRS") else [SRC, DEFAULT])
+             if os.environ.get("CITE_DIRS") else [SRC, DEFAULT] + PORT)
 # `.h` is the C backend's runtime (`src/c/*.h`): code the C emitter pastes into every program,
 # whose rule citations a `.rs`-only scan read as absent.
 CITE_EXTS = os.environ.get("CITE_EXTS", ".rs,.loft,.h").split(",")

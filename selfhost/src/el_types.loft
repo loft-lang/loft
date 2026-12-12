@@ -262,7 +262,7 @@ pub fn narrow_width(spec: ir::IntegerSpec) -> integer {
   if s == 1 || s == 2 { s } else { 0 }
 }
 
-// `i32` as an element (@PLN204): four bytes of the plain integer's range.  Its vector is NAMED
+// `i32` as an element (WIDTH32.md): four bytes of the plain integer's range.  Its vector is NAMED
 // as the plain integer's (`vector<integer>`, the library's wrapper) and laid out at stride 4,
 // with the `Int4` push, read and write.
 // A vector — at any depth of nesting — of a narrow integer (`vector<i32>`,
@@ -610,6 +610,7 @@ fn detach_type(t: ir::TypeT) -> ir::TypeT {
 }
 
 // The type node `n` resolved; `attach` false reads it with its dependency list set aside.
+#long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
     STy { at, name, member, args, elem_null, keys, deps, limit, not_null, assoc, nullable } => {
@@ -778,7 +779,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         return ir::TyIterator { step: step!, inner: ir::TyNull, keeps: keeps };
       }
-      // `sub_type`'s `reference` arm: a record `T` — in a struct field the POINTER (#328), the
+      // `sub_type`'s `reference` arm: a record `T` — in a struct field the POINTER (loft#328), the
       // marker dep selecting its 12-byte `DbRef` layout; anywhere else the record itself.
       if name == "reference" && member == "" && len(args) == 1 && !elem_null && len(keys) == 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
         inner = parse_type(e, args[0]);
@@ -1544,8 +1545,8 @@ pub fn hook(e: el::El, t: integer) -> integer {
 pub fn hook_of(e: el::El, t: integer, h: text) -> integer {
   nm = el::def(e, t).name;
   key = "t_{len(nm)}{nm}_{h}";
-  own = el::source_nr(e, el::def(e, t).source, key);
-  if own >= 0 { own } else { el::def_nr(e, key) }
+  own = ir::kept_hook(e.b.data, el::source_nr(e, el::def(e, t).source, key), t, -1);
+  if own >= 0 { own } else { ir::kept_hook(e.b.data, el::def_nr(e, key), t, -1) }
 }
 
 // `owns_droppable_walk`: a value of definition `t` holds a droppable — its own hook, a field's,

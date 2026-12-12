@@ -422,6 +422,7 @@ pub fn canonical_path(p: text) -> text {
 // `post_scope_lints` -> `sandbox` -> `store_records`) across up to `MAX_PEEL` error-peeling rounds
 // (`loft#1242`), evaluating `@EXPECT_ERROR` / `@EXPECT_WARNING` / `--deny-warnings` claims and
 // returning the closed `ir::Bundle` when runtime execution should proceed.
+#long "inherited"
 pub fn compile_bundle_with_diags(
   base: ir::Bundle,
   std: ir::Bundle,
@@ -704,6 +705,7 @@ fn display_cov_fn_name(raw: text) -> text {
   raw
 }
 
+#long "inherited"
 fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
   test_defs = discover_tests_mode(b, len(ann.user_args) > 0, sel, rep.is_script);
   if sel.has_filter && len(test_defs) == 0 && len(rep.outcomes) == 0 {

@@ -946,6 +946,7 @@ fn copy_attr(a: ir::Attribute) -> ir::Attribute {
 }
 
 // port: data.rs fn add_variant_fn
+#long "inherited"
 fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer {
   rec = len(b.data.definitions);
   d = b.data.definitions[of]!;

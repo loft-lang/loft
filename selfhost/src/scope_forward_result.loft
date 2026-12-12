@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/forward_result.rs` transcribed (`(R-ForwardResult)`): a returned local bound from
+// @PLN91 — `src/forward_result.rs` transcribed (`@FR-R-ForwardResult`): a returned local bound from
 // a call is built in the return buffer.  `buf = head(…, __ref_N); …; OpClearVector(rb);
 // OpAppendVector(rb, buf, _)` becomes `rb = head(…, rb); …` with `buf` read as `rb`, the delivery
 // pair and the hidden buffer's null guard gone.  Run by `scope_check::check` on the settled body,
-// after `(R-ExitVector)`, as `scopes::check` runs it.
+// after `@FR-R-ExitVector`, as `scopes::check` runs it.
 
 use ir;
 use scope_fn;
@@ -126,6 +126,7 @@ fn is_null_guard(b: ir::Bundle, v: ir::Node, h: integer) -> boolean {
 
 // port: forward_result.rs fn admit — the site, or null (a block that holds no candidate, or one
 // that declines).
+#long "inherited"
 fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, rb: integer) -> Site? {
   clear = -1;
   k = 0;

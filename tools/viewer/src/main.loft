@@ -134,6 +134,7 @@ fn route(req: server::Request) {
 
 // ── Page templates ───────────────────────────────────────────
 
+#long "inherited"
 fn page_landing() -> text {
     // ── Branch header (read tools/viewer/state/branch.json) ──
     body = "";
@@ -1034,6 +1035,7 @@ fn render_problems_row(line_n: integer) -> text {
 // trims all whitespace — fine for our use case).
 fn trim_str(s: text) -> text { s.trim() }
 
+#long "inherited"
 fn render_definition(tag: text, arr: JsonValue) -> text {
     if arr.kind() != "JArray" { return ""; }
     n = arr.len();

@@ -106,6 +106,7 @@ fn upgrade_of(x: Cx, w: W, tp: integer) {
 }
 
 // `store_native`: the natives over a whole store, `done` false for any other call.
+#long "inherited"
 pub fn store_native(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   if route == "n_store_persist_copy" && len(args) == 2 {

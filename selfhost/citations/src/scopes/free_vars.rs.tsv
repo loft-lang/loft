@@ -1,0 +1,4 @@
+uncarried	46
+port	selfhost/src/scope.loft
+port	selfhost/src/scope_drops.loft
+port	selfhost/src/scope_free_vars.loft

@@ -103,6 +103,7 @@ fn first_positive(v: vector<integer>) -> iterator<integer> {
   }
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Iterating with a for loop
   total = 0;

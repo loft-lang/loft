@@ -372,6 +372,7 @@ fn eval_const_syn_int(p: syntax::Syntax, idx: integer?, const_ints: vector<Param
 // Extract `capability` declarations, function `#cap` links, field capability links, and parameter
 // `#default` locks from the syntax arena (`p.nodes`), emitting compile errors for invalid links
 // (such as `#append` on a scalar field).
+#long "inherited"
 pub fn collect_syntax_caps(e: el::El, tree: integer) -> SyntaxCapInfo {
   info = SyntaxCapInfo { declared_groups: [], fn_caps: [], field_links: [], param_locks: [], const_ints: [] };
   p = e.p;
@@ -623,6 +624,7 @@ fn type_struct_names(b: ir::Bundle, tp: ir::TypeT, out: &vector<text>) {
 
 // Check syntax body of a designated sandboxed function for capability-gated host writes, reads,
 // `par(...)` / `parallel { ... }`, fn-ref values, and locked parameter overrides.
+#long "inherited"
 fn check_sandboxed_syn_body(
   e: el::El,
   b: ir::Bundle,

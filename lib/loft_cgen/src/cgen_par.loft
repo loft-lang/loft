@@ -272,6 +272,7 @@ pub fn par_native(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer)
 }
 
 // `par_queue(input, esz, _, threads, func, extras…, count)`.
+#long "inherited"
 fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   esz = cgen_fn::literal(w, args[1], "element size") ?? return none();
   d = cgen_fn::literal(w, args[4], "worker") ?? return none();

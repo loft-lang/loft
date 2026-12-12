@@ -32,6 +32,7 @@ use el_ex_deliver;
 use el_ex_into;
 use ir_same_read;
 
+#long "inherited"
 pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: integer, owned: ir::TypeT, may_alias: boolean = false) -> ir::Node? {
   if el_trace::on() {
     el_trace::route(e, "materialize_return_into");
@@ -663,7 +664,7 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
   if t is TyOptional {
     return true;
   }
-  // A view of a collection's element may be absent (`r = v[0]` past the end: `(N-Index)` types a
+  // A view of a collection's element may be absent (`r = v[0]` past the end: `@FR-N-Index` types a
   // constant index non-null, and an overrun is still null, `@FR-N-Road`) — except a loop's own
   // element, which the loop binds only to one that exists (`LOFT_NO_ELEMENT_VIEW_ABSENT` unset).
   if len(seen) > 0 && el_types::is_collection(el_types::base(t)) && !el_vars::was_loop_var(vars, seen[0]!) {
@@ -715,6 +716,7 @@ pub fn if_tail_params(e: el::El, vars: el_vars::Vars, code: ir::Node) -> vector<
 
 // `if_tail_params` with the binds the enclosing blocks made (`sets`), so a local arm — an `ncr`
 // temp (`h.ds[0]!`), a `??` temp (`__ncc_N`) — reads back to the parameter its bind views.
+#long "inherited"
 fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: vector<ir::Node>, in_arm: boolean) -> vector<integer>? {
   code = el_ir::unspan(spanned);
   // A body's block is read at its tail; a record literal's block is the arm itself, and so is a

@@ -28,13 +28,14 @@ use el_ex_format;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_name;
 use el_ex_into;
 use el_ex_builtin::*;
 use el_diag;
 use diagnostics;
 
+#long "inherited"
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
   // A `vector<T>?` field is built as its dense twin.
@@ -45,9 +46,6 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   match e.p.nodes[n] {
     SVecLit { items: its } => { items = its; },
     _ => {}
-  }
-  if el_ex_into::refuses_hooked_items(e, items) {
-    return null;
   }
   elm = -1;
   if len(items) > 0 {
@@ -83,7 +81,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     own = el_vars::create_unique(vars, "vec", ir::TyVector { inner: inner, dep: [] });
     el_vars::set_defined(vars, own);
     el_vars::depend(vars, elm, own);
-    el_ex_pattern::vector_of(e, inner);
+    el_ex_literal::vector_of(e, inner);
     db = el_vars::work_vec_db(vars, ir::TyReference { n: el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>"), dep: [] });
     el_vars::depend(vars, own, db);
     vars.own_buffer_hit = true;
@@ -102,14 +100,14 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     }
   }
   fnr = el_schema::field_nr(e, kt, fname);
-  push = el_ex_pattern::push_op(inner);
+  push = el_ex_literal::push_op(inner);
   if e.first_pass && elm >= 0 {
     vars.allocs += [v];
     // `new_record` on the first pass, before the struct has its layout, takes the element's
     // vector store type through `vector_of` — the order the schema numbers it in.
     ain = el_types::adopted(e, inner);
     avin = if el_ex_deliver::variant_parent(e, ain) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, ain), is_ref: true, dep: [] } } else { ain };
-    el_ex_pattern::vector_of(e, avin);
+    el_ex_literal::vector_of(e, avin);
   }
   ird = match el_types::adopted(e, inner) {
     TyReference { n } => if el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE { n } else { -1 },
@@ -204,7 +202,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: ird, dep: el_types::deps(el_vars::tp(vars, elm)) });
       if e.first_pass {
-        el_ex_pattern::first_pass_fields(e, vars, ird, fs);
+        el_ex_literal::first_pass_fields(e, vars, ird, fs);
         continue;
       }
       at = ir::NdVar { n: elm };
@@ -219,7 +217,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     // A variant literal of a struct-enum element (`PRaw { start: 7 }`) is built in the element
     // as a struct literal is, its `enum` field taking the variant's ordinal.
     sen = el_types::struct_enum_def(el_types::adopted(e, inner));
-    if !vars.hint_declined && sen >= 0 && elm >= 0 && el_ex_pattern::variant_literal(e, it) {
+    if !vars.hint_declined && sen >= 0 && elm >= 0 && el_ex_literal::variant_literal(e, it) {
       vfs: vector<integer> = [];
       vd = -1;
       match e.p.nodes[it] {
@@ -233,7 +231,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sen, dep: el_types::deps(el_vars::tp(vars, elm)) });
       if e.first_pass {
-        el_ex_pattern::first_pass_fields(e, vars, vd, vfs);
+        el_ex_literal::first_pass_fields(e, vars, vd, vfs);
         continue;
       }
       vat = ir::NdVar { n: elm };
@@ -259,7 +257,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       built += [true];
       continue;
     }
-    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_pattern::push_op(in2) != "" && elm >= 0 {
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_literal::push_op(in2) != "" && elm >= 0 {
       subs = match e.p.nodes[it] { SVecLit { items: si } => si, _ => [] };
       // (The inner literal takes an element temp of its own, as `parse_vector` gives every
       // nested literal — unused where its items are pushed.)
@@ -283,7 +281,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
           refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {type_kind(sx.tp)}");
           return null;
         }
-        nbody += [el::cl(e, el_ex_pattern::push_op(in2), el_ex_pattern::push_args(e, vars, in2, nat, sv!))];
+        nbody += [el::cl(e, el_ex_literal::push_op(in2), el_ex_literal::push_args(e, vars, in2, nat, sv!))];
       }
       xs += [ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + nbody + [el::cl(e, "OpFinishRecord", [r, nat, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])] }, ir::TyVoid)];
       built += [true];
@@ -294,7 +292,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       nat2 = ir::NdVar { n: elm };
       nb2: vector<ir::Node> = [el::cl(e, "OpSetInt4", [nat2, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if el_ex_place::vec_lit_len(e, it) > 0 {
-        vb2 = el_ex_pattern::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
+        vb2 = el_ex_literal::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
         if e.first_pass {
           continue;
         }
@@ -366,7 +364,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   if froot >= 0 && !el_vars::is_compiler_generated(vars, froot) && (el_convert::plain_scalar(el_types::base(inner)) || el_types::base(inner) is TyText) {
     froute4 = false;
     for fx in xs {
-      if el_ir::reads_var(fx.code, froot) && el_ex_pattern::hands_to_writer(e, fx.code, froot) {
+      if el_ir::reads_var(fx.code, froot) && el_ex_literal::hands_to_writer(e, fx.code, froot) {
         froute4 = true;
       }
     }
@@ -405,11 +403,11 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       continue;
     }
     if push != "" {
-      out += [el::cl(e, push, el_ex_pattern::push_args(e, vars, inner, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), x.code))];
+      out += [el::cl(e, push, el_ex_literal::push_args(e, vars, inner, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), x.code))];
     } else if el_types::base(inner) is TyText || elem_size(inner) == 2 {
       at = ir::NdVar { n: elm };
       out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
-      out += [el_ex_pattern::elem_write(e, inner, at, x.code)];
+      out += [el_ex_literal::elem_write(e, inner, at, x.code)];
       out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
     } else if ird >= 0 && (el::def(e, ird).def_type == el::DT_STRUCT || el::def(e, ird).def_type == el::DT_ENUM_VALUE) {
       // `new_record` for a record item that is no literal: the element made in the field's
@@ -502,7 +500,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   // (`build_vector_list`'s `vector_of`), which registers it once the layout exists.
   if keyed && !e.first_pass && len(items) > 0 {
     vin = if el_ex_deliver::variant_parent(e, inner) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, inner), is_ref: true, dep: [] } } else { inner };
-    el_ex_pattern::vector_of(e, vin);
+    el_ex_literal::vector_of(e, vin);
   }
   out
 }
@@ -550,6 +548,7 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
 // names the instance its field values bind: each type variable, in header order, takes the
 // first field whose declared type mentions it and whose value resolves it (`resolve_type_var`),
 // and the instance is minted (`instance_def`).
+#long "inherited"
 pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }, base: integer? = null) -> integer {
   if d < 0 {
     return -1;
@@ -774,7 +773,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
       return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });
     }
   }
-  el_ex_pattern::name_fields(e, d, fields);
+  el_ex_literal::name_fields(e, d, fields);
   // A variant's literal is built in a buffer of its enum, the type every position it stands in
   // expects of it (`parse_object`'s expected type).
   wt = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
@@ -786,7 +785,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
 // declaration expects of a variant (`parse_object`'s expected type) — answering the buffer.
 pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, wt: ir::TypeT, rebind_dest: integer = -1) -> Ex {
   if e.first_pass {
-    el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    el_ex_literal::first_pass_fields(e, vars, d, fields);
     return ex(ir::NdNull, ir::TyReference { n: d, dep: [] });
   }
   w = el_vars::work_ref_p2(vars, wt);
@@ -1021,6 +1020,7 @@ pub fn closure_lambda_at(e: el::El, vars: el_vars::Vars, n: integer) -> integer 
 // record IN PLACE in that child slot (`OpChildRec`, the record the host's), writes the captures
 // straight into it and then the function's number.  Carried for plain scalar captures and one
 // lambda per field; a union of lambdas and a record or collection capture are refused by name.
+#long "inherited"
 pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: text, r: ir::Node, ld: integer, val: ir::Node, ft: ir::TypeT, replaces: boolean) -> ir::Node? {
   a = attr_nr(el::def(e, hd), fname);
   if a < 0 || ld < 0 {
@@ -1189,16 +1189,33 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
   e.b.data.definitions[b].closure_record = union;
 }
 
+// `@FR-L-CapOwn` (loft#2886): a slot belongs to ONE frame, the function whose body builds the
+// record — whether a capture is owned or borrowed is that frame's verdict, and the record's one
+// cascade reads it per slot.  So a name `into` already holds for another frame gets a slot of
+// its own, `f<frame>__<name>` (`capture_slot` finds it from the lambda's frame); lambdas of one
+// frame share the name's slot.  A name held as another type in the same frame gets
+// `<name>__<lambda>`.
 fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer) {
+  frame = el::lambda_frame(e, lambda);
   for fa in el::def(e, from).attributes {
     at = attr_nr(el::def(e, into), fa.name);
     slot = fa.name;
-    if at >= 0 {
+    sf = el::slot_frame(e, into, fa.name);
+    other_frame = at >= 0 && frame >= 0 && sf >= 0 && sf != frame && env_variable("LOFT_NO_FRAME_CAPTURE_SLOTS") == null;
+    if other_frame {
+      framed = "f{frame}__{fa.name}";
+      fat = attr_nr(el::def(e, into), framed);
+      if fat >= 0 && (el::def(e, into).attributes[fat]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
+        continue;
+      }
+      slot = if fat < 0 { framed } else { "{fa.name}__{lambda}" };
+    } else if at >= 0 {
       if (el::def(e, into).attributes[at]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
         continue;
       }
       slot = "{fa.name}__{lambda}";
     }
+    e.union_slot_frames += [el::SlotFrame { rec: into, slot: slot, frame: frame }];
     na = el::attribute(slot, fa.typedef[0] ?? ir::TyVoid);
     na.value_const = fa.value_const;
     e.b.data.definitions[into].attributes += [na];
@@ -1409,6 +1426,7 @@ pub fn member(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: t
   if call { el_ex_call::width32_call_result(e, x) } else { x }
 }
 
+#long "inherited"
 fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false, kept: boolean = true) -> Ex {
   if re == null {
     el::refuse(e, "a method call: {name}");
@@ -1692,7 +1710,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
   }
   // A field of a record that may be null (`x: S?`) may be null too — unless a guard proved
-  // the record present here (`(N-Guard)`).  (A guarded PROJECTION — `b.mid != null` — is
+  // the record present here (`@FR-N-Guard`).  (A guarded PROJECTION — `b.mid != null` — is
   // narrowed on the second pass alone, as Rust's `narrowed_non_null_exprs` is: an inferred local
   // keeps the `τ?` its first-pass read gave it, a block tail reads `τ`.)
   proven = match el_ir::unspan(slot_code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(slot_code)) };
@@ -1724,6 +1742,7 @@ fn first_variant_with(e: el::El, ed: integer, name: text) -> integer {
   -1
 }
 
+#long "inherited"
 pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text) -> Ex {
   owning: vector<integer> = [];
   total = 0;
@@ -1760,7 +1779,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       // only some variants declare, or at several offsets, reads the place again per test: not
       // carried.)
       proot = place_root(e, place);
-      // `(N-Chain)`'s per-link `?` (`e?.n`) is `(N-Default)`: the value, or the type's empty record
+      // `@FR-N-Chain`'s per-link `?` (`e?.n`) is `@FR-N-Default`: the value, or the type's empty record
       // where it is absent — no place, so it is read once, at the first declaring variant's
       // offset, its tag unchecked (`advice[variant-field-unchecked]` says so).
       // (On the first pass the discharge is not built yet: its receiver reads as no code.)
@@ -1884,7 +1903,7 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
 // `parse_field`'s chain hold: a record a field step reads out of something that is no variable,
 // borrowing nothing (a call's fresh result), is held in a work ref when the chain goes on
 // (`more`), so its store is freed at scope end.  A member that owns a droppable, read straight
-// off a user call's record, is then a view of that record (`call_member_view`, `(H-Elide)`);
+// off a user call's record, is then a view of that record (`call_member_view`, `@FR-H-Elide`);
 // any other is copied into the work ref (`inline ref copy`), borrowing it.  A step that ends
 // the chain is held only where its member owns a droppable (D-heap-3): copied, borrowing
 // nothing, so the site that consumes it owns the copy.
@@ -1919,7 +1938,7 @@ pub fn chain_hold(e: el::El, vars: el_vars::Vars, x: Ex, more: boolean) -> Ex {
 }
 
 // A member of a call result handed on as an argument is read where it lives: the argument
-// binds without copying (`(F-ParamHeap)`), so the copy a terminal step made (`chain_hold`) is
+// binds without copying (`@FR-F-ParamHeap`), so the copy a terminal step made (`chain_hold`) is
 // replaced by the view (`call_member_view`).
 pub fn argument_view(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   if e.first_pass {
@@ -1979,6 +1998,7 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
 // (`work_refs`), then each place assigned its member (`tmp.i`) as a plain `=` assigns it — a
 // name bound or rebound, `_` a fresh `_discard_N`.  A nullable or record-laid tuple, a place that
 // is not a bare name, and a member that is not a plain scalar are refused by name.
+#long "inherited"
 pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer>, rhs: integer?) -> Ex {
   if rhs == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -1989,6 +2009,8 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     for pl in places {
       pnm = match e.p.nodes[pl] { SName { name: pn } => pn, _ => "" };
       pre_vars += [binding_var(e, vars, pnm)];
+      // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
+      el_ex_assign::refuse_param_assign(e, vars, e.at, pl);
     }
   }
   outer_boxed = vars.boxed_tuple_at;
@@ -2206,7 +2228,7 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
 // A call through a local or parameter holding a function (`fn_ref[v](…)`, `Value::CallRef`):
 // each argument converted to the function type's parameter; typed by its result.  A named
 // argument and a wrong count are refused by name.
-// `parse_call_ref`'s capture arm (P215, loft#1869): in a lambda, a call through a function value
+// `parse_call_ref`'s capture arm (@P215, loft#1869): in a lambda, a call through a function value
 // it CAPTURED reads its placeholder from the closure record first — the number and the closure
 // half (`fn_ref_field_read`) — the placeholder a view of the record (`depending(__closure)`),
 // in a "captured_fn_ref_call" block.
@@ -2239,6 +2261,7 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   ex(el_ir::v_block([el_ir::v_set(v, load), r.code], r.tp, "captured_fn_ref_call"), r.tp)
 }
 
+#long "inherited"
 fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>) -> Ex {
   ft = el_types::base(el_vars::tp(vars, v));
   pts: vector<ir::TypeT> = [];
@@ -2513,7 +2536,7 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
   }
 }
 
-// `argument_hint`'s vector half (`seeds_vector_hint`, #432): a non-empty `[…]` argument is built
+// `argument_hint`'s vector half (`seeds_vector_hint`, loft#432): a non-empty `[…]` argument is built
 // at the element type parameter `i` of the hinting definition `d` declares — known all through
 // and not a type variable.  Unknown where nothing seeds it.
 pub fn argument_element_hint(e: el::El, d: integer, i: integer, node: integer) -> ir::TypeT {
@@ -2563,12 +2586,12 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
       match el_types::base(pt) {
         TyVector { inner: hi } => {
           if !over_type_var(e, hi) && !el_types::is_unknown(hi) {
-            return el_ex_pattern::vector_value(e, vars, node, elem: hi).x;
+            return el_ex_literal::vector_value(e, vars, node, elem: hi).x;
           }
         },
         _ => {}
       }
-      return el_ex_pattern::vector_value(e, vars, node, hinted: false).x;
+      return el_ex_literal::vector_value(e, vars, node, hinted: false).x;
     }
     // (A literal handed to a parameter that names no element — a template's `vector<T>` —
     // keeps its element temp bare: `unique_elm_var`'s `parent_tp` has no content.)
@@ -2602,11 +2625,11 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
   // `parse_vector` builds a hinted one: its store numbers before the next argument's literal.)
   if match e.p.nodes[node] { SVecLit { items: eis } => len(eis) == 0, _ => false } && !el_types::is_unknown(elem) {
     evt = ir::TyVector { inner: elem, dep: [] };
-    enode = el_ex_pattern::empty_literal_to(e, vars, evt, lit: node);
+    enode = el_ex_literal::empty_literal_to(e, vars, evt, lit: node);
     etp = match enode { NdBlock { block: ebk } => ebk[0].result[0] ?? evt, _ => evt };
     return ex(enode, etp);
   }
-  el_ex_pattern::vector_value(e, vars, node, elem: elem).x
+  el_ex_literal::vector_value(e, vars, node, elem: elem).x
 }
 
 // `Parser::parse_call` of a bare function name: the arguments read in order, then the
@@ -2628,6 +2651,7 @@ pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?,
   el_ex_call::width32_call_result(e, call_expression_inner(e, vars, at, f, args))
 }
 
+#long "inherited"
 fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer?, args: vector<integer>) -> Ex {
   name = "";
   // A qualified `lib::f(…)` reaches the library's own definitions alone (`Parser::parse_var`'s
@@ -3338,6 +3362,7 @@ pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) 
 // `_store_target_N`, taken over by the reported null where the place is absent or locked; a
 // narrow integer write whose VALUE may not fit is computed into `_store_value_N`, its range
 // guard reading that.  A statement that writes no place is refused by name (Rust reports it).
+#long "inherited"
 pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer) -> ir::Node {
   arm = el_ex_assign::parse_block(e, vars, orelse, "else", ir::TyVoid).code;
   // (`flatten_inserts`: a nested `Insert` — a compound store's `__place` binding in front of an
@@ -3749,7 +3774,7 @@ pub fn null_transparent(e: el::El, vars: el_vars::Vars, call: ir::Node, types: v
     NdCall { def_nr, args: a } => { d = def_nr; args = a; },
     _ => { return ex(spanned, opt); }
   }
-  // `(F-Args)`: the held arguments run before the call, so an argument AHEAD of the last
+  // `@FR-F-Args`: the held arguments run before the call, so an argument AHEAD of the last
   // nullable one is held too, in its place in the order — a text in a pass-2 work text (the
   // answer may view it), anything else in a `__ntp_N`; held, not tested.  A variable or a
   // literal reads alike anywhere and stays.
@@ -3792,7 +3817,7 @@ pub fn null_transparent(e: el::El, vars: el_vars::Vars, call: ir::Node, types: v
   ex(el_ir::v_block(sets, opt, "null_transparent"), opt)
 }
 
-// `vector_hint` (#432): a bare non-empty `[…]` argument is built at its PARAMETER's element
+// `vector_hint` (loft#432): a bare non-empty `[…]` argument is built at its PARAMETER's element
 // type, so a `vector<u8>` parameter gets a byte-stride literal.  The arguments here are
 // elaborated before the callee is known, so a literal whose parameter's element is one a
 // literal does not infer — a narrow integer, a `single` — is refused by name, unless the literal
@@ -3926,6 +3951,7 @@ fn field_path_of_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: integer, name: text, args: vector<integer>) -> Ex {
   // (A tagged `__nullable<S>` slot receiver — a `vector<S?>` element, an `S?` field — is read as
   // the `S?` it holds (`read_through_tag`): the overload set selects on that.)
@@ -4118,7 +4144,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   c = r!;
   // `@FR-N-Chain`: a method on a receiver that may be absent may answer absent too — unless a
-  // guard proved the receiver present here (`(N-Guard)`).
+  // guard proved the receiver present here (`@FR-N-Guard`).
   proven = match el_ir::unspan(x.code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(x.code)) };
   if (orig_opt || x.tp is TyOptional || is_nullable_wrapper(e, x.tp)) && !proven && chain_lifts(e, c.tp) {
     c.tp = ir::TyOptional { inner: c.tp };
@@ -4216,6 +4242,7 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
   -1
 }
 
+#long "inherited"
 pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1) -> integer {
   // A standard-library operator called by its name (`OpAbsInt(x)`) is registered under it
   // (`Data::add_op`).
@@ -4425,6 +4452,7 @@ pub struct Binding { pub vars: vector<integer>, pub types: vector<ir::TypeT>, pu
 
 // Each type variable of `p` bound to the part of `a` it stands for, in the order the variables
 // first appear; a second meeting must agree, and a shape the two do not share fails the bind.
+#long "inherited"
 pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
   // A `&` link argument or parameter binds on the referent shape (`@FR-F-ParamRef`, `@FR-G-Mono`).
   match a {
@@ -4843,7 +4871,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       }
       // A vector write's triplet, a collection format and a liveness test over the variable are
       // rewritten per instance (`rewrite_generic_vector_writes`,
-      // `retarget_parametric_vector_format`, P239): not carried.
+      // `retarget_parametric_vector_format`, @P239): not carried.
       w = cd.name;
       // (`writes`: the instance rewrites a vector write's triplet itself.)
       // (An append's element row is retargeted with the other rows.)

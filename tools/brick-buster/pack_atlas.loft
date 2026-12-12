@@ -21,6 +21,7 @@ PACK_BASE = "assets/bb";
 PAGE_NAME = "atlas";
 PAGE_BLOB = "page/atlas";
 
+#long "inherited"
 fn build_atlas() -> graphics::Canvas {
   // 4x5 grid, 32x32 per cell = 128x160
   // Row 0: small icons for brick overlay

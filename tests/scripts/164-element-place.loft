@@ -305,6 +305,7 @@ fn census_records() -> integer {
   cr_n
 }
 
+#long "inherited"
 fn main() {
   // g1: 3 points, totp 9; the element holds them and its nested record.
   s1 = Sc { ops: [], seen: 0 };

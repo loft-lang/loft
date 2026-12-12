@@ -1,0 +1,268 @@
+# Rust files with no register (runtime / host / not ported), and port files no Rust file
+# stands behind (free text): plan 246 § The register, R3.
+src/android.rs	host
+src/api_diff.rs	host
+src/api_surface.rs	host
+src/app_files.rs	host
+src/arena.rs	runtime
+src/base64.rs	runtime
+src/bin/loft-components.rs	host
+src/bin/loft-dap.rs	host
+src/bin/loft-keygen.rs	host
+src/bin/loft-lsp.rs	host
+src/btree.rs	runtime
+src/build_phase.rs	host
+src/c/bodies.rs	not ported
+src/c/body/apart_value.rs	not ported
+src/c/component.rs	host
+src/c/hosted.rs	host
+src/c/tls.rs	host
+src/c/units.rs	host
+src/c/wide_ledger.rs	not ported
+src/c_call.rs	host
+src/c_driver.rs	host
+src/c_shim.rs	host
+src/cache.rs	host
+src/cache_gc.rs	host
+src/call_frames.rs	runtime
+src/cargo_layout.rs	host
+src/compiled_stdlib.rs	host
+src/components.rs	host
+src/copy_manifest.rs	host
+src/coroutine_host.rs	host
+src/crash_report.rs	host
+src/cs_census.rs	host
+src/ctor_shape.rs	not ported
+src/data_ref.rs	runtime
+src/data_store.rs	runtime
+src/database/field_groups.rs	runtime
+src/database/image_sound.rs	runtime
+src/database/journal.rs	runtime
+src/database/layout_parse.rs	runtime
+src/database/lazy.rs	runtime
+src/database/loft_file.rs	runtime
+src/database/rebase.rs	runtime
+src/database/release.rs	runtime
+src/database/search.rs	runtime
+src/database/snapshot.rs	runtime
+src/database/spans.rs	runtime
+src/database/sql_query.rs	runtime
+src/database/sql_source.rs	runtime
+src/database/upgrade.rs	runtime
+src/database/upgrade_map.rs	runtime
+src/debug_token.rs	host
+src/debugger.rs	host
+src/develop.rs	host
+src/diagnostic_render.rs	not ported
+src/doc_catalogue.rs	host
+src/doc_construct.rs	host
+src/doc_render.rs	host
+src/doc_site.rs	host
+src/documentation.rs	host
+src/effect_confined.rs	not ported
+src/engine_host.rs	host
+src/enum_place.rs	not ported
+src/esp_app.rs	host
+src/esp_width64.rs	host
+src/extensions.rs	host
+src/fault_log.rs	host
+src/ffi_deliver.rs	runtime
+src/file_access/emulated.rs	host
+src/file_access/guard.rs	host
+src/file_access/mod.rs	host
+src/file_access/path.rs	host
+src/fix_apply.rs	host
+src/fixpoint.rs	not ported
+src/fs_ops.rs	runtime
+src/fuzz_keyed.rs	host
+src/fuzz_oracle.rs	host
+src/fxhash.rs	runtime
+src/gendoc.rs	host
+src/git_query.rs	host
+src/hash.rs	runtime
+src/host.rs	host
+src/host_abi.rs	host
+src/host_imports.rs	host
+src/host_print.rs	runtime
+src/html_embed.rs	host
+src/html_fonts.rs	host
+src/install.rs	host
+src/integrity.rs	host
+src/interp.rs	not ported
+src/ir_node.rs	not ported
+src/ir_schema.rs	not ported
+src/json.rs	runtime
+src/layout_schema.rs	not ported
+src/leaf_shape.rs	not ported
+src/ledger.rs	host
+src/lib.rs	not ported
+src/lib_ids.rs	not ported
+src/lib_placement.rs	host
+src/lib_placement/arena.rs	host
+src/lib_placement/dispatch.rs	host
+src/lib_placement/wire.rs	host
+src/libscan.rs	host
+src/lifetime_check.rs	not ported
+src/limits.rs	runtime
+src/live_control.rs	host
+src/live_dispatch.rs	host
+src/live_rebuild.rs	host
+src/live_reload.rs	host
+src/lockfile.rs	host
+src/logger.rs	host
+src/loop_kernels.rs	runtime
+src/lower/mod.rs	not ported
+src/lower/switches.rs	not ported
+src/lsp.rs	host
+src/manifest.rs	host
+src/migrate_long.rs	host
+src/mmap_file.rs	runtime
+src/native_adopt.rs	host
+src/native_artifact.rs	host
+src/native_bind.rs	host
+src/native_build.rs	host
+src/native_gate.rs	host
+src/native_utils.rs	host
+src/net.rs	host
+src/net_profile.rs	host
+src/null_census.rs	host
+src/op_census.rs	host
+src/op_layout.rs	not ported
+src/ops/number_text.rs	runtime
+src/opt/attrs.rs	not ported
+src/opt/laps.rs	not ported
+src/opt/ledger_sites.rs	not ported
+src/opt/mod.rs	not ported
+src/opt/native_key.rs	not ported
+src/ownership_cfg.rs	not ported
+src/package.rs	host
+src/package_layout.rs	host
+src/page_metrics.rs	host
+src/paged_reader.rs	runtime
+src/par_pool.rs	runtime
+src/parallel.rs	runtime
+src/parallel_natives.rs	runtime
+src/parser/abstract_alias.rs	not ported
+src/parser/advice.rs	not ported
+src/parser/arm_join.rs	not ported
+src/parser/call_args.rs	not ported
+src/parser/closure_flow.rs	not ported
+src/parser/condition_facts.rs	not ported
+src/parser/exposed_write.rs	not ported
+src/parser/fit.rs	not ported
+src/parser/forward_links.rs	not ported
+src/parser/generic_writes.rs	not ported
+src/parser/h5_changed_source_tests.rs	host
+src/parser/head_cells.rs	not ported
+src/parser/hints.rs	not ported
+src/parser/match_expr.rs	not ported
+src/parser/match_repetition.rs	not ported
+src/parser/match_sequences.rs	not ported
+src/parser/method_calls.rs	not ported
+src/parser/nullable_slots.rs	not ported
+src/parser/packages.rs	not ported
+src/parser/parallel.rs	not ported
+src/parser/passes.rs	not ported
+src/parser/place_values.rs	not ported
+src/parser/places.rs	not ported
+src/parser/plan86_admission_tests.rs	host
+src/parser/plan86_nesting_guard_tests.rs	host
+src/parser/plan86_reachable_set_tests.rs	host
+src/parser/plan86_sandbox_designation_tests.rs	host
+src/parser/suggest.rs	not ported
+src/parser/type_intrinsics.rs	not ported
+src/parser/visibility.rs	not ported
+src/placement.rs	host
+src/platform.rs	host
+src/platform_census.rs	host
+src/platform_process.rs	host
+src/platform_process_guard.rs	host
+src/png_store.rs	runtime
+src/process_run.rs	host
+src/profiler.rs	host
+src/radix_db.rs	runtime
+src/radix_db/paged.rs	runtime
+src/radix_db/pages.rs	runtime
+src/radix_tree.rs	runtime
+src/registry.rs	host
+src/registry_advisories.rs	host
+src/registry_cache.rs	host
+src/registry_index.rs	host
+src/registry_keys.rs	host
+src/registry_signing.rs	host
+src/repl.rs	host
+src/repl_doc.rs	host
+src/resolution.rs	not ported
+src/resolution_scope.rs	not ported
+src/rewrite_census.rs	host
+src/rpc.rs	host
+src/runtime_error.rs	runtime
+src/scopes/by_index.rs	not ported
+src/scopes/leak_check.rs	not ported
+src/scopes/link_reaim.rs	not ported
+src/scopes/par_safety.rs	not ported
+src/scopes/text_return_check.rs	not ported
+src/scopes/view_walk/write_back.rs	not ported
+src/self_update.rs	host
+src/serve.rs	host
+src/ship_tier.rs	host
+src/siphash.rs	runtime
+src/slot_alias.rs	not ported
+src/source_name.rs	host
+src/spatial.rs	runtime
+src/stack.rs	runtime
+src/stack_census.rs	host
+src/stack_verify.rs	not ported
+src/startup_cache.rs	host
+src/state/handover.rs	runtime
+src/state/hosted_verify.rs	host
+src/stdlib_ops.rs	runtime
+src/stdlib_sources.rs	not ported
+src/store/dump.rs	runtime
+src/store/layout.rs	runtime
+src/store_budget.rs	runtime
+src/store_census.rs	host
+src/store_guard.rs	runtime
+src/store_trace.rs	host
+src/text_null.rs	runtime
+src/timeout.rs	host
+src/tls.rs	host
+src/trace.rs	host
+src/trie_db.rs	runtime
+src/triggers.rs	host
+src/tuple_links.rs	not ported
+src/twins.rs	not ported
+src/type_schema.rs	not ported
+src/variables/validate.rs	not ported
+src/verify_self.rs	host
+src/walks.rs	runtime
+src/wasm.rs	host
+src/wasm_assets.rs	host
+src/wasm_debug.rs	host
+src/wasm_entry.rs	host
+src/wasm_gl.rs	host
+src/wasm_threads.rs	host
+src/web_browser.rs	host
+src/web_bytes.rs	host
+src/ws_handshake.rs	host
+lib/loft_bgen/src/bgen_yield.loft	a part of the bytecode writer, a yield; its sources are linked when P3 reads it
+lib/loft_bgen/src/loft_bgen.loft	port only: the package entry
+lib/loft_cgen/src/loft_cgen.loft	port only: the package entry
+lib/loft_ir/src/load.loft	port only: a program image opened as the compiler's IR records
+lib/loft_ir/src/loft_ir.loft	port only: the package entry
+lib/loft_opt/src/loft_opt.loft	port only: the package entry
+lib/loft_syntax/src/loft_syntax.loft	port only: the package entry
+lib/loft_vm/src/fill.loft	generated from the #loft operator templates in default/*.loft
+lib/loft_vm/src/fill_run.loft	port only: one run-image definition called through the generated operator table
+lib/loft_vm/src/loft_vm.loft	port only: the package entry
+lib/loft_vm/src/native_names.loft	port only: the standard library's native symbol table
+lib/loft_vm/src/native_table.loft	port only: a plain program's natives by OpStaticCall number
+selfhost/src/el_diag.loft	an elaborator part: front-end diagnostics, whose Rust spreads over src/parser/; its sources are linked when P3 reads it
+selfhost/src/el_ex_append.loft	an elaborator part split out of el_ex_place.loft; its sources are linked when P3 reads it
+selfhost/src/el_ex_builtin.loft	an elaborator part: the built-in calls the elaborator writes; its sources are linked when P3 reads it
+selfhost/src/el_ex_parallel.loft	an elaborator part: the parallel expression; its sources are linked when P3 reads it
+selfhost/src/el_ex_proof.loft	an elaborator part: narrowing proofs; its sources are linked when P3 reads it
+selfhost/src/front_bundle.loft	port only: the bundle a program runs from when its definitions are the loft front end's
+selfhost/src/frontend.loft	port only: the loft front end as one call, source text to bundle
+selfhost/src/lil_test.loft	port only: the loft-in-loft test runner
+selfhost/src/run_image.loft	port only: run-image setup for the loft runner

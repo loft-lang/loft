@@ -542,7 +542,7 @@ fn all_sum_ok(b: ir::Bundle, code: ir::Node, lp: ir::Block, nodes: vector<ir::No
   good
 }
 
-// `sum_ranged`: does `(R-Range)` prove every update of `v` in the loop plain?
+// `sum_ranged`: does `@FR-R-Range` prove every update of `v` in the loop plain?
 fn sum_ranged(x: Cx, w: W, lp: ir::Block, v: integer) -> boolean {
   count = [0];
   open = [0];
@@ -688,7 +688,7 @@ pub fn sticky_update(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) -
       } else {
         return false
       };
-      // An update `(R-Range)` proves cannot fault is that rule's: plain, no flag.
+      // An update `@FR-R-Range` proves cannot fault is that rule's: plain, no flag.
       if range_proves(x, w, name, args) {
         return false;
       }
@@ -842,7 +842,7 @@ fn checked_chain(nodes: vector<SpecNode>, at: integer) -> text {
   "{f}(cx, {checked_chain(nodes, n.lhs)}, {checked_chain(nodes, n.rhs)})"
 }
 
-// `chain_admitted`: does `(R-GuardedChain)` own an operator of the chain under `v`?
+// `chain_admitted`: does `@FR-R-GuardedChain` own an operator of the chain under `v`?
 fn chain_admitted(x: Cx, w: W, v: ir::Node) -> boolean {
   if w.vf && has_plain_mark(v) {
     return true;
@@ -1256,6 +1256,7 @@ struct Guard {
 
 // `chain_guard`: the guard of counted loop `lp`, written before it — or null: no chain, one
 // admitted operator, a nested loop whose seed or end is not a leaf, or the release-pass probe.
+#long "inherited"
 fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
   if w.gen_elem != "" || (env_variable("LOFT_RELEASE_PASS_PROBE") ?? "0") != "0" || (env_variable("LOFT_NO_GUARDED_CHAIN") ?? "0") != "0" {
     return null;
@@ -1975,6 +1976,7 @@ fn loop_copy(x: Cx, w: W, lp: ir::Block, ind: integer) {
 // buffer's, the pairs to test at run time (`tests`, `[param, buffer, …]`) and the pairs the
 // tested copy may assume apart (`pairs`).  False for a loop that gains nothing, cannot be copied
 // (a `yield`, a `par`, a function-value call), or under `LOFT_NO_DISTINCT_VERSION=1`.
+#long "inherited"
 fn distinct_version(x: Cx, w: W, lp: ir::Block, tests: &vector<integer>, pairs: &vector<integer>) -> boolean {
   if cgen_transient::lean(w) || (env_variable("LOFT_NO_DISTINCT_VERSION") ?? "0") != "0" || !opt_facts::enabled() || len(w.facts.assumed) > 0 {
     return false;

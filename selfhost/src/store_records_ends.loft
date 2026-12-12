@@ -13,6 +13,7 @@ use store_records_state::*;
 use store_records_pairs;
 use store_records_shapes;
 
+#long "inherited"
 pub fn bind_var(r: Run, st: State, v: integer, val_in: Val) {
   f = r.b.data.definitions[r.d_nr]!.variables;
   val = if v >= 0 && v < len(f.variables) && is_scalar_tp(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
@@ -148,6 +149,7 @@ pub fn end_var(r: Run, st: State, v: integer, how: text, report: boolean) {
   end_only(r, st, v, how, report, false, []);
 }
 
+#long "inherited"
 pub fn end_only(r: Run, st: State, v: integer, how: text, report: boolean, has_only: boolean, only: vector<integer>) {
   next_s0: vector<SInfo> = [];
   for info0 in st.stores {
@@ -369,6 +371,7 @@ fn slot_srcs_put(m: vector<StoreSlotSrcs>, sk: integer, at: integer, src: intege
   out
 }
 
+#long "inherited"
 pub fn hold_slot(r: Run, st: State, w: integer, off: integer?, value: Val, src: integer?) {
   uncover_all(st, value.pts);
   recs = stores_of(state_pts(st, w));
@@ -595,6 +598,7 @@ struct SoleSlots {
   offs: vector<integer>,
 }
 
+#long "inherited"
 pub fn end_slots(r: Run, st: State, w: integer, how: text) {
   held: vector<integer> = [];
   if how == "its cascade" {
@@ -806,6 +810,7 @@ pub fn end_held(r: Run, st: State, x: integer, held: vector<integer>) {
   }
 }
 
+#long "inherited"
 pub fn hand_on(st: State, val: Val) {
   uncover_all(st, val.pts);
   single = len(val.pts) == 1;

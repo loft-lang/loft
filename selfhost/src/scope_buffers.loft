@@ -60,6 +60,7 @@ pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
 // inner-scoped local adopts (`witness_buffer`) is minted once per activation and refilled,
 // minted lazily in front of its uses (`@FR-O-LazyBuffer`).  `code` is the body with its head
 // inits; answers the rewritten body.
+#long "inherited"
 pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   ops: vector<ir::Node> = [];
   match code {

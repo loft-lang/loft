@@ -869,7 +869,7 @@ pub fn view_of(p: DvPlan, b: ir::Bundle, d: integer, rec: ir::Node) -> integer {
   if t < 0 { -1 } else { view_type(p, t) }
 }
 
-// A text run's guarded read, as `(R-TextRun)` writes it (`text_run`): the value of a text field
+// A text run's guarded read, as `@FR-R-TextRun` writes it (`text_run`): the value of a text field
 // set `{ if g { w = text_from_byte_range(b, lo, hi) } else { … }; w }`.
 pub struct TextRun {
   pub ok: boolean,

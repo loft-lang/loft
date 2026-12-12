@@ -1051,21 +1051,16 @@ pub fn copy_observed(data: &Data, t: &Type) -> bool {
     data.type_owns_droppable_anywhere(t) || copy_reach(data, t).leases
 }
 
-/// A type's own `OpCopy` hook, or `u32::MAX` — resolved the way [`Data::drop_hook_nr`] resolves
-/// `OpDrop`: through the type's own source first, so a library's private hook is found for its
-/// own type.
+/// A type's own `OpCopy` hook, or `u32::MAX` — resolved as [`Data::drop_hook_nr`] resolves
+/// `OpDrop`, by [`Data::type_hook`]: the type's own source first, so a library's private hook
+/// is found for its own type, and never a hook of another type that has the same name.
 #[must_use]
 pub fn copy_hook_nr(data: &Data, type_def: u32) -> u32 {
     if type_def == u32::MAX || type_def as usize >= data.definitions() as usize {
         return u32::MAX;
     }
-    let def = data.def(type_def);
-    let key = Data::mangle_method(def.name(), Data::COPY_KEY);
-    let nr = data.source_nr(def.source, &key);
-    if nr != u32::MAX {
-        return nr;
-    }
-    data.def_nr(&key)
+    let key = Data::mangle_method(data.def(type_def).name(), Data::COPY_KEY);
+    data.type_hook(type_def, &key)
 }
 
 /// What a copy of a value of type `t` meets inside it, at any depth.

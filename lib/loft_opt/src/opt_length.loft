@@ -810,6 +810,7 @@ fn lockstep_twins(b: ir::Bundle, d: ir::Definition, code: ir::Node, v: integer) 
 }
 
 // `own_length_locals`: (length local, vector) pairs flat — `[n0, v0, n1, v1, …]`.
+#long "inherited"
 pub fn own_length_locals(b: ir::Bundle, vd: integer) -> vector<integer> {
   out: vector<integer> = [];
   if (env_variable("LOFT_NO_LENGTH_LOCAL") ?? "0") != "0" {

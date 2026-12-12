@@ -1575,6 +1575,7 @@ fn field_of_v(cx: LoopCx, n: ir::Node) -> vector<integer> {
 }
 
 // port: place_result.rs fn LoopCx::node
+#long "inherited"
 fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
   node = scope_fn::unspan(node0);
   match node {

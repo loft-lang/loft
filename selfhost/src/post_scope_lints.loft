@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — post-scope diagnostics and lints (`src/use_analysis.rs::post_scope_lints`,
-// `src/lease.rs`, `src/spent.rs`), checking `(H-Copy-Refuse)`, `(H-Spent)`, `lost-write`, and
+// `src/lease.rs`, `src/spent.rs`), checking `@FR-H-Copy-Refuse`, `@FR-H-Spent`, `lost-write`, and
 // `#superseded` steer diagnostics over the settled program definitions.
 
 use ir;
@@ -11,6 +11,7 @@ use syntax;
 use el;
 use el_ir;
 use el_types;
+use el_definitions;
 use binds;
 use diagnostics;
 use scope_param_handoff;
@@ -279,6 +280,7 @@ struct SourceClass {
   tp_name: text,
 }
 
+#long "inherited"
 fn classify_syn_copy_source(
   b: ir::Bundle,
   p: syntax::Syntax,
@@ -408,7 +410,7 @@ fn classify_syn_copy_source(
           return SourceClass { kind: "captured", who: vname, tp_name: tp_nm };
         }
         if is_return {
-          // Returning an owned local variable moves it out of the function (`(H-Move)`).
+          // Returning an owned local variable moves it out of the function (`@FR-H-Move`).
           return none;
         }
         return SourceClass { kind: "var", who: vname, tp_name: tp_nm };
@@ -448,6 +450,7 @@ fn syn_root_var(p: syntax::Syntax, idx: integer) -> text {
   ""
 }
 
+#long "inherited"
 fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx: integer) -> boolean {
   if idx < 0 || idx >= len(p.nodes) {
     return false;
@@ -821,6 +824,7 @@ fn bound_member_root(p: syntax::Syntax, idx: integer) -> text {
   if pr < 0 { "" } else { syn_root_var(p, pr) }
 }
 
+#long "inherited"
 fn check_structure_slot(
   e: el::El,
   b: ir::Bundle,
@@ -975,6 +979,7 @@ fn check_reads_of_spent(cx: el::El, idx: integer, moved_vars: vector<VarMove>, s
   }
 }
 
+#long "inherited"
 fn walk_fn_lints(
   cx: el::El,
   b: ir::Bundle,
@@ -1330,7 +1335,103 @@ fn walk_expr_structures(
   }
 }
 
+// `@FR-F-Long` (@C199) — a routine over 100 lines says why it is one with `#long`, and a `#long`
+// on one within the bar is stale: both warned, as `Parser::check_routine_length` does.  The
+// length runs from the line of the routine's name to the line of the `}` that ends its body.
+// `cs_census::MARKERS_SINCE`: the first loft that reads the deviation markers (`#long`).
+MARKERS_SINCE = "2026.12.20261212";
+
+// `cs_census::package_reads_markers`: the author of file `f` can write `#long` — it is in no
+// package, its package declares no `loft` floor, or that floor is `MARKERS_SINCE` or later.
+fn package_reads_markers(f: text) -> boolean {
+  root = el_definitions::package_root(f);
+  if root == "" {
+    return true;
+  }
+  floor = el_definitions::toml_unquote(el_definitions::toml_raw("{root}/loft.toml", "[package]", 0, "loft"));
+  trim(floor) == "" || floor_reaches(floor, MARKERS_SINCE)
+}
+
+// `manifest::floor_reaches`: a lower bound of constraint `req` (`>=`, `>`, `=` or a bare
+// version) is at least version `v`.  A part that does not parse reaches nothing.
+fn floor_reaches(req: text, v: text) -> boolean {
+  want = version_parts(v);
+  for part in req.split(',') {
+    p = trim(part);
+    low = if p.starts_with(">=") { p[2..] } else if p.starts_with("<") { "" } else if p.starts_with(">") || p.starts_with("=") { p[1..] } else { p };
+    got = version_parts(trim(low));
+    if len(got) == 3 && len(want) == 3 && (got[0] > want[0] || (got[0] == want[0] && (got[1] > want[1] || (got[1] == want[1] && got[2] >= want[2])))) {
+      return true;
+    }
+  }
+  false
+}
+
+// `manifest::parse_version`: `X`, `X.Y` or `X.Y.Z` as three numbers, or `[]` when it is not one.
+fn version_parts(s: text) -> vector<integer> {
+  r: vector<integer> = [];
+  if s == "" {
+    return r;
+  }
+  for piece in s.split('.') {
+    n = piece as integer?;
+    if n == null || len(r) == 3 {
+      return [];
+    }
+    r += [n!];
+  }
+  while len(r) < 3 {
+    r += [0];
+  }
+  r
+}
+
+fn check_routine_lengths(e: el::El, items: vector<integer>) {
+  if env_variable("LOFT_NO_LONG_ROUTINE") != null || !package_reads_markers(e.file) {
+    return;
+  }
+  for item in items {
+    match e.p.nodes[item]! {
+      SFn { at, name: fnm, body, marks } => {
+        if body == null {
+          continue;
+        }
+        end = match e.p.nodes[body!]! { SBlock { end: be } => be, _ => -1 };
+        if end < 0 {
+          continue;
+        }
+        name_at = el::name_tok(e, at, fnm);
+        lines = (e.p.line[end] ?? 0) - (e.p.line[name_at] ?? 0) + 1;
+        marked = false;
+        for mk in marks {
+          match e.p.nodes[mk]! {
+            SMark { name: mname } => {
+              if mname == "long" {
+                marked = true;
+              }
+            }
+            _ => {}
+          }
+        }
+        if (lines > 100) == marked {
+          continue;
+        }
+        size = if lines == 1 { "1 line" } else { "{lines} lines" };
+        if marked {
+          el::diag_warn(e, "stale-long-mark", name_at, "`{fnm}` is {size}, within the 100-line bar for a routine, and still says `#long`");
+        } else {
+          el::diag_warn(e, "long-routine", name_at, "`{fnm}` is {size}, over the 100-line bar for a routine, and does not say why it is one");
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
 pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
+  if tree >= 0 && tree < len(e.p.nodes) {
+    check_routine_lengths(e, match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] });
+  }
   if diagnostics::has_errors(e.diags) || tree < 0 || tree >= len(e.p.nodes) {
     return;
   }

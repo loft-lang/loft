@@ -464,6 +464,7 @@ fn show_code(b: ir::Bundle, f: ir::Function, n: ir::Node, ind: integer, start: b
   }
 }
 
+#long "inherited"
 fn show_node(b: ir::Bundle, f: ir::Function, n: ir::Node, ind: integer, o: &text) {
   match n {
     NdNull => { o += "null"; }
@@ -896,6 +897,7 @@ fn record_state(b: ir::Bundle, d: ir::Definition) -> text {
   r
 }
 
+#long "inherited"
 pub fn state_report(b: ir::Bundle, from: integer) -> text {
   r = "";
   for d in b.data.definitions {

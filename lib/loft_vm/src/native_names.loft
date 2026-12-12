@@ -4,6 +4,7 @@
 //
 // Standard-library native symbol table in `OpStaticCall` dispatch order (@PLN91, @PLN242 L3).
 
+#long "inherited"
 pub fn stdlib_names() -> vector<text> {
   [
     "n_assert",

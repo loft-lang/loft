@@ -27,6 +27,7 @@ use run;
 use lil_test;
 use lil_test_run;
 
+#long "inherited"
 fn main() {
   raw_a = arguments();
   a: vector<text> = [];

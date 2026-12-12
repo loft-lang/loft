@@ -100,7 +100,7 @@ reading.  Settle any non-obvious candidate with a small probe on both backends (
   a real hot shape has no coverage yet.  A hand rewrite kept to avoid allocating — a scratch passed in
   by the caller, a buffer reused by hand — is dropped when the natural form reads `clean` in
   `make alloc-census` (`bench/portal/alloc_steady.py`, the allocation census of
-  [@PLN244](plans/244-steady-state-allocation-reuse.md)): the runtime keeps what an op gives
+  [@PLN244](plans/244-steady-state-allocation-reuse/README.md)): the runtime keeps what an op gives
   back, so the rewrite buys nothing a reader should copy.
 
 ### 4 — `reinvented`: existing routines and C-shim target parity

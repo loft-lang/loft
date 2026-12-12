@@ -632,6 +632,7 @@ fn all_lifts(f: ir::Function, vars: vector<integer>) -> boolean {
 }
 
 // port: use_analysis.rs Census::scan
+#long "inherited"
 fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
   node = scope_fn::unspan(raw_node);
   whole = -1;

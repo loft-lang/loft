@@ -10,6 +10,7 @@
 // @FR-F-Interp: a string or backtick literal inside a hole is itself a template (`"{"{y}"}"` is
 //   "5").
 // @FR-F-Spec-Zero: `{-1:03}` pads the number after its sign, `-01`.
+#long "inherited"
 fn main() {
   // --- Brace escaping ---
   // "ab{cd}e" would treat {cd} as a format expression in loft.

@@ -937,7 +937,8 @@ a pattern capture, a by-value parameter — gives the name a record of its own a
 place, whatever the value is: a literal, an update, a variable, a call.  A field write after it
 reaches the name's own record.  Only a `&` name — a link, a `&` parameter — writes its place.
 An update whose target is such a name is built apart and bound, never written over the place
-in place.  A loop variable's last write in its iteration that nothing reads is told
+in place.  A compound write (`p += q`) is not a whole write: it writes the place the name was
+handed, as `(Op-Compound)` states.  A loop variable's last write in its iteration that nothing reads is told
 (`dead-assignment`): the next item rebinds it.  **Why.** The owner's ruling P4-R1 (@PLN236 P4,
 *"A plain name rebinds, only & writes its place"*): one rule for every type and every kind of
 name, the rule `(F-ParamRebind)` already states for a parameter, and it keeps `&` the only

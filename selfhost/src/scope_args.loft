@@ -1080,7 +1080,7 @@ fn home_lasts_as_its_holder(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, 
   }
 }
 
-// port: args.rs fn heap_call_return — #248: the owned type of an inline loft call producing a
+// port: args.rs fn heap_call_return — loft#248: the owned type of an inline loft call producing a
 // heap value, read off its declared return as it stands.
 fn heap_call_return(b: ir::Bundle, val: ir::Node) -> ir::TypeT? {
   outer = scope_fn::unspan(val);
@@ -1627,6 +1627,7 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
 
 // port: args.rs fn scan_args
 // `(preamble, ls, postamble)`: the three lists are the caller's, filled here.
+#long "inherited"
 pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function, outer_call: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) {
   callee: ir::Definition? = if outer_call >= 0 { b.data.definitions[outer_call] } else { null };
   borrows = callee != null && binds::is_loft_defined(callee!) && returns_borrowed_view(callee!)
@@ -1657,7 +1658,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     s.place_operand = place_operand(b, outer_call, arg_idx, is_place, av);
     scanned = scope_scan::scan(s, b, av, f);
     s.place_operand = false;
-    // #248 — a trailing inline heap-returning call beside a borrowed receiver is lifted as an
+    // loft#248 — a trailing inline heap-returning call beside a borrowed receiver is lifted as an
     // ORDERING device: its temp frees nothing.
     if has_create_stack_receiver && arg_idx > 0 && scope_inline_returns::inline_struct_return(s, b, scanned, outer_call, f) == null {
       htp = heap_call_return(b, scanned);

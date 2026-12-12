@@ -257,6 +257,7 @@ fn whole_value_bind(x: Cx, f: ir::Function, v: integer, rhs: ir::Node, tp: &inte
   src
 }
 
+#long "inherited"
 fn candidate(x: Cx, w: W, d: ir::Definition, code: ir::Node, v: integer) {
   f = d.variables;
   vv = f.variables[v]!;

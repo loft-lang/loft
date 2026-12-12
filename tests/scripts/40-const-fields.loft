@@ -51,6 +51,7 @@ enum EFrz {
   Vv { v: const vector<integer> }, // value-const collection variant field
 } // @PLN102 K1 — const on enum-VARIANT fields is enforced identically to structs
 
+#long "inherited"
 fn main() {
   // ── construct + read a const field ─────────────────────────────
   cell = Cell { c_color: 7, c_height: 3, c_age: 0 };

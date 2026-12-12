@@ -25,6 +25,7 @@ use el_ex_assign;
 use el_ex_call;
 use el_ex_null;
 use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_bind;
@@ -259,6 +260,7 @@ fn subject_literal(n: ir::Node) -> boolean {
   }
 }
 
+#long "inherited"
 fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_match");
@@ -381,7 +383,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   out: vector<MArm> = [];
   null_arm = false;
   tuple_joined = false;
-  // `(M-Exhaust)` for a `boolean` (loft#1343): arms naming `true` and `false`, none of them `_`,
+  // `@FR-M-Exhaust` for a `boolean` (loft#1343): arms naming `true` and `false`, none of them `_`,
   // leave nothing to fall through to — the last arm is the fallback, as a trailing `_` would be.
   named_true = false;
   named_false = false;
@@ -587,17 +589,17 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // (At the body's tail, before any arm settled the match, the function's declared vector
         // result is the expectation: `-> vector<integer> { match k { 0 => [], _ => [k] } }`.)
         eexp = expected;
-        if body != null && !(el_types::base(eexp) is TyVector) && el_types::base(vars.arm_expect) is TyVector && el_ex_pattern::syntax_tail_empty(e, body!) {
+        if body != null && !(el_types::base(eexp) is TyVector) && el_types::base(vars.arm_expect) is TyVector && el_ex_literal::syntax_tail_empty(e, body!) {
           eexp = el_types::without_deps(el_types::base(vars.arm_expect));
         }
-        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_pattern::syntax_tail_empty(e, body!) {
+        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_literal::syntax_tail_empty(e, body!) {
           dret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
           if el_types::base(dret) is TyVector {
             eexp = el_types::without_deps(el_types::base(dret));
           }
         }
-        if body != null && el_types::base(eexp) is TyVector && el_ex_pattern::syntax_tail_empty(e, body!) {
-          b = el_ex_pattern::empty_arm(e, vars, b, eexp, ir::TyVoid, syn: body!);
+        if body != null && el_types::base(eexp) is TyVector && el_ex_literal::syntax_tail_empty(e, body!) {
+          b = el_ex_literal::empty_arm(e, vars, b, eexp, ir::TyVoid, syn: body!);
         }
         // The bindings' spellings name what they named before the arm.
         for al in rev(aliases) {
@@ -747,7 +749,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
       out[oa#index].tp = result;
     }
   }
-  // A record result with a `null` arm is `τ?` on both passes (`(N-Join)`) — over a scalar or a
+  // A record result with a `null` arm is `τ?` on both passes (`@FR-N-Join`) — over a scalar or a
   // text subject.  An enum's `match` (plain or struct) widens only where `null_arm_widens` says,
   // a non-null scalar: its record join keeps the arms' type (`match c { Red => FInt { … },
   // Green => null }` is `ref(FInt)`), the declared `E?` answering the null.
@@ -772,7 +774,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     }
     return ex(el_ir::v_block([fc], p1_res, "scalar_match"), p1_res);
   }
-  // `(M-Exhaust)` for a `boolean`: both values named and no `_` — the last arm is the fallback.
+  // `@FR-M-Exhaust` for a `boolean`: both values named and no `_` — the last arm is the fallback.
   if st is TyBoolean && named_true && named_false && !any_wild && len(out) > 0 {
     out[len(out) - 1].cond = null;
   }
@@ -940,6 +942,7 @@ fn shared_slot_of(shared: vector<SharedCap>, name: text) -> integer {
 // guard) — chained from the last arm back, ending in a wildcard arm's code or the result's null.
 // Alternatives link shared bindings (`@FR-P-Multi`) and promote partial captures to `τ?`
 // (`@FR-P-Alt-Diff`).
+#long "inherited"
 pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, at_bind: boolean) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_tuple_match");
@@ -1117,6 +1120,7 @@ pub struct TPat {
   pub plain: boolean
 }
 
+#long "inherited"
 fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::TypeT>, tmp: integer) -> TPat? {
   cond: ir::Node? = null;
   tnames: vector<el_vars::VarName> = [];
@@ -1418,6 +1422,7 @@ fn match_null_widens(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: vector<integer>) -> Ex {
   result = ir::TyVoid;
   null_arm = false;
@@ -1672,6 +1677,7 @@ pub fn arm_block_deps(n: ir::Node) -> vector<integer> {
 // `Parser::materialise_stream` + `parse_vector_match`: a match over an ITERATOR pulls the whole
 // stream into a buffer vector of its own (`_stream_buf_N`, bounded by `max_lookahead`), then
 // matches the buffer as a vector.  Carried for a plain integer element; any other is refused.
+#long "inherited"
 pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, node: integer) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_vector_match");
@@ -1759,7 +1765,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     pos = el::pos_at(e, at);
     append = el_ir::v_block([
       el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: buf }, vk, ir::NdInt { n: 65535 }])),
-      if rec_enum { el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }]) } else { el_ex_pattern::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv }) },
+      if rec_enum { el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }]) } else { el_ex_literal::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv }) },
       el::cl(e, "OpFinishRecord", [ir::NdVar { n: buf }, ir::NdVar { n: elm }, vk, ir::NdInt { n: 65535 }])
     ], ir::TyVoid, "stream append");
     stop = el::cl(e, "n_panic", [ir::NdText { s: "a `match` over an iterator read more than 1000000 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }]);
@@ -1876,7 +1882,7 @@ pub fn cursor_match(e: el::El, vars: el_vars::Vars, x: Ex, cs: vector<integer>, 
 }
 
 // `Parser::mark_slice_element_view`: a slice binding of a record, a vector or a struct enum (a
-// `?` one alike, `(L-Null)`) reads a DbRef INTO the subject's store — never freed itself.
+// `?` one alike, `@FR-L-Null`) reads a DbRef INTO the subject's store — never freed itself.
 pub fn slice_element_view(vars: el_vars::Vars, bv: integer, t: ir::TypeT) {
   if bv < 0 || bv >= len(vars.vars) {
     return;
@@ -1886,6 +1892,7 @@ pub fn slice_element_view(vars: el_vars::Vars, bv: integer, t: ir::TypeT) {
   }
 }
 
+#long "inherited"
 pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, bind: boolean = false) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_vector_match");
@@ -2294,8 +2301,8 @@ fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::T
   codes: vector<ir::Node> = [];
   for a in out {
     c = el_ir::unspan(a.code);
-    if el_ex_pattern::is_empty_literal(c) {
-      c = el_ir::unspan(el_ex_pattern::empty_literal_to(e, vars, vt));
+    if el_ex_literal::is_empty_literal(c) {
+      c = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, vt));
     }
     codes += [c];
   }
@@ -2315,13 +2322,13 @@ fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::T
       continue;
     }
     last = el_ir::unspan(el_ir::last(bl.operators));
-    // loft#1840 — `(B-Copy)`: the local now holds a COPY of the arm's capture, a place, so a
+    // loft#1840 — `@FR-B-Copy`: the local now holds a COPY of the arm's capture, a place, so a
     // `+=` into it that nothing reads is a lost write (`lower_vec_copy_bind`'s
     // `mark_copy_bound`, which the arm's copy stands for; a literal arm builds the local).
     if el_ex_assign::copied_place(e, last) {
       el_vars::mark_copy_bound(vars, r, "lower_vec_copy_bind");
     }
-    st = el_ex_pattern::literal_store(e, vars, r, rows!);
+    st = el_ex_literal::literal_store(e, vars, r, rows!);
     if rdb < 0 {
       rdb = len(vars.vars) - 1;
       for sv in st {
@@ -2363,8 +2370,8 @@ fn buffer_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::Type
   for a in out[1..] {
     code = el_ir::unspan(a.code);
     // (An untyped `[]` arm is the vector's empty literal, built in a store of its own.)
-    if el_ex_pattern::is_empty_literal(code) {
-      code = el_ir::unspan(el_ex_pattern::empty_literal_to(e, vars, ir::TyVector { inner: el_types::without_deps(elm), dep: [] }));
+    if el_ex_literal::is_empty_literal(code) {
+      code = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, ir::TyVector { inner: el_types::without_deps(elm), dep: [] }));
     }
     match code {
       NdBlock { block } => {
@@ -2481,6 +2488,7 @@ fn both(c: ir::Node?, x: ir::Node) -> ir::Node {
 // with a sub-rule that fails puts the cursor back ("sub-rule miss").  The arm that wins
 // advances the cursor past its last segment.  A rest, a group, and a rule answering anything
 // but a record are refused by name.
+#long "inherited"
 pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> SliceArm? {
   cur = vars.cursor;
   sed = el_types::struct_enum_def(elm);
@@ -2643,7 +2651,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
           rows = el_ex_base::VecRows { main_def: rmd, main_known: el::def(e, rmd).known_type, vec_known: rvk };
         } else {
           rows = el_ex_base::vector_rows(e, rt, el0, false);
-          el_ex_pattern::vector_of(e, rt);
+          el_ex_literal::vector_of(e, rt);
         }
         rnow = el_ex_base::field_get(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! });
         if rows == null || ocall == null || rnow == null {
@@ -2793,6 +2801,7 @@ pub fn lengths_covered(shapes: vector<SliceShape>) -> boolean {
 }
 
 // `parse_slice_pattern` for plain names, `_` and one `..` / `..rest` over `sv`.
+#long "inherited"
 pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> SliceArm? {
   // A repetition group (`( V )*`, `( V )+`) over a struct enum: `parse_slice_repetition`; an
   // optional group or a multi-element alternation: `parse_multi_element_alternation`.

@@ -241,6 +241,12 @@ corpus annotations `@ARGS` / `@NAME` / `@IGNORE` / `@EXPECT_ERROR`. Measured: a 
 of `src/` returned 4142 hits, not one of them a rule. A site that enforces a rule names it in a comment, at the one moment the fact
 is reliably known: while making that site obey it.
 
+The sites are read from the Rust (`src/`), the standard library (`default/`) and the
+loft-in-loft port (`selfhost/src`, `lib/loft_*/src`): a port function enforces the same rule
+and cites it the same way, and `check` resolves its citations too.  What the port carries
+against the Rust file it answers for is `scripts/port_citations.py`'s
+([plan 246](../plans/246-port-rule-citations/README.md)).
+
 What that buys, and none of it is available from a rule NAME alone:
 
 - **the duplication question becomes a lookup** — *does this rule already have an

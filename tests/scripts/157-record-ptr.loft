@@ -62,6 +62,7 @@ fn rp_r11(v11: vector<RpE>) -> integer {
   r11 * 1000 + v11[3].b
 }
 
+#long "inherited"
 fn main() {
   // r1 — reads through the view in a counted loop: 10 * 66 = 660; b: 1 + … + 12 = 78.
   v1 = rp_mk();
