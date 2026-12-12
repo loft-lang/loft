@@ -1530,6 +1530,8 @@ def main():
                     help="update loft_in_loft.fails.tsv (prune newly passing programs and refresh reasons); "
                          "builds the stage tools at -O3 unless LOFT_LIL_STAGE_TOOL_BUILD says otherwise")
     o = ap.parse_args()
+    # Helpers run the binary from other directories (a program's own, a scratch one).
+    o.loft = os.path.abspath(o.loft)
     if o.no_verdict_cache:
         os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
     if o.keep_stages:
