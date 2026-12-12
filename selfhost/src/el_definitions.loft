@@ -247,6 +247,7 @@ pub fn resolve_adopted_stubs(e: el::El) {
   }
   e.adopted = [];
   record_deferred_lambda_fields(e);
+  el_ex_closure::add_field_exit_slots(e);
   lay_from = if e.deferred_layout_from >= 0 { e.deferred_layout_from } else { 0 };
   e.deferred_layout_from = -1;
   dn = len(e.b.data.definitions);

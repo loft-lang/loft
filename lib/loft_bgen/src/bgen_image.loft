@@ -753,6 +753,12 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
       _ => true,
     };
     kind = if !body { 1 } else if bgen::base(d.returned[0] ?? ir::TyVoid) is TyIterator { 2 } else { 0 };
+    // (loft#2889 — plus 4 where the function takes its closure as an argument: a fn field can
+    // hold a record beside a function that captures nothing, and a call passes it only to one
+    // that declares it.)
+    if d.closure_record >= 0 && d.closure_record < len(b.data.definitions) {
+      kind += 4;
+    }
     cascade = if d.closure_record < 0 || d.closure_record >= len(b.data.definitions) { -1 } else { drop_cascade(b, d.closure_record) };
     if drop == 0 && len(hidden) == 0 && kind == 0 && cascade < 0 {
       continue;
