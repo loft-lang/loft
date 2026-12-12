@@ -3399,6 +3399,11 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   b = el_ex_assign::expression(e, vars, r);
   vars.enum_hint = keep_hint;
   vars.lit_hint_node = -1;
+  // `@FR-E-Eq` — `v == []`: the empty literal names no element type, so it is the empty value
+  // of the vector it is compared with (`Parser::empty_vector_value`, as an empty `if` arm is).
+  if (op == "==" || op == "!=") && el_types::base(a.tp) is TyVector && match e.p.nodes[r] { SVecLit { items: rli } => len(rli) == 0, _ => false } {
+    b = el_ex_literal::empty_arm(e, vars, b, a.tp, a.tp, elm: false, syn: r);
+  }
   x = el_ex_null::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
