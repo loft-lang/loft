@@ -11661,11 +11661,86 @@ use a separate collection or add after the loop"
         found
     }
 
+    /// `@FR-H-Move` — a `??` whose join borrows nothing (an OWNED join: the subject is an owned
+    /// call's store and every default a store this frame mints) is a FRESH value, and a bind
+    /// MOVES it: the local owns that store, as it owns an `if` of fresh arms.  So the local names
+    /// none of the join's temps — its rebinds, its release and its return treat it as the owner
+    /// it is — and the temps are marked as taken, for the scope pass to reset behind the bind
+    /// (`scopes::scan_set`).  Read as a view of the temps, a rebind released nothing it
+    /// displaced and the buffer a promoted local is renamed onto was rebuilt over a record
+    /// whose hook never ran.  Both passes decide it from the same marks.  A declared parameter
+    /// is the caller's and keeps its view; the hidden return buffer a local was renamed onto is
+    /// that local.  `LOFT_NO_OWNED_JOIN_BIND=1` keeps every such local a view of the temps.
+    fn bind_moves_owned_join(&mut self, code: &Value) {
+        let Value::Set(v, rhs) = code.unspan() else {
+            return;
+        };
+        let v = *v;
+        if v >= self.vars.count()
+            || self.vars.is_compiler_generated(v)
+            || !matches!(
+                self.vars.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            || crate::env_once!(std::env::var_os("LOFT_NO_OWNED_JOIN_BIND").is_some())
+        {
+            return;
+        }
+        if self.vars.is_argument(v) {
+            let def = self.data.def(self.context);
+            let hidden = def
+                .attr_names
+                .get(self.vars.name(v))
+                .is_some_and(|&a| def.attributes()[a as usize].hidden);
+            if !hidden {
+                return;
+            }
+        }
+        let Some(temps) = self.owned_join_temps(rhs) else {
+            return;
+        };
+        let tp = self.vars.tp(v).clone();
+        let kept: Vec<u16> = tp
+            .depend()
+            .into_iter()
+            .filter(|d| !temps.contains(d))
+            .collect();
+        self.vars
+            .set_type(v, tp.with_deps(&crate::data::Deps::frame(kept)));
+        for t in temps {
+            self.vars.set_join_moved(t);
+        }
+    }
+
+    /// The temps of an owned-join `??` (`bind_moves_owned_join`): the block's own, and those of
+    /// a `??` its default arm is (`f() ?? g() ?? P { … }`), whose store the local may hold too.
+    /// `None` when any temp's join borrows: the value is then a view of what it borrows.
+    fn owned_join_temps(&self, rhs: &Value) -> Option<Vec<u16>> {
+        let Value::Block(bl) = rhs.unspan() else {
+            return None;
+        };
+        if bl.name != "ncc" {
+            return None;
+        }
+        let mut out = bl.result.depend();
+        if out.is_empty() || !out.iter().all(|&d| self.vars.is_owned_join(d)) {
+            return None;
+        }
+        if let Some(Value::If(_, _, dflt)) = bl.operators.last().map(Value::unspan)
+            && let Value::Block(inner) = dflt.unspan()
+            && inner.name == "ncc"
+        {
+            out.extend(self.owned_join_temps(dflt)?);
+        }
+        Some(out)
+    }
+
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {
         let outer_discharge = self.last_place_discharge;
         let outer_read = self.length_local_read.replace(false);
         let at = *self.lexer.peek_pos();
         let tp = self.parse_assign_inner(code);
+        self.bind_moves_owned_join(code);
         // `@FR-H-Move` — a `??` whose join borrows nothing makes its local an owner only when
         // it is that local's ONLY binding.  A local bound again (`x = mk(3); x = f() ?? d`,
         // `x = f() ?? d; x = mk(5)`, a loop's `x = f(x) ?? d` handing its store to the next

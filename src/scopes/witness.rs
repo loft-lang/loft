@@ -808,6 +808,16 @@ pub(super) fn witness_set_kind(
     own: &mut impl FnMut(&Value) -> crate::use_analysis::Own,
 ) -> WitnessSet {
     let reads = value.reads_var(v) || value.reads_var(ov);
+    // `@FR-H-Move` — an owned-join `??` a bind took (`Parser::bind_moves_owned_join`): its temps
+    // are reset behind the bind, so the store is the local's alone — a mint, not a store a
+    // compiler temp holds.
+    if coalesce_subject_temp(value, function).is_some_and(|t| function.is_join_moved(t)) {
+        return if reads {
+            WitnessSet::MintReading
+        } else {
+            WitnessSet::Mint
+        };
+    }
     if held_by_compiler_temp(value, function, data) {
         return WitnessSet::Other;
     }

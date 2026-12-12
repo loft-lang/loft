@@ -959,8 +959,11 @@ impl Scopes<'_> {
             // literal bound directly is owned through its tracked work-ref, which the
             // transition free disarms (`construction_backing`).
             // `LOFT_NO_TEMP_HELD_VIEW=1` records it as owned again.
+            // A `??` whose temps the bind TOOK (`Parser::bind_moves_owned_join`, `@FR-H-Move`)
+            // is no such view: the temps are reset behind the bind and the store is `v`'s.
             let temp_held = crate::keys::temp_held_view()
-                && super::witness::coalesce_subject_temp(value, function).is_some()
+                && super::witness::coalesce_subject_temp(value, function)
+                    .is_some_and(|t| !function.is_join_moved(t))
                 && super::witness::held_by_compiler_temp(value, function, data);
             if self.copy_flagged_on_target(function, data, v, value)
                 || var_bind_copies(function, data, v, value)
@@ -2000,6 +2003,15 @@ impl Scopes<'_> {
                 }
                 !moves
             });
+        }
+        // `@FR-H-Move` — the owned-join `??` a bind took (`Parser::bind_moves_owned_join`)
+        // moves into `v`: its subject temp and the compiler temps holding its defaults (a call
+        // default's owner, a literal's work-ref) are reset behind the bind, so none of them
+        // releases what `v` now owns.
+        for t in moved_join_holders(value, function) {
+            if !self.moved_temps.contains(&(ov, t)) {
+                self.moved_temps.push((ov, t));
+            }
         }
         // @PLN239 P3 S5 (A2) — an arm that reads a projection out of a lifted call (`d = if c {
         // mk(5).x } else { fresh(6) }`) leaves `d` naming the lift's store on that path, and `d`
@@ -3729,4 +3741,42 @@ fn derived_locals(
         }
         reach.extend(add);
     }
+}
+
+/// The compiler temps of each owned-join `??` in `value` a bind took (`Function::is_join_moved`):
+/// the subject temp and the temps its default arms are held in.  The walk follows what
+/// `Scopes::bound_ncc_temps` follows — `if` arms, a block's or insert's tail — and a `??` whose
+/// temp the bind did not take adds nothing, so its holders keep their own releases.
+fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
+    fn walk(val: &Value, function: &Function, out: &mut Vec<u16>) {
+        match val.unspan() {
+            Value::If(_, t, f) => {
+                walk(t, function, out);
+                walk(f, function, out);
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    walk(last, function, out);
+                }
+            }
+            Value::Block(b) => {
+                if b.name == "ncc"
+                    && let Some(Value::Set(t, _)) = b.operators.first().map(Value::unspan)
+                    && function.is_join_moved(*t)
+                {
+                    out.push(*t);
+                    out.extend(Scopes::ncc_fallback_holders(b).into_iter().filter(|&h| {
+                        function.label(h).starts_with("__") && !function.is_skip_free(h)
+                    }));
+                }
+                if let Some(last) = b.operators.last() {
+                    walk(last, function, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(value, function, &mut out);
+    out
 }
