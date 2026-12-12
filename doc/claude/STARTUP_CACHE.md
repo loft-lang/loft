@@ -206,10 +206,13 @@ arguments (loft#916 — the suite form is a DIRECTORY, which only became nameabl
 
 `build_signature()` folds together:
 
-- The cache-format version constant, loft version, and git HEAD (`BUILD_ID`).
-- The running binary's mtime (`binary_signature_tag()`) so an *uncommitted*
-  compiler rebuild invalidates bundles.  `BUILD_ID` (git HEAD) alone does not
-  change across uncommitted edits; the mtime addition closes that gap.
+- The cache-format version constant, the loft version, git HEAD (`BUILD_ID`), the target and
+  the features the binary was built with.
+- The build's identity (`build_identity_tag()`): the content hash of the sources the compiler
+  was built from, its flags, and whether debug assertions are compiled in.  `BUILD_ID` does
+  not change across uncommitted edits, so this is what makes an *uncommitted* compiler rebuild
+  invalidate bundles.  Every binary of one build answers the same, so the loft binary and each
+  test binary share one stdlib image.
 
 **A manifest validates only the image it was written with** (`@FR-S-Pair`).  Its
 `bfid` line is the identity of that image (`cache::file_identity`: length, birth time, inode —
