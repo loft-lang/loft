@@ -349,6 +349,9 @@ pub struct Vars {
   // `Function::set_annotated`: the locals declared with a written `: τ` — this pass's
   // declarations, which precede any assignment the mark is read at
   pub annotated: vector<integer>,
+  // Set by `tuple_get` when the tuple it reads a member of is an element that may be absent
+  // (`v[i]` by an index loft cannot prove), so the member is answered `τ?` (`@FR-T-Absent`).
+  pub absent_member: boolean,
   // `Variable::nullable_line`: the line of the bind that first gave a local a `τ?` type, kept
   // as pairs (local, line) — what `local_cure` names as the place to make the value non-null.
   pub null_line_vars: vector<integer>,

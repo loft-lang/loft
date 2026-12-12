@@ -920,6 +920,20 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 // borrowing the tuple's local.  Any other subject is refused by name.
 #long "inherited"
 pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> Ex {
+  outer = vars.absent_member;
+  vars.absent_member = false;
+  r = member_read(e, vars, te, index);
+  absent = vars.absent_member;
+  vars.absent_member = outer;
+  // `@FR-T-Absent`: a member of an absent element is null, so the member a dense read gave is
+  // answered `τ?` — a plain scalar or a text; a heap member keeps the form its read built.
+  if absent && !(r.tp is TyOptional) && (el_convert::plain_scalar(r.tp) || r.tp is TyText) {
+    return ex(r.code, ir::TyOptional { inner: r.tp });
+  }
+  r
+}
+
+fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> Ex {
   if te == null {
     el::refuse(e, "a tuple member with no subject");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1111,6 +1125,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
             oxn = el::def(e, oxd).name;
             if oxn == "OpGetVectorNullable" || oxn == "OpGetVector" {
               x = ex(el::cl(e, "OpGetVector", oxa), oxi);
+              vars.absent_member = true;
             }
           },
           _ => {}

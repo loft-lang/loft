@@ -3352,7 +3352,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if author_declared && x.tp is TyOptional {
     slot = el_vars::tp(vars, v);
     if !(slot is TyOptional) && !(slot is TyRefVar) && !el_types::is_unknown(slot) && el_types::is_equal(e, slot, el_types::base(x.tp)) {
+      prev_dw = e.nstore_what;
+      e.nstore_what = "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::written_name_of(vars, v)}`";
       c = el_convert::convert_store(e, vars, x.code, x.tp, slot);
+      e.nstore_what = prev_dw;
       if c != null {
         x.code = c!;
         x.tp = slot;
