@@ -679,7 +679,7 @@ static void loft_leak_report(loft_cx *cx) {
     /* The handles `File` records still hold are one more row, after the types, counted in the
      * headline (`Stores::open_file_handles_entry`, `Stores::leak_total`). */
     uint32_t rows = nk;
-    int64_t held;
+    loft_word held;
     LOFT_PUB_GET(loft_fh_live, held);
     if (held > 0) {
         if (nk < 5) {
