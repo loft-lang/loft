@@ -1953,6 +1953,64 @@ fn a_subcommand_answers_help_with_its_usage() {
     }
 }
 
+/// `loft fmt --check <dir>` checks every `.loft` file under the directory and names the ones
+/// that are not in the canonical format; build output and caches (`native-auto`, a dot
+/// directory) are not source and are not read.  A tree that is all canonical says nothing and
+/// exits 0: this is the command a CI step runs over a source tree.
+///
+/// @falsified-at: 54e9fe880 — by hand on that build: a directory argument answered `cannot read
+/// <dir>: Is a directory` and named no file.
+#[test]
+fn fmt_check_walks_a_directory_and_skips_build_output() {
+    let tmp = std::env::temp_dir().join(format!("loft_fmt_dir_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tmp);
+    let tidy = "fn main() {\n  x = 1;\n}\n";
+    let untidy = "fn main() {\n      x=1;\n}\n";
+    for (file, text) in [
+        ("src/tidy.loft", tidy),
+        ("src/deep/untidy.loft", untidy),
+        ("native-auto/generated.loft", untidy),
+        (".loft/cached.loft", untidy),
+        ("src/notes.txt", untidy),
+    ] {
+        let path = tmp.join(file);
+        fa::create_dir_all(path.parent().expect("a parent")).expect("dir");
+        fa::write(&path, text).expect("write");
+    }
+    let run = |dir: &std::path::Path| {
+        loft::platform::process::harness_command(loft_bin())
+            .args(["fmt", "--check"])
+            .arg(dir)
+            .current_dir(workspace_root())
+            .output()
+            .expect("run loft")
+    };
+    let out = run(&tmp);
+    let stderr = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "an untidy file is exit 1: {stderr}"
+    );
+    assert!(
+        stderr.contains("1 file(s) need formatting") && stderr.contains("src/deep/untidy.loft"),
+        "only the untidy source file is named: {stderr}"
+    );
+    assert!(
+        !stderr.contains("generated.loft") && !stderr.contains("cached.loft"),
+        "build output is not source: {stderr}"
+    );
+    fa::remove_file(tmp.join("src/deep/untidy.loft")).expect("remove");
+    let out = run(&tmp);
+    assert_eq!(out.status.code(), Some(0), "a canonical tree is exit 0");
+    assert!(
+        out.stderr.is_empty() && out.stdout.is_empty(),
+        "and says nothing: {:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fa::remove_dir_all(&tmp);
+}
+
 /// loft#1801 — a binary with no `default/` beside it runs on the stdlib it embeds.
 ///
 /// Copied onto the PATH, or installed by `cargo install`, the binary used to stop with

@@ -258,6 +258,10 @@ that says what to write: declare the parameter `&`, or hand the callee a copy
 
 ### New
 
+**`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`
+and names the ones that are not in the canonical format; `--write` formats them.  Build output
+(`native-auto`, `target`) and dot directories are left alone.
+
 **The self-hosted compiler and runner execute `loft test` suites.**  The loft-written front end,
 bytecode runner, and C generator now run multi-function test files (`fn test_*`, selectors,
 `--lib` and package tests, beginner scripts, expected compile-time errors and warnings, expected
@@ -338,6 +342,9 @@ vector on only some paths, the call is refused with a message that says what to 
 and then stopped the program with "a store was freed twice": the write released the record
 the field lives in.  The field now holds what was written, and the record is untouched
 (loft#2857).
+
+**`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
+`a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
 
 **A loop keeps the collection it walks when the body replaces it, with the changes made before.**
 `for e in db.bags["m"]!.items { … db.bags += [Bag { name: "m", … }]; … }` replaces the record
