@@ -1,0 +1,57 @@
+cell	function	rung	answer	report	why
+ctl_node_add	node_add	ok	0 1 ; 14 25	-	the right call: a child at (3, 4) of a root at (10, 20) puts its point (1, 1) at (14, 25)
+node_add_parent_not_yet_there	node_add	4	-1 ; 0	-	documented: a parent that is not yet in the tree answers -1 and adds nothing
+world_point_before_compose	world_point	5	1 1	-	documented as valid after `compose`: before it every node is read as standing untransformed at the origin, so the point (1, 1) answers (1, 1) for (14, 25)
+ctl_depth_cue	depth_cue	ok	10 10 ; 5 5	-	the right call: the node at the far plane is drawn at half its size, the near one whole
+depth_cue_near_far_swapped	depth_cue	5	5 5 ; 10 10	-	the two planes are taken as given, so the cue runs backwards: the near node shrinks and the far one stays whole
+ctl_pick	pick	ok	0 1 ; 0 1 -1	-	the right call: the lower node alone, the overlap (the last drawn wins), and nothing
+pick_before_compose	pick	5	-1	-	the draw order is derived by `compose`: before it the stage picks nothing, the answer of a point no node covers
+ctl_hits	hits	ok	false true	-	the right call: a node placed at (100, 100) covers (105, 105) and not (5, 5)
+hits_before_compose	hits	5	true false	-	before `compose` the node is tested where an unplaced node stands, so (5, 5) hits and its own place misses, while `pick` on the same stage answers -1
+ctl_add_mask	add_mask	ok	0 ; 0 1 ; 1 1 1 0	-	the right call: three solid quarters pick the front node and the hole picks the one behind
+add_mask_too_few_bytes	add_mask	5	0 ; 1 0 0 0	-	one byte for a 2 x 2 mask: the mask is kept and every missing byte reads as a hole
+add_mask_size_zero	add_mask	5	0 ; 1 1 1 1	-	a mask of 0 x 0 is kept and read as no mask: the node is solid everywhere, its hole included
+ctl_click	click	ok	0 ; 0 0 -1	-	the right call: a press and a click on the button fire it and end the press
+release_without_press	release	5	-1	-	documented: a release with nothing captured answers -1, which a release after a press on nothing also answers
+click_after_release	click	5	0 0 -1	-	documented (use `click` or `release`, not both): the release ends the press, so the click that follows fires nothing
+set_enabled_node_not_there	set_enabled	5	true false 1	-	an index that is no node is skipped: nothing is switched and nothing says so
+ctl_set_enabled	set_enabled	ok	false ; 0 -1 Disabled	-	the right call: a disabled button still takes the press, fires nothing and reads `Disabled`
+ctl_key_event	key_event	ok	0 1 ; 0 1 0	-	the right call: Tab moves the focus on and Shift+Tab moves it back
+key_event_key_mods_swapped	key_event	5	0	-	Shift as the key and Tab as the modifiers is a key the stage does not know: the focus stays where it was
+set_focusable_node_not_there	set_focusable	5	false -1	-	an index that is no node is skipped, and `set_focus` on it then clears the focus
+ctl_field_place_caret	field_place_caret	ok	heXYllo 4 4	-	the right call: the caret after the second character, where the text is put in
+field_place_caret_past_the_end	field_place_caret	5	7 7	-	a character index past the text is clamped to its end
+field_place_caret_not_a_field	field_place_caret	5	false 0	-	a node that carries no field is skipped: its caret reads 0, the default of a node without one
+ctl_add_sequence	add_sequence	ok	5 6 4 5 6	-	the right call: three cells from cell 4 at 10 a second, looping, read every 100 ms
+ctl_add_sequence_once	add_sequence	ok	5 6 6 6 6	-	the right call: the same cells played once stay on the last
+add_sequence_first_count_swapped	add_sequence	5	4 5 6 3 4	-	the two integers are taken as given: four cells from cell 3
+add_sequence_fps_negative	add_sequence	5	4 4 4 4 4	-	a negative rate never leaves the first cell
+add_sequence_mode_7	add_sequence	5	5 6 4 5 6	-	a mode that is none of the three plays as `LOOP`
+ctl_add_named_sequence	add_named_sequence	ok	0 1 ; 10 true	-	the right call: a mob facing west borrows its east walk from cell 10, mirrored
+add_named_sequence_same_name_twice	add_named_sequence	5	0 1 ; 20	-	both are kept under the one name and the later one answers for it
+ctl_add_view	add_view	ok	0 1 ; 95 0 ; 0 -1 true	-	the right call: a view at x 100 with its camera at 5 draws the world 95 to the right, and picks inside its own rect only
+view_offset_view_layer_swapped	view_offset	5	0 0	-	view 1 and layer 0 the other way round is view 0 and a layer nobody configured: the offset of the unmoved first view
+pick_in_view_not_there	pick_in	5	0 -1	-	a view that does not exist is read as an unbounded view with its camera at the origin, so it picks as view 0 does
+hits_in_view_node_swapped	hits_in	5	false	-	the view's index is read as the node and the node's as the view: node 1 is no node, so false, the answer of a miss
+set_view_camera_view_not_there	set_view_camera	5	2 ; 0 5	-	a view that does not exist is skipped: no camera moves and its own reads 0, which is documented
+set_view_rect_view_not_there	set_view_rect	5	2 ; true	-	a view that does not exist is skipped, and still holds every point when asked
+add_view_position_size_swapped	add_view	5	2 ; true true	-	the height becomes 0, which is the documented spelling of an unbounded view: it holds every point of the screen
+ctl_add_light	add_light	ok	0.95 0.5 0	-	the right call: a light of radius 10 at 0.5, at 5 and at 20 away
+add_light_radius_power_swapped	add_light	5	1 0 0	-	the two floats are taken as given: a light of radius 1 and power 10, full at 0.5 and gone at 5
+add_light_power_negative	add_light	5	0.6 0.6 0.6	-	a light of negative power is kept and adds nothing: the level is the ambient 0.6 everywhere
+ctl_move_light	move_light	ok	0 ; 0.5 1	-	the right call: the light moved to (10, 0) is full there and half at (5, 0)
+move_light_not_there	move_light	5	1 ; 0.5 1	-	an index that is no light is skipped: nothing moves and nothing says so
+ctl_light_reach	light_reach	ok	1	-	the right call: half way out of a light of power 2
+light_reach_radius_negative	light_reach	5	0	-	a radius of 0 or less reaches nothing: 0, the answer of a point out of reach
+ctl_set_layer_blur	set_layer_blur	ok	3 0	-	the right call: layer 1 blurred by 3 pixels, layer 3 sharp
+set_layer_blur_layer_radius_swapped	set_layer_blur	5	0 1	-	the two integers are taken as given: layer 3 is blurred by 1 pixel and layer 1 stays sharp
+set_layer_blur_radius_negative	set_layer_blur	5	-4	-	a negative radius is stored as given and read back
+ctl_blur_region	blur_region	ok	ff555555 ff555555 ff555555	-	the right call: one white pixel between two black ones, each a third of white after a blur of 1
+blur_region_corners_swapped	blur_region	5	ff000000 ffffffff ff000000	-	a rectangle whose corners are the wrong way round is empty: the canvas is left as it was
+blur_region_past_the_canvas	blur_region	5	ffffffff ffffffff ffaaaaaa	-	a rectangle wider than the canvas reads the pixels outside it as black, so a white row darkens at its edge
+ctl_gl_render	gl_render	ok	1 ; begin 0 keep / scissor 0,8 32x40 / draw from 0 count 6 copies 2 / scissor off / end ; no refusal	-	the right call: one draw of two copies, scissored to the view (40 high, 8 up from the bottom of 48)
+gl_render_before_compose	gl_render	5	0 ; nothing ; no refusal	-	the draw order is derived by `compose`: before it the stage holds nothing to draw and answers 0, as an empty stage does
+gl_render_width_height_swapped	gl_render	5	1 ; begin 0 keep / scissor 0,24 32x40 / draw from 0 count 6 copies 2 / scissor off / end ; no refusal	-	the two floats are taken as given: the scissor is flipped about a height of 64 and lands 24 up for 8
+gl_render_inside_a_pass	gl_render	5	1 ; begin 0 clear ff202020 / end / begin 0 keep / scissor 0,8 32x40 / draw from 0 count 6 copies 2 / scissor off / end ; no refusal	-	the stage begins a pass of its own, which ends the pass the program holds open
+gl_render_stage_of_another_window	gl_render	5	1 ; begin 0 keep / scissor 0,8 32x40 / draw from 0 count 6 copies 2 / scissor off / end ; no refusal	-	the pipeline and buffers made on one window are drawn with on another, and neither window's `refusals()` names it
+gl_render_after_close	gl_render	5	1 ; begin 0 keep / scissor 0,8 32x40 / draw from 0 count 6 copies 2 / scissor off / end ; no refusal	-	the pass and the draw still reach the backend after `close`, and `refusals()` gains nothing
