@@ -197,7 +197,10 @@ fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
       if e.closure_var < 0 || e.closure_rec < 0 {
         return if e.first_pass { Place { place: ir::NdNull, cd: -2, v: -1 } } else { null };
       }
-      cslot = if e.context >= 0 && attr_nr(el::def(e, e.closure_rec), "{name}__{e.context}") >= 0 { "{name}__{e.context}" } else { name };
+      // (`el_ex_closure::capture_slot`: the lambda's own alias, then its frame's own slot of a
+      // union record, `f<frame>__<name>` — `@FR-L-CapOwn`, loft#2886.)
+      cfr = if e.context >= 0 { el::lambda_frame(e, e.context) } else { -1 };
+      cslot = if e.context >= 0 && attr_nr(el::def(e, e.closure_rec), "{name}__{e.context}") >= 0 { "{name}__{e.context}" } else if cfr >= 0 && attr_nr(el::def(e, e.closure_rec), "f{cfr}__{name}") >= 0 { "f{cfr}__{name}" } else { name };
       a = attr_nr(el::def(e, e.closure_rec), cslot);
       if a < 0 {
         return null;
