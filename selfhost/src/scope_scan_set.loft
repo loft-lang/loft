@@ -1052,14 +1052,13 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
         }
       }
       // port: scan_set.rs — a view the compiler cannot place holds the witness's store
-      // (@PLN239 P3 S6, `@FR-O-Witness`); a hook, a returned or captured local and the
-      // hand-over keep the test.
+      // (@PLN239 P3 S6, `@FR-O-Witness`); a hook, a captured local and the hand-over keep the
+      // test.
       holds = ct < 0
         && env_variable("LOFT_NO_WITNESS_HOLD") == null
         && scope_drops::witness_hook(s, b, f, v, w) == null
         && !scope_fn::is_captured(f, v)
-        && !scope_fn::is_captured(f, w)
-        && !returns_local(s, b, v);
+        && !scope_fn::is_captured(f, w);
       if !holds {
         witness_ops += [guarded_release];
       }
@@ -2286,17 +2285,6 @@ fn is_self_projection(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -
 fn is_param_projection(b: ir::Bundle, f: ir::Function, value: ir::Node) -> boolean {
   r = binds::projection_container_var(b, scope_fn::unspan(value));
   r != null && scope_fn::is_argument(f, r!) && !scope_fn::name(f, r!).starts_with("__")
-}
-
-// port: scan_set.rs fn returns_local — does a `return`, or the body's value, name `v`, in a
-// function whose result can hold a store?
-fn returns_local(s: scope_scan::Scopes, b: ir::Bundle, v: integer) -> boolean {
-  def = b.data.definitions[s.d_nr]!;
-  if !scope_alias_partition::type_holds_store(def.returned[0] ?? ir::TyVoid) {
-    return false;
-  }
-  code = def.code[0];
-  code != null && (scope_branches::returned_in(code!, v) || scope_branches::leaves_as_value(code!, v))
 }
 
 // port: scan_set.rs `local_projection_apart` — a projection rooted at a LOCAL that no value of

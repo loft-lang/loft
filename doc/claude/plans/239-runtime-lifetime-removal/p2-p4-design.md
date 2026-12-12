@@ -802,22 +802,25 @@ no witness test, and 77 remain where the rebind's store is chosen at run time (a
 stored reference, a literal in a pooled buffer, a projection of a local in the reach).  A2's own
 text answers them: a view of another store leaves the slot as it is, and its store goes at the
 next owning assignment or the scope's end.  Holding is never earlier than today's test, so it
-cannot free a store a value still lies in; it can only free later, and three readers observe
+cannot free a store a value still lies in; it can only free later, and two readers observe
 later:
 
 - a drop hook runs when its record is displaced (`@FR-H-Drop`), so a hooked type keeps the test;
-- a returned local hands its store up and skips the witness's release (`get_free_vars`), so a
-  held store would leak: a local a `return` or the body's value names keeps the test;
 - a captured local hands its witness to the closure record at the build, and the loft#2699
   hand-over and `MintUnless` repoint the witness right after the release: those keep it too.
+
+A returned local was a third suspect (its return skips the witness's release) and is not one:
+its return copies a view into the caller's buffer and releases the witness at the exit, and a
+mint before the return released what the witness held.  Four return shapes (a hold on one path,
+in a loop, a mint after the hold, an early return) answer the hand-computed values and are
+clean under strict stores with and without that exclusion, so it was removed.
 
 Every other reader already treats the slot as possibly a view (the C writer's
 `fresh_unless_owned` and `call-copy` arms), and the deferred copy writes the witness only right
 after a whole-local bind, whose release emptied it.  The cost is memory: at most one store per
 witnessed local, held until its next mint, null rebind or plain release, or the scope's end.
-`LOFT_NO_WITNESS_HOLD=1` keeps the test.  Red: a leak (a returned or captured shape the
-exclusions miss), a hook running late, or a double free where a later release assumed the
-sentinel.
+`LOFT_NO_WITNESS_HOLD=1` keeps the test.  Red: a leak (a captured shape the exclusions miss), a
+hook running late, or a double free where a later release assumed the sentinel.
 
 ## P4 — callee summaries, conventions, and the reuse caches (R3, D4 A1)
 

@@ -2825,17 +2825,18 @@ impl Scopes<'_> {
                     // the witness as it is: what it holds goes at the next owning assignment, a
                     // null rebind, a plain release or the scope's end (`@FR-O-Witness`).
                     // Holding is never earlier than the store-identity test, so no value still
-                    // in the store loses it.  It is later, which three readers see, so those
-                    // keep the test: a drop hook runs at the displacement (`@FR-H-Drop`), a
-                    // returned local hands its store up and its witness is not released, and a
-                    // captured local or the hand-over repoints the witness.
+                    // in the store loses it.  It is later, which two readers see, so those keep
+                    // the test: a drop hook runs at the displacement (`@FR-H-Drop`), and a
+                    // captured local or the hand-over repoints the witness.  A returned local
+                    // needs nothing: its return copies a view into the caller's buffer and the
+                    // witness is released at the exit, and a mint before the return released
+                    // what the witness held.
                     // `LOFT_NO_WITNESS_HOLD=1` keeps the test.
                     let holds = hand_over.is_none()
                         && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_HOLD").is_some())
                         && self.witness_hook(function, data, v, w).is_none()
                         && !function.is_captured(v)
-                        && !function.is_captured(w)
-                        && !self.returns_local(data, v);
+                        && !function.is_captured(w);
                     if !holds {
                         witness_ops.push(guarded_release);
                     }
@@ -3673,20 +3674,6 @@ impl Scopes<'_> {
                 derived_locals(&def.code, def.variables(), &[v, ov])
             })
             .as_ref()
-    }
-}
-
-impl Scopes<'_> {
-    /// Does a `return`, or the value the body yields, name `v`?  Such a local hands its store
-    /// up at the return, and the witness is not released for it (`get_free_vars`).  A function
-    /// whose result holds no store (a scalar or a text) hands none up, whatever it reads.
-    fn returns_local(&self, data: &Data, v: u16) -> bool {
-        let def = data.def(self.d_nr);
-        if !type_holds_store(&def.returned) {
-            return false;
-        }
-        let code = &def.code;
-        super::branches::returned_in(code, v) || super::branches::leaves_as_value(code, v)
     }
 }
 
