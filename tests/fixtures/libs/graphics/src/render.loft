@@ -173,7 +173,6 @@ pub fn upload_scene(self: Renderer, sc: const scene::Scene) {
 // Introduced by Initiative 03 Phase 3b (native moros editor
 // panel overlay).  The existing `render_frame` wrapper below
 // preserves backward compatibility with every current caller.
-#long "inherited"
 pub fn render_frame_no_swap(self: Renderer, sc: const scene::Scene,
                             cam: const scene::Camera) -> boolean {
   if !graphics::gl_poll_events() { return false; }

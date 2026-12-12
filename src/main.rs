@@ -7075,16 +7075,17 @@ fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
         return;
     };
     for entry in &entries {
-        let Some(name) = entry.file_name() else {
+        let Some(name) = fa::file_name(entry) else {
             continue;
         };
+        let name = name.as_str();
         let path = format!("{}/{name}", dir.trim_end_matches(['/', '\\']));
         if fa::is_dir(path.as_str()) {
             if !name.starts_with('.') && !matches!(name, "native-auto" | "target" | "node_modules")
             {
                 fmt_dir_files(&path, out);
             }
-        } else if entry.extension() == Some("loft") {
+        } else if fa::extension(entry).as_deref() == Some("loft") {
             out.push(path);
         }
     }

@@ -7,7 +7,6 @@
 use moros_map::*;
 use moros_render::*;
 
-#long "inherited"
 fn main() {
   dv_args = arguments();
   if len(dv_args) < 1 {

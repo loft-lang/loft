@@ -64,7 +64,6 @@ fn find_short_opt(self: Args, fch: character) -> integer {
   -1
 }
 
-#long "inherited"
 pub fn parse(self: Args, argv: vector<text>) -> boolean {
   self.err = "";
   p_pending = -1;
