@@ -3287,7 +3287,7 @@ impl Parser {
                         Level::Error,
                         "`#bound` takes the most rounds the loop may run, an integer; this \
                          expression is {}",
-                        tp.name(&self.data)
+                        tp.source_name(&self.data)
                     );
                 }
                 crate::data::LoopMarkKind::Bound(v)
