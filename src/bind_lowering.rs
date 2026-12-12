@@ -15,6 +15,7 @@
 
 use crate::data::{Data, Type, Value};
 use crate::variables::Function;
+use std::collections::HashMap;
 
 /// The lowering of a FIRST assignment `v = value` (the variable has no slot yet).  The order
 /// of the tests in [`first_arm`] is the order of the old condition chain, and it decides:
@@ -1139,6 +1140,15 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     exchange_if_free(data, d_nr, value, &mut rb, first);
     // @PLN239 P3 S5 — a slot that receives one store in the whole body holds only its null
     // before that store's bind, on every run: the free that goes first frees nothing.
+    // @PLN239 P3 S5 — the witness of a free that goes first can hold the displaced store only
+    // if this statement ran before in the frame: outside every loop, with the witness's store
+    // reaching nothing else, the identity test always answers "distinct".
+    if let DisplacedFree::Pre { witness: Some(w) } = rb.free
+        && !crate::keys::env_set("LOFT_NO_SOLE_WITNESS")
+        && witness_is_this_statements(data, d_nr, function, v, value, w)
+    {
+        rb.free = DisplacedFree::Pre { witness: None };
+    }
     if matches!(rb.free, DisplacedFree::Pre { .. })
         && !crate::keys::env_set("LOFT_NO_BOUND_ONCE")
         && crate::use_analysis::bound_once(data, d_nr, || bound_once_locals(data, d_nr, function))
@@ -1147,6 +1157,105 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         rb.free = DisplacedFree::None;
     }
     rb
+}
+
+/// Can the store `w` holds reach `v` only through the bind `v = value` itself, and has that bind
+/// not run before in this frame?  `w` is a compiler temporary whose store leaves its slot in
+/// one place only ([`sole_uses`]), and that place is this bind, outside every loop.  A bind not
+/// found so keeps the test.
+fn witness_is_this_statements(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    v: u16,
+    value: &Value,
+    w: u16,
+) -> bool {
+    if d_nr == u32::MAX
+        || d_nr as usize >= data.definitions() as usize
+        || !function.is_compiler_generated(w)
+        || function.is_argument(w)
+        || function.is_captured(w)
+    {
+        return false;
+    }
+    let uses = crate::use_analysis::sole_uses(data, d_nr, || sole_uses(data, d_nr));
+    uses.get(&w).is_some_and(|u| {
+        u.count == 1 && u.bind == Some(v) && !u.in_loop && u.value.unspan() == value.unspan()
+    })
+}
+
+/// Per local of `d_nr`, where its store leaves its slot: every appearance but as the slot an
+/// operator mints, clears, writes into, frees or tests (a projection of it, a call argument, a
+/// copy, a tuple or iterator use).  Each is counted, with the innermost `Set` that holds it, its
+/// value, and whether a loop encloses it.
+fn sole_uses(data: &Data, d_nr: u32) -> HashMap<u16, crate::use_analysis::SoleUse> {
+    // An operator that takes the slot it works on as its first argument without handing the
+    // store on.
+    fn keeps_slot(name: &str) -> bool {
+        [
+            "OpDatabase",
+            "OpFree",
+            "OpClear",
+            "OpSet",
+            "OpInit",
+            "OpAppend",
+        ]
+        .iter()
+        .any(|p| name.starts_with(p))
+            || matches!(
+                name,
+                "OpDistinctStore" | "OpConvBoolFromRef" | "OpRefIsNull"
+            )
+    }
+    struct Walk<'a> {
+        data: &'a Data,
+        uses: HashMap<u16, crate::use_analysis::SoleUse>,
+    }
+    impl Walk<'_> {
+        fn escape(&mut self, x: u16, bind: Option<(u16, &Value)>, in_loop: bool) {
+            let u = self
+                .uses
+                .entry(x)
+                .or_insert_with(|| crate::use_analysis::SoleUse {
+                    count: 0,
+                    bind: bind.map(|(b, _)| b),
+                    value: bind.map_or(Value::Null, |(_, val)| val.clone()),
+                    in_loop,
+                });
+            u.count += 1;
+        }
+        fn walk(&mut self, node: &Value, bind: Option<(u16, &Value)>, in_loop: bool, slot: bool) {
+            let in_loop = in_loop || matches!(node, Value::Loop(_) | Value::Iter(..));
+            match node {
+                Value::Var(x) if !slot => self.escape(*x, bind, in_loop),
+                Value::Call(op, args) => {
+                    let keeps = keeps_slot(self.data.def(*op).name());
+                    for (i, a) in args.iter().enumerate() {
+                        self.walk(a.unspan(), bind, in_loop, keeps && i == 0);
+                    }
+                }
+                Value::Set(x, val) => self.walk(val, Some((*x, val)), in_loop, false),
+                // The node a span wraps is walked in the span's place.
+                Value::Span(_) => node.for_each_child(&mut |c| self.walk(c, bind, in_loop, slot)),
+                Value::Iter(x, ..)
+                | Value::TupleGet(x, _)
+                | Value::TuplePut(x, _, _)
+                | Value::FnRef(_, x, _)
+                | Value::FnRefDnr(x) => {
+                    self.escape(*x, bind, in_loop);
+                    node.for_each_child(&mut |c| self.walk(c, bind, in_loop, false));
+                }
+                _ => node.for_each_child(&mut |c| self.walk(c, bind, in_loop, false)),
+            }
+        }
+    }
+    let mut cx = Walk {
+        data,
+        uses: HashMap::new(),
+    };
+    cx.walk(data.def(d_nr).code(), None, false, false);
+    cx.uses
 }
 
 /// The locals of `d_nr` whose slot receives exactly one store in the whole body: one `Set` of a
