@@ -3652,8 +3652,12 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   x = el_ex_assign::expression(e, vars, l);
   vars.dn4_coalesce = outer;
   // A record local read first into a bind's destination borrows nothing (`parse_var`'s `into`
-  // arm: the bind copies); any other read of it borrows the local.
-  if l == vars.read_into && x.code is NdVar && (struct_ref(e, el_types::base(x.tp)) >= 0 || (el_convert::struct_enum(el_types::base(x.tp)) && !is_nullable_wrapper(e, x.tp))) {
+  // arm: the bind copies); any other read of it borrows the local.  Where the subject is the
+  // bind's copy leaf, `name_expression` has already asked that arm — which copies only into a
+  // destination typed as a record, so a fresh local's first-pass bind still borrows the
+  // subject (`@FR-B-Copy`) — and its answer stands.
+  strip_into = l == vars.read_into && l != vars.copy_into;
+  if strip_into && x.code is NdVar && (struct_ref(e, el_types::base(x.tp)) >= 0 || (el_convert::struct_enum(el_types::base(x.tp)) && !is_nullable_wrapper(e, x.tp))) {
     x.tp = el_types::with_deps(x.tp, []);
   }
   // An `S?` slot's subject is the `S?` it holds (`read_through_tag`).
@@ -3667,7 +3671,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   if e.p.nodes[r] is SJump {
     // (A struct-enum local read first into a bind's destination borrows nothing either, as a
     // plain struct's above.)
-    if l == vars.read_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
+    if strip_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
       x.tp = el_types::with_deps(x.tp, []);
     }
     return coalesce_jump(e, vars, x, el_ex_assign::expression(e, vars, r));
@@ -3741,7 +3745,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // A default that halts (`?? panic("…")`) runs where the subject is absent, as a jump does.
   if (d.tp is TyVoid || d.tp is TyNever) && (e.first_pass || el_ex_null::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
     // (A struct-enum local read first into a bind's destination borrows nothing, as at a jump.)
-    if l == vars.read_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
+    if strip_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
       x.tp = el_types::with_deps(x.tp, []);
     }
     return coalesce_jump(e, vars, x, d);
