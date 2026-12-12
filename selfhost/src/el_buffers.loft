@@ -61,18 +61,24 @@ pub fn promote_work_buffers(e: el::El) {
   }
   pool: vector<Pool> = [];
   fresh: vector<integer> = [];
-  patch_callers(e, promoted, pool, fresh);
-  // The transitive clause: a buffer a caller only hands down climbs one frame per round.
+  _ = patch_callers(e, promoted, pool, fresh);
+  // The transitive clause: a buffer a caller only hands down climbs one frame per round.  The
+  // first round reads every definition, a later one only those the last patch changed: no
+  // other definition's refs or calls moved, so it would answer as before.
+  patched: vector<integer> = [];
+  for d in e.b.data.definitions {
+    patched += [d#index];
+  }
   round = 0;
   while round < 16 {
     round += 1;
     next: vector<integer> = [];
-    for d in e.b.data.definitions {
-      if def_decline(e, d#index, taken) {
+    for d in patched {
+      if def_decline(e, d, taken) {
         continue;
       }
-      if promote_refs_in(e, d#index, fresh) > 0 {
-        next += [d#index];
+      if promote_refs_in(e, d, fresh) > 0 {
+        next += [d];
       }
     }
     if len(next) == 0 {
@@ -83,7 +89,7 @@ pub fn promote_work_buffers(e: el::El) {
         promoted += [n];
       }
     }
-    patch_callers(e, promoted, pool, fresh);
+    patched = patch_callers(e, promoted, pool, fresh);
   }
 }
 
@@ -713,7 +719,8 @@ fn is_trio(e: el::El, ops: vector<ir::Node>, i: integer, v: integer, db: integer
 // Phase B: every call of a promoted definition takes the buffers its callee now declares — a
 // `__ref_N` pooled per frame, element and slot — and each buffer minted gets the top-level
 // null-init the parser's preamble would have given it.
-fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh: vector<integer>) {
+fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh: vector<integer>) -> vector<integer> {
+  patched: vector<integer> = [];
   for c in e.b.data.definitions {
     cd = c#index;
     // (Every definition's calls, as `patch_work_buffer_callers` walks them: a program calling a
@@ -721,6 +728,7 @@ fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh
     if el_ir::is_null(c.code[0] ?? ir::NdNull) || !calls_short(e, c.code[0] ?? ir::NdNull, promoted) {
       continue;
     }
+    patched += [cd];
     vars = el_vars::load(c.variables);
     before = len(vars.vars);
     code = patch_node(e, cd, vars, c.code[0] ?? ir::NdNull, promoted, pool);
@@ -744,6 +752,7 @@ fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh
     e.b.data.definitions[cd].code = [code];
     e.b.data.definitions[cd].variables = el_vars::stored(vars);
   }
+  patched
 }
 
 fn calls_short(e: el::El, n: ir::Node, promoted: vector<integer>) -> boolean {
