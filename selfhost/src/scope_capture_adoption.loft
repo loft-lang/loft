@@ -1418,7 +1418,9 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
     united = ir::def_label(b.data.definitions[record]!).starts_with("__closure_u_");
     for at in b.data.definitions[record]!.attributes {
       a = at#index;
-      if !capture_attr_is_cascade_relevant(b, record, a) {
+      // loft#2889 — an EXIT slot is always the record's: only the frame's release writes it
+      // (`scope_capture_builds::exit_handover`), and a slot nobody wrote is null.
+      if !capture_attr_is_cascade_relevant(b, record, a) || at.name.ends_with("__exit") {
         continue;
       }
       if united {
@@ -1655,12 +1657,40 @@ fn claimed_walk(n: ir::Node, f: ir::Function, child_rec: integer, retbuf: intege
 // literal's temporary copied into a struct (`OpCopyRecord({…; tmp}, o.h, _)`) is handed, or
 // returned, with it.
 pub fn handed_host_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
-  hosts: vector<integer> = [];
+  out: vector<integer> = [];
+  for hb in handed_host_builds(s, b, f, code) {
+    if hb.leaves {
+      continue;
+    }
+    match scope_fn::base(scope_fn::tp(f, hb.record_local)) {
+      TyReference { n: r } => if !scope_fn::has(out, r) { out += [r]; },
+      _ => {}
+    }
+  }
+  out
+}
+
+// port: capture_adoption.rs struct HandedBuild — one closure record built in a fn field of a
+// struct the frame hands to a call: the `___clos_N` local it fills, the field's place
+// (`OpGetField(host, …)`) and record type as the build reads them, and whether the host leaves
+// the frame (its answer, or an argument).
+pub struct HandedBuild {
+  pub record_local: integer,
+  pub host: integer,
+  pub field: ir::Node,
+  pub tp: integer,
+  pub leaves: boolean
+}
+
+// port: capture_adoption.rs fn handed_host_builds — loft#2885, loft#2889: every closure record
+// this frame builds IN a fn field of a struct it passes to a function.
+pub fn handed_host_builds(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<HandedBuild> {
+  hosts: vector<HandedBuild> = [];
   handed: vector<integer> = [];
   copies: vector<integer> = [];
   sources: vector<integer> = [];
   handed_walk(s, b, f, code, scope_fn::def_nr(b, "OpChildRec"), scope_fn::def_nr(b, "OpGetField"), scope_fn::def_nr(b, "OpCopyRecord"), hosts, handed, copies, sources);
-  out: vector<integer> = [];
+  out: vector<HandedBuild> = [];
   if len(hosts) == 0 {
     return out;
   }
@@ -1680,31 +1710,30 @@ pub fn handed_host_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function
       }
     }
   }
-  for hi in 0..len(hosts) / 2 {
-    w = hosts[2 * hi]!;
-    h = hosts[2 * hi + 1]!;
-    if !scope_fn::has(handed, h) || scope_fn::is_argument(f, h) || scope_fn::has(sources, h) {
+  for hb in hosts {
+    if !scope_fn::has(handed, hb.host) {
       continue;
     }
-    match scope_fn::base(scope_fn::tp(f, w)) {
-      TyReference { n: r } => if !scope_fn::has(out, r) { out += [r]; },
-      _ => {}
-    }
+    out += [HandedBuild { record_local: hb.record_local, host: hb.host, field: hb.field, tp: hb.tp, leaves: scope_fn::is_argument(f, hb.host) || scope_fn::has(sources, hb.host) }];
   }
   out
 }
 
-fn handed_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node, child_rec: integer, get_field: integer, copy_record: integer, hosts: vector<integer>, handed: vector<integer>, copies: vector<integer>, sources: vector<integer>) {
+fn handed_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node, child_rec: integer, get_field: integer, copy_record: integer, hosts: vector<HandedBuild>, handed: vector<integer>, copies: vector<integer>, sources: vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: w, inner } => if scope_fn::name(f, w).starts_with("___clos_") {
       match scope_fn::unspan(inner) {
-        NdCall { def_nr: op, args } => if op == child_rec && len(args) > 0 {
+        NdCall { def_nr: op, args } => if op == child_rec && len(args) > 1 {
+          ftp = match scope_fn::unspan(args[1]!) {
+            NdInt { n: t } => t,
+            _ => -1
+          };
           match scope_fn::unspan(args[0]!) {
-            NdCall { def_nr: g, args: gargs } => if g == get_field && len(gargs) > 0 {
+            NdCall { def_nr: g, args: gargs } => if g == get_field && len(gargs) > 0 && ftp >= 0 {
               h = base_var(gargs[0]!);
               if h >= 0 {
-                hosts += [w, h];
+                hosts += [HandedBuild { record_local: w, host: h, field: args[0]!, tp: ftp, leaves: false }];
               }
             },
             _ => {}

@@ -764,7 +764,12 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   jw = scope_scan::get(s.lift_join_witness, v);
   pw = scope_scan::get(s.paired_witness, v);
   lw = scope_scan::get(s.literal_buffer, v);
-  if jw >= 0 {
+  hand = scope_capture_builds::exit_handover(b, f, s.capture_build_backing, v);
+  if hand != null {
+    // loft#2889, `@FR-L-CapOwn` — the store goes to the record the field holds on the way out,
+    // which releases it once.
+    ls += [hand!];
+  } else if jw >= 0 {
     hook = scope_free_vars::unless_moved(s, b, delivered, v, scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped));
     if hook != null {
       hk = hook!;

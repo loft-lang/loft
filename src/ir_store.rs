@@ -1796,7 +1796,7 @@ pub fn run_image_consts(program: &Stores) -> Vec<RunConstBytes> {
 /// written only where it differs from a plain call: the text-buffer bytes the call drops, the
 /// hidden return buffers it allocates (-1 a record's — `Stores::null()`, a store with no root —
 /// a type number a vector's of `main_vector<T>`), and its kind: 0 bytecode, 1 a native (no
-/// code), 2 a generator.
+/// code), 2 a generator, plus 4 where it takes its closure as an argument.
 pub struct RunFnRefShape {
     pub def: u32,
     pub drop: u32,
@@ -2176,6 +2176,10 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
         };
         // `drop_fn_ref`: the closure record's drop cascade, a generated function.
         let record = def.closure_record();
+        // loft#2889 — bit 4: the function takes its closure as an argument.  A fn field can
+        // hold a record beside a function that captures nothing (`exit_handover`), and the call
+        // passes it only to a function that declares one.
+        let kind = if record == u32::MAX { kind } else { kind | 4 };
         let cascade = if record == u32::MAX {
             -1
         } else {

@@ -1048,6 +1048,63 @@ fn forward_capture(e: el::El, vars: el_vars::Vars, c: text) -> boolean {
   false
 }
 
+// port: closures.rs fn add_field_exit_slots — `@FR-L-CapOwn` (loft#2889): every heap capture of
+// a fn field's closure record gets an EXIT slot beside it, `<slot>__exit`, hidden and owning.
+// A frame that hands the struct holding the field to a call keeps what the record captured and,
+// at the store's release, writes it into this slot of whatever record the field holds then
+// (`scope_capture_builds::exit_handover`); that record's cascade frees it once.  Added after
+// every field assignment is recorded and before the layout.
+pub fn add_field_exit_slots(e: el::El) {
+  if env_variable("LOFT_NO_EXIT_CAPTURE_HANDOVER") != null {
+    return;
+  }
+  records: vector<integer> = [];
+  for d in e.b.data.definitions {
+    if d.def_type != el::DT_STRUCT {
+      continue;
+    }
+    for a in d.attributes {
+      ld = a.assigned_lambda_d_nr;
+      if ld < 0 || ld == el::NONE || !(el_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction) {
+        continue;
+      }
+      rec = el::def(e, ld).closure_record;
+      if rec >= 0 && rec != el::NONE && !records.contains(rec) {
+        records += [rec];
+      }
+    }
+  }
+  for rec in records {
+    slots: vector<ir::Attribute> = [];
+    for at in el::def(e, rec).attributes {
+      held = match el_types::base(at.typedef[0] ?? ir::TyVoid) {
+        TyReference { n, dep } => if len(dep) > 0 { n } else { -1 },
+        _ => -1
+      };
+      if at.hidden || at.name.starts_with("__") || at.name.ends_with("__own") || at.name.ends_with("__exit") || at.name.ends_with("__clos") || held < 0 {
+        continue;
+      }
+      if ir::def_label(el::def(e, held)).starts_with("__cell_") || el::def(e, held).name == "__fn_record" {
+        continue;
+      }
+      slots += [at];
+    }
+    for at in slots {
+      exit = "{at.name}__exit";
+      if attr_nr(el::def(e, rec), exit) >= 0 {
+        continue;
+      }
+      fr = el::slot_frame(e, rec, at.name);
+      if fr >= 0 {
+        e.union_slot_frames += [el::SlotFrame { rec: rec, slot: exit, frame: fr }];
+      }
+      na = el::attribute(exit, at.typedef[0] ?? ir::TyVoid);
+      na.hidden = true;
+      e.b.data.definitions[rec].attributes += [na];
+    }
+  }
+}
+
 // port: closures.rs fn capture_attr — the attribute name of closure record `rd` that holds
 // lambda `lambda`'s capture `name` (`<name>__<lambda>` when aliased in a union closure record).
 pub fn capture_slot(e: el::El, lambda: integer, rd: integer, name: text) -> text {

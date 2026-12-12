@@ -378,7 +378,7 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
   for f in s.fnrefs {
     s.fnref_of[f.def] = f#index;
     nc = -1;
-    if f.kind == 1 {
+    if f.kind % 4 == 1 {
       nm = img.names[f.def] ?? "";
       for j in 0..len(img.natives) {
         cand = img.natives[j] ?? "";
@@ -2245,10 +2245,13 @@ pub fn fn_call_ref(self: State, fn_var: integer, arg_size: integer) {
   top = self.stack_pos;
   i = self.fnref_of[d] ?? -1;
   kind = 0;
+  // loft#2889 — the closure is an argument only of a function that declares one (`kind`'s 4).
+  takes_closure = false;
   if i >= 0 {
     f = self.fnrefs[i]!;
-    kind = f.kind;
-    if f.kind == 1 {
+    kind = f.kind % 4;
+    takes_closure = f.kind >= 4;
+    if kind == 1 {
       nc = self.fnref_nat[i] ?? -1;
       if nc == -1 {
         self.stop("not carried: a call through a reference to a native");
@@ -2300,7 +2303,7 @@ pub fn fn_call_ref(self: State, fn_var: integer, arg_size: integer) {
     self.push_hidden(f.hidden, depth);
   }
   closure = self.slot_dbref(top - (fv - 8));
-  if closure.rec != 0 {
+  if closure.rec != 0 && takes_closure {
     self.put_stack_dbref(closure);
   }
   // `@FR-G-Call` (loft#2059): a reference to a GENERATOR starts one, as `OpCoroutineCreate`

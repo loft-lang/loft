@@ -14,6 +14,7 @@ use scope_backings;
 use scope_closure_keep;
 use scope_capture_adoption;
 use scope_handles;
+use opt_vr_leaves;
 
 // port: capture_builds.rs fn inline_literal_work_ref — the `__ref_N` an inline record literal
 // built and answers, -1 for none.
@@ -130,14 +131,24 @@ pub struct CaptureBuilds {
   pub adopted: vector<scope_scan::VarList>,
   // Per literal buffer: `record * 65536 + capture`, repeats kept.
   pub buffer_adopted: vector<scope_scan::VarList>,
-  pub join_arms_at_build: vector<scope_scan::VarList>
+  pub join_arms_at_build: vector<scope_scan::VarList>,
+  // loft#2889 — the builds whose captures the frame hands, at their release, to the record the
+  // field holds then (`pick_exit_hands`).
+  pub exit_hands: vector<ExitHand>
+}
+
+// One build of `exit_hands`: its record local, and the field and record type it was built in.
+pub struct ExitHand {
+  pub w: integer,
+  pub field: ir::Node,
+  pub tp: integer
 }
 
 pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
     backing: [], backings_at_builds: [], join_bound_builds: [], reassigned_after_build: [],
     rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], assigned: [],
-    built_conditionally: [], adopted: [], buffer_adopted: [], join_arms_at_build: []
+    built_conditionally: [], adopted: [], buffer_adopted: [], join_arms_at_build: [], exit_hands: []
   }
 }
 
@@ -1008,7 +1019,146 @@ pub fn capture_build_backings(s: scope_scan::Scopes, b: ir::Bundle, set_dbref: i
   captures_built_conditionally(code, set_dbref, fn_closure, false, out.built_conditionally);
   captures_of_displaced_records(f, code, set_dbref, out.built_conditionally);
   build_walk(b, set_dbref, f, code, out, w);
+  pick_exit_hands(s, b, f, code, out);
   out
+}
+
+// port: capture_builds.rs fn pick_exit_hands — loft#2889, `@FR-L-CapOwn`: the builds whose
+// captures the frame keeps and hands, at their release, to the record the field holds then.
+// A record built in a fn field of a struct the frame hands to a call may be released by that
+// call; when the struct leaves the frame, the record in the field on the way out may be this
+// one or another, so the frame keeps the store and the exit puts it in the field's record.
+// Taken only where every capture's release is the frame's plain one and each store is handed
+// by one build; every other build keeps the record's adoption.
+fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: ir::Node, out: CaptureBuilds) {
+  if env_variable("LOFT_NO_EXIT_CAPTURE_HANDOVER") != null || len(out.adopted) == 0 {
+    return;
+  }
+  picks: vector<scope_capture_adoption::HandedBuild> = [];
+  pick_heap: vector<scope_scan::VarList> = [];
+  handed: vector<integer> = [];
+  for hb in scope_capture_adoption::handed_host_builds(s, b, f, code) {
+    record = match scope_fn::base(scope_fn::tp(f, hb.record_local)) {
+      TyReference { n } => n,
+      _ => -1
+    };
+    if record < 0 || !scope_scan::list_has_key(out.adopted, hb.record_local) {
+      continue;
+    }
+    heap: vector<integer> = [];
+    plain = hb.leaves;
+    if plain {
+      for p in scope_scan::list_of(out.adopted, hb.record_local) {
+        if plain {
+          k = exit_hand_capture(b, f, out, hb.record_local, record, p / 65536);
+          if k < 0 {
+            plain = false;
+          } else if k > 0 {
+            heap += [p / 65536];
+          }
+        }
+      }
+    }
+    if plain && len(heap) > 0 {
+      for c in heap {
+        scope_scan::put(handed, c, max(scope_scan::get(handed, c), 0) + 1);
+      }
+      pick_heap += [scope_scan::VarList { v: len(picks), items: heap }];
+      picks += [hb];
+    }
+  }
+  for pi in 0..len(picks) {
+    once = true;
+    for c in pick_heap[pi]!.items {
+      if scope_scan::get(handed, c) != 1 {
+        once = false;
+      }
+    }
+    if once {
+      hb = picks[pi]!;
+      match scope_fn::base(scope_fn::tp(f, hb.record_local)) {
+        TyReference { n } => scope_scan::set_add(out.handed_host, n),
+        _ => {}
+      }
+      out.exit_hands += [ExitHand { w: hb.record_local, field: hb.field, tp: hb.tp }];
+    }
+  }
+}
+
+// port: capture_builds.rs fn exit_hand_capture — may capture `c` of the build into record local
+// `w` (type `record`) be handed at its release?  1 a heap store the frame releases plainly, with
+// an exit slot; 0 a value the record copies (a scalar, a text); -1 any other capture, which keeps
+// the record's adoption.
+fn exit_hand_capture(b: ir::Bundle, f: ir::Function, out: CaptureBuilds, w: integer, record: integer, c: integer) -> integer {
+  t = scope_fn::base(scope_fn::tp(f, c));
+  heap = match t {
+    TyReference { n: d } => if b.data.definitions[d]!.def_type != 5 || b.data.definitions[d]!.name.starts_with("__") { -1 } else { 1 },
+    _ => if t is TyVector { 1 } else if t is TyText || t is TyInteger || t is TyFloat || t is TySingle || t is TyBoolean || t is TyCharacter { 0 } else { -1 }
+  };
+  if heap <= 0 {
+    return heap;
+  }
+  // (A store that owns a droppable keeps the frame's release: its scope-end hook runs there.)
+  if scope_fn::is_argument(f, c) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, c)) || scope_fn::has(out.reassigned_after_build, c) || scope_fn::has(out.rebound_in_loop, c) || scope_fn::has(out.rebuilt_in_loop, c) || scope_fn::has(out.join_bound_builds, w * 65536 + c) {
+    return -1;
+  }
+  for bu in out.buffer_adopted {
+    if scope_fn::has(bu.items, w * 65536 + c) {
+      return -1;
+    }
+  }
+  if capture_slot(b, f, record, "{scope_fn::name(f, c)}__exit") < 0 {
+    return -1;
+  }
+  1
+}
+
+// port: capture_builds.rs fn exit_handover — loft#2889, `@FR-L-CapOwn`: the release of `v`
+// where a build in `exit_hands` captured the store it holds: the store goes to the `__exit` slot
+// of the record the field holds NOW, made where the field holds none (a callee wrote a lambda
+// that captures nothing).  That record's cascade is the store's one release, on every run.
+pub fn exit_handover(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> ir::Node? {
+  order: vector<integer> = [];
+  for h in builds.exit_hands {
+    order += [h#index];
+  }
+  // (Sorted by record local, as the Rust walk takes them.)
+  for i in 1..len(order) {
+    j = i;
+    while j > 0 && builds.exit_hands[order[j - 1]!]!.w > builds.exit_hands[order[j]!]!.w {
+      t = order[j]!;
+      order[j] = order[j - 1]!;
+      order[j - 1] = t;
+      j -= 1;
+    }
+  }
+  for oi in order {
+    hand = builds.exit_hands[oi]!;
+    record = match scope_fn::base(scope_fn::tp(f, hand.w)) {
+      TyReference { n } => n,
+      _ => -1
+    };
+    if record < 0 {
+      continue;
+    }
+    for p in scope_scan::list_of(builds.adopted, hand.w) {
+      c = p / 65536;
+      bk = scope_scan::get(builds.backing, c);
+      if (if bk < 0 { c } else { bk }) != v {
+        continue;
+      }
+      a = capture_slot(b, f, record, "{scope_fn::name(f, c)}__exit");
+      if a < 0 {
+        continue;
+      }
+      pos = scope_handles::position(b, b.data.definitions[record]!.known_type, b.data.definitions[record]!.attributes[a]!.name);
+      current = ir::NdCall { def_nr: scope_fn::def_nr(b, "OpRefFromChildRec"), args: [hand.field] };
+      made = ir::NdIf { cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpRefIsNull"), args: [current] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpConvBoolFromRef"), args: [current] } };
+      make = ir::NdDrop { inner: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpChildRec"), args: [hand.field, ir::NdInt { n: hand.tp }] } };
+      return ir::NdInsert { items: [ir::NdIf { cond: made, t: ir::NdNull, f: make }, ir::NdCall { def_nr: scope_fn::def_nr(b, "OpSetDbRef"), args: [current, ir::NdInt { n: pos }, ir::NdVar { n: v }] }] };
+    }
+  }
+  null
 }
 
 fn build_walk(b: ir::Bundle, set_dbref: integer, f: ir::Function, n: ir::Node, out: CaptureBuilds, w: BuildWalk) {
