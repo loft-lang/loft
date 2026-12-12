@@ -16,7 +16,6 @@ fn on_count(num: text) -> text {
   "count:" + num
 }
 
-#long "inherited"
 fn main() {
   // --- create ---
   a = arguments::create("myapp", "2.0", "A test application");

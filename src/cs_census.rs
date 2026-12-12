@@ -47,6 +47,31 @@ pub fn on() -> bool {
 /// The line count past which a routine is `long` (CS-4, `@FR-F-Long`).
 pub const LONG_ROUTINE: u32 = 100;
 
+/// The first loft that reads the deviation markers (`#long`, `@FR-F-Mark`).
+pub const MARKERS_SINCE: &str = "2026.12.20261212";
+
+/// Whether the author of `file` can write a marker: a file in no package, or in one whose
+/// `loft.toml` declares no floor, runs on the loft that reads it; a package with a floor can
+/// use `#long` only once that floor is [`MARKERS_SINCE`] or later.  The length warnings reach
+/// only an author who can (`@FR-F-Long`): a library on an older floor would break every user
+/// of that floor by adding the marker.
+#[must_use]
+pub fn package_reads_markers(file: &str) -> bool {
+    let Some(dir) = std::path::Path::new(file).parent() else {
+        return true;
+    };
+    let Some(root) = crate::resolution_scope::project_root_from(dir) else {
+        return true;
+    };
+    let manifest = root.join("loft.toml");
+    match crate::manifest::read_manifest(&manifest.to_string_lossy()).and_then(|m| m.loft_version) {
+        Some(floor) if !floor.trim().is_empty() => {
+            crate::manifest::floor_reaches(&floor, MARKERS_SINCE)
+        }
+        _ => true,
+    }
+}
+
 /// Whether a routine over [`LONG_ROUTINE`] lines without `#long`, and a `#long` on one within
 /// it, are warned (`long-routine`, `stale-long-mark`).  `LOFT_NO_LONG_ROUTINE=1` switches both
 /// off.

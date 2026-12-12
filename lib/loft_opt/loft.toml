@@ -4,7 +4,7 @@
 [package]
 name    = "loft_opt"
 version = "0.1.0"
-loft    = ">=0.8"
+loft    = ">=2026.12.20261212"
 
 [dependencies]
 loft_ir = { path = "../loft_ir" }

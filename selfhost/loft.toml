@@ -7,7 +7,7 @@
 [package]
 name    = "selfhost"
 version = "0.0.0"
-loft    = ">=0.8"
+loft    = ">=2026.12.20261212"
 
 [dependencies]
 crt          = { path = "crt" }

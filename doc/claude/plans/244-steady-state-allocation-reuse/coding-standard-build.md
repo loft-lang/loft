@@ -143,7 +143,8 @@ deviates is a `warning`.
   file's routines, measured from the line of the routine's name.
 - **The cleaning.**  Every routine over the bar in this repository and the suite says
   `#long "inherited"`, the loft spelling of Rust's `reason = "inherited"` (CODE.md
-  § Functions): 416 here, 35 in the suite.  The census counts only a file that compiles, so
+  § Functions): 411 here, 35 in the suite.  The fixture copies of published libraries keep
+  their release's text (their floors predate the markers).  The census counts only a file that compiles, so
   the count is taken by compiling every tracked loft program and, for one that does not
   compile alone, by its text (a column-0 `fn` to the next column-0 `}`), the two agreeing on
   every file both read.  The three a generator writes say their own reason,
@@ -152,9 +153,13 @@ deviates is a `warning`.
 - **Guards.**  `loft-suite/rules/calls/F-Long/` (a marked 101-line routine and an unmarked
   100-line one are quiet; an unmarked 101-line one and a marked short one warn), both backends
   and both self-hosted halves; `tests/e1_code_set.rs` pins the two codes.
-- **Owed when the warning ships:** the libraries' 18 routines (a library's own CI is warned),
-  each library raising its floor to a loft that reads `#long`; the counts for `crawler` (29)
-  and `moros` (12) to their streams.
+- **A package's floor decides it.**  A package whose `loft` floor predates the markers
+  (`cs_census::MARKERS_SINCE`, the first loft that reads `#long`) is not measured: marking it
+  would break every user of that floor.  So the published libraries stay quiet until each
+  raises its floor, when it marks its routines (18 between them).  This repository's own
+  packages that carry a marker declare that floor.  Guard: `tests/diagnostic_reach.rs`, a
+  library under each floor.
+- **Owed:** the counts for `crawler` (29) and `moros` (12) to their streams.
 
 ## Order
 

@@ -95,7 +95,6 @@ fn frame_label(
   "<unknown>"
 }
 
-#long "inherited"
 fn main() {
   // Optional label = first script arg; default "?".
   args = arguments();
