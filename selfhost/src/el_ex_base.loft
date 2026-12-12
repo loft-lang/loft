@@ -3843,6 +3843,14 @@ pub fn has_bound_for_method(e: el::El, method: text, holder: integer, arity: int
   false
 }
 
+// Are `a` and `b` enums of two different types?
+fn different_enums(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  match el_types::base(a) {
+    TyEnum { n: na } => match el_types::base(b) { TyEnum { n: nb } => na != nb, _ => false },
+    _ => false
+  }
+}
+
 // `Parser::call_op_as`, the builtin-operator path: the first `Op<name>…` candidate whose
 // parameters take these arguments.
 // `spelled` (`Parser::call_op_as`): the operator as the program wrote it, which a refusal names —
@@ -3901,6 +3909,12 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   for c in el::possible(e, "Op{rename(op)}") {
     r = call_nr(e, vars, c, list, types);
     if r != null {
+      // Two different enum types do not compare: both are integers in the same range, so the
+      // integer operator that matched them would answer for values that are never equal
+      // (`@FR-E-Eq`, `Parser::call_op`).
+      if len(types) == 2 && different_enums(types[0]!, types[1]!) {
+        break;
+      }
       return r!;
     }
   }

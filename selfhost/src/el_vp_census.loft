@@ -80,13 +80,14 @@ pub fn binder(e: el::El, vars: el_vars::Vars, v_in: integer) -> text {
     return "";
   }
   if vars.vars[v].argument {
-    declared = false;
+    in_signature = false;
     for a in el::def(e, e.context).attributes {
-      if !a.hidden && el_vars::var(vars, a.name, el_vars::kind_of(a.name_made)) == v {
-        declared = true;
+      // From a text parameter's first write on, its name reads as the shadow.
+      if !a.hidden && declared(vars, el_vars::var(vars, a.name, el_vars::kind_of(a.name_made))) == v {
+        in_signature = true;
       }
     }
-    if !declared || el_ex_base::hidden_param(e, vars, v) {
+    if !in_signature || el_ex_base::hidden_param(e, vars, v) {
       return "";
     }
     return if el_types::base(el_vars::tp(vars, v)) is TyRefVar { "linkparam" } else { "param" };
