@@ -125,7 +125,7 @@ fn main() {
   for m in moves {
     if game_over { break; }
     println("send click {m}");
-    ws.send(pack(h_click, m));
+    _ = ws.send(pack(h_click, m));
 
     // Wait for the server's reply (one or two Placements,
     // possibly followed by GameOver).

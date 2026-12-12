@@ -314,7 +314,7 @@ fn main() {
     }
 
     if smoke && tick >= 40 {
-      w.capture().save_png(shot_path);
+      _ = w.capture().save_png(shot_path);
       println("crystal_editor: smoke ok — {edits} edits, {len(gx)} ground hexes, window {fb_w}x{fb_h}; wrote {shot_path}");
       break;
     }

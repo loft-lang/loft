@@ -100,14 +100,14 @@ pub fn parse(name: text, s: text) -> integer {
 fn parse_file(self: Parser) {
   // A file-level directive (`#cwd`) comes before everything else.
   if self.lexer.matches("#") {
-    self.lexer.identifier();
-    self.lexer.matches(";");
+    _ = self.lexer.identifier();
+    _ = self.lexer.matches(";");
   }
   for u in 0..100 {
     if !self.lexer.matches("use") {
       u# break;
     }
-    self.lexer.identifier();
+    _ = self.lexer.identifier();
     self.expect(";");
   }
   for x in 0..1000 {
@@ -159,13 +159,13 @@ fn structure(self: Parser, public: boolean) -> boolean {
     at = self.lexer.offset();
     arg = self.lexer.identifier();
     self.expect(":");
-    self.type_def(true);
+    _ = self.type_def(true);
     self.code.cur_def = struct_nr;
     self.code.argument(arg, 0);
     if self.lexer.matches("=") {
-      self.value();
+      _ = self.value();
     }
-    self.lexer.matches(",");
+    _ = self.lexer.matches(",");
     if self.stalled(at) {
       parameter# break;
     }
@@ -179,19 +179,19 @@ fn def_enumerate(self: Parser, _public: boolean) -> boolean {
   if !self.lexer.matches("enum") {
     return false;
   }
-  self.lexer.identifier();
+  _ = self.lexer.identifier();
   self.expect("{{");
   for parameter in 0..256 {
     at_variant = self.lexer.offset();
-    self.lexer.identifier();
+    _ = self.lexer.identifier();
     if self.lexer.matches("{{") {
       for field in 0..256 {
         at = self.lexer.offset();
-        self.lexer.identifier();
+        _ = self.lexer.identifier();
         self.expect(":");
-        self.type_def(true);
+        _ = self.type_def(true);
         if self.lexer.matches("=") {
-          self.value();
+          _ = self.value();
         }
         // Loft separates enum-variant fields with `,`, exactly as it separates struct
         // fields — see `structure` above.  Accepting only `;` meant a variant with a
@@ -229,13 +229,13 @@ fn def_type(self: Parser, _public: boolean) -> boolean {
   if !self.lexer.matches("type") {
     return false;
   }
-  self.lexer.identifier();
+  _ = self.lexer.identifier();
   if self.lexer.matches("=") {
-    self.type_def(false);
+    _ = self.type_def(false);
   }
   if self.lexer.matches("size") {
     self.expect("(");
-    self.lexer.int();
+    _ = self.lexer.int();
     self.expect(")");
   }
   self.expect(";");
@@ -253,7 +253,7 @@ fn function(self: Parser, _public: boolean) -> boolean {
   if !self.lexer.matches("fn") && !self.lexer.matches("operator") {
     return false;
   }
-  self.lexer.identifier();
+  _ = self.lexer.identifier();
   self.expect("(");
   for parameter in 0..256 {
     if self.lexer.test(")") {
@@ -266,14 +266,14 @@ fn function(self: Parser, _public: boolean) -> boolean {
   }
   self.expect(")");
   if self.lexer.matches("->") {
-    self.type_def(false);
+    _ = self.type_def(false);
   }
   if self.lexer.matches(";") {
     if self.lexer.matches("#") && self.lexer.matches("rust") {
-      self.lexer.constant_text();
+      _ = self.lexer.constant_text();
     }
   } else {
-    self.block();
+    _ = self.block();
   }
   true
 }
@@ -295,7 +295,7 @@ fn block(self: Parser) -> boolean {
     // not parse (@PLN121 E2 — the page claiming it did asserted nothing).
     block_ended = self.for_statement() || self.while_statement();
     if !block_ended and !self.return_statement() and !self.declaration() {
-      self.expression();
+      _ = self.expression();
       // An `if`, a `match` or a bare block used as a statement ends at its own `}}`
       // too — `if x {{ … }} y = 1;` — so the separator is optional after it, as after
       // a `for` (loft#1800).
@@ -342,7 +342,7 @@ fn declaration(self: Parser) -> boolean {
     self.lexer.revert(before);
     return false;
   }
-  self.type_def(false);
+  _ = self.type_def(false);
   if self.lexer.matches("=") {
     if !self.expression() {
       self.log.error("Expected a value after ={self.lexer.at()}");
@@ -379,13 +379,13 @@ fn match_expr(self: Parser) -> boolean {
     at = self.lexer.offset();
     self.pattern();
     if self.lexer.matches("if") {
-      self.expression();
+      _ = self.expression();
     }
     self.expect("=>");
     if !self.expression() {
       self.log.error("Expected a value after =>{self.lexer.at()}");
     }
-    self.lexer.matches(",");
+    _ = self.lexer.matches(",");
     if self.stalled(at) {
       arm# break;
     }
@@ -439,7 +439,7 @@ fn lambda(self: Parser) -> boolean {
     if !typed {
       self.log.error("A |x| lambda has no return type — use fn(…) -> type{self.lexer.at()}");
     }
-    self.type_def(false);
+    _ = self.type_def(false);
   }
   self.need_block();
   true
@@ -458,7 +458,7 @@ fn lambda_params(self: Parser, close: text, typed: boolean) {
       if !typed {
         self.log.error("A |x| lambda names its parameters without types — use fn(x: type){self.lexer.at()}");
       }
-      self.type_def(false);
+      _ = self.type_def(false);
     } else if typed {
       self.log.error("Expected : and the parameter's type{self.lexer.at()}");
     }
@@ -474,8 +474,8 @@ fn for_statement(self: Parser) -> boolean {
   if !self.lexer.matches("for") {
     return false;
   }
-  self.lexer.identifier();
-  self.lexer.matches("in");
+  _ = self.lexer.identifier();
+  _ = self.lexer.matches("in");
   self.head_expression();
   self.need_block();
   true
@@ -486,7 +486,7 @@ fn return_statement(self: Parser) -> boolean {
   if !self.lexer.matches("return") {
     return false;
   }
-  self.expression();
+  _ = self.expression();
   true
 }
 // <expression> ::= <list> | <if_statement> | <object> | <block> | <do_operators>
@@ -538,7 +538,7 @@ fn list(self: Parser) -> boolean {
     }
   }
   if self.lexer.matches(";") {
-    self.expression();
+    _ = self.expression();
   }
   self.expect("]");
   true
@@ -549,8 +549,8 @@ fn for_list(self: Parser) -> boolean {
   if !self.lexer.matches("for") {
     return false;
   }
-  self.lexer.identifier();
-  self.lexer.matches("in");
+  _ = self.lexer.identifier();
+  _ = self.lexer.matches("in");
   self.head_expression();
   self.need_block();
   true
@@ -575,7 +575,7 @@ fn if_statement(self: Parser) -> boolean {
 fn head_expression(self: Parser) {
   was = self.cond_head;
   self.cond_head = true;
-  self.expression();
+  _ = self.expression();
   self.cond_head = was;
 }
 
@@ -583,7 +583,7 @@ fn head_expression(self: Parser) {
 fn nested_expression(self: Parser) {
   was = self.cond_head;
   self.cond_head = false;
-  self.expression();
+  _ = self.expression();
   self.cond_head = was;
 }
 // <object> ::= '{' { <identifier> ':' <expression> [ ';' ] } '}'
@@ -613,7 +613,7 @@ fn object(self: Parser) -> boolean {
       self.lexer.revert(before);
       return false;
     }
-    self.expression();
+    _ = self.expression();
     if !self.lexer.matches(",") {
       field# break;
     }
@@ -631,7 +631,7 @@ fn do_operators(self: Parser) -> boolean {
     return false;
   }
   if self.lexer.matches("as") {
-    self.type_def(false);
+    _ = self.type_def(false);
   }
   for do in 0..255 {
     o = self.operators[self.lexer.peek()];
@@ -644,14 +644,14 @@ fn do_operators(self: Parser) -> boolean {
     // value.  The effect was that NO binary operator parsed at all: `t = 0`, `t += 1`,
     // `t == 0` and `t + 1` each failed at the operator, while a bare `t;` was fine
     // (loft#1092).
-    self.lexer.matches(o.op);
+    _ = self.lexer.matches(o.op);
     if !self.single_part() {
       // Missing right-hand operand (e.g. `x = ;`) is a syntax error.
       self.log.error("Expected a value after {o.op}{self.lexer.at()}");
       do# break;
     }
     if self.lexer.matches("as") {
-      self.type_def(false);
+      _ = self.type_def(false);
     }
   }
   true
@@ -727,7 +727,7 @@ fn id(self: Parser) -> boolean {
     if !self.lexer.matches("::") {
       part# break;
     }
-    self.lexer.identifier();
+    _ = self.lexer.identifier();
   }
   if self.lexer.matches("#") {
     // A loop's `#break` / `#continue` / `#count` / `#index`, and a value's attribute
@@ -736,7 +736,7 @@ fn id(self: Parser) -> boolean {
       self.log.error("Expected a name after #{self.lexer.at()}");
     }
   } else {
-    self.object();
+    _ = self.object();
   }
   true
 }
@@ -782,7 +782,7 @@ fn index_def(self: Parser) -> boolean {
   }
   for key in 0..255 {
     at = self.lexer.offset();
-    self.expression();
+    _ = self.expression();
     if !self.lexer.matches(",") {
       key# break;
     }
@@ -804,21 +804,21 @@ fn constant(self: Parser, _public: boolean) -> boolean {
     return false;
   }
   self.expect("=");
-  self.expression();
+  _ = self.expression();
   self.expect(";");
   true
 }
 // <parameter> ::= <identifier> ':' [ 'const' | '&' ] <type> [ '=' <value> ]
 
 fn parameter(self: Parser) {
-  self.lexer.identifier();
+  _ = self.lexer.identifier();
   self.expect(":");
   if self.lexer.matches("const") {
   }
-  self.lexer.matches("&");
-  self.type_def(false);
+  _ = self.lexer.matches("&");
+  _ = self.type_def(false);
   if self.lexer.matches("=") {
-    self.value();
+    _ = self.value();
   }
 }
 // <type_def> ::= <identifier> [ '<' { <type_def> [ '[' { [ '-' ] <identifier> [ ',' ] } ']'] [ ',' ] } '>' ] [ 'limit' '(' { <integer> [ ',' ] } ')' ]
@@ -868,7 +868,7 @@ fn type_def(self: Parser, define: boolean) -> u16 {
         member# break;
       }
       at = self.lexer.offset();
-      self.type_def(false);
+      _ = self.type_def(false);
       if !self.lexer.matches(",") {
         self.expect(")");
         member# break;
@@ -878,9 +878,9 @@ fn type_def(self: Parser, define: boolean) -> u16 {
       }
     }
     if is_fn && self.lexer.matches("->") {
-      self.type_def(false);
+      _ = self.type_def(false);
     }
-    self.lexer.matches("?");
+    _ = self.lexer.matches("?");
     return 65535;
   }
   id = self.lexer.identifier() ?? "";
@@ -933,7 +933,7 @@ fn type_def(self: Parser, define: boolean) -> u16 {
   }
   t = self.code.get_type(id);
   if !t && define {
-    self.code.define(false, id, code::TypeDef, (self.cur_file & 65535) as u16, self.lexer.get_line() as i32);
+    _ = self.code.define(false, id, code::TypeDef, (self.cur_file & 65535) as u16, self.lexer.get_line() as i32);
     for param in parameters {
       self.code.field(null, param);
     }
@@ -962,7 +962,7 @@ fn at_generic_close(self: Parser) -> boolean {
 
 fn close_generic(self: Parser) {
   if !self.lexer.test(">") && self.at_generic_close() {
-    self.lexer.split_token();
+    _ = self.lexer.split_token();
   }
   self.expect(">");
 }
@@ -973,7 +973,7 @@ fn value(self: Parser) -> boolean {
   // arm can claim one.  Recognising is not enough — an unconsumed token leaves the
   // enclosing block re-reading it until the loop bound.
   if v == "true" || v == "false" || v == "null" {
-    self.lexer.matches(v);
+    _ = self.lexer.matches(v);
     return true;
   }
   if self.lexer.int() {
@@ -1007,15 +1007,15 @@ fn formatting(self: Parser) {
     at = self.lexer.offset();
     self.lexer.set_formatting(false);
     if self.lexer.matches("for") {
-      self.lexer.identifier();
-      self.lexer.matches("in");
-      self.expression();
+      _ = self.lexer.identifier();
+      _ = self.lexer.matches("in");
+      _ = self.expression();
       if self.lexer.matches("if") {
-        self.expression();
+        _ = self.expression();
       }
-      self.block();
+      _ = self.block();
     } else {
-      self.expression();
+      _ = self.expression();
     }
     self.flags();
     self.lexer.set_formatting(true);

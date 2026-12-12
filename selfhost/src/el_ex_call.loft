@@ -212,7 +212,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     }
     btd = type_def_nr(e, el_types::without_deps(el_types::base(bt)));
     if btd >= 0 {
-      el_schema::vector_type(e, el::def(e, btd).known_type);
+      _ = el_schema::vector_type(e, el::def(e, btd).known_type);
     }
   }
   if !has_body(e, g) {
@@ -290,7 +290,7 @@ pub fn rebuild_stale(e: el::El) {
     if !has_body(e, st.g) {
       el::refuse(e, "a generic instance whose template has no second-pass body");
     } else {
-      fill_all(e, st.d, st.g, st.holders, st.bounds);
+      _ = fill_all(e, st.d, st.g, st.holders, st.bounds);
     }
   }
 }
@@ -318,7 +318,7 @@ fn mint_wrappers_of_refused(e: el::El, g: integer, vars: vector<integer>, bounds
   vi = 0;
   while vi < len(el::def(e, g).variables.variables) {
     t = el::def(e, g).variables.variables[vi]!.type_def[0] ?? ir::TyVoid;
-    el_types::close_open(e, t, binds);
+    _ = el_types::close_open(e, t, binds);
     wn = match el_types::base(t) { TyReference { n } => if el::def(e, n).name.starts_with("main_vector<") { n } else { -1 }, _ => -1 };
     // A vector local whose backing this port's refused template body never made
     // (`out: vector<(T, T)> = []`, no `__vdb_1`) stands for it: Rust's table holds that backing,
@@ -345,7 +345,7 @@ fn mint_wrappers_of_refused(e: el::El, g: integer, vars: vector<integer>, bounds
           if el_types::without_deps(elem) is TyTuple {
             el_schema::tuple_wrapper(e, el_types::without_deps(elem), wpos);
           } else {
-            vector_rows(e, el_types::without_deps(elem), 0, true);
+            _ = vector_rows(e, el_types::without_deps(elem), 0, true);
           }
         }
       }
@@ -373,7 +373,7 @@ fn mint_nested_of_refused(e: el::El, g: integer, h: integer, bound: ir::TypeT, c
     f0.variables += [c];
   }
   code0 = substitute_code(e, el::def(e, g).code[0] ?? ir::NdNull, h, bound);
-  nested_targets(e, code0, f0, h, bound, user_only: true);
+  _ = nested_targets(e, code0, f0, h, bound, user_only: true);
 }
 
 // `fill_monomorph_body` for instance `d` of template `g` at `[h ↦ bound]`: the variable table,
@@ -500,7 +500,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     f.variables += [c];
   }
   if has_fn_var && closing && !e.first_pass {
-    el_schema::int_store(e, 0, false);
+    _ = el_schema::int_store(e, 0, false);
   }
   for n in tv.names {
     f.names += [ir::NameNr { name: n.name, nr: n.nr, made: n.made }];
@@ -612,7 +612,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     if !(hp >= 0 && hp < len(e.b.data.definitions) && el::def(e, hp).def_type == el::DT_INTERFACE) && !(el_types::base(bound) is TyVector || el_types::struct_enum_def(bound) >= 0 || el_ex_base::keyed_kind(el_types::base(bound))) {
       ar = el_ex_vector::append_row(e, el_types::without_deps(bound));
       if ar >= 0 {
-        el_schema::vector_type(e, ar);
+        _ = el_schema::vector_type(e, ar);
       }
     }
     wv = el_vars::load(f);
@@ -2695,7 +2695,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if vars.call_tok >= 0 {
       for ty in types {
         match el_types::base(ty) {
-          TyTuple { elems: tel } => { el_types::tuple_def(e, [for m in tel { el_types::without_deps(m) }], el::pos_at(e, el::past_call(e, vars.call_tok))); },
+          TyTuple { elems: tel } => { _ = el_types::tuple_def(e, [for m in tel { el_types::without_deps(m) }], el::pos_at(e, el::past_call(e, vars.call_tok))); },
           _ => {}
         }
       }
@@ -2879,7 +2879,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
               && !el_vars::is_compiler_generated(vars, av) && !hidden_param(e, vars, av) {
             seen: vector<integer> = [];
             if (param_rebinds_owned(e, d, seen)[a#index] ?? false) {
-              el_vars::rebind_witness(vars, av);
+              _ = el_vars::rebind_witness(vars, av);
             }
           }
         },
@@ -3538,7 +3538,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   senum = el_convert::struct_enum(b);
   if e.first_pass && el_types::is_unknown(b) {
     if !(el_ir::unspan(x.code) is NdVar) {
-      el_vars::create_unique(vars, "ncr", b);
+      _ = el_vars::create_unique(vars, "ncr", b);
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -3548,7 +3548,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   }
   if e.first_pass {
     if !(el_ir::unspan(x.code) is NdVar) {
-      el_vars::create_unique(vars, "ncr", b);
+      _ = el_vars::create_unique(vars, "ncr", b);
     }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b));
   }
@@ -3730,7 +3730,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     kct = el_types::without_deps(el_types::base(x.tp));
     kvb = el_vars::create_unique(vars, "_kvb", kct);
     // (`parse_vector`'s keyed arm mints the literal's element too, on both passes.)
-    el_vars::create_unique(vars, "elm", ir::TyReference { n: el_types::keyed_elem(kct), dep: [kvb] });
+    _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: el_types::keyed_elem(kct), dep: [kvb] });
     if e.first_pass {
       d = ex(ir::NdNull, kct);
     } else {

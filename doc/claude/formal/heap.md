@@ -801,7 +801,8 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
                  `w.pass_into(t, c);`, an `if`, `match` or `??` choosing between fresh
                  values — before anything after the statement runs (loft#2861).  The
                  statement is that value's scope, as `{ _q = make(1); }` is: the compiler
-                 binds it in a block of its own.  A discarded variable or member read (`x;`,
+                 binds it in a block of its own.  `_ = make(1)` is the same discard written
+                 out (F-Unread, @C201), and its value dies at the same point.  A discarded variable or member read (`x;`,
                  `w.d;`) is no death: its owner still holds it.
              ⚠ **A DROP HAS NO SAFE DIRECTION, and a cure discussion that assumes one is
              already wrong.**  For a FREE there is one: never free what might still be held,

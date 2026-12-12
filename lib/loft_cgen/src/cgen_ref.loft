@@ -1818,7 +1818,7 @@ pub fn show_top_call(x: Cx, w: W, tp: integer, s: text, r: text, fmt: text) -> t
 // `Cx::default_is_zero` as the writer asks it: the default image is registered for the unit
 // (`default_image`), whether or not the unit then names it.
 fn default_is_zero_registered(x: Cx, tp: integer) -> boolean {
-  cgen_tables::default_name(x, tp);
+  _ = cgen_tables::default_name(x, tp);
   default_is_zero(x.b, tp)
 }
 

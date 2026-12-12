@@ -51,7 +51,7 @@ fn cursor_sum(path: text) -> integer {
 
 fn main() {
   name = "test_loft_scalar_read_hoist.bin";
-  delete(name);
+  _ = delete(name);
   {
     f = file(name);
     f#format = LittleEndian;
@@ -68,5 +68,5 @@ fn main() {
   assert(sr == 4.5 && d.reals[2] == 2.5, "floats: {sr}");
   c = cursor_sum(name);
   assert(c == 78210, "the cursor moves with every read: {c}");
-  delete(name);
+  _ = delete(name);
 }

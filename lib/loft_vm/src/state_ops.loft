@@ -727,9 +727,9 @@ pub fn get_stack_fn_ref(self: state::State) {
 // through the `&fn(…)` link in the frame slot `pos` back from the top before the pop.
 pub fn set_stack_fn_ref(self: state::State) {
   pos = self.code_u16();
-  self.get_stack_i64();
-  self.get_stack_i64();
-  self.get_stack_i64();
+  _ = self.get_stack_i64();
+  _ = self.get_stack_i64();
+  _ = self.get_stack_i64();
   link = self.get_var_dbref(pos - 24);
   if link.store_nr != self.stk || link.rec != 1 {
     self.stop("not carried: a function reference written through a link outside the stack");
@@ -741,14 +741,14 @@ pub fn set_stack_fn_ref(self: state::State) {
 // `State::store_tag`: the C runtime's stores carry no owner tag (a Rust testing gate's), so
 // the reference and the tag are read and nothing is marked.
 pub fn store_tag(self: state::State) {
-  self.get_stack_dbref();
-  self.code_u16();
+  _ = self.get_stack_dbref();
+  _ = self.code_u16();
 }
 
 // `State::free_ref_tag`: as `free_ref`; the tag the Rust gate checks is read and not compared.
 pub fn free_ref_tag(self: state::State) {
   r = self.get_stack_dbref();
-  self.code_u16();
+  _ = self.code_u16();
   self.put_stack_dbref(r);
   self.free_ref();
 }
@@ -768,7 +768,7 @@ pub fn sizeof_ref(self: state::State) {
 // `State::parallel_begin` / `parallel_arm` / `parallel_join` (a `par` block): the arms' code
 // offsets collected, then the run handed back (`native` is `PAR_BLOCK`) to run each arm.
 pub fn parallel_begin(self: state::State) {
-  self.code_u8();
+  _ = self.code_u8();
   self.arm_offsets.clear();
 }
 

@@ -222,7 +222,12 @@ fn world_save(world: World) {
     // Snapshot semantics: each save replaces the previous file.  Make
     // the truncation explicit so the sequence keeps working once `+=`
     // is append-only (rather than truncating on first reopen).
-    f.set_file_size(0);
+    // The first save finds no file: `NotFound`, and the writes below create it.
+    t = f.set_file_size(0);
+    if !t.ok() && t != FileResult.NotFound {
+      println("single-port: [snapshot NOT saved] cannot truncate {WORLD_FILE}: {t}");
+      return;
+    }
     f += (WORLD_FILE_MAGIC   as u32? ?? 0);
     f += (WORLD_FILE_VERSION as u32? ?? 0);
     f += (world.tick as u32? ?? 0);
@@ -233,7 +238,10 @@ fn world_save(world: World) {
       f += c.color;
       f += c.birth_tick;
     }
-    f.sync();
+    if !f.sync() {
+      println("single-port: [snapshot NOT saved] cannot write {WORLD_FILE}");
+      return;
+    }
   }
   world.dirty = false;
   world.last_save_us = ticks();
@@ -303,7 +311,7 @@ fn world_load(world: World) {
 // loft work and no manual liveness bookkeeping (dead sockets are pruned by
 // the pump on their next failed send / poll).
 fn broadcast(world: World, msg: text) {
-  world.srv.broadcast(msg);
+  _ = world.srv.broadcast(msg);
 }
 
 // Queue a full-world replay for player `cid`: append the current cell keys
@@ -329,7 +337,7 @@ fn advance_replays(world: World) {
       p.replay_pos = p.replay_pos + 1;
       cell = world.cells[rk];
       if cell != null {
-        world.srv.send_to(p.cid, delta_frame(cell.x, cell.y, cell.color));
+        _ = world.srv.send_to(p.cid, delta_frame(cell.x, cell.y, cell.color));
         budget = budget - 1;
       }
     }

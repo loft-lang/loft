@@ -50,7 +50,7 @@ fn write_binds(progs: vector<lower::Lowering>) {
     }
   }
   f = file(path);
-  f.write(rows);
+  assert(f.write(rows).ok(), "cannot write {path}");
 }
 
 // A value pushed at `sp` on its kind's stack: overwritten below the length, appended at it.

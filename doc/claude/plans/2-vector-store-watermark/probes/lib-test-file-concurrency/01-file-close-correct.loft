@@ -13,21 +13,21 @@
 // Run: ./target/release/loft --interpret 01-*.loft  (and --native).  Expect:
 //   alias=5 by_value=8 callee=exists,3
 
-fn helper(x: File) { x.write("data"); }     // 4 bytes via a by-value copy
-fn mk(p: text) { q = file(p); q.write("xyz"); }   // callee creates + writes
+fn helper(x: File) { _ = x.write("data"); }     // 4 bytes via a by-value copy
+fn mk(p: text) { q = file(p); _ = q.write("xyz"); }   // callee creates + writes
 
 fn main() {
   // alias: two locals referencing the same File store; write via one
   a = file("/tmp/loft_fc_a.txt");
   b = a;
-  a.write("hello");
+  _ = a.write("hello");
   assert(file("/tmp/loft_fc_a.txt").size == 5, "alias write");
 
   // pass-by-value: helper's copy is freed at its return — must NOT close the
   // handle out from under the caller's subsequent write
   c = file("/tmp/loft_fc_b.txt");
   helper(c);
-  c.write("more");
+  _ = c.write("more");
   assert(file("/tmp/loft_fc_b.txt").size == 8, "by-value write");
 
   // callee-created file persists after the callee frees its File local
@@ -35,8 +35,8 @@ fn main() {
   assert(file("/tmp/loft_fc_c.txt").exists(), "callee-created exists");
   assert(file("/tmp/loft_fc_c.txt").size == 3, "callee-created size");
 
-  delete("/tmp/loft_fc_a.txt");
-  delete("/tmp/loft_fc_b.txt");
-  delete("/tmp/loft_fc_c.txt");
+  _ = delete("/tmp/loft_fc_a.txt");
+  _ = delete("/tmp/loft_fc_b.txt");
+  _ = delete("/tmp/loft_fc_c.txt");
   println("file-close-correct ok");
 }

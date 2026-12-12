@@ -1198,7 +1198,7 @@ fn flow_stmt(fl: Flow, node: ir::Node, st: St) -> St {
       unreachable()
     },
     NdReturn { inner } => {
-      flow_leaf(fl, inner, st);
+      _ = flow_leaf(fl, inner, st);
       unreachable()
     },
     _ => flow_leaf(fl, u, st)
@@ -1304,7 +1304,7 @@ fn collect_walk(n: ir::Node, t: integer, moved: vector<integer>, refilled: vecto
 // 1 yes, 0 no, -1 the statement is not one this walk reads as one.
 fn read_after_move(b: ir::Bundle, f: ir::Function, marked: ir::Node, t: integer) -> integer {
   fl = Flow { f: f, t: t, loops: [], found: false, met: false };
-  flow_stmt(fl, marked, St { reach: true, spent: [] });
+  _ = flow_stmt(fl, marked, St { reach: true, spent: [] });
   if !fl.met { -1 } else if fl.found { 1 } else { 0 }
 }
 

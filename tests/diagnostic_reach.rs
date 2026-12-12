@@ -130,7 +130,10 @@ fn long_routine_run(tag: &str, floor: &str) -> String {
     let steps: String = (0..99).map(|_| "  n += 1;\n").collect();
     fa::write(
         pkg.join("src/longlib.loft"),
-        format!("pub fn total() -> integer {{\n  n = 1;\n{steps}  n\n}}\n"),
+        format!(
+            "fn bump(n: integer) -> integer {{ n + 1 }}\n\
+             pub fn total() -> integer {{\n  n = 1;\n  bump(n);\n{steps}  n\n}}\n"
+        ),
     )
     .expect("lib source");
     fa::write(
@@ -147,16 +150,21 @@ fn long_routine_run(tag: &str, floor: &str) -> String {
     diagnostics(&out).join("\n")
 }
 
-/// `@FR-F-Long`: a library whose declared floor predates the markers cannot write `#long`
-/// without breaking every user of that floor, so its own test run is not warned; the same
-/// source under a floor that reads the marker is.  The pair keeps "quiet" from passing on a
-/// build that prints nothing.
+/// `@FR-F-Long`, `@FR-F-Unread` (@C201): a library whose declared floor predates the coding
+/// standard cannot write `#long` without breaking every user of that floor, and a new gate
+/// does not fail it over code it did not touch, so its own test run is not warned of a long
+/// routine or a dropped result; the same source under a floor that states the standard is
+/// warned of both.  The pair keeps "quiet" from passing on a build that prints nothing.
 #[test]
 fn a_length_warning_reaches_a_library_only_once_its_floor_reads_the_marker() {
     let old = long_routine_run("long-floor-old", ">=2026.10.0");
     assert!(
         !old.contains("long-routine"),
         "a floor before the markers must not be warned, got:\n{old}"
+    );
+    assert!(
+        !old.contains("dropped-result"),
+        "a floor before the coding standard must not be warned of a dropped result, got:\n{old}"
     );
     let reads = long_routine_run(
         "long-floor-reads",
@@ -165,6 +173,10 @@ fn a_length_warning_reaches_a_library_only_once_its_floor_reads_the_marker() {
     assert!(
         reads.contains("long-routine"),
         "a floor that reads `#long` must be warned about a routine over the bar, got:\n{reads}"
+    );
+    assert!(
+        reads.contains("dropped-result"),
+        "a floor that states the standard must be warned of a dropped result, got:\n{reads}"
     );
 }
 

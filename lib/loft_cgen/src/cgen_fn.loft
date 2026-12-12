@@ -4735,7 +4735,7 @@ fn direct_place(x: Cx, w: W, var: integer, inner: ir::Node, ind: integer) -> tex
 fn number_tuples(x: Cx, shapes: vector<text>) {
   for sh in shapes {
     if is_tuple(sh) {
-      tuple_id(x, sh);
+      _ = tuple_id(x, sh);
     }
   }
 }

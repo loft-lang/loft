@@ -28,7 +28,7 @@ struct T2210 { a: integer, t: text }
 
 fn mp2210(n: integer) -> P2210? { if n <= 0 { null } else { P2210 { a: n } } }
 fn mt2210(n: integer) -> T2210? { if n == 0 { null } else { T2210 { a: n, t: "m{n}" } } }
-fn run2210(f: fn(integer) -> text) -> text { f(1); f(2) }
+fn run2210(f: fn(integer) -> text) -> text { _ = f(1); f(2) }
 
 fn writes2210(n: integer) -> fn(integer) -> text {
   p = mp2210(n) ?? P2210 { a: 5 };
@@ -126,7 +126,7 @@ fn test_closures_made_in_a_loop() {
   s = "";
   for i in 0..4 {
     f = writes2210(i);
-    f(1);
+    _ = f(1);
     s += f(10) + " ";
   }
   assert(s == "16 12 13 14 ", "loop: {s}");

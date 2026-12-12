@@ -141,7 +141,7 @@ fn main() {
   f = Full { v: 7.0 };
   assert(f.blob_val() == 7.0, "stub: non-stub variant returns correct value");
   h = Hollow { dummy: 0 };
-  h.blob_val();
+  _ = h.blob_val();
   // stub — result is null/undefined, just verify no panic
   // --- Common base field: access field shared by all variants via enum type ---
   // A function defined for the parent enum type can access fields common to all variants.

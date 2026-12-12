@@ -199,8 +199,7 @@ pub fn write_manifest(path: text, rows: vector<StageRow>) -> boolean {
     out += "{format_row(r)}\n";
   }
   f = file(path);
-  f.write(out);
-  exists(path)
+  f.write(out).ok() && exists(path)
 }
 
 pub fn read_manifest(path: text) -> vector<StageRow> {

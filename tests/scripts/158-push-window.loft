@@ -386,7 +386,7 @@ fn s4() {
 fn f_path(tag: text) -> text { "{temp_dir() ?? "/tmp"}/loft_158_push_window_{tag}.bin" }
 fn f_write(p: text) {
   w = file(p);
-  w.set_file_size(0);
+  _ = w.set_file_size(0);
   w#format = LittleEndian;
   for i in 0..64 { w += ((3 * i - 50) as i16?) ?? (0 as i16); }
 }

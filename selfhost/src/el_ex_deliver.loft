@@ -548,7 +548,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
           // `__vtail` first — minted on this pass too, where an element that is a vector is read
           // by its bare `OpGetVector`, the field read added on the second.)
           if el::def(e, ord).name == "OpGetField" || el::def(e, ord).name == "OpGetVector" {
-            el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [place_root(e, potail)] });
+            _ = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [place_root(e, potail)] });
           }
         } else if ord < 0 {
           // (The first pass's element field read is a placeholder no definition answers yet,
@@ -556,7 +556,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
           pargs = match potail { NdCall { args: pa } => pa, _ => [] };
           proot = if len(pargs) > 0 { place_root(e, el_ir::unspan(pargs[0]!)) } else { -1 };
           if proot >= 0 && !vars.vars[proot]!.argument {
-            el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [proot] });
+            _ = el_vars::create_unique(vars, "__vtail", ir::TyVector { inner: match el_types::base(result) { TyVector { inner: vti } => vti, _ => ir::TyVoid }, dep: [proot] });
           }
         },
         _ => {}

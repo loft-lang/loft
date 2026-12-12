@@ -34,7 +34,7 @@ fn main() {
   // up, so we tolerate `false` here and pump while waiting.
   attempts = 0;
   while !ws.send("hello world") {
-    ws.pump(fn(m: text) {});  // drain stragglers while reconnect is in backoff
+    _ = ws.pump(fn(m: text) {});  // drain stragglers while reconnect is in backoff
     attempts = attempts + 1;
     if attempts > 200 {
       println("send still failing; giving up");

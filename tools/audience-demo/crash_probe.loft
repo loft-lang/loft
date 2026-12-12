@@ -47,7 +47,7 @@ fn main() {
     "1:-1,-1,3",       // negative coords
     "1:99999999999999999999,0,3", // huge coord
   ];
-  for g in garbage { atk.send(g); }
+  for g in garbage { _ = atk.send(g); }
   web::sleep_ms(300);
   atk.close();
 
@@ -58,7 +58,7 @@ fn main() {
   // drain any connect-time replay
   while true { m = good.try_recv(); if m == null { break; } }
 
-  good.send("1:7,7,4");
+  _ = good.send("1:7,7,4");
   got = false;
   guard = 0;
   while !got && guard < 400 {     // ~2 s ceiling

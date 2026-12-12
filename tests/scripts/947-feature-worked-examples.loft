@@ -96,13 +96,13 @@ fn test_what_reclaim_gives_back_depends_on_where_you_dropped() {
   contiguous: hash<Rec947[id]> = [];
   reserve(contiguous, 4000);
   for i in 0..4000 { contiguous += [Rec947 { id: i, label: "cell-{i}-padding-padding" }] }
-  store_reclaim(contiguous);
+  _ = store_reclaim(contiguous);
   for i in 2000..4000 { contiguous[i] = null }
 
   scattered: hash<Frag947[id]> = [];
   reserve(scattered, 4000);
   for i in 0..4000 { scattered += [Frag947 { id: i, label: "cell-{i}-padding-padding" }] }
-  store_reclaim(scattered);
+  _ = store_reclaim(scattered);
   for i in 0..4000 { if i % 2 == 0 { scattered[i] = null } }
 
   rep = store_memory();
@@ -236,7 +236,7 @@ fn test_a_parameter_is_a_link_unless_it_is_a_scalar() {
   assert(got947 == 777, "the callee wrote its own value, got {got947}");
   assert(p947.x == 11, "and the caller's value struct is untouched, got {p947.x}");
   line947 = Line947 { pts: [Point947 { x: 11 }, Point947 { x: 12 }] };
-  poke_value947(line947.pts[1]);   // an element handed over is a value too
+  _ = poke_value947(line947.pts[1]);   // an element handed over is a value too
   assert(line947.pts[1].x == 12,
          "handing the element over leaves it, got {line947.pts[1].x}");
 
@@ -1277,7 +1277,7 @@ fn test_a_drop_runs_where_the_value_dies_and_a_struct_literal_stops_the_sharing(
 struct Lease947 { id: integer, path: text }
 struct Hold947 { log: vector<integer> }
 operator drop(self: Lease947) { note947(self.path, "{self.id} "); }
-fn note947(p: text, m: text) { old = file(p).content() ?? ""; f = file(p); f.write(old + m); }
+fn note947(p: text, m: text) { old = file(p).content() ?? ""; f = file(p); _ = f.write(old + m); }
 fn lease947(p: text, id: integer) -> Lease947 { return Lease947 { id: id, path: p }; }
 fn log947(p: text) -> text { return file(p).content() ?? ""; }
 fn reset947(p: text) { _ = delete(p); }

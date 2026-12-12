@@ -51,7 +51,7 @@ fn append_one(f: &File, p: text, v: integer) -> boolean {
 
 fn main() {
   p = "test_loft_753_amp_file.bin";
-  delete(p);
+  _ = delete(p);
 
   w = file(p);
   w#format = LittleEndian;
@@ -79,6 +79,6 @@ fn main() {
   again = r#read as i32;
   assert(again == 4242, "& rebound the caller's handle: {again}, want 4242");
 
-  delete(p);
+  _ = delete(p);
   println("753 ok");
 }

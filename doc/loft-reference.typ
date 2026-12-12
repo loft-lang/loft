@@ -3445,9 +3445,9 @@ A file handle lets you read and write files without worrying about when the OS o
 ```rust
 #cwd
 fn cleanup() {
-  delete("test.bin");
-  delete("test2.bin");
-  delete("buffer.bin");
+  _ = delete("test.bin");
+  _ = delete("test2.bin");
+  _ = delete("buffer.bin");
 }
 ```
 

@@ -250,7 +250,7 @@ fn handle_ws_session(ws: server::WebSocket) {
     w = check_winner(g);
     if w != "" {
       g.winner = w;
-      ws.send("gameover:{w}");
+      _ = ws.send("gameover:{w}");
       println("v3-game: gameover {w}");
       break;
     }
@@ -265,7 +265,7 @@ fn handle_ws_session(ws: server::WebSocket) {
     w = check_winner(g);
     if w != "" {
       g.winner = w;
-      ws.send("gameover:{w}");
+      _ = ws.send("gameover:{w}");
       println("v3-game: gameover {w}");
       break;
     }

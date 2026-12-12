@@ -9,13 +9,13 @@
 // --- as shown on 00-vs-rust.html#generics (a verbatim window: `rule_tags.py fences`) ---
 // Pass-through generics work:
 fn identity<T>(x: T) -> T { x }
-identity(42);          // integer
-identity("hello");     // text
+_ = identity(42);          // integer
+_ = identity("hello");     // text
 
 // Interface bounds work, and are satisfied structurally:
 fn largest<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
-largest(3, 9);         // 9
-largest("ada", "bob"); // "bob" — same function
+_ = largest(3, 9);         // 9
+_ = largest("ada", "bob"); // "bob" — same function
 
 // A per-type version is still what you write when the bound does not fit:
 fn max_int(a: integer, b: integer) -> integer {

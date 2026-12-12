@@ -1477,7 +1477,7 @@ pub fn op_index_group(s: state::State) {
   tp = s.code_u16();
   parent_tp = s.code_u16();
   fld = s.code_u16();
-  s.get_stack_dbref();
+  _ = s.get_stack_dbref();
   primary = s.get_stack_dbref();
   s.index_group(primary, tp, parent_tp, fld);
 }
@@ -1592,7 +1592,7 @@ pub fn op_const_ref(s: state::State) {
 
 pub fn op_const_store_text(s: state::State) {
   rec = s.code_i64();
-  s.code_i64();
+  _ = s.code_i64();
   s.string_from_const_store(rec);
 }
 
@@ -1709,8 +1709,8 @@ pub fn op_conv_character_from_null(s: state::State) {
 }
 
 pub fn op_const_long_text(s: state::State) {
-  s.code_i64();
-  s.code_i64();
+  _ = s.code_i64();
+  _ = s.code_i64();
   s.stop("OpConstLongText is obsolete: long texts are OpConstStoreText");
 }
 
@@ -1927,14 +1927,14 @@ pub fn op_size_vector(s: state::State) {
 
 pub fn op_size_struct(s: state::State) {
   sz = s.code_u16();
-  s.get_stack_dbref();
+  _ = s.get_stack_dbref();
   new_value: integer? = sz;
   s.put_stack_i64(new_value);
 }
 
 pub fn op_size_scalar(s: state::State) {
   sz = s.code_u16();
-  s.get_stack_i64();
+  _ = s.get_stack_i64();
   new_value: integer? = sz;
   s.put_stack_i64(new_value);
 }
@@ -2177,16 +2177,16 @@ pub fn op_deliver(s: state::State) {
 }
 
 pub fn op_expose(s: state::State) {
-  s.code_u16();
+  _ = s.code_u16();
   val = s.get_stack_dbref();
-  s.get_stack_i64();
+  _ = s.get_stack_i64();
   crt::store_lock(val.store_nr, val.rec, val.pos, true);
 }
 
 pub fn op_release(s: state::State) {
-  s.code_u16();
+  _ = s.code_u16();
   val = s.get_stack_dbref();
-  s.get_stack_i64();
+  _ = s.get_stack_i64();
   crt::store_lock(val.store_nr, val.rec, val.pos, false);
 }
 

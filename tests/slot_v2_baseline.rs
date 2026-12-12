@@ -393,7 +393,7 @@ fn p04_router(dummy: integer, tools: P04Tools) -> P04Ui {
 }
 fn test() {
     ft = P04Tools { ft_cur: 0 };
-    p04_router(99, ft);
+    _ = p04_router(99, ft);
     assert(ft.ft_cur == 2, \"captured was {ft.ft_cur} (expected 2)\");
 }"
     )

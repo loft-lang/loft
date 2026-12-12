@@ -114,7 +114,7 @@ fn active_frame(q: integer, r: integer) -> text {
 fn replay_world_to(srv: server::Server, cid: integer, world: World) {
   for cell in world.cells {
     (cq, cr) = parse_qr(cell.ck);
-    srv.send_to(cid, delta_frame(cq, cr, cell.color));
+    _ = srv.send_to(cid, delta_frame(cq, cr, cell.color));
   }
 }
 
@@ -176,7 +176,7 @@ fn main() {
             // Successful paint OR own-color erase — broadcast the new
             // cell state (result is the new colour: 0 for erase,
             // colour for paint).
-            srv.broadcast(delta_frame(q, r, result));
+            _ = srv.broadcast(delta_frame(q, r, result));
           }
         }
       } else if ev.msg_id == 2 {
@@ -186,7 +186,7 @@ fn main() {
         k = cell_key(q, r);
         if world.cells[k] != null {
           world.cells[k] = null;
-          srv.broadcast(delta_frame(q, r, 0));
+          _ = srv.broadcast(delta_frame(q, r, 0));
         }
       } else if ev.msg_id == 6 {
         // snapshot request: re-replay current world to this client.
@@ -208,9 +208,9 @@ fn main() {
         // button can flash toward this player.  Use the player's
         // last-active hex; if they haven't painted yet, use (0, 0).
         if p != null {
-          srv.broadcast(active_frame(p.lq, p.lr));
+          _ = srv.broadcast(active_frame(p.lq, p.lr));
         } else {
-          srv.broadcast(active_frame(0, 0));
+          _ = srv.broadcast(active_frame(0, 0));
         }
       }
     }

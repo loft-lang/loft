@@ -3186,11 +3186,11 @@ pub fn int4_rows(e: el::El, t: ir::TypeT) {
       if el_types::int4(spec) || el_types::uint4(spec) || el_types::narrow_width(spec) > 0 {
         ct = el_schema::content_type(e, t);
         if ct >= 0 {
-          el_schema::vector_type(e, ct);
+          _ = el_schema::vector_type(e, ct);
         }
       }
     },
-    TyOptional { inner: ioi } => match ioi { TyInteger { spec: ios } => { if el_types::narrow_width(ios) > 0 { ict = el_schema::content_type(e, t); if ict >= 0 { el_schema::vector_type(e, ict); } } }, _ => {} },
+    TyOptional { inner: ioi } => match ioi { TyInteger { spec: ios } => { if el_types::narrow_width(ios) > 0 { ict = el_schema::content_type(e, t); if ict >= 0 { _ = el_schema::vector_type(e, ict); } } }, _ => {} },
     _ => {}
   }
 }
@@ -3513,7 +3513,7 @@ pub fn vector_def(e: el::El, t: ir::TypeT, nm: text, lit: integer, declared: boo
   if bn != "" && el::def_nr(e, "vector<{bn}>") < 0 {
     bk = el_schema::schema_type(e, bn);
     if bk >= 0 {
-      el_schema::vector_type(e, bk);
+      _ = el_schema::vector_type(e, bk);
     }
   }
 }

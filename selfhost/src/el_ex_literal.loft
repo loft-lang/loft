@@ -77,7 +77,7 @@ pub fn vector_of(e: el::El, t: ir::TypeT) {
     kt = el::def(e, el::source_nr(e, 0, "vector")).known_type;
   }
   if kt >= 0 && kt != el_schema::NO_TYPE {
-    el_schema::vector_type(e, kt);
+    _ = el_schema::vector_type(e, kt);
   }
 }
 
@@ -222,7 +222,7 @@ pub fn vector_append(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> 
   b = vector_build(e, vars, v, n, inner, append: true);
   // A local whose element the first pass had not met yet (`counts = []`) takes the items'.
   if el_types::is_unknown(inner) && !el_types::is_unknown(b.elem) {
-    el_vars::change_var_type(e, vars, v, ir::TyVector { inner: b.elem, dep: el_types::deps(el_vars::tp(vars, v)) });
+    _ = el_vars::change_var_type(e, vars, v, ir::TyVector { inner: b.elem, dep: el_types::deps(el_vars::tp(vars, v)) });
   }
   // (An append is a statement answering nothing, on the first pass whatever its rows.)
   if e.first_pass && el_types::is_unknown(b.x.tp) {
@@ -405,7 +405,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
                     vector_def(e, ni2, el_types::elem_name(e, ni2), ntok, false);
                   }
                 } else if !(e.p.nodes[it] is SRepeat) {
-                  el_ex_assign::expression(e, vars, it);
+                  _ = el_ex_assign::expression(e, vars, it);
                 }
               }
             },
@@ -415,7 +415,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
           // A field's comprehension is read as the field form on this pass too: it names no
           // vector type of its own.
           vars.comp_place = [ir::NdNull];
-          el_ex_loop::comprehension_into(e, vars, -1, fe!, declared: match at { TyVector { inner: fi0 } => fi0, _ => ir::TyUnknown { n: 0 } });
+          _ = el_ex_loop::comprehension_into(e, vars, -1, fe!, declared: match at { TyVector { inner: fi0 } => fi0, _ => ir::TyUnknown { n: 0 } });
           vars.comp_place = [];
         } else {
           if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
@@ -427,7 +427,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             vars.lambda_hint = el_types::base(at);
           }
           amp_op = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
-          el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          _ = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
           if vars.lambda_node == fe! {
             vars.lambda_node = -1;
             vars.lambda_hint = ir::TyVoid;
@@ -443,9 +443,9 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             // build records it: the field's layout splits by it.)
             fld = el_ex_object::closure_lambda_at(e, vars, fe!);
             if fld >= 0 && d >= 0 {
-              el_ex_object::closure_field_write(e, vars, d, fname, ir::NdNull, fld, ir::NdNull, at, false);
+              _ = el_ex_object::closure_field_write(e, vars, d, fname, ir::NdNull, fld, ir::NdNull, at, false);
             } else {
-              el_ex_object::fn_number_write(e, vars, ir::NdNull, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }, at);
+              _ = el_ex_object::fn_number_write(e, vars, ir::NdNull, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }, at);
             }
           }
         }
@@ -1913,13 +1913,13 @@ pub fn empty_arm(e: el::El, vars: el_vars::Vars, arm: Ex, like: ir::TypeT, as_tp
     // (Read against the vector type, the `[]` registers its element's rows where it is read, as
     // a tail's does — `empty_literal_to`'s first-pass half.)
     if syn >= 0 {
-      empty_literal_to(e, vars, vt, elm: false, lit: syntax_tail_lit(e, syn), mint: false);
+      _ = empty_literal_to(e, vars, vt, elm: false, lit: syntax_tail_lit(e, syn), mint: false);
     }
     // (`parse_vector` with the element known mints the literal's `_vec_N` and `elm` on this
     // pass too, the temp typed by the vector's content.)
     fv = el_vars::create_unique(vars, "vec", vt);
     if elm {
-      el_vars::create_unique(vars, "elm", empty_elm_type(e, vt, fv));
+      _ = el_vars::create_unique(vars, "elm", empty_elm_type(e, vt, fv));
     }
     return ex(arm.code, vt);
   }
@@ -1980,7 +1980,7 @@ pub fn empty_literal_to(e: el::El, vars: el_vars::Vars, t: ir::TypeT, borrows: v
   // `parse_vector` with the element type known mints the literal's `elm` too (`unique_elm_var`);
   // `empty_vector_value`, the `[]` then arm built from its `else`, mints none.
   if elm {
-    el_vars::create_unique(vars, "elm", empty_elm_type(e, t, v));
+    _ = el_vars::create_unique(vars, "elm", empty_elm_type(e, t, v));
   }
   // The first pass makes the buffer only; its store is minted on the second, in that pass's
   // order.
@@ -2130,7 +2130,7 @@ pub fn io_rows(e: el::El, t: ir::TypeT) {
     TyInteger { spec } => {
       w = if spec.forced_size > 0 { spec.forced_size } else { el_types::narrow_width(spec) };
       if w == 1 || w == 2 {
-        el_schema::io_int_part(e, spec, w);
+        _ = el_schema::io_int_part(e, spec, w);
       }
     },
     TyVector { inner } => io_rows(e, inner),

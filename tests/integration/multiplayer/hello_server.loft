@@ -34,7 +34,7 @@ fn main() {
       msg = ws.receive();
       if msg == null { break; }
       println("received: " + msg);
-      ws.send("bye world");
+      _ = ws.send("bye world");
     }
     ws.close();
   }

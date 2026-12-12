@@ -1025,7 +1025,7 @@ fn stashed_free(r: Run, s: State, x: integer, old: vector<Pt>, bound: Val) {
   next_s: vector<SInfo> = [];
   for info in s.stores {
     ni = info;
-    forget_holder(ni, tmp);
+    _ = forget_holder(ni, tmp);
     ni.ended = iset_rem(ni.ended, tmp);
     next_s += [ni];
   }
@@ -2404,7 +2404,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
           next_s: vector<SInfo> = [];
           for info in s.stores {
             ni = info;
-            forget_holder(ni, w);
+            _ = forget_holder(ni, w);
             ni.ended = iset_rem(ni.ended, w);
             next_s += [ni];
           }

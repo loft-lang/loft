@@ -485,6 +485,14 @@ DESIGN_DECISIONS.md @C123.
               (`cs_census::MARKERS_SINCE`): its author cannot write `#long` without
               breaking every user of that floor.
 
+  (F-Unread)  a STATEMENT that is a call of a routine answering a value, or a call through
+              a function value, reads nothing of that value and is warned
+              (`dropped-result`, @C201); `_ = f()` and `_name = f()` drop it on purpose and
+              are not.  A call of a routine declared with no return type, and an operator,
+              answer nothing to read.  It gates under deny-warnings.  The standard library
+              is not measured, and neither is a package whose declared `loft` floor
+              predates the coding standard (`cs_census::MARKERS_SINCE`), as (F-Long).
+
   (F-Visible) everything a file F declares is private to F; `pub` gives consent (@C140).
               "Outside F" below means outside F and, when F says `#package`, outside F's
               directory and the one above it too (F-Package).

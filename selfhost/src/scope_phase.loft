@@ -348,19 +348,19 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     }
   }
   for var in scope_handles::sorted(stopped) {
-    scope_handoff::mint_handoff_flag(s, function, var);
+    _ = scope_handoff::mint_handoff_flag(s, function, var);
   }
   // D-heap-14 — the same per-path fact for a copy that hands a droppable to a CONTAINER inside a
   // branch arm, recorded as the pair `(u16::MAX, source)`.
   for src in scope_handoff::arm_container_handoffs(s, b, orig_code, function) {
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, src));
-    scope_handoff::mint_handoff_flag(s, function, src);
+    _ = scope_handoff::mint_handoff_flag(s, function, src);
   }
   // D-heap-23 — the store behind a collection the function owns, whose elements a
   // whole-collection copy moved elsewhere, stops releasing them on the path the copy ran.
   for backing in scope_handoff::collection_handoffs(s, b, orig_code, function) {
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, backing));
-    scope_handoff::mint_handoff_flag(s, function, backing);
+    _ = scope_handoff::mint_handoff_flag(s, function, backing);
   }
   // loft#1336 / `@FR-H-Drop` — a witnessed local assigned a copy off a PARAMETER anywhere in the
   // body gets the same flag; in the order of the locals.
@@ -372,7 +372,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   for v in witnessed {
     if scope_handoff::assigns_a_self_stopping_copy(s, b, orig_code, function, v) {
-      scope_handoff::mint_handoff_flag(s, function, v);
+      _ = scope_handoff::mint_handoff_flag(s, function, v);
     }
   }
   // `@FR-H-Drop` — a local assigned a copy off a FLAGGED local inherits that flag at the copy, so
@@ -385,7 +385,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       dst = p / 65536;
       src = p % 65536;
       if scope_scan::get(s.handed_off, src) >= 0 && scope_scan::get(s.handed_off, dst) < 0 {
-        scope_handoff::mint_handoff_flag(s, function, dst);
+        _ = scope_handoff::mint_handoff_flag(s, function, dst);
         minted = true;
       }
     }

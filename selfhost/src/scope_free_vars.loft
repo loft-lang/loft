@@ -931,8 +931,8 @@ fn arm_hand_off(s: scope_scan::Scopes, arm: ir::Node, f: ir::Function) -> intege
 fn join_arm_hand_offs(s: scope_scan::Scopes, value: ir::Node, f: ir::Function, out: vector<integer>) -> boolean {
   match scope_fn::unspan(value) {
     NdIf { t, f: e } => {
-      join_arm_hand_offs(s, t, f, out);
-      join_arm_hand_offs(s, e, f, out);
+      _ = join_arm_hand_offs(s, t, f, out);
+      _ = join_arm_hand_offs(s, e, f, out);
       true
     },
     _ => {

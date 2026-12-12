@@ -50,6 +50,7 @@ use el_ex_iter_attr;
 use el_walk_replace;
 use el_diag;
 use el_ex_parallel;
+use el_standard;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -437,6 +438,20 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           _ => true
         };
         if valued && (semi || result is TyVoid) {
+          // `@FR-F-Unread` (@C201) — a statement that calls a routine answering a value and reads
+          // nothing of it is warned; `_ = f()` is a bind and never reaches here
+          // (`Parser::warn_dropped_result`).
+          if !e.first_pass && !e.default && (env_variable("LOFT_NO_DROPPED_RESULT") ?? "") == ""
+              && el_standard::package_meets_standard(e.file) {
+            dropped = match el_ir::unspan(x.code) {
+              NdCall { def_nr: cd, args: _ } => if el::def(e, cd).def_type == el::DT_FUNCTION && !el::def(e, cd).name.starts_with("Op") && !((el::def(e, cd).returned[0] ?? ir::TyVoid) is TyVoid) { "`{ir::source_name_of_key(el::def(e, cd).name)}`" } else { "" },
+              NdCallRef { var: _, args: _ } => "the call through a function value",
+              _ => ""
+            };
+            if dropped != "" {
+              el::diag_warn(e, "dropped-result", at, "the result of {dropped} is dropped: nothing reads it");
+            }
+          }
           // `@FR-H-Drop` (loft#2861) — a fresh value no structure owns dies at the end of the
           // statement that discarded it: bound to a hidden local in a block of its own, marked
           // as a name the user wrote, so the bind's own release runs there (`Parser::parse_block`).
@@ -1212,6 +1227,21 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
       vars.last_closure_w = -1;
     }
   }
+  // `@FR-H-Drop` — `_ = value` is the discard written out (@C201): a fresh value it takes dies
+  // at the end of its statement, as `value;` does, in the block the statement discard builds
+  // (`Parser::parse_assign`).
+  if op == "=" && !e.first_pass && (env_variable("LOFT_NO_DISCARD_SCOPE") ?? "") == ""
+      && match e.p.nodes[target] { SName { name: dn, member: dm } => dn == "_" && dm == "", _ => false } {
+    match el_ir::unspan(r.code) {
+      NdSet { var: dv, inner: dval } => {
+        if el_types::type_owns(e, el_vars::tp(vars, dv), []) && discards_a_fresh_value(e, dval, []) {
+          el_vars::mark_user_named(vars, dv, "discard");
+          r.code = el_ir::v_block([r.code], ir::TyVoid, "discard");
+        }
+      },
+      _ => {}
+    }
+  }
   r
 }
 
@@ -1712,7 +1742,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       SPostfix { op: dop, e: din } => {
         if dop == "?" && din != null && (e.p.nodes[din!] is SIndex || e.p.nodes[din!] is SMember) {
           if !e.first_pass {
-            el_vars::create_unique(vars, "_ncc", count_type(e));
+            _ = el_vars::create_unique(vars, "_ncc", count_type(e));
           }
           dw = el_ex_place::place_assignment(e, vars, op, din!, rhs!);
           if e.first_pass {
@@ -1817,7 +1847,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       if !e.first_pass {
         kel = el_types::keyed_elem(el_types::base(el::def(e, kfd).attributes[kfo]!.typedef[0] ?? ir::TyVoid));
         if kel >= 0 {
-          el_schema::vector_type(e, el::def(e, kel).known_type);
+          _ = el_schema::vector_type(e, el::def(e, kel).known_type);
         }
       }
       // (`record_replace_write` of the `+=`: a same-key insert may replace a walked element.)
@@ -2616,7 +2646,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(ir::NdNull, ir::TyVoid);
     }
     if !e.first_pass {
-      el_vars::rebind_witness(vars, v);
+      _ = el_vars::rebind_witness(vars, v);
     }
     return el_ex_literal::vector_into(e, vars, v, rhs!, ir::TyUnknown { n: 0 });
   }
@@ -2765,7 +2795,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
                   rft0 = rdef.attributes[ra]!.typedef[0] ?? ir::TyVoid;
                   rft = el_types::base(rft0);
                   if el_ex_into::syntax_names(e, rfe!, el_vars::name_of(vars, v)) && (el_ex_call::scalar(rft) || rft is TyText) {
-                    el_vars::work_ref(vars, rft);
+                    _ = el_vars::work_ref(vars, rft);
                   } else if (el_types::is_collection(rft) || (rft0 is TyOptional && el_types::is_collection(rft) && !(rft is TyVector))) && (e.p.nodes[rfe!] is SVecLit) {
                     match e.p.nodes[rfe!] {
                       SVecLit { items: rits } => if len(rits) > 0 {
@@ -3832,7 +3862,7 @@ fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_ve
       vinner_c = match vt0 { TyVector { inner: vic } => vic, _ => ir::TyVoid };
       if e.first_pass {
         _ = el_ex_loop::comprehension_into(e, vars, v, rhs, declared: vinner_c, append: true);
-        el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner_c, dep: [] });
+        _ = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner_c, dep: [] });
         return ex(ir::NdNull, ir::TyVoid);
       }
       _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
@@ -3853,7 +3883,7 @@ fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_ve
       }
       if e.first_pass {
         if src < 0 || len(el_types::deps(el_vars::tp(vars, src))) > 0 {
-          el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner, dep: [] });
+          _ = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: vinner, dep: [] });
         }
         return ex(ir::NdNull, ir::TyVoid);
       }

@@ -10,7 +10,7 @@ fn main() {
   target = env_variable("LOFT_SQL_TARGET") ?? "";
   if target == "" { return }
   xs: hash<SqChecked[id]> = [];
-  store_bind_lazy(xs, target);
+  _ = store_bind_lazy(xs, target);
   x = xs[42];
   if x == null { println("value=null") } else { println("value={x.name}") }
   println("why=[{store_lazy_error(xs)}]");

@@ -11,7 +11,7 @@
 // @PLN9: cwd-relative paths — this test does cwd-relative file I/O.
 #cwd
 fn cleanup() {
-  delete("test_loft_snap.bin");
+  _ = delete("test_loft_snap.bin");
 }
 
 // @FTR-069 — a store written to a file and read back: truncate, header, payload, sync, and
@@ -23,12 +23,12 @@ fn main() {
   {
     f = file("test_loft_snap.bin");
     f#format = LittleEndian;
-    f.set_file_size(0);
+    _ = f.set_file_size(0);
     f += (0x1ECEC0DE as u32);
     f += (7 as u32);
     f += (5 as u32);
     for i in 0..5 { f += (((100 + i)&0x7FFFFFFF) as u32); }
-    f.sync();
+    _ = f.sync();
   }
   {
     f = file("test_loft_snap.bin");
@@ -40,13 +40,13 @@ fn main() {
   {
     f = file("test_loft_snap.bin");
     f#format = LittleEndian;
-    f.set_file_size(0);
+    _ = f.set_file_size(0);
     f += (0x1ECEC0DE as u32);
     f += (9 as u32);
     f += (2 as u32);
     f += (200 as u32);
     f += (201 as u32);
-    f.sync();
+    _ = f.sync();
   }
   {
     f = file("test_loft_snap.bin");

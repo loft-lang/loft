@@ -1168,6 +1168,9 @@ impl Parser {
             }
             self.state_trace("stmt");
             let stmt_at = *self.lexer.pos();
+            // Where the statement's first token starts: `pos()` is the END of the token the
+            // lexer holds, so a cure that inserts before the statement needs the peek.
+            let stmt_start = *self.lexer.peek_pos();
             tail_at = stmt_at;
             tail_mark = self.unsettled_calls;
             // @C67 — loft has no `try { … } catch { … }`, and was refusing it as a bare
@@ -1685,12 +1688,18 @@ impl Parser {
                 // the function's scope inside an `if` arm and its vector is never released
                 // there.  Only a type that owns a droppable: a store's free has no observable
                 // moment.  `LOFT_NO_DISCARD_SCOPE=1` keeps the `drop`.
-                // @PLN244 step 1 — a dropped call result (the coding standard's census).
-                if !self.first_pass && !self.default && crate::cs_census::on() {
+                // `@FR-F-Unread` (@C201) — a dropped call result is warned (`dropped-result`) and counted
+                // by the coding standard's census.  `_ = f()` drops one on purpose: that
+                // statement is a bind, not a value statement, so it never reaches here.
+                if !self.first_pass && !self.default {
                     let callee = match n.unspan() {
+                        // A routine declared with no result answers nothing to read, whatever
+                        // type the statement carries (a call through a nullable receiver is
+                        // typed by its null branch).
                         Value::Call(c, _)
                             if matches!(self.data.def_type(*c), DefType::Function)
-                                && !self.data.def(*c).name().starts_with("Op") =>
+                                && !self.data.def(*c).name().starts_with("Op")
+                                && !matches!(self.data.def(*c).returned, Type::Void) =>
                         {
                             Some(self.data.def(*c).original_name().clone())
                         }
@@ -1698,14 +1707,17 @@ impl Parser {
                         _ => None,
                     };
                     if let Some(callee) = callee {
-                        let detail = format!("{callee} -> {}", self.data.type_name_str(&t));
-                        crate::cs_census::note(
-                            &mut self.data,
-                            "dropped",
-                            self.context,
-                            stmt_at.line,
-                            detail,
-                        );
+                        if crate::cs_census::on() {
+                            let detail = format!("{callee} -> {}", self.data.type_name_str(&t));
+                            crate::cs_census::note(
+                                &mut self.data,
+                                "dropped",
+                                self.context,
+                                stmt_at.line,
+                                detail,
+                            );
+                        }
+                        self.warn_dropped_result(&callee, &stmt_start);
                     }
                 }
                 if self.data.type_owns_droppable_anywhere(&t)
@@ -18537,7 +18549,7 @@ pub(crate) fn view_return_copy_off() -> bool {
 /// does.  A variable the value's own blocks set from a fresh value is fresh (`a ?? b` binds its
 /// subject and its fallback that way).  So a shape not named here answers no, and keeps the
 /// plain `drop` (loft#2861).
-fn discards_a_fresh_value(v: &Value, data: &crate::data::Data) -> bool {
+pub(super) fn discards_a_fresh_value(v: &Value, data: &crate::data::Data) -> bool {
     fresh_on_every_path(v, data, &mut Vec::new())
 }
 
