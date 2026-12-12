@@ -335,9 +335,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) version_pres: std::cell::RefCell<std::collections::HashSet<u32>>,
     /// `@FR-R-Transient`'s twins and the structs they use (`body::transient`).
     pub(crate) tr: std::cell::RefCell<body::transient::TrState>,
-    /// The `LOFT_TRACE_BIND_C` rows of the writer attempts in progress, innermost last
-    /// ([`Cx::trace_attempt`]).
-    bind_trace_pending: std::cell::RefCell<Vec<Vec<(String, String, bool, u32, String)>>>,
+    /// The `LOFT_TRACE_BIND_C` rows and the bind findings of the writer attempts in progress,
+    /// innermost last ([`Cx::trace_attempt`]).
+    bind_trace_pending: std::cell::RefCell<Vec<Vec<BindNote>>>,
     /// `@FR-R-AppendTwin`'s window clause: per function, the element size its append twin's
     /// window carries, or `None` where the twin finds its buffer through the store.
     ap_windows: std::cell::RefCell<std::collections::HashMap<u32, Option<u32>>>,
@@ -453,6 +453,13 @@ fn plain_enum_top(parts: &crate::database::Parts) -> usize {
     }
 }
 
+/// What a writer attempt holds until it is kept or declined ([`Cx::trace_attempt`]): a
+/// `LOFT_TRACE_BIND_C` row (function, variable, first bind, line, arm), or a checker finding.
+enum BindNote {
+    Row(String, String, bool, u32, String),
+    Finding(String),
+}
+
 impl<'a> Cx<'a> {
     /// Run one ATTEMPT of the writer — a form it may decline and then write the function again
     /// without (a transient twin or site, a positional consumer, a cold-exit plan) — so the
@@ -471,11 +478,27 @@ impl<'a> Cx<'a> {
             .pop()
             .unwrap_or_default();
         if r.is_ok() {
-            for (function, var, first, line, arm) in rows {
-                self.trace_bind_row(&function, &var, first, line, &arm);
+            for note in rows {
+                match note {
+                    BindNote::Row(function, var, first, line, arm) => {
+                        self.trace_bind_row(&function, &var, first, line, &arm);
+                    }
+                    BindNote::Finding(text) => self.bind_finding(text),
+                }
             }
         }
         r
+    }
+
+    /// One checker finding about a bind the writer lowered (a `RED` line under
+    /// `LOFT_OWN_ORACLE=check-records`): held while an attempt is open, printed otherwise, so a
+    /// declined attempt reports nothing it did not emit.
+    pub(crate) fn bind_finding(&self, text: String) {
+        if let Some(rows) = self.bind_trace_pending.borrow_mut().last_mut() {
+            rows.push(BindNote::Finding(text));
+            return;
+        }
+        eprintln!("{text}");
     }
 
     /// One `LOFT_TRACE_BIND_C` row: held while an attempt is open, written otherwise.
@@ -488,7 +511,7 @@ impl<'a> Cx<'a> {
         arm: &str,
     ) {
         if let Some(rows) = self.bind_trace_pending.borrow_mut().last_mut() {
-            rows.push((
+            rows.push(BindNote::Row(
                 function.to_string(),
                 var.to_string(),
                 first,
