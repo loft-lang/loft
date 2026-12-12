@@ -287,38 +287,20 @@ fn set_in_loops(node: &Value, in_loop: bool, out: &mut HashSet<u16>) {
         .for_each_child(&mut |c| set_in_loops(c, in_loop, out));
 }
 
-/// Which heap-record LOCALS have assignments that MIX ownership — at least one that hands
-/// the local a store of its own and at least one that hands it a view?
-///
-/// The pre-scan answer to *"is an OWNER WITNESS worth a slot here?"* (loft#1336,
-/// `@FR-O-Witness`), asked once per function like [`nullable_locals_that_displace`].
-///
-/// **Why a witness and not the dep list.** A binding carries ONE dep list, flow-insensitively,
-/// and it records whichever assignment parsed LAST: `cur: Node? = a; cur = cur.next` leaves
-/// `cur` reading as a borrow for the whole frame, so the store the copy minted is released by
-/// nobody — and the inverse order leaves it reading as an owner while it holds a view, so the
-/// view's record is freed as if it were the local's.  Neither static answer is right for both
-/// assignments; the witness answers per RUN, by store identity.
-///
-/// A local with only owning assignments keeps the static free placement (the proxy is right
-/// for it), and one with only views has nothing to release.  Excluded on purpose: a
-/// parameter (its entry stash is the witness, `Function::rebind_orig`), a captured local whose
-/// record has no OWNER slot (a closure reads the capture-time `DbRef`, @FR-L-CapHeap, and with
-/// nowhere to put the per-run answer the record takes over the free statically), a loop
-/// variable (bound by `Iter`, not by a `Set`), and the compiler's own temporaries.  A captured
-/// local WITH an owner slot is witnessed when its assignments mix ownership or it is assigned
-/// more than once, and the build hands the witness to that slot (loft#2131, loft#2132).
+/// The binds of `code`'s witnessable locals, read one `Set` at a time: the locals some bind
+/// hands a store of their own (`minted`), the ones some bind hands a view of other storage
+/// (`viewed`), and the viewed ones whose view the copy rule leaves uncopied
+/// (`viewed_uncopied`).  A local in both of the first two mixes ownership (`@FR-O-Witness`).
 #[expect(
     clippy::too_many_lines,
-    reason = "owner-witness candidate walk plus capture and loop-coalesce sources"
+    reason = "one recursive walk over every bind, its three answer sets"
 )]
-pub(super) fn owner_witness_locals(
+fn bind_kinds(
     code: &Value,
     function: &Function,
     data: &Data,
     d_nr: u32,
-    materialised_views: &HashMap<u16, Disturbance>,
-) -> Vec<u16> {
+) -> (HashSet<u16>, HashSet<u16>, HashSet<u16>) {
     let mut defs: Option<crate::use_analysis::Defs> = None;
     let mut minted: HashSet<u16> = HashSet::default();
     let mut viewed: HashSet<u16> = HashSet::default();
@@ -412,6 +394,60 @@ pub(super) fn owner_witness_locals(
         &mut viewed,
         &mut viewed_uncopied,
     );
+    (minted, viewed, viewed_uncopied)
+}
+
+/// `@FR-O-Witness` — the locals some bind hands a store of their own while another hands a
+/// view of other storage.  Such a local's store is the frame's on one run and another place's
+/// on the next, so nothing static may take it over: `@PLN239`'s moved variant asks this on the
+/// parser's body before it hands a local's store to a callee.  The scope pass's witness
+/// further spares a local whose view the copy rule materialises; that map does not exist yet
+/// where this is asked, so the answer is the wider one, which can only decline a move.
+/// [`mixed_ownership_locals`] is another question (an `ownership_of` borrow beside an owned
+/// verdict, read by the fn-ref strip); the two are kept apart.
+pub(crate) fn witnessed_mix_locals(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+    d_nr: u32,
+) -> HashSet<u16> {
+    let (minted, viewed, _) = bind_kinds(code, function, data, d_nr);
+    minted.intersection(&viewed).copied().collect()
+}
+
+/// Which heap-record LOCALS have assignments that MIX ownership — at least one that hands
+/// the local a store of its own and at least one that hands it a view?
+///
+/// The pre-scan answer to *"is an OWNER WITNESS worth a slot here?"* (loft#1336,
+/// `@FR-O-Witness`), asked once per function like [`nullable_locals_that_displace`].
+///
+/// **Why a witness and not the dep list.** A binding carries ONE dep list, flow-insensitively,
+/// and it records whichever assignment parsed LAST: `cur: Node? = a; cur = cur.next` leaves
+/// `cur` reading as a borrow for the whole frame, so the store the copy minted is released by
+/// nobody — and the inverse order leaves it reading as an owner while it holds a view, so the
+/// view's record is freed as if it were the local's.  Neither static answer is right for both
+/// assignments; the witness answers per RUN, by store identity.
+///
+/// A local with only owning assignments keeps the static free placement (the proxy is right
+/// for it), and one with only views has nothing to release.  Excluded on purpose: a
+/// parameter (its entry stash is the witness, `Function::rebind_orig`), a captured local whose
+/// record has no OWNER slot (a closure reads the capture-time `DbRef`, @FR-L-CapHeap, and with
+/// nowhere to put the per-run answer the record takes over the free statically), a loop
+/// variable (bound by `Iter`, not by a `Set`), and the compiler's own temporaries.  A captured
+/// local WITH an owner slot is witnessed when its assignments mix ownership or it is assigned
+/// more than once, and the build hands the witness to that slot (loft#2131, loft#2132).
+#[expect(
+    clippy::too_many_lines,
+    reason = "owner-witness candidate walk plus capture and loop-coalesce sources"
+)]
+pub(super) fn owner_witness_locals(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+    d_nr: u32,
+    materialised_views: &HashMap<u16, Disturbance>,
+) -> Vec<u16> {
+    let (mut minted, mut viewed, viewed_uncopied) = bind_kinds(code, function, data, d_nr);
     // @FR-O-Latest / @FR-O-Witness — a CAPTURED local reassigned after its build has mixed
     // ownership too, and between the same two parties the witness exists for: the closure
     // record owns the store the capture named AT THE BUILD, the frame owns every store the

@@ -368,6 +368,19 @@ fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, m
   }
 }
 
+// port: witness.rs fn witnessed_mix_locals — `@FR-O-Witness`: the locals one bind hands a store
+// of their own while another hands a view of other storage, read on the parser's body (no
+// materialised views yet, so the wider answer, which can only decline a move).  The walk is
+// `owner_witness_locals`' own (`ow_walk`, Rust's `bind_kinds`).
+pub fn witnessed_mix_locals(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> vector<integer> {
+  s = scope_phase::new_scopes(b, scope_scan::ops_of(b), d_nr, code, f, [], [], [], [], code);
+  minted: vector<integer> = [];
+  viewed: vector<integer> = [];
+  viewed_uncopied: vector<integer> = [];
+  ow_walk(s, b, code, f, minted, viewed, viewed_uncopied);
+  [for v in minted if scope_fn::has(viewed, v) { v }]
+}
+
 fn witness_value_branch(v: ir::Node) -> boolean {
   match scope_fn::unspan(v) {
     NdIf { cond: _ } => true,

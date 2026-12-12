@@ -3928,6 +3928,15 @@ pub fn moved_variant_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_MOVED_VARIANT"))
 }
 
+/// `@FR-O-Witness` — `LOFT_NO_WITNESS_MOVE_DECLINE=1` lets the moved variant take a local whose
+/// binds mix ownership (`variants::SiteCx::mixes_ownership`): the callee frees a view's record,
+/// or a store the local's witness releases again.  A bisect switch that re-creates the defect.
+#[must_use]
+pub fn witness_move_decline_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_WITNESS_MOVE_DECLINE"))
+}
+
 /// `LOFT_NO_BOUND_MOVE=1` — `u = f(t)` keeps the shared callee and its run-time join
 /// (`OpBindOrCopy`) where `t` is not read after the call; by default the call names `f`'s moved
 /// variant and the caller lets `t` go (`variants::decide_bound`, @PLN239 P4 S5).

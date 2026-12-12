@@ -71,6 +71,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
                 caller,
                 function,
                 loop_kept: &kept,
+                mixed: std::cell::OnceCell::new(),
             };
             sites(&cx, data.def(caller).code(), &mut decisions);
         }
@@ -120,6 +121,8 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
 /// The block a bound move places after its statement: the local it handed the callee lets
 /// its store go with a null, which releases nothing.  The store records read it as the store
 /// handed on, as they read the escape move's (`capture_takeover::ESCAPE_MOVE`).
+/// The refusal of a local whose binds mix ownership ([`SiteCx::mixes_ownership`]).
+const MIXED: &str = "a bind of the local views other storage (@FR-O-Witness)";
 pub(crate) const LET_GO: &str = "bound move let-go";
 
 /// A call that takes a moved variant: the callee, the mask of the parameters moved, and the
@@ -204,6 +207,26 @@ struct SiteCx<'a> {
     function: &'a Function,
     /// The records a loop of the caller may keep across its passes ([`loop_kept`]).
     loop_kept: &'a HashSet<u16>,
+    /// The caller's locals whose binds mix ownership, read once, by the first site that asks
+    /// ([`SiteCx::mixes_ownership`]).
+    mixed: std::cell::OnceCell<HashSet<u16>>,
+}
+
+impl SiteCx<'_> {
+    /// `@FR-O-Witness` — some bind of `v` hands it a store of its own and another a view of
+    /// other storage, so its store is not always the frame's to hand over: a callee that took
+    /// it would free a view (another place's record), or a store the local's witness releases
+    /// again.  The move is declined; the shared body's after-call test is right for both.
+    fn mixes_ownership(&self, v: u16) -> bool {
+        !crate::keys::witness_move_decline_off()
+            && self
+                .mixed
+                .get_or_init(|| {
+                    let code = self.data.def(self.caller).code();
+                    crate::scopes::witnessed_mix_locals(code, self.function, self.data, self.caller)
+                })
+                .contains(&v)
+    }
 }
 
 fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
@@ -226,7 +249,7 @@ fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
         let stored_back = matches!(val.unspan(), Value::Call(_, args)
             if args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if x == v)));
         let d = if stored_back || !matches!(val.unspan(), Value::Call(..)) {
-            decide(data, caller, function, *v, val)
+            decide(cx, *v, val)
                 .map(|(callee, mask)| Moved {
                     callee,
                     mask,
@@ -428,13 +451,8 @@ fn is_fn_ref(tp: &Type) -> bool {
 /// ([`answers_param_whole`]).  Everything else stays shared, which is right whatever the call.
 const REBIND_SITE: &str = "@FR-R-Rebind's site: the local's record can be the buffer";
 
-fn decide(
-    data: &Data,
-    caller: u32,
-    function: &Function,
-    v: u16,
-    val: &Value,
-) -> Result<(u32, u64), &'static str> {
+fn decide(cx: &SiteCx, v: u16, val: &Value) -> Result<(u32, u64), &'static str> {
+    let (data, caller, function) = (cx.data, cx.caller, cx.function);
     let Value::Call(f, args) = val.unspan() else {
         return Err("not a call");
     };
@@ -476,6 +494,9 @@ fn decide(
     }
     if !owns_store(function, v, fn_ref) {
         return Err("the local does not own its store");
+    }
+    if cx.mixes_ownership(v) {
+        return Err(MIXED);
     }
     // A fn-ref local handed to such a callee is left as a record local is, once it owns its
     // closure.
@@ -611,6 +632,9 @@ fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &
     };
     if !owns_store(function, t, false) {
         return Err("the local does not own its store");
+    }
+    if cx.mixes_ownership(t) {
+        return Err(MIXED);
     }
     // `@FR-R-LoopRecord` keeps a record a loop declares afresh on every pass, minted once and
     // refilled: the moved parameter would own it from the call on and free it, so every pass

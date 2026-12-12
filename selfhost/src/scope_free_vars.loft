@@ -19,6 +19,9 @@ use own;
 use opt_names;
 use ir_pass_tree;
 use scope_capture_adoption;
+use scope_handles;
+use scope_scan_set;
+use scope_witness;
 
 // port: free_vars.rs struct Delivered — the return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
