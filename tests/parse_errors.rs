@@ -2652,14 +2652,17 @@ fn l1_missing_semicolon_in_body_single_diagnostic() {
 // expectation would only pin the layout it was written for.
 #[test]
 fn a_diagnostic_names_its_own_line_whatever_follows_it() {
+    // A compound write (`+=`): the const refusal reports where the statement's source was
+    // consumed, the position these four pin; `=` on a parameter is refused at its name
+    // (`@FR-F-ParamNoAssign`).
     // Terminated on its own line — the `;` kept the cursor on line 2 by luck, which
     // is why this cell always passed and the two below did not exist.  It read 2:10 while
     // the per-route checks ran after the `;` had been consumed; asked before the routes,
     // the guard sees the same consumed source as the two unterminated layouts below.
-    code!("fn f(a: const integer) {\n  a = 42;\n}\nfn test() { f(1); }")
+    code!("fn f(a: const integer) {\n  a += 42;\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_whatever_follows_it:2:9",
+             at a_diagnostic_names_its_own_line_whatever_follows_it:2:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_whatever_follows_it:1:25",
@@ -2672,10 +2675,10 @@ fn a_diagnostic_names_its_own_line_under_a_shebang() {
     // fix every diagnostic in a bare script named the line above the one the editor shows
     // (@PLN179 finding 007 — measured on the seeder port: a bad format width on line 30
     // reported at 29).
-    code!("#!/usr/bin/env loft\nfn f(a: const integer) {\n  a = 42;\n}\nfn test() { f(1); }")
+    code!("#!/usr/bin/env loft\nfn f(a: const integer) {\n  a += 42;\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_under_a_shebang:3:9",
+             at a_diagnostic_names_its_own_line_under_a_shebang:3:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_under_a_shebang:2:25",
@@ -2684,10 +2687,10 @@ fn a_diagnostic_names_its_own_line_under_a_shebang() {
 
 #[test]
 fn a_diagnostic_names_its_own_line_with_no_terminator() {
-    code!("fn f(a: const integer) {\n  a = 42\n}\nfn test() { f(1); }")
+    code!("fn f(a: const integer) {\n  a += 42\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_with_no_terminator:2:9",
+             at a_diagnostic_names_its_own_line_with_no_terminator:2:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_with_no_terminator:1:25",
@@ -2698,10 +2701,10 @@ fn a_diagnostic_names_its_own_line_with_no_terminator() {
 fn a_diagnostic_names_its_own_line_across_blank_lines() {
     // The distance is unbounded: whatever the parser must skip to find the next token
     // is how far the caret used to drift.
-    code!("fn f(a: const integer) {\n  a = 42\n\n\n}\nfn test() { f(1); }")
+    code!("fn f(a: const integer) {\n  a += 42\n\n\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_across_blank_lines:2:9",
+             at a_diagnostic_names_its_own_line_across_blank_lines:2:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_across_blank_lines:1:25",

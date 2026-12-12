@@ -290,10 +290,13 @@ fn a_read_only_loop_hoists() {
 }
 
 /// Each of these differs from `READ` in exactly one thing: something in the loop can
-/// reach the vector's record or the variable that names it.
+/// reach the vector's record or the variable that names it.  The vector is a local named from
+/// the parameter, since a parameter is never rebound (`@FR-F-ParamNoAssign`).
 #[test]
 fn a_loop_that_can_reach_the_vector_declines() {
+    // The control: the same frame with `READ`'s loop, which reaches nothing, hoists.
     for (label, body) in [
+        ("only read it", "s = s + (v[i] ?? 0);"),
         ("append to it", "s = s + (v[i] ?? 0); v += [i];"),
         ("append to another", "s = s + (v[i] ?? 0); w += [i];"),
         ("remove from it", "s = s + (v[i] ?? 0); v.remove(0);"),
@@ -311,7 +314,8 @@ fn a_loop_that_can_reach_the_vector_declines() {
     ] {
         let script = format!(
             "fn grow(t: vector<integer>, x: integer) {{ t += [x]; }}
-fn f(v: vector<integer>, n: integer) -> integer {{
+fn f(v0: vector<integer>, n: integer) -> integer {{
+  v = v0;
   s = 0;
   w: vector<integer> = [];
   u = v;
@@ -320,11 +324,15 @@ fn f(v: vector<integer>, n: integer) -> integer {{
 }}
 fn main() {{ }}"
         );
-        assert_eq!(
-            hoistable(&script, "n_f"),
-            0,
-            "a loop that can {label} must not hoist"
-        );
+        let hoisted = hoistable(&script, "n_f");
+        if label == "only read it" {
+            assert!(
+                hoisted > 0,
+                "the control: a loop that only reads must hoist"
+            );
+        } else {
+            assert_eq!(hoisted, 0, "a loop that can {label} must not hoist");
+        }
     }
 }
 

@@ -63,6 +63,7 @@ fn check(tag: &str, source: &str, mode: &str, env: &[(&str, &str)]) -> (String, 
 
 /// The refusal is the default; the cells name no environment for it.
 const ON: &[(&str, &str)] = &[];
+const PARAM_ASSIGN: &[(&str, &str)] = &[("LOFT_NO_VP_PARAM_ASSIGN", "1")];
 
 const PRELUDE: &str = "struct H { id: integer }\n\
                        operator drop(self: H) { print(\"D{self.id}\"); }\n\
@@ -142,7 +143,14 @@ fn a_copy_the_compiler_skips_is_judged_by_its_own_line() {
         ),
     ] {
         for mode in ["--interpret", "--native"] {
-            let (out, code) = check(tag, &program(body), mode, ON);
+            // `p = p` rebinds a parameter, which `@FR-F-ParamNoAssign` refuses; the switch admits
+            // it until the rebind lowering is removed, with this cell.
+            let env = if tag == "self_param" {
+                PARAM_ASSIGN
+            } else {
+                ON
+            };
+            let (out, code) = check(tag, &program(body), mode, env);
             assert!(
                 out.contains("[copy-of-droppable]") && out.contains("cannot copy `p` here"),
                 "{tag} {mode}: the copy of the parameter is refused on its own line\n{out}"
