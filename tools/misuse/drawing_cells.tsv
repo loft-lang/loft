@@ -1,0 +1,41 @@
+cell	function	rung	answer	report	why
+ctl_parse_scene	parse_scene	ok	8 8 1 0 Fill 255	-	the right call: an eight-pixel paper, one filled mark in full red, no line left unparsed
+ctl_render	render	ok	8 8 255 0 0	-	the right call: the middle pixel is red, the corner pixel is transparent
+scene_coordinates_in_pixels	parse_scene	5	1 0 0	-	points written in pixels are read as fractions of the paper: the mark parses, nothing is listed and nothing is drawn; documented
+scene_mark_misspelt	parse_scene	4	0 1 false	-	`Polly` is no mark: the line is listed in `unparsed` and `scene_ok` answers false; documented
+scene_no_size_line	parse_scene	5	800 800 0	-	a scene with no `size` line answers a paper of 800 by 800, as a scene that asks for that size does
+scene_size_without_height	parse_scene	4	800 800 1	-	`size 8` is no size: the line is listed in `unparsed`, and the paper stays 800 by 800
+scene_size_zero	render	5	0 0 0 1 1 0	-	a paper of 0 by 0 parses with nothing listed and renders one transparent pixel
+scene_rgb_channel_past_255	parse_scene	5	Fill 44 0	-	a red of 300 is masked to 44 and nothing is listed
+scene_rgb_two_channels	parse_scene	5	Stroke 0	-	`rgb=255,0` is no fill, so the shape is drawn as a pen outline in the default ink and nothing is listed
+ctl_scene_fill	parse_scene	ok	Fill 128	-	the right call: a grey of 0.5
+scene_fill_grey_as_0_to_255	parse_scene	5	Fill 255 0	-	a grey of 128 on a scale of 0 to 1 is white, as `fill=1` is
+ctl_scene_circle	parse_scene	ok	29 0.25 0.75	-	the right call: 28 segments, the first point repeated, a quarter of the paper each way
+scene_circle_radius_negative	parse_scene	5	29 0.25 0.75 0	-	a negative radius draws the circle the same radius above zero draws
+scene_circle_no_segments	parse_scene	5	1 0 0	-	`n=0` answers a circle of one point, which draws nothing, and nothing is listed
+ctl_scene_line	parse_scene	ok	Stroke 5	-	the right call: a pen five wide
+scene_line_width_negative	parse_scene	5	Stroke 3 0	-	`w=-5` is not read as a width, so the line is drawn at the default width of 3 and nothing is listed
+scene_brush_file_not_there	parse_scene	4	0 1	-	a brush whose PNG is not there is not made: the line is listed in `unparsed`
+ctl_eval_check	eval_check	ok	true 0.5 0.5 []	-	the right call: the box is centred
+eval_check_no_such_element	eval_check	4	false [nose?]	-	the result names the element that is not there; documented
+eval_check_element_never_drawn	eval_check	4	false [ghost?]	-	an element that was named and never drawn has no box, and the result names it; documented
+eval_check_no_operator	eval_check	4	false [(unparsed)]	-	the result says the check was not understood; documented
+ctl_scene_ok	scene_ok	ok	false	-	the right call: the scene's one check fails, and its results say so
+scene_ok_checks_never_evaluated	scene_ok	5	true	-	an empty list of results answers true for a scene whose check fails, as a scene with no checks does
+ctl_render_file	render_file	ok	8 8 1 true	-	the right call: the scene read, and its PNG written
+render_file_no_such_directory	render_file	5	8 1 0 false	-	a PNG that cannot be written answers the parsed scene as a written one does, and no file is there
+render_file_no_such_scene	render_file	5	800 800 0 0 true	-	a scene file that is not there is rendered as an empty scene: a white PNG of 800 by 800 is written and nothing is listed
+render_file_scene_png_swapped	render_file	5	800 800 0 0 true	-	the two paths the wrong way round: the PNG is read as an empty scene and the scene file is overwritten with a white PNG; a warning says the PNG was no text
+load_brush_no_such_file	load_brush	4	0 0 0	-	a brush of no width is no brush; documented
+ctl_fill_poly	fill_poly	ok	25	-	the right call: a square from 2 to 6, its edges filled as Pillow fills them
+fill_poly_points_in_fractions	fill_poly	5	1	-	points given as fractions of the paper are cut to whole pixels: one pixel at the corner
+ctl_wide_line	wide_line	ok	18	-	the right call: six pixels long, three wide
+wide_line_width_negative	wide_line	5	30	-	a width of -3 draws the line five pixels wide
+wide_line_ink_width_swapped	wide_line	5	3 3 true	-	ink and width the wrong way round: the colour is read as a width and the canvas is painted from top to bottom in the colour 3
+ctl_grey	grey	ok	128	-	the right call: half grey
+grey_level_as_0_to_255	grey	5	255	-	a level of 128 on a scale of 0 to 1 answers white, as 1 does
+ctl_read_number	read_number	ok	true 4 12.5	-	the right call
+read_number_not_a_number	read_number	4	false 0 0	-	the result says so; documented
+ctl_find_option	find_option	ok	true 7	-	the right call: the value of `w=` starts at byte 7
+find_option_line_key_swapped	find_option	5	false 0	-	the line and the key the wrong way round answer not found, as a line without the option does
+find_option_key_in_capitals	find_option	5	false 0	-	a key in capitals is not found on a line that holds it, as on a line that does not; documented

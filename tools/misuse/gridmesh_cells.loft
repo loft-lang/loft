@@ -1,0 +1,105 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The gridmesh library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `gridmesh_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No window
+// and no GPU: a mesh is vectors in memory.  The cells of the grid are (0, 0), (1, 0) and (5, 2),
+// and those of the field (0, 0), (1, 0) and (40, 0) in chunks of 32.
+use gridmesh;
+
+fn index_cells() {
+  println("ctl_enc_coord|{gridmesh::enc_coord(0, 0)}");
+  println("enc_coord_y_past_the_range|{gridmesh::enc_coord(0, 2097152) == gridmesh::enc_coord(1, 0)}");
+  cidx = gridmesh::build_index([0, 1, 5], [0, 0, 2]);
+  println("ctl_idx_at|{gridmesh::idx_at(cidx, 5, 2)} {gridmesh::nbr_count_idx(cidx, 0, 0)}");
+  println("idx_at_x_y_swapped|{gridmesh::idx_at(cidx, 2, 5)}");
+  println("nbr_count_idx_x_y_swapped|{gridmesh::nbr_count_idx(cidx, 2, 4)}");
+  short = gridmesh::build_index([0, 1, 5], [0, 0]);
+  println("build_index_lists_differ|{len(short)} {gridmesh::idx_at(short, 5, 0)} {gridmesh::idx_at(short, 5, 2)}");
+  twice = gridmesh::build_index([0, 1, 1], [0, 0, 0]);
+  println("build_index_coordinate_twice|{len(twice)} {gridmesh::idx_at(twice, 1, 0)}");
+  println("ctl_step|{gridmesh::step_x(2, 2, 1, 3)} {gridmesh::step_y(2, 2, 1, 3)}");
+  println("step_axis_count_swapped|{gridmesh::step_x(2, 2, 3, 1)} {gridmesh::step_y(2, 2, 3, 1)}");
+  println("ctl_step_axis_5|{gridmesh::step_x(2, 2, 5, 1)} {gridmesh::step_y(2, 2, 5, 1)}");
+  println("step_no_such_axis|{gridmesh::step_x(2, 2, 6, 1)} {gridmesh::step_y(2, 2, 6, 1)}");
+}
+
+fn meshes() {
+  m = gridmesh::seg_mesh_new();
+  gridmesh::emit_segment(m, 1, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 7 as u32, 4);
+  println("ctl_emit_segment|{gridmesh::seg_len(m)} {m.kinds[0]} {m.colors[0]} {m.cell_ix[0]} {m.x1s[0]} {m.z1s[0]}");
+  gridmesh::emit_segment(m, 256, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 7 as u32, 4);
+  println("emit_segment_kind_past_255|{m.kinds[1]}");
+  // an opaque red as `canvas` packs it, 0xFFFF0000
+  gridmesh::emit_segment(m, 1, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4294901760 as u32, 4);
+  println("emit_segment_colour_of_another_layout|{m.colors[2]}");
+  // meant as kind 1, owned by cell 300
+  gridmesh::emit_segment(m, 300, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 7 as u32, 1);
+  println("emit_segment_kind_owner_swapped|{m.kinds[3]} {m.cell_ix[3]}");
+  whole = gridmesh::seg_mesh_new();
+  part = gridmesh::seg_mesh_new();
+  gridmesh::emit_segment(whole, 1, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 7 as u32, 0);
+  gridmesh::emit_segment(part, 2, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 7 as u32, 1);
+  gridmesh::seg_mesh_append(whole, part);
+  println("ctl_seg_mesh_append|{gridmesh::seg_len(whole)} {gridmesh::seg_len(part)}");
+  group = gridmesh::seg_mesh_new();
+  chunk = gridmesh::seg_mesh_new();
+  gridmesh::emit_segment(group, 1, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 7 as u32, 0);
+  gridmesh::emit_segment(chunk, 2, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 7 as u32, 1);
+  gridmesh::seg_mesh_append(chunk, group);
+  println("seg_mesh_append_dst_src_swapped|{gridmesh::seg_len(group)} {gridmesh::seg_len(chunk)}");
+}
+
+fn fields() {
+  k = gridmesh::chunk_of(33, -1, 5);
+  println("ctl_chunk_of|{k.cx} {k.cy}");
+  size = gridmesh::chunk_of(33, -1, 32);
+  println("chunk_of_size_for_shift|{size.cx} {size.cy}");
+  neg = gridmesh::chunk_of(33, -1, -1);
+  println("chunk_of_shift_negative|{neg.cx} {neg.cy}");
+  f = gridmesh::field_new(0, [0, 1, 40], [0, 0, 0], 5, 1);
+  before = gridmesh::dirty_count(f);
+  chunks = len(gridmesh::all_inputs(f, 1));
+  gridmesh::field_add_cell(f, 2, 0);
+  println("ctl_field|{before} {chunks} {gridmesh::dirty_count(f)} {gridmesh::chunk_is_dirty(f, 2, 0)} {len(gridmesh::collect_dirty_inputs(f, 1))}");
+  println("collect_dirty_inputs_dirty_never_cleared|{len(gridmesh::collect_dirty_inputs(f, 1))}");
+  gridmesh::clear_dirty(f);
+  gridmesh::field_remove_cell(f, 9, 9);
+  println("field_remove_cell_not_there|{gridmesh::dirty_count(f)} {len(f.xs)}");
+  gridmesh::field_mark_dirty(f, 100, 100);
+  println("field_mark_dirty_no_cell_there|{gridmesh::dirty_count(f)} {len(gridmesh::collect_dirty_inputs(f, 1))}");
+  gridmesh::clear_dirty(f);
+  gridmesh::field_add_cell(f, 40, 0);
+  owned = 0;
+  for inp in gridmesh::all_inputs(f, 1) { owned += len(inp.cell_ixs); }
+  println("field_add_cell_coordinate_twice|{len(f.xs)} {len(f.cidx)} {owned}");
+  other = gridmesh::field_new(7, [0, 1, 40], [0, 0, 0], 5, 1);
+  println("field_new_no_such_layout|{len(gridmesh::all_inputs(other, 1))}");
+  short = gridmesh::field_new(0, [0, 1, 40], [0, 0], 5, 1);
+  println("field_new_lists_differ|{len(gridmesh::all_inputs(short, 1))} {gridmesh::idx_at(short.cidx, 40, 0)}");
+  one = gridmesh::field_new(0, [40], [0], 5, 0);
+  gridmesh::field_mark_dirty(one, 40, 0);
+  println("ctl_chunk_is_dirty|{gridmesh::chunk_is_dirty(one, 40, 0)}");
+  println("chunk_is_dirty_x_y_swapped|{gridmesh::chunk_is_dirty(one, 0, 40)}");
+}
+
+fn groups() {
+  g = gridmesh::group_of(5, -1, 4);
+  println("ctl_group_of|{g.gx}");
+  z = gridmesh::group_of(5, -1, 0);
+  println("group_of_dim_zero|{z.gx}");
+  f = gridmesh::field_new(0, [0, 1, 40], [0, 0, 0], 5, 0);
+  gridmesh::field_add_cell(f, 2, 0);
+  dirty = gridmesh::collect_dirty_groups(f, 2);
+  println("ctl_collect_dirty_groups|{len(gridmesh::all_groups(f, 2))} {len(dirty)} {len(dirty[0].chunk_cks)}");
+  none = gridmesh::collect_dirty_groups(f, 0);
+  println("collect_dirty_groups_dim_zero|{len(gridmesh::all_groups(f, 0))} {len(none)} {len(none[0].chunk_cks)}");
+}
+
+fn main() {
+  index_cells();
+  meshes();
+  fields();
+  groups();
+}

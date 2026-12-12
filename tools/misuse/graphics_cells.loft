@@ -1,0 +1,219 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The graphics library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `graphics_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No window
+// is opened: the one here is on `gpu_record` (`open_window_on`), the backend that draws nothing
+// and writes down each call it receives.  A draw answers nothing, so a cell's answer is what the
+// backend received in the pass (`nothing` when no call arrived; the pipelines made on the way
+// and the pass's own begin and end are left out) and, after ` ; `, what `w.refusals()` gained.
+use graphics;
+use gpu;
+use gpu_record;
+
+const V: text = `
+#version 330 core
+layout(location = 0) in vec3 pos;
+layout(location = 1) in float dx;
+uniform vec4 uColour;
+void main() {{ gl_Position = vec4(pos.x + dx, pos.y, pos.z, 1.0); }}
+`;
+
+const F: text = `
+#version 330 core
+uniform vec4 uColour;
+out vec4 frag;
+void main() {{ frag = uColour; }}
+`;
+
+const F_SAMPLING: text = `
+#version 330 core
+uniform vec4 uColour;
+uniform sampler2D uTex;
+out vec4 frag;
+void main() {{ frag = uColour * texture(uTex, vec2(0.5)); }}
+`;
+
+const F_TURNING: text = `
+#version 330 core
+uniform mat3 uTurn;
+out vec4 frag;
+void main() {{ frag = vec4(1.0); }}
+`;
+
+fn made(there: boolean) -> text {
+  if there { "made" } else { "null" }
+}
+
+// The lines the backend received after `mark`.
+fn lines(mark: text) -> vector<text> {
+  out: vector<text> = [];
+  for l in gpu_record::log()[mark.size()..].split('\n') { if len(l.trim()) > 0 { out += [l.trim()]; } }
+  out
+}
+
+// What the backend received after `mark`, its lines joined by " / ".
+fn since(mark: text) -> text {
+  got = lines(mark);
+  if len(got) == 0 { "nothing" } else { got.join(" / ") }
+}
+
+// The same without the pipelines made on the way and the pass's begin and end.
+fn drawn(mark: text) -> text {
+  out: vector<text> = [];
+  for l in lines(mark) {
+    if !l.starts_with("pipeline ") && !l.starts_with("state ") && !l.starts_with("begin ") && l != "end" { out += [l]; }
+  }
+  if len(out) == 0 { "nothing" } else { out.join(" / ") }
+}
+
+// The pipeline made after `mark`: its inputs and block.
+fn pipeline(mark: text) -> text {
+  for l in lines(mark) { if l.starts_with("pipeline ") { return l; } }
+  "no pipeline"
+}
+
+// What `w` refuses now that `before` does not hold: the first such line and how many follow.
+fn told(w: const graphics::Window, before: const vector<text>) -> text {
+  left = before;
+  fresh: vector<text> = [];
+  for r in w.refusals() {
+    at = -1;
+    for l in left { if at < 0 && l == r { at = l#index; } }
+    if at < 0 { fresh += [r]; } else { left[at] = ""; }
+  }
+  if len(fresh) == 0 { "no refusal" } else if len(fresh) == 1 { fresh[0] } else { "{fresh[0]} +{len(fresh) - 1}" }
+}
+
+fn triangle() -> vector<single> {
+  [-1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 0.0f]
+}
+
+fn main() {
+  gpu_record::reset();
+  w = graphics::open_window_on(gpu_record::table(), 64, 48, "cells")!;
+  println("ctl_open_window_on|{w.width()} {w.height()} {w.backend()}");
+  println("open_window_on_no_table|{made(graphics::open_window_on(0, 64, 48, "none") != null)}");
+
+  mark = gpu_record::log();
+  s = w.shader(V, F)!;
+  println("ctl_shader|{pipeline(mark)}");
+  mark = gpu_record::log();
+  println("shader_vertex_fragment_swapped|{made(w.shader(F, V) != null)} ; {pipeline(mark)}");
+  mark = gpu_record::log();
+  println("shader_uniform_not_carried|{made(w.shader(V, F_TURNING) != null)} ; {pipeline(mark)}");
+  println("ctl_rewritten|{len(graphics::rewritten(V, F))}");
+  println("rewritten_uniform_not_carried|{len(graphics::rewritten(V, F_TURNING))}");
+
+  mesh = w.upload(triangle(), 3);
+  look = s.material();
+  look.set_vec4("uColour", 0.9, 0.5, 0.1, 1.0);
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw(mesh, look); }
+  println("ctl_draw|{since(mark)} ; {told(w, [])}");
+  misnamed = s.material();
+  misnamed.set_vec4("uColor", 0.9, 0.5, 0.1, 1.0);
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw(mesh, misnamed); }
+  println("set_vec4_name_not_declared|{drawn(mark)} ; {told(w, [])}");
+  short = s.material();
+  short.set_vec3("uColour", 0.9, 0.5, 0.1);
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw(mesh, short); }
+  println("set_vec3_on_a_vec4_uniform|{drawn(mark)} ; {told(w, [])}");
+
+  sampling = w.shader(V, F_SAMPLING)!;
+  picture = w.texture(4, 4);
+  textured = sampling.material();
+  textured.set_vec4("uColour", 0.9, 0.5, 0.1, 1.0);
+  textured.texture("uTex", picture);
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw(mesh, textured); }
+  println("ctl_texture|{drawn(mark)} ; {told(w, [])}");
+  untextured = sampling.material();
+  untextured.set_vec4("uColour", 0.9, 0.5, 0.1, 1.0);
+  untextured.texture("uTexture", picture);
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw(mesh, untextured); }
+  println("texture_sampler_not_declared|{drawn(mark)} ; {told(w, [])}");
+  had = w.refusals();
+
+  ordered = w.upload(triangle(), 3);
+  ordered.indices(w, [0, 1, 2]);
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw_indexed(ordered, look); }
+  println("ctl_draw_indexed|{drawn(mark)} ; {told(w, had)}");
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw_indexed(mesh, look); }
+  println("draw_indexed_without_indices|{drawn(mark)} ; {told(w, had)}");
+
+  copied = w.upload(triangle(), 3);
+  copied.instance_attrib(1, 1, 0);
+  records = w.instances([0.0f, 0.5f, -0.5f]);
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw_instanced(copied, look, records, 3); }
+  println("ctl_draw_instanced|{drawn(mark)} ; {told(w, had)}");
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw_instanced(copied, look, records, 0, 3); }
+  println("draw_instanced_copies_first_swapped|{drawn(mark)} ; {told(w, had)}");
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw_instanced(mesh, look, records, 3); }
+  println("draw_instanced_mesh_without_per_copy_inputs|{drawn(mark)} ; {told(w, had)}");
+  had = w.refusals();
+  crowded = w.upload(triangle(), 3);
+  for i in 0..9 { crowded.instance_attrib(1 + i, 1, i); }
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw_instanced(crowded, look, records, 3); }
+  println("instance_attrib_ninth_input|{pipeline(mark)}");
+
+  unsized = w.upload(triangle(), 0);
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw(unsized, look); }
+  println("upload_stride_zero|{pipeline(mark)} ; {drawn(mark)} ; {told(w, had)}");
+
+  mark = gpu_record::log();
+  first = w.pass(0xFF202020);
+  second = w.pass(0xFF303030);
+  first.draw(mesh, look);
+  println("draw_on_an_ended_pass|{drawn(mark)} ; {told(w, had)}");
+  had = w.refusals();
+  mark = gpu_record::log();
+  w.present();
+  println("present_inside_a_pass|{drawn(mark)} ; {told(w, had)}");
+  had = w.refusals();
+  mark = gpu_record::log();
+  second.viewport(0, 0, -32, -24);
+  println("viewport_size_negative|{drawn(mark)} ; {told(w, had)}");
+  second.rect(0.0, 0.0, 1.0, 1.0, 0xFFFFFFFF);
+  mark = gpu_record::log();
+  second.rect(10.0, 10.0, 32.0, 24.0, 0xFFE6801A);
+  println("ctl_rect|{drawn(mark)} ; {told(w, had)}");
+  mark = gpu_record::log();
+  second.rect(10.0, 10.0, 32.0, 24.0, 0xE6801A);
+  println("rect_colour_without_alpha|{drawn(mark)} ; {told(w, had)}");
+  mark = gpu_record::log();
+  second.image(picture, 0.0, 0.0, 64.0, 48.0);
+  println("ctl_image|{drawn(mark)} ; {told(w, had)}");
+  w.clear(0xFF000000);
+  mark = gpu_record::log();
+  second.image(picture, 0.0, 0.0, 64.0, 48.0);
+  println("image_after_the_window_cleared|{drawn(mark)} ; {told(w, had)}");
+  had = w.refusals();
+
+  groups = graphics::group_meshes(3);
+  groups.upsert(w, 7, triangle(), 0.0f, 0.0f, 1.0f, 1.0f);
+  mark = gpu_record::log();
+  { p = w.pass_keep(); p.draw_all(groups, look); }
+  println("ctl_upsert|{groups.count()} ; {drawn(mark)}");
+  ragged = graphics::group_meshes(3);
+  ragged.upsert(w, 7, [for _ in 0..11 { 0.0f }], 0.0f, 0.0f, 1.0f, 1.0f);
+  mark = gpu_record::log();
+  { p = w.pass_keep(); p.draw_all(ragged, look); }
+  println("upsert_ragged_vertices|{ragged.count()} ; {drawn(mark)}");
+
+  w.close();
+  mark = gpu_record::log();
+  { p = w.pass(0xFF202020); p.draw(mesh, look); }
+  println("pass_after_close|{since(mark)} ; {told(w, had)}");
+}

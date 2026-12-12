@@ -1,0 +1,28 @@
+cell	function	rung	answer	report	why
+ctl_lerp	lerp	ok	2.5	-	the right call: a quarter of the way from 0 to 10
+lerp_from_to_swapped	lerp	5	7.5	-	the two ends the wrong way round answer the value a quarter of the way back from the other end
+lerp_t_first	lerp	5	-2.25	-	`lerp(0.25, 0.0, 10.0)`: the progress given first is read as an end, and 10 as the progress
+lerp_t_a_percentage	lerp	5	250	-	a progress of 25 extrapolates far past the end, as any progress outside 0..1 does; documented
+ctl_ease	ease	ok	0.25	-	the right call: quad in at a half
+ease_t_past_one	ease	5	1	-	a progress past 1 answers 1, as the end does; documented
+ease_t_negative	ease	5	0	-	a progress below 0 answers 0, as the start does; documented
+ease_t_nan	ease	5	0	-	a null progress answers 0, as the start does, where the doc comment says it comes back null
+ease_out_t_nan	ease	5	1	-	a null progress on an out curve answers 1, as a finished one does, where the doc comment says it comes back null
+ctl_curve_in	curve_in	ok	0.25	-	the right call
+curve_in_t_past_one	curve_in	5	2.25	-	the raw curve is not clamped, so 1.5 answers its square; documented
+curve_in_circ_t_past_one	curve_in	5	1	-	past 1 the circle curve has no root, which is read as 0, so it answers 1 as the end does
+ctl_tween	advance	ok	0 20 false	-	the right call: two units of ten, a fifth of the way
+tween_new_from_to_swapped	tween_new	5	80	-	the two ends the wrong way round answer the tween run backwards
+tween_new_duration_zero	tween_new	5	100 true 1	-	a duration of 0 is instant: it reads its end and is done, as a finished tween is; documented
+tween_new_duration_negative	tween_new	5	100 true	-	a negative duration is instant, as a duration of 0 is; documented
+advance_negative	advance	5	0 20	-	negative time is dropped: nothing is left over and the value stays, as with a tween still running; documented
+ctl_delay	delay	ok	0 20	-	the right call: four units waited, two run
+delay_negative	delay	5	0 60	-	a negative delay is no delay
+delay_after_start	delay	5	0 60 false	-	a delay set on a running tween holds it where it is for that long
+delay_after_done	delay	5	false 100	-	a delay set on a finished tween makes it not done again, still reading its end
+rewind_lead_negative	rewind	5	0 20	-	a negative lead is no lead
+ctl_track	value_at	ok	0 1 10 20	-	the right calls: fifteen units into a chain of two ten-unit links
+value_at_past_end	value_at	5	0	-	a link that is not there reads 0, as a link at 0 does; documented
+value_at_negative	value_at	5	0	-	a negative index reads 0, as a link at 0 does
+ctl_parallel	advance	ok	5 true	-	the right call: the leftover of the longest link
+active_of_a_parallel_track	active	5	0	-	a finished parallel track answers 0, as a chain on its first link does

@@ -1,0 +1,41 @@
+cell	function	rung	answer	report	why
+ctl_draw_handles	draw	ok	63488,2016,31,0, 0,0,0,0,	-	the right call: tile 0 of the second sheet on the first surface, the second surface untouched
+draw_surface_sheet_swapped	draw	5	0,0,0,0, 65535,0,0,0,	-	surface and sheet the wrong way round: each number names a thing of the other kind, and the first sheet is drawn on the second surface
+ctl_tile_count	tile_count	ok	2 4	-	the right calls: two tiles, four colours
+tile_count_freed_sheet	tile_count	4	0	-	a sheet that was freed answers 0 tiles, and a sheet holds at least one
+tile_count_handle_of_a_freed_sheet	tile_count	5	1 true	-	the next sheet made is given the freed sheet's number, and the old number answers for the new sheet
+pixels_no_surface	pixels	5	0,0,0,0,	-	clearing and reading the surface 0 of a `surface` that failed answers black, as a fresh surface does
+ctl_rgb	rgb	ok	63488	-	the right call: full red in RGB565
+rgb_channel_past_255	rgb	5	0	-	a red of 256 is masked to 0 and answers black
+ctl_sheet	sheet	ok	2 0,0,0,0,0,63488,2016,0,0,31,0,0,	-	the right call: two tiles, and tile 0 drawn at (1, 1)
+sheet_width_height_swapped	sheet	5	2 0,0,0,0,0,63488,2016,0,0,65535,65535,0,	-	width and height the wrong way round answer a sheet of two tiles cut from rows of the wrong length: tile 0 holds half of tile 1
+sheet_tile_larger_than_sheet	sheet	4	null	-	null is no sheet; documented
+sheet_too_few_bytes	sheet	4	null	-	null is no sheet
+sheet_from_png_no_such_file	sheet_from_png	4	null	-	null is no sheet
+sheet_from_image_never_loaded	sheet_from_image	4	null	-	an image of no size: null is no sheet
+draw_no_such_tile	draw	5	0,0,0,0,0,0,0,0,0,0,0,0,	-	a tile the sheet does not hold draws nothing and the surface stays as it was
+ctl_draw	draw	ok	0,0,63488,2016,0,0,31,0,0,0,0,0,	-	the right call: tile 0 at (2, 0)
+draw_x_y_swapped	draw	5	0,0,0,0,0,0,0,0,63488,2016,0,0,	-	x and y the wrong way round draw the tile at (0, 2), half off the surface
+ctl_draw_flip	draw	ok	2016,63488,0,31,	-	the right call: tile 0 mirrored left to right
+draw_flips_swapped	draw	5	31,0,63488,2016,	-	the two flips the wrong way round draw the tile upside down
+ctl_draw_shade	draw	ok	14791,14791,14791,14791,	-	the right call: white at the darkest shade
+draw_shade_past_the_darkest	draw	5	14791,14791,14791,14791,	-	a shade of 99 is drawn as the darkest shade
+surface_width_zero	surface	4	null	-	null is no surface
+ctl_rect	rect	ok	0,0,0,0,0,65535,65535,0,0,0,0,0,	-	the right call: two pixels on the middle row
+pixels_too_wide	pixels	5	0,0,0,0,0,65535,65535,0,0,0,0,0,0,0,0,	-	a width one too large answers the surface's twelve pixels and three more of black, so no row is where that width puts it
+rect_negative_size	rect	5	0,0,0,0,0,0,0,0,0,0,0,0,	-	a rectangle written from its far corner with a negative size draws nothing, as an empty one does; documented
+clear_colour_of_another_layout	clear	5	0,0,0,0,0,0,0,0,0,0,0,0,	-	an opaque red packed 0xAARRGGBB is cut to its low 16 bits and clears the surface to black
+camera_zoom_zero	camera	5	0,0,0,0,0,65535,65535,0,0,0,0,0,	-	a zoom of 0 is ignored and the surface draws as it did before; documented
+ctl_present	present	ok	65535,65535,0,0,65535,65535,0,0,	-	the right call: two pixels shown at twice their size
+present_size_of_another_surface	present	5	0,0,0,0,	-	a width and height that are not the surface's answer black, as a fresh surface does
+present_scale_zero	present	4	0	-	a scale of 0 answers no pixels at all, and a picture has at least one
+ctl_layer	get_cell	ok	2	-	the right call: the first cell of the second row holds tile 1
+layer_cell_count_wrong	layer	4	null	-	null is no layer; documented
+layer_cols_rows_swapped	layer	5	0	-	columns and rows the wrong way round answer a layer whose rows are cut after two cells: the first cell of the second row is an empty one
+get_cell_off_the_map	get_cell	5	0	-	a cell off the map answers 0, as an empty cell does; documented
+set_cell_off_the_map	set_cell	5	2	-	a cell off the map is not set and the layer stays as it was; documented
+ctl_draw_layer	draw_layer	ok	63488,2016,65535,65535,31,0,65535,65535,	-	the right call: tile 0 and tile 1 side by side
+set_cell_tile_number_for_cell	set_cell	5	0,0,63488,2016,0,0,31,0,	-	tile numbers 0 and 1 given as cells are an empty cell and tile 0
+ctl_from_tiled	from_tiled	ok	3	-	the right call: Tiled's id 3 is tile 2, whose cell is 3
+ctl_layer_from_tiled_csv	layer_from_tiled_csv	ok	2	-	the right call
+layer_from_tiled_csv_not_numbers	layer_from_tiled_csv	5	true 0	-	six words that are no numbers answer a layer of six empty cells
