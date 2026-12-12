@@ -3743,6 +3743,16 @@ pub fn field_write_release() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_FIELD_WRITE_RELEASE"))
 }
 
+/// loft#2889, `@FR-L-CapOwn` — a fn field's reset compares the record it displaces with the
+/// frame's own builds of its type, by identity, and leaves an own build's captures to the
+/// frame.  A build in a field of a struct the frame hands to a call is left out of that
+/// comparison: the callee may have freed the record and minted another at its place.
+/// `LOFT_NO_HANDED_BUILD_IDENTITY=1` compares them all, and the callee's captures leak.
+#[must_use]
+pub fn handed_build_identity() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_BUILD_IDENTITY").is_some())
+}
+
 /// loft#2889, `@FR-L-CapOwn` — does a frame that hands a struct it returns (or was handed) to a
 /// call keep the stores its fn-field closure captured, and at their release hand each to the
 /// `<capture>__exit` slot of the record the field holds then?  `LOFT_NO_EXIT_CAPTURE_HANDOVER=1`

@@ -1029,20 +1029,28 @@ pub fn capture_build_backings(s: scope_scan::Scopes, b: ir::Bundle, set_dbref: i
 // call; when the struct leaves the frame, the record in the field on the way out may be this
 // one or another, so the frame keeps the store and the exit puts it in the field's record.
 // Taken only where every capture's release is the frame's plain one and each store is handed
-// by one build; every other build keeps the record's adoption.
+// to one field; every other build keeps the record's adoption.  The same holds, with no call,
+// for two builds into one fn field over one store that can both run: the field's records share
+// one type, so neither owns the store, and where the host leaves the frame's own release would
+// free it under the record the caller reads.
 fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: ir::Node, out: CaptureBuilds) {
   if env_variable("LOFT_NO_EXIT_CAPTURE_HANDOVER") != null || len(out.adopted) == 0 {
     return;
   }
   picks: vector<scope_capture_adoption::HandedBuild> = [];
   pick_heap: vector<scope_scan::VarList> = [];
-  handed: vector<integer> = [];
-  for hb in scope_capture_adoption::handed_host_builds(s, b, f, code) {
+  // Per capture, the `host * 65536 + record` fields it is handed to.
+  handed: vector<scope_scan::VarList> = [];
+  builds = scope_capture_adoption::handed_host_builds(s, b, f, code);
+  for hb in builds {
     record = match scope_fn::base(scope_fn::tp(f, hb.record_local)) {
       TyReference { n } => n,
       _ => -1
     };
     if record < 0 || !scope_scan::list_has_key(out.adopted, hb.record_local) {
+      continue;
+    }
+    if !hb.handed && !shares_a_store(f, code, out, builds, hb, record) {
       continue;
     }
     heap: vector<integer> = [];
@@ -1061,7 +1069,10 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
     }
     if plain && len(heap) > 0 {
       for c in heap {
-        scope_scan::put(handed, c, max(scope_scan::get(handed, c), 0) + 1);
+        key = hb.host * 65536 + record;
+        if !scope_fn::has(scope_scan::list_of(handed, c), key) {
+          scope_scan::list_add(handed, c, key);
+        }
       }
       pick_heap += [scope_scan::VarList { v: len(picks), items: heap }];
       picks += [hb];
@@ -1070,7 +1081,7 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
   for pi in 0..len(picks) {
     once = true;
     for c in pick_heap[pi]!.items {
-      if scope_scan::get(handed, c) != 1 {
+      if len(scope_scan::list_of(handed, c)) != 1 {
         once = false;
       }
     }
@@ -1083,6 +1094,35 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
       out.exit_hands += [ExitHand { w: hb.record_local, field: hb.field, tp: hb.tp }];
     }
   }
+}
+
+// port: capture_builds.rs fn shares_a_store — does another build into a field of record type
+// `record` capture a store `hb`'s record captures (the same local at the same assignment) on a
+// run where `hb` is built too?
+fn shares_a_store(f: ir::Function, code: ir::Node, out: CaptureBuilds, builds: vector<scope_capture_adoption::HandedBuild>, hb: scope_capture_adoption::HandedBuild, record: integer) -> boolean {
+  mine = scope_scan::list_of(out.adopted, hb.record_local);
+  for o in builds {
+    if o.record_local == hb.record_local {
+      continue;
+    }
+    same = match scope_fn::base(scope_fn::tp(f, o.record_local)) {
+      TyReference { n } => n == record,
+      _ => false
+    };
+    if !same {
+      continue;
+    }
+    shared = false;
+    for p in scope_scan::list_of(out.adopted, o.record_local) {
+      if scope_fn::has(mine, p) {
+        shared = true;
+      }
+    }
+    if shared && !scope_capture_adoption::builds_are_mutually_exclusive(code, hb.record_local, o.record_local) {
+      return true;
+    }
+  }
+  false
 }
 
 // port: capture_builds.rs fn exit_hand_capture — may capture `c` of the build into record local
@@ -1099,7 +1139,7 @@ fn exit_hand_capture(b: ir::Bundle, f: ir::Function, out: CaptureBuilds, w: inte
     return heap;
   }
   // (A store that owns a droppable keeps the frame's release: its scope-end hook runs there.)
-  if scope_fn::is_argument(f, c) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, c)) || scope_fn::has(out.reassigned_after_build, c) || scope_fn::has(out.rebound_in_loop, c) || scope_fn::has(out.rebuilt_in_loop, c) || scope_fn::has(out.join_bound_builds, w * 65536 + c) {
+  if scope_fn::is_argument(f, c) || opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, c)) || scope_fn::has(out.reassigned_after_build, c) || scope_fn::has(out.rebound_in_loop, c) || scope_fn::has(out.join_bound_builds, w * 65536 + c) {
     return -1;
   }
   for bu in out.buffer_adopted {

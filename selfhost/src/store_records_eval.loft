@@ -1525,6 +1525,9 @@ fn call_expr(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_
       s = ev!.st;
       vs += [ev!.val];
     }
+    if !failed {
+      store_records_call::stale_identity(r, s, nm, args);
+    }
     if failed { null } else { ValSeqOut { st: s, vals: vs } }
   } else if d == r.ops.set_dbref && len(args) == 3 && !set_dbref_value_use() {
     a01 = args_eval(r, args[0..2], arg_nids[0..2], pre.st);
@@ -2013,6 +2016,8 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     NdSet { var: x, inner: val } => {
       val_nid = nid + 1;
       st = clone_state(st_in);
+      // A local written again names a record of its own from here.
+      st.stale_records = iset_rem(st.stale_records, x);
       mints_before: vector<MintEntry> = if store_records_shapes::shapes_active(st.shapes) {
         [for m in st.mints { m }]
       } else {

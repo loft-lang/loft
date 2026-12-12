@@ -562,15 +562,21 @@ pub(crate) fn capture_build_backings(
 /// build is right on every run, so the frame keeps the store and the exit decides where it
 /// goes, which is the same place on every run: the field's record.  Taken only where every
 /// capture's release is the frame's plain one — a local of this frame, bound once and not by a
-/// join, a literal's buffer or a loop pass — and each store is handed by one build; every other
+/// join, a literal's buffer or a loop pass — and each store is handed to one field; every other
 /// build keeps the record's adoption.
+///
+/// The same holds, with no call, for two builds into one fn field over one store that can both
+/// run (`h.f = fn() { len(z) }; h.f = fn() { len(z) + 1 }`): the field's records share one
+/// type, so neither owns the store (`shared_owner_slot`), and where the host leaves the frame's
+/// own release would free it under the record the caller reads.
 fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut CaptureBuilds) {
     if !crate::keys::exit_capture_handover() || out.adopted.is_empty() {
         return;
     }
+    let builds = super::capture_adoption::field_host_builds(data, function, code);
     let mut picks = Vec::new();
-    let mut handed: HashMap<u16, u32> = HashMap::default();
-    for b in super::capture_adoption::handed_host_builds(data, function, code) {
+    let mut handed: HashMap<u16, HashSet<(u16, u32)>> = HashMap::default();
+    for b in &builds {
         let Type::Reference(record, _) = function.tp(b.record_local).base() else {
             continue;
         };
@@ -578,6 +584,9 @@ fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut Cap
         let Some(caps) = out.adopted.get(&b.record_local) else {
             continue;
         };
+        if !b.handed && !shares_a_store(function, code, out, &builds, b, record) {
+            continue;
+        }
         let mut heap = Vec::new();
         let plain = b.leaves
             && caps.iter().all(|&(c, _)| {
@@ -592,17 +601,49 @@ fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut Cap
             });
         if plain && !heap.is_empty() {
             for &c in &heap {
-                *handed.entry(c).or_default() += 1;
+                handed.entry(c).or_default().insert((b.host, record));
             }
             picks.push((b, record, heap));
         }
     }
     for (b, record, heap) in picks {
-        if heap.iter().all(|c| handed.get(c) == Some(&1)) {
+        if heap
+            .iter()
+            .all(|c| handed.get(c).is_some_and(|f| f.len() == 1))
+        {
             out.handed_host.insert(record);
-            out.exit_hands.insert(b.record_local, (b.field, b.tp));
+            out.exit_hands
+                .insert(b.record_local, (b.field.clone(), b.tp));
         }
     }
+}
+
+/// Does another build into a field of record type `record` capture a store `b`'s record
+/// captures — the same local at the same assignment — on a run where `b` is built too?
+fn shares_a_store(
+    function: &Function,
+    code: &Value,
+    out: &CaptureBuilds,
+    builds: &[super::capture_adoption::HandedBuild],
+    b: &super::capture_adoption::HandedBuild,
+    record: u32,
+) -> bool {
+    let Some(mine) = out.adopted.get(&b.record_local) else {
+        return false;
+    };
+    builds.iter().any(|o| {
+        o.record_local != b.record_local
+            && matches!(function.tp(o.record_local).base(), Type::Reference(r, _) if *r == record)
+            && out
+                .adopted
+                .get(&o.record_local)
+                .is_some_and(|theirs| theirs.iter().any(|p| mine.contains(p)))
+            && !super::capture_adoption::builds_are_mutually_exclusive(
+                code,
+                b.record_local,
+                o.record_local,
+            )
+    })
 }
 
 /// loft#2889 — may capture `c` of the build into record local `w` (type `record`) be handed at
@@ -642,8 +683,9 @@ fn exit_hand_capture(
     let plain = !function.is_argument(c)
         && !data.type_owns_droppable_anywhere(function.tp(c))
         && !out.reassigned_after_build.contains(&c)
+        // (A capture assigned in the loop that builds it gives each pass's record another store;
+        // one assigned outside it gives every pass the same one, which the exit can hand on.)
         && !out.rebound_in_loop.contains(&c)
-        && !out.rebuilt_in_loop.contains(&c)
         && !out.join_bound_builds.contains(&(w, c))
         && !out
             .buffer_adopted
