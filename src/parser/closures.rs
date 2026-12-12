@@ -1029,6 +1029,71 @@ impl Parser {
         }
     }
 
+    /// loft#2889, `@FR-L-CapOwn` — give every heap capture of a fn field's closure record an
+    /// EXIT slot beside it, `<slot>__exit`, hidden and owning.
+    ///
+    /// A frame that hands the struct holding the field to a call cannot know which record the
+    /// field holds when the struct leaves: the callee may write the field again and release the
+    /// record the frame built.  So that record only borrows what it captured, the frame keeps
+    /// each store, and at the store's release the frame writes it into this slot of whatever
+    /// record the field holds then (`Scopes::exit_handover`).  That record's cascade frees it,
+    /// once, on every run.  A slot nobody hands a store stays null and releases nothing.
+    /// Added after every file's field assignments are recorded and before the layout, so the
+    /// union record (loft#1874) and a single lambda's record get the same slots.
+    pub(super) fn add_field_exit_slots(&mut self) {
+        if !self.first_pass || !crate::keys::exit_capture_handover() {
+            return;
+        }
+        let mut records: Vec<u32> = Vec::new();
+        for d in 0..self.data.definitions() {
+            if self.data.def(d).def_type != DefType::Struct {
+                continue;
+            }
+            for a in self.data.def(d).attributes() {
+                if a.assigned_lambda_d_nr == u32::MAX
+                    || !matches!(a.typedef.base(), Type::Function(..))
+                {
+                    continue;
+                }
+                let rec = self.data.def(a.assigned_lambda_d_nr).closure_record();
+                if rec != u32::MAX && !records.contains(&rec) {
+                    records.push(rec);
+                }
+            }
+        }
+        for rec in records {
+            let slots: Vec<(String, Type)> = self
+                .data
+                .def(rec)
+                .attributes()
+                .iter()
+                .filter(|at| {
+                    !at.hidden
+                        && !at.name.starts_with("__")
+                        && !at.name.ends_with("__own")
+                        && !at.name.ends_with("__exit")
+                        && !at.name.ends_with("__clos")
+                        && matches!(at.typedef.base(), Type::Reference(held, deps)
+                            if !deps.is_empty()
+                                && !self.data.def(*held).label().starts_with("__cell_")
+                                && self.data.def(*held).name != crate::parser::vectors::FN_RECORD)
+                })
+                .map(|at| (at.name.clone(), at.typedef.clone()))
+                .collect();
+            for (slot, tp) in slots {
+                let exit = format!("{slot}__exit");
+                if self.data.attr(rec, &exit) != usize::MAX {
+                    continue;
+                }
+                if let Some(frame) = self.union_slot_frames.get(&(rec, slot.clone())).copied() {
+                    self.union_slot_frames.insert((rec, exit.clone()), frame);
+                }
+                let at = self.data.add_attribute(&mut self.lexer, rec, &exit, tp);
+                self.data.definitions[rec as usize].attributes[at].hidden = true;
+            }
+        }
+    }
+
     /// Add closure record `from`'s attributes — lambda `lambda`'s captures — to `into` by name.
     ///
     /// loft#2886, `@FR-L-CapOwn` — a slot belongs to ONE frame, the function whose body builds
@@ -1065,7 +1130,11 @@ impl Parser {
                     self.capture_alias.insert((lambda, name.clone()), framed);
                     continue;
                 }
-                let alias = if fa == usize::MAX { framed } else { format!("{name}__{lambda}") };
+                let alias = if fa == usize::MAX {
+                    framed
+                } else {
+                    format!("{name}__{lambda}")
+                };
                 self.capture_alias
                     .insert((lambda, name.clone()), alias.clone());
                 alias

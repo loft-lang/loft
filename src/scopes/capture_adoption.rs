@@ -1076,10 +1076,16 @@ pub(super) fn capture_store_adopters(
             if united
                 && !builds.adopted.get(&v).is_some_and(|caps| {
                     caps.iter().any(|(c, _)| {
-                        function.name(*c) == super::capture_builds::capture_name(data, function, record, a)
+                        function.name(*c)
+                            == super::capture_builds::capture_name(data, function, record, a)
                     })
                 })
             {
+                continue;
+            }
+            // loft#2889 — an EXIT slot is always the record's: only the frame's release writes
+            // it (`exit_handover`), and a slot nobody wrote is null.
+            if data.attr_name(record, a).ends_with("__exit") {
                 continue;
             }
             // loft#2131, `@FR-L-CapOwn` — an OWNER slot is the record's when its capture is
@@ -1588,10 +1594,39 @@ pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32
 /// the locals it captured, so it must borrow them.  A host the frame returns, or one that is
 /// itself an argument, is left out: its record leaves with it and takes the release over.
 pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value) -> HashSet<u32> {
+    handed_host_builds(data, function, code)
+        .into_iter()
+        .filter(|b| !b.leaves)
+        .filter_map(|b| match function.tp(b.record_local).base() {
+            Type::Reference(r, _) => Some(*r),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One closure record built in a fn field of a struct the frame hands to a call.
+pub(crate) struct HandedBuild {
+    /// The `___clos_N` local the build fills.
+    pub(crate) record_local: u16,
+    /// The field's place, `OpGetField(host, …)`, as the build reads it.
+    pub(crate) field: Value,
+    /// The field's record type, as `OpChildRec` names it.
+    pub(crate) tp: u16,
+    /// Does the host leave the frame — its answer, or an argument?
+    pub(crate) leaves: bool,
+}
+
+/// loft#2885, loft#2889 — every closure record this frame builds IN a fn field of a struct it
+/// passes to a function ([`handed_host_records`] keeps the hosts that stay).
+pub(crate) fn handed_host_builds(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> Vec<HandedBuild> {
     let child_rec = data.def_nr("OpChildRec");
     let get_field = data.def_nr("OpGetField");
     let copy_record = data.def_nr("OpCopyRecord");
-    let mut host_of: Vec<(u16, u16)> = Vec::new();
+    let mut host_of: Vec<(u16, u16, Value, u16)> = Vec::new();
     let mut handed: HashSet<u16> = HashSet::default();
     // A struct literal nested in another is built in a temporary and copied into its field
     // (`OpCopyRecord({…; tmp}, o.h, _)`): the copy's record lives in `o`, so the temporary is
@@ -1605,8 +1640,9 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
                 && let Some(Value::Call(g, gargs)) = args.first().map(Value::unspan)
                 && *g == get_field
                 && let Some(h) = gargs.first().and_then(Value::base_var)
+                && let Some(Value::Int(tp)) = args.get(1).map(Value::unspan)
             {
-                host_of.push((*w, h));
+                host_of.push((*w, h, args[0].clone(), *tp as u16));
             }
         }
         Value::Call(d, args) if *d == copy_record && args.len() > 1 => {
@@ -1627,7 +1663,7 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
         _ => {}
     });
     if host_of.is_empty() {
-        return HashSet::default();
+        return Vec::new();
     }
     if let Some(tail) = last_non_free_result(std::slice::from_ref(code), data) {
         collect_return_sources(tail, data, &mut sources);
@@ -1646,10 +1682,12 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
     }
     host_of
         .into_iter()
-        .filter(|&(_, h)| handed.contains(&h) && !function.is_argument(h) && !sources.contains(&h))
-        .filter_map(|(w, _)| match function.tp(w).base() {
-            Type::Reference(r, _) => Some(*r),
-            _ => None,
+        .filter(|(_, h, _, _)| handed.contains(h))
+        .map(|(w, h, field, tp)| HandedBuild {
+            record_local: w,
+            field,
+            tp,
+            leaves: function.is_argument(h) || sources.contains(&h),
         })
         .collect()
 }
