@@ -3523,8 +3523,12 @@ impl Scopes<'_> {
         let unspanned = rhs.unspan();
         let mut adopted: Vec<u16> = Vec::new();
         adopted_work_refs(unspanned, function, data, &mut adopted);
+        // `@FR-H-Move` — a work-ref an owned-join bind took (`moved_join_holders`) is reset
+        // behind the bind: it names nothing afterwards, so it is neither paired with `v` nor a
+        // reason to veto `v`'s displacement free.
+        let moved_joins = moved_join_holders(rhs, function);
         for av in adopted {
-            if av == v {
+            if av == v || moved_joins.contains(&av) {
                 continue;
             }
             // loft#2689, `@FR-O-Witness` — a WITNESSED local releases its stores through its
