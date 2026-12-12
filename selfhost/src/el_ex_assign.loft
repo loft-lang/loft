@@ -3797,6 +3797,32 @@ fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_ve
       }
       _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
     }
+    // `@FR-F-ParamRef`, `@FR-Slice-Value` (loft#2900): a slice written whole through a `&vector`
+    // (`v = o[1..3]`, `v = v[1..]`) is materialised into a `__slice_tmp` first — which reads a
+    // slice of `v` itself before the clear — then `v` is emptied and refilled in place.
+    sl = if is_refvar_vec && !(e.p.nodes[rhs] is SBlock) { el_ex_vector::slice_target(e, rhs) } else { -1 };
+    if sl >= 0 {
+      outer_sl = vars.slice_node;
+      vars.slice_node = sl;
+      xs = expression(e, vars, rhs);
+      vars.slice_node = outer_sl;
+      selm = match xs.tp { TyIterator { step: sst } => sst, _ => ir::TyVoid };
+      if el_ir::unspan(xs.code) is NdIter && !(selm is TyVoid) {
+        if e.first_pass {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        stmp = el_vars::create_unique(vars, "__slice_tmp", ir::TyVector { inner: selm, dep: [] });
+        el_vars::set_defined(vars, stmp);
+        scopy = el_ex_vector::slice_copy(e, vars, stmp, ex(el_ir::unspan(xs.code), xs.tp));
+        if scopy == null {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        srec = el_ex_vector::append_row(e, selm);
+        return ex(ir::NdInsert { items: [scopy!, el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: stmp }, ir::NdInt { n: srec }])] }, ir::TyVoid);
+      }
+      el::refuse(e, "a slice written through a `&vector` that is not a vector slice: {type_kind(xs.tp)}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     saved_en = vars.expect_node;
     saved_et = ex(ir::NdNull, vars.expect);
     vars.expect_node = rhs;

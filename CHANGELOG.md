@@ -351,6 +351,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A slice can be written whole through a `&vector` parameter.**  `fn f(v: &vector<integer>, o:
+vector<integer>) { v = o[1..3]; }` was refused as a change of type to an iterator; it now
+replaces the caller's vector with the slice's elements, and `v = v[1..]` keeps the tail of the
+vector itself.
+
 **A closure in an enum variant's payload is released with the variant.**  `F { f: fn() ->
 integer { len(v) } }` built in one function and released in another left `v` allocated.
 

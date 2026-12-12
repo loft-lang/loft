@@ -7831,6 +7831,39 @@ use a separate collection or add after the loop"
             *code = Value::Insert(ls);
             return Type::Void;
         }
+        // `@FR-F-ParamRef`, `@FR-Slice-Value` — a slice written whole through a `&vector`
+        // (`v = o[1..3]`, `v = v[1..]`) replaces the vector the link names: the elements are
+        // materialised into a temporary first, which also reads a slice of `v` itself before
+        // anything clears it, then `v` is emptied and refilled in place, as a field is below.
+        // Left to the plain bind, the link was asked to take the ITERATOR's type (loft#2900).
+        if materialisable_iter_shape
+            && let Some(elm_tp) = iter_elm_tp.clone()
+            && var_nr != u16::MAX
+            && op == "="
+            && matches!(f_type.base(), Type::RefVar(_))
+            && matches!(f_type.peel_link(), Type::Vector(_, _))
+        {
+            if self.first_pass {
+                return Type::Void;
+            }
+            let iter_tp = Type::Iterator(
+                Box::new(elm_tp.clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+            let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
+            let tmp = self.create_unique("__slice_tmp", &vec_tp);
+            self.vars.defined(tmp);
+            self.materialize_iterator(code, &iter_tp, &Value::Var(tmp), &lhs_parent_tp, tmp, op);
+            let row = Value::Int(self.append_elem_tp(&elm_tp));
+            let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
+            let append = self.cl(
+                "OpAppendVector",
+                &[Value::Var(var_nr), Value::Var(tmp), row],
+            );
+            *code = Value::Insert(vec![code.clone(), clear, append]);
+            return Type::Void;
+        }
         // A `&vector` parameter appends a slice as a local does (`@FR-Slice-Value`); its `=`
         // is a whole-value write-back and keeps the routes above.
         if materialisable_iter_shape
