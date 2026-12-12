@@ -104,8 +104,15 @@ def layer_of(path, table):
     return "other"
 
 
+# A switch whose doc names its value a file (`LOFT_TRACE_TOKENS=<file>`): run with `1`, from the
+# tree, it would write a file named `1` there, so it is pointed at the run's own `{out}`.
+FILE_SWITCH_RE = re.compile(r"\b(LOFT_[A-Z0-9_]+)=<(?:file|path)>")
+FILE_SWITCHES = set()
+
+
 def scan(dirs, ext):
-    """switch -> first file that reads it, over every `ext` file under `dirs`."""
+    """switch -> first file that reads it, over every `ext` file under `dirs`; a switch whose doc
+    there takes a file is added to `FILE_SWITCHES`."""
     found = {}
     for d in dirs:
         for dp, dns, fns in os.walk(os.path.join(ROOT, d)):
@@ -115,8 +122,10 @@ def scan(dirs, ext):
                     continue
                 p = os.path.join(dp, fn)
                 with open(p, encoding="utf-8", errors="replace") as fh:
-                    for m in SWITCH_RE.finditer(fh.read()):
-                        found.setdefault(m.group(1), os.path.relpath(p, ROOT).replace(os.sep, "/"))
+                    text = fh.read()
+                for m in SWITCH_RE.finditer(text):
+                    found.setdefault(m.group(1), os.path.relpath(p, ROOT).replace(os.sep, "/"))
+                FILE_SWITCHES.update(FILE_SWITCH_RE.findall(text))
     return found
 
 
@@ -133,7 +142,7 @@ def channels():
         layer = layer_of(lil[sw], LIL_LAYER) if sw in lil else "other"
         if layer == "other" and sw in rust:
             layer = layer_of(rust[sw], RUST_LAYER)
-        for v in VALUES.get(sw, ["1"]):
+        for v in VALUES.get(sw, ["{out}"] if sw in FILE_SWITCHES else ["1"]):
             name = sw if v in ("1", "{out}", "{fn}") else f"{sw}={v}"
             out.append((name, sw, v, layer, sw in rust, sw in lil))
     return out
