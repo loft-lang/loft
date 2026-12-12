@@ -1699,7 +1699,7 @@ impl Parser {
                         Value::Call(c, _)
                             if matches!(self.data.def_type(*c), DefType::Function)
                                 && !self.data.def(*c).name().starts_with("Op")
-                                && !matches!(self.data.def(*c).returned, Type::Void) =>
+                                && !matches!(self.data.def(*c).returned.base(), Type::Void) =>
                         {
                             Some(self.data.def(*c).original_name().clone())
                         }

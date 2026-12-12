@@ -496,7 +496,8 @@ DESIGN_DECISIONS.md @C123.
               none.  The round past `e` fails as `assert(false, …)` does, at the loop's
               line (E-Assert): a development run halts and names the loop, `--production`
               logs it and goes on.  A shipped build (`--ship`) carries no check: its code
-              is the unmarked loop's.  `e` of another type is refused.
+              is the unmarked loop's.  `e` of another type is refused, an `integer?`
+              among them: a null bound bounds nothing.
 
   (F-Long)    a routine's LENGTH runs from the line of its `fn` to the line of the `}`
               that ends its body.  One over 100 lines carries `#long "<why it is one

@@ -3278,7 +3278,9 @@ impl Parser {
             Some("bound") => {
                 let mut v = Value::Null;
                 let tp = self.expression(&mut v);
-                if !self.first_pass && !matches!(tp, Type::Integer(_)) {
+                // `@FR-F-Bound` — an `integer?` is refused too: a null bound bounds nothing.
+                let nullable = matches!(tp, Type::Optional(_));
+                if !self.first_pass && (nullable || !matches!(tp.base(), Type::Integer(_))) {
                     diagnostic_at!(
                         self.lexer,
                         &pos,
