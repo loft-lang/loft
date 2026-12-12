@@ -1,0 +1,15 @@
+cell	function	rung	answer	report	why
+ctl_play_without_init	play_raw	ok	true	-	`init` is not required: the rate is 44100 unless set
+ctl_load_samples	load_samples	ok	true 64	-	the right call
+ctl_play	play	ok	true true	-	the right call
+load_missing_file	load	4	null	-	null is no clip
+load_bytes_not_a_sound	load_bytes	4	null	-	null is no clip
+load_samples_rate_zero	load_samples	4	null	-	null is no clip
+load_samples_rate_negative	load_samples	4	null	-	null is no clip
+play_no_such_clip	play	4	null	-	null is no voice; documented
+play_volume_negative	play	5	true	-	a volume below 0 is played
+seek_no_such_voice	seek	4	false	-	the result says so; documented
+seek_negative	seek	5	true	-	a position before the start is accepted
+ctl_render	render	ok	32	-	the right call: 16 frames of two channels
+render_negative	render	5	0	-	a negative count answers no frames, as a count of 0 does
+play_an_unloaded_clip	play	4	null	-	null is no voice; unloading twice is harmless

@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The time library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `time_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use time;
+
+fn main() {
+  day = time::from_ymd(2026, 12, 12);
+  println("ctl_from_ymd|{time::format_date(day)}");
+  println("from_ymd_month_day_swapped|{time::format_date(time::from_ymd(2026, 25, 12))}");
+  println("from_ymd_year_day_swapped|{time::format_date(time::from_ymd(12, 12, 2026))}");
+  println("from_ymd_day_not_in_month|{time::format_date(time::from_ymd(2026, 2, 31))}");
+  println("from_ymd_month_zero|{time::format_date(time::from_ymd(2026, 0, 12))}");
+  println("ctl_parse|{time::format_date(time::parse("2026-12-12") ?? 0)}");
+  println("parse_not_a_date|{time::parse("not a date")}");
+  println("parse_day_not_in_month|{time::format_date(time::parse("2026-02-31") ?? 0)}");
+  println("parse_month_thirteen|{time::parse("2026-13-01")}");
+  println("ctl_at_time|{time::format_datetime(time::at_time(day, 9, 30, 0))}");
+  println("at_time_past_the_clock|{time::format_datetime(time::at_time(day, 25, 61, 61))}");
+  println("ctl_combine|{time::format_datetime(time::combine(day, "09:30") ?? 0)}");
+  println("combine_past_the_clock|{time::combine(day, "25:99")}");
+  later = time::from_ymd(2026, 12, 25);
+  println("ctl_days_between|{time::days_between(day, later)}");
+  println("days_between_swapped|{time::days_between(later, day)}");
+  println("ctl_month_name|{time::month_name(day)}");
+  println("month_name_of_a_month_number|{time::month_name(12)}");
+  println("weekday_name_of_a_day_number|{time::weekday_name(3)}");
+  println("ctl_from_unix_seconds|{time::format_date(time::from_unix_seconds(1765500000))}");
+  println("from_unix_seconds_given_millis|{time::format_date(time::from_unix_seconds(1765500000000))}");
+}

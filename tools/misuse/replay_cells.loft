@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The replay library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `replay_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use replay;
+
+fn main() {
+  r = replay::recorder_new();
+  r.note("seed", "42");
+  f = replay::frame_new(16);
+  r.record(f);
+  r.record(f);
+  p = replay::player_of(r.tape());
+  println("ctl_player|{p.frames()} {p.note_of("seed")} {p.duration()}");
+  println("note_of_missing_key|[{p.note_of("nope")}]");
+  println("ctl_next|{p.next()} {p.next()}");
+  println("next_past_the_end|{p.next()} {p.played()}");
+  q = replay::player_of("not a tape at all");
+  println("player_of_not_a_tape|{q.frames()} {q.more()} {q.next()}");
+  gone = replay::player_load("no-such.tape");
+  println("player_load_missing_file|{gone.frames()} {gone.more()}");
+  empty = replay::player_of("");
+  println("ctl_player_of_empty_tape|{empty.frames()} {empty.more()}");
+  back = replay::recorder_new();
+  back.record(replay::frame_new(-16));
+  println("frame_negative_time|{back.frames()} {back.elapsed()}");
+  late = replay::recorder_new();
+  late.record(f);
+  late.note("seed", "7");
+  println("ctl_note_after_a_frame|{replay::player_of(late.tape()).note_of("seed")}");
+  lost = replay::recorder_to("no-such-dir/deeper/x.tape");
+  lost.record(f);
+  println("recorder_to_missing_dir|{lost.frames()} {exists("no-such-dir/deeper/x.tape")}");
+}
