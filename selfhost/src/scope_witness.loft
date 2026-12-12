@@ -520,6 +520,11 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
   if held_by_compiler_temp(b, value, f) {
     return SET_OTHER;
   }
+  // `@FR-O-Complete`, `@FR-B-Copy` — a choice whose arms are temps' stores or whole named locals
+  // the arm lift copies into temps of their own: a view once lowered, read before the lift.
+  if env_variable("LOFT_NO_WITNESS_ARM_LIFT") == null && held_after_arm_lift(b, value, v, ov, f) {
+    return SET_OTHER;
+  }
   // `@FR-B-Copy` — a projection bound into a CAPTURED local the copy rule materialised is copied
   // into a fresh store at the bind by both backends: a mint the witness takes over.  Read as the
   // view it spells, the witness released the store it held and never took the copy.
@@ -726,6 +731,47 @@ fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boo
       (nt || held_by_compiler_temp(b, t, f)) && (ne || held_by_compiler_temp(b, e, f)) && !(nt && ne)
     },
     NdCall { def_nr, args } => scope_fn::has(own::projection_ops(b), def_nr) && len(args) > 0 && held_by_compiler_temp(b, args[0]!, f),
+    _ => false
+  }
+}
+
+// port: witness.rs fn held_after_arm_lift — every store a choice delivers is a compiler temp's
+// once the arm lift has copied its whole-local arms into temps of their own.
+fn held_after_arm_lift(b: ir::Bundle, value: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
+  match scope_fn::unspan(value) {
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && held_after_arm_lift(b, block[0].operators[k - 1]!, v, ov, f)
+    },
+    NdInsert { items } => len(items) > 0 && held_after_arm_lift(b, items[len(items) - 1]!, v, ov, f),
+    NdIf { t, f: e } => {
+      nt = holds_no_store(b, t);
+      ne = holds_no_store(b, e);
+      ht = nt || held_by_compiler_temp(b, t, f) || lifted_whole_local(t, v, ov, f) || held_after_arm_lift(b, t, v, ov, f);
+      he = ne || held_by_compiler_temp(b, e, f) || lifted_whole_local(e, v, ov, f) || held_after_arm_lift(b, e, v, ov, f);
+      ht && he && !(nt && ne)
+    },
+    _ => false
+  }
+}
+
+// port: witness.rs fn lifted_whole_local — an arm whose tail is a whole named record local
+// other than `v`, which the arm lift copies into a temp of its own.
+fn lifted_whole_local(arm: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
+  tail = scope_fn::unspan(arm);
+  while tail is NdBlock {
+    k = match tail { NdBlock { block } => len(block[0].operators), _ => 0 };
+    if k == 0 {
+      return false;
+    }
+    tail = match tail { NdBlock { block } => scope_fn::unspan(block[0].operators[k - 1]!), _ => tail };
+  }
+  match tail {
+    NdVar { n: x } => x != v && x != ov && x < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, x) && match scope_fn::base(scope_fn::tp(f, x)) {
+      TyReference => true,
+      TyEnum { is_ref } => is_ref,
+      _ => false
+    },
     _ => false
   }
 }

@@ -329,7 +329,7 @@ pub(super) fn owner_witness_locals(
     let mut viewed_uncopied: HashSet<u16> = HashSet::default();
     #[expect(
         clippy::too_many_arguments,
-        reason = "one recursive walk, its three answer sets"
+        reason = "one recursive walk, its four answer sets"
     )]
     fn walk(
         node: &Value,
@@ -340,6 +340,7 @@ pub(super) fn owner_witness_locals(
         minted: &mut HashSet<u16>,
         viewed: &mut HashSet<u16>,
         viewed_uncopied: &mut HashSet<u16>,
+        bound: &mut HashSet<u16>,
     ) {
         if let Value::Set(t, val) = node.unspan()
             && (*t as usize) < function.count() as usize
@@ -389,6 +390,9 @@ pub(super) fn owner_witness_locals(
                 }
             }
         }
+        if let Value::Set(t, _) = node.unspan() {
+            bound.insert(*t);
+        }
         node.unspan().for_each_child(&mut |c| {
             walk(
                 c,
@@ -399,6 +403,7 @@ pub(super) fn owner_witness_locals(
                 minted,
                 viewed,
                 viewed_uncopied,
+                bound,
             );
         });
     }
@@ -411,6 +416,7 @@ pub(super) fn owner_witness_locals(
         &mut minted,
         &mut viewed,
         &mut viewed_uncopied,
+        &mut HashSet::default(),
     );
     // @FR-O-Latest / @FR-O-Witness — a CAPTURED local reassigned after its build has mixed
     // ownership too, and between the same two parties the witness exists for: the closure
@@ -805,6 +811,19 @@ pub(super) fn witness_set_kind(
     if held_by_compiler_temp(value, function, data) {
         return WitnessSet::Other;
     }
+    // `@FR-O-Complete`, `@FR-B-Copy` — a CHOICE bound into a local the parser typed as a view
+    // (`x = alt(n) ?? d`), whose arms are compiler temps' stores or whole named locals.  The arm
+    // lift copies each such local into a `__lift_N` that the compiler holds and frees
+    // (`Scopes::arm_bind`, its whole-value-into-a-view clause), so once lowered every arm is a
+    // temp's store, which is how [`held_by_compiler_temp`] reads it after the lift.  This scan
+    // runs BEFORE the lift, where the local arm still reads as an owned copy; read as a mint,
+    // a local minted before the choice was never mixed, and the store that choice displaced
+    // had no owner.  `LOFT_NO_WITNESS_ARM_LIFT=1` reads such a choice as before.
+    if !crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_ARM_LIFT").is_some())
+        && held_after_arm_lift(value, v, ov, function, data)
+    {
+        return WitnessSet::Other;
+    }
     // `@FR-B-Copy` — a projection bound into a CAPTURED local the copy rule materialised is
     // copied into a fresh store at the bind by both backends (`bind_lowering::re_arm`'s captured
     // arm, the C writer's `element_copy`): a mint the witness takes over.  Read as the view it
@@ -888,6 +907,58 @@ pub(super) fn witness_set_kind(
     } else {
         WitnessSet::Mint
     }
+}
+
+/// Is every store a choice can deliver held by a compiler temp once the arm lift has run — a
+/// temp's store as [`held_by_compiler_temp`] reads it, or a whole named local (not `v`) that the
+/// lift copies into a `__lift_N` of its own?  Asked of a value bound into a view-typed local
+/// ([`witness_set_kind`]).  `false` for anything that is not a choice reached through block
+/// tails: only a value branch's arms are lifted, and a bare `x = d` is a copy the local owns.
+fn held_after_arm_lift(value: &Value, v: u16, ov: u16, function: &Function, data: &Data) -> bool {
+    match value.unspan() {
+        Value::Block(b) => b
+            .operators
+            .last()
+            .is_some_and(|t| held_after_arm_lift(t, v, ov, function, data)),
+        Value::Insert(ops) => ops
+            .last()
+            .is_some_and(|t| held_after_arm_lift(t, v, ov, function, data)),
+        Value::If(_, a, b) => {
+            let held = |arm: &Value| {
+                crate::use_analysis::holds_no_store(data, arm)
+                    || held_by_compiler_temp(arm, function, data)
+                    || lifted_whole_local(arm, v, ov, function)
+                    || held_after_arm_lift(arm, v, ov, function, data)
+            };
+            held(a)
+                && held(b)
+                && !(crate::use_analysis::holds_no_store(data, a)
+                    && crate::use_analysis::holds_no_store(data, b))
+        }
+        _ => false,
+    }
+}
+
+/// An arm whose tail is a whole named heap-record local other than `v`: the arm lift copies it
+/// into a temp of its own (`Scopes::arm_bind`).  A compiler temp is not one (the lift skips
+/// those), nor is `v` itself (`x = alt(x) ?? x` binds no copy).
+fn lifted_whole_local(arm: &Value, v: u16, ov: u16, function: &Function) -> bool {
+    let mut tail = arm.unspan();
+    while let Value::Block(b) = tail {
+        let Some(last) = b.operators.last() else {
+            return false;
+        };
+        tail = last.unspan();
+    }
+    matches!(tail, Value::Var(x)
+    if *x != v
+        && *x != ov
+        && (*x as usize) < function.count() as usize
+        && !function.is_compiler_generated(*x)
+        && matches!(
+            function.tp(*x).base(),
+            Type::Reference(_, _) | Type::Enum(_, true, _)
+        ))
 }
 
 /// The `!` discharge block's tail is its `_ncr_N`, and that temp's own bind in the block leaves
