@@ -1431,8 +1431,8 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 ft = el_types::without_deps(ft);
               } else if el_types::base(ft) is TyFunction && !e.first_pass && el_ex_object::fn_field_split(e, vd, el::def(e, vd).attributes[fa]!.name) {
                 // port: match_expr.rs fn pattern_field_value (`@FR-L-FieldCall`)
-                fname = el::def(e, vd).attributes[fa]!.name;
-                el::diag_error(e, -1, "the closure in field `{fname}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{fname}: _` and call it as `.{fname}(…)` on the matched value");
+                field_name = el::def(e, vd).attributes[fa]!.name;
+                el::diag_error(e, -1, "the closure in field `{field_name}` cannot be bound by a pattern: a binding would outlive the record that holds it — match the field as `{field_name}: _` and call it as `.{field_name}(…)` on the matched value");
                 return null;
               } else if el_types::base(ft) is TyFunction {
                 // (A field only plain fns are written to holds no record: it binds as its number.)

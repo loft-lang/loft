@@ -6,8 +6,8 @@
 // holds a `Str`, as a text parameter's does), so neither backend is the other's.  The
 // cells walk the axes the rewrite has: what the BODY does with `p` (size, compare, prefix,
 // format, bind to another local, match on it, hand it to a user function by value, walk its
-// characters, split it again), what must DECLINE and still answer right (a rebind of `p`,
-// an append to `p`, a `&p` link, `p` handed to a `&text` parameter, `p` in a tuple, `p`
+// characters, split it again, build a new value from it), what must DECLINE and still answer
+// right (an append to `p`, a `&p` link, `p` handed to a `&text` parameter, `p` in a tuple, `p`
 // returned, a store written in the body — another vector's, the walked vector's, and the
 // CURRENT element's, which is the cell that reads differently the moment the store
 // condition is dropped), a null element, an empty walk, and a generator.
@@ -76,12 +76,12 @@ fn t4(src: text) -> integer {
 // t5 — the standard library's own walk of texts.
 fn t5(words: vector<text>) -> text { words.join(", ") }
 
-// t6 — DECLINES: `p` rebound in the body.  Both backends read the rebound value.
+// t6 — a new value built from `p` takes a name of its own (`@FR-I-LoopNoAssign`).
 fn t6(words: vector<text>) -> integer {
   n = 0;
   for p in words {
-    p = p + "!";
-    n += size(p);
+    q = p + "!";
+    n += size(q);
   }
   n
 }

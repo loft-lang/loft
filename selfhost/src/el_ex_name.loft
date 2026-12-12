@@ -509,6 +509,9 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
         el_vars::set_var_type(vars, v, fr!.tp);
       }
       el_vars::set_defined(vars, v);
+      if !vars.is_captures.contains(v) {
+        vars.is_captures += [v];
+      }
       if !(el_types::base(fr!.tp) is TyText) {
         el_vars::set_skip_free(vars, v, "bind_single_is_captures");
       }
@@ -551,6 +554,9 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
         el_vars::set_var_type(vars, v2, fr2!.tp);
       }
       el_vars::set_defined(vars, v2);
+      if !vars.is_captures.contains(v2) {
+        vars.is_captures += [v2];
+      }
       if !(el_types::base(fr2!.tp) is TyText) {
         el_vars::set_skip_free(vars, v2, "bind_multi_is_captures");
       }

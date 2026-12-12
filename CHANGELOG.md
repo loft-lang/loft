@@ -272,6 +272,16 @@ then `cur = cur.next`), or declare the parameter `&` where the caller's value is
 change.  A `const` parameter's message names the first cure only.  A compound write
 (`n += 1`, `v += [x]`) and a write to a part (`p.x = 7`) are unchanged.
 
+**A loop variable and a `match` capture are no longer the target of `=` either.**
+`for x in v { x = x * 2; … }`, `for u in units { u = respawn(u); }` and
+`match s { Circle { r } => { r = 0; } }` (an `is` capture too), of any type, are refused: the
+write looked like it changed the element or the matched value and did not.  Give the new value
+a name of its own (`y = x * 2`), or replace the element where it lives — the message names
+`v[x#index] = …` for a vector, and a link by key, `l = &units[u.name]; l = …`, for a hash, a
+sorted or an index; for a capture, write the subject's field.  A compound write (`x += 1`) and
+a write to a part (`u.hp = 0`) are unchanged, and a name the loop or the arm bound is free
+again after it ends.
+
 ### New
 
 **`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`

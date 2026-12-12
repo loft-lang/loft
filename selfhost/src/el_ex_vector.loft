@@ -1889,7 +1889,8 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     // member (`OpCreateStack(t.i)`).  A member of a tuple link, a text or a heap member is
     // refused by name.
     match el_ir::unspan(a.code) {
-      NdTupleGet { var: tv, idx } => {
+      NdTupleGet { var: tv_in, idx } => {
+        tv = tv_in;
         match el_vars::tp(vars, tv) {
           TyTuple { elems } => {
             if idx < len(elems) && (is_scalar(el_types::base(elems[idx])) || el_types::base(elems[idx]) is TyText) {

@@ -287,8 +287,6 @@ loft-suite/rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-link
 loft-suite/rules/iteration/I-Index/2852-a-walk-over-a-keyed-lookup-follows-a-move-through-the-same-lookup.loft	fault FAIL test_removal_before  —  assertion failed: removal: 1@0 2@1 3@1 4@2	fault test_removal_before: FAIL test_removal_before
 # joined: loft-suite@1d99630 I-Position, I-Index: the receipt heads its fields
 loft-suite/rules/iteration/I-Index/x-index-after-the-own-removal-is-where-x-was-removed.loft	fault exit 1	pass
-loft-suite/rules/iteration/I-Item/a-whole-write-to-a-loop-variable-nothing-reads-is-told.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/iteration/I-Item/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place.loft	refused a rebound parameter of a heap type: `e` from SStructLit	refused (refused a rebound parameter of a heap type: `e` from SStructLit)
 loft-suite/rules/iteration/I-Keep/a-count-cannot-be-made-up-afterwards-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/iteration/I-Keep/a-cursor-keeps-the-count-it-was-made-to-keep.loft	fault FAIL test_made_by_the_return_type  —  assertion failed: return type: 0 0	fault test_made_by_the_return_type: FAIL test_made_by_the_return_type
 loft-suite/rules/iteration/I-Keep/a-cursor-keeps-the-position-its-source-is-indexed-with.loft	fault exit 1	refused (exit 1)

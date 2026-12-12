@@ -5594,7 +5594,9 @@ use #count instead"
             self.last_range_from = None;
             self.last_range_till = None;
             self.last_range_open = None;
+            let in_from = *self.lexer.peek_pos();
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            let in_spelling = self.lexer.text_between(&in_from, self.lexer.peek_pos());
             // `@FR-I-Break` — the loop over a VARIABLE records it as its cursor here, on
             // both passes and for every source kind, so `c#break` in the body names this loop.
             if let Value::Var(v) = *expr.unspan() {
@@ -5610,6 +5612,8 @@ use #count instead"
             {
                 in_type = inner.base().clone();
             }
+            let cure = self.loop_replace_cure(&src_id, in_spelling.as_deref(), &in_type);
+            self.vars.set_loop_replace_cure(cure);
             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
             // @PLN244 step 1 — a `for` with no end of its own: an open range, a program's own
             // iterator, a generator (the coding standard's census).

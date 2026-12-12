@@ -73,7 +73,7 @@ pub fn binder(e: el::El, vars: el_vars::Vars, v_in: integer) -> text {
     return "";
   }
   v = declared(vars, v_in);
-  if vars.pattern_captures.contains(v) {
+  if vars.pattern_captures.contains(v) || vars.is_captures.contains(v) {
     return "capture";
   }
   if el_vars::is_compiler_generated(vars, v) {

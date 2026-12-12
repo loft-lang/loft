@@ -10950,7 +10950,7 @@ use a separate collection or add after the loop"
                 self.vars.defined(v);
             }
             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
-            self.refuse_param_assign(&to, &member_at);
+            self.refuse_binder_assign(&to, &member_at);
             self.preset_rhs = Some((read, elem_tp));
             self.parse_assign_op(&mut target, "=", &f_type, &to, parent_tp, var_nr, false);
             self.preset_rhs = None;
@@ -11909,7 +11909,7 @@ use a separate collection or add after the loop"
             }
             // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
             for nr in &var_nrs {
-                self.refuse_param_assign(&Value::Var(*nr), &stmt_start_pos);
+                self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos);
                 if !self.first_pass
                     && crate::vp_census::on()
                     && let Some(binder) = self.vp_binder(*nr)
@@ -12903,7 +12903,7 @@ use a separate collection or add after the loop"
                     false
                 };
                 if op == "=" {
-                    self.refuse_param_assign(&to, &stmt_start_pos);
+                    self.refuse_binder_assign(&to, &stmt_start_pos);
                 }
                 let forms_before = self.lexer.call_forms;
                 let result =

@@ -136,6 +136,10 @@ struct Iterator {
     /// a local the lowering ELIDES, so the operand was measured against a slot that does not
     /// exist and the compile ended in an arithmetic overflow (loft#1272).
     state_var: u16,
+    /// `@FR-I-LoopNoAssign` — the spelling that replaces the element this loop's variable
+    /// stands for (`units[u#index] = …`, or a link by its key), which the refusal of `u = …`
+    /// names; `None` where the walk has no element to replace (a range, a text, an iterator).
+    replace_cure: Option<String>,
     /// `@FR-I-Item` — the compiler-only `{id}#cur` local that receives `iter_next` so a
     /// disturbed loop variable can copy out of it without turning an undisturbed loop variable
     /// into a copy; `u16::MAX` until minted.
@@ -842,6 +846,10 @@ pub struct Function {
     /// it out (`scopes::view_walk`).  A slice capture keeps the author's name, so no naming
     /// convention tells it from a bind.  Carried like `text_payload_views`.
     pub pattern_captures: std::collections::HashSet<u16>,
+    /// The captures an `if x is V { f }` binds (`bind_single_is_captures`,
+    /// `bind_multi_is_captures`): a pattern's capture for `@FR-P-CapNoAssign`, kept apart from
+    /// `pattern_captures` because the copy rule's walk reads that set and does not take these.
+    pub is_captures: std::collections::HashSet<u16>,
     /// The compiler temporaries that stand for an author's `=` (`@FR-B-Copy`): a staged record
     /// update binds each named value to one before any field is written
     /// (`Parser::parse_object_update`), and the update means the copy the author's own
@@ -1206,6 +1214,7 @@ impl Function {
             walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
             pattern_captures: std::collections::HashSet::new(),
+            is_captures: std::collections::HashSet::new(),
             author_binds: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
@@ -1509,6 +1518,7 @@ impl Function {
         self.text_payload_views
             .clone_from(&other.text_payload_views);
         self.pattern_captures.clone_from(&other.pattern_captures);
+        self.is_captures.clone_from(&other.is_captures);
         self.author_binds.clone_from(&other.author_binds);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
@@ -1641,6 +1651,7 @@ impl Function {
             walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
             pattern_captures: other.pattern_captures.clone(),
+            is_captures: other.is_captures.clone(),
             author_binds: other.author_binds.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
@@ -1740,6 +1751,7 @@ impl Function {
             source_places: Vec::new(),
             state_var: u16::MAX,
             step_var: u16::MAX,
+            replace_cure: None,
         });
         self.current_loop = self.loops.len() as u16 - 1;
         // loft#2676, `@F100` — the body may run zero times, so a write the loop's code makes
@@ -2144,6 +2156,27 @@ impl Function {
             c = self.loops[c as usize].inside;
         }
         out
+    }
+
+    /// Record the spelling that replaces the element the current loop's variable stands for
+    /// (`Iterator::replace_cure`).  No-op when there is no active loop, matching `set_loop`.
+    pub(crate) fn set_loop_replace_cure(&mut self, cure: Option<String>) {
+        if self.current_loop == u16::MAX || self.current_loop as usize >= self.loops.len() {
+            return;
+        }
+        self.loops[self.current_loop as usize].replace_cure = cure;
+    }
+
+    /// The spelling that replaces the element the active loop variable `var_nr` stands for.
+    pub(crate) fn loop_replace_cure(&self, var_nr: u16) -> Option<&str> {
+        let mut c = self.current_loop;
+        while c != u16::MAX {
+            if self.loops[c as usize].variable == var_nr {
+                return self.loops[c as usize].replace_cure.as_deref();
+            }
+            c = self.loops[c as usize].inside;
+        }
+        None
     }
 
     pub fn loop_on(&self, var_nr: u16) -> u8 {

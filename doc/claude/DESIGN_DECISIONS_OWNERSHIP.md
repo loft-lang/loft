@@ -930,38 +930,38 @@ the `loft-suite` cells
 [@PLN239 P4's variant registry](plans/239-runtime-lifetime-removal/p4-variant-registry.md) ·
 @F21 (references)
 
-## C194 — A whole write to a plain name rebinds it; only `&` writes its place
+## C194 — A name that views a place is not assigned; only `&` writes its place
 
-**Decision.** A whole write to a name that VIEWS a record living elsewhere — a loop variable,
-a pattern capture, a by-value parameter — gives the name a record of its own and leaves the
-place, whatever the value is: a literal, an update, a variable, a call.  A field write after it
-reaches the name's own record.  Only a `&` name — a link, a `&` parameter — writes its place.
-An update whose target is such a name is built apart and bound, never written over the place
-in place.  A compound write (`p += q`) is not a whole write: it writes the place the name was
-handed, as `(Op-Compound)` states.  A loop variable's last write in its iteration that nothing reads is told
-(`dead-assignment`): the next item rebinds it.  **Why.** The owner's ruling P4-R1 (@PLN236 P4,
-*"A plain name rebinds, only & writes its place"*): one rule for every type and every kind of
-name, the rule `(F-ParamRebind)` already states for a parameter, and it keeps `&` the only
-spelling of "write the place" (P2-R1).  Before it, an update with constant fields wrote the
-element or the matched subject and left a parameter reading null, while every other value
-rebound.
+**Decision.** A whole write (`=`) to a name that VIEWS a record living elsewhere — a loop
+variable, a pattern capture (an `is` capture included), a by-value parameter — is refused, for
+every type: the message names the binder and the cure.  A new value takes a name of its own
+(`next = …`); a loop variable's element is replaced through its collection
+(`v[x#index] = …`, or `l = &c[x.k]; l = …` for a keyed one); a parameter that should replace
+the caller's value is declared `&`.  A local BOUND from such a name is the local's own: a whole
+write to it rebinds it and leaves the place, and an update whose target is such a local is built
+apart and bound.  Only a `&` name — a link, a `&` parameter — writes its place.  A compound
+write (`p += q`) and a part write (`p.f = …`) are not whole writes and stay: they write the
+place the name was handed, as `(Op-Compound)` states.  **Why.** The owner's ruling P4-R1
+(@PLN236 P4, *"A plain name rebinds, only & writes its place"*) and the value-or-place ruling
+VP-R1 that sharpened it: a write that may land in the place or may not is a question the reader
+cannot answer from the line, so the line that would ask it is refused, and `&` stays the only
+spelling of "write the place" (P2-R1).
 
-**Revisit when.** A loop variable written whole inside a branch is not told (the branch
-restores the write state, the reach the parameter's report has); a program that meets it is
-the case for widening the report.
-**Holds at:** `@C194` — `Parser::rebinds_its_view` in `parse_object_update` and
-`Parser::rebind_loop_var_apart` (a loop variable's record copied into a work reference, switch
-`LOFT_NO_LOOP_REBIND_APART`; `src/parser/objects.rs`), the `&` base and destination of an
-update in `parse_object_update` (switch `LOFT_NO_UPDATE_THROUGH_LINK`),
-`Variables::report_unread_loop_write` (`src/variables/mod.rs`, called where a `for` body ends in
-`src/parser/collections.rs`); `(I-Item)` in
-[formal/iteration.md](formal/iteration.md), `(P-Cap-View)` in [formal/binding.md](formal/binding.md),
-`(F-ParamRebind)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells
-`iteration/I-Item/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place` and
-`…/a-whole-write-to-a-loop-variable-nothing-reads-is-told`,
-`…/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own`,
-`binding/B-Copy/an-update-whose-base-is-a-link-reads-and-writes-the-record-it-links`,
-`…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record`; the @PLN236 probes
-`p4-record-update/view/view_matrix.py`, `view/r01`–`r04`, `cross/c26`.
-**Catalogue:** extends `(F-ParamRebind)` to `(I-Item)` and `(P-Cap-View)` · P4-R1 of
-[plans/236-feature-crossings](plans/236-feature-crossings/p4-record-update.md) · @F21 (references)
+**Revisit when.** A consumer program needs a whole write to a binder that neither cure
+expresses without a second walk of its collection.
+**Holds at:** `@C194` — `Parser::refuse_binder_assign` (`src/parser/binder_assign.rs`, the
+self-host's `refuse_binder_assign` in `selfhost/src/el_ex_assign.loft`), `Parser::rebinds_its_view`
+in `parse_object_update` for a local bound from a view, the `&` base and destination of an
+update in `parse_object_update` (switch `LOFT_NO_UPDATE_THROUGH_LINK`); `(I-LoopNoAssign)` in
+[formal/iteration.md](formal/iteration.md), `(P-CapNoAssign)` in [formal/binding.md](formal/binding.md),
+`(F-ParamNoAssign)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells
+`iteration/I-LoopNoAssign/a-loop-variable-is-not-the-target-of-an-assignment-refused`,
+`…/a-new-value-takes-a-name-of-its-own-or-the-element-is-replaced`,
+`binding/P-CapNoAssign/a-pattern-capture-is-not-the-target-of-an-assignment-refused`,
+`…/a-new-value-takes-a-name-of-its-own-or-the-subjects-field-is-written`,
+`calls/F-ParamNoAssign/a-parameter-is-not-the-target-of-an-assignment-refused`,
+`binding/B-Copy/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place`,
+`…/an-update-whose-base-is-a-link-reads-and-writes-the-record-it-links`,
+`…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record`.
+**Catalogue:** `(F-ParamNoAssign)`, `(I-LoopNoAssign)` and `(P-CapNoAssign)` · P4-R1 and VP-R1 of
+[plans/236-feature-crossings](plans/236-feature-crossings/value-or-place-build.md) · @F21 (references)

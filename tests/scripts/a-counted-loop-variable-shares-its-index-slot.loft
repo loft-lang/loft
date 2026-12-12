@@ -9,7 +9,7 @@
 // gives `i` the index's slot and the bytecode generator drops the copy (`slot_alias`,
 // `LOFT_NO_LOOP_VAR_ALIAS=1` keeps it).  What can go wrong is a write the alias does not see:
 // one to `i` would now also move the loop, one to the index would change `i` mid-body.  So the
-// cells write the loop variable every way the language allows — a direct assignment, a
+// cells write the loop variable every way the language allows — a compound write (`j *= 2`), a
 // `&integer` parameter, a `&` link — and each must DECLINE and keep the loop's own count; the
 // admitted cells vary one axis each: an inclusive range, a variable start, a parameter start (the two-counter iterator), nesting, `break` and
 // `continue`, a closure capturing `i`, a generator yielding inside the loop, a second loop over
@@ -69,7 +69,7 @@ fn test_variable_start() {
 fn test_written_in_body() {
   t = 0;
   r = 0;
-  for j in 0..5 { j = j * 2; t += j; r += 1; }
+  for j in 0..5 { j *= 2; t += j; r += 1; }
   assert(t == 20 && r == 5, "written {t} {r}");
 }
 

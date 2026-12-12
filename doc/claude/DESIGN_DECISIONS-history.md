@@ -5441,3 +5441,20 @@ frame (the cleanup block @C80 refuses, and a cost on the plain path); a process 
 `fork` on Windows or wasm, and no help for a driver fault inside a running program); the
 release at the abandoned call's end, recorded as teardown.  Ruled 2026-12-10 (owner): the last,
 for the two store sweeps; the hold table's per-call cost stays @PLN239 P8's.
+
+## C194 — A name that views a place is not assigned; only `&` writes its place
+
+The first form of the decision (@PLN236 P4-R1, 2026-12): a whole write to a loop variable, a
+pattern capture or a by-value parameter gave the name a record of its own and left the place,
+whatever the value — built apart by `Parser::rebind_loop_var_apart` (switches
+`LOFT_NO_LOOP_REBIND_APART`, `LOFT_NO_LOOP_REBIND_ABSENT`), and a loop variable's last write that
+nothing read was told (`dead-assignment`, `Variables::report_unread_loop_write`).  Before it, an
+update with constant fields wrote the element or the matched subject and left a parameter
+reading null, while every other value rebound.  The value-or-place build (@PLN236 VP-R1)
+replaced the rebind with the refusal, the parameter in step 3 and the loop variable and the
+capture in step 4 (2026-12-12): a rebind that silently left the place was the same question to
+the reader as a write that silently reached it.  Its guards — `I-Item/a-whole-write-to-a-loop-variable-nothing-reads-is-told`,
+`…/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own`,
+`…/a-loop-variable-rebound-to-a-value-that-may-be-absent-gets-a-record-of-its-own-or-null`,
+`…/a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record` — went with it; the
+plain-name cell moved to `B-Copy`, its names bound from each binder.

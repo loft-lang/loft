@@ -366,7 +366,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // (A call answering a place, `replace_enemy(first(s))` with `fn first(s: State) -> &Enemy`,
     // is held and linked as a field is: its answer is the record in the caller's store.)
     ref_call = match place { NdCall { def_nr: rcd } => rcd >= 0 && rcd < len(e.b.data.definitions) && el::def(e, rcd).returned_ref, _ => false };
-    is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || ref_call;
+    // (A record element of a vector whose type a collection keys is read `OpVectorRef`, the
+    // linked-record spelling of the same place.)
+    is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef") || ref_call;
     same = !el_types::is_unknown(at) && !(at is TyOptional) && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
     narrow = match el_types::base(at) { TyInteger { spec } => spec.forced_size > 0, _ => false };
     // (`scalar_place_ref` / `tuple_member_type` of a TUPLE member, `@FR-B-Ref-Lvalue` /
@@ -377,7 +379,8 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     tuple_same = !el_types::is_unknown(at) && el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(at));
     if tuple_same && (!narrow || by_val_tuple) && (el_convert::plain_scalar(el_types::base(inner)) || (by_val_tuple && el_types::base(inner) is TyText)) && place is NdTupleGet {
       match place {
-        NdTupleGet { var: btv0, idx: bti0 } => {
+        NdTupleGet { var: btv_in, idx: bti0 } => {
+          btv0 = btv_in;
           if e.first_pass && vars.vars[btv0].argument && match el_types::base(el_vars::tp(vars, btv0)) { TyTuple { elems: btes } => len([for btm in btes if el_types::base(btm) is TyText { 1 }]) > 0, _ => false } {
             btv0 = el_vars::promote_tuple_param(vars, btv0);
           }
@@ -1164,7 +1167,8 @@ pub fn lower_refvar_return_leaves(e: el::El, vars: el_vars::Vars, expr: ir::Node
       }
       expr
     },
-    NdTupleGet { var: tv, idx: ti } => {
+    NdTupleGet { var: tv_in, idx: ti } => {
+      tv = tv_in;
       vt = el_types::base(el_vars::tp(vars, tv));
       if vt is TyTuple || match vt { TyRefVar { inner: tvi } => el_types::base(tvi) is TyTuple, _ => false } {
         if e.first_pass && vars.vars[tv].argument && match vt { TyTuple { elems: btes } => len([for btm in btes if el_types::base(btm) is TyText { 1 }]) > 0, _ => false } {

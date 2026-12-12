@@ -152,5 +152,5 @@ fn main() {
 
   // over-reach guard: a pattern-bound LOCAL copy of a const scalar variant field is mutable.
   ci = Circle { radius: 5 };
-  if ci is Circle { radius } { radius = 9; assert(radius == 9, "bound local copy of a const variant field is mutable"); }
+  if ci is Circle { radius } { radius += 4; assert(radius == 9, "bound local copy of a const variant field is mutable"); }
 }

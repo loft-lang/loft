@@ -1157,9 +1157,11 @@ fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: inte
   }
 }
 
-// port: parser/param_assign.rs refuse_param_assign — a parameter is never the target of `=`
-// (`@FR-F-ParamNoAssign`, @PLN236 VP-R1); the message names the cures: a name of its own, or `&`.
-pub fn refuse_param_assign(e: el::El, vars: el_vars::Vars, at: integer, target: integer) {
+// port: parser/binder_assign.rs refuse_binder_assign — a parameter, a loop variable and a
+// pattern capture are never the target of `=` (`@FR-F-ParamNoAssign`, `@FR-I-LoopNoAssign`,
+// @PLN236 VP-R1); each message names the cures: a name of its own, for a parameter `&`, for a
+// loop variable over a collection the write that replaces the element.
+pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target: integer) {
   if e.first_pass {
     return;
   }
@@ -1168,13 +1170,22 @@ pub fn refuse_param_assign(e: el::El, vars: el_vars::Vars, at: integer, target: 
     return;
   }
   named = el_vars::var(vars, name);
-  if el_vp_census::binder(e, vars, named) != "param" {
-    return;
-  }
+  binder = el_vp_census::binder(e, vars, named);
   // A written text parameter arrives as its shadow; the message names the parameter.
   v = el_vp_census::declared(vars, named);
   shown = el_vp_census::author_spelling(name);
-  if vars.vars[v].value_const {
+  if binder == "capture" {
+    el::diag_error(e, at, "`{shown}` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)");
+  } else if binder == "loopvar" {
+    cure = el_vars::loop_replace_cure(vars, v);
+    if cure == "" {
+      el::diag_error(e, at, "`{shown}` is a loop variable and is not assigned: give the new value a name of its own (`next = …`)");
+    } else {
+      el::diag_error(e, at, "`{shown}` is a loop variable and is not assigned: give the new value a name of its own (`next = …`), or replace the element with `{cure}`");
+    }
+  } else if binder != "param" {
+    return;
+  } else if vars.vars[v].value_const {
     el::diag_error(e, at, "`{shown}` is a `const` parameter and is not assigned: give the new value a name of its own (`next = …`)");
   } else if starts_with(el::def(e, e.context).name, "n___lambda") {
     // A lambda's parameter is typed by the call it is handed to, which takes no `&`.
@@ -1185,11 +1196,39 @@ pub fn refuse_param_assign(e: el::El, vars: el_vars::Vars, at: integer, target: 
   }
 }
 
+// port: parser/binder_assign.rs loop_replace_cure — the spelling that replaces the element loop
+// variable `name` stands for while it walks `spelling` of type `walked`: by its index in a
+// vector, through a link by its key in a keyed collection; "" when the walk is not over a place
+// the program names (a call's answer, a slice, a range, a text).
+pub fn loop_replace_cure(name: text, spelling: text, walked: ir::TypeT) -> text {
+  if len(spelling) == 0 {
+    return "";
+  }
+  first = spelling[0];
+  if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_') {
+    return "";
+  }
+  for c in spelling {
+    if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.') {
+      return "";
+    }
+  }
+  keys: vector<text> = [];
+  match el_types::base(walked) {
+    TyVector { inner: _ } => { return "{spelling}[{name}#index] = …"; },
+    TyHash { names } => { for k in names { keys += ["{name}.{k.name}"]; } },
+    TySorted { keys: sk } => { for k in sk { keys += ["{name}.{k.name}"]; } },
+    TyIndex { keys: ik } => { for k in ik { keys += ["{name}.{k.name}"]; } },
+    _ => { return ""; }
+  }
+  "l = &{spelling}[{keys.join(", ")}]; l = …"
+}
+
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
   // @PLN236 value-or-place census: `=` / `⊕=` on a binder, a `&` parameter re-pointed.
   el_vp_census::assignment(e, vars, at, op, target, rhs);
   if op == "=" {
-    refuse_param_assign(e, vars, at, target);
+    refuse_binder_assign(e, vars, at, target);
   }
   // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.)
   fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
@@ -2369,8 +2408,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   };
   // `@FR-B-Ref-Repoint`: `r = &q` re-points a link — the slot of the place it names, the link
   // borrowing that place from here on — where any other value writes through it.
+  // (A link whose block ended is not re-pointed: the name binds anew below, `@FR-B-Scope`.)
   re_point = match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false };
-  if link && re_point {
+  if link && re_point && ended_bind != v {
     x = expression(e, vars, rhs!);
     cur = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => ir::TyVoid };
     to = match x.tp { TyRefVar { inner } => inner, _ => ir::TyVoid };
@@ -3685,13 +3725,46 @@ fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
     return assign_struct_enum_link_var(e, vars, v, vt, vb, rhs);
   }
   if struct_ref(e, vb) >= 0 && op == "=" {
+    // `@FR-B-Copy`, `parse_object_update` with the link as its destination: an update whose
+    // named fields do not read the link is `l = base; l.f = v;` through it — the base copied
+    // into the place (nothing, when the base is the link itself), each field written there.
+    upd = match e.p.nodes[rhs] {
+      SStructLit { name: un, member: um, fields: ufs, base: ub } => if ub != null && !e.first_pass && el::qualified_def(e, un, um) == struct_ref(e, vb) { ufs } else { null },
+      _ => null
+    };
+    if upd != null {
+      ub = match e.p.nodes[rhs] { SStructLit { base: ub0 } => ub0!, _ => -1 };
+      lname = el_vars::name_of(vars, v);
+      lname = if lname.contains("#b") { lname[0..lname.find("#b") ?? len(lname)] } else { lname };
+      reads_link = false;
+      for uf in upd! {
+        if el_ex_closure::mentions_name(e, uf, lname) { reads_link = true; }
+      }
+      if !reads_link {
+        uw = el_ex_into::update_writes(e, vars, ir::NdVar { n: v }, struct_ref(e, vb), upd!, dest_var: v);
+        if uw == null {
+          return ex(ir::NdNull, ir::TyNever);
+        }
+        bx = expression(e, vars, ub);
+        bat = el_ex_null::node_start(e, ub);
+        if el_ex_into::judge_update_base(e, struct_ref(e, vb), bx.tp, if bat > 0 { bat } else { e.p.nodes[ub].at }) == null {
+          return ex(ir::NdNull, ir::TyNever);
+        }
+        same = match el_ir::unspan(bx.code) { NdVar { n: bn } => bn == v, _ => false };
+        kt0 = el::def(e, struct_ref(e, vb)).known_type;
+        cp = if same { [] } else { [el::cl(e, "OpCopyRecord", [bx.code, ir::NdVar { n: v }, ir::NdInt { n: kt0 + (if el_ex_link::gives_away_its_store(e, bx.code) { 32768 } else { 0 }) }])] };
+        return ex(ir::NdInsert { items: cp + uw! }, ir::TyVoid);
+      }
+    }
     wx = expression(e, vars, rhs);
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
     if !(wx.tp is TyOptional) && struct_ref(e, el_types::base(wx.tp)) == struct_ref(e, vb) {
       kt = el::def(e, struct_ref(e, vb)).known_type;
-      lit = e.p.nodes[rhs] is SStructLit && struct_literal_def(e, rhs) == struct_ref(e, vb);
+      // (An update literal is a literal: its record is a work reference this frame frees, as
+      // `call_return_frees_source` answers for any value that is no call.)
+      lit = e.p.nodes[rhs] is SStructLit && (struct_literal_def(e, rhs) == struct_ref(e, vb) || upd != null);
       return ex(el::cl(e, "OpCopyRecord", [wx.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if !lit && el_ex_link::gives_away_its_store(e, wx.code) { 32768 } else { 0 }) }]), ir::TyVoid);
     }
     el::refuse(e, "a whole-value write through a `&` link to a record place");
