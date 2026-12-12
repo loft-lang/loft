@@ -1,0 +1,28 @@
+cell	function	rung	answer	report	why
+ctl_hexset_set	hexset_set	ok	1 true	-	the right call: column 3 of row 1 in a window of 4 by 2
+hexset_set_col_row_swapped	hexset_set	5	1 false	-	row and column the wrong way round name a cell outside the window: nothing is written and the count stays as it was; documented
+hexset_chunk_negative_size	hexset_chunk	5	0 false	-	a negative width and height answer a set that holds no cell and takes none, as a window of no size does
+ctl_nb	nb_q	ok	3 2	-	the right call: direction 0 is east
+nb_given_a_hex_grid_direction	nb_q	5	1 2	-	direction 1 is south-east in `hex_grid::hex_neighbor` and west here: the west neighbour is answered
+ctl_form_hexdisk	form_hexdisk	ok	19	-	the right call: a disc of radius 2 in a window of radius 5
+form_hexdisk_window_radius_swapped	form_hexdisk	5	25	-	window and radius the wrong way round: the disc of 91 cells is cut to the 25 cells of the window
+ctl_form_circle	form_circle	ok	37	-	the right call: three hex steps given in world units
+form_circle_given_hex_steps	form_circle	5	13	-	a radius of 3 hex steps given as 3.0 answers 13 cells where the disc of 3 steps has 37; documented
+ctl_cell_rot	cell_rot	ok	1 2	-	the right call: one step of 60 degrees
+cell_rot_given_degrees	cell_rot	5	2 0	-	60 is taken as 60 steps, ten full turns: the cell is answered unchanged
+ctl_doc	doc_write	ok	0 1 true false 2.5	-	the right calls: written with heights and read back
+doc_write_flags_swapped	doc_write	5	0 1 false true 0	-	`has_h` and `has_l` the wrong way round: the document loads, carries labels nobody asked for, and its heights read 0
+doc_write_twice_to_one_path	doc_write	5	0 1 3	-	a second write to one path is appended to the first: the document read back is the first, of 1 cell where 3 were saved
+doc_read_absent	doc_read	4	5 0	-	a file that is not there answers code 5, truncated, and an empty set
+doc_write_no_such_directory	doc_write	3	5	No such file or directory	nothing is written and every write is reported; the read that follows answers code 5
+ctl_stencil_stamp	stencil_stamp	ok	2 true 5	-	the right call: two cells and their labels stamped
+ctl_stencil_unstamp	stencil_unstamp	ok	0 -1	-	the right call: the stamp taken back
+stencil_unstamp_never_stamped	stencil_unstamp	5	0 -1	-	taking back a stamp that was never made clears the two cells and the label that were there before; documented
+ctl_edge_set_mat	edge_set_mat	ok	7 7 1 0	-	the right call: one wall, read from either side
+edge_set_mat_cols_then_rows	edge_set_mat	5	0 7 1 0	-	both columns and then both rows, `(qa, qb, ra, rb)`: the wall is put on another edge and the one asked for stays open
+edge_set_mat_past_255	edge_set_mat	4	0 0 0 1	-	a material past 255 is not written and the refusal is counted, which no right call does; documented
+ctl_edge_set_surf	edge_set_surf	ok	5 1	-	the right call
+edge_set_surf_past_32_bits	edge_set_surf	5	0 1	-	a surface id past 32 bits is stored as 0, passable, and the edge is counted as blocked
+layer_set_before_layer_add	layer_set	5	0 0	-	a write to a layer that was not added is lost and the read answers 0, as an unset cell does; documented
+ctl_layer	layer_set	ok	0 item 4	-	the right calls: a layer added, named and written
+layer_name_of_an_absent_layer	layer_name	5	item	-	the -1 `layer_index` answers for a name that is not there is read as the last layer, and its name is answered

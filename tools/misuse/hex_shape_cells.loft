@@ -1,0 +1,81 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_shape library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `hex_shape_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_field;
+use hex_shape;
+
+fn main() {
+  // The arc: a tower of two hex steps is shell 48.
+  cells = hex_field::hexset_chunk(-6, -6, 13, 13);
+  println("ctl_arc_fill|{hex_shape::arc_fill(0, 0, 48, cells)}");
+  small = hex_field::hexset_chunk(-6, -6, 13, 13);
+  println("arc_fill_given_a_radius|{hex_shape::arc_fill(0, 0, 2, small)}");
+  off = hex_field::hexset_chunk(-6, -6, 13, 13);
+  hex_shape::arc_fill(1, 2, 48, off);
+  println("ctl_arc_shell_max|{hex_shape::arc_shell_max(off, 1, 2)}");
+  println("arc_shell_max_col_row_swapped|{hex_shape::arc_shell_max(off, 2, 1)}");
+  edges = hex_field::edgeset_new(-6, -6, 13, 13);
+  println("ctl_arc_door_wedge|{hex_shape::arc_door_wedge(cells, edges, 0, 0, 2, 0, 1, 3, 9)} {hex_shape::arc_door_edges(cells, edges, 9)} {hex_field::edge_mat(edges, 2, 0, 3, 0)} {hex_field::edge_mat(edges, -1, -2, -2, -3)}");
+  edges = hex_field::edgeset_new(-6, -6, 13, 13);
+  println("arc_door_wedge_rays_swapped|{hex_shape::arc_door_wedge(cells, edges, 0, 0, 1, 3, 2, 0, 9)} {hex_shape::arc_door_edges(cells, edges, 9)} {hex_field::edge_mat(edges, 2, 0, 3, 0)} {hex_field::edge_mat(edges, -1, -2, -2, -3)}");
+  edges = hex_field::edgeset_new(-6, -6, 13, 13);
+  println("arc_door_wedge_mat_past_255|{hex_shape::arc_door_wedge(cells, edges, 0, 0, 2, 0, 1, 3, 300)} {hex_shape::arc_door_edges(cells, edges, 300)} {hex_field::edge_mat(edges, 2, 0, 3, 0)} {hex_field::edge_mat(edges, -1, -2, -2, -3)}");
+
+  // The box: 5 wide, 3 deep, turned 90 degrees is rot 3.
+  s = hex_field::hexset_chunk(-8, -8, 17, 17);
+  println("ctl_box_new|{hex_shape::box_fill(hex_shape::box_new(0, 0, 5, 3, 3, false), s)} {hex_field::hexset_get(s, 2, 0)} {hex_field::hexset_get(s, 0, 2)}");
+  s = hex_field::hexset_chunk(-8, -8, 17, 17);
+  println("box_new_rot_given_degrees|{hex_shape::box_fill(hex_shape::box_new(0, 0, 5, 3, 90, false), s)} {hex_field::hexset_get(s, 2, 0)} {hex_field::hexset_get(s, 0, 2)}");
+  s = hex_field::hexset_chunk(-8, -8, 17, 17);
+  println("ctl_box_part|{hex_shape::parts_fill(0, 0, 0, false, [hex_shape::box_part(-4, -2, 4, 2)], s)}");
+  s = hex_field::hexset_chunk(-8, -8, 17, 17);
+  println("box_part_us_then_vs|{hex_shape::parts_fill(0, 0, 0, false, [hex_shape::box_part(-4, 4, -2, 2)], s)}");
+  sel = hex_field::hexset_chunk(-3, -3, 7, 7);
+  n = hex_shape::box_fill(hex_shape::box_new(0, 0, 2, 2, 0, false), sel);
+  ring = hex_field::hexset_chunk(-3, -3, 7, 7);
+  println("ctl_box_ring_out|{n} {hex_shape::box_ring_out(sel, ring)} {hex_field::hexset_count(ring)}");
+  ring = hex_field::hexset_chunk(-3, -3, 7, 7);
+  println("box_ring_out_sets_swapped|{hex_shape::box_ring_out(ring, sel)} {hex_field::hexset_count(ring)}");
+  tight = hex_field::hexset_chunk(-1, -1, 3, 3);
+  n = hex_shape::box_fill(hex_shape::box_new(0, 0, 2, 2, 0, false), tight);
+  ring = hex_field::hexset_chunk(-1, -1, 3, 3);
+  println("box_ring_out_window_too_small|{n} {hex_shape::box_ring_out(tight, ring)} {hex_field::hexset_count(ring)}");
+  ln = hex_field::hexset_chunk(-6, -6, 13, 13);
+  println("ctl_line_hexes|{hex_shape::line_hexes(0.0, 0.0, 5.196, 0.0, ln)} {hex_field::hexset_count(ln)} {hex_field::hexset_get(ln, 3, 0)}");
+  ln = hex_field::hexset_chunk(-6, -6, 13, 13);
+  println("line_hexes_xs_then_ys|{hex_shape::line_hexes(0.0, 5.196, 0.0, 0.0, ln)} {hex_field::hexset_count(ln)} {hex_field::hexset_get(ln, 3, 0)}");
+  ln = hex_field::hexset_chunk(0, 0, 2, 2);
+  println("line_hexes_leaves_the_window|{hex_shape::line_hexes(0.0, 0.0, 5.196, 0.0, ln)} {hex_field::hexset_count(ln)} {hex_field::hexset_get(ln, 3, 0)}");
+
+  // The wall: 24 directions of 15 degrees, runs anchored on a hex corner.
+  w = hex_shape::wall_new(3, 0.0, 0.0, 3.0, 7);
+  println("ctl_wall_new|{w.wa_dx:.3} {w.wa_dy:.3}");
+  w = hex_shape::wall_new(45, 0.0, 0.0, 3.0, 7);
+  println("wall_new_given_degrees|{w.wa_dx:.3} {w.wa_dy:.3}");
+  a0 = hex_shape::hex_corner_tri_a(0, 0, 0);
+  b0 = hex_shape::hex_corner_tri_b(0, 0, 0);
+  e = hex_field::edgeset_new(-10, -10, 21, 21);
+  n = hex_shape::wall_write_run(0, a0, b0, 4, 7, e, -10, -10, 21, 21);
+  rr = hex_shape::wall_read_run(e, -10, -10, 21, 21);
+  println("ctl_wall_write_run|{n} {hex_field::edgeset_count(e)} {rr.4} {rr.0} {rr.1} {rr.2} {rr.3}");
+  e = hex_field::edgeset_new(-10, -10, 21, 21);
+  n = hex_shape::wall_write_run(0, 0, 0, 4, 7, e, -10, -10, 21, 21);
+  rr = hex_shape::wall_read_run(e, -10, -10, 21, 21);
+  println("wall_write_run_from_a_hex_centre|{n} {hex_field::edgeset_count(e)} {rr.4} {rr.0} {rr.1} {rr.2} {rr.3}");
+  e = hex_field::edgeset_new(-10, -10, 21, 21);
+  n = hex_shape::wall_write_run(0, a0, b0, 4, 300, e, -10, -10, 21, 21);
+  println("wall_write_run_mat_past_255|{n} {hex_field::edgeset_count(e)}");
+  e = hex_field::edgeset_new(0, 0, 3, 3);
+  n = hex_shape::wall_write_run(0, a0, b0, 4, 7, e, -10, -10, 21, 21);
+  println("wall_write_run_window_of_another_set|{n} {hex_field::edgeset_count(e)}");
+  e = hex_field::edgeset_new(-10, -10, 21, 21);
+  rr = hex_shape::wall_read_run(e, -10, -10, 21, 21);
+  println("wall_read_run_nothing_written|{rr.4} {rr.0} {rr.1} {rr.2} {rr.3}");
+  sn = hex_shape::snap_run_from_heading(a0, b0, 30.0, 5.0);
+  println("ctl_snap_run_from_heading|{sn.0} {sn.1}");
+  sn = hex_shape::snap_run_from_heading(a0, b0, 5.0, 30.0);
+  println("snap_run_from_heading_deg_dist_swapped|{sn.0} {sn.1}");
+}
