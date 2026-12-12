@@ -551,7 +551,7 @@ examples_defs_in_tree() {
         /^[[:space:]]*\/\// && match($0, /@[A-Z][A-Z][A-Z]-[0-9][0-9][0-9]/) {
           if (p=="" && cited==0) { p=substr($0,RSTART,RLENGTH); pl=FNR } next }
         /^[[:space:]]*\/\// { next }
-        /^[[:space:]]*#test[[:space:]]*$/ { next }
+        /^[[:space:]]*#(test[[:space:]]*$|(recursive|long|unmeasured|allocates)([[:space:]]|$))/ { next }
         /^[[:space:]]*$/ { p=""; cited=0; next }
         /^[[:space:]]*(pub )?fn / {
           if (p!="") { n=$0; sub(/^[[:space:]]*(pub )?fn /,"",n); sub(/\(.*$/,"",n);
@@ -581,6 +581,8 @@ check_examples_selftest() {
   printf '// @TST-001 — the plain case.\nfn plain_def() { }\n' > "$d/src/a.loft"
   # 1b. A `#test` mark between the block and its fn is the fn's head: it defines.
   printf '// @TST-008 — a marked test.\n#test\nfn marked_def() { }\n' > "$d/src/g.loft"
+  # 1c. So is a deviation marker (`@FR-F-Mark`): `#long "<why>"` above a long `main`.
+  printf '// @TST-010 — a long routine.\n#long "one table"\nfn long_def() { }\n' > "$d/src/h.loft"
   # 2. The FIRST tag in a block wins; a sibling named later is only a mention.
   #    The mention must be on a LATER LINE — `match()` only ever sees the first tag
   #    on a line, so a same-line sibling passes whatever the rule is, and pins nothing.
@@ -605,11 +607,11 @@ check_examples_selftest() {
     > "$d/loft-src/tests/x.loft"
 
   local want got
-  want=$(printf '@TST-001\tsrc/a.loft:1\tplain_def\n@TST-002\tsrc/b.loft:1\tfirst_wins\n@TST-008\tsrc/g.loft:1\tmarked_def\n')
+  want=$(printf '@TST-001\tsrc/a.loft:1\tplain_def\n@TST-002\tsrc/b.loft:1\tfirst_wins\n@TST-008\tsrc/g.loft:1\tmarked_def\n@TST-010\tsrc/h.loft:1\tlong_def\n')
   got=$(LOFT_ROOT="$d/loft-src" examples_defs_in_tree "$d" | sort)
   rm -rf "$d"
   if [ "$got" = "$want" ]; then
-    green "  ok — 7 fixtures, 6 rules (defines / test-mark / first-tag-wins / blank-breaks / citation-block / own-checkout)"
+    green "  ok — 8 fixtures, 6 rules (defines / routine-head / first-tag-wins / blank-breaks / citation-block / own-checkout)"
   else
     red "  selftest FAILED — the scanner no longer follows its documented rules:"
     diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | sed 's/^/      /'
