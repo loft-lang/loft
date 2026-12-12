@@ -6136,7 +6136,12 @@ pub(crate) type DefsMemo = (
     Option<std::sync::Arc<Vec<(u16, u16)>>>,
     Option<std::sync::Arc<std::collections::HashSet<u16>>>,
     Option<std::sync::Arc<std::collections::HashMap<u16, SoleUse>>>,
+    Option<std::sync::Arc<ReleasedBinds>>,
 );
+
+/// Per local, each bind with whether its slot holds no live store there
+/// (`bind_lowering::released_binds`).
+pub(crate) type ReleasedBinds = std::collections::HashMap<u16, Vec<(Value, bool)>>;
 
 /// Where a local's store leaves its slot (`bind_lowering::sole_uses`): how many places, and for
 /// the first, the `Set` that holds it, that `Set`'s value and whether a loop encloses it.
@@ -6162,7 +6167,7 @@ pub(crate) type DefsMemoScope = crate::data::ScopedSpan;
 
 pub(crate) fn defs_memo_scope(data: &Data, d_nr: u32) -> DefsMemoScope {
     data.defs_memo
-        .open::<DefsMemo>((d_nr, None, None, None, None))
+        .open::<DefsMemo>((d_nr, None, None, None, None, None))
 }
 
 /// The callee facts every ownership question in one span shares: per function, the round's
@@ -6230,7 +6235,7 @@ fn span_round_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
 /// `Data` and this function is open; `None` otherwise.
 fn memoised_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
     let open = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, got, _, _, _)) if *n == d_nr => Some(got.clone()),
+        Some((n, got, _, _, _, _)) if *n == d_nr => Some(got.clone()),
         _ => None,
     })?;
     if let Some(defs) = open {
@@ -6238,13 +6243,41 @@ fn memoised_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
     }
     let defs = std::sync::Arc::new(function_defs(data, d_nr));
     data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-        if let Some((n, got, _, _, _)) = m
+        if let Some((n, got, _, _, _, _)) = m
             && *n == d_nr
         {
             *got = Some(defs.clone());
         }
     });
     Some(defs)
+}
+
+/// Each local's binds with whether its slot is released there (`bind_lowering::released_binds`),
+/// memoised as [`view_binds`] is.
+pub(crate) fn released_binds(
+    data: &Data,
+    d_nr: u32,
+    collect: impl FnOnce() -> ReleasedBinds,
+) -> std::sync::Arc<ReleasedBinds> {
+    let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
+        Some((n, _, _, _, _, rel)) if *n == d_nr => Some(rel.clone()),
+        _ => None,
+    });
+    match held {
+        Some(Some(rel)) => rel,
+        Some(None) => {
+            let rel = std::sync::Arc::new(collect());
+            data.defs_memo.with(|m: Option<&mut DefsMemo>| {
+                if let Some((n, _, _, _, _, held)) = m
+                    && *n == d_nr
+                {
+                    *held = Some(rel.clone());
+                }
+            });
+            rel
+        }
+        None => std::sync::Arc::new(collect()),
+    }
 }
 
 /// Where each local of `d_nr`'s store leaves its slot (`bind_lowering::sole_uses`), memoised as
@@ -6255,7 +6288,7 @@ pub(crate) fn sole_uses(
     collect: impl FnOnce() -> std::collections::HashMap<u16, SoleUse>,
 ) -> std::sync::Arc<std::collections::HashMap<u16, SoleUse>> {
     let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, _, _, _, uses)) if *n == d_nr => Some(uses.clone()),
+        Some((n, _, _, _, uses, _)) if *n == d_nr => Some(uses.clone()),
         _ => None,
     });
     match held {
@@ -6263,7 +6296,7 @@ pub(crate) fn sole_uses(
         Some(None) => {
             let uses = std::sync::Arc::new(collect());
             data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-                if let Some((n, _, _, _, held)) = m
+                if let Some((n, _, _, _, held, _)) = m
                     && *n == d_nr
                 {
                     *held = Some(uses.clone());
@@ -6284,7 +6317,7 @@ pub(crate) fn bound_once(
     collect: impl FnOnce() -> std::collections::HashSet<u16>,
 ) -> std::sync::Arc<std::collections::HashSet<u16>> {
     let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, _, _, once, _)) if *n == d_nr => Some(once.clone()),
+        Some((n, _, _, once, _, _)) if *n == d_nr => Some(once.clone()),
         _ => None,
     });
     match held {
@@ -6292,7 +6325,7 @@ pub(crate) fn bound_once(
         Some(None) => {
             let once = std::sync::Arc::new(collect());
             data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-                if let Some((n, _, _, held, _)) = m
+                if let Some((n, _, _, held, _, _)) = m
                     && *n == d_nr
                 {
                     *held = Some(once.clone());
@@ -6315,7 +6348,7 @@ pub(crate) fn view_binds(
     collect: impl FnOnce() -> Vec<(u16, u16)>,
 ) -> std::sync::Arc<Vec<(u16, u16)>> {
     let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, _, binds, _, _)) if *n == d_nr => Some(binds.clone()),
+        Some((n, _, binds, _, _, _)) if *n == d_nr => Some(binds.clone()),
         _ => None,
     });
     match held {
@@ -6323,7 +6356,7 @@ pub(crate) fn view_binds(
         Some(None) => {
             let binds = std::sync::Arc::new(collect());
             data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-                if let Some((n, _, held, _, _)) = m
+                if let Some((n, _, held, _, _, _)) = m
                     && *n == d_nr
                 {
                     *held = Some(binds.clone());
