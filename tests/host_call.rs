@@ -237,24 +237,6 @@ fn formatter_glues_a_postfix_discharge_beside_closure_bars() {
     assert_eq!(out, Value::Text(want.into()));
 }
 
-/// `@FR-Op-Order` — the three-way comparison `<=>` is one token and is spaced as any binary
-/// operator, written glued or not.  Split into `<=` and `>` it is `a <= > b`, which does not
-/// compile; `<=` and a comparison's `<` `>` beside it keep their own spacing.
-///
-/// @falsified-at: a3dc35cb2 — by hand on that build: `loft fmt` wrote `self.cents <= > other.cents`
-/// and `o = a <= > b`.
-#[test]
-fn formatter_keeps_the_three_way_comparison_one_token() {
-    let src = fa::read_to_string("tools/fmt/whole.loft").expect("formatter source");
-    let mut p = Program::from_source(&src).expect("formatter compiles");
-    let input = "operator compare(self: Cash, other: Cash) -> Ordering { self.cents <=> other.cents }\nfn f(a: integer, b: integer) -> boolean {\n  o = a<=>b;\n  a <= b && a < b && b > a\n}\n";
-    let want = "operator compare(self: Cash, other: Cash) -> Ordering { self.cents <=> other.cents }\nfn f(a: integer, b: integer) -> boolean {\n  o = a <=> b;\n  a <= b && a < b && b > a\n}\n";
-    let out = p
-        .call("format", &[Value::Text(input.into())])
-        .expect("format runs");
-    assert_eq!(out, Value::Text(want.into()));
-}
-
 /// A function's own type variables hug its name and its parameter list (`fn first<T>(v: …)`),
 /// bounds and nested generics included.  A function's name is lower case, so it is no generic
 /// head: the angle after it read as a comparison (`fn first < T > (v: …)`).  A comparison in

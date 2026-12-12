@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a neighbour parsed before `x` in p2: its own lambdas, tuples and generic
+// instances, a tuple and a struct name `x` has too, a variant name `x` has too.
+pub struct Yrec { a: integer }
+pub fn ygen<T>(v: vector<T>) -> integer { len(v) }
+pub fn ypair(a: integer) -> (text, integer, float) { ("y", a, 1.0) }
+pub fn yrun(a: integer) -> integer {
+  f = fn(e: integer) -> integer { e + a };
+  g = fn(e: integer) -> integer { e - a };
+  q = ypair(a);
+  f(1) + g(2) + ygen([1.0, 2.0]) + ygen(["a"]) + q.1
+}
+pub struct Box { other: float }
+pub enum Mark { Dot, Dash }
+fn helper(a: integer) -> integer { a + 100 }
+pub fn ysame(a: integer) -> (integer, text) { (helper(a), "y") }
+pub fn yvec() -> vector<integer> { [7, 8] }
