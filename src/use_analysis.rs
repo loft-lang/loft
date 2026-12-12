@@ -4789,6 +4789,56 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
     direct && answers_a_parameter(data, def, &def.code)
 }
 
+/// Does `fn_nr` answer its hidden return buffer on every exit, writing that slot only by
+/// `OpDatabase(buffer, …)`?  Then a caller that hands a local as that buffer (the S1 shape,
+/// `nrvo_collapse_tail_set`) gets back the store the local held, re-initialised in place, or
+/// the one minted into it when it was null — never another store.  Every exit, the `return`s
+/// and the body's tail through `if` arms and block tails, is the buffer variable itself; any
+/// other write of its slot (a `Set`, a free, a `&` argument, an unknown write through a function
+/// value) answers no, as does a body that is not loft code (@PLN239 P3 S5).
+/// `LOFT_NO_S1_STASH=1` answers no.
+#[must_use]
+pub fn answers_its_buffer(data: &Data, fn_nr: u32) -> bool {
+    if crate::keys::env_set("LOFT_NO_S1_STASH") {
+        return false;
+    }
+    let def = data.def(fn_nr);
+    let Some(b) = def.hidden_return_buffer_attr() else {
+        return false;
+    };
+    if !def.is_loft_defined() || matches!(def.code, Value::Null) {
+        return false;
+    }
+    let b = b as u16;
+    let database = data.def_nr("OpDatabase");
+    let mut holds = ends_in_var(&def.code, b);
+    def.code.walk(&mut |n| {
+        if let Value::Return(x) = n {
+            holds = holds && ends_in_var(x, b);
+        }
+        let mints_it = matches!(n, Value::Call(d, a) if *d == database
+            && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == b));
+        if !mints_it {
+            slots_written_here(n, data, false, &mut |w| {
+                holds = holds && w.is_some_and(|x| x != b)
+            });
+        }
+    });
+    holds
+}
+
+/// Is every value `x` can answer the variable `b` — through a `return`, the arms of an `if` and
+/// the tail of a block?  Any other shape answers no: it may be another store.
+fn ends_in_var(x: &Value, b: u16) -> bool {
+    match x.unspan() {
+        Value::Var(v) => *v == b,
+        Value::Return(r) => ends_in_var(r, b),
+        Value::Block(bl) => bl.operators.last().is_some_and(|l| ends_in_var(l, b)),
+        Value::If(_, t, f) => ends_in_var(t, b) && ends_in_var(f, b),
+        _ => false,
+    }
+}
+
 /// Is `x`, an exit's value, a visible parameter the body never writes, a projection of one, or
 /// null — through the arms of an `if` and the tail of a block?  The exit shape [`never_mints`]
 /// trusts: a parameter whose slot the body writes (`p = S { … }; p`) names a store it made.

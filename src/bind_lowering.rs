@@ -1171,13 +1171,33 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     {
         rb.free = DisplacedFree::None;
     }
-    // @PLN239 P3 S5 — a nullable local stashed for nothing but the null it may hold, whose
-    // value reads neither it nor a view of it: the value cannot name the stashed store.
+    // @PLN239 P3 S5 — the value cannot name the stashed store: it reads neither `v` nor a view
+    // of it (a nullable local stashed for nothing but the null it may hold), or it is a store
+    // it mints (`Own::Owned`; `Unknown` is no such answer), not written into `v`'s own (`s1`).
+    let reads_nothing_of_v = !rhs_reads_v && !reads_view;
+    let mints_its_store = !s1_substituted
+        && !crate::keys::env_set("LOFT_NO_STASH_DISTINCT_MINT")
+        && matches!(
+            crate::use_analysis::ownership_of(data, d_nr, value),
+            crate::use_analysis::Own::Owned
+        );
+    // @PLN239 P3 S5 — the call is handed `v` as its return buffer and answers that buffer on
+    // every exit (`answers_its_buffer`): `v` gets back the store it held, re-initialised in
+    // place, or a store minted into its null.  The stashed free would always find the same
+    // store, or a null, so there is none.
+    if rb.free == DisplacedFree::Stash
+        && rb.arm == ReArm::Plain
+        && let Value::Call(fn_nr, args) = value.unspan()
+        && let Some(at) = data.def(*fn_nr).hidden_return_buffer_attr()
+        && matches!(args.get(at).map(Value::unspan), Some(Value::Var(x)) if *x == v)
+        && crate::use_analysis::answers_its_buffer(data, *fn_nr)
+    {
+        rb.free = DisplacedFree::None;
+    }
     rb.stash_distinct = rb.free == DisplacedFree::Stash
         && rb.arm == ReArm::Plain
         && !rb.exchange
-        && !rhs_reads_v
-        && !reads_view
+        && (reads_nothing_of_v || mints_its_store)
         && !rb.rhs_may_alias_v
         && !witnessed
         && entry_w.is_none()
