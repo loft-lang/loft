@@ -2643,7 +2643,26 @@ pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, valu
   rb.free == "stash" && rb.arm == "R3" && (reads_nothing_of_v || mints_its_store) && !rb.alias_v
     && !rb.witnessed && rb.entry_w == null && !is_captured(f, v)
     && env_variable("LOFT_NO_STASH_DISTINCT") == null
-    && (rb.buffer_w == null || sole_witness(b, d, f, v, value, rb.buffer_w!))
+    && stash_carrier_clear(b, d, f, v, value, rb.buffer_w)
+}
+
+// src/bind_lowering.rs fn stash_carrier — the compiler temporary whose store the bind hands `v`:
+// the call's return buffer, else the local the value delivers as its tail (a record literal's
+// own build buffer).  The frame re-uses it, so it clears the stash only as the bind's sole
+// witness.  `LOFT_NO_STASH_DISTINCT_TAIL` reads only the call's buffer.
+fn stash_carrier_clear(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value: ir::Node, buffer_w: integer?) -> boolean {
+  w = buffer_w;
+  if w == null && env_variable("LOFT_NO_STASH_DISTINCT_TAIL") == null {
+    match delivered_tail(value) {
+      NdVar { n } => {
+        if n != v && is_compiler_generated(f, n) {
+          w = n;
+        }
+      },
+      _ => {}
+    }
+  }
+  w == null || sole_witness(b, d, f, v, value, w!)
 }
 
 #long "inherited"
