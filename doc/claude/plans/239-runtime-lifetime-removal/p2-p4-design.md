@@ -672,6 +672,28 @@ writer writes the same 9467 of 9578 functions with the cut on and off; with the 
 alone off 9293, so the port is what keeps them equal.  lil_check over the 20 programs that changed
 most passes the same 12 (8 known failing) with the cut on and off.  `LOFT_NO_SOLE_WITNESS=1`.
 
+Next, the stashed free.  Tagging it with the stash's reasons counted 1187 (an earlier tag sat
+inside one branch of `free_stashed` and read 607).  Its largest classes: a nullable local's plain
+bind of a call with a hidden buffer (296), and a plain bind whose value reads `v` (256).  An
+example of the second shows a free that is dead for a reason no stash fact names: `OpFreeRef
+(__ref_1); __ref_1 = n_mk(…, __ref_1)`, a call's hidden buffer freed and reset right before it is
+rebound, so the stash always holds the sentinel.  The fact is the general form of bound-once:
+at the bind the slot holds no live store on any path, the last write on each being a reference's
+null bind or a plain `OpFreeRef` of it (`bind_lowering::released_binds`, a forward walk over the
+structured body; an `if` keeps what both arms keep, a loop starts without each slot its body
+writes a store into, a conditional free changes nothing; memoised per function in DefsMemo's 6th
+slot).  Applied to a free that goes first and to a stash at a plain bind (R3), where the free
+decides nothing else: a copy arm reads the stash for its fresh-store and reset choices.  Bytecode
+store tests 9742 → 9529, stashed frees 1187 → 796; the IR census stays 7009.  The suite passes on
+both backends; poison and strict fail only the two `@STORE_LIMIT` cells; `own_sweep` is CLEAN on
+ownership, binding, heap, calls and closures.  Sabotage control: no kill at a loop's head fails 46
+cells, and `own_sweep --cell` reads R-Rebind's persistent-tree insert and R-TailSelf's tuple tail
+CAUGHT.  The port: `binds::released_at`, asked by `re_bind_of` (now a wrapper over the arm choice,
+as the Rust cut follows `re_arm`) and by `lower::set_again` after its arm.  The loft bytecode
+writer writes the same 9467 functions with the cut on and off; with the port's cut alone off 9319.
+lil_check over the 20 programs that changed most passes the same 18 (2 known failing) with the
+cut on and off.  `LOFT_NO_RELEASED_BIND=1`.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
