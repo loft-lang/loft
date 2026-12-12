@@ -270,7 +270,196 @@ What the rung 5 cells show, a library at a time:
   rest.
 - **cbor** — every bad byte stream answers `ok` false, trailing bytes included.
 
-Still without cells, with their `S4` counts from the current sources (`loft-libs-world` at
-`00f2347`, `loft-libs-graphics` at `58e5fc7`): the 17 world libraries, 358 signatures
-(`hex_shape` 51, `hex_field` 47, `tile_world` 43, `hex_edge` 41), and the 18 graphics
-libraries, 159 (`stage` 31, `tiles` 22, `canvas` 21, `graphics` 20).
+Still without cells then, with their `S4` counts (`loft-libs-world` at `00f2347`,
+`loft-libs-graphics` at `58e5fc7`): the 17 world libraries, 358 signatures (`hex_shape` 51,
+`hex_field` 47, `tile_world` 43, `hex_edge` 41), and the 18 graphics libraries, 159 (`stage`
+31, `tiles` 22, `canvas` 21, `graphics` 20).
+
+## Library cells: the world libraries, 2026-12-12
+
+`loft-libs-world` at `00f2347`, all 17 libraries.  The same answers on both backends for
+every cell, and every pair was run a second time by a checker that resolves the library's
+declared dependencies itself.  A library was held to about 16 cells, so the ones with the
+most flagged signatures keep the most without a cell.
+
+| Library | Cells | Controls | Rung 3 | Rung 4 | Rung 5 | Flagged with no cell |
+|---|---|---|---|---|---|---|
+| hex_grid 0.1.5 | 16 | 10 | 0 | 4 | 12 | 4 |
+| hex_field 0.1.14 | 16 | 11 | 1 | 2 | 13 | 36 |
+| hex_form 0.1.10 | 16 | 13 | 0 | 4 | 12 | 10 |
+| hex_shape 0.1.12 | 16 | 10 | 0 | 1 | 15 | 41 |
+| hex_body 0.3.8 | 16 | 10 | 0 | 2 | 14 | 3 |
+| hex_terrain 0.1.9 | 14 | 8 | 0 | 1 | 13 | 7 |
+| hex_world 0.2.5 | 16 | 9 | 1 | 0 | 15 | 0 |
+| hex_edge 0.2.12 | 16 | 11 | 0 | 1 | 15 | 31 |
+| hex_way 0.1.10 | 15 | 8 | 0 | 1 | 14 | 2 |
+| hex_roof 0.1.13 | 16 | 10 | 0 | 1 | 15 | 4 |
+| hex_draw 0.1.13 | 16 | 9 | 0 | 3 | 13 | 16 |
+| hex_place 0.1.9 | 16 | 10 | 0 | 1 | 15 | 8 |
+| hex_ground 0.1.7 | 16 | 13 | 0 | 1 | 15 | 4 |
+| tile_world 0.14.3 | 25 | 13 | 0 | 1 | 24 | 27 |
+| hex_walk 0.1.2 | 16 | 12 | 0 | 1 | 15 | 11 |
+| hex_recover 0.1.8 | 12 | 7 | 0 | 5 | 7 | 0 |
+| hex_fit 0.1.7 | 14 | 7 | 0 | 5 | 9 | 0 |
+
+272 cells: none on rung 2, 2 on rung 3 (both the standard library's own report of a path
+that cannot be written), 34 on rung 4, 236 on rung 5.  No world library says anything of its own about a wrong call.
+
+Two calls end the process on both backends and have no cell (a cell must answer):
+
+- `tile_world::shortest_path(w, 0, 0, 4, 2, 0, 20000)` — `Vector capacity overflow:
+  count=1600080001 size=8`.  The search grid is a square of `2 * limit + 1` a side, so a
+  generous `limit` is fatal where the doc reads as "search further".
+- `hex_walk::walk_floors(q, 0, 0.0001)` — `Vector capacity overflow: count=4294967295
+  size=8`: a small `cell` sizes the grid past what a vector holds.
+
+What recurs in the rung 5 cells, by kind:
+
+- **A count that is not what was stored.**  `hex_shape::wall_write_run` with material 300
+  answers 16 edges marked and stores none; `hex_place::seat_write` and `combine_cut` on a
+  set whose window lies elsewhere answer 7 written and 10 cut where 0 were;
+  `hex_field::edge_set_surf` with a surface past the range stores 0 and counts 1;
+  `hex_world::world_load` of a save cut short answers the count in its header.
+- **Degrees where steps are asked.**  `hex_field::cell_rot(2, 0, 60)`,
+  `hex_place::cells_turn(…, 60)`, `hex_form::plan_new(…, 60, …)` and
+  `hex_shape::box_new(…, 90, …)` leave the thing unturned; `hex_form::head_step(90)`
+  answers the west step.
+- **An index one past the range read as another valid one.**  `hex_grid` direction 6 and
+  corner 6 answer as the last; `hex_field::layer_name(ly, layer_index(ly, "nope"))` answers
+  the last layer's name, -1 read as last; `hex_terrain::terrain_surface_at` with material
+  -1 reads the last type.
+- **An absent thing answering a distance.**  `hex_edge::surf_distance` and
+  `hex_way::track_distance` answer the sentinel 1000000; `hex_way::seg_distance` on an
+  absent segment answers the distance to the origin; `hex_roof::roof_ridge_faces` on a
+  track with no segments answers roof faces at height -499995.
+- **A call out of its order.**  `hex_draw::details_cut` twice doubles the opening,
+  `details_add` before `details_cut` draws nothing; `hex_ground::ground_hill` after
+  `ground_seat` lifts the footprint off level; `hex_field::doc_write` twice to one path
+  appends, and `doc_read` then answers the first document (`hex_world::world_save`
+  replaces).
+- **Sight and passage through a wall.**  `hex_edge::sweep_path_from` given the wrong start
+  cell answers a clear path through a wall; `material_add` with height and opacity swapped
+  lets sight pass a solid wall; `tile_world::set_edge` with side and kind swapped removes
+  the east fence.
+
+Reported beside the cells, not settled here: `hex_recover::field_norm_text`'s doc says the
+answer does not depend on orientation and the code's does; `hex_fit::draft_draw` draws a
+run `draft_fits` refuses; `hex_draw`'s `placed` stores `pd_on` and no path that was run
+reads it; `hex_ground::ground_cell_near(0.0, 6.0, 0.0)` answers `(null, 1)` and
+`hex_draw::spiral_height_at` with pitch 0 answers `(true, null)`.
+
+### A binary read past the end of a file
+
+Found while reading why `hex_world::world_load` loses a whole cell from a save cut short.
+It is the standard library's, not the library's.  In this shape the interpreter answers
+`null` for the `u16` read past the end and the C backend answers `5643`, the two bytes
+(11, 22) the iteration before it read; both runs are stable:
+
+```loft
+struct Rec { a: u8, b: u8, c: u16 }
+struct Box { cells: vector<Rec> }
+
+fn load(b: &Box, path: text) -> integer {
+  f = file(path);
+  f#format = LittleEndian;
+  cells = &b.cells;
+  for n in 0..3 {
+    idx = f#read as u16;
+    r = Rec{a: 0, b: 0, c: 0};
+    r.a = f#read;
+    r.b = f#read;
+    r.c = f#read;
+    println("read{n}|{idx} {r.a} {r.b} {r.c}");
+    if idx < len(cells) { cells[idx] = r; }
+  }
+  3
+}
+```
+
+called on a 6-byte file holding one record (`2 as u16`, `11 as u8`, `22 as u8`, `333 as
+u16`) and a `Box` of four cells.  The same loop written in `main` with no vector agrees on
+both backends, and there the fields read past the end are 0, 0 and 65535 where this shape
+prints them as null.  On the interpreter `null < len(cells)` is true, so the test a loader
+writes to keep a bad index out lets the absent one in.  Measured on the branch's debug
+build only; not filed.
+
+## Library cells: the graphics libraries, 2026-12-12
+
+`loft-libs-graphics` at `58e5fc7`, 13 of its 18 libraries.  The same answers on both
+backends for every cell.  `gpu` is run on `gpu_record`, the backend that writes its calls
+down, so the cells of `gpu`, `gpu_paint`, `scene3d`, `graphics` and `stage` need no device.
+`gpu_gl`, `gpu_metal` and `gpu_vulkan` need one and have no cells.  `gpu_host` has none
+either: with no display every open answers null, the right call as the wrong one, so
+nothing it answers is fit for a control.  `graphics` uses `mesh3d` and `glb`, which were
+resolved from an installed copy and not from the measured sources.
+
+| Library | Cells | Controls | Rung 3 | Rung 4 | Rung 5 | Flagged with no cell |
+|---|---|---|---|---|---|---|
+| tween 0.1.4 | 20 | 7 | 0 | 0 | 20 | 0 |
+| shapes 0.5.6 | 17 | 7 | 0 | 0 | 17 | 0 |
+| imaging 0.6.2 | 14 | 5 | 0 | 10 | 4 | 0 |
+| canvas 0.1.2 | 29 | 19 | 0 | 4 | 25 | 4 |
+| tiles 0.8.0 | 27 | 13 | 0 | 8 | 19 | 7 |
+| text2d 0.5.1 | 20 | 12 | 0 | 2 | 18 | 0 |
+| drawing 0.6.1 | 27 | 13 | 0 | 8 | 19 | 11 |
+| gridmesh 0.3.0 | 22 | 11 | 0 | 0 | 22 | 0 |
+| gpu 0.6.1 (on gpu_record 0.3.3) | 34 | 16 | 0 | 9 | 25 | 0 |
+| gpu_paint 0.2.5 | 16 | 5 | 0 | 4 | 12 | 0 |
+| scene3d 0.9.0 | 16 | 11 | 0 | 3 | 13 | 1 |
+| graphics 0.16.3 | 19 | 10 | 3 | 5 | 11 | 8 |
+| stage 0.23.0 | 37 | 19 | 0 | 1 | 36 | 8 |
+
+298 cells: none on rung 2, 3 on rung 3, 54 on rung 4, 241 on rung 5.  A refusal of `gpu`
+is read through `dev.refusals()` alone, never stderr or the log, so its refused calls are
+rung 4; the list holds 64, and of 73 refused calls the rest read as never made.
+
+Calls that end the process or write outside their memory, on both backends, each
+reproduced apart from its cells file and none with a cell:
+
+- `tiles::pixels(s, 1, 1)` on a 256 by 256 surface is a segmentation fault, and
+  `pixels(s, 2, 2)` on a 4 by 3 surface answers four values after writing twelve: the
+  vector is sized from the caller's `width * height` and `tl_pixels` (`c/tiles.c`) copies
+  the surface's own.  A wrong size is not a wrong answer here, it is a write past a vector.
+- `gpu::open(64, 48, 48, "swapped")` is a segmentation fault: `gp_of` (`gpu/c/gpu.c`)
+  casts whatever integer it is given to a table pointer and reads its version.
+  `graphics::open_window_on` takes the same argument and was not run.
+- `text2d::write_text(cv, "-", 2, 1, 1, white)`, colour and scale the wrong way round, does
+  not return: a `u32` colour is taken where an `integer` scale is asked, and the scale is
+  4294967295.  The interpreter was stopped by its time bound; `blit_glyph` has the same
+  two parameters and was not run.
+- `stage`'s `view(5)`, `layer(-1)` and `layer_ref(4)` stop with `self.st_views[idx] is
+  null` at a line of the library: a stop, with a message that names no cure.
+
+What recurs in the rung 5 cells, by kind:
+
+- **A handle outliving what it names.**  `gpu` binds and draws with a pipeline and buffer
+  of a closed device, and of another device; a closed device still begins passes and makes
+  buffers; `gpu_paint` makes a painter on a closed device; `graphics` and `stage` draw on a
+  closed window; a freed `tiles` sheet's handle answers for the next sheet made.
+- **A path argument the wrong way round destroys a file.**  `drawing::render_file("ok.png",
+  "ok.draw")` overwrites the scene file with an 800 by 800 white picture; a missing scene
+  writes the same picture, and a picture path that cannot be written goes unreported.
+- **A size of zero or less reaching the arithmetic.**  `gpu_paint` and `scene3d` `resize`
+  to 0 and draw on with a matrix that is not finite; `canvas::canvas(-4, -3, c)` holds 12
+  pixels nothing reaches; a `shapes` box of negative width subtracts area; sizes of 0 and
+  below reach the `gpu` backend as given.
+- **Too few values taken as enough.**  `gpu::texture_from` hands one pixel on as 8 by 8
+  where `put` holds it back; `stage::add_mask` reads the missing bytes as holes;
+  `scene3d::set_tile` with one bad face drops every face after it.
+- **A call out of its order.**  Before `compose`, `stage`'s `hits` tests a node at the
+  origin where `pick` answers -1; `scene3d::draw` and `stage`'s render inside an open pass
+  end the caller's pass; `tween::delay` on a finished tween makes it not done again.
+- **A colour in another layout.**  `0xFF0000` blends to nothing on a `canvas`, arrives as
+  black through `gpu`'s RGB565 put, and `tiles::clear` with 0xAARRGGBB answers black;
+  `canvas::rgba` given alpha first builds another colour.
+- **Two things under one key.**  `gridmesh` with two cells at one coordinate finds only
+  the later; `enc_coord` with y past its range answers the key of another cell; a `gpu`
+  uniforms block is told apart from another pipeline's by its length alone.
+
+Reported beside the cells, not settled here: `tween::ease` with a progress that is no
+number answers 0 or 1 where its doc says null; `stage`'s `blur_region` past the canvas
+reads black where its doc says it never does; `gpu::pipeline`'s doc says the backend says
+why on stderr and a null from a missing source prints nothing; `stage`'s `light_rgb_at`
+answers a `Lit` with no `pub` field; `graphics`'s `Material.set_mat4` on a right call ends
+an interpreter run with one store not freed.
+
