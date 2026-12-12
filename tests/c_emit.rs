@@ -6906,7 +6906,7 @@ fn an_absent_text_reaches_no_c_library_call() {
     let absent = "env_variable(\"LOFT_GUARD_NO_SUCH_VARIABLE\")";
     let run = |name: &str, body: &str| {
         let prog = dir.join(format!("{name}.loft"));
-        fa::write(&prog, &format!("fn main() {{\n  n = {absent};\n{body}}}\n")).expect("write");
+        fa::write(&prog, format!("fn main() {{\n  n = {absent};\n{body}}}\n")).expect("write");
         run_asan(&dir, &prog, &dir)
     };
     let (code, out, err) = run(

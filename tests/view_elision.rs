@@ -103,13 +103,11 @@ fn a_read_only_local_keeps_the_view_and_is_freed_by_identity() {
 fn a_written_local_keeps_the_copy() {
     let src = write_probe("copy");
     let dump = introspect(&src, &[]);
-    for name in ["n_c5"] {
-        let ir = ir_of(&dump, name);
-        assert!(
-            ir.contains("OpFreeRef(a(1))") && !ir.contains("OpFreeRefIfDistinct(a(1)"),
-            "{name} must own a copy — its local is written:\n{ir}"
-        );
-    }
+    let ir = ir_of(&dump, "n_c5");
+    assert!(
+        ir.contains("OpFreeRef(a(1))") && !ir.contains("OpFreeRefIfDistinct(a(1)"),
+        "n_c5 must own a copy — its local is written:\n{ir}"
+    );
     let _ = fa::remove_file(&src);
 }
 

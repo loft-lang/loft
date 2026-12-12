@@ -2345,6 +2345,8 @@ fn the_exit_code_names_the_phase_that_stopped_the_run() {
         "missing program"
     );
     let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-E-Report` — a site whose null nothing reads compiles to the plain operator and a
 /// guarded one (the operand of `??`, a value a null test follows) to its `Nullable` twin.  The
 /// listing (`tools/analyze/listing.loft`, @PLN248) reads that from the compiled program: it
