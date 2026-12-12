@@ -3416,7 +3416,10 @@ impl State {
             }
             self.note_bind("R3");
             self.set_var(stack, v, value);
-            if stash_old_for_post_free {
+            if stash_old_for_post_free && rb.stash_distinct {
+                // The value cannot name the stashed store (`ReBind::stash_distinct`): no test.
+                stack.add_op("OpFreeRef", self);
+            } else if stash_old_for_post_free {
                 // #330 epilogue (fall-through path): see above.
                 self.free_stashed(stack, v, entry_w, buffer_witness);
             }

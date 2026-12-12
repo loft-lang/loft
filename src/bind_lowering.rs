@@ -503,6 +503,10 @@ pub struct ReBind {
     /// The call MOVES `v` in (`variants`, `@FR-F-ParamHeap`): the store `v` held is the
     /// callee's from the call on, freed on every exit that does not answer it.
     pub moved_in: bool,
+    /// A plain bind's stash whose store the new value can never name: the value reads neither
+    /// `v` nor a view of it, and the call's buffer witness, if any, cannot hold it (the bind
+    /// runs once per frame).  The stashed free after the bind is then plain (@PLN239 P3 S5).
+    pub stash_distinct: bool,
 }
 
 impl ReBind {
@@ -1129,6 +1133,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         buffer_witness,
         exchange: false,
         moved_in,
+        stash_distinct: false,
     };
     rb.arm = re_arm(data, d_nr, function, v, value, &rb);
     let first = match rb.free {
@@ -1166,6 +1171,21 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     {
         rb.free = DisplacedFree::None;
     }
+    // @PLN239 P3 S5 — a nullable local stashed for nothing but the null it may hold, whose
+    // value reads neither it nor a view of it: the value cannot name the stashed store.
+    rb.stash_distinct = rb.free == DisplacedFree::Stash
+        && rb.arm == ReArm::Plain
+        && !rb.exchange
+        && !rhs_reads_v
+        && !reads_view
+        && !rb.rhs_may_alias_v
+        && !witnessed
+        && entry_w.is_none()
+        && !function.is_captured(v)
+        && !crate::keys::env_set("LOFT_NO_STASH_DISTINCT")
+        && rb
+            .buffer_witness
+            .is_none_or(|w| witness_is_this_statements(data, d_nr, function, v, value, w));
     rb
 }
 
