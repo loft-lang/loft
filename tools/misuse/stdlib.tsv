@@ -1,0 +1,14 @@
+cell	function	rung	answer	report	why
+clamp_bounds_swapped	clamp	5	0	-	`clamp(5, 10, 0)`: 5 lies between the two bounds whichever way round they are read, and the answer is 0
+approx_negative_eps	approx	5	false	-	`approx(1.0, 1.0, -0.1)`: a value is not approximately itself under a negative tolerance
+replace_args_swapped	replace	5	a-b-c	-	`"a-b-c".replace("+", "-")`: value and replacement the wrong way round leave the text as it was
+char_slice_ends_swapped	char_slice	5	[]	-	`"hello".char_slice(4, 1)`: a reversed range answers "", which an empty range answers too; documented
+mtime_missing_file	mtime	4	0	-	0 stands for "unknown" and for no real time; documented
+mtime_absent_path	mtime	5	true	-	an absent path answers a real time, the directory's own
+move_missing_file	move	4	NotFound	-	the result says so; a caller that discards it hears nothing
+delete_missing_file	delete	4	NotFound	-	the result says so; a caller that discards it hears nothing
+write_missing_dir	write	3	Other	cannot create a file for writing	reported on stderr and in the result; the run continues
+content_missing_file	content	4	null	-	null is no content a file can have
+lines_missing_file	lines	5	0	-	no lines, which an empty file answers too
+path_inside_swapped	path_inside	5	a/b.txt/root	-	`path_inside("a/b.txt", "root")`: root and path the wrong way round answer a path
+byte_range_ends_swapped	text_from_byte_range	5	[]	-	`text_from_byte_range(bytes, 4, 1)`: a reversed range answers "", which an empty range and invalid bytes answer too; documented

@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The standard library called wrongly on purpose: one line per cell, `cell|answer`.  What each
+// answer means, and the rung it lands on, is in `stdlib.tsv` beside this file; the census that
+// runs both is `scripts/misuse_census.py` (API_SURFACE.md § Open work).
+//
+// A cell is a call the compiler accepts.  It is no test of what the answer SHOULD be: the
+// table records what the library answers today and how loudly.
+fn main() {
+  absent = env_variable("LOFT_MISUSE_NO_SUCH_VARIABLE");
+  println("clamp_bounds_swapped|{clamp(5, 10, 0)}");
+  println("approx_negative_eps|{approx(1.0, 1.0, -0.1)}");
+  println("replace_args_swapped|{"a-b-c".replace("+", "-")}");
+  println("char_slice_ends_swapped|[{"hello".char_slice(4, 1)}]");
+  println("mtime_missing_file|{mtime("no-such-file.txt")}");
+  println("mtime_absent_path|{mtime(absent) > 0}");
+  println("move_missing_file|{move("no-such-file.txt", "other.txt")}");
+  println("delete_missing_file|{delete("no-such-file.txt")}");
+  out = file("no-such-dir/deeper/out.txt");
+  println("write_missing_dir|{out.write("data")}");
+  gone = file("no-such-file.txt");
+  println("content_missing_file|{gone.content()}");
+  println("lines_missing_file|{len(gone.lines())}");
+  println("path_inside_swapped|{path_inside("a/b.txt", "root")}");
+  bytes: vector<u8> = [104, 101, 108, 108, 111];
+  println("byte_range_ends_swapped|[{text_from_byte_range(bytes, 4, 1)}]");
+}

@@ -175,17 +175,40 @@ blocking anyone's release.
 
 **Hard to misuse, kind to errors.**  The bar is stated above — S1's safe default, S4 and S6 are
 its first half, and [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s "errors bound the language"
-is its second — and nothing measures it: `scripts/api_lint.py` checks S3, S3q and S1's exact
-duplicate, so a library whose every function takes four texts in a row reads clean.  Two
-instruments close that, and a third is a design call.  The first census and the first misuse
-cells are in [API_SURFACE-history.md](API_SURFACE-history.md).
+is its second.  Two instruments measure it, and the standard library is a target like any
+library:
+
+```bash
+scripts/api_lint.py -c <target>          # S4 swap, S4f flag, and two counts that never gate
+scripts/api_lint.py --check <target>     # fails on a signature its baseline does not hold
+scripts/misuse_census.py --native --list # the stdlib's misuse cells, each with its rung
+scripts/misuse_census.py <cells.loft> --lib <library>/src --surface <library>/src
+```
+
+- **The signature census** is `api_lint.py`'s `S4` (two adjacent parameters of one primitive
+  type after the receiver) and `S4f` (a `boolean` parameter after the first).  It names a
+  signature a caller can get wrong without a word from the compiler, not a defect: a target
+  accepts today's count with `--baseline`, and `--check` then fails on a new one.  A receiver
+  and the parameter after it of one type, and a nullable result, are printed and never gate:
+  `line.search(pattern)` reads in order, and a nullable result is the language's own failure
+  value.  A `boolean` result is not counted: it flags every predicate.
+- **The misuse census** runs a target's cells — `<name>.loft`, a program that calls the
+  library wrongly on purpose and prints `cell|answer`, beside `<name>.tsv`, one row per cell
+  with the function, the rung, the answer and the text that must be reported — on the
+  interpreter and the C backend.  It fails when a cell's answer or report left its row, and
+  `--surface` lists the functions `S4` names that have no cell.  The stdlib's cells are
+  `tools/misuse/stdlib.loft`.  A cell is a call the compiler accepts, and its row records what
+  the library answers, not what it should.
+
+What is still owed:
 
 | Item | What | Done when |
 |---|---|---|
-| **The signature census** (S4) | `api_lint.py` counts, for a target, the `pub fn`s whose signature invites a wrong call: two adjacent parameters of one primitive type after the receiver; the receiver and the parameter after it of one type, counted apart, since `line.search(pattern)` reads in order; a bare `boolean` parameter; a nullable result.  A `boolean` result is not counted: it flags every predicate. | each library and the stdlib has a count in the tool's baseline that only shrinks; a new `pub fn` that adds to it fails `--check` |
-| **The misuse suite** (S4, S6, errors) | Each library's tests call it wrongly on purpose: two arguments swapped wherever their types allow it, a value outside the documented domain, an absent value, a call out of its order.  Each cell asserts the rung it lands on (below). | every `pub fn` the census flags has a cell; no cell is on rung 5; a cell on rung 4 names why its failure value cannot be a real answer |
+| **The libraries' baselines** (S4) | The stdlib's count is in `.api_lint_baseline`.  A library that has none reads every `S4` signature as active, in `api_lint.py --check` and in `doc_review.py`'s `auto` column. | each published library has fixed or accepted its count in its own baseline |
+| **The stdlib's cells** (S4, S6, errors) | `scripts/misuse_census.py --list` names the flagged functions with no cell and the cells on rung 5.  `assert`, `panic` and the `log_*` family need none: the two parameters `S4` names there, `file` and `line`, are filled by the compiler. | every other flagged `pub fn` has a cell; no cell is on rung 5; a cell on rung 4 names why its failure value cannot be a real answer |
+| **The libraries' cells** | Each library carries its own cells file: two arguments swapped wherever their types allow it, a value outside the documented domain, an absent value, a call out of its order. | the same three conditions, per library, run by its testbed |
 | **The positional-call lint** | An advice-tier diagnostic for a call that passes two adjacent arguments of one type by position to a function of another package, cured by naming them: named arguments work at every call site.  A diagnostic code is a frozen surface, so this is the owner's call.  A failure answer nobody reads is the analyzer's ([@PLN248](plans/248-analyzer/README.md)). | decided; if built, its code is in [DIAGNOSTICS.md](DIAGNOSTICS.md) |
-| **The checklist rows** | With the census and the suite in place, [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s `[review]` rows for swap footguns and brittle setup become `[auto]`, and its Goal F row for errors names the misuse suite. | the rows cite the two tools |
+| **The checklist rows** | [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s row for swap footguns is `[auto]`.  Its `[review]` row for brittle setup and its Goal F row for errors name the misuse census once a library carries cells. | the two rows cite the census |
 
 **The rungs a misuse lands on**, best first:
 
@@ -213,3 +236,4 @@ library's own examples calling it with named arguments.
 - [CODE.md](CODE.md) — the naming conventions S5 enforces (`n_`/`t_<LEN><Type>_`).
 - [DOC.md](DOC.md) — `gendoc`, whose API walk the enumerator reuses.
 - [API_SURFACE-history.md](API_SURFACE-history.md) — the measurements behind the open work.
+- [COMMANDS.md](COMMANDS.md) — `api_lint.py` and `misuse_census.py` beside the other censuses.

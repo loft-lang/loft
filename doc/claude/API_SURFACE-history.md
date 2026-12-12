@@ -64,3 +64,46 @@ offset 6.
 
 `aes256gcm_seal(key_b64: key, nonce_b64: nonce, aad_b64: aad, plaintext_b64: msg)` answered
 the same bytes as the positional call: named arguments are there for the cure.
+
+## The two instruments on the standard library, 2026-12-12
+
+`scripts/api_lint.py` gained `S4` and `S4f`, and `scripts/misuse_census.py` its first target,
+`tools/misuse/stdlib.loft`.  Measured on a debug build of the branch, gcc 13.3.
+
+### `api_lint.py -c`
+
+| Target | `S4` swap | `S4f` flag | Receiver and next parameter | Nullable result |
+|---|---|---|---|---|
+| `default/*.loft` | 21 | 0 | 21 | 33 |
+| crypto | 16 | 0 | — | — |
+| regex | 1 | 0 | 6 | 4 |
+| script | 1 | 2 | — | — |
+| arguments | 6 | 0 | — | — |
+| zttext | 15 | 2 | — | — |
+| cbor | 0 | 0 | — | — |
+| random | 2 | 0 | — | — |
+
+A dash is a count not written down.  The stdlib's 21 differ from the throwaway script's 19 by
+its reader: the tool reads a parameter list by balanced parentheses, the script by a pattern
+that lost a declaration with an effect annotation.  The 21 went into `.api_lint_baseline`;
+`--check default/*.loft` read `0 active, 21 baselined`, and `doc_review.py default` read the
+same with the baseline as before the change (no section `auto ☐`), and ten sections `auto ☐`
+with the baseline moved away.  A scratch `pub fn bad(a: integer, b: integer, loud: boolean)` read one `S4`, one
+`S4f`, exit 1.
+
+### The stdlib's cells
+
+Thirteen cells, the same answers on `--interpret` and `--native`:
+
+| Rung | Cells |
+|---|---|
+| 3 | `file(…).write` into a directory that is not there: `Other`, with `cannot create a file for writing` on stderr |
+| 4 | `mtime` of a missing file (0), `move` and `delete` of one (`NotFound`), `content` of one (null) |
+| 5 | `clamp(5, 10, 0)` → 0; `approx(1.0, 1.0, -0.1)` → false; `"a-b-c".replace("+", "-")` → unchanged; `"hello".char_slice(4, 1)` → `""`; `text_from_byte_range(bytes, 4, 1)` → `""`; `mtime` of an absent path → a real time; `lines` of a missing file → none; `path_inside("a/b.txt", "root")` → `a/b.txt/root` |
+
+The right `text_from_byte_range(bytes, 1, 4)` read `ell` beside the reversed call.  With no
+cell: `assert`, `assert_eq`, `assert_ne`, `panic`, `log_info`, `log_warn`, `log_error`,
+`log_fatal` (the compiler fills `file` and `line`) and five that need a store file on disk:
+`store_lazy_range`, `store_load_key_text`, `store_load_prefix`, `store_load_range`,
+`store_load_url`.  The census read exit 1 with two `moved:` lines on a copy of the table with
+one answer and one report changed, and exit 2 on a target that is not there.
