@@ -550,6 +550,7 @@ fn routine(self: WobblePattern, sp: Point, s_dir: u8, p: Point) {
   moves(half_step(sp, plus(s_dir, 16)), plus(s_dir, 2), p);
 }
 
+#long "inherited"
 fn apply_pattern(self: Drawing, l: Map, lay: u8, max: u16, wv: u8, nr: u16) {
   // Does the wall loop back on itself?
   let looping = self.walls[wv, nr, max]

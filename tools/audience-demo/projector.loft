@@ -778,6 +778,7 @@ fn server_port(url: text, fallback: integer) -> integer {
   if port == null { fallback } else { port }
 }
 
+#long "inherited"
 fn main() {
   // LOFT_PROJ_FULLSCREEN=1 opens borderless fullscreen at the monitor's
   // native resolution; otherwise a 1280x800 window.
