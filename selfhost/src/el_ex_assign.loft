@@ -463,7 +463,13 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           }
         }
         if el_trace::on() {
-          el_trace::value(e, vars, at, t);
+          // Rust's first pass answers a struct literal as its record marked built in place
+          // (`Rewritten`: `parse_object` with no fresh record yet).  This port answers the record
+          // and keeps that fact out of the type, so no reader has to look through it; the trace
+          // states it as Rust does.
+          lit_stmt = se != null && e.p.nodes[se!] is SStructLit;
+          tt = if e.first_pass && lit_stmt && el_ir::unspan(x.code) is NdNull && t is TyReference { ir::TyRewritten { inner: t } } else { t };
+          el_trace::value(e, vars, at, tt);
           el_trace::vars(e, vars, at);
         }
         el_ex_proof::statement_proofs(e, vars, x.code);
