@@ -2008,7 +2008,9 @@ impl Scopes<'_> {
         // moves into `v`: its subject temp and the compiler temps holding its defaults (a call
         // default's owner, a literal's work-ref) are reset behind the bind, so none of them
         // releases what `v` now owns.
-        for t in moved_join_holders(value, function) {
+        let moved_joins = moved_join_holders(value, function);
+        viewed.retain(|t| !moved_joins.contains(t));
+        for t in moved_joins {
             if !self.moved_temps.contains(&(ov, t)) {
                 self.moved_temps.push((ov, t));
             }
