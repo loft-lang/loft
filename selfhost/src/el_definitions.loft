@@ -2229,6 +2229,18 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     return;
   }
   el::set_returned(e, d, el_types::without_deps(ctp));
+  // (`narrow_store_checks`: an integer that may not fit a narrower declared width is refused,
+  // once — the value stays unconverted, as at a declared local's store.)
+  if !e.first_pass && declared != null && el_convert::narrowing_int(el_types::base(x.tp), el_types::base(declared!)) {
+    prev_at = e.at;
+    e.at = el_ex_null::node_start(e, value!);
+    nx = el_convert::convert_store(e, vars, x.code, x.tp, declared!);
+    e.at = prev_at;
+    if nx == null {
+      return;
+    }
+    x = el_ex_base::Ex { code: nx!, tp: declared! };
+  }
   if declared != null && !el_types::is_equal(e, el_types::base(x.tp), el_types::base(declared!)) {
     cx = el_convert::convert(e, vars, x.code, x.tp, declared!, false);
     if cx == null {

@@ -4356,6 +4356,11 @@ pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::Ty
   wide = ir::TyInteger { spec: wide_spec() };
   // (A nullable index counts as its dense twin: an absent one has no entries.)
   if name == "len" && el_types::base(t) is TyIndex {
+    // (…but it is still a `τ?` handed to a `τ` parameter, `@FR-N-Store`.)
+    match t {
+      TyOptional { inner: lin } => { el_convert::nstore_unwrap_report(e, lin, lin, "parameter 1 of `len`", e.at); },
+      _ => {}
+    }
     // (Rust's call route leaves the op inside a span of the call's own: one level deeper than
     // a plain call's read.)
     return ex(ir::NdSpan { pos: el::pos_at(e, if e.at >= 0 { e.at } else { 0 }), inner: el::cl(e, "OpLengthIndex", list) }, wide);

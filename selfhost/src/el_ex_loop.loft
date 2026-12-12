@@ -797,7 +797,10 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
   if e.first_pass {
     return ex(ir::NdYield { inner: x.code }, ir::TyVoid);
   }
+  prev_what = e.nstore_what;
+  e.nstore_what = "the yielded value";
   v = stored(e, vars, x, step);
+  e.nstore_what = prev_what;
   if v == null {
     refuse_known(e, x.tp, "a yielded value its element type converts: {type_kind(x.tp)} to {type_kind(step)}");
     return ex(ir::NdNull, ir::TyVoid);

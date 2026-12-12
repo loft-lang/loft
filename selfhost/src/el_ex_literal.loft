@@ -1068,6 +1068,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           conv += [ex(ug!, in_t)];
           continue;
         }
+        // (An item that may not fit is the program's error, reported once by the store's
+        // conversion; the item stays as written.)
+        _ = el_convert::convert_store(e, vars, x.code, x.tp, in_t);
+        conv += [x];
+        continue;
       }
     }
     if el_types::is_unknown(x.tp) || el_types::is_equal(e, in_t, x.tp) || (el_types::struct_enum_def(in_t) >= 0 && el_ex_deliver::variant_parent(e, x.tp) == el_types::struct_enum_def(in_t)) {
@@ -1078,6 +1083,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       if x.tp is TyNull {
         nl = el_convert::null_of(e, el_types::base(in_t));
         if nl != null {
+          // `@FR-N-Store`: the element is a slot, and a bare `null` into a non-null one is asked.
+          el_convert::n_store_violation(e, x.tp, in_t, "element {x#index} of this vector literal", e.at);
           conv += [ex(if e.first_pass { x.code } else { nl! }, in_t)];
           continue;
         }
@@ -1120,7 +1127,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         _ => {}
       }
     }
+    prev_what = e.nstore_what;
+    e.nstore_what = "element {x#index} of this vector literal";
     cx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
+    e.nstore_what = prev_what;
     if !e.first_pass && el_ir::is_null(cx) {
       el::refuse(e, "a vector item of another type than the first: {display_type_name(e, in_t)} then {display_type_name(e, x.tp)}");
       return refused_build();

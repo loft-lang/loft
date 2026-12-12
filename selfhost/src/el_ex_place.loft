@@ -987,6 +987,16 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
     c = el_ex_call::width32_op(e, op[..-1], pt, x.tp, c);
+    // `@FR-N-Store` (`compound_null_store`): a step that may answer null, into a field or an
+    // element with no null of its own, is asked the store's question.
+    match el_ex_call::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
+      TyOptional { inner: cin } => {
+        if !e.first_pass && !compound_slot_holds_null(e, vars, p.code, pt) && !el_convert::nstore_narrow(el_types::base(pt)) {
+          el_convert::nstore_unwrap_report(e, cin, el_types::base(pt), "the assignment target", e.at);
+        }
+      },
+      _ => {}
+    }
     x = c;
   }
   if e.first_pass {
@@ -1129,6 +1139,17 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       _ => false
     };
     elem_nullable = !field_place && match rd_place { NdCall { args } => place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional, _ => false };
+    // `@FR-N-Store`: a `τ?` record or text written into a dense element is a store into a slot
+    // with no null; a record slot takes its type's default (@C163), a text slot holds the null.
+    if op == "=" && !e.first_pass && !field_place && !elem_nullable && !el_convert::plain_scalar(pb) {
+      match x.tp {
+        TyOptional { inner: xin } => {
+          dense_rec = struct_ref(e, pb) >= 0 || el_types::struct_enum_def(pb) >= 0;
+          el_convert::nstore_unwrap_report(e, xin, pb, "the assignment target", e.at, consequence: if dense_rec { "when it is null the slot takes `{el_convert::source_type_name(e, pb)}`'s default, as `?` gives it" } else { "it becomes null there" });
+        },
+        _ => {}
+      }
+    }
     // A nullable scalar value into a `τ?` field or element is written as it is: its null is the
     // slot's sentinel (`@FR-N-Store` holds — the slot can hold null), guarded by the slot's range.
     // A dense vector element (`!field_place && !elem_nullable`, e.g. `arr[j] = arr[j - 1]`) is NOT
@@ -3067,6 +3088,15 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // declaration and a link the type of the place it names.
   r.tp = el_ex_call::arith_type(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, r.tp);
   declared = vars.vars[v].argument || vars.annotated.contains(v);
+  // `@FR-N-Store` (`compound_null_store`): a declared local or a parameter stepped by a value
+  // that may be null is asked the store's question; a narrow slot never holds the null, its
+  // range guard gives the type's default.
+  if declared && !e.first_pass && !(vt is TyRefVar) && !(vt is TyOptional) && !el_convert::nstore_narrow(vt) {
+    match r.tp {
+      TyOptional { inner: cin } => { el_convert::nstore_unwrap_report(e, cin, vt, "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::name_of(vars, v)}`", e.at); },
+      _ => {}
+    }
+  }
   if !(vt is TyRefVar) && !declared && r.tp is TyOptional && !el_vars::change_var_type(e, vars, v, r.tp) {
     el::refuse(e, "a compound assignment whose value does not fit the local: {type_kind(r.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -3128,6 +3158,22 @@ pub fn loft_call_reads(e: el::El, ops: vector<ir::Node>, rec: integer) -> boolea
 // handed, never a rebind of the name.  (A `&` parameter comes too, for the key fields.)  A
 // struct-enum parameter takes no place typed as one of its variants
 // (`el_ex_call::refuse_variant_for_compound_param`), so the answer's variant always fits.
+// A `τ?` place read is a slot that holds null when it is a field declared `τ?` or an element of
+// a vector of `τ?`; an element read by an index loft cannot prove is `τ?` too, of a dense slot.
+fn compound_slot_holds_null(e: el::El, vars: el_vars::Vars, code: ir::Node, pt: ir::TypeT) -> boolean {
+  if !(pt is TyOptional) {
+    return false;
+  }
+  rd = el_ir::unspan(code);
+  match rd {
+    NdCall { args } => {
+      field_place = len(args) > 0 && !(el_ir::unspan(args[0]!) is NdCall && calls(e, el_ir::unspan(args[0]!), "OpGetVector")) && !calls(e, rd, "OpGetVector");
+      field_place || place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional
+    },
+    _ => false
+  }
+}
+
 pub fn compound_writes_place(e: el::El, vars: el_vars::Vars, v: integer, composed: ir::TypeT) -> boolean {
   b = el_vp_census::binder(e, vars, v);
   if struct_ref(e, composed) < 0 && !el_convert::struct_enum(composed) {

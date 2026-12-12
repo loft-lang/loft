@@ -1553,7 +1553,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
 }
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
-fn plain_kind(t: ir::TypeT) -> boolean {
+pub fn plain_kind(t: ir::TypeT) -> boolean {
   match t {
     TyInteger { spec: _ } => true,
     TyFloat => true,

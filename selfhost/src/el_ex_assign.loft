@@ -575,7 +575,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         l = l[..-1] + [w32!];
         converted = true;
       } else if !e.first_pass && (result is TyOptional) && el_convert::narrowing_store(el_types::base(t), el_types::base(result)) && !el_convert::value_fits(e, vars, l[-1] ?? ir::NdNull, el_types::base(result)) {
+        prev_what0 = e.nstore_what;
+        e.nstore_what = "the return value";
         cn = el_convert::convert_store(e, vars, l[-1] ?? ir::NdNull, t, result);
+        e.nstore_what = prev_what0;
         if cn != null {
           l = l[..-1] + [cn!];
           converted = true;
@@ -587,11 +590,21 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if u != null && !(result is TyOptional) {
           l = l[..-1] + [u!];
           converted = true;
+        } else if u == null && !(result is TyOptional) {
+          // (…any other narrow result is the program's error, `@FR-I-Narrow`, reported by the
+          // store's conversion at the tail.)
+          prev_at2 = e.at;
+          e.at = el_ex_null::node_start(e, stmts[-1] ?? n);
+          _ = el_convert::convert_store(e, vars, l[-1] ?? ir::NdNull, t, el_types::base(result));
+          e.at = prev_at2;
         }
       }
       t = result;
     } else {
+      prev_what1 = e.nstore_what;
+      e.nstore_what = "the return value";
       tc = el_convert::convert_store(e, vars, l[-1], t, result);
+      e.nstore_what = prev_what1;
       if tc == null {
         el::refuse(e, "a function's value its declared result converts: {type_kind(t)} to {type_kind(result)}");
       } else {
@@ -604,6 +617,16 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         converted = match el_ir::unspan(tc!) { NdBlock { block } => block[0] != null && block[0]!.name == "dn4cast", _ => false };
       }
     }
+  }
+  // `validate_convert` at a body's tail: a plain scalar or text its result does not take is
+  // the program's error (a text tail of `-> integer`), reported at the value as Rust reports it.
+  if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) {
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block");
+  }
+  // `@FR-N-Store` — the tail is a store into the return slot; a tail the scalar arm above did
+  // not convert is asked here (`Parser::n_store_violation` at the body's tail).
+  if !e.first_pass && context == "return from block" && len(l) > 0 && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && !el_convert::returns_a_place_that_may_be_missing(e, l[-1]!) {
+    el_convert::n_store_violation(e, t, result, "the return value", el_ex_null::node_start(e, stmts[-1] ?? n));
   }
   // …and takes the declared result's range (`guard_declared_range`) where no conversion ran.
   if !e.first_pass && !discharged && !converted && context == "return from block" && len(l) > 0 && el_types::base(result) is TyInteger && !el_convert::null_source(e, l[-1]) {
