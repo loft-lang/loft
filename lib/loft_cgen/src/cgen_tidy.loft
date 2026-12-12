@@ -54,10 +54,12 @@ pub fn identifier_counts(body: text) -> hash<Count[name]> {
   counts: hash<Count[name]> = [];
   n = body.size();
   i = 0;
+  #ends "inherited"
   while i < n {
     c = body.byte_at(i);
     if c == 34 || c == 39 {
       i += 1;
+      #ends "inherited"
       while i < n && body.byte_at(i) != c {
         if body.byte_at(i) == 92 {
           i += 1;
@@ -67,22 +69,26 @@ pub fn identifier_counts(body: text) -> hash<Count[name]> {
       i += 1;
     } else if c == 47 && body.byte_at(i + 1) == 42 {
       i += 2;
+      #ends "inherited"
       while i + 1 < n && !(body.byte_at(i) == 42 && body.byte_at(i + 1) == 47) {
         i += 1;
       }
       i += 2;
     } else if c == 47 && body.byte_at(i + 1) == 47 {
+      #ends "inherited"
       while i < n && body.byte_at(i) != 10 {
         i += 1;
       }
     } else if alpha(c) || c == 95 {
       s = i;
+      #ends "inherited"
       while i < n && word(body.byte_at(i)) {
         i += 1;
       }
       bump(counts, body[s..i]);
     } else if digit(c) {
       // A number, its suffix and exponent included, is no identifier.
+      #ends "inherited"
       while i < n && (word(body.byte_at(i)) || body.byte_at(i) == 46) {
         i += 1;
       }
@@ -134,6 +140,7 @@ fn strip_prefix(s: text, prefix: text) -> text? {
 // `s` without the bytes `b` it starts with.
 fn trim_start_byte(s: text, b: integer) -> text {
   i = 0;
+  #ends "inherited"
   while i < s.size() && s.byte_at(i) == b {
     i += 1;
   }
@@ -143,6 +150,7 @@ fn trim_start_byte(s: text, b: integer) -> text {
 // What follows the last space or `*` of `s`: the name a declarator ends in.
 fn last_name(s: text) -> text {
   i = s.size();
+  #ends "inherited"
   while i > 0 && s.byte_at(i - 1) != 32 && s.byte_at(i - 1) != 42 {
     i -= 1;
   }
@@ -204,6 +212,7 @@ fn declaration_at(line: text) -> Declaration? {
   sp = head.rfind(" ") ?? return null;
   name = trim_start_byte(head[sp + 1..head.size()], 42);
   e = sp;
+  #ends "inherited"
   while e > 0 && (head.byte_at(e - 1) == 42 || head.byte_at(e - 1) == 32) {
     e -= 1;
   }
@@ -267,6 +276,7 @@ struct Assignment {
 fn literal_end(line: text, at: integer) -> integer {
   quote = line.byte_at(at);
   pos = at + 1;
+  #ends "inherited"
   while pos < line.size() && line.byte_at(pos) != quote {
     if line.byte_at(pos) == 92 {
       pos += 1;
@@ -284,6 +294,7 @@ fn assignment_spans(line: text) -> vector<Assignment> {
   at = 0;
   depth = 0;
   stmt_start = true;
+  #ends "inherited"
   while at < n {
     ch = line.byte_at(at);
     if ch == 34 || ch == 39 {
@@ -298,6 +309,7 @@ fn assignment_spans(line: text) -> vector<Assignment> {
     if stmt_start && depth == 0 && (alpha(ch) || ch == 95) {
       s0 = at;
       end = at;
+      #ends "inherited"
       while end < n && (word(line.byte_at(end)) || line.byte_at(end) == 46) {
         end += 1;
       }
@@ -306,6 +318,7 @@ fn assignment_spans(line: text) -> vector<Assignment> {
         r0 = end + 3;
         pos = r0;
         nest = 0;
+        #ends "inherited"
         while pos < n {
           b = line.byte_at(pos);
           if b == 40 || b == 91 || b == 123 {
@@ -481,6 +494,7 @@ pub fn tidy_unit(written: text) -> text {
   lines = lines_of(written);
   out = "";
   i = 0;
+  #ends "inherited"
   while i < len(lines) {
     l = lines[i]!;
     first = l.byte_at(0);
@@ -606,6 +620,7 @@ pub fn drop_unnamed(program: text, runtime_end: text) -> text {
     // A function's mentions inside its own body (it calls itself) are no use of it either.
     own: hash<Count[name]> = [];
     k = 0;
+    #ends "inherited"
     while k < len(lines) {
       d = defined_name(lines[k]!);
       end = if d != null && d.opens { closing(lines, k + 1) } else { null };
@@ -622,6 +637,7 @@ pub fn drop_unnamed(program: text, runtime_end: text) -> text {
     out = "";
     changed = false;
     i = 0;
+    #ends "inherited"
     while i < len(lines) {
       l = lines[i]!;
       d = defined_name(l);

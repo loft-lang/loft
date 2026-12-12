@@ -1,0 +1,12 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -7904,7 +7904,7 @@
+         // The bare-slice routes below admit only a vector-typed destination, and `v = v[1..3]`
+         // through a `&vector<T>` parameter, the cure a parameter's refusal prints, was refused
+         // as a type change to `iterator<T>`.
+-        let link_dest = matches!(f_type.base(), Type::RefVar(_))
++        let link_dest = false
+             && matches!(f_type.peel_link(), Type::Vector(..));
+         if op == "="
+             && (!matches!(code, Value::Iter(..)) || link_dest)

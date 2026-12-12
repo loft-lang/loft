@@ -1171,6 +1171,7 @@ fn walk_lined_refusals(
 ) {
   line = line_in;
   cur_node = code;
+  #ends "inherited"
   while cur_node is NdSpan {
     match cur_node {
       NdSpan { pos, inner } => {

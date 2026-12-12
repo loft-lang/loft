@@ -48,6 +48,7 @@ fn main() {
   assert(chosen([Add { a: 2 }, Mul { m: 5 }, Skip]) == 31, "chosen");
   assert(chosen([Mul { m: 600 }]) == -1, "early return");
   g = 0;
+  #ends "inherited"
   for e in evens(7) {
     g += e;
   }

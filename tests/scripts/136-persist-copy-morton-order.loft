@@ -65,6 +65,7 @@ fn shuffled(src: vector<Pin>) -> vector<Pin> {
   n = src.len();
   i = 0;
   at = 0;
+  #ends "inherited"
   while i < n {
     out += [src[at]];
     at = ((at + 7919) % n) ?? 0;

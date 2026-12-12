@@ -159,6 +159,7 @@ fn arm_block(arm: ir::Node) -> ir::Node {
 // port: handoff.rs fn copy_hands_off
 fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   cur = dest;
+  #ends "inherited"
   while true {
     match scope_fn::unspan(cur) {
       NdCall { def_nr, args } => {
@@ -348,6 +349,7 @@ fn right_assoc(c: Chain, ops: vector<Operand>, tp: ir::TypeT, f: ir::Function) -
   k = len(ops);
   acc = ops[k - 1]!.node;
   i = k - 2;
+  #ends "inherited"
   while i >= 0 {
     o = ops[i]!;
     match scope_fn::unspan(o.node) {

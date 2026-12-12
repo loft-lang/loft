@@ -27,7 +27,7 @@ overrides per-invocation.
 <!-- from tests/reference/skill-files.loft -->
 ```loft
 out = file("{temp_dir()}/loft-reference-output.txt");
-out.write("one\ntwo\n");
+_ = out.write("one\ntwo\n");
 f = file("{temp_dir()}/loft-reference-output.txt");
 content = f.content();         // full text content (UTF-8)
 lines = f.lines();             // vector<text> of lines
@@ -57,7 +57,7 @@ block exit:
 ```loft
 // `file()` opens WITHOUT truncating — `f += …` appends to what is there, so a rerun would
 // double the file; start from nothing.
-delete("{temp_dir()}/loft-reference-model.glb");
+_ = delete("{temp_dir()}/loft-reference-model.glb");
 // --- Write a binary chunk-structured file ---
 {
   f = file("{temp_dir()}/loft-reference-model.glb");

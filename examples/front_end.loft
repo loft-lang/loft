@@ -43,11 +43,13 @@ fn lex(src: text) -> vector<Tok> {
   toks: vector<Tok> = [];
   i = 0;
   n = len(src);
+  #ends "inherited"
   while i < n {
     c = src[i];
     if c == ' ' { i += 1; continue; }
     if is_digit(c) {
       v = 0;
+      #ends "inherited"
       while i < n && is_digit(src[i]) {
         v = v * 10 + ((src[i] as integer) - ('0' as integer));
         i += 1;
@@ -55,6 +57,7 @@ fn lex(src: text) -> vector<Tok> {
       toks += [Num { v: v }];
     } else if is_alpha(c) {
       start = i;
+      #ends "inherited"
       while i < n && is_alpha(src[i]) { i += 1; }
       toks += [Name { s: src[start..i] }];
     } else {
@@ -114,6 +117,7 @@ fn fail(self: Parser, msg: text) -> integer { println("{msg} at token {self.pos}
 // expr = term (('+' | '-') term)*
 fn parse_expr(self: Parser) -> integer {
   l = self.parse_term();
+  #ends "inherited"
   while self.peek() is Plus || self.peek() is Minus {
     op: Op = if self.peek() is Plus { Add } else { Sub };
     self.advance();
@@ -126,6 +130,7 @@ fn parse_expr(self: Parser) -> integer {
 // term = atom ('*' atom)*
 fn parse_term(self: Parser) -> integer {
   l = self.parse_atom();
+  #ends "inherited"
   while self.peek() is Star {
     self.advance();
     r = self.parse_atom();

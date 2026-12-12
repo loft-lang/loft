@@ -111,6 +111,7 @@ fn main() {
   // A `while` fill on purpose: a counted fill may reserve the hash up front (@C150), and this
   // fixture needs the growth an unreserved fill leaves behind.
   fg = 0;
+  #ends "inherited"
   while fg < grow { frag += [make(fg, reserved, shape)]; fg += 1; }
   for d in keep..grow { frag[d] = null }
   _ = store_reclaim(frag);
@@ -161,6 +162,7 @@ fn main() {
   // A `while` fill on purpose: a counted fill may reserve the hash up front (@C150), and this
   // fixture needs the growth an unreserved fill leaves behind.
   cg = 0;
+  #ends "inherited"
   while cg < keep { ceiling += [make(cg, reserved, shape)]; cg += 1; }
   t3 = ticks();
   if !store_persist_copy(ceiling, "{prefix}-fresh.store") { println("FAIL bind-fresh"); return }

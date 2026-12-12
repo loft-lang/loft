@@ -18,6 +18,7 @@ fn main() {
   for x in b..300 { w += x; }
   println("{w}");
   o = 0;
+  #ends "inherited"
   for x in b.. { o += x; }
   println("{o}");
   r = 0;

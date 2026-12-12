@@ -1,0 +1,12 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -1458,7 +1458,7 @@
+             && self.context != u32::MAX
+         {
+             if let crate::data::LoopMarkKind::Bound(b) = &kind
+-                && !crate::ship_tier::shipped_units()
++                && false
+             {
+                 let (before, round) = self.loop_bound_check(b.clone(), &expr_pos);
+                 self.loop_round = Some(round);

@@ -1453,18 +1453,30 @@ impl Parser {
         let expr_pos = *self.lexer.peek_pos();
         // `@FR-F-Mark` — a marker read at this statement's start belongs to this loop; taken
         // whatever the context, so it never reaches a later one.
+        let mut bound_before = None;
         if let Some(kind) = self.pending_loop_mark.take()
             && self.context != u32::MAX
         {
+            if let crate::data::LoopMarkKind::Bound(b) = &kind
+                && !crate::ship_tier::shipped_units()
+            {
+                let (before, round) = self.loop_bound_check(b.clone(), &expr_pos);
+                self.loop_round = Some(round);
+                bound_before = Some(before);
+            }
             self.data.definitions[self.context as usize]
                 .loop_marks
                 .push(crate::data::LoopMark { at: expr_pos, kind });
         }
         if self.lexer.has_token("for") {
+            self.loop_keyword_pos = Some(expr_pos);
             self.parse_for(val);
+            Self::add_bound_before(val, bound_before);
             Type::Void
         } else if self.lexer.has_token("while") {
+            self.loop_keyword_pos = Some(expr_pos);
             self.parse_while(val);
+            Self::add_bound_before(val, bound_before);
             Type::Void
         // @F31 — break / continue (+ labelled forms)
         } else if self.lexer.has_token("continue") {
@@ -1841,7 +1853,19 @@ impl Parser {
     ///
     /// `@FR-I-While`: the condition is reduced before every round, the last one included —
     /// the desugaring writes it once, inside the loop, and nothing hoists it out.
+    /// `@FR-F-Bound` — the statements a `#bound` reads before its loop, in one block with it.
+    fn add_bound_before(code: &mut Value, before: Option<Vec<Value>>) {
+        if let Some(mut ops) = before
+            && !matches!(code, Value::Null)
+        {
+            ops.push(std::mem::replace(code, Value::Null));
+            *code = v_block(ops, Type::Void, "bound");
+        }
+    }
+
     pub(crate) fn parse_while(&mut self, code: &mut Value) {
+        let round = self.loop_round.take();
+        let keyword_pos = self.loop_keyword_pos.take().unwrap_or(*self.lexer.pos());
         // @PLN86 3.1 — the `while`'s position, taken before the condition so an
         // unbounded-loop diagnostic points at the `while` itself.
         let while_pos = *self.lexer.peek_pos();
@@ -1860,15 +1884,15 @@ impl Parser {
             diagnostic!(self.lexer, Level::Error, "Expected condition after 'while'");
             return;
         }
-        // @PLN244 step 1 — a `while` has no end of its own (the coding standard's census).
-        if !self.first_pass && !self.default && crate::cs_census::on() {
+        // `@FR-F-Ends` — a `while` has no end of its own: it says what ends it (and the
+        // coding standard's census counts it).
+        if !self.first_pass {
             let kind = if matches!(cond.unspan(), Value::Boolean(true)) {
                 "while-true"
             } else {
                 "while"
             };
-            let detail = self.loop_mark_detail(while_pos.line);
-            crate::cs_census::note(&mut self.data, kind, self.context, while_pos.line, detail);
+            self.check_loop_end(kind, &keyword_pos);
         }
         // @PLN86 3.1 — keep the raw condition (pass 2 only) to check for a
         // decreasing variant once the body is parsed; the bound check needs both.
@@ -1922,6 +1946,7 @@ impl Parser {
         let mut body = Value::Null;
         let loop_write_state = self.vars.save_and_clear_write_state();
         self.parse_block("while", &mut body, &Type::Void);
+        Self::add_loop_round(&mut body, round);
         if !while_is_bindings.is_empty()
             && let Value::Block(bl) = &mut body
         {
@@ -7721,8 +7746,15 @@ use a separate collection or add after the loop"
         // `break` belongs to — an internal compiler error on both backends (loft#2084; the
         // `if`-arm spelling was loft#1941).  Materialised through the one home for the
         // coercion, it binds as any vector does.
+        // `@FR-B-Ref-Uniform` — a `&vector` destination takes a bare slice the same way: its `=`
+        // is a whole-value write-back (below), so the slice is first the fresh vector it binds.
+        // The bare-slice routes below admit only a vector-typed destination, and `v = v[1..3]`
+        // through a `&vector<T>` parameter, the cure a parameter's refusal prints, was refused
+        // as a type change to `iterator<T>`.
+        let link_dest = matches!(f_type.base(), Type::RefVar(_))
+            && matches!(f_type.peel_link(), Type::Vector(..));
         if op == "="
-            && !matches!(code, Value::Iter(..))
+            && (!matches!(code, Value::Iter(..)) || link_dest)
             && Self::slice_shaped(code)
             && let Type::Iterator(elm, ..) = s_type.base().clone()
         {

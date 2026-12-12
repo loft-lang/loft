@@ -43,6 +43,7 @@ fn us_per_seg(snap: CellSnap, st: CrystalState, reps: integer) -> integer {
 fn build_block(n: integer) -> CellSnap {
   xs: vector<integer> = []; ys: vector<integer> = []; cs: vector<integer> = [];
   side = 1;
+  #ends "inherited"
   while side * side < n { side = side + 1; }
   count = 0;
   for yy in 0..side {
@@ -64,6 +65,7 @@ fn build_line(n: integer) -> CellSnap {
 fn build_sparse(n: integer) -> CellSnap {
   xs: vector<integer> = []; ys: vector<integer> = []; cs: vector<integer> = [];
   side = 1;
+  #ends "inherited"
   while side * side < n { side = side + 1; }
   for i in 0..n { xs += [2 * (i % side)]; ys += [2 * (i / side)]; cs += [1 + i % 9]; }
   CellSnap{xs: xs, ys: ys, colors: cs}
@@ -73,6 +75,7 @@ fn build_sparse(n: integer) -> CellSnap {
 fn build_ring(n: integer) -> CellSnap {
   xs: vector<integer> = []; ys: vector<integer> = []; cs: vector<integer> = [];
   side = 2;
+  #ends "inherited"
   while 4 * side - 4 < n { side = side + 1; }
   count = 0;
   for yy in 0..side {

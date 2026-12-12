@@ -301,6 +301,7 @@ fn sr_collect_handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out:
   }
   tail = bare;
   climbing = true;
+  #ends "inherited"
   while climbing && (tail is NdBlock) {
     match tail {
       NdBlock { block } => {
@@ -363,6 +364,7 @@ fn sr_yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<i
   out = sr_collect_handed_temps(b, f, value, []);
   queue = out;
   qi = 0;
+  #ends "inherited"
   while qi < len(queue) {
     cur = queue[qi]!;
     qi += 1;
@@ -1697,6 +1699,7 @@ fn shapes_shadow(r: Run, body: ir::Node, body_nid: integer, st: State) -> Shapes
   for at in 0..len(sub.site_of) {
     site = sub.site_of[at]!;
     if site >= 0 && r.site_of[at]! < 0 && site >= len(r.sites) {
+      #ends "inherited"
       while len(r.sites) < site {
         r.sites += [SiteRec {
           origin_kind: OR_NONE,

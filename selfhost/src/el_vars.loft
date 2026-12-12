@@ -31,6 +31,14 @@ pub struct LoopCount {
   pub n: integer
 }
 
+// `@FR-F-Bound` — a `#bound` loop's round check, waiting for the body block `body` (a syntax
+// node) to open (`el_ex_assign::parse_block`); keyed by the node, so a marked loop inside
+// another's header keeps its own.
+pub struct LoopRound {
+  pub body: integer,
+  pub code: ir::Node,
+}
+
 // One `create_unique` name's count, its own element type for the same reason as `LoopCount`.
 pub struct UniqueCount {
   pub name: text,
@@ -190,6 +198,10 @@ pub struct Vars {
   pub slice_node: integer = -1,
   // Destructured loop binders (`for (a, b) in …`) waiting for the loop body's block to open.
   pub pending_loop_binders: vector<integer> = [],
+  // `@FR-F-Bound` — the round checks of `#bound` loops whose body has not opened yet, and the
+  // statements the last one reads before its loop.
+  pub rounds: vector<LoopRound> = [],
+  pub bound_before: vector<ir::Node> = [],
   // `Function::unique`: the counters `create_unique` names `_<name>_<n>` locals by, one per
   // name, per pass
   pub unique: hash<UniqueCount[name]>,

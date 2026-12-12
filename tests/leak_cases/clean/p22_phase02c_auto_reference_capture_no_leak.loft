@@ -9,6 +9,7 @@
         }
         fn test() {
             i = 0;
+            #ends "inherited"
             while i < 100 {
                 r = one_iteration();
                 assert(r == 3, "iter {i}: got {r}");

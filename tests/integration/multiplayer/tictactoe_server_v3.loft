@@ -220,6 +220,7 @@ fn handle_ws_session(ws: server::WebSocket) {
   println("v3-game: session start");
   g = new_game();
 
+  #ends "inherited"
   while g.winner == null {
     msg = ws.receive();
     if msg == null { break; }
@@ -289,6 +290,7 @@ fn main() {
   // or upgrades to WebSocket.  The Upgrade-detection convention
   // is path-based for now (`/ws`); once `tcp_headers()` ships
   // we can detect via the actual `Upgrade: websocket` header.
+  #ends "inherited"
   while true {
     req = srv.receive();
     if req == null { continue; }

@@ -565,6 +565,7 @@ fn replacement(b: ir::Bundle, ops: vector<ir::Node>, at: integer, code: ir::Node
   }
   call = calls.text;
   if !ke.text_key {
+    #ends "inherited"
     while len(cargs) < 7 {
       cargs += [ir::NdInt { n: 0 }];
     }
@@ -631,6 +632,7 @@ fn subscript_replacement(b: ir::Bundle, stmt: ir::Node, d: integer, calls: Calls
   for k in ks.keys {
     cargs += [k];
   }
+  #ends "inherited"
   while len(cargs) < 7 {
     cargs += [ir::NdInt { n: 0 }];
   }
@@ -647,6 +649,7 @@ struct Count { n: integer }
 fn statements(b: ir::Bundle, ops0: vector<ir::Node>, code: ir::Node, d: integer, calls: Calls, scope: integer, temps: Temps, c: Count) -> vector<ir::Node> {
   ops = [for o in ops0 { o }];
   i = 0;
+  #ends "inherited"
   while i < len(ops) {
     last = -1;
     rep = replacement(b, ops, i, code, calls, scope, temps, last);

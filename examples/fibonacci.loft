@@ -11,6 +11,7 @@ fn fib_iterative(n: integer) -> integer {
   a = 0;
   b = 1;
   i = 0;
+  #ends "inherited"
   while i < n {
     next = a + b;
     a = b;
@@ -23,6 +24,7 @@ fn fib_iterative(n: integer) -> integer {
 fn main() {
   // Print the first ten Fibonacci numbers.
   i = 0;
+  #ends "inherited"
   while i < 10 {
     print("{fib_iterative(i)} ");
     i += 1;
@@ -30,6 +32,7 @@ fn main() {
   print("\n");
   // Cross-check: the two definitions agree on small inputs.
   i = 0;
+  #ends "inherited"
   while i < 10 {
     assert(fib_recursive(i) == fib_iterative(i), "fib mismatch at {i}");
     i += 1;

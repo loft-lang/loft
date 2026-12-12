@@ -430,6 +430,7 @@ pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<bool
     queue += [r];
   }
   at = 0;
+  #ends "inherited"
   while at < len(queue) {
     d = queue[at]!;
     at += 1;

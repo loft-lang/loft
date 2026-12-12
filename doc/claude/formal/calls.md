@@ -476,10 +476,28 @@ DESIGN_DECISIONS.md @C123.
               `#long "<why>"`, `#unmeasured "<why>"`, `#allocates "<why>"`.  At the start
               of a statement, on the line before the `for` or `while` it speaks for:
               `#ends "<why>"`, `#bound <expression>`, `#endless "<why>"`.  A marker
-              changes no answer; it is kept with its routine.  Refused: a marker with no
+              changes no answer but a `#bound` the loop runs past (F-Bound); it is kept
+              with its routine.  Refused: a marker with no
               text, or an empty one, where a text is asked; a routine marker before
               anything but a function; a loop marker before anything but a `for` or a
               `while`; an unknown word after a `#` at a statement's start.
+
+  (F-Ends)    a LOOP WITH NO END OF ITS OWN — a `while`, a `for` over an open range, over
+              the program's own iterator or over its own generator — says what ends it:
+              one with none of `#ends`, `#bound`, `#endless` (F-Mark) is warned
+              (`loop-without-end`, @C199).  A `for` over a closed range or a collection
+              ends of its own.  It gates under deny-warnings; the standard library and a
+              package whose floor predates the coding standard are not measured, as
+              (F-Long).
+
+  (F-Bound)   `#bound e` above a loop is CHECKED (@C199): `e`, an integer, is read once,
+              before the loop's header, and a round is counted each time the body is
+              entered — a `continue` ends a counted round, the test that ends a `while` is
+              none.  The round past `e` fails as `assert(false, …)` does, at the loop's
+              line (E-Assert): a development run halts and names the loop, `--production`
+              logs it and goes on.  A shipped build (`--ship`) carries no check: its code
+              is the unmarked loop's.  `e` of another type is refused, an `integer?`
+              among them: a null bound bounds nothing.
 
   (F-Long)    a routine's LENGTH runs from the line of its `fn` to the line of the `}`
               that ends its body.  One over 100 lines carries `#long "<why it is one

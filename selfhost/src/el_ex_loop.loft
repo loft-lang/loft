@@ -76,6 +76,16 @@ pub fn nullable_collection_refusal(e: el::El, t: ir::TypeT, verb: text, capabili
 }
 
 #long "inherited"
+// `@FR-F-Ends`: a type of the program's own (not the standard library's) that a `for` steps with
+// its `operator next`.
+fn own_iterator(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(el_types::peel_link(t)) {
+    TyReference { n: rn } => !el_ex_assign::std_def(e, rn),
+    TyEnum { n: en } => !el_ex_assign::std_def(e, en),
+    _ => false
+  }
+}
+
 pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   binds: vector<text> = [];
   source = -1;
@@ -83,8 +93,13 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   par: integer? = null;
   filter: integer? = null;
   body: integer? = null;
+  // `@FR-F-Ends`: the loop's keyword and whether a marker stands above it.
+  for_at = -1;
+  marked = false;
   match e.p.nodes[n] {
-    SFor { at, binds: bs, source: sr, par: pc, filter: f, body: b } => {
+    SFor { at, binds: bs, source: sr, par: pc, filter: f, body: b, mark: fm } => {
+      for_at = at;
+      marked = fm != null;
       binds = bs;
       source = sr;
       in_tok = in_token(e, at);
@@ -141,6 +156,10 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return ex(ir::NdNull, ir::TyVoid);
   }
   if e.p.nodes[source] is SRange || el_ex_for::plain_enum_source(e, vars, source) >= 0 {
+    open = match e.p.nodes[source] { SRange { hi } => hi == null, _ => false };
+    if open && !marked {
+      el_ex_assign::check_loop_end(e, "for-open-range", for_at);
+    }
     if par != null {
       if rev {
         el::refuse(e, "an `unordered(…)` walk, or a reversed one that destructures or runs `par`");
@@ -223,6 +242,10 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return keyed_for(e, vars, h, x, rev: rev);
   }
   if el_types::peel_link(x.tp) is TyIterator && !(el_types::unlink(x.tp) is TyOptional) {
+    own_call = match el_ir::unspan(x.code) { NdCall { def_nr: gd } => !el_ex_assign::std_def(e, gd), _ => false };
+    if own_call && !marked {
+      el_ex_assign::check_loop_end(e, "for-generator", for_at);
+    }
     return generator_for(e, vars, h, x);
   }
   if x.tp is TyText {
@@ -232,6 +255,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if !(el_types::unlink(x.tp) is TyOptional) {
     cstep = el_ex_null::cursor_step(e, x.tp);
     if cstep >= 0 {
+      if !marked && own_iterator(e, x.tp) {
+        el_ex_assign::check_loop_end(e, "for-iterator", for_at);
+      }
       return user_next_for(e, vars, h, x, cstep);
     }
   }
@@ -248,6 +274,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             el::diag_error(e, -1, "`{nm}` has a method `next`, but `for` reaches only one written with `operator`: declare it `operator next(self: {nm}) -> …`");
           }
           return ex(ir::NdNull, ir::TyVoid);
+        }
+        if !marked && own_iterator(e, x.tp) {
+          el_ex_assign::check_loop_end(e, "for-iterator", for_at);
         }
         return user_next_for(e, vars, h, x, nd);
       }

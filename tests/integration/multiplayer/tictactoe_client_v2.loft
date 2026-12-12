@@ -47,6 +47,7 @@ fn lookup_id(reg: Registry, name: text) -> integer {
 
 fn install_map(reg: Registry, payload: text) {
   rest = payload;
+  #ends "inherited"
   while len(rest) > 0 {
     comma = rest.find(",");
     entry = rest;
@@ -119,6 +120,7 @@ fn main() {
   // Phase 1 — wait for MAP.
   got_map = false;
   attempts = 0;
+  #ends "inherited"
   while!got_map {
     raw = ws.try_recv();
     if raw == null {
@@ -176,6 +178,7 @@ fn main() {
   go_file = env_variable("LOFT_TICTACTOE_GO_FILE") ?? "";
   if go_file != "" {
     go_waited = 0;
+    #ends "inherited"
     while !exists(go_file) && go_waited < 30000 {
       sleep_ms(20);
       go_waited = go_waited + 20;
@@ -187,6 +190,7 @@ fn main() {
 
   // Phase 2 — short warmup so a second client can join (3 polls).
   poll_count = 0;
+  #ends "inherited"
   while poll_count < 3 {
     raw = ws.try_recv();
     if raw != null {
@@ -214,6 +218,7 @@ fn main() {
     // A Shutdown frame from the server breaks out of this loop too.
     own_seen = 0;
     spin = 0;
+    #ends "inherited"
     while own_seen < 2 && !game_over && !shutdown && spin < 2000 {
       raw = ws.try_recv();
       if raw == null {
@@ -238,6 +243,7 @@ fn main() {
   // received frame resets the idle counter.  If no partner ever
   // showed up, we still exit promptly after the idle threshold.
   idle = 0;
+  #ends "inherited"
   while!shutdown && (!game_over || (idle < 100 && !spectator_done)) {
     raw = ws.try_recv();
     if raw == null {

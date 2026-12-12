@@ -80,6 +80,13 @@ pub fn dropped_result_warned() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_DROPPED_RESULT").is_none())
 }
 
+/// Whether a loop with no end of its own and no marker is warned (`loop-without-end`,
+/// `@FR-F-Ends`): `LOFT_NO_LOOP_WITHOUT_END=1` switches it off.
+#[must_use]
+pub fn loop_without_end_warned() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_LOOP_WITHOUT_END").is_none())
+}
+
 /// Whether a routine's length is warned (`@FR-F-Long`): `LOFT_NO_LONG_ROUTINE=1` switches
 /// `long-routine` and `stale-long-mark` off.
 #[must_use]

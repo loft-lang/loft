@@ -108,14 +108,17 @@ p.x = <span class="st">"hi"</span> <span class="cm"># allowed at runtime; mypy c
 <div class="compare">
 <div>
   <p class="lang-label loft-label">Loft</p>
-  <pre><code><span class="kw">while</span> !<span class="fn-call">ready</span>() { <span class="fn-call">step</span>(); }  <span class="cm">// works</span>
+  <pre><code><span class="kw">#ends</span> <span class="st">"ready() says so"</span>
+<span class="kw">while</span> !<span class="fn-call">ready</span>() { <span class="fn-call">step</span>(); }  <span class="cm">// works</span>
 
+<span class="kw">#bound</span> <span class="bi"><a href="stdlib-collections.html">len</a></span>(queue)
 <span class="kw">while</span> <span class="bi"><a href="stdlib-collections.html">len</a></span>(queue) &gt; <span class="nm">0</span> {
     <span class="fn-call">process</span>(queue[<span class="nm">0</span>]);
     queue.<span class="fn-call">remove</span>(<span class="nm">0</span>);   <span class="cm">// `#remove` is for a loop variable</span>
 }
 
 <span class="cm">// An infinite loop, left by a break:</span>
+<span class="kw">#ends</span> <span class="st">"should_exit() breaks out"</span>
 <span class="kw">while</span> <span class="kw">true</span> {
     <span class="kw">if</span> <span class="fn-call">should_exit</span>() { <span class="kw">break</span>; }
     <span class="fn-call">step</span>();
@@ -150,7 +153,7 @@ p.x = <span class="st">"hi"</span> <span class="cm"># allowed at runtime; mypy c
 <span class="kw">fn</span> <span class="fn-call">area</span>(self: <span class="en">Circle</span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> { <span class="en"><a href="stdlib-math.html">PI</a></span> * <span class="bi"><a href="stdlib-math.html">pow</a></span>(self.r, <span class="nm">2.0</span>) }
 <span class="kw">fn</span> <span class="fn-call">area</span>(self: <span class="en">Rect</span>)   -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> { self.w * self.h }
 
-s.<span class="fn-call">area</span>();   <span class="cm">// dispatches on the runtime variant</span></code></pre>
+_ = s.<span class="fn-call">area</span>();   <span class="cm">// dispatches on the runtime variant</span></code></pre>
 </div>
 <div>
   <p class="lang-label python-label">Python</p>
@@ -373,13 +376,13 @@ total = <span class="bi">sum</span>(results)
   <p class="lang-label loft-label">Loft</p>
   <pre><code><span class="cm">// Pass-through generics work:</span>
 <span class="kw">fn</span> identity&lt;<span class="en">T</span>&gt;(x: <span class="en">T</span>) -&gt; <span class="en">T</span> { x }
-<span class="fn-call">identity</span>(<span class="nm">42</span>);          <span class="cm">// integer</span>
-<span class="fn-call">identity</span>(<span class="st">"hello"</span>);     <span class="cm">// text</span>
+_ = <span class="fn-call">identity</span>(<span class="nm">42</span>);          <span class="cm">// integer</span>
+_ = <span class="fn-call">identity</span>(<span class="st">"hello"</span>);     <span class="cm">// text</span>
 
 <span class="cm">// Interface bounds work, and are satisfied structurally:</span>
 <span class="kw">fn</span> largest&lt;<span class="en">T</span>: <span class="en">Ordered</span>&gt;(a: <span class="en">T</span>, b: <span class="en">T</span>) -&gt; <span class="en">T</span> { <span class="kw">if</span> a &gt; b { a } <span class="kw">else</span> { b } }
-<span class="fn-call">largest</span>(<span class="nm">3</span>, <span class="nm">9</span>);         <span class="cm">// 9</span>
-<span class="fn-call">largest</span>(<span class="st">"ada"</span>, <span class="st">"bob"</span>); <span class="cm">// "bob" — same function</span>
+_ = <span class="fn-call">largest</span>(<span class="nm">3</span>, <span class="nm">9</span>);         <span class="cm">// 9</span>
+_ = <span class="fn-call">largest</span>(<span class="st">"ada"</span>, <span class="st">"bob"</span>); <span class="cm">// "bob" — same function</span>
 
 <span class="cm">// A per-type version is still what you write when the bound does not fit:</span>
 <span class="kw">fn</span> <span class="fn-call">max_int</span>(a: <span class="ty"><a href="stdlib-types.html">integer</a></span>, b: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
@@ -410,9 +413,9 @@ T = <span class="fn-call">TypeVar</span>(<span class="st">"T"</span>)
   <p class="lang-label loft-label">Loft</p>
   <pre><code><span class="kw">fn</span> <span class="fn-call">connect</span>(host: <span class="ty"><a href="stdlib-types.html">text</a></span>, port: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">80</span>, tls: <span class="ty"><a href="stdlib-types.html">boolean</a></span> = <span class="kw">true</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"{host}:{port} tls={tls}"</span> }
 
-<span class="fn-call">connect</span>(<span class="st">"localhost"</span>);                <span class="cm">// uses defaults</span>
-<span class="fn-call">connect</span>(<span class="st">"localhost"</span>, tls: <span class="kw">false</span>);    <span class="cm">// named arg — skips port</span>
-<span class="fn-call">connect</span>(<span class="st">"localhost"</span>, <span class="nm">443</span>, <span class="kw">false</span>);    <span class="cm">// positional — all explicit</span></code></pre>
+_ = <span class="fn-call">connect</span>(<span class="st">"localhost"</span>);                <span class="cm">// uses defaults</span>
+_ = <span class="fn-call">connect</span>(<span class="st">"localhost"</span>, tls: <span class="kw">false</span>);    <span class="cm">// named arg — skips port</span>
+_ = <span class="fn-call">connect</span>(<span class="st">"localhost"</span>, <span class="nm">443</span>, <span class="kw">false</span>);    <span class="cm">// positional — all explicit</span></code></pre>
 </div>
 <div>
   <p class="lang-label python-label">Python</p>

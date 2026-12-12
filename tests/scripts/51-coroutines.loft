@@ -54,6 +54,7 @@ fn names() -> iterator < text > {
 // for non-trivial state).
 fn ticks_text(n: integer) -> iterator < text > {
   i = 0;
+  #ends "inherited"
   while i < n {
     yield "tick";
     i = i + 1;
@@ -77,6 +78,7 @@ fn greet_p218(who: text) -> iterator < text > {
 // distinct codegen path.
 fn enumerate_p218(label: text, n: integer) -> iterator < text > {
   i = 0;
+  #ends "inherited"
   while i < n {
     yield "{label}={i}";
     i = i + 1;
@@ -110,31 +112,37 @@ fn main() {
 
   // --- CO1.5: for-loop over generator ---
   total = 0;
+  #ends "inherited"
   for n in count() { total += n; }
   assert(total == 60, "for-loop sum: {total}");
 
   // --- CO1.3e: nested call — helper invoked between yields ---
   total2 = 0;
+  #ends "inherited"
   for n in gen_doubles() { total2 += n; }
   assert(total2 == 30, "nested call yields: {total2}");
 
   // --- CO1.3d: text parameter survives yield/resume ---
   total3 = 0;
+  #ends "inherited"
   for n in gen_len("hello") { total3 += n; }
   assert(total3 == 10, "text param survives yield: {total3}");
 
   // --- CO1.4: yield from delegation ---
   yf_total = 0;
+  #ends "inherited"
   for n in outer_with_from() { yf_total += n; }
   assert(yf_total == 33, "yield from: {yf_total}");
 
   // --- P211: text-yielding generator round-trips ---
   joined = "";
+  #ends "inherited"
   for s in names() { joined = joined + s + ","; }
   assert(joined == "alice,bob,carol,", "text yield concat: {joined}");
 
   // --- P211: text yield from a `while` loop ---
   ticks_seen = 0;
+  #ends "inherited"
   for t in ticks_text(4) {
     ticks_seen = ticks_seen + 1; assert(t == "tick", "tick val");
   }
@@ -142,16 +150,19 @@ fn main() {
 
   // --- P218: text yield interpolating a captured parameter ---
   greet_total = 0;
+  #ends "inherited"
   for s in greet_p218("world") { greet_total = greet_total + s.len(); }
   assert(greet_total == "hello, world".len()+"bye, world".len(), "greet len: {greet_total}");
 
   // --- P218 follow-up: while + format-with-param + counter ---
   enum_total = 0;
+  #ends "inherited"
   for s in enumerate_p218("x", 3) { enum_total = enum_total + s.len(); }
   assert(enum_total == "x=0".len()+"x=1".len()+"x=2".len(), "enumerate len: {enum_total}");
 
   // --- P219: vector-element for-loop in generator ---
   p219_sum = 0;
+  #ends "inherited"
   for n in nums_p219() { p219_sum = p219_sum + n; }
   assert(p219_sum == 60, "p219 sum: {p219_sum}");
 

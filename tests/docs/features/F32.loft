@@ -20,11 +20,13 @@ operator next(self: Countdown) -> integer? {
 
 fn main() {
     c = Countdown { n: 3 };
+    #ends "inherited"
     for x in c {
         println("{x}");   // 3, then 2, then 1
     }
     println("c.n is still {c.n}");   // c.n is still 3 — the loop walked a copy
     x = c.take();
+    #ends "inherited"
     while x != null {
         x = c.take();     // consumes `c` itself
     }

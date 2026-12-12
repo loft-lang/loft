@@ -124,6 +124,7 @@ fn test_closure() {
 fn test_generator() {
   t = 0;
   r = 0;
+  #ends "inherited"
   for s in squares(5) { t += s; r += 1; }
   assert(t == 30 && r == 5, "generator {t} {r}");
 }

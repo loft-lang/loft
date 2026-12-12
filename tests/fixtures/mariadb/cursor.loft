@@ -64,6 +64,7 @@ fn main() {
   if res == 0 { println("FAIL no result {db_error(h)}"); return }
   println("cols {db_cols(res)} rows {db_rows(res)}");
   more = true;
+  #ends "inherited"
   while more {
     row = db_next_row(res);
     if row == 0 { more = false } else {

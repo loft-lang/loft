@@ -244,6 +244,7 @@ pub fn loop_slot(g: bgen::Gen, v: integer, value: ir::Node) -> boolean {
 // The jumps of loop `me` still waiting for their step, written to land here.
 fn land(g: bgen::Gen, waiting: vector<integer>, me: integer) {
   k = 0;
+  #ends "inherited"
   while k + 1 < len(waiting) {
     if waiting[k] == me {
       at = waiting[k + 1] ?? 0;

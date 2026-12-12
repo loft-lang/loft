@@ -1313,6 +1313,7 @@ pub fn roots(b: ir::Bundle, dv: DvPlan, plan: PsPlan) {
       seen: vector<integer> = [];
       local: vector<Consumer> = [];
       err = "";
+      #ends "inherited"
       while len(queue) > 0 {
         callee = queue[len(queue) - 1]!;
         root = is_root[len(is_root) - 1]!;
