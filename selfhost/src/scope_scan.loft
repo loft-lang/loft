@@ -243,6 +243,9 @@ pub struct Scopes {
   // @PLN239 P3 S5 — (local, temp) pairs, flat: a temp whose store the local's bind takes, reset
   // to the null sentinel behind that bind (`Scopes::moved_temps`).
   pub moved_temps: vector<integer>,
+  // `@FR-H-Move` — the temps of an owned-join `??` a bind took (`Scopes::moved_join_vars`): they
+  // hold no store at any exit, so the exit sweep releases nothing for them.
+  pub moved_join_vars: vector<integer>,
   // The records a statement prefix releases, and the `_place` operand flag (`args.rs`).
   pub prefix_released: vector<integer>,
   pub place_operand: boolean,

@@ -114,6 +114,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     moved_local: -1,
     moved_av: -1,
     moved_temps: [],
+    moved_join_vars: [],
     prefix_released: [],
     place_operand: false,
     fnref_bound: [],

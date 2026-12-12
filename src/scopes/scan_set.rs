@@ -2011,6 +2011,7 @@ impl Scopes<'_> {
         let moved_joins = moved_join_holders(value, function);
         viewed.retain(|t| !moved_joins.contains(t));
         for t in moved_joins {
+            self.moved_join_vars.insert(t);
             if !self.moved_temps.contains(&(ov, t)) {
                 self.moved_temps.push((ov, t));
             }

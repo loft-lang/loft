@@ -733,6 +733,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     }
     viewed = unmoved;
     for mt in moved_joins {
+      if !scope_fn::has(s.moved_join_vars, mt) {
+        s.moved_join_vars += [mt];
+      }
       if !pair_listed(s.moved_temps, ov, mt) {
         s.moved_temps += [ov, mt];
       }

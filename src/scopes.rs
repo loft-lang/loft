@@ -420,6 +420,10 @@ struct Scopes<'s> {
     /// arm's `_ncr_N` temp whole: the temp is reset behind the bind (`OpInitRefSentinel`,
     /// freeing nothing), so the local owns the store on every path and releases it plainly.
     moved_temps: Vec<(u16, u16)>,
+    /// `@FR-H-Move` — the temps of an owned-join `??` a bind took (`moved_join_holders`): reset
+    /// behind the bind and null before it, so they hold no store at any exit and the exit sweep
+    /// releases nothing for them.
+    moved_join_vars: HashSet<u16>,
     /// The scope pass's SPLIT COPIES (`var_mapping`) — each copy to the variable it was split
     /// from — with how many source binds each copy took.  The whole-body counts above are
     /// keyed by the ORIGINAL variable, so a copy is never in them; a question about the copy's
