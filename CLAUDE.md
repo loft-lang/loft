@@ -23,6 +23,10 @@ exercises a real consumer; when a slice surfaces a gap, fix on the spot if XS/S,
 canonical home ([DEVELOPMENT.md § Inserting Discovered Enhancements](doc/claude/DEVELOPMENT.md#inserting-discovered-enhancements-into-the-active-plan)).
 **Two-agent split:** this stream BUILDS + FIXES the language and documents the contract; the
 consumer's own agent USES + adversarially BREAKS it and reports gaps.
+**A cloud session does not build (owner):** it is not equipped for loft development itself —
+its container has no room for the full gates — so it measures, probes, triages, and writes plans
+and docs; the compiler, the runtime and the libraries are built by the agents on a local checkout,
+from what the cloud session leaves in the repo.
 **Library work is in scope HERE (owner, 2026-09-25)** — the `loft-libs-*` repos (the published
 libraries: fix, test, republish via the **loft-library skill**) are this stream's to edit, never
 delegated to a dogfood project's agent — a consumer reports the gap, this stream builds it and
