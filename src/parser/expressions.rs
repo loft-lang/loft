@@ -11691,7 +11691,7 @@ use a separate collection or add after the loop"
             let hidden = def
                 .attr_names
                 .get(self.vars.name(v))
-                .is_some_and(|&a| def.attributes()[a as usize].hidden);
+                .is_some_and(|&a| def.attributes()[a].hidden);
             if !hidden {
                 return;
             }
