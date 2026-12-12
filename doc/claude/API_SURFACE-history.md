@@ -179,3 +179,27 @@ Functions `S4` names that still have no cell: `store_lazy_range` and `store_load
 need a database and a server, and the eight whose `file` and `line` the compiler fills.
 `store_bind_lazy` of a store file answered false in the cells program, so no lazy cell was
 kept.
+
+## The first library cells: crypto and regex, 2026-12-12
+
+Measured against `loft-libs-core` at `32d8bf8` (crypto 0.5.4, regex 0.6.4), not the local
+clone of 2026-11-14 the first census read: crypto has 31 `pub fn`s and 19 `S4` signatures
+there, where the clone had 27 and 16.  The same answers on `--interpret` and `--native`.
+
+| Library | Cells | Controls | Rung 3 | Rung 4 | Rung 5 | Flagged with no cell |
+|---|---|---|---|---|---|---|
+| crypto | 26 | 8 | 0 | 17 | 9 | 10 |
+| regex | 5 | 3 | 2 | 1 | 2 | 0 |
+
+Crypto's rung 5: associated data and message the wrong way round seal the header and leave
+the message readable; `hmac_sha256`, `hkdf_sha256` and `x25519_dh` with two arguments the
+wrong way round answer a well-formed value of other input; `ed25519_sign` given the public key
+answers a well-formed signature that key does not verify; `aes256gcm_open` and
+`base64_decode` answer "" for a failure and for an empty message (both documented).  Every
+verifier answered false for its arguments the wrong way round.  With no cell: the ECDSA
+pair, `hkdf_extract`, `hkdf_expand`, `constant_time_equal` and the five HPKE functions.
+
+Two controls caught the cells program itself: `base64_decode` of 32 derived bytes is "", so
+a control that measured a key by decoding it read 0 for the right call; and a program named
+`crypto.loft` is what `use crypto` finds, which refused every call with "the `crypto` this
+build resolved does not have it".
