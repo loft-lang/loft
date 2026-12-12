@@ -76,13 +76,7 @@ fn check(cells: &[(&str, &str, &str)]) {
     let mut wrong = Vec::new();
     for (tag, body, want) in cells {
         for mode in ["--interpret", "--native"] {
-            // `p = p` rebinds a parameter, which `@FR-F-ParamNoAssign` refuses; the switch admits
-            // it until the rebind lowering is removed, with this cell.
-            let got = if *tag == "self_rebind" {
-                run_env(tag, body, mode, &[("LOFT_NO_VP_PARAM_ASSIGN", "1")])
-            } else {
-                run(tag, body, mode)
-            };
+            let got = run(tag, body, mode);
             if got != *want {
                 wrong.push(format!("{tag} {mode}: got `{got}`, want `{want}`"));
             }
@@ -191,19 +185,13 @@ fn what_is_not_a_copy_runs_no_hook() {
 }
 
 /// The copies the lowering would otherwise make a VIEW of are materialised, so they lease too:
-/// the identity `p = p` of a parameter, a tuple item, a `return` of a parameter or a member (as a
+/// a tuple item, a `return` of a parameter or a member (as a
 /// statement, as a tail, and per arm of a join — the fresh arm runs no hook), and a whole
 /// collection copied or appended, which leases only the appended elements.  A copy the compiler
 /// ELIDES together with its drop runs nothing, which is `(H-Elide)`.
 #[test]
 fn a_copy_the_lowering_would_view_is_materialised_and_leases() {
     check(&[
-        (
-            "self_rebind",
-            "fn keep(p: H) { p = p; println(\"R{p.id}\"); }\n\
-             fn main() { a = mk(1); keep(a); println(\"back {a.id}\"); }",
-            "C1 R101 D101 back 1 D1",
-        ),
         (
             "tuple_items",
             "fn tup(p: H) { t = (p, 1); println(\"R{t.0.id}\"); }\n\

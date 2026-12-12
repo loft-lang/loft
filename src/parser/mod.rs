@@ -681,10 +681,6 @@ pub struct Parser {
     /// `slot = slot.next` it is: the refusal of that spelling and the `walk-or-write` warning
     /// stand aside, since the word says the removal is meant.
     pub(crate) unlink_word: bool,
-    /// The deps of the value the assignment being parsed stores, once its type is final: what
-    /// a lowering that moves the value into a temporary hands that temporary, so the temporary
-    /// owns or views what the value does (`rebind_local_heap_param`).  `None` until then.
-    pub(crate) assign_value_deps: Option<Vec<u16>>,
     /// `@FR-B-Ref-Lvalue` — `x = &E!`: the halt the `!` stands for, kept by `handle_present`
     /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
     /// check and reads `x` present for the rest of the block.  Cleared per statement.
@@ -850,16 +846,6 @@ pub struct Parser {
     /// `create_vector`, the field clear — as that site's insertion point, so the detach lands
     /// after the snapshot.  Reset per assignment beside [`Parser::assign_target`].
     pub(crate) build_snapshot_len: usize,
-    /// The user-visible heap PARAMETER whose whole-binding reassignment already carried its
-    /// own `(F-ParamRebind)` lowering; `u16::MAX` otherwise.  Read and cleared by
-    /// [`Parser::parse_assign_op`], which supplies that lowering for every OTHER right-hand
-    /// side (loft#1290).
-    ///
-    /// A struct LITERAL builds IN PLACE, so its detach-and-mint has to sit inside
-    /// `parse_object` between the construction's own ops; every other spelling produces a
-    /// finished value the statement can be wrapped around.  Two sites, one rule, and this
-    /// says which of them ran.
-    pub(crate) rebind_lowered: u16,
     /// @PLN86 step 0.1 — true while parsing the BODY of a sandboxed def.  Gates
     /// the parser nesting guard so it never touches trusted code (zero cost
     /// there); set per-def in `parse_function`, cleared at its end.
@@ -2570,7 +2556,6 @@ impl Parser {
             pending_param_positions: Vec::new(),
             amp_pending: false,
             unlink_word: false,
-            assign_value_deps: None,
             amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),
@@ -2601,7 +2586,6 @@ impl Parser {
             fn_field_displaces: false,
             assign_replaces: false,
             build_snapshot_len: 0,
-            rebind_lowered: u16::MAX,
             in_sandbox: false,
             parse_depth: 0,
             depth_overflowed: false,

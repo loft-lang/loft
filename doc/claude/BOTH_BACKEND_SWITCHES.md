@@ -728,18 +728,6 @@ leaf that projects a store into its one `__ret_copy`.  The records report it as 
 and a second free; guard
 `loft-suite/rules/calls/F-Ret/a-generic-returning-a-field-of-its-own-record-hands-up-a-copy.loft`.
 
-**A rebound by-value parameter's store is released after its new value (`@FR-O-Detach`,
-`@FR-F-ParamRebind`, BOTH backends, parse time):** `cur = cur.next` on a heap parameter that
-already holds a store of its own hoists the value, keeps the old store in a keep, detaches,
-copies, and only then releases the keep (`OpFreeRefIfDistinct(keep, w)`; the owner form,
-`opt::param_rebind`, frees its witness at the same place).  **`LOFT_NO_DEFERRED_REBIND_FREE=1`**
-frees before the copy — the copy then reads the freed store, a use after free that
-`LOFT_POISON=1` shows and the store records report (`store-use-after-end`, "read by a copy").
-The hoisted value's temporary takes the deps of the value, not the parameter's, so it frees what
-the value made and leaves alone what it views; **`LOFT_NO_HOIST_VALUE_DEPS=1`** gives it the
-parameter's — `cur = cur.next!` on `cur: L` freed twice, `cur = bump(cur.next)` leaked.
-Guards `loft-suite/rules/calls/F-ParamRebind/`.
-
 **A value-struct parameter is the argument's value (@C198, `@FR-F-ParamValue`, BOTH backends):**
 the parser gives each plain value-struct parameter (`self` and `V?` included) a shadow `__tp_<n>`
 seeded with a copy; `opt::param_value_copy` drops the copy where no call can write a store and

@@ -326,11 +326,11 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     el::refuse(e, "a whole-vector rebind of a vector local a `&` links (refilled in place)");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // A visible parameter is rebound locally (`vec_copy_needs_db`: its first rebind allocates, the
-  // caller's store never refilled); a nullable one keeps its type and takes the whole-value
-  // replace.  A hidden or compiler-made parameter is a buffer filled in place: refused.
+  // A nullable local keeps its type and takes the whole-value replace, whatever the source.  A
+  // visible parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a hidden or
+  // compiler-made one is a buffer filled in place: refused.
   param = vars.vars[v].argument;
-  opt_param = param && el_vars::tp(vars, v) is TyOptional;
+  opt_dest = !param && el_vars::tp(vars, v) is TyOptional;
   // A local the first pass renamed the return buffer onto (`v = x.c; v`) is that buffer on the
   // second: the caller's store is emptied and refilled where the local is bound, no store of
   // its own minted (`OpClearVector`, `OpAppendVector`).
@@ -357,11 +357,11 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // its fresh store taking the source whole — absence included — `OpReplaceVector(b, a, <the
   // element row the append takes>)` (`lower_vec_copy_bind`'s nullable leg).
   opt_src = x.tp is TyOptional && !param;
-  if (x.tp is TyOptional && !opt_src) || (el_vars::tp(vars, v) is TyOptional && !param && !opt_src) || (param && (hidden_param(e, vars, v) || el_vars::is_compiler_generated(vars, v))) {
+  if (x.tp is TyOptional && !opt_src) || (param && (hidden_param(e, vars, v) || el_vars::is_compiler_generated(vars, v))) {
     el::refuse(e, "a whole-vector copy bind of a nullable vector or into a buffer parameter");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if !opt_param && !el_vars::change_var_type(e, vars, v, if opt_src { ir::TyOptional { inner: ir::TyVector { inner: elm, dep: [] } } } else { ir::TyVector { inner: elm, dep: [] } }) {
+  if !opt_dest && !el_vars::change_var_type(e, vars, v, if opt_src { ir::TyOptional { inner: ir::TyVector { inner: elm, dep: [] } } } else { ir::TyVector { inner: elm, dep: [] } }) {
     el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -405,7 +405,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   }
   cel_tp = if el_types::base(elm) is TyVector { el_types::with_deps(el_types::without_deps(el_types::base(elm)), [v]) } else { ir::TyReference { n: elm_n, dep: [v] } };
   cel = el_vars::create_unique(vars, "elm", cel_tp);
-  ops = vec_copy_ops(e, vars, v, x.code, elm, rec, opt_param || opt_src);
+  ops = vec_copy_ops(e, vars, v, x.code, elm, rec, opt_dest || opt_src);
   if ops == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -415,7 +415,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
 }
 
 // `lower_vec_copy_bind`'s copy: a store of the local's own minted (`__vdb_N`), the local set to its
-// vector, the source appended in (`OpAppendVector`, a nullable parameter's whole replace).  The
+// vector, the source appended in (`OpAppendVector`, a nullable local's whole replace).  The
 // local borrows the new store.  Read by the whole-vector bind and a boxed tuple's destructure.
 pub fn vec_copy_ops(e: el::El, vars: el_vars::Vars, v: integer, src: ir::Node, elm: ir::TypeT, rec: integer, replace: boolean = false) -> vector<ir::Node>? {
   rows = vector_rows(e, elm, 0, true);
@@ -730,38 +730,6 @@ pub fn rebuild_call_deps(e: el::El, vars: el_vars::Vars, v: integer, op: text, x
   }
   vars.rebuilt += [v];
   el_vars::set_var_type(vars, v, el_types::with_deps(cur, []));
-}
-
-// `parse_object`'s in-place attempt for a parameter rebound by a literal of its struct that
-// reads a view of it: the literal is first parsed into the parameter (its entry witness taken,
-// its fields built in place), then the rebuild watch sends it back to be built apart.  Only the
-// attempt's variables stay — its work refs abandoned, its code dropped.  False when a field of
-// the attempt is refused.
-pub fn param_rebuild_attempt(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> boolean {
-  fields: vector<integer> = [];
-  match e.p.nodes[n] {
-    SStructLit { member, fields: fs, base } => {
-      if member != "" || base != null {
-        return true;
-      }
-      fields = fs;
-    },
-    _ => {}
-  }
-  ref_mark = vars.work_ref;
-  p2_mark = vars.work_ref_p2;
-  el_vars::rebind_witness(vars, v);
-  vars.vars[v].argument = false;
-  el_vars::mark_built(vars, v);
-  vars.rebuild_attempt = true;
-  vars.own_buffer_hit = false;
-  list = el_ex_into::object_fields(e, vars, v, struct_literal_def(e, n), fields);
-  vars.rebuild_attempt = false;
-  vars.own_buffer_hit = false;
-  vars.vars[v].argument = true;
-  el_vars::unmark_built(vars, v);
-  el_ex_into::abandon_work_refs(vars, ref_mark, p2_mark);
-  list != null
 }
 
 // Is syntax node `n` a `&` of something (a link, not a copy)?

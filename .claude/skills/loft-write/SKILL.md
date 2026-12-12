@@ -713,7 +713,7 @@ width (`f += (n as i32)`).
 | Error message | Fix |
 |--------------|-----|
 | `Variable <x> is never read` | A **warning** (program still runs, exit 0) — use the variable, or name an unused loop var `_` |
-| `The value parameter 'p' receives is never read` / `Dead assignment — … a parameter's assignment stays in this function` | A plain parameter is the callee's own local: the assignment reaches no caller.  Write `p: &T` if the caller is meant to see it, else a local (DIAGNOSTICS.md `never-read` / `dead-assignment`) |
+| `Dead assignment — … a parameter's assignment stays in this function` | A compound write (`p += …`) to a plain scalar parameter is the callee's own: it reaches no caller.  Write `p: &T` if the caller is meant to see it, else delete the write (DIAGNOSTICS.md `dead-assignment`) |
 | `a value of type integer cannot be indexed` | You indexed a scalar (`x = 5; x[0]`) — index a vector/collection, not a single value |
 | `Indexing a non vector — keyed collections … no generic-constructor expression` | `hash<Row[id]>()` — declare `h: hash<Row[id]> = [Row { id: 1 }];` instead |
 | ``the left side of `=` is not a place: it is a value of type null`` | A local named `null` (a literal keyword) — rename it |

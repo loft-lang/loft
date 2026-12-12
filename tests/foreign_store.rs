@@ -52,10 +52,9 @@ fn fresh(v: vector<u8>) -> integer { s = v[1..3]; len(s) }
 fn rebound(v: vector<u8>) -> integer { s = v[1..3]; s = v[2..4]; len(s) }
 fn appended(v: vector<u8>) -> integer { s = v[1..3]; s += v[2..4]; len(s) }
 fn returned(v: vector<u8>) -> vector<u8> { s = v[1..3]; s }
-fn argument(v: vector<u8>) -> integer { v = v[1..3]; len(v) }
 fn main() {
   v: vector<u8> = [1, 2, 3, 4, 5];
-  println(\"{fresh(v)} {rebound(v)} {appended(v)} {len(returned(v))} {argument(v)}\");
+  println(\"{fresh(v)} {rebound(v)} {appended(v)} {len(returned(v))}\");
 }
 ";
 
@@ -222,9 +221,6 @@ fn a_bind_into_the_locals_own_store_takes_the_view_op_and_every_other_shape_the_
         .arg("introspect")
         .arg(&path)
         .env("RUST_BACKTRACE", "0")
-        // `argument`'s `v = v[1..3]` rebinds a parameter, which `@FR-F-ParamNoAssign` refuses;
-        // the switch admits it until the rebind lowering and its `OpKeepRange` go together.
-        .env("LOFT_NO_VP_PARAM_ASSIGN", "1")
         .output()
         .expect("run loft introspect");
     let _ = fa::remove_dir_all(&root);
@@ -252,18 +248,10 @@ fn a_bind_into_the_locals_own_store_takes_the_view_op_and_every_other_shape_the_
         ir.contains("OpSliceView(") && ir.contains("OpSliceVector("),
         "n_appended: `+=` copies:\n{ir}"
     );
-    // A returned local is the caller's buffer, and an argument the caller's vector: neither
-    // store is the local's own, so the returned local copies.  The argument's `v = v[1..3]`
-    // is a slice of the vector itself and keeps its range in place (`OpKeepRange`); a
-    // foreign or locked store takes the copy form at run time (`vector_keep_range`).
+    // A returned local is the caller's buffer: not the local's own store, so it copies.
     let ir = ir_of(&dump, "n_returned");
     assert!(
         ir.contains("OpSliceVector(") && !ir.contains("OpSliceView("),
         "n_returned: the return buffer is not the local's own store:\n{ir}"
-    );
-    let ir = ir_of(&dump, "n_argument");
-    assert!(
-        ir.contains("OpKeepRange(v") && !ir.contains("___p390_tmp"),
-        "n_argument: the parameter keeps its own slice in place:\n{ir}"
     );
 }

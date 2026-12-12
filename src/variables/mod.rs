@@ -262,10 +262,6 @@ pub struct Variable {
     uses: u16,
     uses_at_write: u16,
     write_source: (u32, u32),
-    /// The pending write `write_source` names is a PARAMETER's incoming value, not an
-    /// assignment in the body (loft#1816): a plain parameter enters already written, so the
-    /// first `p = …` before any read of `p` throws the caller's value away unread.
-    incoming_seed: bool,
     /// `@FR-H-RefHome` — a stored reference in a holder declared in an enclosing block names a
     /// record of this store, so the store lives to the holder's block: store confinement and
     /// last-use reclaim leave it alone.  Set by `Parser::check_reshape_under_reference` from
@@ -279,8 +275,6 @@ pub struct Variable {
     /// Mentions counted in `uses` that were the TARGET of an `=` (loft#1816), which the lints
     /// do not count as reads; see [`Function::reads`].
     target_mentions: u16,
-    /// That was reported, so the end-of-function `never-read` does not say it again.
-    incoming_reported: bool,
     /// A user identifier names this variable (loft#1834): written in a signature or mentioned
     /// in a body.  The compiler's own temporaries are `_`-prefixed, and so may a user's name
     /// be (`_b` is the spelling the lints suggest for an unused one), so the prefix alone
@@ -937,7 +931,7 @@ pub struct Function {
     /// The dead-assignment lint's pending writes as each open loop found them (`start_loop`):
     /// a loop body may run zero times, so a write before the loop is never shown dead by one
     /// inside it, and the state comes back at `finish_loop` (loft#2676).
-    loop_writes: Vec<Vec<(u16, (u32, u32), bool)>>,
+    loop_writes: Vec<Vec<(u16, (u32, u32))>>,
     pub(crate) current_loop: u16,
     loops: Vec<Iterator>,
     variables: Vec<Variable>,
@@ -1405,11 +1399,9 @@ impl Function {
                 // codegen-irrelevant post-parse defaults (not stored):
                 source: (0, 0),
                 uses_at_write: 0,
-                incoming_seed: false,
                 ref_home: false,
                 place_buffer: false,
                 target_mentions: 0,
-                incoming_reported: false,
                 write_source: (0, 0),
                 nullable_line: 0,
                 blind_capture: false,
@@ -3137,43 +3129,6 @@ impl Function {
         if var.write_source != (0, 0)
             && var.reads() == var.uses_at_write
             && !var.captured
-            && var.incoming_seed
-        {
-            // loft#1816 — the PARAMETER's incoming value is replaced before anything read
-            // it: the same dead store as below, where the overwritten write is the call's.
-            // Replacing a plain parameter rebinds the local only (calls.md F-ParamRebind), so
-            // the caller's value was neither read nor changed.
-            let name = self.lint_name(var_nr).to_string();
-            lexer.to(var.write_source);
-            diagnostic!(
-                lexer,
-                Level::Warning,
-                code = "never-read",
-                "The value parameter '{}' receives is never read — an assignment replaces it \
-                 first, and the replacement stays in this function",
-                name,
-            );
-            lexer.fix_last(crate::diagnostics::Fix {
-                kind: crate::diagnostics::FixKind::Conditional,
-                title: format!("declare it `{name}: &…` so the assignment reaches the caller"),
-                condition: Some("the caller is meant to see the new value".to_string()),
-                edit: None,
-                concept: "reference",
-                concept_ref: "@F21",
-            });
-            lexer.fix_last(crate::diagnostics::Fix {
-                kind: crate::diagnostics::FixKind::Conditional,
-                title: format!("make `{name}` a local and drop the parameter"),
-                condition: Some("no caller needs to pass it".to_string()),
-                edit: None,
-                concept: "dead-code lint",
-                concept_ref: "@F100",
-            });
-            lexer.to(here);
-            self.variables[var_nr as usize].incoming_reported = true;
-        } else if var.write_source != (0, 0)
-            && var.reads() == var.uses_at_write
-            && !var.captured
             && !var.observed
         {
             // Variable was written before but not read since — dead assignment
@@ -3201,39 +3156,6 @@ impl Function {
         let var = &mut self.variables[var_nr as usize];
         var.uses_at_write = var.reads();
         var.write_source = here;
-        var.incoming_seed = false;
-    }
-
-    /// loft#1816 — a plain parameter enters the body already WRITTEN: the caller's value is
-    /// its first write, and a `p = …` before any read of `p` makes that write dead exactly as
-    /// a second `x = …` makes a local's first one dead.  Seeded at the body's start (pass 2),
-    /// so [`Self::track_write`] asks the same question of both.  A `&` parameter is exempt —
-    /// its assignment IS the caller's (F-ParamRef) — and so are the names `track_write`
-    /// itself skips.
-    /// Only the SIGNATURE's parameters of `d_nr` are seeded: a local promoted to a
-    /// return buffer is an argument too (calls.md F-Ret), and its incoming value is the
-    /// caller's empty place, there to be filled.
-    pub fn seed_incoming_writes(&mut self, data: &Data, d_nr: u32) {
-        for nr in 0..self.variables.len() {
-            let eligible = {
-                let var = &self.variables[nr];
-                let name = self.lint_name(nr as u16);
-                (var.argument || var.promoted_from != u16::MAX)
-                    && Self::declared_parameter(data, d_nr, name)
-                    && !name.starts_with('_')
-                    && !name.contains('#')
-                    && !var.const_binding
-                    && !var.value_const
-                    && (!var.caller_hidden_buf || var.promoted_from != u16::MAX)
-                    && !matches!(self.declared_type(nr as u16).base(), Type::RefVar(_))
-            };
-            if eligible {
-                let var = &mut self.variables[nr];
-                var.uses_at_write = var.reads();
-                var.write_source = var.source;
-                var.incoming_seed = true;
-            }
-        }
     }
 
     /// The type the author DECLARED for `v`: a promoted `text` shadow's is its parameter's.
@@ -3262,20 +3184,19 @@ impl Function {
     /// Save write-tracking state for all variables, then clear pending writes.
     /// Call before entering a branch — the branch should not see pre-branch writes
     /// as "unread" because the branch might not execute.
-    pub fn save_and_clear_write_state(&self) -> Vec<(u16, (u32, u32), bool)> {
+    pub fn save_and_clear_write_state(&self) -> Vec<(u16, (u32, u32))> {
         self.variables
             .iter()
-            .map(|v| (v.uses_at_write, v.write_source, v.incoming_seed))
+            .map(|v| (v.uses_at_write, v.write_source))
             .collect()
     }
 
     /// Restore write-tracking state for all variables (call after leaving a branch).
-    pub fn restore_write_state(&mut self, state: &[(u16, (u32, u32), bool)]) {
-        for (i, (uses_at_write, write_source, incoming_seed)) in state.iter().enumerate() {
+    pub fn restore_write_state(&mut self, state: &[(u16, (u32, u32))]) {
+        for (i, (uses_at_write, write_source)) in state.iter().enumerate() {
             if i < self.variables.len() {
                 self.variables[i].uses_at_write = *uses_at_write;
                 self.variables[i].write_source = *write_source;
-                self.variables[i].incoming_seed = *incoming_seed;
             }
         }
     }
@@ -3993,11 +3914,9 @@ impl Function {
             stack_pos: u16::MAX,
             uses: 1,
             uses_at_write: 0,
-            incoming_seed: false,
             ref_home: false,
             place_buffer: false,
             target_mentions: 0,
-            incoming_reported: false,
             user_named: false,
             user_appended: false,
             copy_bound: false,
@@ -4065,11 +3984,9 @@ impl Function {
             // asks a copy; the move is an optimisation).
             uses: self.variables[var as usize].uses,
             uses_at_write: self.variables[var as usize].uses_at_write,
-            incoming_seed: false,
             ref_home: false,
             place_buffer: false,
             target_mentions: 0,
-            incoming_reported: false,
             user_named: self.variables[var as usize].user_named,
             // A split is a second place: an append into the first wrote nothing here.
             user_appended: false,
@@ -4140,11 +4057,9 @@ impl Function {
             stack_pos: u16::MAX,
             uses: 1,
             uses_at_write: 0,
-            incoming_seed: false,
             ref_home: false,
             place_buffer: false,
             target_mentions: 0,
-            incoming_reported: false,
             user_named: false,
             user_appended: false,
             copy_bound: false,
@@ -4204,11 +4119,9 @@ impl Function {
             stack_pos: u16::MAX,
             uses: 1,
             uses_at_write: 0,
-            incoming_seed: false,
             ref_home: false,
             place_buffer: false,
             target_mentions: 0,
-            incoming_reported: false,
             user_named: false,
             user_appended: false,
             copy_bound: false,
@@ -5986,8 +5899,7 @@ impl Function {
 
     /// A parameter's last write that nothing reads afterwards — see `test_used`.
     fn unread_last_write(var: &Variable) -> bool {
-        !var.incoming_seed
-            && !var.caller_hidden_buf
+        !var.caller_hidden_buf
             && !matches!(var.type_def.base(), Type::RefVar(_))
             && var.write_source != (0, 0)
             && var.reads() == var.uses_at_write
@@ -6174,7 +6086,6 @@ impl Function {
             // interface implementation that answers without its receiver is correct as written.
             if var.reads() == 0
                 && !var.captured
-                && !var.incoming_reported
                 && (!var.argument || spelled != "self")
                 && data.def_nr(spelled) == u32::MAX
             {

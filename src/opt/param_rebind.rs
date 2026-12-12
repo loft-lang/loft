@@ -188,7 +188,7 @@ fn rebind_at(stmts: &[Value], at: usize, param: u16, wit: u16, cx: &Cx) -> Optio
 /// The rebind that ends with the DEFERRED release `stmts[at]`: `keep` takes the store `c` held,
 /// `c` is detached and given its value, and the release then reads the keep —
 /// `OpPutRef(k, c); OpInitRefSentinel(c); c = …; OpFreeRefIfDistinct(k, w)` — the order a value
-/// that reads `c`'s store needs (`rebind_local_heap_param`, `@FR-O-Detach`).  The keep is named
+/// that reads `c`'s store needs (`@FR-O-Detach`).  The keep is named
 /// nowhere else but its null init.  `c` names its new store after the release.
 fn deferred_at(stmts: &[Value], at: usize, param: u16, wit: u16, cx: &Cx) -> Option<(Rebind, u16)> {
     let Value::Call(g, a) = stmts.get(at)?.unspan() else {

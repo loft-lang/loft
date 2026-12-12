@@ -5594,9 +5594,8 @@ pub fn view_elision_bind(
     // An ARGUMENT outlives every local of the frame, so it can stand witness at the
     // local's scope exit; a value-const one is never written through in this frame
     // (`Const-Value`), so the view reads what the copy would have.  One that is
-    // ASSIGNED at all is rebound after entry — its only bind is the call — and would
-    // name a different store at the free (`v = other` copies into a fresh buffer), so
-    // it is declined outright rather than snapshotted.
+    // ASSIGNED at all would name a different store at the free, so it is declined
+    // outright rather than snapshotted (none is by `=`, which a parameter never takes).
     if base == u16::MAX
         || !function.is_argument(base)
         || !function.is_value_const(base)

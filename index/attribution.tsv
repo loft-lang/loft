@@ -116,7 +116,7 @@ selfhost/front/cells/a-store-lock-and-an-append-to-a-nullable-vector.loft	link	H
 selfhost/front/cells/a-struct-enum-field-written-whole.loft	link	H-Write	2026-11-26	struct-enum field overwritten three ways; area 16 6 25
 selfhost/front/cells/a-struct-enum-holding-itself-out-of-line.loft	link	T-Recursive,L-OutOfLine	2026-11-26	recursive expression enum evaluated: 7
 selfhost/front/cells/a-struct-enum-match-tail-copied-whole.loft	link	F-Ret,M-Expr	2026-11-26	struct enum returned from match tails; true true true
-selfhost/front/cells/a-struct-enum-parameter-rebound.loft	link	F-ParamRebind,C-Var	2026-11-26	struct-enum parameter rebinds; callers' {x:3} {y:100} unchanged
+selfhost/front/cells/a-struct-enum-parameter-rebound.loft	link	F-ParamNoAssign,B-Copy,C-Var	2026-12-12	a local bound to a struct-enum parameter rebinds; callers' {x:3} {y:100} unchanged
 selfhost/front/cells/a-struct-holding-itself-out-of-line.loft	link	T-Recursive,L-OutOfLine	2026-11-26	recursive Tree literal with omitted children summed: 15 2 8
 selfhost/front/cells/a-tail-viewing-a-local-is-bound-in-branches.loft	link	F-Ret	2026-11-26	vector tails that view locals; every call prints the viewed row
 selfhost/front/cells/a-text-function-ending-in-return-null.loft	link	F-Return,L-Null-Text	2026-11-26	text? functions returning null/values: - v2 lit lit - -
@@ -149,8 +149,8 @@ selfhost/front/cells/a-vector-of-tuples-with-narrow-members.loft	link	T-Record,L
 selfhost/front/cells/a-vector-of-u32.loft	link	L-Narrow,L-Narrow-Enc	2026-11-26	vector<u32> with values > 2^31: 7 4000000000 3 5 [...]
 selfhost/front/cells/a-vector-of-wide-literals.loft	link	I-Lit	2026-11-26	vectors of 64-bit literals: values print in full
 selfhost/front/cells/a-vector-parameter-of-records-nothing-else-defines.loft	attic		2026-11-26	its output is a constant `-`; `show` is never called, so nothing a rule states is observed (an elaboration-only check of type registration)
-selfhost/front/cells/a-vector-parameter-rebound-from-a-vector-then-grown.loft	link	F-ParamRebind	2026-11-26	vector param rebound then grown: 34 [1,2] [30,40,50]
-selfhost/front/cells/a-vector-parameter-rebound-from-a-vector.loft	link	F-ParamRebind	2026-11-26	vector param rebinds; callers' vectors print unchanged
+selfhost/front/cells/a-vector-parameter-rebound-from-a-vector-then-grown.loft	link	F-ParamNoAssign,B-Copy	2026-12-12	a local bound to a vector param rebound then grown: 36 [1,2] [30,40,50]
+selfhost/front/cells/a-vector-parameter-rebound-from-a-vector.loft	link	F-ParamNoAssign,B-Copy	2026-12-12	a local bound to a vector param rebinds; callers' vectors print unchanged
 selfhost/front/cells/an-append-through-a-link-to-a-hash.loft	link	B-Ref-Uniform,Col-Insert	2026-11-26	append through &hash param: 3 seven
 selfhost/front/cells/an-arm-answering-a-viewing-local-copies-it-into-the-buffer.loft	link	F-Ret	2026-11-26	vector if tail with a viewing local arm: [11,22,33] []
 selfhost/front/cells/an-assert-over-an-enum-converts-it.loft	link	E-Assert,E-Truthy-1	2026-11-26	assert over a FileResult; a false conversion would halt

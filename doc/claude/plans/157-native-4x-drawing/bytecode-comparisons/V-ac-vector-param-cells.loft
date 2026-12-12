@@ -22,8 +22,6 @@ fn sample(img: const vector<integer>, bw: integer, u: integer, v: integer) -> Sm
   c10 = img[v * bw + u + 1] ?? 0;
   Smp { a: (c00 ?? 0) as float, r: (c10 as float) * 0.5 }
 }
-// Rebinds its parameter by COPY: a store write, not admitted at all.
-fn rb_copy(img: vector<integer>, other: const vector<integer>, i: integer) -> integer { img = other; img[i] ?? 0 }
 // Pushes to its parameter: a growth, not admitted.
 fn grow(img: vector<integer>, x: integer) -> integer { img += [x]; len(img) }
 // A record parameter whose only inputs are headers: `c.data` indexed, nothing scalar.
@@ -50,9 +48,6 @@ fn tenth(x: float) -> integer { (x * 10.0) as integer }
 // v = 1, u = 0..3: c00 = img[3+u] = 4, 5, 6; c10 = img[4+u] = 5, 6, absent→0.
 // a + r = 4+2.5, 5+3, 6+0 = 20.5 → 205.
 fn k1() { br = brush(); t = 0.0; for u in 0..3 { s = sample(br.img, br.bw, u, 1); t += s.a + s.r; } println("k1 {tenth(t)}"); }
-// k2 — the callee REBINDS its parameter by copy: a store write, no twin, plain calls.
-// other = [10, 20, 30] → 60; br.img unchanged (the copy lands in the callee's own local).
-fn k2() { br = brush(); o = Brush { bw: 1, bh: 1, img: [10, 20, 30] }; s = 0; for i in 0..3 { s += rb_copy(br.img, o.img, i); } println("k2 {s} {len(br.img)}"); }
 // k3 — the callee PUSHES to its parameter: not admitted, and the loop hoists nothing.  Lengths 7, 8, 9 → 24; final 9.
 fn k3() { br = brush(); s = 0; for i in 0..3 { s += grow(br.img, i); } println("k3 {s} {len(br.img)}"); }
 // k4 — two different paths in one loop: two headers, two twin calls.
@@ -129,4 +124,4 @@ fn k19() { t = 0.0; for u in 0..3 { s = sample(mk(), 3, u, 0); t += s.a + s.r; }
 // stays the runtime's (not fusable).  [true, false, true] + absent → 2.
 fn k20() { f = Fg { flags: [true, false, true] }; s = 0; for i in 0..4 { s += flag(f.flags, i); } println("k20 {s}"); }
 
-fn main() { k1(); k2(); k3(); k4(); k5(); k6(); k7a(); k7b(); k8(); k9(); k10(); k11(); k12(); k13(); k14(); k15(); k16(); k17(); k18(); k19(); k20(); }
+fn main() { k1(); k3(); k4(); k5(); k6(); k7a(); k7b(); k8(); k9(); k10(); k11(); k12(); k13(); k14(); k15(); k16(); k17(); k18(); k19(); k20(); }

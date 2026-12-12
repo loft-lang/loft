@@ -7,8 +7,6 @@
 //! function: `p = …` is refused, whatever `p`'s type.  The refusal names both spellings that
 //! compile — a name of its own for the new value, which the caller does not see, or a `&`
 //! parameter, whose assignment replaces the caller's value.  `⊕=` and a write to a part stay.
-//!
-//! `LOFT_NO_VP_PARAM_ASSIGN=1` admits the assignment again (the first bisect step).
 
 use crate::data::Value;
 use crate::diagnostics::{Fix, FixKind, Level, diagnostic_format};
@@ -20,9 +18,7 @@ impl Parser {
     /// Is `op` on `v` the `=` this refusal answers?  The `const` write guard gives way to it,
     /// so a `const` parameter's `=` is told once.
     pub(crate) fn param_assign_refused(&self, v: u16, op: &str) -> bool {
-        op == "="
-            && !crate::env_once!(std::env::var_os("LOFT_NO_VP_PARAM_ASSIGN").is_some())
-            && self.vp_binder(v) == Some("param")
+        op == "=" && self.vp_binder(v) == Some("param")
     }
 
     pub(crate) fn refuse_param_assign(&mut self, to: &Value, pos: &Position) {

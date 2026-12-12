@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Gate E cell: a vector parameter given another vector takes a store of its own (vec_copy_needs_db's parameter leg), and grows there.
-// @FR-F-ParamRebind: `v = o` rebinds the parameter locally; the grown `v` leaves the caller's `a` and `b` unchanged.
-// Prints: 34 [1,2] [30,40,50]
+// Gate E cell: a local bound to a vector parameter, given another vector, takes a store of its own and grows there.
+// @FR-F-ParamNoAssign, @FR-B-Copy: the parameter is not assigned; the grown local leaves the caller's `a` and `b` unchanged.
+// Prints: 36 [1,2] [30,40,50]
 fn take(v: vector<integer>, o: vector<integer>) -> integer {
-  v = o;
-  v += [7];
-  v[0] + len(v)
+  l = v;
+  k = len(l);
+  l = o;
+  l += [7];
+  k + l[0] + len(l)
 }
 
 fn main() {

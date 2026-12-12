@@ -2110,8 +2110,8 @@ impl Parser {
     }
 
     /// @FR-F-ParamScalar / @FR-G-Mono — a generic's `p: T` is spelled as a reference to `T`'s
-    /// placeholder, so the template lowered `p = …` as a HEAP-parameter rebind: an entry
-    /// witness, a guarded release and a detach of `p` (`rebind_local_heap_param`).  That is
+    /// placeholder, so the template lowered a rebind of `p` as a HEAP-parameter rebind: an entry
+    /// witness, a guarded release and a detach of `p`.  That is
     /// the twin's answer for a record instance and the wrong one for any other: an `integer`
     /// or `float` instance was an internal error on the witness's slot, and a `text` one wrote
     /// the borrowed argument.  An instance whose parameter is not a heap type drops the

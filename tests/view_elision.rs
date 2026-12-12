@@ -8,7 +8,7 @@
 //! what changed: the local keeps its dep (a view), is bound by the plain delivery — no
 //! `OpBindOrCopy`, no `OpCopyRecord` — and is released by store identity against the
 //! argument at scope exit, so only the callee's per-execution minted store is ever freed
-//! through it.  A written local and a rebound base keep today's copy, and so does the
+//! through it.  A written local keeps today's copy, and so does the
 //! switch (`LOFT_NO_VIEW_ELISION=1`), which is what makes this test red on the build before
 //! the elision and on a build that lost it.  Read off `loft introspect`, the instrument the
 //! design was written on.
@@ -20,11 +20,9 @@ struct Pt { ptx: float, pty: float }
 fn ctrl(pts: const vector<Pt>, i: integer) -> Pt { ci = i; if ci < 0 { ci = 0; } pts[ci]? }
 fn c1(v: const vector<Pt>) -> float { a = ctrl(v, 1); a.ptx + a.pty }
 fn c5(v: const vector<Pt>) -> float { a = ctrl(v, 1); a.ptx = 9.0; a.ptx + v[1]?.ptx }
-fn c11(v: const vector<Pt>, other: const vector<Pt>) -> float { a = ctrl(v, 1); v = other; a.ptx + v[0]?.ptx }
 fn main() {
   v: vector<Pt> = [Pt{ptx: 1.0, pty: 2.0}, Pt{ptx: 3.0, pty: 5.0}];
-  w: vector<Pt> = [Pt{ptx: 20.0, pty: 30.0}];
-  println(\"{c1(v)} {c5(v)} {c11(v, w)}\");
+  println(\"{c1(v)} {c5(v)}\");
 }
 ";
 
@@ -36,10 +34,7 @@ fn introspect(src: &std::path::Path, env: &[(&str, &str)]) -> String {
     cmd.arg("introspect")
         .arg(src)
         .env("LOFT_TIMEOUT", "120")
-        .env("LOFT_NO_IR_VALUE_RECORD", "1")
-        // `c11`'s `v = other` rebinds a parameter, which `@FR-F-ParamNoAssign` refuses; the
-        // switch admits it until the rebind lowering is removed, with that cell.
-        .env("LOFT_NO_VP_PARAM_ASSIGN", "1");
+        .env("LOFT_NO_IR_VALUE_RECORD", "1");
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -105,14 +100,14 @@ fn a_read_only_local_keeps_the_view_and_is_freed_by_identity() {
 }
 
 #[test]
-fn a_written_local_and_a_rebound_base_keep_the_copy() {
+fn a_written_local_keeps_the_copy() {
     let src = write_probe("copy");
     let dump = introspect(&src, &[]);
-    for name in ["n_c5", "n_c11"] {
+    for name in ["n_c5"] {
         let ir = ir_of(&dump, name);
         assert!(
             ir.contains("OpFreeRef(a(1))") && !ir.contains("OpFreeRefIfDistinct(a(1)"),
-            "{name} must own a copy — its local is written, or its base is rebound:\n{ir}"
+            "{name} must own a copy — its local is written:\n{ir}"
         );
     }
     let _ = fa::remove_file(&src);
