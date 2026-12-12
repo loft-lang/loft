@@ -865,7 +865,11 @@ sweep releases nothing for it (`Scopes::moved_join_vars`): without that, each ke
 drop hook, and the ten functions the move reached rose from 143/234 deciders (IR/bytecode) to
 more; with it they fall to 119/205.  A local an earlier bind left viewing a parameter keeps that
 view through the move (`Parser::earlier_views`), so it stays a witnessed mixed local and is never
-renamed onto the return buffer — renamed, its first bind's record was freed twice.  The port
+renamed onto the return buffer — renamed, its first bind's record was freed twice.  A moved
+join answers a store of its own on every path, so it is no view to copy
+(`bind_lowering::binds_a_moved_join`, asked inside `answers_a_view_to_copy` by both writers):
+copied into a fresh store while the temps were reset, `m = lft(m) ?? N { … }` in a loop left
+the store the copy read with no owner.  The port
 carries every clause, loft#2698's temp-held view and loft#2737's owned-join chain (the flag on
 `??`, the rebind clearing, the return leg), which it had lacked, with it.  Guard:
 `H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind`.

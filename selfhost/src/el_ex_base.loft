@@ -3898,9 +3898,15 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
   }
+  // `@FR-E-Eq` (`Parser::call_op_as`): two different enums are never compared — their values
+  // are integers of the same range, so a candidate that takes both says nothing.
+  two_enums = len(types) == 2 && match types[0]! { TyEnum { n: f } => match types[1]! { TyEnum { n: s } => f != s, _ => false }, _ => false };
   for c in el::possible(e, "Op{rename(op)}") {
     r = call_nr(e, vars, c, list, types);
     if r != null {
+      if two_enums {
+        break;
+      }
       return r!;
     }
   }
