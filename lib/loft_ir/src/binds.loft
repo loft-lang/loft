@@ -2331,6 +2331,76 @@ fn stores_to(b: ir::Bundle, f: ir::Function, v: integer, n: ir::Node, in_loop: b
   c
 }
 
+// src/bind_lowering.rs fn witness_is_this_statements — can the store the compiler temporary
+// `w` holds reach `v` only through the bind `v = value`, and has that bind not run before in
+// this frame?  `w`'s store leaves its slot in one place only, that place is this bind, and no
+// loop encloses it (`sole_uses`).
+pub fn sole_witness(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value: ir::Node, w: integer) -> boolean {
+  if !in_range(f, w) || !is_compiler_generated(f, w) || f.variables[w]!.argument || is_captured(f, w) {
+    return false;
+  }
+  witness_uses(b, def(b, d).code[0] ?? ir::NdNull, w, v, -1, ir::NdNull, unspan_node(value), false, false) == 1
+}
+
+// An operator that takes the slot it works on as its first argument without handing the store on.
+fn keeps_slot(name: text) -> boolean {
+  name.starts_with("OpDatabase") || name.starts_with("OpFree") || name.starts_with("OpClear")
+    || name.starts_with("OpSet") || name.starts_with("OpInit") || name.starts_with("OpAppend")
+    || name == "OpDistinctStore" || name == "OpConvBoolFromRef" || name == "OpRefIsNull"
+}
+
+// src/bind_lowering.rs fn sole_uses, for one local: each place under `n` where `w`'s store
+// leaves its slot (any appearance but as the slot an operator works on) counts 1 when it is the
+// bind `v = value` outside every loop and 2 otherwise; stops counting at 2.
+fn witness_uses(b: ir::Bundle, n: ir::Node, w: integer, v: integer, bind_var: integer, bind_val: ir::Node, value: ir::Node, in_loop: boolean, slot: boolean) -> integer {
+  looped = in_loop || match n {
+    NdLoop { block: _ } => true,
+    NdIter { var: _, create: _, next: _, init: _ } => true,
+    _ => false,
+  };
+  here = bind_var == v && !looped && unspan_node(bind_val) == value;
+  esc = if here { 1 } else { 2 };
+  match n {
+    NdVar { n: x } => if x == w && !slot { esc } else { 0 },
+    NdSpan { pos: _, inner } => witness_uses(b, inner, w, v, bind_var, bind_val, value, looped, slot),
+    NdCall { def_nr, args } => {
+      keeps = keeps_slot(def(b, def_nr).name);
+      c = 0;
+      i = 0;
+      for a in args {
+        if c >= 2 {
+          return c;
+        }
+        c += witness_uses(b, a, w, v, bind_var, bind_val, value, looped, keeps && i == 0);
+        i += 1;
+      }
+      c
+    },
+    NdSet { var: x, inner } => witness_uses(b, inner, w, v, x, inner, value, looped, false),
+    _ => {
+      c = 0;
+      x = match n {
+        NdIter { var, create: _, next: _, init: _ } => var,
+        NdTupleGet { var, idx: _ } => var,
+        NdTuplePut { var, idx: _, inner: _ } => var,
+        NdFnRef { def_nr: _, var, t: _ } => var,
+        NdFnRefDnr { n: dn } => dn,
+        _ => -1,
+      };
+      if x == w {
+        c = esc;
+      }
+      for ch in children(n) {
+        if c >= 2 {
+          return c;
+        }
+        c += witness_uses(b, ch, w, v, bind_var, bind_val, value, looped, false);
+      }
+      c
+    }
+  }
+}
+
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
   f = b.data.definitions[d]!.variables;
   var = f.variables[v]!;
@@ -2359,6 +2429,12 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   } else if frees_displaced && !s1 {
     free = "pre";
     pre_witness = projection_container_var(b, value) ?? (buffer_w ?? -1);
+    // @PLN239 P3 S5 — a witness whose store reaches `v` only through this bind, which runs once
+    // per frame, never holds the displaced store: the free tests nothing.
+    if pre_witness >= 0 && env_variable("LOFT_NO_SOLE_WITNESS") == null
+      && sole_witness(b, d, f, v, value, pre_witness) {
+      pre_witness = -1;
+    }
     // @PLN239 P3 S5 — a slot bound once holds only its declaration's null here: the free that
     // goes first frees nothing.
     if env_variable("LOFT_NO_BOUND_ONCE") == null && bound_once(b, d, f, v) {
