@@ -9464,7 +9464,11 @@ fn main() {
             // @C200 — the host's own outcome, or a failed dependency's run, whichever ranks.
             loft::exit_code::worst(
                 exit_code,
-                if dep_fail == 0 { loft::exit_code::OK } else { loft::exit_code::RAN_AND_FAILED },
+                if dep_fail == 0 {
+                    loft::exit_code::OK
+                } else {
+                    loft::exit_code::RAN_AND_FAILED
+                },
             )
         } else {
             exit_code

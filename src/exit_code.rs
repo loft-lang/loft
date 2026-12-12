@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F48 — the `loft` CLI: the exit code a run, a check or a test run answers.
 //! The process exit codes of running, checking and testing a program (@C200).
 //!
 //! The code says which PHASE stopped the run, so a script or a CI job can tell "loft refused
