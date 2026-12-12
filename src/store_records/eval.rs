@@ -1821,9 +1821,8 @@ impl Run<'_> {
     ) {
         // `@FR-F-ParamRebind` — a visible parameter that still names the caller's store, rebound
         // to a value that cannot be that store: the guard (`OpFreeRefIfDistinct(old, new)`) is
-        // distinct on every path, so the stashed free releases the caller's store.  The rebind's
-        // own detach (`rebind_local_heap_param`) nulls the slot first; this is the rebind that
-        // lost it.  `LOFT_RECORDS_NO_STASHED_PARAM_END=1` leaves it unreported.
+        // distinct on every path, so the stashed free releases the caller's store.  A rebind's
+        // own detach nulls the slot first; this is the rebind that lost it.  `LOFT_RECORDS_NO_STASHED_PARAM_END=1` leaves it unreported.
         if old.len() == 1
             && let Some(Pt::Param(p)) = old.iter().next()
             && !bound.pts.contains(&Pt::Param(*p))

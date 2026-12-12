@@ -8058,10 +8058,6 @@ impl Parser {
         let mut list = Vec::new();
         let mut new_object = false;
         let mut in_place_var: Option<u16> = None;
-        // The parameter whose rebind this literal detaches IN PLACE: told to `parse_assign_op`
-        // (`rebind_lowered`) only once the in-place construction is kept, never by an attempt a
-        // retry abandons for a construction built apart.
-        let mut param_detached: Option<u16> = None;
         // The binding a literal rebinds through a construction temporary (`x = S { … }` on a
         // local that views, built into a `__ref_p2_N` and bound), and that temporary: after
         // the field loop, a literal that reads the binding takes `(O-Detach)`'s deferred
@@ -8229,46 +8225,9 @@ impl Parser {
                 }
                 self.data.set_referenced(td_nr, self.context, Value::Null);
                 let tp = i32::from(self.data.def(td_nr).known_type());
-                // @PLN87 P2.1 — whole-binding reassignment locality.
-                if !self.first_pass
-                    && self.vars.is_argument(*v_nr)
-                    && !self.vars.is_compiler_generated(*v_nr)
-                    && !self.is_hidden_param(*v_nr)
-                {
-                    // A user-visible heap PARAM's slot ALIASES the caller's value;
-                    // it does not own a store.  Reassigning it wholesale REBINDS
-                    // locally: free a PRIOR rebind store but never the caller's
-                    // original (`OpFreeRefIfDistinct` against the entry witness),
-                    // null the slot WITHOUT freeing (`OpInitRefSentinel`), then
-                    // `OpDatabase` allocates a FRESH store.  So `o = Obj{..}` no
-                    // longer mutates the caller — reference-default still
-                    // propagates field writes (`o.x = 9`); only whole-binding
-                    // reassignment is local.  The witness is stashed at function
-                    // entry and the rebound store freed at function exit (both in
-                    // `scopes::check`).  A `&`/RefVar param never reaches here
-                    // (`type_matches` is false for RefVar → temp + write-back,
-                    // P2.2, already correct).
-                    let orig = self.ensure_rebind_witness(*v_nr);
-                    list.push(self.cl(
-                        "OpFreeRefIfDistinct",
-                        &[Value::Var(*v_nr), Value::Var(orig)],
-                    ));
-                    list.push(self.cl("OpInitRefSentinel", &[Value::Var(*v_nr)]));
-                    // Enforces @FR-O-Detach: the detach lands AFTER the field initialisers
-                    // have been hoisted into temporaries, so a field that reads the parameter
-                    // (`p = S{x: p.x + 1}`) reads it while it is still intact.  Its twin for
-                    // every other right-hand side is `expressions.rs::rebind_local_heap_param`,
-                    // which lost that ordering and answered null (loft#1312).
-                    //
-                    // The literal builds IN PLACE, so the detach has to sit here, between
-                    // the construction's own ops.  Tell `parse_assign_op` — which carries
-                    // the same lowering for every OTHER right-hand side — that this
-                    // statement already has one (loft#1290).
-                    param_detached = Some(*v_nr);
-                    if crate::env_once!(std::env::var_os("LOFT_REBIND_FLAG_EARLY").is_some()) {
-                        self.rebind_lowered = *v_nr;
-                    }
-                } else if !self.vars.is_argument(*v_nr) {
+                // A parameter is never the target of `=` (`@FR-F-ParamNoAssign`): here only a
+                // local, or a compiler-generated argument, is rebound.
+                if !self.vars.is_argument(*v_nr) {
                     // A non-arg local OWNS its store; the `Set(Null)` lets the
                     // allocator reuse-or-fresh it in place (pre-existing).  A
                     // compiler-generated arg (NRVO hidden return-buffer) keeps the
@@ -8659,13 +8618,6 @@ impl Parser {
                 }
             }
         }
-        // The in-place construction is kept: its detach is in `list` (`param_detached`).  A
-        // retry above built the literal apart and returned without one, so the assignment's own
-        // lowering (`rebind_local_heap_param`) supplies it — left claimed, the rebind freed the
-        // caller's store (`LOFT_REBIND_FLAG_EARLY=1`).
-        if let Some(v) = param_detached {
-            self.rebind_lowered = v;
-        }
         // `@FR-O-Detach` — a literal rebinding `x` through its construction temporary `w`
         // re-inits `w` in place (`OpDatabase`'s reuse arm), which is the release of what `w`
         // held.  Once the statement has run, `x` names that record — on the next turn of a
@@ -8744,15 +8696,12 @@ impl Parser {
     }
 
     /// @C194 — is `v` a plain name that VIEWS a record living elsewhere, which a whole write
-    /// rebinds: the variable of a `for` being parsed, a pattern capture, a by-value parameter.
-    /// A `&` parameter writes its place, and a compiler-promoted return buffer is written in
-    /// place by contract (`Parser::is_hidden_param`).
+    /// rebinds: the variable of a `for` being parsed, or a pattern capture.  A parameter is none:
+    /// a by-value one is never the target of `=` (`@FR-F-ParamNoAssign`), a `&` one writes its
+    /// place, and a compiler-promoted return buffer is written in place by contract.
     fn rebinds_its_view(&self, v: u16) -> bool {
-        if v == u16::MAX || !self.vars.exists(v) {
+        if v == u16::MAX || !self.vars.exists(v) || self.vars.is_argument(v) {
             return false;
-        }
-        if self.vars.is_argument(v) {
-            return !matches!(self.vars.tp(v).base(), Type::RefVar(_)) && !self.is_hidden_param(v);
         }
         self.vars.is_active_loop_var(v) || self.vars.pattern_captures.contains(&v)
     }

@@ -5533,7 +5533,6 @@ use a separate collection or add after the loop"
         let f_type = declared_face.as_ref().unwrap_or(f_type);
         let group_parent = parent_tp.clone();
         let group_to = to.clone();
-        let already = std::mem::replace(&mut self.rebind_lowered, u16::MAX);
         let target = self.assign_target(to, op, var_nr);
         // Only a mention that was COUNTED can be taken back.
         let counted = target != u16::MAX && self.vars.reads(target) > 0;
@@ -5587,9 +5586,7 @@ use a separate collection or add after the loop"
             self.note_forward_bind(to, rhs);
         }
         self.note_late_call_join(op, to);
-        self.rebind_local_heap_param(code, op, to, var_nr);
         self.rebind_param_through_link(code, op, to, var_nr);
-        self.rebind_lowered = already;
         self.group_reindex_after_vector_write(code, &group_to, &group_parent);
         // @C118 — `r = null` on a vector LOCAL is a whole-value write of the ABSENT
         // collection, so it takes the whole-value route `r = []` takes — a fresh backing —
@@ -5716,160 +5713,12 @@ use a separate collection or add after the loop"
         }
     }
 
-    /// `(F-ParamRebind)` — a WHOLE-VALUE reassignment of a user-visible heap PARAMETER
-    /// rebinds LOCALLY, and the rule is about the BINDING, not about the right-hand side's
-    /// spelling: `p = other` is named in the rule's own text beside `p = [..]`.
-    ///
-    /// Only the struct-literal spelling had a lowering (@PLN87 P2.1, inside `parse_object`,
-    /// where a literal that builds IN PLACE needs its detach between the construction's own
-    /// ops).  Every other right-hand side reached codegen as a bare `Set`, which the
-    /// interpreter lowers to a deep copy INTO the record the parameter's slot names — the
-    /// caller's store — while `--native` reassigns its own by-value `DbRef` local.  So five
-    /// of six spellings wrote back to the caller on at least one backend, and three of them
-    /// disagreed between the two, against `ownership.md` `(O-NoDiverge)` (loft#1290).
-    ///
-    /// The lowering is P2.1's, wrapped around the finished statement: free a PRIOR rebind
-    /// store (never the caller's original — that is what the entry witness is for), detach
-    /// the slot WITHOUT freeing, and let the assignment mint into the emptied slot.
-    ///
-    /// A `&`/`RefVar` parameter is the opposite rule (`F-ParamRef` — write-back is what it
-    /// is FOR), a compiler-generated or hidden parameter is a return buffer whose in-place
-    /// write IS its purpose, and a field or element write is not a whole-binding
-    /// reassignment.  Vectors keep their own P2.4 route, which gives a rebound vector parameter
-    /// a fresh backing for a literal, a variable or a call (`vector_db_init`), but has nothing to
-    /// build for `null`: a vector parameter rebound to null takes this lowering, or the stashed
-    /// displaced free of a nullable bind released the caller's store (loft#2774).
-    ///
-    /// The shape test reads through `Optional`, because `τ?` and `τ` share sentinel storage
-    /// and a rebind of `p: St?` displaces a store exactly as `p: St` does.  It kept the
-    /// caller's VALUE either way — which is what made the gap easy to read as covered — while
-    /// the store the callee minted had no owner: forty calls, forty leaked records.  A
-    /// nullable parameter is still a parameter (loft#1295).
-    /// Is `code` the bind `var_nr = null` (the bare value or the null sentinel it lowers to)?
-    fn assigns_null(&self, code: &Value, var_nr: u16) -> bool {
-        matches!(code.unspan(), Value::Set(dst, rhs) if *dst == var_nr && match rhs.unspan() {
-            Value::Null => true,
-            Value::Call(d, a) => a.is_empty() && self.data.def(*d).name() == "OpNullRefSentinel",
-            _ => false,
-        })
-    }
-
-    fn rebind_local_heap_param(&mut self, code: &mut Value, op: &str, to: &Value, var_nr: u16) {
-        if self.first_pass
-            || op != "="
-            || var_nr == u16::MAX
-            || self.rebind_lowered == var_nr
-            || !matches!(to.unspan(), Value::Var(v) if *v == var_nr)
-            || !(matches!(
-                self.vars.tp(var_nr).base(),
-                Type::Reference(_, _) | Type::Enum(_, true, _)
-            ) || crate::parser::vectors::is_keyed(self.vars.tp(var_nr))
-                || (matches!(self.vars.tp(var_nr).base(), Type::Vector(..))
-                    && crate::keys::null_vector_param_detach()
-                    && self.assigns_null(code, var_nr)))
-            || !self.vars.is_argument(var_nr)
-            || self.vars.is_compiler_generated(var_nr)
-            || self.is_hidden_param(var_nr)
-        {
-            return;
-        }
-        // `p = p` is the identity (#330): the statement was erased and assigns nothing, so it
-        // displaces no store either.  Detaching the slot around it would leave the parameter
-        // holding the sentinel with no value put back — every later read answered `null`.
-        if matches!(code, Value::Insert(items) if items.is_empty()) {
-            return;
-        }
-        let orig = self.ensure_rebind_witness(var_nr);
-        let detach = self.cl("OpInitRefSentinel", &[Value::Var(var_nr)]);
-        let assign = std::mem::replace(code, Value::Null);
-        // Enforces @FR-O-Detach — the detach is sequenced AFTER every read of the binding by
-        // the value being assigned to it.  `free, detach, assign` is only correct while the
-        // RHS does not read `var_nr`: the detach sentinels the slot, so a RHS that reads it
-        // reads `null`.  Measured on `p = mk(p.a + 1)`, which answered `null` on BOTH backends
-        // with no diagnostic while `p = Big{a: p.a + 1, …}` answered correctly — the literal
-        // lowering in `objects.rs` is this same rule's other copy and hoists its field reads
-        // into temporaries before detaching (loft#1312).
-        //
-        // The hoist is what that copy does, spelled for an arbitrary RHS: evaluate into a temp
-        // while the binding is still intact, then detach, then adopt.  It is the compiler
-        // applying the workaround a user would write by hand (`t = mk(p.a + 1); p = t`), which
-        // is what makes the target shape a proven artifact rather than a guess.
-        //
-        // A read of the binding is also a read of a VIEW of it (`bl = match p { V { b } => b[0],
-        // … }; p = V { b: [bl] }`): the value copies through `bl` from the store the free is
-        // about to release, so the free-then-build order read freed bytes — a wrong answer on
-        // the interpreter.  `LOFT_NO_DETACH_VIEW_READS=1` asks the name alone.
-        if let Value::Set(dst, rhs) = &assign
-            && *dst == var_nr
-            && (rhs.reads_var(var_nr)
-                || (!crate::env_once!(std::env::var_os("LOFT_NO_DETACH_VIEW_READS").is_some())
-                    && self
-                        .vars
-                        .views_of(&[var_nr])
-                        .iter()
-                        .any(|w| rhs.reads_var(*w))))
-        {
-            // The hoisted value can itself be a view of the store: `cur = cur.next` hoists a
-            // reference INTO it, and the adopt copies through that reference — after the free,
-            // so a walk of a by-value parameter copied each node out of the one the previous
-            // turn had freed.  The hoist covers the reads of the binding, not the reads of its
-            // store; so the release is deferred past the assignment, as the rule allows: a keep
-            // names the store the binding held, and the release reads the keep once the binding
-            // names its copy.  `LOFT_NO_DEFERRED_REBIND_FREE=1` frees first.
-            let tp = self.vars.tp(var_nr).clone();
-            let hoisted = self.vars.work_refs(&tp, &mut self.lexer);
-            // The temporary owns or views what the value does: a view of the parameter's store
-            // (`cur.next!`) is not freed with the temporary, a fresh record (`bump(cur.next)`) is,
-            // once the adopt has copied it.  The parameter's own type said neither: its deps are
-            // whatever the last assignment parsed gave it — a view taken for an owner was freed
-            // twice, a fresh record taken for a view leaked.  `LOFT_NO_HOIST_VALUE_DEPS=1`.
-            if let Some(deps) = self.assign_value_deps.take()
-                && !crate::env_once!(std::env::var_os("LOFT_NO_HOIST_VALUE_DEPS").is_some())
-            {
-                let own = self.vars.tp(hoisted).without_deps();
-                self.vars.set_type(hoisted, own);
-                for d in deps {
-                    self.vars.depend(hoisted, d);
-                }
-            }
-            let eval = Value::Set(hoisted, rhs.clone());
-            let adopt = Value::Set(var_nr, Box::new(Value::Var(hoisted)));
-            if !crate::env_once!(std::env::var_os("LOFT_NO_DEFERRED_REBIND_FREE").is_some()) {
-                let keep = self.vars.work_refs(&tp, &mut self.lexer);
-                // The keep owns nothing: its init is the sentinel, its value the raw reference.
-                self.vars.set_skip_free(keep);
-                self.vars.mark_inline_ref(keep);
-                let init = Value::Set(keep, Box::new(Value::Null));
-                let stash = self.cl("OpPutRef", &[Value::Var(keep), Value::Var(var_nr)]);
-                // The rebind's one witness free, read through the keep after the adopt.
-                let release = self.rebind_free(keep, orig);
-                *code = Value::Insert(vec![eval, init, stash, detach, adopt, release]);
-                return;
-            }
-            let free = self.rebind_free(var_nr, orig);
-            *code = Value::Insert(vec![eval, free, detach, adopt]);
-            return;
-        }
-        let free = self.rebind_free(var_nr, orig);
-        *code = Value::Insert(vec![free, detach, assign]);
-    }
-
-    /// `@FR-O-Detach` — the free a rebind of a plain heap parameter performs: release the store
-    /// `held` names unless it is still the caller's, which the witness `orig` names.  One site
-    /// for both orders (before the assignment, or deferred past it through a keep), so the rebind
-    /// carries one witness test whichever it takes (@PLN239's parameter-rebind variant;
-    /// `opt::param_rebind` turns it into the owner form).
-    fn rebind_free(&mut self, held: u16, orig: u16) -> Value {
-        self.cl("OpFreeRefIfDistinct", &[Value::Var(held), Value::Var(orig)])
-    }
-
-    /// `@FR-F-ParamRebind`, `@FR-O-Complete` — a whole write through a `&` link to a PLAIN heap
-    /// parameter (`cur = &n; cur = N { … }`) rebinds the parameter as `n = N { … }` does: the
-    /// record lands in the parameter's slot, and the caller's store stays the caller's
-    /// (`Function::link_write_releases` declines that free — f6e294a27's use-after-free).  So
-    /// it takes [`Self::rebind_local_heap_param`]'s witness: the exit frees what the parameter
-    /// names unless it is still the caller's store, and a later write frees the earlier one
-    /// first.  Left out, every written record leaked.  A re-point of the link (`cur = &x`,
+    /// `@FR-O-Complete` — a whole write through a `&` link to a PLAIN heap parameter
+    /// (`cur = &n; cur = N { … }`) rebinds the parameter: the record lands in the parameter's
+    /// slot, and the caller's store stays the caller's (`Function::link_write_releases`
+    /// declines that free — f6e294a27's use-after-free).  So it takes the parameter's entry
+    /// witness (`ensure_rebind_witness`): the exit frees what the parameter names unless it is
+    /// still the caller's store, and a later write frees the earlier one first.  Left out, every written record leaked.  A re-point of the link (`cur = &x`,
     /// `cur = &cur.next`) writes nothing.  `LOFT_NO_LINK_PARAM_REBIND=1`.
     fn rebind_param_through_link(&mut self, code: &mut Value, op: &str, to: &Value, var_nr: u16) {
         if self.first_pass
@@ -6001,7 +5850,6 @@ use a separate collection or add after the loop"
         mut var_nr: u16,
         skip_validate: bool,
     ) -> Type {
-        self.assign_value_deps = None;
         // @PLN236 value-or-place census: `=` / `⊕=` on a binder.  A `&` parameter's `=` is
         // counted after its value is read, which says whether it re-points; one on a
         // closure's captured name at the lambda's exit.
@@ -7762,7 +7610,6 @@ use a separate collection or add after the loop"
         if let Type::Rewritten(tp) = s_type {
             s_type = *tp;
         }
-        self.assign_value_deps = Some(s_type.depend());
         // @FR-N-Store / @FR-N-Join — a bare `null` written to a LOCAL is the same store a `τ?`
         // is, and takes the same two arms the `τ?` takes further down: a DECLARED local keeps
         // its type and asks the store face (a warning at full width, the local then holds the

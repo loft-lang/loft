@@ -1150,56 +1150,6 @@ fn a_placed_call_from_a_par_arm_is_the_same_call() {
     }
 }
 
-/// A callee REBINDING its compound parameter (`v = []`) is not a write THROUGH
-/// it, and must stay invisible to the caller on both placements.
-///
-/// The distinction matters because arc B's copy-back exists precisely to carry
-/// writes home, and a marshal that copied the parameter's final binding back
-/// would turn a rebind into a mutation the caller never asked for — the mirror
-/// image of the bug the copy-back fixes.
-#[test]
-fn a_callee_rebinding_its_parameter_changes_nothing_either_way() {
-    let library = "pub struct P { pub x: integer, pub label: text }\n\
-                   pub fn replace_all(v: vector<P>) -> integer {\n\
-                   \x20   v = [];\n\
-                   \x20   for i in 0..3 { v += [P { x: i * 5, label: \"r{i}\" }]; }\n\
-                   \x20   len(v)\n\
-                   }\n\
-                   pub fn clear_it(v: vector<P>) -> integer {\n\
-                   \x20   v = [];\n\
-                   \x20   len(v)\n\
-                   }\n\
-                   pub fn make_v(n: integer) -> vector<P> {\n\
-                   \x20   out: vector<P> = [];\n\
-                   \x20   for i in 0..n { out += [P { x: i, label: \"e{i}\" }]; }\n\
-                   \x20   out\n\
-                   }\n";
-    let consumer = "use parity::*;\n\
-                    fn main() {\n\
-                    \x20   v = make_v(4);\n\
-                    \x20   println(\"replaced {replace_all(v)} {len(v)} {v[0].x} {v[3].label}\");\n\
-                    \x20   w = make_v(4);\n\
-                    \x20   println(\"cleared {clear_it(w)} {len(w)}\");\n\
-                    }\n";
-    // `v = []` rebinds a parameter, which `@FR-F-ParamNoAssign` refuses; the switch admits it
-    // until the rebind lowering is removed, with this test.
-    let (inproc, placed) = both_placements_env(
-        "rebind",
-        library,
-        consumer,
-        &[("LOFT_NO_VP_PARAM_ASSIGN", "1")],
-    );
-    assert_eq!(inproc.code, 0, "in-process run: {}", inproc.stderr);
-    assert_indistinguishable("a rebound parameter", &inproc, &placed);
-    for expect in ["replaced 3 4 0 e3", "cleared 0 4"] {
-        assert!(
-            inproc.stdout.contains(expect),
-            "expected {expect:?}, got {:?}",
-            inproc.stdout
-        );
-    }
-}
-
 /// @PLN119 arcs C+D — a worker killed with a COMPOUND value in flight, and the
 /// caller's own stores surviving it.
 ///
