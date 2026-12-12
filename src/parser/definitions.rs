@@ -9964,18 +9964,12 @@ impl Parser {
             );
             ops.push(self.drop_elements_loop(&field, n, &elem_tp, target));
         }
-        for (off, ftype, fd) in self.cascade_fields_for(Hook::Copy, t) {
+        for (off, ftype, fd, out_of_line) in self.cascade_fields_for(Hook::Copy, t) {
             let target = self.hook_cascade_nr(Hook::Copy, fd);
             if target == u32::MAX {
                 continue;
             }
-            let field = self.get_val(
-                &ftype,
-                false,
-                u32::from(off),
-                Value::Var(self_var),
-                u32::MAX,
-            );
+            let field = self.cascade_member(&ftype, off, self_var, out_of_line);
             // An absent member (a nullable field holding nothing) has no structure to fix up.
             let live = self.cl("OpConvBoolFromRef", std::slice::from_ref(&field));
             ops.push(v_if(live, Value::Call(target, vec![field]), Value::Null));
@@ -10039,7 +10033,18 @@ impl Parser {
                 match code {
                     Value::Block(bl) if matches!(bl.result.base(), Type::Void) => {
                         bl.operators.insert(0, first);
-                        bl.operators.push(last);
+                        // A cascade that ends releasing a child of its own type (released last
+                        // for `@FR-R-TailSelf`) marks THIS record released before it: the child
+                        // is a record of its own with its own bracket, and the self-call stays
+                        // the cascade's tail.
+                        let tail_self = matches!(bl.operators.last(), Some(Value::If(_, call, _))
+                            if matches!(call.unspan(), Value::Call(d, _) if *d == target));
+                        if tail_self {
+                            let at = bl.operators.len() - 1;
+                            bl.operators.insert(at, last);
+                        } else {
+                            bl.operators.push(last);
+                        }
                     }
                     _ => {
                         let body = std::mem::replace(code, Value::Null);
@@ -10857,18 +10862,21 @@ impl Parser {
     }
 
     /// The DIRECT struct fields a stage-B cascade releases: `(byte offset, read type, field
-    /// definition)` for each field whose own type owns a droppable, in declaration order.
+    /// definition, out of line)` for each field whose own type owns a droppable, in declaration
+    /// order.  An out-of-line field (`@FR-L-OutOfLine`: a nullable member on a size cycle, the
+    /// record's own type included) holds the number of a child record, read through
+    /// `out_of_line_read`; every other field holds its record in line at the offset.
     ///
     /// The inline sub-record kinds are [`Self::cascade_field_target`]'s; a collection field is
     /// stage E ([`Self::cascade_vectors`]). Between them they cover every member
     /// [`Data::type_owns_droppable`] follows, so `synth_drop_cascades` never declares a cascade
     /// it cannot fully fill — and never skips one it owed.
-    fn cascade_fields(&self, d_nr: u32) -> Vec<(u16, Type, u32)> {
+    fn cascade_fields(&self, d_nr: u32) -> Vec<(u16, Type, u32, bool)> {
         self.cascade_fields_for(Hook::Drop, d_nr)
     }
 
     /// [`Self::cascade_fields`] for either hook: the fields whose type `hook` reaches.
-    fn cascade_fields_for(&self, hook: Hook, d_nr: u32) -> Vec<(u16, Type, u32)> {
+    fn cascade_fields_for(&self, hook: Hook, d_nr: u32) -> Vec<(u16, Type, u32, bool)> {
         let kt = self.data.def(d_nr).known_type();
         let mut out = Vec::new();
         for a_nr in 0..self.data.def(d_nr).attributes().len() {
@@ -10905,15 +10913,18 @@ impl Parser {
             {
                 continue;
             }
-            if fd == d_nr || !self.hook_wants_def(hook, fd) {
-                continue; // a self-field cannot exist inline; skip defensively
+            // A member of the record's own type, or of a type that reaches it, is out of line
+            // (an inline one is refused as a size cycle), so the cascade follows it like any
+            // other member: `@FR-H-Drop` runs every member's hooks, a child of its own type too.
+            if !self.hook_wants_def(hook, fd) {
+                continue;
             }
             let name = self.data.attr_name(d_nr, a_nr);
             let off = self.database.position(kt, &name);
             if off == u16::MAX {
                 continue; // not laid out in this record — nothing to reach
             }
-            out.push((off, read_tp, fd));
+            out.push((off, read_tp, fd, self.data.field_is_out_of_line(d_nr, a_nr)));
         }
         out
     }
@@ -11413,6 +11424,22 @@ impl Parser {
         self.finish_drop_cascade(c_nr, ops, outer_vars, outer_context);
     }
 
+    /// The record a cascade member names: read in line at `off`, or for an out-of-line member
+    /// (`@FR-L-OutOfLine`) the child record its number names — null where there is no child,
+    /// which the cascade's liveness guard reads as an absent member.
+    fn cascade_member(
+        &mut self,
+        ftype: &Type,
+        off: u16,
+        self_var: u16,
+        out_of_line: bool,
+    ) -> Value {
+        if out_of_line {
+            return self.out_of_line_read(ftype, u32::from(off), Value::Var(self_var));
+        }
+        self.get_val(ftype, false, u32::from(off), Value::Var(self_var), u32::MAX)
+    }
+
     /// The releases of `t`'s embedded and pointer record fields, last declared first: each
     /// field's cascade, guarded on the field being written — and in an except cascade (`path`),
     /// less the member the path names, through the except of a record it runs through.
@@ -11423,18 +11450,18 @@ impl Parser {
         path: Option<(u16, u16, u16)>,
         ops: &mut Vec<Value>,
     ) {
-        for (off, ftype, fd) in self.cascade_fields(t).into_iter().rev() {
+        // A child of the record's own type is released LAST of the members (`(H-Drop)` runs the
+        // record's hook and then its members', in no order among them): the self-call is then
+        // the cascade's tail, which `@FR-R-TailSelf` makes a jump, so a list of any length
+        // releases with no frame per link.
+        let mut fields: Vec<_> = self.cascade_fields(t).into_iter().rev().collect();
+        fields.sort_by_key(|(_, _, fd, out_of_line)| *out_of_line && *fd == t);
+        for (off, ftype, fd, out_of_line) in fields {
             let target = self.data.drop_cascade_nr(fd);
             if target == u32::MAX {
                 continue;
             }
-            let field = self.get_val(
-                &ftype,
-                false,
-                u32::from(off),
-                Value::Var(self_var),
-                u32::MAX,
-            );
+            let field = self.cascade_member(&ftype, off, self_var, out_of_line);
             // Guarded for the same reason the scope-exit call is: the free is null-tolerant
             // and a drop is not, so a field on a record that was never written must not run
             // the author's release against a record that does not exist.

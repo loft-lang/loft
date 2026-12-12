@@ -2477,7 +2477,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     // An update of the record (`left: Tree { key: 7, ..t }`) is built apart in its own work ref
     // (`update_value`) and copied in, as `parse_object_update` answers it in Rust.
     if same && match xc { NdBlock { block: ob } => ob[0].name == "Object", _ => false } {
-      return el::cl(e, "OpSetChildRec", [field, x.code, k]);
+      return given_to_child(e, field, kt, x.code);
     }
     // (An unwrapped local, `inner!` — the `ncr` block checking it present and answering it —
     // is set as the child as the local itself is.)
@@ -2535,7 +2535,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     }
   }
   if !plain {
-    return el::cl(e, "OpSetChildRec", [field, x.code, k]);
+    return given_to_child(e, field, kt, x.code);
   }
   ops: vector<ir::Node> = [];
   for op in bl.operators {
@@ -2547,6 +2547,18 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   }
   el_vars::set_skip_free(vars, w, "literal_in_child");
   ir::NdInsert { items: ops }
+}
+
+// `literal_given_to_child` (`@FR-H-DropOnce`): a literal built in a store of its own is MOVED
+// into the child: copied with its store freed (the type's 32768 bit) and its work variable reset
+// raw, so the record is released once, as the child, through the host's cascade.
+// `LOFT_NO_CHILD_LITERAL_MOVE=1` keeps the work variable's store.
+fn given_to_child(e: el::El, field: ir::Node, kt: integer, code: ir::Node) -> ir::Node {
+  w = match el_ir::unspan(code) { NdBlock { block } => if block[0].name == "Object" { match el_ir::unspan(el_ir::last(block[0].operators)) { NdVar { n } => n, _ => -1 } } else { -1 }, _ => -1 };
+  if w < 0 || kt <= 0 || env_variable("LOFT_NO_CHILD_LITERAL_MOVE") != null {
+    return el::cl(e, "OpSetChildRec", [field, code, ir::NdInt { n: kt }]);
+  }
+  ir::NdInsert { items: [el::cl(e, "OpSetChildRec", [field, code, ir::NdInt { n: kt + 32768 }]), el::cl(e, "OpInitRefSentinel", [ir::NdVar { n: w }])] }
 }
 
 // `Parser::write_back_call`, or null where `call` is no call of a function that answers a

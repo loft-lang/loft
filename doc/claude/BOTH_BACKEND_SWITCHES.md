@@ -66,6 +66,13 @@ the source is ZEROED so the next turn's clear and the callee's refill find an em
 tmp`) a deep copy — with it off, `y` is given up to `x`, the stores exchanged.  It is the first
 bisect step for a wrong or emptied vector after such a rebind; `LOFT_TRACE_PLACE=1` names each
 decision (`[take-local]`).
+**`LOFT_NO_CHILD_LITERAL_MOVE=1`** (`@FR-H-DropOnce` over `@FR-L-OutOfLine`, parse time, BOTH
+backends) keeps a record literal built in a store of its own when it is written into an
+out-of-line field (`n.next = N { … }`, a cycle member's literal): the field gets a copy and the
+literal's store lives to the function's end, so its hooks run a second time there.  With it off,
+the literal is moved into the child record (`OpSetChildRec` with `COPY_FREE_SOURCE`) and its work
+variable reset.  The bisect step for a drop hook that runs twice on a recursive type; a
+correctness switch, the falsifier of the `2890-…` cell.
 **`LOFT_NO_REBIND_DETACH=1`** (`@FR-O-Detach`, parse time, BOTH backends) re-initialises a
 record literal's construction temporary in place again when the literal rebinds a local that
 views (`x = v[i]` before it, `x = S { …, f: x }` in a loop the local was bound outside of) —

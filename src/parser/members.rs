@@ -730,6 +730,42 @@ impl Parser {
         Some(Value::Insert(ops))
     }
 
+    /// `@FR-H-DropOnce` — a literal built in a store of its own (one [`Self::literal_in_child`]
+    /// cannot build in place: it holds a nested literal or reads a record) is MOVED into the
+    /// child: `OpSetChildRec` copies it and frees its store (`COPY_FREE_SOURCE`), and the work
+    /// variable is reset, so the record is released once, as the child, through the host's
+    /// cascade.  Kept, the work variable's own end ran the literal's hooks a second time, on a
+    /// record no name reaches.  `LOFT_NO_CHILD_LITERAL_MOVE=1` keeps the work variable's store.
+    fn literal_given_to_child(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
+        if self.first_pass
+            || kt <= 0
+            || crate::env_once!(std::env::var_os("LOFT_NO_CHILD_LITERAL_MOVE").is_some())
+        {
+            return None;
+        }
+        let Value::Block(bl) = val.unspan() else {
+            return None;
+        };
+        if bl.name != "Object" {
+            return None;
+        }
+        let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan) else {
+            return None;
+        };
+        let w = *w;
+        let set = self.cl(
+            "OpSetChildRec",
+            &[
+                field.clone(),
+                val.clone(),
+                Value::Int(kt | i32::from(crate::keys::COPY_FREE_SOURCE)),
+            ],
+        );
+        // A raw reset: the store is the child's now, so nothing is displaced.
+        let reset = self.cl("OpInitRefSentinel", &[Value::Var(w)]);
+        Some(Value::Insert(vec![set, reset]))
+    }
+
     /// `@FR-B-OutOfLine` — write `val` into the out-of-line field at `field` (content row
     /// `kt`): `OpSetChildRec`, which copies the value into the host's store (in place over a
     /// present child) or releases the child for a null.  A call's returned store is given up
@@ -746,6 +782,9 @@ impl Parser {
         }
         if let Some(built) = self.literal_in_child(&field, kt, val) {
             return built;
+        }
+        if let Some(given) = self.literal_given_to_child(&field, kt, val) {
+            return given;
         }
         let source = if self.is_null_source(val) {
             self.note_slot_nulled(&field);
