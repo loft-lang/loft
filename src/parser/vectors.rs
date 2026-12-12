@@ -2925,8 +2925,8 @@ or build a local and use that."
                 // store it shares: the variable stays its frame's own (`Parser::capture_storage`).
                 let attr_tp = self.data.attr_type(closure_rec_d, aid);
                 let inline_copy = self.inline_value_capture(&attr_tp);
-                let inline_nullable = match attr_tp {
-                    Type::Enum(syn, true, _) if inline_copy => Some(syn),
+                let inline_nullable = match attr_tp.base() {
+                    Type::Enum(syn, true, _) if inline_copy => Some(*syn),
                     _ => None,
                 };
                 if v_nr != u16::MAX && !inline_copy {
@@ -3052,7 +3052,7 @@ or build a local and use that."
                         // A slot relayed from the enclosing lambda's record is that record's
                         // tagged slot: copied whole, tag and payload.
                         let relayed_slot = self.relayed_capture_attr(&cap_name).is_some_and(
-                            |(rec, fnr)| matches!(self.data.attr_type(rec, fnr), Type::Enum(s, true, _) if s == syn),
+                            |(rec, fnr)| matches!(self.data.attr_type(rec, fnr).base(), Type::Enum(s, true, _) if *s == syn),
                         );
                         if relayed_slot {
                             alloc_steps
@@ -4102,7 +4102,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // definition that binds the name.
             let linked = self.capture_owner.get(name).is_some_and(|&o| {
                 let a = self.data.attr(o, name);
-                a != usize::MAX && matches!(self.data.attr_type(o, a), Type::RefVar(_))
+                a != usize::MAX && matches!(self.data.attr_type(o, a).base(), Type::RefVar(_))
             });
             if value_struct
                 && !written.contains(name)

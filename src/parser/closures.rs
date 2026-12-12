@@ -1344,7 +1344,8 @@ impl Parser {
     /// held INLINE: the record's own copy (`Reference` with no deps), or the tagged slot of a
     /// `V?` (`__nullable<V>`)?  A shared capture is a `Reference` with the share marker.
     pub(crate) fn inline_value_capture(&self, tp: &Type) -> bool {
-        match tp {
+        // `@FR-N-Shape`: a `τ?` is τ's own layout, so the wrapper is peeled first.
+        match tp.base() {
             Type::Enum(syn, true, _) => self
                 .nullable_payload_struct(*syn)
                 .is_some_and(|d| self.data.is_value_struct(d)),
