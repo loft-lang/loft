@@ -714,6 +714,26 @@ only the Rust writer cutting, 9419.  `lower::set_again` takes the same choice.  
 the 20 programs that changed most passes the same 16 (4 known failing) with the cut on and off.
 `LOFT_NO_FRESH_STASH_FREE=1`.
 
+On main d80d3f343c with suite pin 4beded58 the corpus counts 7044 IR and 9374 bytecode store
+tests.  The stash classes left: 602, of which 528 at a plain bind (R3).  Next the nullable
+local stashed only for its null (`stash_for_null_only`): the value reads neither the local nor a
+view of it and may not alias it, so it cannot name the stash, and with no owner, entry or
+buffer witness that could hold it the free after the bind is plain (`ReBind::stash_distinct`,
+read by the bytecode writer at R3).  Bytecode store tests 9374 → 9305 (the 69 of that class with
+no buffer witness; those with one reach the bind from a loop or another use).  The suite passes on
+both backends; poison and strict fail only the two `@STORE_LIMIT` cells; `own_sweep` is CLEAN on
+ownership, binding, heap, calls, closures and rewrites.  Sabotage control: dropping the reads,
+view and alias conditions fails 39 cells (41 under poison).  The checker models the cut: the
+records end every store a plain free's stash names, and the shapes free the old node where the
+value can be that store, that is where it reads the local or the records ended a store it
+names.  A loop's mints at one site share one node, so a fresh literal there would otherwise read
+as freeing itself.  With that, the sabotage is CAUGHT in 30 runs and MISSES none; the
+records alone missed `x = w(x)`, whose callee answers its parameter while the records model
+the answer as a store of its own.  The port: `binds::stash_distinct`, asked by `bgen_set`'s R3
+branch.  The loft writer writes the same 9615 functions with the cut on and off, 9570 with only
+the port cutting.  lil_check over the 20 programs that changed most passes the same 15 (5 known
+failing) with the cut on and off.  `LOFT_NO_STASH_DISTINCT=1`.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

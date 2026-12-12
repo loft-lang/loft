@@ -568,6 +568,14 @@ plain `OpFreeRef` (`released_binds`; a stash only at a plain bind; `LOFT_NO_RELE
 vector's, keyed or tuple null bind mints a store.  A free's witness goes where it is a temporary
 whose store reaches the local only through that bind, outside every loop (`sole_uses`): it cannot
 hold the displaced store, so the free is plain (`LOFT_NO_SOLE_WITNESS=1` keeps the test).
+A stashed free goes plain where the value can never name the stash.  After a copy arm (R2c,
+R2d) with no entry or buffer witness, the local holds a store minted while the stash was held,
+or null (`Codegen::free_stashed_after_copy`, a bytecode-writer choice; `LOFT_NO_FRESH_STASH_FREE=1`).
+At a plain bind of a nullable local stashed only for its null, the value reads neither the local
+nor a view of it, may not alias it, and no witness can hold the stash (`ReBind::stash_distinct`;
+`LOFT_NO_STASH_DISTINCT=1`).  The records end every store such a free's stash names, and the
+shapes free the old node where the value can be that store (it reads the local, or the records
+ended a store it names), so a plain free the value does name reads as a use after end.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member
