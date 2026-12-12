@@ -25,6 +25,7 @@ use el_ex_assign;
 use el_ex_call;
 use el_ex_null;
 use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_bind;
@@ -588,17 +589,17 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // (At the body's tail, before any arm settled the match, the function's declared vector
         // result is the expectation: `-> vector<integer> { match k { 0 => [], _ => [k] } }`.)
         eexp = expected;
-        if body != null && !(el_types::base(eexp) is TyVector) && el_types::base(vars.arm_expect) is TyVector && el_ex_pattern::syntax_tail_empty(e, body!) {
+        if body != null && !(el_types::base(eexp) is TyVector) && el_types::base(vars.arm_expect) is TyVector && el_ex_literal::syntax_tail_empty(e, body!) {
           eexp = el_types::without_deps(el_types::base(vars.arm_expect));
         }
-        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_pattern::syntax_tail_empty(e, body!) {
+        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_literal::syntax_tail_empty(e, body!) {
           dret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
           if el_types::base(dret) is TyVector {
             eexp = el_types::without_deps(el_types::base(dret));
           }
         }
-        if body != null && el_types::base(eexp) is TyVector && el_ex_pattern::syntax_tail_empty(e, body!) {
-          b = el_ex_pattern::empty_arm(e, vars, b, eexp, ir::TyVoid, syn: body!);
+        if body != null && el_types::base(eexp) is TyVector && el_ex_literal::syntax_tail_empty(e, body!) {
+          b = el_ex_literal::empty_arm(e, vars, b, eexp, ir::TyVoid, syn: body!);
         }
         // The bindings' spellings name what they named before the arm.
         for al in rev(aliases) {
@@ -1764,7 +1765,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     pos = el::pos_at(e, at);
     append = el_ir::v_block([
       el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: buf }, vk, ir::NdInt { n: 65535 }])),
-      if rec_enum { el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }]) } else { el_ex_pattern::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv }) },
+      if rec_enum { el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }]) } else { el_ex_literal::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv }) },
       el::cl(e, "OpFinishRecord", [ir::NdVar { n: buf }, ir::NdVar { n: elm }, vk, ir::NdInt { n: 65535 }])
     ], ir::TyVoid, "stream append");
     stop = el::cl(e, "n_panic", [ir::NdText { s: "a `match` over an iterator read more than 1000000 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }]);
@@ -2300,8 +2301,8 @@ fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::T
   codes: vector<ir::Node> = [];
   for a in out {
     c = el_ir::unspan(a.code);
-    if el_ex_pattern::is_empty_literal(c) {
-      c = el_ir::unspan(el_ex_pattern::empty_literal_to(e, vars, vt));
+    if el_ex_literal::is_empty_literal(c) {
+      c = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, vt));
     }
     codes += [c];
   }
@@ -2327,7 +2328,7 @@ fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::T
     if el_ex_assign::copied_place(e, last) {
       el_vars::mark_copy_bound(vars, r, "lower_vec_copy_bind");
     }
-    st = el_ex_pattern::literal_store(e, vars, r, rows!);
+    st = el_ex_literal::literal_store(e, vars, r, rows!);
     if rdb < 0 {
       rdb = len(vars.vars) - 1;
       for sv in st {
@@ -2369,8 +2370,8 @@ fn buffer_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::Type
   for a in out[1..] {
     code = el_ir::unspan(a.code);
     // (An untyped `[]` arm is the vector's empty literal, built in a store of its own.)
-    if el_ex_pattern::is_empty_literal(code) {
-      code = el_ir::unspan(el_ex_pattern::empty_literal_to(e, vars, ir::TyVector { inner: el_types::without_deps(elm), dep: [] }));
+    if el_ex_literal::is_empty_literal(code) {
+      code = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, ir::TyVector { inner: el_types::without_deps(elm), dep: [] }));
     }
     match code {
       NdBlock { block } => {
@@ -2650,7 +2651,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
           rows = el_ex_base::VecRows { main_def: rmd, main_known: el::def(e, rmd).known_type, vec_known: rvk };
         } else {
           rows = el_ex_base::vector_rows(e, rt, el0, false);
-          el_ex_pattern::vector_of(e, rt);
+          el_ex_literal::vector_of(e, rt);
         }
         rnow = el_ex_base::field_get(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! });
         if rows == null || ocall == null || rnow == null {

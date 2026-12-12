@@ -29,7 +29,8 @@ use el_ex_null;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_link;
-use el_ex_pattern;
+use el_ex_literal;
+use el_ex_for;
 use el_ex_vector;
 use el_ex_name;
 use el_ex_walk;
@@ -588,7 +589,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   before_pf_wt = len(pfv.work_texts);
   code = resolve_pending_formats(e, pfv, code, h, bound);
   code = resolve_pending_absent(e, code, h, bound);
-  code = el_ex_pattern::resolve_pending_fields(e, pfv, code, h, bound);
+  code = el_ex_for::resolve_pending_fields(e, pfv, code, h, bound);
   code = el_ex_name::resolve_pending_reflection(e, code, h, bound);
   if len(pfv.work_texts) > before_pf_wt {
     code = match code {
@@ -1569,7 +1570,7 @@ pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) ->
   match el_types::base(t) {
     TyInteger { spec } => {
       if ((t is TyOptional) && el_types::narrow_width(spec) > 0) || el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {
-        return el_ex_pattern::elem_write(e, t, at, src);
+        return el_ex_literal::elem_write(e, t, at, src);
       }
       // (`narrow_elm_write`: a one-byte element stores `val - min`, a four-byte signed one its
       // two's complement.)
@@ -2833,7 +2834,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // parameter's hint — its `_vec_N` and `_elm_N` minted there.)
     // (An empty `[]` given a KEYED parameter is that collection, empty, in a `__kvb_N` of its own —
     // `parse_vector` under the parameter's keyed type, on both passes.)
-    if el_ex_pattern::is_empty_literal(arg) && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) {
+    if el_ex_literal::is_empty_literal(arg) && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) {
       if !starts_with(el::def(e, d).name, "i_") {
         kas = empty_arg_syntax(e, vars, a#index, a.name);
         if kas >= 0 {
@@ -2857,8 +2858,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         continue;
       }
     }
-    if e.first_pass && el_ex_pattern::is_empty_literal(arg) && el_types::base(pt) is TyVector && !el_types::is_unknown(pt) {
-      conv += [el_ex_pattern::empty_literal_to(e, vars, el_types::base(pt), lit: empty_arg_syntax(e, vars, a#index, a.name))];
+    if e.first_pass && el_ex_literal::is_empty_literal(arg) && el_types::base(pt) is TyVector && !el_types::is_unknown(pt) {
+      conv += [el_ex_literal::empty_literal_to(e, vars, el_types::base(pt), lit: empty_arg_syntax(e, vars, a#index, a.name))];
       continue;
     }
     // Pass 1 converts nothing: an argument it could not type yet is taken as it is, so the
@@ -2902,12 +2903,12 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     // An untyped `[]` is built as the parameter's vector (`convert`'s empty-literal arm; at a
     // generic monomorph's parameter, `call_args`'s `empty_vector_arg` with no `_elm_N`).
-    if el_ex_pattern::is_empty_literal(arg) && el_types::base(pt) is TyVector {
+    if el_ex_literal::is_empty_literal(arg) && el_types::base(pt) is TyVector {
       if starts_with(el::def(e, d).name, "i_") {
-        ev_blk = el_ex_pattern::empty_literal_to(e, vars, el_types::base(pt), elm: false);
+        ev_blk = el_ex_literal::empty_literal_to(e, vars, el_types::base(pt), elm: false);
         conv += [match ev_blk { NdBlock { block: evb } => { ev0 = evb[0]; ev0.name = "empty_vector_arg"; ev0.result = [el_types::without_deps(el_types::base(pt))]; ir::NdBlock { block: [ev0] } }, _ => ev_blk }];
       } else {
-        conv += [el_ex_pattern::empty_literal_to(e, vars, el_types::base(pt))];
+        conv += [el_ex_literal::empty_literal_to(e, vars, el_types::base(pt))];
       }
       continue;
     }
@@ -3340,7 +3341,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   // (A vector literal as the LEFT operand of `==` / `!=` has no context naming its element:
   // its element temp keeps the bare reference it was minted with, `unique_elm_var`.)
   left_lit = (op == "==" || op == "!=") && match e.p.nodes[l] { SVecLit { items: lli } => len(lli) > 0, _ => false };
-  a = if left_lit { el_ex_pattern::vector_value(e, vars, l, hinted: false).x } else { el_ex_assign::expression(e, vars, l) };
+  a = if left_lit { el_ex_literal::vector_value(e, vars, l, hinted: false).x } else { el_ex_assign::expression(e, vars, l) };
   // The right operand is read in the left's context (`parse_operators`' `parent_tp`): a vector
   // literal there knows its element.
   match el_types::base(a.tp) {
@@ -3683,7 +3684,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // subject's type, `keyed_literal`.)
   kdef = match e.p.nodes[r] { SVecLit { items: kits } => if len(kits) > 0 && keyed_kind(el_types::base(x.tp)) { el_ex_vector::keyed_literal(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { null }, _ => null };
   d = if kdef != null { kdef! } else { match e.p.nodes[r] {
-    SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_pattern::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
+    SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_literal::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
     _ => el_ex_assign::expression(e, vars, r)
   } };
   // (The first pass builds a literal default's value into a `_vec_N` whose code it leaves out;
@@ -3698,7 +3699,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   // `build_null_coalesce_default` reads the default against the subject's type: an untyped
   // `[]` is the subject's empty vector, built there.
-  if el_ex_pattern::is_empty_literal(d.code) && el_types::base(x.tp) is TyVector {
+  if el_ex_literal::is_empty_literal(d.code) && el_types::base(x.tp) is TyVector {
     vt = el_types::without_deps(el_types::base(x.tp));
     // `parse_vector` reads the `[]` against the subject's element: a vector type the program has
     // not made yet is made there, at the `]` (`vector_def`).
@@ -3714,7 +3715,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     // there, in source order.
     // (Rust's first pass reads the `[]` — its `_vec_N` minted — before it holds the subject in
     // `__ncc_N`: the literal's buffer is minted here on the first pass too, its code unused.)
-    lit = el_ex_pattern::empty_literal_to(e, vars, vt, borrows: []);
+    lit = el_ex_literal::empty_literal_to(e, vars, vt, borrows: []);
     d = ex(if e.first_pass && !fresh_native_call(e, x.code) { ir::NdNull } else { lit }, vt);
     // (`build_null_coalesce_default_inner` decides the literal's flags on the first pass too, on
     // that pass's subject type — the flags are cumulative: a subject that borrows nothing yet
@@ -3725,7 +3726,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   // A keyed subject's `[]` is that collection, empty, in a `__kvb_N` of its own (`parse_vector`'s
   // keyed arm against the subject's type): nulled at the head, given its store.
-  if el_ex_pattern::is_empty_literal(d.code) && keyed_kind(el_types::base(x.tp)) && !(el_types::base(x.tp) is TyVector) {
+  if el_ex_literal::is_empty_literal(d.code) && keyed_kind(el_types::base(x.tp)) && !(el_types::base(x.tp) is TyVector) {
     kct = el_types::without_deps(el_types::base(x.tp));
     kvb = el_vars::create_unique(vars, "_kvb", kct);
     // (`parse_vector`'s keyed arm mints the literal's element too, on both passes.)
@@ -3738,7 +3739,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
       d = ex(el_ir::v_block([el_ir::v_set(kvb, ir::NdNull), el::cl(e, "OpDatabase", [kw, ir::NdInt { n: el_schema::keyed_type(e, kct) }]), kw], kct, "Vector"), kct);
     }
   }
-  if el_ex_pattern::is_empty_literal(d.code) {
+  if el_ex_literal::is_empty_literal(d.code) {
     el::refuse(e, "a `??` with an empty vector literal as its default");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

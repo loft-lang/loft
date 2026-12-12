@@ -28,7 +28,7 @@ use el_ex_format;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_name;
 use el_ex_into;
 use el_ex_builtin::*;
@@ -84,7 +84,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     own = el_vars::create_unique(vars, "vec", ir::TyVector { inner: inner, dep: [] });
     el_vars::set_defined(vars, own);
     el_vars::depend(vars, elm, own);
-    el_ex_pattern::vector_of(e, inner);
+    el_ex_literal::vector_of(e, inner);
     db = el_vars::work_vec_db(vars, ir::TyReference { n: el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>"), dep: [] });
     el_vars::depend(vars, own, db);
     vars.own_buffer_hit = true;
@@ -103,14 +103,14 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     }
   }
   fnr = el_schema::field_nr(e, kt, fname);
-  push = el_ex_pattern::push_op(inner);
+  push = el_ex_literal::push_op(inner);
   if e.first_pass && elm >= 0 {
     vars.allocs += [v];
     // `new_record` on the first pass, before the struct has its layout, takes the element's
     // vector store type through `vector_of` — the order the schema numbers it in.
     ain = el_types::adopted(e, inner);
     avin = if el_ex_deliver::variant_parent(e, ain) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, ain), is_ref: true, dep: [] } } else { ain };
-    el_ex_pattern::vector_of(e, avin);
+    el_ex_literal::vector_of(e, avin);
   }
   ird = match el_types::adopted(e, inner) {
     TyReference { n } => if el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE { n } else { -1 },
@@ -205,7 +205,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: ird, dep: el_types::deps(el_vars::tp(vars, elm)) });
       if e.first_pass {
-        el_ex_pattern::first_pass_fields(e, vars, ird, fs);
+        el_ex_literal::first_pass_fields(e, vars, ird, fs);
         continue;
       }
       at = ir::NdVar { n: elm };
@@ -220,7 +220,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     // A variant literal of a struct-enum element (`PRaw { start: 7 }`) is built in the element
     // as a struct literal is, its `enum` field taking the variant's ordinal.
     sen = el_types::struct_enum_def(el_types::adopted(e, inner));
-    if !vars.hint_declined && sen >= 0 && elm >= 0 && el_ex_pattern::variant_literal(e, it) {
+    if !vars.hint_declined && sen >= 0 && elm >= 0 && el_ex_literal::variant_literal(e, it) {
       vfs: vector<integer> = [];
       vd = -1;
       match e.p.nodes[it] {
@@ -234,7 +234,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sen, dep: el_types::deps(el_vars::tp(vars, elm)) });
       if e.first_pass {
-        el_ex_pattern::first_pass_fields(e, vars, vd, vfs);
+        el_ex_literal::first_pass_fields(e, vars, vd, vfs);
         continue;
       }
       vat = ir::NdVar { n: elm };
@@ -260,7 +260,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       built += [true];
       continue;
     }
-    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_pattern::push_op(in2) != "" && elm >= 0 {
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_literal::push_op(in2) != "" && elm >= 0 {
       subs = match e.p.nodes[it] { SVecLit { items: si } => si, _ => [] };
       // (The inner literal takes an element temp of its own, as `parse_vector` gives every
       // nested literal — unused where its items are pushed.)
@@ -284,7 +284,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
           refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {type_kind(sx.tp)}");
           return null;
         }
-        nbody += [el::cl(e, el_ex_pattern::push_op(in2), el_ex_pattern::push_args(e, vars, in2, nat, sv!))];
+        nbody += [el::cl(e, el_ex_literal::push_op(in2), el_ex_literal::push_args(e, vars, in2, nat, sv!))];
       }
       xs += [ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + nbody + [el::cl(e, "OpFinishRecord", [r, nat, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])] }, ir::TyVoid)];
       built += [true];
@@ -295,7 +295,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       nat2 = ir::NdVar { n: elm };
       nb2: vector<ir::Node> = [el::cl(e, "OpSetInt4", [nat2, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if el_ex_place::vec_lit_len(e, it) > 0 {
-        vb2 = el_ex_pattern::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
+        vb2 = el_ex_literal::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
         if e.first_pass {
           continue;
         }
@@ -367,7 +367,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   if froot >= 0 && !el_vars::is_compiler_generated(vars, froot) && (el_convert::plain_scalar(el_types::base(inner)) || el_types::base(inner) is TyText) {
     froute4 = false;
     for fx in xs {
-      if el_ir::reads_var(fx.code, froot) && el_ex_pattern::hands_to_writer(e, fx.code, froot) {
+      if el_ir::reads_var(fx.code, froot) && el_ex_literal::hands_to_writer(e, fx.code, froot) {
         froute4 = true;
       }
     }
@@ -406,11 +406,11 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       continue;
     }
     if push != "" {
-      out += [el::cl(e, push, el_ex_pattern::push_args(e, vars, inner, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), x.code))];
+      out += [el::cl(e, push, el_ex_literal::push_args(e, vars, inner, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), x.code))];
     } else if el_types::base(inner) is TyText || elem_size(inner) == 2 {
       at = ir::NdVar { n: elm };
       out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
-      out += [el_ex_pattern::elem_write(e, inner, at, x.code)];
+      out += [el_ex_literal::elem_write(e, inner, at, x.code)];
       out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
     } else if ird >= 0 && (el::def(e, ird).def_type == el::DT_STRUCT || el::def(e, ird).def_type == el::DT_ENUM_VALUE) {
       // `new_record` for a record item that is no literal: the element made in the field's
@@ -503,7 +503,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   // (`build_vector_list`'s `vector_of`), which registers it once the layout exists.
   if keyed && !e.first_pass && len(items) > 0 {
     vin = if el_ex_deliver::variant_parent(e, inner) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, inner), is_ref: true, dep: [] } } else { inner };
-    el_ex_pattern::vector_of(e, vin);
+    el_ex_literal::vector_of(e, vin);
   }
   out
 }
@@ -776,7 +776,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
       return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });
     }
   }
-  el_ex_pattern::name_fields(e, d, fields);
+  el_ex_literal::name_fields(e, d, fields);
   // A variant's literal is built in a buffer of its enum, the type every position it stands in
   // expects of it (`parse_object`'s expected type).
   wt = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
@@ -788,7 +788,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
 // declaration expects of a variant (`parse_object`'s expected type) — answering the buffer.
 pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, wt: ir::TypeT, rebind_dest: integer = -1) -> Ex {
   if e.first_pass {
-    el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    el_ex_literal::first_pass_fields(e, vars, d, fields);
     return ex(ir::NdNull, ir::TyReference { n: d, dep: [] });
   }
   w = el_vars::work_ref_p2(vars, wt);
@@ -2570,12 +2570,12 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
       match el_types::base(pt) {
         TyVector { inner: hi } => {
           if !over_type_var(e, hi) && !el_types::is_unknown(hi) {
-            return el_ex_pattern::vector_value(e, vars, node, elem: hi).x;
+            return el_ex_literal::vector_value(e, vars, node, elem: hi).x;
           }
         },
         _ => {}
       }
-      return el_ex_pattern::vector_value(e, vars, node, hinted: false).x;
+      return el_ex_literal::vector_value(e, vars, node, hinted: false).x;
     }
     // (A literal handed to a parameter that names no element — a template's `vector<T>` —
     // keeps its element temp bare: `unique_elm_var`'s `parent_tp` has no content.)
@@ -2609,11 +2609,11 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
   // `parse_vector` builds a hinted one: its store numbers before the next argument's literal.)
   if match e.p.nodes[node] { SVecLit { items: eis } => len(eis) == 0, _ => false } && !el_types::is_unknown(elem) {
     evt = ir::TyVector { inner: elem, dep: [] };
-    enode = el_ex_pattern::empty_literal_to(e, vars, evt, lit: node);
+    enode = el_ex_literal::empty_literal_to(e, vars, evt, lit: node);
     etp = match enode { NdBlock { block: ebk } => ebk[0].result[0] ?? evt, _ => evt };
     return ex(enode, etp);
   }
-  el_ex_pattern::vector_value(e, vars, node, elem: elem).x
+  el_ex_literal::vector_value(e, vars, node, elem: elem).x
 }
 
 // `Parser::parse_call` of a bare function name: the arguments read in order, then the

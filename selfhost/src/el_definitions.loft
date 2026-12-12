@@ -3207,7 +3207,7 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   }
   // (`extract_literal_values` folds a scalar element written by `OpSetInt` but not the four-byte
   // `OpSetInt4` an `i32` element is pushed with: `const_vector_blocker` declines the twin.)
-  if el_ex_pattern::push_op(el_types::base(elem)) == "OpPushInt4" {
+  if el_ex_literal::push_op(el_types::base(elem)) == "OpPushInt4" {
     return false;
   }
   match el_types::base(elem) {
@@ -3653,7 +3653,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             el_ex_base::int4_rows(e, inner);
             // A scalar element's row is made where the parameter's type is read (`vector<single>`).
             if inner is TyFloat || inner is TySingle || inner is TyBoolean || inner is TyCharacter {
-              el_ex_pattern::vector_of(e, inner);
+              el_ex_literal::vector_of(e, inner);
             }
             // (A vector over a type variable the PROGRAM mints has its definitions made here as
             // well, under the placeholder's registered name; the library's own exist already.)

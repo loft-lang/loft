@@ -8,6 +8,8 @@ port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_cast.loft
 port	selfhost/src/el_ex_copy.loft
 port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_for.loft
+port	selfhost/src/el_ex_literal.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_match.loft
 port	selfhost/src/el_ex_name.loft

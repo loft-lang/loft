@@ -30,7 +30,7 @@ use el_ex_object;
 use el_ex_call;
 use el_ex_null;
 use el_ex_match;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_cell;
 use el_ex_assign;
@@ -1293,7 +1293,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
 pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, at_tok: integer, base: integer? = null) -> Ex {
   tp = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else if el::def(e, d).def_type == el::DT_ENUM { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
   if e.first_pass {
-    el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    el_ex_literal::first_pass_fields(e, vars, d, fields);
     if base != null {
       _ = el_ex_assign::expression(e, vars, base!);
     }

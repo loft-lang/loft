@@ -2696,7 +2696,7 @@ pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: 
       if len(block[0].operators) == 0 {
         return -1;
       }
-      if vars.match_tail && e.first_pass && el_types::is_heap_record(el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid)) && match el_ir::unspan(block[0].operators[-1]!) { NdVar { n: bv } => el_ex_deliver::arm_defines(n, bv) && el_ex_pattern::literal_bound_anywhere(e, vars.body, el_vars::name_of(vars, bv), 0), _ => false } {
+      if vars.match_tail && e.first_pass && el_types::is_heap_record(el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid)) && match el_ir::unspan(block[0].operators[-1]!) { NdVar { n: bv } => el_ex_deliver::arm_defines(n, bv) && el_ex_literal::literal_bound_anywhere(e, vars.body, el_vars::name_of(vars, bv), 0), _ => false } {
         return -2;
       }
       bc = arms_rename_candidate(e, vars, code, block[0].operators[-1]);

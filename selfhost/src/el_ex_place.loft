@@ -28,7 +28,7 @@ use el_ex_call;
 use el_ex_null;
 use el_ex_match;
 use el_ex_loop;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_deliver;
@@ -513,7 +513,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       fa_first = if vec_lit_len(e, cfirst) > 0 { el_ex_append::field_append(e, vars, p, cfirst) } else { ex(ir::NdInsert { items: [] }, ir::TyVoid) };
       cparts: vector<Ex> = [];
       for crn in cparts_syn {
-        cp = if narrow_celm && !e.first_pass && e.p.nodes[crn] is SVecLit { el_ex_pattern::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
+        cp = if narrow_celm && !e.first_pass && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
         if !el_types::is_unknown(cp.tp) && !el_types::is_equal(e, el_types::base(cp.tp), el_types::without_deps(el_types::base(p.tp))) {
           el::refuse(e, "a concatenation of vectors of different element types");
           return ex(ir::NdNull, ir::TyVoid);
@@ -537,7 +537,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         }
         csrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: celm, dep: [] });
         el_vars::set_defined(vars, csrc);
-        csst = el_ex_pattern::literal_store(e, vars, csrc, crows!);
+        csst = el_ex_literal::literal_store(e, vars, csrc, crows!);
         chain_snap = csst + [el::cl(e, "OpAppendVector", [ir::NdVar { n: csrc }, fplace2, ir::NdInt { n: crow }])];
         cparts = [for cp3 in cparts { ex(replace_place_node(cp3.code, fplace2, csrc), cp3.tp) }];
       }
@@ -639,7 +639,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // A keyed subscript (`h[k] = S { … }`, `OpGetRecord`) is no such slot: its value is read.
   if op == "=" && e.first_pass && p.tp is TyOptional && el_schema::nullable_record_of(e, p.tp) >= 0 && !calls(e, el_ir::unspan(p.code), "OpGetDbRef") && !calls(e, el_ir::unspan(p.code), "OpGetRecord") {
     match e.p.nodes[rhs] {
-      SStructLit { fields: p1fs } => { el_ex_pattern::first_pass_fields(e, vars, el_schema::nullable_record_of(e, p.tp), p1fs); },
+      SStructLit { fields: p1fs } => { el_ex_literal::first_pass_fields(e, vars, el_schema::nullable_record_of(e, p.tp), p1fs); },
       _ => { el_ex_assign::expression(e, vars, rhs); }
     }
     return ex(ir::NdNull, ir::TyVoid);
@@ -785,7 +785,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // is the receiver's, a nullable pointer or local.)
   lit_recv = match el_ir::unspan(p.code) { NdCall { args: lra } => el_ir::unspan(lra[0] ?? ir::NdNull), _ => ir::NdNull };
   lit_field_opt = p.tp is TyOptional && !calls(e, lit_recv, "OpGetDbRef") && !calls(e, lit_recv, "OpGetVector") && match lit_recv { NdVar { n: lrv } => !(el_vars::tp(vars, lrv) is TyOptional), _ => true };
-  if op == "=" && lit_sed >= 0 && (!(p.tp is TyOptional) || lit_field_opt) && calls(e, el_ir::unspan(p.code), "OpGetField") && el_ex_pattern::variant_literal(e, rhs) {
+  if op == "=" && lit_sed >= 0 && (!(p.tp is TyOptional) || lit_field_opt) && calls(e, el_ir::unspan(p.code), "OpGetField") && el_ex_literal::variant_literal(e, rhs) {
     lfs: vector<integer> = [];
     lvd = -1;
     match e.p.nodes[rhs] {
@@ -846,7 +846,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     // refs are abandoned by name, and the variant is built apart in a `__ref_p2_N` and copied in.)
     if lvd >= 0 && el::def(e, lvd).parent == lit_sed && lroot >= 0 {
       if e.first_pass {
-        el_ex_pattern::first_pass_fields(e, vars, lvd, lfs);
+        el_ex_literal::first_pass_fields(e, vars, lvd, lfs);
         return ex(ir::NdNull, ir::TyVoid);
       }
       rmark = vars.work_ref;
@@ -1988,7 +1988,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     _ => {}
   }
   if e.first_pass {
-    el_ex_pattern::first_pass_fields(e, vars, rd, fields);
+    el_ex_literal::first_pass_fields(e, vars, rd, fields);
     return ex(ir::NdNull, ir::TyVoid);
   }
   has_proj = aroot >= 0 && aroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, aroot) && (in_place || projection_place_chain(e, place));
@@ -2614,7 +2614,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
     inner = match el_types::base(cap.tp) { TyVector { inner: ci } => ci, _ => ir::TyUnknown { n: 0 } };
     if e.p.nodes[rhs] is SVecLit && !el_types::is_unknown(inner) && (e.first_pass || is_dbref_cap) {
-      b = el_ex_pattern::vector_value(e, vars, rhs, elem: inner);
+      b = el_ex_literal::vector_value(e, vars, rhs, elem: inner);
       if e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -2701,7 +2701,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   if !(opt_elem is TyVoid) && !vars.vec_links.contains(v) && bin == "+" && e.p.nodes[rhs] is SVecLit && !vars.vars[v].argument {
     el_vars::drop_use(vars, v);
     if e.first_pass {
-      return el_ex_pattern::vector_append(e, vars, v, rhs);
+      return el_ex_literal::vector_append(e, vars, v, rhs);
     }
     orows = el_ex_base::vector_rows(e, opt_elem, 0, true);
     // (Inside a loop the mint is the same: the guard tests the local each pass.)
@@ -2726,12 +2726,12 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: odb }, ir::NdInt { n: 0 }, ir::NdInt { n: orows!.vec_known }])),
       el::cl(e, "OpSetInt4", [ir::NdVar { n: odb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
     ] }, ir::NdNull);
-    ax = el_ex_pattern::vector_append(e, vars, v, rhs);
+    ax = el_ex_literal::vector_append(e, vars, v, rhs);
     return ex(ir::NdInsert { items: [guard, ax.code] }, ir::TyVoid);
   }
   if (vt is TyVector || linked_vec || (!(opt_elem is TyVoid) && vars.vec_links.contains(v))) && bin == "+" && e.p.nodes[rhs] is SVecLit {
     el_vars::drop_use(vars, v);
-    vapp = el_ex_pattern::vector_append(e, vars, v, rhs);
+    vapp = el_ex_literal::vector_append(e, vars, v, rhs);
     if !e.first_pass && !(opt_elem is TyVoid) && vars.vec_links.contains(v) {
       return ex(ir::NdInsert { items: [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), vapp.code] }, ir::TyVoid);
     }
@@ -2931,7 +2931,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     // Already refused where its type was lost.
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if bin == "+" && el_ex_pattern::is_file(e, vt) {
+  if bin == "+" && el_ex_literal::is_file(e, vt) {
     return el_ex_vector::file_append(e, vars, v, rhs, x);
   }
   // `v += w` of two vectors resolves to `OpAppendVector` (`+=` is `Append`), its element row
@@ -3364,7 +3364,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   }
   if e.p.nodes[rhs!] is SVecLit {
     match el_types::base(declared!) {
-      TyVector { inner } => return el_ex_pattern::vector_into(e, vars, v, rhs!, inner, at_close: declared! is TyOptional, typed: true),
+      TyVector { inner } => return el_ex_literal::vector_into(e, vars, v, rhs!, inner, at_close: declared! is TyOptional, typed: true),
       _ => {}
     }
     // A NULLABLE keyed local (`c: hash<H[k]>? = [H { … }]`) keeps its declared type, no deps:
@@ -3658,7 +3658,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       TyVector { inner: dvin } => {
         dar = el_ex_base::vector_rows(e, dvin, 0, true);
         if dar != null {
-          return ex(ir::NdInsert { items: el_ex_pattern::literal_store(e, vars, v, dar!, slot: -1) }, ir::TyVoid);
+          return ex(ir::NdInsert { items: el_ex_literal::literal_store(e, vars, v, dar!, slot: -1) }, ir::TyVoid);
         }
       },
       _ => {}

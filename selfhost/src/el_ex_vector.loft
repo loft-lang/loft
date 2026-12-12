@@ -27,6 +27,8 @@ use el_ex_call;
 use el_ex_format;
 use el_ex_null;
 use el_ex_pattern;
+use el_ex_literal;
+use el_ex_for;
 use el_ex_object;
 use el_ex_deliver;
 use narrow;
@@ -55,7 +57,7 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
   // `ensure_io_type`, on both passes: a 1- or 2-byte integer — or a vector of one — registers its
   // `byte` / `short` row before the write takes its own (`get_type`, `short_raw` for a 2-byte
   // local).
-  el_ex_pattern::io_rows(e, vt);
+  el_ex_literal::io_rows(e, vt);
   obj_lit = match el_ir::unspan(x.code) { NdBlock { block: ob } => ob[0].name == "Object", _ => false };
   wf_tp = if obj_lit && vt is TyReference { el_types::without_deps(vt) } else { x.tp };
   tmp = el_vars::create_unique(vars, "wf", wf_tp);
@@ -464,7 +466,7 @@ pub fn slice_start(e: el::El, vars: el_vars::Vars, x: Ex, id: text) -> SliceStar
   subj = ir::NdNull;
   walk = -1;
   match x.code { NdIter { var, create, init: ii } => { walk = var; subj = create; init = ii; }, _ => {} }
-  idx = el_ex_pattern::loop_index(e, vars, id);
+  idx = el_ex_for::loop_index(e, vars, id);
   // A record element walked is a view of the vector's local, and so is a vector element: freed
   // as its own each step, a walk of two or more frees the subject's store twice.
   match elem {
@@ -570,7 +572,7 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   // `@FR-I-Replace` (`begin_walk_replace`, `extract_walk_source`): the slice's subject is the
   // walk's source; its index the anchor a copy at the walk's start retargets.
   walk_active = el_walk_replace::begin(e, vars, st.subj);
-  fc = el_ex_pattern::loop_filter(e, vars, h.filter);
+  fc = el_ex_for::loop_filter(e, vars, h.filter);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   el_walk_replace::finish(e, vars, walk_active, el_walk_replace::direct(st.idx, st.subj, ir::TyVector { inner: st.elem, dep: [] }, lv, -1));
   cnt = el_vars::pop_loop(vars);
@@ -945,7 +947,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   }
   // A literal indexed where it stands has no context for its element type: its element temp
   // keeps the bare reference (`unique_elm_var`'s `was`), as a literal a `for` walks does.
-  x = if e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items } => len(items) > 0, _ => false } { el_ex_pattern::vector_value(e, vars, c!, hinted: false).x } else { el_ex_assign::expression(e, vars, c!) };
+  x = if e.p.nodes[c!] is SVecLit && match e.p.nodes[c!] { SVecLit { items } => len(items) > 0, _ => false } { el_ex_literal::vector_value(e, vars, c!, hinted: false).x } else { el_ex_assign::expression(e, vars, c!) };
   // `@FR-B-Ref-Uniform`: a `&vector` is indexed as the vector it links (`peel_link`).
   lx = ex(x.code, linked_vector(x.tp));
   // loft#2477: through a local — `x` may name a lifted call's field.
@@ -1165,7 +1167,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
   // (An anonymous `{ f: … }` item is a literal of the collection's record.)
   if el_d >= 0 {
     for nit in items {
-      el_ex_pattern::name_anonymous(e, nit, ir::TyReference { n: el_d, dep: [] });
+      el_ex_literal::name_anonymous(e, nit, ir::TyReference { n: el_d, dep: [] });
     }
   }
   elm = -1;
@@ -1221,7 +1223,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       return null;
     }
     if e.first_pass {
-      el_ex_pattern::literal_field_exprs(e, vars, it);
+      el_ex_literal::literal_field_exprs(e, vars, it);
       continue;
     }
     el_vars::set_var_type(vars, elm, ir::TyReference { n: sd, dep: [if link >= 0 { link } else { v }] });
@@ -1895,7 +1897,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
             // the tuple a link into a heap member needs: `c = &a.0` makes
             // `__tuple<vector<integer>,integer>`.)
             if idx < len(elems) && el_types::base(elems[idx]) is TyVector {
-              _ = el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], el::pos_at(e, el_ex_pattern::statement_end(e, if e.at >= 0 { e.at } else { 0 })));
+              _ = el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 })));
             }
           },
           _ => {}
@@ -1998,7 +2000,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
         if !(a.tp is TyOptional) && (rb is TyTuple) && !vars.vars[rv].argument && !(el_vars::tp(vars, rv) is TyRefVar) {
           rel = [for m in (match rb { TyTuple { elems: re0 } => re0, _ => [] }) { el_types::without_deps(m) }];
           rok = len(rel) > 0 && len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple { 1 }]) == 0;
-          rtd = if rok { el_types::tuple_def(e, rel, el::pos_at(e, el_ex_pattern::statement_end(e, if e.at >= 0 { e.at } else { 0 }))) } else { -1 };
+          rtd = if rok { el_types::tuple_def(e, rel, el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 }))) } else { -1 };
           if rtd >= 0 {
             rnm = el_vars::name_of(vars, rv);
             if len([for rl in e.ref_tuple_links if rl.d == e.context && rl.name == rnm { 1 }]) == 0 {
@@ -2023,7 +2025,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       return a;
     }
     // (A tuple's record is made first: `r = &b` of a tuple local makes `__tuple<integer,integer>`.)
-    match el_types::base(a.tp) { TyTuple { elems: re } => { _ = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], el::pos_at(e, el_ex_pattern::statement_end(e, if e.at >= 0 { e.at } else { 0 }))); }, _ => {} }
+    match el_types::base(a.tp) { TyTuple { elems: re } => { _ = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 }))); }, _ => {} }
     el::refuse(e, "a `&` reference to something other than a scalar or a vector place: {type_kind(el_types::base(a.tp))}");
     // Refused; a link to a KEYED collection keeps Rust's type (`@FR-B-Ref-Uniform`: `&τ` is a
     // link to the place of any `τ`): unknown, the link's next use read its operand untyped, so
@@ -2133,7 +2135,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   // A vector literal leading a bound `+` chain builds directly into `dest` (`parse_append_vector`'s
   // `Value::Insert(elms)` arm).
   a = if lit_first {
-    flit = el_ex_pattern::vector_into(e, vars, dest, first, ir::TyUnknown { n: 0 });
+    flit = el_ex_literal::vector_into(e, vars, dest, first, ir::TyUnknown { n: 0 });
     ex(flit.code, el_vars::tp(vars, dest))
   } else {
     el_ex_assign::expression(e, vars, first)
@@ -2160,7 +2162,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     celm = match el_types::base(a.tp) { TyVector { inner: ci } => ci, _ => ir::TyVoid };
     narrow_elm = match celm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false };
     for n in rights {
-      parts += [if narrow_elm && !e.first_pass && e.p.nodes[n] is SVecLit { el_ex_pattern::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
+      parts += [if narrow_elm && !e.first_pass && e.p.nodes[n] is SVecLit { el_ex_literal::vector_value(e, vars, n, elem: celm).x } else { el_ex_assign::expression(e, vars, n) }];
     }
     return vector_concat(e, vars, dest, a, parts, lit_first: lit_first);
   }

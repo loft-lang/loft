@@ -25,7 +25,7 @@ use own;
 use el_ex_assign;
 use el_ex_call;
 use el_ex_null;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_bind;
@@ -522,7 +522,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
         if len(el_types::deps(vt)) == 0 {
           nrows = vector_rows(e, nle, 0, true);
           if nrows != null {
-            nops = el_ex_pattern::literal_store(e, vars, v, nrows!, slot: -1);
+            nops = el_ex_literal::literal_store(e, vars, v, nrows!, slot: -1);
             for ndb in el_types::deps(el_vars::tp(vars, v)) {
               el_vars::mark_inline(vars, ndb, "vector_db_init");
             }

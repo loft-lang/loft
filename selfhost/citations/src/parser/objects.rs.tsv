@@ -4,9 +4,11 @@ port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_bind.loft
 port	selfhost/src/el_ex_cast.loft
+port	selfhost/src/el_ex_for.loft
 port	selfhost/src/el_ex_format.loft
 port	selfhost/src/el_ex_into.loft
 port	selfhost/src/el_ex_iter_attr.loft
+port	selfhost/src/el_ex_literal.loft
 port	selfhost/src/el_ex_name.loft
 port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_object.loft

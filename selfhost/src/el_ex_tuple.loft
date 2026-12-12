@@ -33,7 +33,7 @@ use el_ex_call;
 use el_ex_null;
 use el_ex_match;
 use el_ex_link;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_cell;
 use el_ex_assign;
@@ -125,7 +125,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     // A struct literal member is the record it builds in a work ref of its own; the member is
     // typed as the bare record (`@FR-T-Cons` names no store).
-    if (struct_literal_def(e, n) >= 0 || el_ex_pattern::variant_literal(e, n)) && el_types::unrewritten(x.tp) is TyReference {
+    if (struct_literal_def(e, n) >= 0 || el_ex_literal::variant_literal(e, n)) && el_types::unrewritten(x.tp) is TyReference {
       items += [x.code];
       tps += [el_types::without_deps(el_types::unrewritten(x.tp))];
       continue;
@@ -868,7 +868,7 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
         el::refuse(e, "a tuple member copy of a vector of this element type: {type_kind(inner)}");
         return null;
       }
-      ops = el_ex_pattern::literal_store(e, vars, tc, rows!);
+      ops = el_ex_literal::literal_store(e, vars, tc, rows!);
       ops += [el::cl(e, "OpClearVector", [ir::NdVar { n: tc }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: tc }, x.code, ir::NdInt { n: row }]), ir::NdVar { n: tc }];
       t = el_types::with_deps(vt, [tc]);
       return ex(el_ir::v_block(ops, t, "tuple_member_copy"), t);
