@@ -79,13 +79,15 @@ pub fn binder(e: el::El, vars: el_vars::Vars, v_in: integer) -> text {
     return "";
   }
   if vars.vars[v].argument {
-    declared = false;
+    // A written text parameter's name finds its shadow, which was promoted from `v`.
+    listed = false;
     for a in el::def(e, e.context).attributes {
-      if !a.hidden && el_vars::var(vars, a.name, el_vars::kind_of(a.name_made)) == v {
-        declared = true;
+      named = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+      if !a.hidden && (named == v || (named >= 0 && declared(vars, named) == v)) {
+        listed = true;
       }
     }
-    if !declared || el_ex_base::hidden_param(e, vars, v) {
+    if !listed || el_ex_base::hidden_param(e, vars, v) {
       return "";
     }
     return if el_types::base(el_vars::tp(vars, v)) is TyRefVar { "linkparam" } else { "param" };
@@ -129,6 +131,24 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, op: text, target:
     "assign:{b}:{if op == "=" { "set" } else { "compound" }}"
   };
   report_var(e, vars, kind, v, el::pos_at(e, at), el_dispatch::source_type_name(e, el_vars::tp(vars, declared(vars, v))));
+}
+
+// The tuple destructuring's census (`(n, m) = (m, n)`): a member that names a binder is a `=`
+// on it.  A `&` parameter's member writes the caller's value and is no site.
+pub fn member_assignment(e: el::El, vars: el_vars::Vars, at: integer, target: integer) {
+  if e.first_pass || !on() {
+    return;
+  }
+  name = match e.p.nodes[target] { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
+  if name == "" {
+    return;
+  }
+  v = el_vars::var(vars, name);
+  b = binder(e, vars, v);
+  if b == "" || b == "linkparam" {
+    return;
+  }
+  report_var(e, vars, "assign:{b}:set", v, el::pos_at(e, at), el_dispatch::source_type_name(e, el_vars::tp(vars, v)));
 }
 
 // `parse_primary`'s census at an admitted `&` operand: a link made of a binder.
