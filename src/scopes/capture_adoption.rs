@@ -224,7 +224,7 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
                 };
             // loft#2889 — the record locals built in a fn field of a struct this frame hands to a
             // call: the callee may free that record and mint another at its place, so the local
-            // no longer names the field's record by identity.
+            // does not name the field's record by identity.
             let handed: HashSet<u16> = if crate::keys::handed_build_identity() {
                 field_host_builds(data, vars, &code)
                     .into_iter()

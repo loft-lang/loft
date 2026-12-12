@@ -145,7 +145,7 @@ impl Parser {
 
     /// The coding standard's bar on a routine's length (`@FR-F-Long`, @C199): one over
     /// [`crate::cs_census::LONG_ROUTINE`] lines says why it is one routine with `#long`, and a
-    /// `#long` on one within the bar says what is no longer so.  Both are warnings, as the
+    /// `#long` on one within the bar says what does not hold.  Both are warnings, as the
     /// decision rules: a missing or a stale marker is what the deny-warnings rule gates.
     /// `lines` runs from the `fn` line to the line of the `}` that ends the body.  Also notes
     /// the routine for the census (`LOFT_CS_CENSUS`).

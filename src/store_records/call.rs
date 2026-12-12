@@ -561,7 +561,7 @@ impl Run<'_> {
             );
         }
         // The cascade of the record a fn field's rewrite displaces (`___oldrec_N`, read in place
-        // from its host) releases a record the host no longer holds: it is no drop of the host's
+        // from its host) releases a record the host does not hold: it is no drop of the host's
         // store that a return of the host repeats.  `LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP=1`
         // counts it as one.
         let function = &self.data.def(self.d_nr).variables;

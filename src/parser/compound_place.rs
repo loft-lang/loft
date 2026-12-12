@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F21 — References `&T`: a compound write through a name that stands for a place
 
 //! The compound write into a shared place (`@FR-Op-Compound`, @PLN236 VP-R2/VP-R3).
 //!

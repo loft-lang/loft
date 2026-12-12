@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! The lowering census as a guard (@PLN220, STORE_RECORDS.md § The lowering census): the
+//! The lowering census as a guard (@PLN220, STORE_RECORDS_LOWERING.md § The lowering census): the
 //! interpreter's bytecode writer and the C writer name the same store effect for every
 //! assignment of `tests/scripts/a-discharge-block-hands-over-the-local-it-bound.loft` —
 //! `scripts/bind_census.py --check` over that one program.  The whole suite is the nightly

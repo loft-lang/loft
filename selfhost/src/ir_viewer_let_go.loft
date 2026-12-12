@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): a lift viewer's let-go ahead of a rebind
 //
 // @PLN91 / @PLN239 P3 S5 — `src/opt/viewer_let_go.rs` transcribed: remove a lift viewer's let-go
 // (`if OpDistinctStore(v, l) null else v = null`) ahead of a rebind of `v` that, by `re_bind`,

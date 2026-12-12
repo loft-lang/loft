@@ -474,7 +474,7 @@ impl Scopes<'_> {
             let lifts: Vec<u16> = copied.iter().map(|&(_, tmp)| tmp).collect();
             // @PLN239 P3 S5 — `@FR-O-Witness`, `@FR-H-FreeTwice`: the lift's copy was made FOR
             // this binding, so it MOVES into it — reset behind the bind, as S3 moves a `?? return`
-            // arm's chain temp — and the binding owns on every path: its frees no longer ask
+            // arm's chain temp — and the binding owns on every path: its frees do not ask
             // whether it names the lift.  A witnessed binding keeps the view (its witness
             // releases), a captured one its capture's let-go, and a collection lives inside its
             // buffer's record, which cannot move.  `LOFT_NO_LIFT_ARM_MOVE=1` keeps the view.

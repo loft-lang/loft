@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F21 — References `&T`: the value-or-place census
 // @PLN236 — the value or the place: the census by the compiler (value-or-place-build.md step 0)
 
 //! The value-or-place census: an OBSERVER at every site a later step of the value-or-place

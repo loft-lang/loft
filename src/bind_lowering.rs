@@ -3,7 +3,7 @@
 // @I60 — Scope & dependency/lifetime tracker (deps)
 
 //! How an assignment is LOWERED — the one decision of what `Set(v, value)` does to stores
-//! (doc/claude/STORE_RECORDS.md § What the IR does not say yet).
+//! (doc/claude/STORE_RECORDS_LOWERING.md).
 //!
 //! An IR `Set` does not say whether it binds `v` to the value, deep-copies the value into a
 //! fresh store of `v`'s own, adopts a store a callee minted, or copies-or-adopts per run.  The

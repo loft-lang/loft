@@ -113,7 +113,7 @@ diff --git b/src/parser/passes.rs a/src/parser/passes.rs
 index 25398b264..37b64d99e 100644
 --- b/src/parser/passes.rs
 +++ a/src/parser/passes.rs
-@@ -994,34 +994,9 @@ impl Parser {
+@@ -994,35 +994,10 @@ impl Parser {
      /// hidden buffer there and two in the running program; a body generated from the shadow
      /// and called from the running program's sites read its return buffer off the wrong slot
      /// and faulted at the first `OpAppendText`.
@@ -145,6 +145,7 @@ index 25398b264..37b64d99e 100644
          // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
          // assignments into a fn field are recorded (`Parser::lay_out_types`).
 -        self.record_deferred_lambda_fields();
+         self.add_field_exit_slots();
          if let Some(start) = self.deferred_layout_from.take() {
              self.lay_out_types(start);
          }

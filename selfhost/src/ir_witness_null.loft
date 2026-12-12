@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): an owner witness's release that cannot fire
 //
 // @PLN91 / @PLN239 P3 S5 — `src/opt/witness_null.rs` transcribed: remove an owner witness's
 // release (`if OpDistinctStore(__own_x, x) { … }` or the unguarded release) where the witness
