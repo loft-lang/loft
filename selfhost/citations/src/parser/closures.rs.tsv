@@ -1,4 +1,4 @@
-uncarried	24
+uncarried	27
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_closure.loft
 port	selfhost/src/scope_buffers.loft

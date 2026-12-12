@@ -1,4 +1,4 @@
-uncarried	17
+uncarried	16
 port	lib/loft_opt/src/opt_vr_fnvalue.loft
 port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_view_walk.loft

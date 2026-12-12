@@ -175,6 +175,8 @@ pub fn vector_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decla
 // `parent_tp` with deps).
 // `elem`: the element type a hint names (a `??` default's subject), else unknown.
 // The definitions a hinted literal makes are made at its `]`.
+// A literal compared in a bind (`c = [1, 2] == v`) is an operand built here, in a work variable
+// of its own, never in the bind's destination (`@FR-E-Eq`: the bind receives the boolean).
 pub fn vector_value(e: el::El, vars: el_vars::Vars, n: integer, hinted: boolean = true, borrows: vector<integer> = [], elem: ir::TypeT = ir::TyUnknown { n: 0 }) -> Built {
   if el_trace::on() {
     el_trace::route(e, "parse_vector");
