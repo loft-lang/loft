@@ -761,6 +761,19 @@ on six chapters are clean.  The port: `binds::answers_its_buffer` and `s1_buffer
 9615 functions with both cuts on and off, 9533 with only the port cutting.  lil_check over the
 20 programs that changed most passes the same 18 (2 known failing) with both cuts on and off.
 
+*Record (2026-12-12) — the reach holds only what carries a store.*  `derived_locals` joined
+every variable a call that reads a member names, a format buffer `__work_N: &text` among them,
+so a text written from `x` and `o` made `o` part of `x`'s reach.  Only a variable that can hold
+a store's identity joins now (`alias_partition::type_holds_store`, a `&` place read as what it
+points at; port: `scope_alias_partition::carries_store`).  −3 tests, all in one R-InPlaceLiteral
+cell.  The reach was unguarded: a build where no local joins (15a7a63ac5) passed every suite
+cell, poison and strict included, because most locals derived from `x` hold copies (`y = x.sub`
+appends into a fresh vector, a call's borrow lands in the caller's buffer).  Two shapes do view
+`x`'s store, a record bound to a projection (`p = x.sub[1]`) and a loop variable over `x`'s
+vector; the O-Witness cell `a-witnessed-local-rebound-below-its-own-store-keeps-that-store`
+rebinds `x` below each, then makes a record that takes any store the rebind freed.  It fails
+that build on both backends, and the static checker reports `x` read after its store ended.
+
 *Record (2026-12-12) — what the remaining owner-witness tests are.*  The census now counts all
 four test ops (`OpDistinctStore`, `OpFreeRefIfDistinct`, `OpFreeRefUnlessEntry`,
 `OpFreeRefOrHandUp`): IR 7044, bytecode 9458 at 5a7fd7684e.  80 IR tests are `if

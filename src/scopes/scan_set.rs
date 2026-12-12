@@ -4,11 +4,11 @@
 
 //! One ASSIGNMENT: `scan_set` decides what a `Set` owns, borrows, releases and witnesses.
 
+use super::alias_partition::type_holds_store;
 use super::backings::{
     bind_backing_of, construction_work_ref, construction_work_refs, delivered_lift,
     delivered_work_ref, member_backing,
 };
-use super::alias_partition::type_holds_store;
 use super::buffers::{coalesce_tail_calls, tail_calls};
 use super::capture_builds::adopted_work_refs;
 use super::disturbance::{disturbance_site, disturbance_via, report_materialised_view};

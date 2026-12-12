@@ -1,0 +1,13 @@
+diff --git b/src/scopes/scan_set.rs a/src/scopes/scan_set.rs
+index 6da02e9ba8..001f9c5d4f 100644
+--- b/src/scopes/scan_set.rs
++++ a/src/scopes/scan_set.rs
+@@ -3675,7 +3675,7 @@ fn derived_locals(
+     // Only a variable that can hold a store's identity carries one: a scalar, a text, or a `&`
+     // place of either (a format buffer `__work_N: &text`) does not, so a call that writes a
+     // member into one and later reads it does not join the container it reads.
+-    let carries = |w: u16| match vars.tp(w) {
++    let carries = |w: u16| vars.count() == 0 && match vars.tp(w) {
+         Type::RefVar(inner) => type_holds_store(inner),
+         tp => type_holds_store(tp),
+     };
