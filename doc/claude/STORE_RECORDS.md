@@ -550,8 +550,7 @@ A lifted call whose projection ends an ARM of a binding's value (`d = if c { mk(
 fresh(6) }`) moves into the binding: the lift is reset behind the bind and the binding releases
 plainly on every path (`scan_set`'s lift view move, `arm_tail_names_store_of`).  A lift the value only reads through a call answering a
 store of its own (`np(mk(0))`) stays the lift's; so does a hooked type, and a witnessed, captured
-or borrowing binding.  `LOFT_NO_LIFT_VIEW_MOVE=1` keeps the view: the binding's frees then
-decline wherever it names the lift.
+or borrowing binding.  `LOFT_NO_LIFT_VIEW_MOVE=1` keeps the view; the binding's frees skip it.
 A rebind of a binding that views a lift lets go of the lift's store first (it is nulled where it
 names it), so the code generator's displaced free finds nothing; a never-free binding (an owner
 witness's, a view) takes no displaced free (`bind_lowering::re_bind`'s `owned_ref`), so it lets
@@ -559,15 +558,16 @@ go of nothing.  `LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets it go regardless.
 The same holds for a viewer whose ownership is decided per rebind: on the closed program, a
 let-go whose rebind `re_bind` answers with no displaced free, a plain bind or a slot-resetting
 copy, is removed (`opt::viewer_let_go`); `LOFT_NO_VIEWER_LET_GO_CUT=1` keeps it.
-A witness release (`@FR-O-Witness`) where the witness holds the null sentinel on every path to
-it does nothing and is removed with its store test (`opt::witness_null`, a forward fact over the
-closed program; a whole-local bind of the owner ends it, for the C writer's deferred copy);
-`LOFT_NO_WITNESS_NULL=1` keeps it.
+A witness release (`@FR-O-Witness`) where the witness holds the null sentinel on every path
+does nothing and goes with its store test (`opt::witness_null`, a forward fact; a whole-local
+bind of the owner ends it, for the C writer's deferred copy; `LOFT_NO_WITNESS_NULL=1` keeps it).
 A local whose slot receives one store per frame (one non-null bind outside every loop, no other
 write but a reference's null bind or a free) holds its declaration's null at that bind, so the
-displaced free ahead of it frees nothing: `bind_lowering::re_bind` answers none, for both
-writers.  A vector's, keyed collection's or tuple's null bind mints an empty store and counts.
-`LOFT_NO_BOUND_ONCE=1` keeps the free.
+displaced free ahead of it frees nothing: `bind_lowering::re_bind` answers none, for both writers
+(a vector's, keyed collection's or tuple's null bind mints a store and counts; `LOFT_NO_BOUND_ONCE=1`
+keeps the free).  Its witness goes where it is a temporary whose store reaches the local only
+through that bind, outside every loop (`sole_uses`): it cannot hold the displaced store, so the
+free is plain (`LOFT_NO_SOLE_WITNESS=1` keeps the test).
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member

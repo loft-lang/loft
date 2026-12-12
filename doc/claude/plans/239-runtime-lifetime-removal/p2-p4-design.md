@@ -651,6 +651,27 @@ Its control: the port's cut alone switched off makes `n_jk`, `n_either` and thre
 O-Owner returned-vector cell differ.  The survey must run with `LOFT_NO_CACHE=1` to compare a
 switch, because the warm image cache does not key on one.  `LOFT_NO_BOUND_ONCE=1`.
 
+Next, the free that goes first keeps a witness: the projection's container or the call's
+hidden buffer, against a displaced store that IS the witness's (a buffer the call answers, a
+container re-minted in place).  That needs the bind to have run before in this frame.  Where
+the witness is a compiler temporary whose store leaves its slot in one place only (any use but
+as the slot an operator mints, clears, writes, frees or tests: `bind_lowering::sole_uses`,
+memoised per function in DefsMemo's 5th slot), and that place is this bind outside every loop,
+the test always answers distinct, so `re_bind` drops the witness and the free is plain.  The C
+writer frees after the value with its own tests and is unchanged.  Attribution first: a
+temporary tag per emission site in the bytecode writer counted 2198 store tests over the
+corpus, 1147 of them this free (401 behind `__vdb`, 293 behind `__ref`); after the cut 1573
+(the free 632, the entry-witness form 113 → 3).  Bytecode store tests 10195 → 9742; the IR
+census stays 7009.  The suite passes on both backends; poison and strict fail only the two
+`@STORE_LIMIT` cells; `own_sweep` is CLEAN on ownership, binding, heap and calls.  Sabotage
+control: accepting a bind inside a loop fails 14 cells (R-HandOver, O-Latest, O-Complete,
+R-ValueRecord …), and `own_sweep --cell` reads the R-HandOver one CAUGHT, the O-Latest tail-call
+one MISS (a use after free the checker does not model for a tail call's buffer).  The port:
+`binds::sole_witness`, asked by `re_bind_of` and by `lower::set_again`.  The loft bytecode
+writer writes the same 9467 of 9578 functions with the cut on and off; with the port's cut
+alone off 9293, so the port is what keeps them equal.  lil_check over the 20 programs that changed
+most passes the same 12 (8 known failing) with the cut on and off.  `LOFT_NO_SOLE_WITNESS=1`.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
