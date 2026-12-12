@@ -55,6 +55,7 @@ fn main() {
     // A `while` fill on purpose: a counted fill may reserve the hash up front (@C150), and this
     // fixture needs the growth an unreserved fill leaves behind.
     hi = 0;
+    #ends "inherited"
     while hi < N { h += [SRec { k: hi, data: [] }]; hi += 1; }
     for i in 0..N {
       for j in 0..W { h[i].data += [i * W + j]; }

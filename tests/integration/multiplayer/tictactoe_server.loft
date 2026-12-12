@@ -131,6 +131,7 @@ fn main() {
   println("tictactoe server listening on :7878");
   println("registered: Click={h_click} Placement={h_placement} GameOver={h_gameover}");
 
+  #ends "inherited"
   while true {
     req = srv.receive();
     if req == null { continue; }
@@ -148,6 +149,7 @@ fn main() {
 
     g = new_game();
 
+    #ends "inherited"
     while g.winner == "" {
       raw = ws.receive();
       if raw == null { break; }

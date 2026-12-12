@@ -19,6 +19,7 @@ fn main() {
   println("hello-world server listening on :7878");
 
   // One request at a time is plenty for the round-trip demo.
+  #ends "inherited"
   while true {
     req = srv.receive();
     if req == null { continue; }
@@ -30,6 +31,7 @@ fn main() {
     // Drain text messages until the peer disconnects, replying to
     // each with "bye world".  No JSON, no framing on top of text —
     // raw text in, raw text out.
+    #ends "inherited"
     while true {
       msg = ws.receive();
       if msg == null { break; }

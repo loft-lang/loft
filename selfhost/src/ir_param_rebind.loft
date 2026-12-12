@@ -585,6 +585,7 @@ fn apply_stmts(b: ir::Bundle, snapshot: ir::Node, d: integer, stmts: vector<ir::
       rb = rebind_at(b, snapshot, d, stmts, at, param, wit, ops);
       if rb != null {
         pos = rb!.value;
+        #ends "inherited"
         while pos + 1 < end && put_may_pass(b, stmts[pos + 1]!, wit, param) {
           pos += 1;
         }

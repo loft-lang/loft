@@ -13,10 +13,12 @@ pub struct Partition {
 
 pub fn find(p: Partition, v: integer) -> integer {
   r = v;
+  #ends "inherited"
   while (p.parent[r] ?? r) != r {
     r = p.parent[r]!;
   }
   c = v;
+  #ends "inherited"
   while (p.parent[c] ?? r) != r {
     nxt = p.parent[c]!;
     p.parent[c] = r;

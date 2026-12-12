@@ -20,12 +20,14 @@ fn is_word(c: character) -> boolean { c.is_alphanumeric() || c == '_' }
 fn slice(chars: vector<character>, a: integer, b: integer) -> text {
   s = "";
   k = a;
+  #ends "inherited"
   while k < b { s += (chars[k] ?? ' '); k += 1; }
   s
 }
 
 fn scan_string(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
+  #ends "inherited"
   while j < n {
     c = chars[j] ?? '"';
     if c == '\\' { j += 2; }
@@ -42,6 +44,7 @@ fn scan_string(chars: vector<character>, i: integer, n: integer) -> integer {
 fn scan_slot(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i;
   depth = 1;
+  #ends "inherited"
   while j < n {
     c = chars[j] ?? '}';
     if c == '{' { depth += 1; j += 1; }
@@ -55,6 +58,7 @@ fn scan_slot(chars: vector<character>, i: integer, n: integer) -> integer {
 
 fn scan_char(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
+  #ends "inherited"
   while j < n {
     c = chars[j] ?? '\'';
     if c == '\\' { j += 2; }
@@ -70,16 +74,18 @@ fn lex(src: text) -> vector<text> {
   n = len(chars);
   toks: vector<text> = [];
   i = 0;
+  #ends "inherited"
   while i < n {
     c = chars[i] ?? ' ';
     start = i;
     if c == '\n' { i += 1; }
-    else if is_ws(c) { while i < n && is_ws(chars[i] ?? '\n') { i += 1; } }
+    else if is_ws(c) { #ends "inherited" while i < n && is_ws(chars[i] ?? '\n') { i += 1; } }
     else if c == '/' && i + 1 < n && (chars[i + 1] ?? ' ') == '/' {
+      #ends "inherited"
       while i < n && (chars[i] ?? '\n') != '\n' { i += 1; }
     } else if c == '"' { i = scan_string(chars, i, n); }
     else if c == '\'' { i = scan_char(chars, i, n); }
-    else if is_word(c) { while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
+    else if is_word(c) { #ends "inherited" while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
     else { i += 1; }
     toks += [slice(chars, start, i)];
   }
@@ -102,6 +108,7 @@ fn parse_seq(toks: vector<text>, start: integer, expect: text) -> Seq {
   kids: vector<Node> = [];
   j = start;
   n = len(toks);
+  #ends "inherited"
   while j < n {
     t = toks[j] ?? "";
     if is_close(t) {
@@ -128,6 +135,7 @@ fn is_trivia_tok(t: text) -> boolean { t.is_whitespace() || t.starts_with("//") 
 fn spaces(n: integer) -> text {
   s = "";
   k = 0;
+  #ends "inherited"
   while k < n { s += " "; k += 1; }
   s
 }
@@ -159,6 +167,7 @@ fn sp(prev: text, tok: text) -> boolean {
 // Any real node in kids[a..b]?
 fn has_real(kids: vector<Node>, a: integer, b: integer) -> boolean {
   k = a;
+  #ends "inherited"
   while k < b {
     nd = kids[k] ?? Leaf { tok: "" };
     match nd {
@@ -181,6 +190,7 @@ fn last_line_len(g: text, before: integer) -> integer {
   n = len(chars);
   last_nl = 0 - 1;
   k = 0;
+  #ends "inherited"
   while k < n { if (chars[k] ?? 'x') == '\n' { last_nl = k; } k += 1; }
   if last_nl < 0 { before + n } else { n - last_nl - 1 }
 }
@@ -192,6 +202,7 @@ fn render_range(kids: vector<Node>, a: integer, b: integer, col0: integer, inden
   prev = "";
   col = col0;
   k = a;
+  #ends "inherited"
   while k < b {
     nd = kids[k] ?? Leaf { tok: "" };
     match nd {
@@ -228,6 +239,7 @@ fn render_group(open: text, kids: vector<Node>, close: text, col: integer, inden
   }
   brk = false;
   k = 0;
+  #ends "inherited"
   while k < n {
     nd = kids[k] ?? Leaf { tok: "" };
     match nd {
@@ -252,6 +264,7 @@ fn render_group(open: text, kids: vector<Node>, close: text, col: integer, inden
   s += "\n";
   start = 0;
   k = 0;
+  #ends "inherited"
   while k <= n {
     at_end = k == n;
     is_comma = false;

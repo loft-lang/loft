@@ -256,6 +256,14 @@ pub fn bind_root(e: el::El, n: ir::Node, w: integer, rt: ir::TypeT) -> ir::Node 
 // read, emitting nothing.  Answers true for a marker standing alone, which is refused: a marker
 // speaks for the `for` or `while` below it, and an unknown word is no marker.
 fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SWhile { at: wat, mark: wm } => {
+      if wm == null {
+        check_loop_end(e, "while", wat);
+      }
+    },
+    _ => {}
+  }
   m: integer? = match e.p.nodes[n] {
     SWhile { mark } => mark,
     SFor { mark } => mark,
@@ -292,6 +300,23 @@ fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
     }
   }
   alone
+}
+
+// `@FR-F-Ends` (@C199), `Parser::check_loop_end` — a loop with no end of its own says what ends it:
+// a `while`, a `for` over an open range, over the program's own iterator or its own generator,
+// with none of `#ends`, `#bound`, `#endless` above it, is warned (`loop-without-end`).  `kind` is
+// the census's name for the loop, `at` its keyword; the caller has found it unmarked.
+pub fn check_loop_end(e: el::El, kind: text, at: integer) {
+  if e.first_pass || e.default || (env_variable("LOFT_NO_LOOP_WITHOUT_END") ?? "") != "" || !el_standard::package_meets_standard(e.file) {
+    return;
+  }
+  what = if kind == "for-open-range" { "this `for` over an open range" } else if kind == "for-iterator" { "this `for` over the program's own iterator" } else if kind == "for-generator" { "this `for` over the program's own generator" } else { "this `while`" };
+  el::diag_warn(e, "loop-without-end", at, "{what} has no end of its own and does not say what ends it");
+}
+
+// `Definition::is_stdlib`: a definition whose file sits under a directory named `default`.
+pub fn std_def(e: el::El, d: integer) -> boolean {
+  d >= 0 && "/{el::def(e, d).position.file}".contains("/default/")
 }
 
 // `@FR-F-Bound` — `#bound e` is checked (`Parser::loop_bound_check`): `e` is read once, before the

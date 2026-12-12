@@ -10,6 +10,7 @@ fn count_up(start: integer, stop: integer) -> iterator<integer> {
 }
 
 fn main() {
+    #ends "inherited"
     for n in count_up(1, 4) {
         println("{n}");   // 1, then 2, then 3
     }

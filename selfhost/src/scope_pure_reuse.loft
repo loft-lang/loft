@@ -112,6 +112,7 @@ fn body_total(b: ir::Bundle, n: ir::Node, total: vector<boolean>) -> boolean {
 fn total(b: ir::Bundle, free: vector<boolean>) -> vector<boolean> {
   t: vector<boolean> = [for _ in b.data.definitions { false }];
   changed = true;
+  #ends "inherited"
   while changed {
     changed = false;
     for d in b.data.definitions {
@@ -704,6 +705,7 @@ fn leaves(arm: ir::Node) -> boolean {
     NdBlock { block } => {
       ops = block[0].operators;
       k = len(ops) - 1;
+      #ends "inherited"
       while k >= 0 && scope_fn::unspan(ops[k]!) is NdLine {
         k -= 1;
       }
@@ -860,6 +862,7 @@ fn fresh_locals(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function) -> vec
     }
   }
   changed = true;
+  #ends "inherited"
   while changed {
     changed = false;
     out: vector<integer> = [];
@@ -1214,6 +1217,7 @@ fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> i
   given = ir_pass_tree::add_unique(vars, "given", tp, 65535);
   vars.variables[given].argument = true;
   vars.variables[given].stack_allocated = true;
+  #ends "inherited"
   while given > at {
     lower = given - 1;
     upper = given;
@@ -1582,6 +1586,7 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, f: integer, r: Rules, va
       later: vector<integer> = [];
       any_always = si.alw;
       j = i + 1;
+      #ends "inherited"
       while j < len(ops) {
         sj = sites_in(b, ops[j]!, key, r);
         if !sj.has {
@@ -1702,6 +1707,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
     done: vector<Key> = [];
     why: vector<text> = [];
     changed = false;
+    #ends "inherited"
     while reuse_in_block(b, ops, f, r, variants, done, why) {
       changed = true;
     }
@@ -1712,6 +1718,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
       b.data.definitions[f].code = [ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] }];
     }
   }
+  #ends "inherited"
   while len(refused) < len(b.data.definitions) {
     refused += [""];
   }

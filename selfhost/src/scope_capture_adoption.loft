@@ -60,6 +60,7 @@ pub fn frame_decided_cascades(b: ir::Bundle, records: vector<integer>) -> vector
   }
   // A cascade that calls one decided by a frame (through other cascades) is decided too.
   changed = true;
+  #ends "inherited"
   while changed {
     changed = false;
     for d in b.data.definitions {
@@ -137,6 +138,7 @@ pub fn prune_empty_cascades(b: ir::Bundle, settled: vector<boolean>) -> vector<i
 fn fixed_point(b: ir::Bundle, cand: vector<boolean>, settled: vector<boolean>, unsettled_pruned: boolean) -> vector<boolean> {
   pruned: vector<boolean> = [for d in b.data.definitions { unsettled_pruned && (cand[d#index] ?? false) && !(settled[d#index] ?? false) }];
   changed = true;
+  #ends "inherited"
   while changed {
     changed = false;
     for d in b.data.definitions {
@@ -225,6 +227,7 @@ fn drop_calls(n: ir::Node, pruned: vector<boolean>) -> ir::Node {
 // `trim_start_matches('_')`.
 pub fn strip_underscores(t: text) -> text {
   i = 0;
+  #ends "inherited"
   while i < len(t) && t[i] == '_' {
     i += 1;
   }
@@ -1893,6 +1896,7 @@ fn returned_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   if len(hoisted) > 0 {
     hoisted_walk(body, hoisted, delivered);
   }
+  #ends "inherited"
   while len(delivered) > 0 {
     v = delivered[len(delivered) - 1]!;
     delivered.remove(len(delivered) - 1);
@@ -2067,6 +2071,7 @@ fn link_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node,
 fn records_of_link_write(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<integer>) {
   sources: vector<integer> = [];
   delivered: vector<ir::Node> = [value];
+  #ends "inherited"
   while len(delivered) > 0 {
     cur = delivered[len(delivered) - 1]!;
     delivered.remove(len(delivered) - 1);

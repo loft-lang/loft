@@ -5624,8 +5624,15 @@ use #count instead"
                 let kind = match (in_type.base(), self.last_range_open) {
                     (Type::Iterator(..), _) if own_call => Some("for-generator"),
                     (_, Some(open)) => open.then_some("for-open-range"),
+                    // A program's own iterator is a type with an `operator next` (`@FR-Op-Mark`);
+                    // a collection whose element is a program's record (a keyed slice) is not.
                     (Type::Reference(d, _) | Type::Enum(d, _, _), None)
-                        if !self.data.def(*d).is_stdlib() =>
+                        if !self.data.def(*d).is_stdlib()
+                            && self.data.find_fn(
+                                u16::MAX,
+                                &crate::data::Data::op_key("next"),
+                                in_type.base(),
+                            ) != u32::MAX =>
                     {
                         Some("for-iterator")
                     }

@@ -578,11 +578,16 @@ no text, a function's marker above anything but a function and a loop's above an
 does not say `#long` is warned, and so is a `#long` on one within the bar (`@FR-F-Long`); a
 package is measured once its `loft` floor is a loft that reads the marker.
 
+A loop with no end of its own — a `while`, a `for` over an open range (`0..`), over the
+program's own generator or over a type with its own `operator next` — that carries none of
+`#ends`, `#bound`, `#endless` is warned (`@FR-F-Ends`).  A `for` over a closed range or a
+collection ends of its own and needs nothing.
+
 `#bound e` is checked (`@FR-F-Bound`).  `e`, an integer, is read once, before the loop, and
 every time the body is entered counts a round.  The round past `e` fails as
 `assert(false, …)` does, at the loop's line: a development run stops with *"this loop ran past
 its `#bound`"*, and `--production` logs it and goes on.  A `--ship` build has no check.
-Guards: `loft-suite/rules/calls/F-Mark/`, `…/F-Long/`, `…/F-Bound/`.  The standard itself:
+Guards: `loft-suite/rules/calls/F-Mark/`, `…/F-Long/`, `…/F-Ends/`, `…/F-Bound/`.  The standard itself:
 [plans/244 coding-standard.md](plans/244-steady-state-allocation-reuse/coding-standard.md).
 
 ## External function annotations (`#rust`, `#iterator`)

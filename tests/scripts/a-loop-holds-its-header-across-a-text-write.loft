@@ -25,6 +25,7 @@ struct Bag { names: vector<text?>, items: vector<Item>, label: text }
 
 fn reset(b: Bag) -> integer {
   ri = 0;
+  #ends "inherited"
   while ri < b.names.len() {
     b.names[ri] = null;
     ri += 1;

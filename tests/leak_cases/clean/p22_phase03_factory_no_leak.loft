@@ -4,6 +4,7 @@
         }
         fn test() {
             i = 0;
+            #ends "inherited"
             while i < 100 {
                 f = make();
                 _ = f();

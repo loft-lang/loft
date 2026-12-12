@@ -2791,6 +2791,7 @@ pub fn run(s: state::State, end: integer) {
   rp = -1;
   top = cap - 8;
   safe = len(s.code) - 32;
+  #ends "inherited"
   while ip != end {
     if ip >= 0 && ip <= safe && sp >= 0 && sp <= top {
       match crt::peek_u8(cbase, ip) {

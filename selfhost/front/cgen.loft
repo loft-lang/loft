@@ -65,6 +65,7 @@ fn main(args: vector<text>) {
     fns: vector<integer> = [];
     expected: vector<cgen::ExpectedFail> = [];
     i = 4;
+    #ends "inherited"
     while i < len(args) {
       flag = args[i] ?? "";
       if flag == "--fn" && i + 1 < len(args) {

@@ -106,6 +106,7 @@ fn rewrite_in(b: ir::Bundle, f: ir::Function, u: Uses, node: ir::Node, c: Count)
   st = [for o in bl.operators { o }];
   moved = 0;
   at = 0;
+  #ends "inherited"
   while at + 1 < len(st) {
     tmp = -1;
     e = ir::NdNull;

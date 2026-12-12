@@ -477,6 +477,7 @@ fn value_tails(n: ir::Node, out: vector<ir::Node>) {
 // The variable a chain of projections is rooted at, -1 for none.
 fn projection_root(n: ir::Node, projections: vector<integer>) -> integer {
   cur = scope_fn::unspan(n);
+  #ends "inherited"
   while true {
     match cur {
       NdVar { n: x } => { return x; },
@@ -734,6 +735,7 @@ fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boo
 // no release (`OpFreeText`, `OpFreeRef`, `OpFreeRefIfDistinct`).
 fn choice_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
   k = len(ops) - 1;
+  #ends "inherited"
   while k >= 0 {
     o = scope_fn::unspan(ops[k]!);
     skip = o is NdLine || match o {
@@ -755,6 +757,7 @@ fn choice_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
 fn choice_delivering_temps(b: ir::Bundle, value: ir::Node, f: ir::Function, out: vector<integer>) -> boolean {
   choice = false;
   at = scope_fn::unspan(value);
+  #ends "inherited"
   while true {
     match at {
       NdIf => {

@@ -269,6 +269,7 @@ fn world_load(world: World) {
     world.tick = f#read as u32? ?? 0;
     n = f#read as u32? ?? 0;
     i = 0;
+    #ends "inherited"
     while i < n {
       x          = f#read as i32? ?? 0;
       y          = f#read as i32? ?? 0;
@@ -289,6 +290,7 @@ fn world_load(world: World) {
     // restored world reads as "always existed" (every birth_tick = 0).
     n = head;
     i = 0;
+    #ends "inherited"
     while i < n {
       x = f#read as i32? ?? 0;
       y = f#read as i32? ?? 0;
@@ -332,6 +334,7 @@ fn queue_replay(world: World, cid: integer) {
 fn advance_replays(world: World) {
   for p in world.players {
     budget = REPLAY_BUDGET;
+    #ends "inherited"
     while p.replay_pos < len(p.replay_keys) && budget > 0 {
       rk = p.replay_keys[p.replay_pos];
       p.replay_pos = p.replay_pos + 1;
@@ -477,6 +480,7 @@ fn main() {
   world.last_tick_us = ticks();    // reset the cadence clock to "now" after
                                    // load so a tick doesn't fire mid-init
 
+  #ends "inherited"
   while true {
     work = 0;
 
@@ -485,6 +489,7 @@ fn main() {
     //    so connect latency stays low even with many phones).  HTTP requests
     //    arrive as `ev.http` (serve the page); WS clients as connect +
     //    message events.
+    #ends "inherited"
     while true {
       ev = srv.poll_event();
       if ev == null { break; }

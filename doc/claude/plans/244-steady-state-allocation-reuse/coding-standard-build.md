@@ -226,6 +226,18 @@ warning tells an author to write it.
   `loft-suite/rules/calls/F-Bound/` (three cells); `tests/panic_halts_both_backends.rs` —
   the halt on both backends, a `bound` row of the production test, and the ship C byte for
   byte the unmarked loop's with the development C as its control.
+- **3b as built.**  `loop-without-end` only: a stale marker on a `for` is decided with 3c,
+  since a `for` over a collection its body grows has no end of its own, and a `while` is
+  never stale.  Rust: `Parser::check_loop_end` (`src/parser/advice.rs`), from `parse_while`
+  and `parse_for`'s classification, both at the loop's keyword; a program's own iterator is
+  a type with an `operator next` (a keyed slice of a program's records is not one — the
+  step 1 census had counted those).  Self-host: `el_ex_assign::check_loop_end`, the `while`
+  from `loop_marker`, the `for` kinds from `el_ex_loop::for_expr`.  Rule `formal/calls.md`
+  (F-Ends); switch `LOFT_NO_LOOP_WITHOUT_END`.  The cleaning:
+  [`probes/cs-census/loop_mark_sweep.py`](probes/cs-census/loop_mark_sweep.py) marked 836
+  loops in this repository `#ends "inherited"`; `doc/` is left, its probes are records no
+  gate runs.  Guards: `loft-suite/rules/calls/F-Ends/` (each kind warned; the same loops
+  marked are quiet); `tests/diagnostic_reach.rs` (a library under each floor).
 - **3c — a `for` over what its body grows.**  Needs the scope pass's disturbance fact (step 1
   did not count it); warned like 3b once that fact is read.
 

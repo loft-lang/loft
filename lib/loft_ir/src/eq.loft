@@ -91,6 +91,7 @@ pub fn eq_content(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer)
   if !walk(ts, x, y, tp, st) {
     return false;
   }
+  #ends "inherited"
   while len(st.kids) > 0 {
     last = len(st.kids) - 1;
     k = st.kids[last]!;
@@ -137,6 +138,7 @@ fn keyed(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, on: integer, arg: int
   sb = crt::keyed_iterate(y.s, y.r, y.p, on, arg, 0, 0);
   oa: vector<integer> = [0, 0, 0, 0];
   ob: vector<integer> = [0, 0, 0, 0];
+  #ends "inherited"
   while true {
     crt::keyed_step(oa, sa, x.s, x.r, x.p, on, arg);
     crt::keyed_step(ob, sb, y.s, y.r, y.p, on, arg);
@@ -175,6 +177,7 @@ fn radix(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, content: integer, st:
   ia = crt::scratch_iterate(sx.s, sx.r, sx.p);
   ib = crt::scratch_iterate(sy.s, sy.r, sy.p);
   going = true;
+  #ends "inherited"
   while going {
     crt::scratch_step(oa, ia, sx.s, sx.r, sx.p, false);
     crt::scratch_step(ob, ib, sy.s, sy.r, sy.p, false);

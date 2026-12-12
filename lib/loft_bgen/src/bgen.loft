@@ -1332,6 +1332,7 @@ fn gather_key(g: Gen, args: vector<ir::Node>, from: integer) {
     _ => 0,
   };
   k = 0;
+  #ends "inherited"
   while k < keys {
     _ = generate(g, args[keys + from - k] ?? ir::NdNull, false);
     k += 1;
@@ -3594,6 +3595,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     for s in g.text_strs {
       nb = s.size();
       at = r * 8;
+      #ends "inherited"
       while len(texts.bytes) < at + 4 {
         texts.bytes += [0 as u8];
       }
