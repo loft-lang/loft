@@ -202,7 +202,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: ird, dep: el_types::deps(el_vars::tp(vars, elm)) });
       if e.first_pass {
-        el_ex_literal::first_pass_fields(e, vars, ird, fs);
+        el_ex_literal::first_pass_fields(e, vars, ird, fs, holder: elm);
         continue;
       }
       at = ir::NdVar { n: elm };
@@ -231,7 +231,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sen, dep: el_types::deps(el_vars::tp(vars, elm)) });
       if e.first_pass {
-        el_ex_literal::first_pass_fields(e, vars, vd, vfs);
+        el_ex_literal::first_pass_fields(e, vars, vd, vfs, holder: elm);
         continue;
       }
       vat = ir::NdVar { n: elm };

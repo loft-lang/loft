@@ -397,7 +397,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
               fvi2 = match at { TyVector { inner: vi0 } => vi0, _ => ir::TyVoid };
               for it in items {
                 if struct_literal_def(e, it) >= 0 {
-                  literal_field_exprs(e, vars, it);
+                  literal_field_exprs(e, vars, it, holder: fpe);
                 } else if fvi2 is TyVector && e.p.nodes[it] is SVecLit && fpe >= 0 {
                   mint_nested_elms(e, vars, fpe, it, fvi2);
                   nit = nested_item_type(e, vars, it, fvi2);

@@ -314,9 +314,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       match e.p.nodes[it] {
         SStructLit { name: fln, fields: flf } => {
           if fvl && el::def_nr(e, fln) >= 0 {
-            el_ex_literal::first_pass_fields(e, vars, el::def_nr(e, fln), flf);
+            el_ex_literal::first_pass_fields(e, vars, el::def_nr(e, fln), flf, holder: elm);
           } else if fsd >= 0 {
-            el_ex_literal::literal_field_exprs(e, vars, it);
+            el_ex_literal::literal_field_exprs(e, vars, it, holder: elm);
           } else {
             _ = el_ex_assign::expression(e, vars, it);
           }
@@ -413,7 +413,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         return ex(ir::NdNull, ir::TyVoid);
       }
       if e.first_pass {
-        el_ex_literal::literal_field_exprs(e, vars, it);
+        el_ex_literal::literal_field_exprs(e, vars, it, holder: elm);
         continue;
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sd, dep: [rec] });
