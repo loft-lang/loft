@@ -2799,31 +2799,6 @@ impl Scopes<'_> {
                     witness_ops.push(plain_release);
                 }
                 WitnessSet::Other => {
-                    let hands_over = crate::keys::ncc_witness_handover()
-                        && (value.reads_var(v) || value.reads_var(ov))
-                        && super::witness::coalesce_subject_temp(value, function)
-                            .is_some_and(|t| function.proxy_says_owned(t))
-                        && self.loops.last().is_some_and(|&loop_scope| {
-                            self.var_scope.get(&v).is_some_and(|&vs| vs < loop_scope)
-                        });
-                    // @PLN239 P3 S6 (A2) — a view whose store the compiler cannot place leaves
-                    // the witness as it is: what it holds goes at the next owning assignment, a
-                    // null rebind, a plain release or the scope's end (`@FR-O-Witness`).
-                    // Holding is never earlier than the store-identity test, so no value still
-                    // in the store loses it.  It is later, which three readers see, so those
-                    // keep the test: a drop hook runs at the displacement (`@FR-H-Drop`), a
-                    // returned local hands its store up and its witness is not released, and a
-                    // captured local or a hand-over below repoints the witness.
-                    // `LOFT_NO_WITNESS_HOLD=1` keeps the test.
-                    let holds = !hands_over
-                        && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_HOLD").is_some())
-                        && self.witness_hook(function, data, v, w).is_none()
-                        && !function.is_captured(v)
-                        && !function.is_captured(w)
-                        && !self.returns_local(data, v);
-                    if !holds {
-                        witness_ops.push(guarded_release);
-                    }
                     // loft#2699, `@FR-O-Witness`, `@FR-O-Owner` — a `??` in a LOOP whose local
                     // outlives the pass: on the run that takes the subject temp's store the local
                     // views it, and the temp releases it at its re-entry, which comes BEFORE the
@@ -2832,18 +2807,39 @@ impl Scopes<'_> {
                     // the value that displaces it is computed, and is reset behind the bind.
                     // `LOFT_NO_NCC_WITNESS_HANDOVER=1` leaves it the temp's.
                     // Only a temp that OWNS its store hands it over: a projection subject views
-                    // its container and is never freed (`@FR-O-Override`).  And only where the
-                    // value reads the local: otherwise nothing reads it between the re-entry
-                    // free and the rebind, and the temp's release stands.
-                    if crate::keys::ncc_witness_handover()
+                    // its container and is never freed (`@FR-O-Override`); @FR-O-Proxy asks
+                    // free.  And only where the value reads the local: otherwise nothing reads it
+                    // between the re-entry free and the rebind, and the temp's release stands.
+                    let hand_over = if crate::keys::ncc_witness_handover()
                         && (value.reads_var(v) || value.reads_var(ov))
                         && let Some(t) = super::witness::coalesce_subject_temp(value, function)
-                        // @FR-O-Proxy asks free — the temp's store moves to the witness, which
-                        // frees it; a viewing subject stays the temp's (@FR-O-Override above).
                         && function.proxy_says_owned(t)
                         && let Some(&loop_scope) = self.loops.last()
                         && self.var_scope.get(&v).is_some_and(|&vs| vs < loop_scope)
                     {
+                        Some(t)
+                    } else {
+                        None
+                    };
+                    // @PLN239 P3 S6 (A2) — a view whose store the compiler cannot place leaves
+                    // the witness as it is: what it holds goes at the next owning assignment, a
+                    // null rebind, a plain release or the scope's end (`@FR-O-Witness`).
+                    // Holding is never earlier than the store-identity test, so no value still
+                    // in the store loses it.  It is later, which three readers see, so those
+                    // keep the test: a drop hook runs at the displacement (`@FR-H-Drop`), a
+                    // returned local hands its store up and its witness is not released, and a
+                    // captured local or the hand-over repoints the witness.
+                    // `LOFT_NO_WITNESS_HOLD=1` keeps the test.
+                    let holds = hand_over.is_none()
+                        && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_HOLD").is_some())
+                        && self.witness_hook(function, data, v, w).is_none()
+                        && !function.is_captured(v)
+                        && !function.is_captured(w)
+                        && !self.returns_local(data, v);
+                    if !holds {
+                        witness_ops.push(guarded_release);
+                    }
+                    if let Some(t) = hand_over {
                         let same = v_if(
                             Value::Call(
                                 data.def_nr("OpDistinctStore"),

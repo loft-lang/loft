@@ -52,6 +52,11 @@ fn is_scalar_or_text(t: ir::TypeT) -> boolean {
   }
 }
 
+// port: alias_partition.rs fn type_holds_store — anything but a scalar or a text.
+pub fn type_holds_store(t: ir::TypeT) -> boolean {
+  !is_scalar_or_text(t)
+}
+
 pub fn holds_store(f: ir::Function, v: integer) -> boolean {
   if v < 0 || v >= len(f.variables) {
     return false;

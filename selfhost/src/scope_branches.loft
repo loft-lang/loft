@@ -16,7 +16,7 @@ use scope_phase;
 use binds;
 
 // port: branches.rs fn leaves_as_value
-fn leaves_as_value(val: ir::Node, v: integer) -> boolean {
+pub fn leaves_as_value(val: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(val) {
     NdBlock { block } => {
       bl = block[0];
@@ -33,7 +33,7 @@ fn leaves_as_value(val: ir::Node, v: integer) -> boolean {
 }
 
 // port: branches.rs fn returned_in
-fn returned_in(n: ir::Node, v: integer) -> boolean {
+pub fn returned_in(n: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdReturn { inner } => if scope_phase::mentions_of(inner, v) > 0 { return true; },
     _ => {}
