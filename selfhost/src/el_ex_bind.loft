@@ -779,9 +779,21 @@ pub fn copies_as(e: el::El, dst: integer, src: integer) -> boolean {
   dst == src || (s.def_type == el::DT_ENUM_VALUE && s.parent == dst) || (t.def_type == el::DT_ENUM_VALUE && t.parent == src)
 }
 
-// `Parser::parse_assign`'s tail: a bind finished on the second pass leaves its local's borrows
-// in `viewed` (`Function::note_bind`).
-pub fn noted_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+// `Parser::parse_assign`'s tail: a bind of an owned join moves it (`bind_moves_owned_join`), the
+// stores the bind leaves its local viewing are noted (`note_earlier_views`), a bind that is not
+// the local's `first` clears the owned mark of each `??` temp it names (loft#2737), and a bind
+// finished on the second pass leaves its local's borrows in `viewed` (`Function::note_bind`).
+pub fn noted_bind(e: el::El, vars: el_vars::Vars, x: Ex, first: boolean = true) -> Ex {
+  match el_ir::unspan(x.code) {
+    NdSet { var: bv, inner: brhs } => {
+      bind_moves_owned_join(e, vars, bv, brhs);
+      note_earlier_views(vars, bv);
+      if !first {
+        clear_rebound_joins(vars, bv, brhs);
+      }
+    },
+    _ => {}
+  }
   if !e.first_pass {
     match el_ir::unspan(x.code) {
       NdSet { var } => el_vars::note_bind(vars, var),
@@ -1055,4 +1067,125 @@ fn rebind_loop_var_guarded(e: el::El, vars: el_vars::Vars, td: integer, x: Ex) -
   not_null = el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [ir::NdVar { n: src }])]);
   steps += [el_ir::v_if(not_null, present, el::cl(e, "OpNullRefSentinel", []))];
   ex(el_ir::v_block(steps, tp, "loop_rebind_apart"), tp)
+}
+
+// `@FR-H-Move` (`Parser::bind_moves_owned_join`): a `??` whose join borrows nothing is a FRESH
+// value, and a bind MOVES it — the local owns that store, as it owns an `if` of fresh arms, so it
+// names none of the join's temps, and the temps are marked as taken (`join_moved`) for the scope
+// pass to reset behind the bind.  A declared parameter is the caller's and keeps its view; the
+// hidden return buffer a local was renamed onto is that local.  A store an earlier bind left the
+// local viewing stays in its borrows: the local is mixed, its witness releases the moved store,
+// and the return promotion never renames it onto the buffer.
+// `LOFT_NO_OWNED_JOIN_BIND=1` keeps every such local a view of the temps.
+fn bind_moves_owned_join(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::Node) {
+  if v < 0 || v >= len(vars.vars) || el_vars::is_compiler_generated(vars, v) || env_variable("LOFT_NO_OWNED_JOIN_BIND") != null {
+    return;
+  }
+  vt = el_vars::tp(vars, v);
+  if !match el_types::base(vt) { TyReference { n: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => false } {
+    return;
+  }
+  if vars.vars[v].argument {
+    an = attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
+    if an < 0 || !el::def(e, e.context).attributes[an]!.hidden {
+      return;
+    }
+  }
+  temps = owned_join_temps(vars, rhs);
+  if len(temps) == 0 {
+    return;
+  }
+  kept: vector<integer> = [for d in el_types::deps(vt) if !temps.contains(d) { d }];
+  for d in el_vars::earlier_views_of(vars, v) {
+    if !kept.contains(d) {
+      kept += [d];
+    }
+  }
+  el_vars::set_type(vars, v, el_types::with_deps(vt, kept));
+  for t in temps {
+    el_vars::set_join_moved(vars, t);
+  }
+}
+
+// `Parser::owned_join_temps`: the temps of an owned-join `??` — the "ncc" block's own, and those
+// of a `??` its default arm is (`f() ?? g() ?? P { … }`), whose store the local may hold too.
+// Empty where the value is no such block or any temp's join borrows: the value is then a view of
+// what it borrows.
+fn owned_join_temps(vars: el_vars::Vars, rhs: ir::Node) -> vector<integer> {
+  match el_ir::unspan(rhs) {
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name != "ncc" {
+        return [];
+      }
+      out = el_types::deps(bl.result[0] ?? ir::TyVoid);
+      if len(out) == 0 {
+        return [];
+      }
+      for d in out {
+        if !el_vars::is_owned_join(vars, d) {
+          return [];
+        }
+      }
+      if len(bl.operators) > 0 {
+        match el_ir::unspan(bl.operators[-1]!) {
+          NdIf { cond: _, t: _, f: dflt } => {
+            if match el_ir::unspan(dflt) { NdBlock { block: ib } => ib[0].name == "ncc", _ => false } {
+              inner = owned_join_temps(vars, dflt);
+              if len(inner) == 0 {
+                return [];
+              }
+              out += inner;
+            }
+          },
+          _ => {}
+        }
+      }
+      out
+    },
+    _ => []
+  }
+}
+
+// `Parser::note_earlier_views`: the stores this bind left local `v` viewing that it does not own
+// — an argument, a user's local, a `??` temp that kept its store, an arm-lift copy — for a later
+// moved bind of the same local to keep.  A call's work ref the local adopted is its own store,
+// and a moved join's temps were reset behind the bind: neither is noted.
+fn note_earlier_views(vars: el_vars::Vars, v: integer) {
+  if v < 0 || v >= len(vars.vars) || el_vars::is_compiler_generated(vars, v) {
+    return;
+  }
+  for d in el_types::deps(el_vars::tp(vars, v)) {
+    if d == 65535 || d < 0 || d >= len(vars.vars) {
+      continue;
+    }
+    dn = el_vars::name_of(vars, d);
+    if vars.vars[d].argument || !el_vars::is_compiler_generated(vars, d) || starts_with(dn, "__lift_") || (starts_with(dn, "__ncc_") && !el_vars::is_join_moved(vars, d)) {
+      el_vars::note_earlier_view(vars, v, d);
+    }
+  }
+}
+
+// loft#2737 (`@FR-H-Move`): a `??` whose join borrows nothing makes its local an owner only when
+// it is that local's ONLY binding.  A local bound again releases its other stores through the
+// view it is, so returning it copies: every owned-join temp it, or this bind's "ncc" block,
+// names is cleared.
+fn clear_rebound_joins(vars: el_vars::Vars, v: integer, rhs: ir::Node) {
+  if v < 0 || v >= len(vars.vars) {
+    return;
+  }
+  joins = el_types::deps(el_vars::tp(vars, v));
+  match el_ir::unspan(rhs) {
+    NdBlock { block } => {
+      if block[0].name == "ncc" {
+        joins += el_types::deps(block[0].result[0] ?? ir::TyVoid);
+      }
+    },
+    _ => {}
+  }
+  for d in joins {
+    if el_vars::is_owned_join(vars, d) {
+      el_vars::set_owned_join(vars, d, false);
+    }
+  }
 }
