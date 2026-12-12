@@ -8256,6 +8256,7 @@ static unsigned __stdcall loft_timeout_watch(void *arg) {
 #if defined(_WIN32)
 #include <wchar.h>
 __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t *from, const wchar_t *to, unsigned long flags);
+__declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t *name, unsigned long len, wchar_t *buf, wchar_t **file);
 __declspec(dllimport) unsigned long __stdcall GetLastError(void);
 /* `@FR-Path-Utf8` on Windows — a path is UTF-8 in loft and UTF-16 to the OS, as Rust's `OsStr`
  * hands it to the interpreter's calls: every call here that names a path takes the WIDE form
@@ -8284,6 +8285,29 @@ static wchar_t *loft_wpath(const char *s) {
         }
     }
     w[o] = 0;
+    /* A path past the 248 units a directory may take (`MAX_PATH` less a file name) reaches the
+     * OS only as `\\?\` and its full form, the spelling that lifts the limit — what Rust's std
+     * does for the interpreter, so a long path names the same file on both backends.  The full
+     * form resolves `.`, `..` and `/` as the OS would; a `\\server\share` path takes `\\?\UNC\`. */
+    if (o >= 248 && !(w[0] == L'\\' && w[1] == L'\\' && w[2] == L'?' && w[3] == L'\\')) {
+        unsigned long need = GetFullPathNameW(w, 0, 0, 0);
+        wchar_t *full = need ? (wchar_t *) malloc((size_t) need * sizeof(wchar_t)) : 0;
+        unsigned long got = full ? GetFullPathNameW(w, need, full, 0) : 0;
+        if (got > 0 && got < need) {
+            int unc = full[0] == L'\\' && full[1] == L'\\';
+            const wchar_t *head = unc ? L"\\\\?\\UNC\\" : L"\\\\?\\";
+            const wchar_t *rest = unc ? full + 2 : full;
+            size_t hn = wcslen(head), rn = wcslen(rest);
+            wchar_t *lp = (wchar_t *) malloc((hn + rn + 1) * sizeof(wchar_t));
+            if (!lp) { fputs("loft: out of memory\n", stderr); abort(); }
+            memcpy(lp, head, hn * sizeof(wchar_t));
+            memcpy(lp + hn, rest, (rn + 1) * sizeof(wchar_t));
+            free(full);
+            free(w);
+            return lp;
+        }
+        free(full);
+    }
     return w;
 }
 static int loft_rename(loft_cx *cx, const char *from, const char *to) {
