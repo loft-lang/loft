@@ -2284,7 +2284,7 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
       fpr = place_root(e, first);
       return ex(ir::NdNull, ir::TyRewritten { inner: if fpr >= 0 { el_types::with_deps(vt, [fpr]) } else { vt } });
     }
-    el_vars::create_unique(vars, "vec", vt);
+    _ = el_vars::create_unique(vars, "vec", vt);
     return ex(ir::NdNull, vt);
   }
   rows = vector_rows(e, elm, 0, true);

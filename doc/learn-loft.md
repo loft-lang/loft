@@ -374,9 +374,12 @@ you which one.
 ```loft
 fn main() {
   path = "{temp_dir() ?? "."}/loft_walkthrough.txt";
-  // Open + write (creates the file if absent).
+  // Open + write (creates the file if absent).  `write` answers whether it worked.
   f = file(path);
-  f.write("first line\nsecond line\n");
+  if !f.write("first line\nsecond line\n").ok() {
+    println("cannot write {path}");
+    return;
+  }
 
   // Read it back.  `content()` is null when the file cannot be read.
   contents = file(path).content() ?? "";

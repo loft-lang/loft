@@ -823,6 +823,8 @@ fn p549_discard() -> integer {
     return 42;
 }"
     )
+    // The bare drop is the subject, so it stays and is warned (`@FR-F-Unread`).
+    .warning("the result of `p549_mk` is dropped: nothing reads it at p549_generic_aggregate_return_discarded_no_leak:6:5")
     .expr("p549_discard()")
     .result(Value::Int(42));
 }
@@ -884,6 +886,8 @@ fn p549_discard() -> integer {
     return 7;
 }"
     )
+    // The bare drop is the subject, so it stays and is warned (`@FR-F-Unread`).
+    .warning("the result of `p549_pair` is dropped: nothing reads it at p549_bug2_return_tuple_owned_text_discarded_not_double_freed:4:5")
     .expr("p549_discard()")
     .result(Value::Int(7));
 }

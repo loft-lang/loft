@@ -49,7 +49,7 @@ fn checksum(t: Tree) -> integer { (_, a) = walk(t, -1, 7); a }
 
 fn build(total: integer, salt: integer) -> Tree {
   t = Tree { k: key(0, salt), left: null, right: null };
-  for i in 1..total { insert(t, key(i, salt)); }
+  for i in 1..total { _ = insert(t, key(i, salt)); }
   t
 }
 

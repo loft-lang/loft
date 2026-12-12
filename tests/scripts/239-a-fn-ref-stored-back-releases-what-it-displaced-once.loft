@@ -68,7 +68,7 @@ fn k6() { f = mkf(60); for _ in 0..2 { f = fresh(f); } note("R{f()}"); }
 fn k7() { f = mkf(70); f = keep(f); f = keep(f); f = fresh(f); note("R{f()}"); }
 
 fn main() {
-  drain();
+  _ = drain();
   k1(); check("k1 handed back", "R1,D1");
   k2(); check("k2 a fresh closure", "C10,D10,R11,D11");
   k3(true); check("k3 handed back on one path", "R20,D20");

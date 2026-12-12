@@ -70,9 +70,9 @@ fn main() {
   // Only an explicit acknowledgement clears it — never a later success.
   println("gone_faults={store_lazy_faults(gone)}");
   mixed: hash<LzPerson[id]> = [];
-  store_bind_lazy(mixed, "129-no-such-source.store");
+  _ = store_bind_lazy(mixed, "129-no-such-source.store");
   m1 = mixed[1];
-  store_bind_lazy(mixed, path);
+  _ = store_bind_lazy(mixed, path);
   m2 = mixed[42];
   println("mixed_ok={m2 != null} mixed_still_faulted={store_lazy_faults(mixed) > 0}");
   println("cleared={store_lazy_clear(mixed)} after_clear={store_lazy_faults(mixed)}");
@@ -84,7 +84,7 @@ fn main() {
   // control matters as much as the drift case — a check that refuses everything
   // would pass the drift assertion and be useless.
   stable: hash<LzPerson[id]> = [];
-  store_bind_lazy(stable, path);
+  _ = store_bind_lazy(stable, path);
   s1 = stable[42];
   s2 = stable[7];
   println("stable={s1.name},{s2.name} stable_faults={store_lazy_faults(stable)}");
@@ -95,7 +95,7 @@ fn main() {
   // next lookup re-faults. Nothing asserted this before, and it is exactly the
   // kind of behaviour that regresses silently.
   ev: hash<LzPerson[id]> = [];
-  store_bind_lazy(ev, path);
+  _ = store_bind_lazy(ev, path);
   e1 = ev[42];
   held = e1;
   println("ev_filled={e1.name} ev_len={ev.len()}");

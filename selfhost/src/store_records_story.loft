@@ -815,7 +815,7 @@ struct StoryRow {
 
 pub fn story_lines(r: Run) -> vector<text> {
   for ml in r.shape.minted {
-    ensure_story(r, ml.site, VMAX);
+    _ = ensure_story(r, ml.site, VMAX);
   }
   rows: vector<StoryRow> = [];
   for s in r.shape.stories {

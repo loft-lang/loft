@@ -506,7 +506,7 @@ fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
 
 fn leading_then_leaf(w: VW, b: ir::Bundle, u: ir::Node) {
   if (env_variable("LOFT_NO_LEADING_VALUE_WALK") ?? "") == "" && holds_carrier(u) {
-    walk_leading_values(w, b, u);
+    _ = walk_leading_values(w, b, u);
     leaf(w, b, u);
   } else {
     leaf(w, b, u);
@@ -544,7 +544,7 @@ fn walk_leading_values(w: VW, b: ir::Bundle, v: ir::Node) -> boolean {
       ir_same_read::pure(b, ir::NdCall { def_nr: cd, args: [] })
     },
     NdSet { inner: si } => {
-      walk_leading_values(w, b, si);
+      _ = walk_leading_values(w, b, si);
       false
     },
     NdReturn { inner: ri } => walk_leading_values(w, b, ri),

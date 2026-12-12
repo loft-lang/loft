@@ -417,7 +417,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   if el_types::is_unknown(p.tp) {
     if e.first_pass {
-      el_ex_assign::expression(e, vars, rhs);
+      _ = el_ex_assign::expression(e, vars, rhs);
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -641,7 +641,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   if op == "=" && e.first_pass && p.tp is TyOptional && el_schema::nullable_record_of(e, p.tp) >= 0 && !calls(e, el_ir::unspan(p.code), "OpGetDbRef") && !calls(e, el_ir::unspan(p.code), "OpGetRecord") {
     match e.p.nodes[rhs] {
       SStructLit { fields: p1fs } => { el_ex_literal::first_pass_fields(e, vars, el_schema::nullable_record_of(e, p.tp), p1fs); },
-      _ => { el_ex_assign::expression(e, vars, rhs); }
+      _ => { _ = el_ex_assign::expression(e, vars, rhs); }
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2827,8 +2827,8 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
     // (`materialize_iterator` mints the element temps for a `+=` as for a bind: the element
     // borrowing the destination, `unique_elm_var`, and the per-element read, `slice_elm`.)
-    el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
-    el_vars::create_unique(vars, "slice_elm", selem);
+    _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
+    _ = el_vars::create_unique(vars, "slice_elm", selem);
     sinit = ir::NdNull;
     ssubj = ir::NdNull;
     match sx.code { NdIter { create, init: ii } => { ssubj = create; sinit = ii; }, _ => {} }
@@ -2958,7 +2958,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     if ref_text || (el_types::base(x.tp) is TyText) || el_types::is_unknown(x.tp) {
       // `parse_assign_op_inner`'s `change_var`: the local borrows what the appended text does.
       if !stack && !ref_text {
-        el_vars::change_var_type(e, vars, v, x.tp);
+        _ = el_vars::change_var_type(e, vars, v, x.tp);
       }
       fa = el_expressions::format_append(e, v, x.code, stack);
       if fa != null {
@@ -3718,7 +3718,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       TyTuple { elems: want } => {
         c = el_ex_closure::tuple_declared(e, vars, x, want);
         if c != null && !e.first_pass {
-          el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, want));
+          _ = el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, want));
         }
       },
       _ => {}
@@ -3749,7 +3749,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
           c = x.code;
           opt_tuple_conv = true;
           if !e.first_pass && len([for ow2 in owant if !(ow2 is TyOptional) { 1 }]) == 0 {
-            el_vars::change_var_type(e, vars, v, ir::TyTuple { elems: [for oxm in oxe { if (oxm is TyOptional) { oxm } else { ir::TyOptional { inner: oxm } } }] });
+            _ = el_vars::change_var_type(e, vars, v, ir::TyTuple { elems: [for oxm in oxe { if (oxm is TyOptional) { oxm } else { ir::TyOptional { inner: oxm } } }] });
           }
         }
       },
@@ -3775,16 +3775,16 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // local bound from a call clears its first-pass borrows first, as a plain bind does.
   el_ex_bind::rebuild_call_deps(e, vars, v, "=", x);
   if !opt_tuple_conv && (el_types::is_equal(e, declared!, x.tp) || (declared! is TyOptional && el_types::is_equal(e, el_types::base(declared!), el_types::base(x.tp)))) {
-    el_vars::change_var_type(e, vars, v, x.tp);
+    _ = el_vars::change_var_type(e, vars, v, x.tp);
   } else if !e.first_pass && !opt_tuple_conv && (declared! is TyTuple) && (x.tp is TyTuple) {
     match declared! {
-      TyTuple { elems: dwant } => { el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, dwant)); },
+      TyTuple { elems: dwant } => { _ = el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, dwant)); },
       _ => {}
     }
   } else if x.tp is TyOptional && !(declared! is TyOptional) && el_types::is_heap_record(el_types::base(declared!)) && el_types::is_equal(e, declared!, el_types::base(x.tp)) {
     // A nullable record stored into its dense declared twin (`k: K = h.all[3]`) keeps the
     // declared shape and the value's borrows: the local is a view of what the lookup read.
-    el_vars::change_var_type(e, vars, v, el_types::with_deps(declared!, el_types::deps(el_types::base(x.tp))));
+    _ = el_vars::change_var_type(e, vars, v, el_types::with_deps(declared!, el_types::deps(el_types::base(x.tp))));
   }
   el_vars::drop_use(vars, v);
   // A declared keyed local bound from a loft function's CALL — dense or `τ?` — is replaced into, as

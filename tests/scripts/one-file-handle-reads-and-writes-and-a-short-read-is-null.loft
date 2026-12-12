@@ -43,12 +43,12 @@ fn main() {
   y = h#read(4) as i32;
   assert(y == 858927408, "read back after write: {y}");
   assert(h#after == 4, "next after read back: {h#after}");
-  delete(p);
+  _ = delete(p);
 
   // A fresh handle over 10 bytes: two full reads, then 2 bytes left of 4.
   p = scratch("short");
   w = file(p);
-  w.write("0123456789");
+  _ = w.write("0123456789");
   g = file(p);
   g#format = LittleEndian;
   a = g#read(4) as i32;
@@ -62,26 +62,26 @@ fn main() {
   g#after = 0;
   z = g#read(4) as integer;
   assert(z == null, "4 bytes as an 8-byte integer: {z}");
-  delete(p);
+  _ = delete(p);
 
   // A read, then `+=` through the same handle: the write lands at the read's position.
   p = scratch("rw");
   w = file(p);
-  w.write("0123456789");
+  _ = w.write("0123456789");
   r = file(p);
   r#format = LittleEndian;
   d = r#read(4) as i32;
   assert(d == 858927408, "read before the write: {d}");
   r += 1094795585 as i32;
   assert(file(p).content() == "0123AAAA89", "write after read: {file(p).content()}");
-  delete(p);
+  _ = delete(p);
 
   // write() twice through one handle: the second follows the first.
   p = scratch("twice");
   w = file(p);
-  w.write("abcdef");
-  w.write("XY");
+  _ = w.write("abcdef");
+  _ = w.write("XY");
   assert(file(p).content() == "abcdefXY", "two writes: {file(p).content()}");
   assert(w#after == 8, "next after two writes: {w#after}");
-  delete(p);
+  _ = delete(p);
 }

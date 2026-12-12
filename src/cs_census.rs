@@ -50,13 +50,14 @@ pub const LONG_ROUTINE: u32 = 100;
 /// The first loft that reads the deviation markers (`#long`, `@FR-F-Mark`).
 pub const MARKERS_SINCE: &str = "2026.12.20261212";
 
-/// Whether the author of `file` can write a marker: a file in no package, or in one whose
-/// `loft.toml` declares no floor, runs on the loft that reads it; a package with a floor can
-/// use `#long` only once that floor is [`MARKERS_SINCE`] or later.  The length warnings reach
-/// only an author who can (`@FR-F-Long`): a library on an older floor would break every user
-/// of that floor by adding the marker.
+/// Whether the coding standard's warnings reach the author of `file` (`@FR-F-Long`,
+/// `@FR-F-Unread`): a file in no package, or in one whose `loft.toml` declares no floor, runs
+/// on the loft that states the standard; a package with a floor is held to it once that floor
+/// is [`MARKERS_SINCE`] or later.  A library on an older floor could not write `#long` without
+/// breaking every user of that floor, and a new gate never fails a library over code it did
+/// not touch: it meets the standard when it moves its floor.
 #[must_use]
-pub fn package_reads_markers(file: &str) -> bool {
+pub fn package_meets_standard(file: &str) -> bool {
     let Some(dir) = std::path::Path::new(file).parent() else {
         return true;
     };
@@ -72,9 +73,15 @@ pub fn package_reads_markers(file: &str) -> bool {
     }
 }
 
-/// Whether a routine over [`LONG_ROUTINE`] lines without `#long`, and a `#long` on one within
-/// it, are warned (`long-routine`, `stale-long-mark`).  `LOFT_NO_LONG_ROUTINE=1` switches both
-/// off.
+/// Whether a call whose result a statement drops is warned (`dropped-result`, `@FR-F-Unread`):
+/// `LOFT_NO_DROPPED_RESULT=1` switches it off.
+#[must_use]
+pub fn dropped_result_warned() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_DROPPED_RESULT").is_none())
+}
+
+/// Whether a routine's length is warned (`@FR-F-Long`): `LOFT_NO_LONG_ROUTINE=1` switches
+/// `long-routine` and `stale-long-mark` off.
 #[must_use]
 pub fn long_routine_warned() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_LONG_ROUTINE").is_none())

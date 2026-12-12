@@ -152,7 +152,7 @@ fn a_byte_offset_inside_a_character_rounds_outward() {
 // mode a reader who was told it crashes will not defend against.  `read_bytes` is the
 // route that answers, and it answers with the bytes that were there.
 fn a_text_read_of_a_non_utf8_file_answers_no_lines() {
-  delete("test_loft_safety_latin1.bin");
+  _ = delete("test_loft_safety_latin1.bin");
   // 0xFF and 0xFE are not a valid UTF-8 sequence anywhere.
   sf_bytes: vector<u8> = [104, 105, 255, 254, 10];
   assert(write_bytes("test_loft_safety_latin1.bin", sf_bytes), "the scratch file was not written");
@@ -169,15 +169,15 @@ fn a_text_read_of_a_non_utf8_file_answers_no_lines() {
   assert(sf_raw[2] == 255, "read_bytes did not answer the byte the text route rejected");
 
   // A genuinely empty file answers the same zero lines, which is the whole trap.
-  delete("test_loft_safety_empty.bin");
+  _ = delete("test_loft_safety_empty.bin");
   sf_none: vector<u8> = [];
   assert(write_bytes("test_loft_safety_empty.bin", sf_none), "the empty scratch file was not written");
   sf_empty_lines = file("test_loft_safety_empty.bin").lines();
   assert(len(sf_empty_lines) == len(sf_lines),
          "an empty file and an undecodable one answer differently: {len(sf_empty_lines)}");
 
-  delete("test_loft_safety_latin1.bin");
-  delete("test_loft_safety_empty.bin");
+  _ = delete("test_loft_safety_latin1.bin");
+  _ = delete("test_loft_safety_empty.bin");
 }
 
 // A loop may not GROW what it walks, and `e#remove` is the exception.  The page shows the

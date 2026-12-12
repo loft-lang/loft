@@ -2,4 +2,4 @@
 struct P { id: integer }
 fn to_text(self: P) -> text { return "d{self.id}"; }
 fn mk<T: Printable>(x: T) -> text { x.to_text() + "y" }
-fn main() { for i in 0..3 { mk(P{id:i}); } }
+fn main() { for i in 0..3 { _ = mk(P{id:i}); } }

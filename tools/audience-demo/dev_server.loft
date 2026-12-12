@@ -117,13 +117,13 @@ fn handle_ws(ws: server::WebSocket) {
     println("dev-server: msg_id={msg_id} payload={payload}");
     if msg_id == 1 {
       // seed "x,y,color" — echo as delta 4
-      ws.send("4:{payload}");
+      _ = ws.send("4:{payload}");
     } else if msg_id == 2 {
       // clear "x,y" — echo as delta 4 with color 0
-      ws.send("4:{payload},0");
+      _ = ws.send("4:{payload},0");
     } else if msg_id == 3 {
       // color_select "color" — emit active-player signal centred on (0, 0)
-      ws.send("5:0,0");
+      _ = ws.send("5:0,0");
     }
   }
   println("dev-server: ws disconnected");

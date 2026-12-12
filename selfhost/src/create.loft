@@ -616,7 +616,7 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
   // `tmp0`…: integers of the template's own.
   for t in 0..4 {
     if names_word(template, "tmp{t}") {
-      pool(names, locals, "tmp{t}", "i");
+      _ = pool(names, locals, "tmp{t}", "i");
     }
   }
   ret = def.returned[0] ?? ir::TyVoid;

@@ -151,8 +151,9 @@ guard measures the wrong thing*:
   each their own entry point runs nothing.  Give it a `main()` that calls its cells.
 - *A guard whose subject is a WARNING.*  `expect_channel` counts only `@EXPECT_ERROR` and
   `@EXPECT_FAIL`, and `entry_modes` routes only those to `--tests`; an `@EXPECT_WARNING` guard
-  with a `main` gets a direct run where nothing matches warnings.  Score it by hand (run both
-  builds, count the reports) and say so in `@falsified-at:` (loft#1397's guard is the example).
+  with a `main` gets a direct run where nothing matches warnings.  It declares
+  `// @falsify-entry: tests`, which runs it under `--tests`, where an expected warning that
+  never fires fails the run.
 - *A defect the harness cannot see* — a leak freed at frame exit, a script-classifier fault; see
   [§ The harness is not the program](#the-harness-is-not-the-program).
 
@@ -575,7 +576,9 @@ Each is one rule; the measured incident behind it is in
   text: a `Cell` control claimed every `Cell` accessor's warning, and switching the cure off
   read INERT.  Give the controls types no guarded site uses.  And the suite runs without
   `--deny-warnings`: a warning nothing claims fails the cell only under
-  `// @ARMED: LOFT_DENY_WARNINGS=1`, which `make falsify` arms as the suite does.
+  `// @ARMED: LOFT_DENY_WARNINGS=1`, which `make falsify` arms as the suite does.  A direct run
+  reads no switch that gates warnings, so a guard with a `main` also says
+  `// @falsify-entry: tests`.
 
 ### The channel read is the wrong one
 

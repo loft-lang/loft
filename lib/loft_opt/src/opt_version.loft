@@ -937,7 +937,7 @@ fn walk(w: VWalk, v: ir::Node) {
           walk(w, a);
         }
         cok = false;
-        call_leaf(w, def_nr, args, cok);
+        _ = call_leaf(w, def_nr, args, cok);
         return;
       }
       for a in args {

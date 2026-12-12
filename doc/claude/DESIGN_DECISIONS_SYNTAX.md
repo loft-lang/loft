@@ -560,3 +560,22 @@ Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` § The markers).
 `loft-suite/rules/calls/F-Long/a-routine-past-the-bar-without-its-reason-is-warned.loft`,
 `…/a-routine-past-the-bar-says-why-it-is-one.loft`.
 **Catalogue:** `formal/calls.md` (F-Mark), (F-Long) · @PLN244.
+
+## C201 — A call's result nobody reads is a warning; `_ = f()` drops it on purpose
+
+**Decision.** A statement that calls a routine answering a value, or calls through a function
+value, and reads nothing of what it answers is warned (`dropped-result`), and the warning
+gates.  The program says the drop is meant by binding the result to `_` (or to a name that
+starts with `_`).  No routine is exempt by its kind: a status, a record, an optional and a
+plain value are all results.  **Why.** A dropped result is reported by nothing else: a failed
+`delete`, a `FileResult` whose `ok` is false, an absent optional and a false status all pass
+silently and the program goes on as if they had worked.  `_ = ` costs four characters at a
+site that means it, and turns every other drop into a finding.
+
+**Revisit when.** A routine answers only for chaining (`b.bump(2)` returning `b`) at enough
+sites that `_ = ` reads as noise: then such a routine could be declared as answering only for
+chaining, as `coding-standard-build.md` step 6 allows.
+Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` rule 7).
+**Guard:** `loft-suite/rules/calls/F-Unread/a-dropped-result-is-warned.loft`,
+`…/a-result-dropped-on-purpose-is-quiet.loft`.
+**Catalogue:** `formal/calls.md` (F-Unread) · @PLN244.

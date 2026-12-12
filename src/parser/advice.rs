@@ -143,6 +143,43 @@ impl Parser {
             .unwrap_or(self.data.def(d).position)
     }
 
+    /// `@FR-F-Unread` (@C201): a statement that calls a routine answering a value and reads
+    /// nothing of it is warned; `_ = f()` says the drop is meant.  `callee` is the routine's
+    /// name as its author wrote it, or "a function value"; `at` is the statement's first
+    /// token, where the cure's `_ = ` goes.
+    pub(super) fn warn_dropped_result(&mut self, callee: &str, at: &crate::lexer::Position) {
+        if !crate::cs_census::dropped_result_warned()
+            || !crate::cs_census::package_meets_standard(at.file.as_str())
+        {
+            return;
+        }
+        let shown = if callee == "a function value" {
+            "the call through a function value".to_string()
+        } else {
+            format!("`{callee}`")
+        };
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "dropped-result",
+            "the result of {shown} is dropped: nothing reads it"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Mechanical,
+            title: "write `_ = ` before the call to drop the result on purpose".to_string(),
+            condition: None,
+            edit: Some(crate::diagnostics::Edit {
+                line: at.line,
+                col: at.pos,
+                len: 0,
+                text: "_ = ".to_string(),
+            }),
+            concept: "functions",
+            concept_ref: "@F16",
+        });
+    }
+
     /// The coding standard's bar on a routine's length (`@FR-F-Long`, @C199): one over
     /// [`crate::cs_census::LONG_ROUTINE`] lines says why it is one routine with `#long`, and a
     /// `#long` on one within the bar says what does not hold.  Both are warnings, as the
@@ -165,7 +202,7 @@ impl Parser {
             return;
         }
         let at_pos = self.name_position(self.context);
-        if !crate::cs_census::package_reads_markers(at_pos.file.as_str()) {
+        if !crate::cs_census::package_meets_standard(at_pos.file.as_str()) {
             return;
         }
         let name = self.data.def(self.context).original_name().clone();

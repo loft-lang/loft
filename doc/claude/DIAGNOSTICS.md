@@ -87,6 +87,7 @@ nullable-store warning: [WARNING_FIXES.md](WARNING_FIXES.md).
 | `index-bounds-other-vector` | warning | A loop bounded by `len()` of one vector indexes a different one — typed non-null, reads null on overrun. Opt-in (`LOFT_LINT_STRICT_INDEX`). | Bound the loop by the vector it indexes. | C · `@F6` |
 | `function-complexity` | advice | A function's control-flow complexity passed the nudge, naming its deepest nesting line. | Lift the innermost part into its own function. | C · `@F16` |
 | `long-routine` | warning | A function runs past 100 lines, from its `fn` line to the line of the `}` that ends its body, and does not say why it is one (`formal/calls.md` (F-Long), @C199).  The standard library is not measured. | Split it, or write `#long "<why it is one routine>"` on the line above it. | C · `@F16` |
+| `dropped-result` | warning | A statement calls a routine that answers a value, or calls through a function value, and reads nothing of it (`formal/calls.md` (F-Unread), @C201) — a failed `delete`, a `FileResult` whose `ok` is false, an absent optional all pass unseen.  The standard library is not measured. | Read the result, or write `_ = ` before the call to drop it on purpose. | M · `@F16` |
 | `stale-long-mark` | warning | A function of 100 lines or fewer still says `#long`: the marker claims a length the function does not have (`formal/calls.md` (F-Long)). | Remove the `#long` line. | M · `@F16` |
 | `tail-call-not-jumped` | warning | A function calls itself in tail position, but its frame cannot be reused by a jump (`(R-TailSelf)`, @C155) — an argument for a store-held parameter that makes a value or names a local the jump releases, a text or `&` parameter handed anything but itself, a parameter the body rebinds, a `&` local, a closure result, a generator, a `parallel` block or a closure in the body — so the call stays an ordinary call, which stops at 10 000 frames. It gates under the tier rule's second clause: a slow construct with a cure, which no published library could hold (every shape was a compile error before). Quiet where the call jumps and where it is not in tail position. | Write the recursion as a loop (`while`), or pass a part of a parameter; to keep a call on purpose, bind its value first (`r = f(…); r`). | C · `@F16` |
 | `too-many-parameters` | advice | A function takes many required parameters — every caller has to get them all right, in order. Silent on a `#c` binding, whose parameter list is the C function's: a struct cannot cross that boundary and a default does not change the declared C arity, so both cures are impossible there. | Group the ones that travel together into a struct, or give the optional ones defaults. | C C · `@F12` `@F17` |
@@ -788,6 +789,8 @@ access is @PLN25's null model rather than a variant question) ·
 `LOFT_NO_LONG_ROUTINE` (`long-routine` and `stale-long-mark`, WARNINGS by @C199: a function
 over 100 lines from its `fn` line to its `}` without `#long "<why>"`, and a `#long` on one
 within the bar) ·
+`LOFT_NO_DROPPED_RESULT` (`dropped-result`, a WARNING by @C201: a statement that calls a
+routine answering a value and reads nothing of it; `_ = f()` is the cure) ·
 `LOFT_NO_COMPLEXITY` (function-complexity ADVICE: cognitive complexity ≥ 40 — a
 construct costs `1 + nesting`, so 8 sequential `if`s cost 8, 3 nested cost 6, a flat
 `match` costs 1 whatever its arm count; counted at PARSE time because the IR is
@@ -836,14 +839,16 @@ it did not touch.  `tail-call-not-jumped` is the case: each shape it reports was
 error before.  `avoidable-copy` does not qualify — its shapes were always legal — so it
 advises.
 
-**A third ground, by decision: the coding standard's markers (@C199).**  A function past the
-standard's bar that does not say why (`long-routine`), and a marker that claims a length the
-function does not have (`stale-long-mark`), gate.  Not for a wrong result: a marker is how code says where
+**A third ground, by decision: the coding standard (@C199, @C201).**  A function past the
+standard's bar that does not say why (`long-routine`), a marker that claims a length the
+function does not have (`stale-long-mark`), and a call whose result nothing reads
+(`dropped-result`), gate.  Not for a wrong result: a marker is how code says where
 it departs from the standard, and a departure nobody wrote down is what the standard exists to
 report.  They reach only the code's author (§ Who a diagnostic is addressed to), so a program
 is never warned about a library's routines, but a library's own CI is, once its declared `loft`
-floor reads the marker: before that, its author could not write `#long` without breaking every
-user of that floor (`formal/calls.md` (F-Long)).
+floor is the loft that states the standard: before that, its author could not write `#long`
+without breaking every user of that floor, and a new gate does not fail a library over code it
+did not touch (`formal/calls.md` (F-Long), (F-Unread)).
 
 The split is not a convenience. With one tier the compatibility doctrine contradicted
 itself: `revalidate-libs.yml` states that a new deprecation must not fail an

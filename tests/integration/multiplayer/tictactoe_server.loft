@@ -143,7 +143,7 @@ fn main() {
     // name→id map as the first frame so the client can
     // populate its local registry with our assignments.
     map_payload = "Click={h_click},Placement={h_placement},GameOver={h_gameover}";
-    ws.send("MAP:{map_payload}");
+    _ = ws.send("MAP:{map_payload}");
     println("sent MAP: {map_payload}");
 
     g = new_game();
@@ -173,13 +173,13 @@ fn main() {
       // Player places X.
       g.cells[idx] = "X";
       g.turn = g.turn + 1;
-      ws.send(pack(h_placement, "X,{r},{c}"));
+      _ = ws.send(pack(h_placement, "X,{r},{c}"));
       println("player X at {r},{c}");
 
       w = check_winner(g);
       if w != "" {
         g.winner = w;
-        ws.send(pack(h_gameover, w));
+        _ = ws.send(pack(h_gameover, w));
         println("game over: {w}");
         break;
       }
@@ -191,13 +191,13 @@ fn main() {
       sc = s - sr * 3;
       g.cells[s] = "O";
       g.turn = g.turn + 1;
-      ws.send(pack(h_placement, "O,{sr},{sc}"));
+      _ = ws.send(pack(h_placement, "O,{sr},{sc}"));
       println("server O at {sr},{sc}");
 
       w = check_winner(g);
       if w != "" {
         g.winner = w;
-        ws.send(pack(h_gameover, w));
+        _ = ws.send(pack(h_gameover, w));
         println("game over: {w}");
         break;
       }

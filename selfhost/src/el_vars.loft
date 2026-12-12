@@ -802,6 +802,24 @@ fn made_kind(name: text, kind: NameKind, user_named: boolean) -> boolean {
   }
 }
 
+// `spelled` for a table carried from the pass before (`take_over`, `load`): a variable made then,
+// or bound by a made name, is one whose `made` follows `user_named` — Rust's `made_var` asks
+// it of the kind, which every pass keeps, so pass 2 marking a pass-1 `_` slot as the program's
+// clears its `made` here as it does there.
+fn respell(v: Vars, names: vector<ir::NameNr>) {
+  v.spelled = [];
+  for x in v.vars {
+    if x.made {
+      v.spelled += [x#index];
+    }
+  }
+  for n in names {
+    if n.made && !v.spelled.contains(n.nr) {
+      v.spelled += [n.nr];
+    }
+  }
+}
+
 // A made variable's `made` asked again after its `user_named` changed.
 fn sync_made(v: Vars, nr: integer) {
   if v.spelled.contains(nr) {
@@ -1387,6 +1405,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   for n in kept.names {
     bind(v, n.name, kind_of(n.made), n.nr);
   }
+  respell(v, kept.names);
   v.work_text = 0;
   v.work_texts = [];
   v.built = [];
@@ -1884,6 +1903,7 @@ pub fn load(f: ir::Function) -> Vars {
     }
   }
   v.inline_refs = f.inline_refs;
+  respell(v, f.names);
   v
 }
 

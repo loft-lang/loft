@@ -1503,6 +1503,9 @@ pub struct Parser {
     /// With the loop ordinal the ended binding was made in, which decides whether loft#1145's
     /// per-loop split owns the bind instead.
     pub(crate) bind_after_end: Option<(u16, Option<u16>)>,
+    /// The slot the last `_ =` target made (`Parser::parse_assign` wraps that bind as the
+    /// statement discard it is).
+    pub(crate) discard_slot: Option<u16>,
     /// The variable the assignment being finished binds after its name's block ended, for
     /// `note_late_call_join`.
     pub(crate) late_join_ended: Option<u16>,
@@ -2692,6 +2695,7 @@ impl Parser {
             bound_in_block: std::collections::HashMap::new(),
             block_rebinds: Vec::new(),
             bind_after_end: None,
+            discard_slot: None,
             late_join_ended: None,
             match_cursor: None,
             match_cursor_farthest: None,

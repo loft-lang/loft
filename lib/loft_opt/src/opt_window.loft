@@ -437,7 +437,7 @@ fn most_mints(b: ir::Bundle, d: ir::Definition, n: ir::Node, path: text) -> inte
         at = "";
         root = -1;
         vtp = 0;
-        opt_push::mint_target(b, d, "OpNewRecord", args, at, root, vtp);
+        _ = opt_push::mint_target(b, d, "OpNewRecord", args, at, root, vtp);
         if at == path {
           return 1;
         }

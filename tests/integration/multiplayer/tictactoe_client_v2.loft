@@ -207,7 +207,7 @@ fn main() {
   for m in moves {
     if game_over || shutdown { break; }
     println("[{label}] send Click {m}");
-    ws.send(pack(h_click, m));
+    _ = ws.send(pack(h_click, m));
 
     // Wait for at least the two own-game placements (X then O) for
     // each click; spectator frames are interleaved opportunistically.

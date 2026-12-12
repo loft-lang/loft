@@ -98,7 +98,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // Rust still mints the copy's `__ref_p2_N` there and then writes the local itself.
     boxed_rec = in_boxed_tail && !(x.tp is TyOptional) && x.tp is TyReference && el_ir::unspan(x.code) is NdVar;
     if boxed_rec && !e.first_pass {
-      el_vars::work_ref_p2(vars, el_types::with_deps(x.tp, []));
+      _ = el_vars::work_ref_p2(vars, el_types::with_deps(x.tp, []));
     }
     // (A member read off a PARAMETER is left alone, `@FR-B-Ref-Alias`: the tuple holds a view.)
     param_member = match el_ir::unspan(x.code) { NdVar { n: pmv } => vars.vars[pmv].argument, _ => false };

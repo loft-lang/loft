@@ -62,7 +62,7 @@ fn rb_add_same(o: RbOuter, t: integer) -> RbOuter {
 
 // A second by-value level that DISCARDS the return and relies on aliasing.
 fn rb_level2(o: RbOuter, i: integer) -> boolean {
-  rb_add2(o, i, RbItem { x: i as float });
+  _ = rb_add2(o, i, RbItem { x: i as float });
   true
 }
 
@@ -77,7 +77,7 @@ fn rb_level2_used(o: RbOuter, i: integer) -> RbOuter {
 // so the trailing append is asserted in both nesting shapes.
 fn rb_build_discarded(n: integer) -> RbOuter {
   out = rb_new();
-  for i in 1..(n + 1) { rb_level2(out, i); }
+  for i in 1..(n + 1) { _ = rb_level2(out, i); }
   out.rigs += [RbRig { r: [7] }];
   out
 }
@@ -91,7 +91,7 @@ fn rb_build_used(n: integer) -> RbOuter {
 
 fn rb_build_flat(n: integer) -> RbOuter {
   out = rb_new();
-  for i in 1..(n + 1) { rb_level2(out, i); }
+  for i in 1..(n + 1) { _ = rb_level2(out, i); }
   out.flats += [RbFlat { n: 7 }];
   out
 }
@@ -99,21 +99,21 @@ fn rb_build_flat(n: integer) -> RbOuter {
 // ONE level: the callee is called directly by the owner of the local.
 fn rb_build_one_level(n: integer) -> RbOuter {
   out = rb_new();
-  for i in 1..(n + 1) { rb_add2(out, i, RbItem { x: i as float }); }
+  for i in 1..(n + 1) { _ = rb_add2(out, i, RbItem { x: i as float }); }
   out.rigs += [RbRig { r: [7] }];
   out
 }
 
 fn rb_build_one_append(n: integer) -> RbOuter {
   out = rb_new();
-  for i in 1..(n + 1) { rb_add1(out, i); }
+  for i in 1..(n + 1) { _ = rb_add1(out, i); }
   out.rigs += [RbRig { r: [7] }];
   out
 }
 
 fn rb_build_same_field(n: integer) -> RbOuter {
   out = rb_new();
-  for i in 1..(n + 1) { rb_add_same(out, i); }
+  for i in 1..(n + 1) { _ = rb_add_same(out, i); }
   out.rigs += [RbRig { r: [7] }];
   out
 }
@@ -123,7 +123,7 @@ fn rb_build_same_field(n: integer) -> RbOuter {
 // not accidentally passing for the same reason the original probes did.
 fn rb_build_no_append(n: integer) -> RbOuter {
   out = rb_new();
-  for i in 1..(n + 1) { rb_level2(out, i); }
+  for i in 1..(n + 1) { _ = rb_level2(out, i); }
   out
 }
 

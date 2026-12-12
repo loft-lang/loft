@@ -123,6 +123,6 @@ fn main() {
   }
   result += nl + "];" + nl;
 
-  out.write(result);
+  assert(out.write(result).ok(), "cannot write doc/gallery-examples.js");
   println("Generated doc/gallery-examples.js with {len(keys)} examples");
 }

@@ -152,7 +152,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(ov, src));
       scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(v, src));
       if stopped == src {
-        scope_handoff::mint_handoff_flag(s, f, src);
+        _ = scope_handoff::mint_handoff_flag(s, f, src);
         if var_copy_owns(b, f, v, src) {
           scope_fn::make_independent(f, v, src);
         }

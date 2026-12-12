@@ -223,7 +223,7 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
   root = -1;
   if name == "OpNewRecord" || name == "OpNewRecordNP" || name == "OpFinishRecord" {
     vtp = 0;
-    opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
+    _ = opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
     minting = if path == "" { -1 } else { window_at(w, path) };
     if minting < 0 {
       return none();

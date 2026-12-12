@@ -1598,9 +1598,9 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   // under a loop of their own — the start's on the second pass only.)
   if partial {
     if !e.first_pass {
-      el_ex_base::start_loop(e, vars);
+      _ = el_ex_base::start_loop(e, vars);
     }
-    el_ex_base::start_loop(e, vars);
+    _ = el_ex_base::start_loop(e, vars);
   }
   to: vector<ir::Node> = if partial { from } else { [] };
   for k in hi {
@@ -1742,7 +1742,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     SComprehension { at: cat, binds: bs, source: sc, filter: fl, body: bd } => { in_tok = in_token(e, cat); binds = bs; source = sc; filter = fl; body = bd; },
     _ => {}
   }
-  el_ex_base::start_loop(e, vars);
+  _ = el_ex_base::start_loop(e, vars);
   // The destination's element temp, minted on both passes as the literal path mints it.
   celm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: if v >= 0 { [v] } else { [] } });
   // (`is_field`: into a field the element is a reference into the field's store — never freed.)
@@ -1807,7 +1807,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     // (A `_` comprehension's counters are its own: beside the range's, the comprehension
     // mints the `_index_N` a named one would call `x#index`, which a range never reads.)
     if src_id == "_" {
-      el_vars::create_unique(vars, "index", elem);
+      _ = el_vars::create_unique(vars, "index", elem);
     }
   }
   // A key range of a sorted or an index (`s[lo..hi]`) is walked by its own iterator.
@@ -2050,7 +2050,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       if nested_constant_range(e, vars, v, source) {
         crs = stored_row(e, in_t);
         if crs >= 0 {
-          el_schema::vector_type(e, crs);
+          _ = el_schema::vector_type(e, crs);
         }
       }
     }
@@ -2739,7 +2739,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
 // refused by name.  The first pass answers the result's type alone, as Rust's does.
 #long "inherited"
 pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
-  el_ex_base::start_loop(e, vars);
+  _ = el_ex_base::start_loop(e, vars);
   if el_trace::on() {
     el_trace::route(e, "parse_map");
   }
@@ -2939,7 +2939,7 @@ fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v:
 // (`if pred(elm) null else continue`), then pushed as it is.
 #long "inherited"
 pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
-  el_ex_base::start_loop(e, vars);
+  _ = el_ex_base::start_loop(e, vars);
   if el_trace::on() {
     el_trace::route(e, "parse_filter");
   }
@@ -3224,7 +3224,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   };
   elm_v = el_vars::create_unique(vars, "reduce_elm", elm_t);
   el_vars::set_defined(vars, elm_v);
-  el_ex_base::start_loop(e, vars);
+  _ = el_ex_base::start_loop(e, vars);
   state = if keyed_kind(in_b) { el_vars::add_variable(vars, "{el_vars::name_of(vars, idx)}#iter_state", int_t, el_vars::Written) } else { -1 };
   if state >= 0 {
     el_vars::set_defined(vars, state);
@@ -3488,7 +3488,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     // holding its answer, which the walk reads.)
     idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
     el_vars::set_defined(vars, idx);
-    el_ex_base::start_loop(e, vars);
+    _ = el_ex_base::start_loop(e, vars);
     cx = el_ex_assign::expression(e, vars, source);
     if el_types::base(cx.tp) is TyVector {
       sv = el_vars::create_unique(vars, "vector", el_types::base(cx.tp));
@@ -3532,7 +3532,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     // its records, `_hash_scratch_N`; `{id}#iter_state` on the second pass, after the rest.)
     idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
     el_vars::set_defined(vars, idx);
-    el_ex_base::start_loop(e, vars);
+    _ = el_ex_base::start_loop(e, vars);
     el_d = el_types::keyed_elem(st);
     if st is TyHash {
       scratch = el_vars::create_unique(vars, "hash_scratch", ir::TyReference { n: el_d, dep: [sv] });
@@ -3546,7 +3546,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     el_vars::set_defined(vars, idx);
     pos = el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::Written);
     el_vars::set_defined(vars, pos);
-    el_ex_base::start_loop(e, vars);
+    _ = el_ex_base::start_loop(e, vars);
     lt = ir::TyCharacter;
     extra = [el_ir::v_set(idx, ir::NdInt { n: 0 })];
   } else if range {
@@ -3555,7 +3555,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     if src_id != "_" {
       el_vars::set_defined(vars, el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written));
     }
-    el_ex_base::start_loop(e, vars);
+    _ = el_ex_base::start_loop(e, vars);
     rw = el_ex_for::range_walk(e, vars, id, source);
     if rw == null {
       return null;
@@ -3571,7 +3571,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   } else {
     idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
     el_vars::set_defined(vars, idx);
-    el_ex_base::start_loop(e, vars);
+    _ = el_ex_base::start_loop(e, vars);
     lt = match st { TyVector { inner } => el_types::with_deps(el_types::without_deps(inner), [sv]), _ => ir::TyVoid };
     init = [el_ir::v_set(idx, ir::NdInt { n: -1 })];
   }
@@ -3625,7 +3625,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     rs_fmt = el_ex_walk::resume_by_key_step(e, vars, [ir::NdVar { n: state }, ksrc_fmt, ir::NdInt { n: on_fmt }, ir::NdInt { n: arg_fmt }], ir::NdKeys { keys: el_schema::key_descriptors(e, known_fmt) }, st, id, [], el_ex_walk::block_open_pos(e, body!));
   }
   b = el_ex_assign::parse_block(e, vars, body!, "for", ir::TyUnknown { n: 0 });
-  el_vars::pop_loop(vars);
+  _ = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   // (`change_var_type(append_value, format_type)`: the value takes the body's type as it is, a
   // view of what it borrows included — `{for s in v {s}}`'s `text["s"]`.)
@@ -3735,7 +3735,7 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   el_vars::set_defined(vars, idx);
   elm = el_vars::create_unique(vars, "{name}_elm", in_elem);
   el_vars::set_defined(vars, elm);
-  el_ex_base::start_loop(e, vars);
+  _ = el_ex_base::start_loop(e, vars);
   nx = vector_step(e, mv, idx, in_elem);
   if nx == null {
     el::refuse(e, "an `{name}` of an element of this kind: {type_kind(in_elem)}");

@@ -79,7 +79,7 @@ pub fn kids(n: ir::Node) -> vector<ir::Node> {
 // The subtree sizes of `body` in pre-order over the span-contracted tree.
 pub fn sizes(body: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
-  fill_sizes(loop_shape::unspan(body), out);
+  _ = fill_sizes(loop_shape::unspan(body), out);
   out
 }
 

@@ -71,7 +71,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     // its type, so a call to a function declared below mints it on the first pass too: it
     // numbers before the second pass's buffers, as the Rust's does.
     if e.first_pass && !(x.code is NdVar) && !(x.tp is TyNull) {
-      el_vars::create_unique(vars, "_ncc", el_types::base(x.tp));
+      _ = el_vars::create_unique(vars, "_ncc", el_types::base(x.tp));
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -966,7 +966,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       kct = el_types::without_deps(b);
       kvb = el_vars::create_unique(vars, "_kvb", kct);
       // (`parse_vector`'s keyed arm mints the literal's element too, on both passes.)
-      el_vars::create_unique(vars, "elm", ir::TyReference { n: el_types::keyed_elem(kct), dep: [kvb] });
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: el_types::keyed_elem(kct), dep: [kvb] });
       if e.first_pass {
         return coalesce_with(e, vars, x, ex(ir::NdNull, kct));
       }
@@ -1036,7 +1036,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     // its number here, before the second pass's stores and closures (a closure's type names
     // its record's variable by number).
     if !(el_ir::unspan(x.code) is NdVar) && !(e.p.nodes[pe!] is SName) {
-      el_vars::create_unique(vars, "ncr", b);
+      _ = el_vars::create_unique(vars, "ncr", b);
     }
     // A record's `!` is a block typed as what it borrows on this pass too: a tail `t!` answers
     // a view of the parameter `t` (`MergeAttr`) from the first pass on, so a call of this

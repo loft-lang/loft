@@ -344,10 +344,10 @@ pub fn deliver_type(x: Cx, tp: integer) -> text {
   if tp >= 0 && tp < len(x.b.types) && !x.delivers[tp]! {
     x.delivers[tp] = true;
     match x.b.types[tp]!.parts[0] {
-      PtStruct { fields } => for f in fields { if deliver_is_data(f) { deliver_type(x, f.content); } },
-      PtEnumValue { value: _, fields } => for f in fields { if deliver_is_data(f) { deliver_type(x, f.content); } },
-      PtVector { content } => { deliver_type(x, content); },
-      PtArray { content } => { deliver_type(x, content); },
+      PtStruct { fields } => for f in fields { if deliver_is_data(f) { _ = deliver_type(x, f.content); } },
+      PtEnumValue { value: _, fields } => for f in fields { if deliver_is_data(f) { _ = deliver_type(x, f.content); } },
+      PtVector { content } => { _ = deliver_type(x, content); },
+      PtArray { content } => { _ = deliver_type(x, content); },
       _ => {},
     }
   }

@@ -1253,7 +1253,7 @@ fn bind_match_reads(b: ir::Bundle, f: ir::Function, block: ir::Block) -> Rewritt
   // Count each computation where its element is proved in range.
   g = Groups { exprs: [], at: [], n: [], temps: [] };
   for t in tests {
-    visit(b, t, subject, [], g, false);
+    _ = visit(b, t, subject, [], g, false);
   }
   kept = Groups { exprs: [], at: [], n: [], temps: [] };
   for x in g.exprs {

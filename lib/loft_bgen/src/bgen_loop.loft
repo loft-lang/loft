@@ -117,7 +117,7 @@ fn rotation(first: ir::Node) -> Rotation {
   k = -1;
   for o in ops {
     if o#index < len(ops) - 1 {
-      exit_test(o, found);
+      _ = exit_test(o, found);
       if found[0] ?? false {
         k = o#index;
       }
@@ -233,7 +233,7 @@ pub fn loop_slot(g: bgen::Gen, v: integer, value: ir::Node) -> boolean {
           step += [o];
         }
       }
-      bgen::generate(g, ir::NdBlock { block: [ir::Block { name: bl[0]!.name, operators: step, result: [ir::TyVoid], scope: bl[0]!.scope, var_size: bl[0]!.var_size }] }, false);
+      _ = bgen::generate(g, ir::NdBlock { block: [ir::Block { name: bl[0]!.name, operators: step, result: [ir::TyVoid], scope: bl[0]!.scope, var_size: bl[0]!.var_size }] }, false);
       g.allocated[v] = true;
       true
     }
@@ -273,7 +273,7 @@ pub fn loop_of(g: bgen::Gen, bl: ir::Block) -> ir::TypeT {
   me = len(g.loop_start) - 1;
   start = len(g.o.code);
   for n in ops {
-    bgen::generate(g, n, false);
+    _ = bgen::generate(g, n, false);
   }
   bgen::clear_stack(g, 0);
   bgen::add_op(g, "OpGotoWord");
@@ -290,7 +290,7 @@ fn rotated(g: bgen::Gen, ops: vector<ir::Node>, r: Rotation) -> ir::TypeT {
   loop_line = bgen::last_line(g);
   seeded = r.seed_ix >= 0;
   if seeded {
-    bgen::generate(g, ir::NdSet { var: r.seed_ix, inner: ir::NdVar { n: r.seed_nxt } }, false);
+    _ = bgen::generate(g, ir::NdSet { var: r.seed_ix, inner: ir::NdVar { n: r.seed_nxt } }, false);
   }
   g.loop_start += [len(g.o.code)];
   g.loop_stack += [g.position];
@@ -301,19 +301,19 @@ fn rotated(g: bgen::Gen, ops: vector<ir::Node>, r: Rotation) -> ir::TypeT {
   bgen::put_i32(g.o, 0);
   body = len(g.o.code);
   for p in r.post {
-    bgen::generate(g, p, false);
+    _ = bgen::generate(g, p, false);
   }
   if r.lv >= 0 {
     pos = g.slots[r.lv] ?? 65535;
     if pos != 65535 && pos == (g.slots[r.ix] ?? 65535) {
       g.allocated[r.lv] = true;
     } else {
-      bgen::generate(g, ir::NdSet { var: r.lv, inner: ir::NdVar { n: r.ix } }, false);
+      _ = bgen::generate(g, ir::NdSet { var: r.lv, inner: ir::NdVar { n: r.ix } }, false);
     }
   }
   for n in ops {
     if n#index > 0 {
-      bgen::generate(g, n, false);
+      _ = bgen::generate(g, n, false);
     }
   }
   bgen::clear_stack(g, 0);
@@ -325,7 +325,7 @@ fn rotated(g: bgen::Gen, ops: vector<ir::Node>, r: Rotation) -> ir::TypeT {
   }
   land(g, g.continues, me);
   for p in r.pre {
-    bgen::generate(g, p, false);
+    _ = bgen::generate(g, p, false);
   }
   if seeded {
     bgen::patch_i32(g.o, entry, len(g.o.code) - entry - 4);

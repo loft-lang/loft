@@ -1145,6 +1145,7 @@ impl Parser {
             // to be written more than once).  It is the same treatment `for _` loops
             // already needed for their hidden counter, and for the same reason.
             let v_nr = self.create_unique("discard", &Type::Unknown(0));
+            self.discard_slot = Some(v_nr);
             self.var_usages(v_nr, true);
             *code = Value::Var(v_nr);
             t = Type::Unknown(0);

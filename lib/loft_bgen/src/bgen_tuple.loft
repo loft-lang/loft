@@ -337,7 +337,7 @@ pub fn put(g: bgen::Gen, v: integer, idx: integer, value: ir::Node) -> ir::TypeT
       return ir::TyVoid;
     }
     bgen::init_slot(g, v, "OpVarRef");
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
     bgen::add_op(g, op);
     bgen::put_u16(g.o, offset(linked, idx, false));
     return ir::TyVoid;
@@ -348,7 +348,7 @@ pub fn put(g: bgen::Gen, v: integer, idx: integer, value: ir::Node) -> ir::TypeT
   if is_function(e) {
     bgen::fn_ref_value(g, value);
   } else {
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
   }
   abs = (g.slots[v] ?? 0) + offset(elems, idx, own);
   match e {
@@ -422,7 +422,7 @@ fn members_with_fn_refs(g: bgen::Gen, elems: vector<ir::TypeT>, items: vector<ir
       _ => {}
     }
     if !nested {
-      bgen::generate(g, item!, false);
+      _ = bgen::generate(g, item!, false);
     }
   }
 }
@@ -443,7 +443,7 @@ pub fn first_bind(g: bgen::Gen, v: integer, value: ir::Node) {
     _ => {}
   }
   if !literal {
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
   }
   if g.position == before {
     return;
@@ -455,7 +455,7 @@ pub fn first_bind(g: bgen::Gen, v: integer, value: ir::Node) {
 pub fn set(g: bgen::Gen, v: integer, value: ir::Node) {
   tp = bgen::var_of(g, v).type_def[0] ?? ir::TyVoid;
   before = g.position;
-  bgen::generate(g, value, false);
+  _ = bgen::generate(g, value, false);
   if g.position == before {
     bgen::stop(g, "not written yet: a tuple set to a value that pushes nothing");
     return;

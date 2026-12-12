@@ -33,6 +33,18 @@ library's own CI fail on them; a program is not warned about the libraries it us
 library is warned only once its `loft` floor is a loft that reads `#long`.  Split
 the function, or write its reason; `LOFT_NO_LONG_ROUTINE=1` silences both for a run.
 
+**A call whose result nothing reads is warned.**  A statement such as `delete(tmp);` that
+calls a function answering a value and does nothing with it is warned
+(`dropped-result`): a failed `delete` or an absent optional would otherwise pass unseen.
+Read the result, or write `_ = delete(tmp);` to drop it on purpose; `loft fix --apply`
+writes the `_ = ` for you.  As with the long functions above, a program is not warned about
+its libraries, and a library only once its `loft` floor is this loft.
+`LOFT_NO_DROPPED_RESULT=1` silences it for a run.
+
+**`_ = value` releases where `value;` does.**  A value with an `operator drop` bound to `_`
+now runs its hook at the end of the statement, as a value dropped without `_` always did;
+before, it ran at the end of the function.
+
 **Two closures over one value no longer travel in one tuple.**  `(fn() { v += [1]; },
 fn() -> integer { len(v) })`, and the same tuple built from fn locals or from calls that
 answer closures over `v`, is refused: the tuple's members are released separately, and the

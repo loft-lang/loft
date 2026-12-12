@@ -11545,7 +11545,10 @@ use a separate collection or add after the loop"
         let outer_discharge = self.last_place_discharge;
         let outer_read = self.length_local_read.replace(false);
         let at = *self.lexer.peek_pos();
+        let outer_discard = self.discard_slot.take();
         let tp = self.parse_assign_inner(code);
+        let made = self.discard_slot.take();
+        self.discard_slot = outer_discard;
         // `@FR-H-Move` — a `??` whose join borrows nothing makes its local an owner only when
         // it is that local's ONLY binding.  A local bound again (`x = mk(3); x = f() ?? d`,
         // `x = f() ?? d; x = mk(5)`, a loop's `x = f(x) ?? d` handing its store to the next
@@ -11599,6 +11602,23 @@ use a separate collection or add after the loop"
         }
         self.length_local_read
             .set(outer_read || self.length_local_read.get());
+        // `@FR-H-Drop` — `_ = value` is the discard written out (@C201): a fresh value it takes
+        // dies at the end of its statement, as `value;` does, not at the end of the function
+        // the `_` slot would otherwise be homed in.  The same block the statement discard
+        // builds (`Parser::parse_block`): the slot marked as a name the user wrote, so the
+        // passes after this one scope it to that block.
+        if !self.first_pass
+            && let Value::Set(v, rhs) = code.unspan()
+            && made == Some(*v)
+            && self
+                .data
+                .type_owns_droppable_anywhere(&self.vars.tp(*v).clone())
+            && crate::parser::control::discards_a_fresh_value(rhs, &self.data)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_DISCARD_SCOPE").is_some())
+        {
+            self.vars.mark_user_named(*v);
+            *code = v_block(vec![code.clone()], Type::Void, "discard");
+        }
         tp
     }
 

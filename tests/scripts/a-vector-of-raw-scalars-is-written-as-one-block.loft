@@ -27,38 +27,38 @@ fn dump(path: text) -> text {
 }
 
 fn put_i32(path: text, be: boolean, v: vector<i32>) -> text {
-  f = file(path); f.set_file_size(0);
+  f = file(path); _ = f.set_file_size(0);
   if be { f#format = BigEndian; } else { f#format = LittleEndian; }
   f += v;
   dump(path)
 }
 fn put_u8(path: text, v: vector<u8>) -> text {
-  f = file(path); f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
+  f = file(path); _ = f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
 }
 fn put_single(path: text, be: boolean, v: vector<single>) -> text {
-  f = file(path); f.set_file_size(0);
+  f = file(path); _ = f.set_file_size(0);
   if be { f#format = BigEndian; } else { f#format = LittleEndian; }
   f += v; dump(path)
 }
 fn put_int(path: text, be: boolean, v: vector<integer>) -> text {
-  f = file(path); f.set_file_size(0);
+  f = file(path); _ = f.set_file_size(0);
   if be { f#format = BigEndian; } else { f#format = LittleEndian; }
   f += v; dump(path)
 }
 fn put_float(path: text, v: vector<float>) -> text {
-  f = file(path); f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
+  f = file(path); _ = f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
 }
 fn put_bool(path: text, v: vector<boolean>) -> text {
-  f = file(path); f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
+  f = file(path); _ = f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
 }
 fn put_col(path: text, v: vector<Col>) -> text {
-  f = file(path); f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
+  f = file(path); _ = f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
 }
 fn put_s(path: text, v: vector<S>) -> text {
-  f = file(path); f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
+  f = file(path); _ = f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
 }
 fn put_u16(path: text, v: vector<u16>) -> text {
-  f = file(path); f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
+  f = file(path); _ = f.set_file_size(0); f#format = LittleEndian; f += v; dump(path)
 }
 
 fn main() {
@@ -87,6 +87,6 @@ fn main() {
   assert(put_s(p, [S { a: 7, b: 2.0 as single }, S { a: -1, b: 0.5 as single }]) == "070000000000000000000040ffffffffffffffff0000003f", "s");
   // a u16 is stored biased by one, so it is written element by element: 1, 65535, 300.
   assert(put_u16(p, [1, 65535, 300]) == "0100ffff2c01", "u16 {put_u16(p, [1, 65535, 300])}");
-  delete(p);
+  _ = delete(p);
   println("ok");
 }

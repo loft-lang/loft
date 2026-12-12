@@ -1,0 +1,12 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 644e643a52..efb7ab63f6 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -11680,6 +11680,7 @@ use a separate collection or add after the loop"
+         if !self.first_pass
+             && let Value::Set(v, rhs) = code.unspan()
+             && made == Some(*v)
++            && made.is_none()
+             && self
+                 .data
+                 .type_owns_droppable_anywhere(&self.vars.tp(*v).clone())

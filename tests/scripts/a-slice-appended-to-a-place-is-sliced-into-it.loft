@@ -94,7 +94,7 @@ fn test_a_foreign_source() {
   m = file_map(fp) ?? [];
   c = chunk(m, 1, 4);
   got = "{len(c.bytes)} {total(c.bytes)}";
-  delete(fp);
+  _ = delete(fp);
   assert(got == "3 21", "s7 {got}");
 }
 

@@ -257,7 +257,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   }
   head = if foreign { "#define LOFT_FOREIGN 1\n" } else { "" };
   if fold {
-    cgen_unicode::unicode_case(x, false);
+    _ = cgen_unicode::unicode_case(x, false);
     head += "#define LOFT_PATH_FOLD 1\n";
   }
   frame_defs = "";

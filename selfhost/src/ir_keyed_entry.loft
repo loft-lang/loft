@@ -755,7 +755,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
       continue;
     }
     for t in temps.types {
-      ir_pass_tree::add_unique(f, "ke", t, temps.scopes[t#index]!);
+      _ = ir_pass_tree::add_unique(f, "ke", t, temps.scopes[t#index]!);
     }
     b.data.definitions[d#index].code = [nc];
     ir_pass_tree::relayout(b, d#index);

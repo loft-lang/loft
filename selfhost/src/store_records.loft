@@ -2099,7 +2099,7 @@ fn run_lifetime_check(b: ir::Bundle, out_dest: text, ab: AnalyseBundleOut, scope
     eprint(report);
   } else {
     f = file(out_dest);
-    f.write(report);
+    assert(f.write(report).ok(), "cannot write {out_dest}");
   }
 }
 
