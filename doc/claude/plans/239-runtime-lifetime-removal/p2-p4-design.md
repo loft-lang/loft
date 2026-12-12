@@ -822,6 +822,34 @@ witnessed local, held until its next mint, null rebind or plain release, or the 
 `LOFT_NO_WITNESS_HOLD=1` keeps the test.  Red: a leak (a captured shape the exclusions miss), a
 hook running late, or a double free where a later release assumed the sentinel.
 
+### Found by the hold's probes (2026-12-12) — a choice of named locals, and a moved store
+
+Three defects of one mismatch, all on main before this step except the last, which this
+branch's owner-typed locals exposed:
+
+- **The witness read a choice before its arms were lifted.**  `x = alt(n) ?? d` gives the
+  arm `d` a copy in a `__lift_N` (`Scopes::arm_bind`), so once lowered `x` views compiler
+  temps on every path.  The witness scan runs before that lift, saw `Var(d)`, and the oracle
+  called the bind an owned copy: `x` was never mixed.  A view-typed `x` then leaked the store
+  it held before; an owner-typed `x` (a later mint makes it one) released the choice's store
+  beside the temp that holds it.  `witness::held_after_arm_lift` reads such a choice as a
+  view (`LOFT_NO_WITNESS_ARM_LIFT`).
+- **A witnessed local aliased the arm.**  `arm_bind` skipped the lift for a witnessed
+  binding, and nothing else copies into one, so `x.k = …` wrote `d.k` (silent; main crashed
+  on the same shapes first).  A witnessed binding now lifts on every assignment, except where
+  the copy carries a drop hook: that is a move (`@FR-H-Move`), `d` is not read again, and the
+  hook must run at `x`'s displacement (`LOFT_NO_WITNESSED_ARM_LIFT`).
+- **A bound move left the witness holding the moved store.**  `y = keep(x)` with `x` not
+  read again moves `x`'s store into the call; the let-go nulled `x` and its buffer but not
+  `__own_x`, which released `y`'s record at `x`'s next mint.  The let-go now resets the
+  witness too, unreleased (`LOFT_NO_LET_GO_WITNESS`).
+
+Guards: `O-Witness/a-local-bound-from-a-choice-naming-another-local-has-one-owner` (the
+leak, the double frees, the move) and `B-Copy/a-choice-arm-naming-a-local-copies-into-a-
+witnessed-binding` (the alias); the slot matrix's sequence axis reaches the shape through
+its new `co.y` row (`alt_<t>(p) ?? y`).  The static checker reports the first and third
+with the cure off; the second is a value defect it does not model.
+
 ## P4 — callee summaries, conventions, and the reuse caches (R3, D4 A1)
 
 P4 has its own doc: [p4-design.md](p4-design.md).

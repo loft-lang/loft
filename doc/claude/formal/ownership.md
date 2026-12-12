@@ -489,7 +489,12 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 place — the slot may hold a view.  A store a COMPILER TEMP holds — an
                 element of a call's result held by the call's work-ref, a `??` result held
                 by its subject or its default's work-ref — is such a view too: the temp
-                releases it.  Its release must not precede a read of the view: a `??` subject
+                releases it.  So is a CHOICE whose other arms name whole local records
+                (`x = alt(n) ?? d`): each such arm is copied into a compiler temp of its
+                own (O-Complete, B-Copy), and a witnessed local takes that copy on every
+                assignment, since nothing else copies into it — unless the copy carries a
+                drop hook, where it is a MOVE (H-Move) and the local takes the record
+                itself.  Its release must not precede a read of the view: a `??` subject
                 temp a LOOP re-enters releases at the head of the next pass, before that
                 pass's value reads a local that outlives the pass, so such a local is
                 witnessed and the temp hands the witness the store on the run the local took
