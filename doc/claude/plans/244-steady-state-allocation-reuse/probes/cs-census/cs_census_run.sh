@@ -31,7 +31,7 @@ if [ $# -lt 3 ] || [ "$1" = --help ] || [ "$1" = -h ]; then
 fi
 LOFT=$1; OUT=$2; shift 2
 mkdir -p "$OUT"
-: > "$OUT/raw.tsv"; : > "$OUT/failed.txt"
+: > "$OUT/raw.tsv"; : > "$OUT/failed.txt"; rm -rf "${OUT:?}/parts"
 JOBS=${JOBS:-6}
 roots=()
 for root in "$@"; do roots+=("$(realpath "$root")"); done
@@ -48,12 +48,17 @@ one() {
   # shellcheck disable=SC2086
   out=$( cd "$d" && LOFT_CS_CENSUS=1 LOFT_NO_CACHE=1 LOFT_TIMEOUT=120 "$LOFT" --check ${LOFT_ARGS:-} "$f" 2>&1 )
   rc=$?
-  printf '%s\n' "$out" | grep -E $'^cs(-file)?\t' || true
+  # One file per compile: parallel appends to one file tear a long report's lines apart.
+  printf '%s\n' "$out" | grep -E $'^cs(-file)?\t' > "$(mktemp "$OUT/parts/XXXXXX")" || true
   [ $rc -ne 0 ] && echo "FAILED $f" >&2
   return 0
 }
-export -f one; export LOFT LOFT_ARGS
-xargs -a "$all" -P "$JOBS" -I{} bash -c 'one "$@"' _ {} >> "$OUT/raw.tsv" 2>> "$OUT/failed.txt"
+export -f one; export LOFT LOFT_ARGS OUT
+mkdir -p "$OUT/parts"
+xargs -a "$all" -P "$JOBS" -I{} bash -c 'one "$@"' _ {} 2>> "$OUT/failed.txt"
+find "$OUT/parts" -type f -exec cat {} + > "$OUT/raw.tsv"
+bad=$(awk -F'\t' '$1 == "cs" && (NF != 5 || $3 !~ /:[0-9]+$/)' "$OUT/raw.tsv" | wc -l)
+[ "$bad" -eq 0 ] || { echo "$bad malformed census line(s) in $OUT/raw.tsv" >&2; exit 1; }
 in_roots() { # stdin: paths in column $1 → only those under a ROOT and outside tests/
   awk -F'\t' -v col="$1" -v roots="$(printf '%s\n' "${roots[@]}")" '
     BEGIN { n = split(roots, r, "\n") }
