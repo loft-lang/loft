@@ -5554,26 +5554,6 @@ impl Function {
             && !crate::keys::env_set("LOFT_NO_CAPTURED_ELEMENT_COPY")
     }
 
-    /// `@FR-B-Copy`, `@FR-O-Witness` — does a projection bound into WITNESSED local `var_nr`
-    /// copy into a store of its own?  So wherever the copy rule materialised the local: its
-    /// deps are empty because the materialise stripped them, so the bind's value is the
-    /// local's own whatever the witness reads elsewhere — a capture
-    /// ([`Self::copies_captured_projection`]) and a local that steps into its own record
-    /// (`cur = l.next; cur.v = 1; cur = cur.next`, loft#2896) alike.  A witnessed local that
-    /// was NOT materialised keeps every projection a view: its deps are empty only because
-    /// a later copy stripped them (loft#1336).  The one answer the first-bind copy arm
-    /// (`bind_lowering`), the C writer's `element_copy` and `witness_set_kind`'s mint take,
-    /// each for a value that does not read the local: the step itself (`cur = cur.next`)
-    /// stays the view the witness releases by identity.
-    /// `LOFT_NO_SELF_STEP_WITNESS=1` narrows it to the capture again.
-    #[must_use]
-    pub fn copies_witnessed_projection(&self, var_nr: u16) -> bool {
-        self.copies_captured_projection(var_nr)
-            || (!self.is_captured(var_nr)
-                && self.is_materialised(var_nr)
-                && !crate::keys::env_set("LOFT_NO_SELF_STEP_WITNESS"))
-    }
-
     pub fn set_amp_link(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].amp_link = true;
     }

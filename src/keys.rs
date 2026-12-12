@@ -3946,6 +3946,14 @@ pub fn c_own_tuple_member_bind() -> bool {
     *ON.get_or_init(|| env_set("LOFT_C_OWN_TUPLE_MEMBER_BIND"))
 }
 
+/// `LOFT_C_OWN_ELEMENT_COPY=1` — the C writer copies a projection into a rebound record local on
+/// its own test again, not only where `bind_lowering::re_bind` decides the copy (`R2d`).
+#[must_use]
+pub fn c_own_element_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_C_OWN_ELEMENT_COPY"))
+}
+
 /// `LOFT_NO_STASHED_JOIN=1` — a reassignment whose displaced free is stashed (a nullable local,
 /// or a value that reads it) deep-copies a join call's answer again instead of joining it at run
 /// time (`bind_lowering`'s R1 arm; @PLN220's A/B).

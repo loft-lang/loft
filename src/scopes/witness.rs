@@ -327,11 +327,9 @@ pub(super) fn owner_witness_locals(
     // copies a projection, a whole local and a value branch's arm; a call's result reaches the
     // local as it is.
     let mut viewed_uncopied: HashSet<u16> = HashSet::default();
-    // The locals with a bind that steps into their OWN record (`cur = cur.next`).
-    let mut self_steps: HashSet<u16> = HashSet::default();
     #[expect(
         clippy::too_many_arguments,
-        reason = "one recursive walk, its four answer sets"
+        reason = "one recursive walk, its three answer sets"
     )]
     fn walk(
         node: &Value,
@@ -342,7 +340,6 @@ pub(super) fn owner_witness_locals(
         minted: &mut HashSet<u16>,
         viewed: &mut HashSet<u16>,
         viewed_uncopied: &mut HashSet<u16>,
-        self_steps: &mut HashSet<u16>,
     ) {
         if let Value::Set(t, val) = node.unspan()
             && (*t as usize) < function.count() as usize
@@ -379,9 +376,6 @@ pub(super) fn owner_witness_locals(
                     }
                 }
                 WitnessSet::Other => {
-                    if crate::use_analysis::projection_container_var(data, val) == Some(*t) {
-                        self_steps.insert(*t);
-                    }
                     // A view of another variable's storage.  A null or a store nobody names
                     // is not a VIEW and does not make the ownership mixed on its own.
                     if is_view_of_storage(val, function, data, d_nr) {
@@ -405,7 +399,6 @@ pub(super) fn owner_witness_locals(
                 minted,
                 viewed,
                 viewed_uncopied,
-                self_steps,
             );
         });
     }
@@ -418,7 +411,6 @@ pub(super) fn owner_witness_locals(
         &mut minted,
         &mut viewed,
         &mut viewed_uncopied,
-        &mut self_steps,
     );
     // @FR-O-Latest / @FR-O-Witness — a CAPTURED local reassigned after its build has mixed
     // ownership too, and between the same two parties the witness exists for: the closure
@@ -603,23 +595,12 @@ pub(super) fn owner_witness_locals(
     // release has to go by store identity (loft#1336's case, under `@FR-B-Copy`, P2-R1 finding
     // C-D3).  `LOFT_NO_UNCOPIED_BIND_WITNESS=1` leaves such a local unwitnessed.
     let uncopied = !crate::keys::env_set("LOFT_NO_UNCOPIED_BIND_WITNESS");
-    // `@FR-O-Witness` — and a materialised local that steps into its OWN record (`cur =
-    // cur.next`): every writer binds that step plainly, since a copy would be read out of the
-    // store the bind replaces, so the local views a child of the copy it owned, and only store
-    // identity releases that copy — at the first step, not the last (loft#2896).  Each of its
-    // other binds copies, so it owns there whatever the walk above read them as.
-    // `LOFT_NO_SELF_STEP_WITNESS=1` leaves such a local unwitnessed.
-    let self_step_witness = !crate::keys::env_set("LOFT_NO_SELF_STEP_WITNESS");
-    let self_stepped = self_steps
-        .into_iter()
-        .filter(|v| self_step_witness && materialised_views.contains_key(v));
     let mut out: Vec<u16> = minted
         .intersection(&viewed)
         .copied()
         .filter(|v| !materialised_views.contains_key(v) || uncopied && viewed_uncopied.contains(v))
         .chain(captured_witnesses)
         .chain(branch_copies)
-        .chain(self_stepped)
         .collect();
     out.sort_unstable();
     out.dedup();
@@ -824,12 +805,12 @@ pub(super) fn witness_set_kind(
     if held_by_compiler_temp(value, function, data) {
         return WitnessSet::Other;
     }
-    // `@FR-B-Copy` — a projection bound into a local the copy rule materialised is copied into
-    // a fresh store at the bind by both backends (`bind_lowering`'s copy arms, the C writer's
-    // `element_copy`): a mint the witness takes over.  Read as the view it spells, the witness
-    // released the store it held and never took the copy.
+    // `@FR-B-Copy` — a projection bound into a CAPTURED local the copy rule materialised is
+    // copied into a fresh store at the bind by both backends (`bind_lowering::re_arm`'s captured
+    // arm, the C writer's `element_copy`): a mint the witness takes over.  Read as the view it
+    // spells, the witness released the store it held and never took the copy.
     if !reads
-        && function.copies_witnessed_projection(v)
+        && function.copies_captured_projection(v)
         && crate::use_analysis::projection_container_var(data, value).is_some()
     {
         return WitnessSet::Mint;
