@@ -264,6 +264,14 @@ writes the collection whole on only some paths, that hand-off is now refused wit
 that says what to write: declare the parameter `&`, or hand the callee a copy
 (`c = h; set(c)`).
 
+**A parameter is no longer the target of `=`.**  `fn f(n: integer) { n = n + 1; … }`, and the
+same of a text, a vector, a record, an enum or a member of a tuple destructuring
+(`(n, m) = (m, n)`), is refused: the new value looked like a write to the caller's value and
+was not one.  Give the new value a name of its own (`next = n + 1`, or `cur = start` first and
+then `cur = cur.next`), or declare the parameter `&` where the caller's value is meant to
+change.  A `const` parameter's message names the first cure only.  A compound write
+(`n += 1`, `v += [x]`) and a write to a part (`p.x = 7`) are unchanged.
+
 ### New
 
 **`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`
