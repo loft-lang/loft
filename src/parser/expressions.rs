@@ -11682,7 +11682,7 @@ use a separate collection or add after the loop"
                 self.vars.tp(v).base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             )
-            || crate::env_once!(std::env::var_os("LOFT_NO_OWNED_JOIN_BIND").is_some())
+            || !crate::env_once!(std::env::var_os("LOFT_NO_OWNED_JOIN_BIND").is_some())
         {
             return;
         }
