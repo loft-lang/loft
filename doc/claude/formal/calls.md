@@ -200,8 +200,9 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    `T-Ref`) is the write-back channel.  A callee that only reads shares the
                    caller's members — a representation choice no program can observe.
   (F-ParamValue)   a plain VALUE-STRUCT parameter, `self` included, is bound to the argument's
-                   VALUE at the call, as a tuple is (F-ParamTuple): a write to a field of it or
-                   to it whole changes the callee's value only, and a write that reaches the
+                   VALUE at the call, as a tuple is (F-ParamTuple): a write to a field of it
+                   changes the callee's value only (a write to it whole is refused,
+                   F-ParamNoAssign), and a write that reaches the
                    argument's place by another route while the call runs (another parameter, a
                    closure, a callee at any depth) does not change the parameter.  `&V` is the
                    write-back channel (F-ParamRef).  Reading the argument as a view of its place
