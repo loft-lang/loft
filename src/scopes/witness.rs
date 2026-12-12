@@ -819,7 +819,7 @@ pub(super) fn witness_set_kind(
     // runs BEFORE the lift, where the local arm still reads as an owned copy; read as a mint,
     // a local minted before the choice was never mixed, and the store that choice displaced
     // had no owner.  `LOFT_NO_WITNESS_ARM_LIFT=1` reads such a choice as before.
-    if !crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_ARM_LIFT").is_some())
+    if crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_ARM_LIFT").is_some())
         && held_after_arm_lift(value, v, ov, function, data)
     {
         return WitnessSet::Other;
