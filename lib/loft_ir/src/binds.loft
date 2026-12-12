@@ -2401,8 +2401,158 @@ fn witness_uses(b: ir::Bundle, n: ir::Node, w: integer, v: integer, bind_var: in
   }
 }
 
-#long "inherited"
+// src/bind_lowering.rs fn released_at — does `v` hold no live store at every bind `v = value` of
+// function `d`?  On every path to such a bind the last write of the slot was a reference's null
+// bind or a plain `OpFreeRef` of it (`rel_walk`).  A bind not found answers no.
+pub fn released_at(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  if !in_range(f, v) || f.variables[v]!.argument || is_captured(f, v) {
+    return false;
+  }
+  facts = RelFacts { known: [], found: 0, bad: 0 };
+  rel_walk(b, f, def(b, d).code[0] ?? ir::NdNull, v, unspan_node(value), facts);
+  facts.found > 0 && facts.bad == 0
+}
+
+// The released slots at a point, and the binds of the asked local found so far.
+struct RelFacts {
+  known: vector<integer>,
+  found: integer,
+  bad: integer
+}
+
+fn rel_has(v: vector<integer>, x: integer) -> boolean {
+  for y in v {
+    if y == x {
+      return true;
+    }
+  }
+  false
+}
+
+fn rel_leaves_null(b: ir::Bundle, f: ir::Function, x: integer, value: ir::Node) -> boolean {
+  is_null_value(b, value) && in_range(f, x) && null_bind_leaves_null(f, x)
+}
+
+// Does a node under `n` write a store into slot `x` (a bind other than a reference's null one,
+// or any other write but a free)?
+fn rel_live_write(b: ir::Bundle, f: ir::Function, n: ir::Node, x: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => if var == x && !rel_leaves_null(b, f, x, inner) {
+      return true;
+    },
+    NdCall { def_nr, args: _ } => if !def(b, def_nr).name.starts_with("OpFree") && writes_slot_here(b, n, x, false) {
+      return true;
+    },
+    NdSpan { pos: _, inner: _ } => {},
+    _ => if writes_slot_here(b, n, x, false) {
+      return true;
+    }
+  }
+  for ch in children(n) {
+    if rel_live_write(b, f, ch, x) {
+      return true;
+    }
+  }
+  false
+}
+
+// src/bind_lowering.rs fn released_binds, for the one asked bind: a forward walk over the
+// structured body; an `if` keeps what both arms keep, a loop starts without every slot its body
+// writes a store into, and a conditional free changes nothing.
+fn rel_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, value: ir::Node, facts: RelFacts) {
+  match n {
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        rel_walk(b, f, op, v, value, facts);
+      }
+    },
+    NdInsert { items } => {
+      for op in items {
+        rel_walk(b, f, op, v, value, facts);
+      }
+    },
+    NdIf { cond, t, f: other } => {
+      rel_walk(b, f, cond, v, value, facts);
+      tf = RelFacts { known: [for x in facts.known { x }], found: 0, bad: 0 };
+      rel_walk(b, f, t, v, value, tf);
+      rel_walk(b, f, other, v, value, facts);
+      facts.known = [for x in facts.known if rel_has(tf.known, x) { x }];
+      facts.found += tf.found;
+      facts.bad += tf.bad;
+    },
+    NdSet { var: x, inner } => {
+      rel_walk(b, f, inner, v, value, facts);
+      if x == v && unspan_node(inner) == value {
+        facts.found += 1;
+        if !rel_has(facts.known, x) {
+          facts.bad += 1;
+        }
+      }
+      if rel_leaves_null(b, f, x, inner) {
+        if !rel_has(facts.known, x) {
+          facts.known += [x];
+        }
+      } else {
+        facts.known = [for y in facts.known if y != x { y }];
+      }
+    },
+    NdCall { def_nr, args } => {
+      for a in args {
+        rel_walk(b, f, a, v, value, facts);
+      }
+      name = def(b, def_nr).name;
+      if name == "OpFreeRef" && len(args) == 1 {
+        match unspan_node(args[0]!) {
+          NdVar { n: x } => if !rel_has(facts.known, x) {
+            facts.known += [x];
+          },
+          _ => {}
+        }
+      } else if !name.starts_with("OpFree") {
+        facts.known = [for y in facts.known if !writes_slot_here(b, n, y, false) { y }];
+      }
+    },
+    NdSpan { pos: _, inner } => rel_walk(b, f, inner, v, value, facts),
+    _ => {
+      looping = match n {
+        NdLoop { block: _ } => true,
+        NdIter { var: _, create: _, next: _, init: _ } => true,
+        _ => false,
+      };
+      if looping {
+        facts.known = [for x in facts.known if !rel_live_write(b, f, n, x) { x }];
+        inner = RelFacts { known: [for x in facts.known { x }], found: 0, bad: 0 };
+        for ch in children(n) {
+          rel_walk(b, f, ch, v, value, inner);
+        }
+        facts.found += inner.found;
+        facts.bad += inner.bad;
+      } else {
+        for ch in children(n) {
+          rel_walk(b, f, ch, v, value, facts);
+        }
+        facts.known = [for y in facts.known if !writes_slot_here(b, n, y, false) { y }];
+      }
+    }
+  }
+}
+
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
+  rb = re_bind_arm_of(b, own_ops, defs, d, v, value);
+  // @PLN239 P3 S5 — the slot holds no live store at this bind on any path: the free, first or
+  // stashed, frees nothing; only where it decides nothing else (a plain bind, or a free first).
+  if (rb.free == "pre" || (rb.free == "stash" && rb.arm == "R3"))
+    && env_variable("LOFT_NO_RELEASED_BIND") == null
+    && released_at(b, d, b.data.definitions[d]!.variables, v, value) {
+    rb.free = "none";
+    rb.pre_witness = -1;
+    rb.fresh = rb.witnessed && rb.reads_v;
+  }
+  rb
+}
+
+#long "inherited"
+fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
   f = b.data.definitions[d]!.variables;
   var = f.variables[v]!;
   tp = var.type_def[0] ?? ir::TyVoid;

@@ -2822,6 +2822,15 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       arm = "R2d";
     }
   }
+  // A slot that holds no live store here on any path (`binds::released_at`): the free, first or
+  // stashed, frees nothing where it decides nothing else (@PLN239 P3 S5).
+  if (pre || (stash && arm == "R3")) && env_variable("LOFT_NO_RELEASED_BIND") == null
+    && binds::released_at(b, l.def_nr, f, var, x) {
+    stash = false;
+    pre = false;
+    rb.stash = false;
+    b2 = "none";
+  }
   // The facts the decision read (`ReBind::trace_facts`), noted before the arm.
   facts = "b2={b2} owned_ref={flag(owned_ref)} s1={flag(s1)} reads_v={flag(reads_v)} witnessed={flag(witnessed)} entry_w={flag(entry_w != null)} buffer_w={flag(buffer_w != null)} nullable={flag(nullable_local)} kept={flag(buffer_kept)} base={trace_var(f, rhs_base)} alias_v={flag(rhs_may_alias_v)}";
   if arm == "R2c" {
