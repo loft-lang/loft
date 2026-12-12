@@ -1689,6 +1689,60 @@ pub fn never_mints(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
   all_returns_answer_param(b, d, d.code[0]!) && answers_a_parameter(b, d, d.code[0]!, 0)
 }
 
+// src/use_analysis.rs fn answers_its_buffer — does `fn_nr` answer its hidden return buffer on
+// every exit, writing that slot only by `OpDatabase(buffer, …)`?  A caller handing a local as that
+// buffer (S1) then gets back the store the local held, or one minted into its null.
+pub fn answers_its_buffer(b: ir::Bundle, fn_nr: integer) -> boolean {
+  if env_variable("LOFT_NO_S1_STASH") != null {
+    return false;
+  }
+  d = def(b, fn_nr);
+  rbuf = hidden_return_buffer_attr(d);
+  if rbuf == null || !is_loft_defined(d) || len(d.code) == 0 || (unspan_node(d.code[0]!) is NdNull) {
+    return false;
+  }
+  ends_in_var(d.code[0]!, rbuf!) && buffer_only_minted(b, d.code[0]!, rbuf!)
+}
+
+// src/use_analysis.rs fn ends_in_var — is every value `x` can answer the variable `v`, through a
+// `return`, the arms of an `if` and the tail of a block?
+fn ends_in_var(x: ir::Node, v: integer) -> boolean {
+  match unspan_node(x) {
+    NdVar { n } => n == v,
+    NdReturn { inner } => ends_in_var(inner, v),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      len(ops) > 0 && ends_in_var(ops[len(ops) - 1]!, v)
+    },
+    NdIf { cond: _, t, f } => ends_in_var(t, v) && ends_in_var(f, v),
+    _ => false,
+  }
+}
+
+// The walk of `answers_its_buffer`: every `return` answers `v`, and no node writes `v`'s slot but
+// an `OpDatabase(v, …)`.
+fn buffer_only_minted(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
+  u = unspan_node(n);
+  mints = false;
+  match u {
+    NdReturn { inner } => if !ends_in_var(inner, v) { return false; },
+    NdCall { def_nr, args } => {
+      mints = own::def_name(b, def_nr) == "OpDatabase" && len(args) > 0
+        && var_named_here(unspan_node(args[0]!)) == v;
+    },
+    _ => {}
+  }
+  if !mints && writes_slot_here(b, u, v, false) {
+    return false;
+  }
+  for ch in children(u) {
+    if !buffer_only_minted(b, ch, v) {
+      return false;
+    }
+  }
+  true
+}
+
 // src/use_analysis.rs:3764 fn call_return_frees_source — may this call site set
 // `OpCopyRecord`'s `0x8000` source-free bit on the store the call returned?  `d` is the calling
 // function, `defs` its `own::function_defs`.
@@ -2548,17 +2602,40 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     rb.pre_witness = -1;
     rb.fresh = rb.witnessed && rb.reads_v;
   }
+  // @PLN239 P3 S5 — the call is handed `v` as its return buffer and answers that buffer on every
+  // exit: `v` gets back its own store, or one minted into its null, so there is no stashed free.
+  if rb.free == "stash" && rb.arm == "R3" && s1_buffer_call(b, v, value) {
+    rb.free = "none";
+    rb.fresh = rb.witnessed && rb.reads_v;
+  }
   rb
 }
 
+// Is `value` a call handed `v` at its hidden return buffer, whose callee answers that buffer on
+// every exit (`answers_its_buffer`)?
+fn s1_buffer_call(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
+  match unspan_node(value) {
+    NdCall { def_nr, args } => {
+      at = hidden_return_buffer_attr(def(b, def_nr));
+      at != null && at! < len(args) && var_named_here(unspan_node(args[at!]!)) == v
+        && answers_its_buffer(b, def_nr)
+    },
+    _ => false,
+  }
+}
+
 // src/bind_lowering.rs `ReBind::stash_distinct` — a plain bind's stash whose store the value can
-// never name: it reads neither `v` nor a view of it, may not alias it, `v` has no owner or entry
+// never name: it reads neither `v` nor a view of it, or it is a store the value mints (`Owned`,
+// not written into `v`'s own: no `s1`); it may not alias `v`, `v` has no owner or entry
 // witness and is not captured, and a buffer witness, if any, cannot hold the stash (the bind runs
 // once per frame).  The stashed free after the bind is then plain (@PLN239 P3 S5).
-pub fn stash_distinct(b: ir::Bundle, d: integer, v: integer, value: ir::Node, rb: ReBind) -> boolean {
+pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, value: ir::Node, rb: ReBind) -> boolean {
   f = b.data.definitions[d]!.variables;
-  rb.free == "stash" && rb.arm == "R3" && !rb.reads_v && !rb.alias_v && !rb.witnessed
-    && rb.entry_w == null && !is_captured(f, v) && !rhs_reads_a_view_of(f, value, v)
+  reads_nothing_of_v = !rb.reads_v && !rhs_reads_a_view_of(f, value, v);
+  mints_its_store = !rb.s1 && env_variable("LOFT_NO_STASH_DISTINCT_MINT") == null
+    && (own::ownership_of(b, ops, d, value) is Owned);
+  rb.free == "stash" && rb.arm == "R3" && (reads_nothing_of_v || mints_its_store) && !rb.alias_v
+    && !rb.witnessed && rb.entry_w == null && !is_captured(f, v)
     && env_variable("LOFT_NO_STASH_DISTINCT") == null
     && (rb.buffer_w == null || sole_witness(b, d, f, v, value, rb.buffer_w!))
 }
