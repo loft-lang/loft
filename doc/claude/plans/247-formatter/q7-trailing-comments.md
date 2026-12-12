@@ -10,7 +10,7 @@ code on its line — one space after the code, or lined up with the comments on 
 around it?  This rule moves spaces only, so nothing was built: each alternative was
 computed from the source, comment by comment, as the gap it would write, and compared with
 the gap that is written.  The formatter today, `rustfmt` and `gofmt` were each run on one
-probe file.  Measured on commit `f7f38ce73`.
+probe file.  Measured on commit `8764b280f`.
 
 ## What is written now
 

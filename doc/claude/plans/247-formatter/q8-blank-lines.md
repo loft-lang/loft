@@ -11,7 +11,7 @@ lines only, so nothing was built: every pair of neighbouring top-level items and
 section marker was counted from the source.  Whether an item spans lines is taken as the
 rulings `Q1`–`Q4` leave it — a named `fn` with a body and a struct of two or more fields
 do, whatever the source has — and that prediction was checked against the built variant of
-those rulings: 13,724 of 13,805 items right.  Measured on commit `691a8f7a7`.
+those rulings: 13,724 of 13,805 items right.  Measured on commit `3edebbe87`.
 
 ## What the formatter does now
 
