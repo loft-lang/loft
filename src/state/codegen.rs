@@ -3366,7 +3366,7 @@ impl State {
                         // #330 epilogue: free the stashed old store unless
                         // the assignment kept it (witness = v's NEW DbRef;
                         // same store → no-op).
-                        self.free_stashed(stack, v, entry_w, buffer_witness);
+                        self.free_stashed_after_copy(stack, v, entry_w, buffer_witness);
                     }
                     return;
                 }
@@ -3409,7 +3409,7 @@ impl State {
                         value_can_exit(value) || rb.rhs_reads_v,
                     );
                     if stash_old_for_post_free {
-                        self.free_stashed(stack, v, entry_w, buffer_witness);
+                        self.free_stashed_after_copy(stack, v, entry_w, buffer_witness);
                     }
                     return;
                 }
@@ -3653,6 +3653,26 @@ impl State {
         stack.add_op("OpReplaceKeyed", self);
         self.code_add(raw & !0x8000);
         self.code_put(end, (self.code_pos - end - 4) as i32);
+    }
+
+    /// Free the stashed store after a copy arm that lands `v` in a store minted while the
+    /// stashed one was still held, or leaves it null (`R2c`'s copy out of
+    /// a variable, `R2d`'s out of an element, neither freeing its source).  `v` can then never
+    /// name the stashed store, so with no keep-witness the identity test always answers
+    /// "distinct" and the free is plain (@PLN239 P3 S5).  `LOFT_NO_FRESH_STASH_FREE=1` keeps the
+    /// test.
+    fn free_stashed_after_copy(
+        &mut self,
+        stack: &mut Stack,
+        v: u16,
+        entry: Option<u16>,
+        buffer: Option<u16>,
+    ) {
+        if entry.or(buffer).is_none() && !crate::keys::env_set("LOFT_NO_FRESH_STASH_FREE") {
+            stack.add_op("OpFreeRef", self);
+        } else {
+            self.free_stashed(stack, v, entry, buffer);
+        }
     }
 
     /// Free the store `v` held before its assignment, stashed on the stack, unless `v` now
