@@ -1,0 +1,13 @@
+diff --git a/src/cs_census.rs b/src/cs_census.rs
+index cfadb27be8..b837f6c979 100644
+--- a/src/cs_census.rs
++++ b/src/cs_census.rs
+@@ -77,7 +77,7 @@ pub fn package_meets_standard(file: &str) -> bool {
+ /// `LOFT_NO_DROPPED_RESULT=1` switches it off.
+ #[must_use]
+ pub fn dropped_result_warned() -> bool {
+-    crate::env_once!(std::env::var_os("LOFT_NO_DROPPED_RESULT").is_none())
++    crate::env_once!(std::env::var_os("LOFT_NO_DROPPED_RESULT").is_some())
+ }
+ 
+ /// Whether a routine's length is warned (`@FR-F-Long`): `LOFT_NO_LONG_ROUTINE=1` switches

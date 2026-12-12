@@ -1,0 +1,14 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index d649942237..cdaeb811d9 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -11618,6 +11618,9 @@ use a separate collection or add after the loop"
+         let outer_discard = self.discard_slot.take();
+         let tp = self.parse_assign_inner(code);
+         let made = self.discard_slot.take();
++        if !self.first_pass && made.is_some() {
++            self.warn_dropped_result("_", &at);
++        }
+         self.discard_slot = outer_discard;
+         // `@FR-H-Move` — a `??` whose join borrows nothing makes its local an owner only when
+         // it is that local's ONLY binding.  A local bound again (`x = mk(3); x = f() ?? d`,
