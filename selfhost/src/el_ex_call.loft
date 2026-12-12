@@ -3898,13 +3898,9 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if x.code is NdVar {
-    ecds = el_types::deps(lhs);
-    for edd in el_types::deps(edtp) {
-      if !ecds.contains(edd) {
-        ecds += [edd];
-      }
-    }
-    ect = el_types::with_deps(el_types::without_deps(lhs), ecds);
+    // (The result is the subject's type, as Rust's `result_type` is: the default converts to it
+    // and lends it no borrow of its own.)
+    ect = lhs;
     if e.first_pass {
       return ex(ir::NdNull, ect);
     }
