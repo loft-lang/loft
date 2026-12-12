@@ -2020,6 +2020,9 @@ or build a local and use that."
             return Type::Unknown(0);
         }
         let d_nr = self.context;
+        if self.first_pass {
+            self.lambda_frames.insert(d_nr, outer_context);
+        }
         self.pending_reduce_fwd_init = None;
         self.mark_lambda_sandboxed(outer_context, d_nr);
         self.mark_template_lambda(outer_context, d_nr);
@@ -2845,10 +2848,12 @@ or build a local and use that."
                 {
                     continue;
                 }
-                // loft#1869 — a fn-ref's closure half fills from the record local behind it.
+                // loft#1869 — a fn-ref's closure half fills from the record local behind it,
+                // named as the capture is (a frame's own slot, loft#2886, is `f<frame>__<name>`).
                 let fn_ref_half = slot_name
                     .strip_suffix("__clos")
                     .filter(|base| self.data.attr(closure_rec_d, base) != usize::MAX)
+                    .and_then(|_| cap_name.strip_suffix("__clos"))
                     .map(str::to_string);
                 let v_nr = self.vars.var(crate::variables::VarName::written(
                     fn_ref_half.as_deref().unwrap_or(&cap_name),
@@ -3637,7 +3642,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if self.data.attr(rec, base) == usize::MAX {
                     continue;
                 }
-                let v_nr = self.vars.var(crate::variables::VarName::written(base));
+                // The local the slot holds: a frame's own slot of a union record (loft#2886)
+                // is named for the frame, and `capture_alias` names its capture.
+                let local = self
+                    .capture_alias
+                    .iter()
+                    .find(|((l, _), alias)| *l == *lam && alias.as_str() == base)
+                    .map_or(base.to_string(), |((_, orig), _)| orig.clone());
+                let v_nr = self.vars.var(crate::variables::VarName::written(&local));
                 if v_nr != u16::MAX && self.vars.fn_lambda_of(v_nr).is_none() {
                     let fn_rec = self.fn_record_def();
                     self.data.retype_capture_attr(

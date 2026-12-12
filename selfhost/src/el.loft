@@ -120,6 +120,21 @@ pub struct DeferredLambdaField {
   pub lambda: integer
 }
 
+// `@FR-L-CapOwn` (loft#2886): the function a capturing lambda is written in — its FRAME, the
+// body that builds its closure record (`Parser::lambda_frames`).
+pub struct LambdaFrame {
+  pub lambda: integer,
+  pub frame: integer
+}
+
+// loft#2886: slot `slot` of union closure record `rec` belongs to frame `frame`
+// (`Parser::union_slot_frames`).
+pub struct SlotFrame {
+  pub rec: integer,
+  pub slot: text,
+  pub frame: integer
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -313,6 +328,8 @@ pub struct El {
   pub pending_reflect_types: vector<ir::TypeT> = [],
   pub forward_bound_holders: vector<integer> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
+  pub lambda_frames: vector<LambdaFrame> = [],
+  pub union_slot_frames: vector<SlotFrame> = [],
   pub returned_ref_ool: vector<integer> = [],
   pub stored_ref_targets: vector<integer> = [],
   pub lib_dirs: vector<text> = [],
@@ -638,6 +655,26 @@ fn name_kind(el: El, what: text, name: text) {
 
 // C23-R7 — `Data::made_nr`: the definition the compiler made under `name`; a program's
 // definition of the same name is `def_nr`'s, never this one's.
+// `@FR-L-CapOwn` (loft#2886): the frame lambda `lambda` is written in, -1 when unknown.
+pub fn lambda_frame(el: El, lambda: integer) -> integer {
+  for lf in el.lambda_frames {
+    if lf.lambda == lambda {
+      return lf.frame;
+    }
+  }
+  -1
+}
+
+// loft#2886: the frame whose lambdas fill slot `slot` of union record `rec`, -1 for none.
+pub fn slot_frame(el: El, rec: integer, slot: text) -> integer {
+  for sf in el.union_slot_frames {
+    if sf.rec == rec && sf.slot == slot {
+      return sf.frame;
+    }
+  }
+  -1
+}
+
 pub fn made_nr(el: El, name: text) -> integer {
   d = own_or_std(el, made_key(name, true));
   // The other table is read only when the report is on, as `Data::crossed` does.

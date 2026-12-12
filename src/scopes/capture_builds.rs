@@ -162,7 +162,7 @@ fn fn_ref_half_captured(data: &Data, function: &Function, v: u16) -> bool {
     (0..function.next_var()).any(|w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(rec, _)
-                if data.attr(*rec, &half) != usize::MAX)
+                if capture_slot(data, function, *rec, &half) != usize::MAX)
     })
 }
 
@@ -198,7 +198,7 @@ fn captured_only_by_borrowers(
             continue;
         };
         if !data.def(*record).label().starts_with("__closure_")
-            || data.attr(*record, name) == usize::MAX
+            || capture_slot(data, function, *record, name) == usize::MAX
         {
             continue;
         }
@@ -253,7 +253,7 @@ pub(super) fn escaping_record_holds(
         if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
-        let a = data.attr(record, name);
+        let a = capture_slot(data, function, record, name);
         // …and the record's death has to REACH the store: the cascade follows an attribute
         // holding a 12-byte DbRef, which is what `capture_attr_is_cascade_relevant` asks.  A
         // capture it does not follow — a record `Enum`, whose attribute is not a `Reference` —
@@ -305,7 +305,7 @@ pub(super) fn escaping_record_holds_buffer(
         if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
-        let a = data.attr(record, function.name(capture));
+        let a = capture_slot(data, function, record, function.name(capture));
         a != usize::MAX
             && record_adopts_capture(data, function, built_with, record, a)
             && capture_attr_is_cascade_relevant(data, record, a)
@@ -755,12 +755,13 @@ pub(super) fn reassigned_join_capture_slot(
         if !data.def(*record).label().starts_with("__closure_") {
             continue;
         }
-        if (0..data.attributes(*record)).any(|a| data.attr_name(*record, a) == name) {
+        let a = capture_slot(data, function, *record, name);
+        if a != usize::MAX {
             // Require a single escaping closure record (an in-frame record is freed by the frame).
             if slot.is_some() || !record_store_leaves_frame(data, function, d_nr, w) {
                 return None;
             }
-            let pos = database.position(data.def(*record).known_type(), name);
+            let pos = database.position(data.def(*record).known_type(), &data.attr_name(*record, a));
             slot = Some((w, pos));
         }
     }
@@ -801,9 +802,10 @@ pub(super) fn rebound_capture_slots(
         };
         if data.def(*record).label().starts_with("__closure_")
             && built_with.pass_confined.contains(record)
-            && (0..data.attributes(*record)).any(|a| data.attr_name(*record, a) == name)
+            && capture_slot(data, function, *record, name) != usize::MAX
         {
-            slots.push((w, database.position(data.def(*record).known_type(), name)));
+            let a = capture_slot(data, function, *record, name);
+            slots.push((w, database.position(data.def(*record).known_type(), &data.attr_name(*record, a))));
         }
     }
     slots
@@ -1024,7 +1026,7 @@ fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, 
             continue;
         }
         for a in 0..data.attributes(record) {
-            if capture_name(data, record, a) != name {
+            if capture_name(data, function, record, a) != name {
                 continue;
             }
             // A fn-ref capture's d_nr half shares the name and holds no store (loft#1869).
@@ -1515,12 +1517,68 @@ pub(super) fn free_unless_leaver_holds(
 /// The name of the local closure record `record`'s capture attribute `a` holds: the attribute's
 /// own name, or — for the `<name>__clos` half of a captured fn-ref (loft#1869) — the fn-ref
 /// local `<name>`, through which the frame holds that closure's record.
-pub(crate) fn capture_name(data: &Data, record: u32, a: usize) -> String {
-    let name = data.attr_name(record, a);
+///
+/// loft#2886 — read in frame `function`: a fn field's union record gives each frame slots of
+/// its own ([`capture_slot`]), so a slot of another frame names no local here.
+pub(crate) fn capture_name(data: &Data, function: &Function, record: u32, a: usize) -> String {
+    let name = frame_local_name(data, function, record, a);
     match name.strip_suffix("__clos") {
-        Some(base) if data.attr(record, base) != usize::MAX => base.to_string(),
+        Some(base) if capture_slot(data, function, record, base) != usize::MAX => {
+            base.to_string()
+        }
         _ => name,
     }
+}
+
+/// loft#2886, `@FR-L-CapOwn` — the definitions frame `function` answers for: its own, and the
+/// template it is an instance of (a template's lambdas were laid out under the template).
+fn frame_ids(data: &Data, function: &Function) -> [u32; 2] {
+    let d = data.fn_def_nr(function);
+    if d == u32::MAX {
+        return [u32::MAX; 2];
+    }
+    [d, data.def(d).instance_of]
+}
+
+/// loft#2886, `@FR-L-CapOwn` — the attribute of closure record `record` that holds capture
+/// `name` of frame `function`.  A fn field's union record gives a frame whose capture name
+/// another frame already used a slot of its own, `f<frame>__<name>`
+/// (`Parser::merge_closure_attrs`), because a slot's owned-or-borrowed mark is one for every
+/// frame that fills it; every other capture's slot is its name.
+pub(crate) fn capture_slot(data: &Data, function: &Function, record: u32, name: &str) -> usize {
+    for f in frame_ids(data, function) {
+        if f != u32::MAX {
+            let a = data.attr(record, &format!("f{f}__{name}"));
+            if a != usize::MAX {
+                return a;
+            }
+        }
+    }
+    data.attr(record, name)
+}
+
+/// loft#2886 — the local name slot `a` of `record` holds a capture of in frame `function`, the
+/// inverse of [`capture_slot`]: a framed slot of this frame is its local's name, a framed slot
+/// of another frame and a name slot this frame has its own framed slot for name no local
+/// (`<name>#other`).
+fn frame_local_name(data: &Data, function: &Function, record: u32, a: usize) -> String {
+    let name = data.attr_name(record, a);
+    let ids = frame_ids(data, function);
+    if let Some((digits, local)) = name.strip_prefix('f').and_then(|r| r.split_once("__"))
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && data.def(record).label().starts_with("__closure_u_")
+    {
+        return if digits.parse::<u32>().is_ok_and(|f| ids.contains(&f)) {
+            local.to_string()
+        } else {
+            format!("{name}#other")
+        };
+    }
+    if capture_slot(data, function, record, &name) != a {
+        return format!("{name}#other");
+    }
+    name
 }
 
 /// loft#2131 — the capture whose OWNER slot attribute `a` of `record` is
@@ -1541,7 +1599,7 @@ pub(crate) fn has_owner_slot(data: &Data, function: &Function, v: u16) -> bool {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(rec, _)
                 if data.def(*rec).label().starts_with("__closure_")
-                    && data.attr(*rec, &own) != usize::MAX)
+                    && capture_slot(data, function, *rec, &own) != usize::MAX)
     })
 }
 
@@ -1672,7 +1730,7 @@ fn adopting_record(data: &Data, function: &Function, c: u16) -> Option<u16> {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(r, _)
                 if data.def(*r).label().starts_with("__closure_")
-                    && (0..data.attributes(*r)).any(|a| capture_name(data, *r, a) == name))
+                    && (0..data.attributes(*r)).any(|a| capture_name(data, function, *r, a) == name))
     })
 }
 

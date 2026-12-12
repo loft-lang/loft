@@ -64,7 +64,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
             for group in adopters.values_mut() {
                 group.retain(|&(local, record, a)| {
                     let c = function.var(crate::variables::VarName::written(
-                        &super::capture_builds::capture_name(data, record, a),
+                        &super::capture_builds::capture_name(data, function, record, a),
                     ));
                     let stays = !record_store_leaves_frame(data, function, d_nr, local)
                         && !delivered.contains(&local);
@@ -748,10 +748,10 @@ fn strip_borrowed_capture_walk(
 /// (`Parser::add_capture_owner_slots`)?  Its store is the caller's until a take-over moves it
 /// into the slot, so its elements' walk belongs under that slot (`strip_borrowed_capture_walk`).
 fn vector_param_with_owner_slot(data: &Data, function: &Function, record: u32, a: usize) -> bool {
-    let name = data.attr_name(record, a);
-    if data.attr(record, &format!("{name}__own")) == usize::MAX {
+    if data.attr(record, &format!("{}__own", data.attr_name(record, a))) == usize::MAX {
         return false;
     }
+    let name = super::capture_builds::capture_name(data, function, record, a);
     let v = function.var(crate::variables::VarName::written(&name));
     v != u16::MAX
         && function.is_argument(v)
@@ -1076,7 +1076,7 @@ pub(super) fn capture_store_adopters(
             if united
                 && !builds.adopted.get(&v).is_some_and(|caps| {
                     caps.iter().any(|(c, _)| {
-                        function.name(*c) == super::capture_builds::capture_name(data, record, a)
+                        function.name(*c) == super::capture_builds::capture_name(data, function, record, a)
                     })
                 })
             {
@@ -1175,7 +1175,7 @@ pub(super) fn per_run_capture_owners(
     let (adopters, _) = capture_store_adopters(data, function, builds);
     for group in adopters.values() {
         let holds = |&(_, record, a): &(u16, u32, usize)| {
-            let attr = super::capture_builds::capture_name(data, record, a);
+            let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
                 || builds
                     .backing
@@ -1193,7 +1193,7 @@ pub(super) fn per_run_capture_owners(
         .values()
         .flat_map(|g| g.iter().copied())
         .filter(|&(_, record, a)| {
-            let attr = super::capture_builds::capture_name(data, record, a);
+            let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
                 || builds
                     .backing
@@ -1301,7 +1301,7 @@ pub(super) fn owning_record_locals(
         let mut locals = Vec::new();
         for owner in owners {
             let (local, record, a) = group[owner];
-            let attr = super::capture_builds::capture_name(data, record, a);
+            let attr = super::capture_builds::capture_name(data, function, record, a);
             if attr == name
                 || arg_name.as_deref() == Some(attr.as_str())
                 || builds
@@ -1355,7 +1355,7 @@ pub(super) fn shared_slot_keeps_frame_release(
             && !group_leaver_is_per_run(data, function, d_nr, group)
             && shared_owner_slot(group, adoption_owner_index(data, function, d_nr, group))
             && group.iter().any(|&(_, record, a)| {
-                let attr = super::capture_builds::capture_name(data, record, a);
+                let attr = super::capture_builds::capture_name(data, function, record, a);
                 attr == name
                     || builds
                         .backing
@@ -1391,7 +1391,7 @@ fn adopted_store_key(
         (u32::from(record_local) << 16) | (a as u32 & 0xFFFF),
     );
     let capture = function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, record, a),
+        &super::capture_builds::capture_name(data, function, record, a),
     ));
     // `@FR-L-CapOne` — a capture the loop re-assigns still names ONE store between two of its
     // assignments, on every pass: two records built there (`h.f`, `h.g` over `v`) coexist and
@@ -1967,9 +1967,10 @@ pub(super) fn owner_slot_takes(
     c: u16,
 ) -> bool {
     let name = function.name(c);
-    let a = data.attr(record, name);
+    let a = super::capture_builds::capture_slot(data, function, record, name);
     a != usize::MAX
-        && data.attr(record, &format!("{name}__own")) != usize::MAX
+        && super::capture_builds::capture_slot(data, function, record, &format!("{name}__own"))
+            != usize::MAX
         && (function.owner_witness(c).is_some()
             || !join_arm_holders(function, builds, c).is_empty())
         && !record_adopts_capture(data, function, builds, record, a)
@@ -2035,7 +2036,7 @@ pub(super) fn record_adopts_capture(
         return false;
     }
     let v = function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, record, a),
+        &super::capture_builds::capture_name(data, function, record, a),
     ));
     // An unresolvable name defaults to BORROW: an unfreed store is a leak the
     // store checker reports, while an extra free silently corrupts a caller.

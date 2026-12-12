@@ -1757,6 +1757,12 @@ pub struct Parser {
     /// different type ([`Parser::unite_field_closure_records`]).  Read through
     /// [`Parser::capture_attr`].
     pub(crate) capture_alias: std::collections::HashMap<(u32, String), String>,
+    /// loft#2886, `@FR-L-CapOwn` — the function each capturing lambda is written in (its
+    /// FRAME: the body that builds its closure record), recorded on pass 1.
+    pub(crate) lambda_frames: std::collections::HashMap<u32, u32>,
+    /// loft#2886 — `(union record, slot)` → the frame whose lambdas fill that slot.  A slot of a
+    /// fn field's union record belongs to ONE frame ([`Parser::merge_closure_attrs`]).
+    pub(crate) union_slot_frames: std::collections::HashMap<(u32, String), u32>,
     /// Variable number of the __closure parameter inside a lambda body (second pass).
     /// `u16::MAX` when not inside a capturing lambda.
     pub(crate) closure_param: u16,
@@ -2764,6 +2770,8 @@ impl Parser {
             branch_sunk_vectors: std::collections::HashSet::new(),
             closure_shared_vectors: std::collections::HashMap::new(),
             capture_alias: std::collections::HashMap::new(),
+            lambda_frames: std::collections::HashMap::new(),
+            union_slot_frames: std::collections::HashMap::new(),
             fn_lambdas: std::collections::HashMap::new(),
             closure_param: u16::MAX,
             cur_type_vars: Vec::new(),

@@ -1186,16 +1186,33 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
   e.b.data.definitions[b].closure_record = union;
 }
 
+// `@FR-L-CapOwn` (loft#2886): a slot belongs to ONE frame, the function whose body builds the
+// record — whether a capture is owned or borrowed is that frame's verdict, and the record's one
+// cascade reads it per slot.  So a name `into` already holds for another frame gets a slot of
+// its own, `f<frame>__<name>` (`capture_slot` finds it from the lambda's frame); lambdas of one
+// frame share the name's slot.  A name held as another type in the same frame gets
+// `<name>__<lambda>`.
 fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer) {
+  frame = el::lambda_frame(e, lambda);
   for fa in el::def(e, from).attributes {
     at = attr_nr(el::def(e, into), fa.name);
     slot = fa.name;
-    if at >= 0 {
+    sf = el::slot_frame(e, into, fa.name);
+    other_frame = at >= 0 && frame >= 0 && sf >= 0 && sf != frame && env_variable("LOFT_NO_FRAME_CAPTURE_SLOTS") == null;
+    if other_frame {
+      framed = "f{frame}__{fa.name}";
+      fat = attr_nr(el::def(e, into), framed);
+      if fat >= 0 && (el::def(e, into).attributes[fat]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
+        continue;
+      }
+      slot = if fat < 0 { framed } else { "{fa.name}__{lambda}" };
+    } else if at >= 0 {
       if (el::def(e, into).attributes[at]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
         continue;
       }
       slot = "{fa.name}__{lambda}";
     }
+    e.union_slot_frames += [el::SlotFrame { rec: into, slot: slot, frame: frame }];
     na = el::attribute(slot, fa.typedef[0] ?? ir::TyVoid);
     na.value_const = fa.value_const;
     e.b.data.definitions[into].attributes += [na];
