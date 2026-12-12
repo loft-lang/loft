@@ -1,0 +1,30 @@
+cell	function	rung	answer	report	why
+ctl_ground_cell_near	ground_cell_near	ok	3 0	-	the point (6, 0) at a step of 2 is the centre of cell (3, 0)
+ground_cell_near_x_y_swapped	ground_cell_near	5	0 4	-	x and y the wrong way round answer the cell nearest (0, 6)
+ground_cell_near_step_zero	ground_cell_near	4	null 1	-	a step of 0 answers a cell whose q is null
+ctl_terrace_height	terrace_height	ok	2600 1300 0	-	a storey of 2.6 well up the terrace, half of it on the step's edge, 0 well below
+terrace_height_x_y_swapped	terrace_height	5	1300	-	x and y the wrong way round answer the height on the step's edge for a point well up the terrace
+ground_measures_storey_hillside_swapped	ground_measures	5	6000 3000 0	-	storey and hillside the wrong way round answer terraces 6 apart in height
+terrace_height_hillside_zero	terrace_height	5	0 0	-	a hillside 0 wide answers 0 on the upper terrace too: the step is gone
+ctl_ground_terraces	ground_terraces	ok	2600 0	-	a cell well up the terrace at a storey, a cell well below it at 0
+ground_terraces_lo_hi_swapped	ground_terraces	5	2600 2600	-	lo and hi the wrong way round put every cell at a storey, the lower terrace too
+ctl_steps_level	steps_level	ok	1 0	-	square (15, 5) is of level 1 and square (1, 0) of level 0
+steps_level_levels_short	steps_level	5	0 1	-	a square the level list does not reach answers level 0
+ctl_ground_hill	ground_hill	ok	4000 2000 0	-	a hill 4 high and 6 across: 4 at its top, half of it half way down, 0 at its foot
+ground_hill_radius_height_swapped	ground_hill	5	6000 879 0	-	radius and height the wrong way round answer a hill 6 high and 4 across
+ctl_ground_seat	ground_seat	ok	3414 3000 3000	-	seated on a hill, the footprint is level at 3 and the lowest ground under it was 3.414
+ground_hill_after_ground_seat	ground_hill	5	0 7000 6414	-	a hill raised after the seat lifts the footprint off its floor, and no longer level
+ctl_ground_dig	ground_dig	ok	-2000 0	-	the bed lies 2 lower and the ground well outside it is untouched
+ground_dig_bank_negative	ground_dig	5	0 -2000	-	a bank of negative width leaves the bed as it was and lowers all the ground outside it
+ctl_sides_distance	sides_distance	ok	1000 -2000 -2000	-	1 inside a box of 4 by 2, and 2 outside it to the east and to the west
+sides_distance_loop_not_closed	sides_distance	5	2236	-	a loop with its west side missing answers a point west of it as inside
+ctl_ground_around	ground_around	ok	-2 -2 8 7 1500	-	the window from cell (-2, -2), 8 by 7 cells, round an outline of 8 by 4 and 1 beyond it, at height 1.5
+ground_around_reach_negative	ground_around	5	4 5 -3 -7 0	-	a reach of -10 answers a ground of -3 by -7 cells, which holds none
+ctl_ground_box_distance	ground_box_distance	ok	5000 0	-	a point 3 east and 4 north of the box is 5 from it, a point in it 0
+ground_box_distance_box_reversed	ground_box_distance	5	3162	-	a box given from its far corner to its near one answers a point inside it as 3.162 away
+ctl_ground_corner_height	ground_corner_height	ok	3000	-	the north corner of cell (3, 0) on the plane z = 0.5 x stands at 3
+ground_corner_height_k_m_swapped	ground_corner_height	5	0	-	k and m the wrong way round name no corner of the lattice: 0 is answered, as for a corner outside the window
+ctl_ground_height_at	ground_height_at	ok	1500	-	the plane z = 0.5 x at x = 3
+ground_height_at_outside_the_window	ground_height_at	5	0	-	a point far outside the ground's window answers height 0
+ctl_ground_height_on	ground_height_on	ok	2600 0 2600	-	a storey on the cliff's high side right up to its edge, 0 on its low side
+ground_height_on_absent_level	ground_height_on	5	13000	-	a level no cell stands at answers that level's own height, five storeys; documented

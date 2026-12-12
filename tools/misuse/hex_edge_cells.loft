@@ -1,0 +1,125 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_edge library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `hex_edge_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_edge;
+use hex_field;
+
+// The highest corner of any quad, and how far the quads reach along x.
+fn top_z(q: const hex_edge::Quads) -> float {
+  z = 0.0;
+  for i in 0..q.qd_n * 4 { v = q.qd_xyz[i * 3 + 2] ?? 0.0; if v > z { z = v; } }
+  z
+}
+
+fn span_x(q: const hex_edge::Quads) -> float {
+  lo = 1000.0;
+  hi = -1000.0;
+  for i in 0..q.qd_n * 4 {
+    v = q.qd_xyz[i * 3] ?? 0.0;
+    if v > hi { hi = v; }
+    if v < lo { lo = v; }
+  }
+  hi - lo
+}
+
+fn main() {
+  // Surfaces: the line x = 2 (normal +x) and a circle of radius 5 round the origin.
+  s = hex_edge::surfaces_new();
+  line = hex_edge::surf_straight(s, 1.0, 0.0, 2.0);
+  ring = hex_edge::surf_arc(s, 0.0, 0.0, 5.0);
+  println("ctl_surf_distance|{hex_edge::surf_distance(s, line, 5.0, 1.0)} {hex_edge::surf_distance(s, ring, 7.0, 0.0)}");
+  println("surf_distance_x_y_swapped|{hex_edge::surf_distance(s, line, 1.0, 5.0)}");
+  println("surf_distance_absent_surface|{hex_edge::surf_distance(s, 9, 5.0, 1.0)}");
+  long = hex_edge::surf_straight(s, 2.0, 0.0, 2.0);
+  println("surf_straight_normal_not_unit|{hex_edge::surf_distance(s, long, 5.0, 1.0)}");
+
+  // Materials, read by sight: a wall between cells (0, 0) and (1, 0), the eye and its target at
+  // the two centres, 2 up.
+  x1 = (hex_field::lattice_k(1, 0) as float) * 0.8660254037844386;
+  m = hex_edge::materials_new();
+  stone = hex_edge::material_add(m, true, 3.0, 1.0, 40.0, 0.0, 0.2);
+  mixed = hex_edge::material_add(m, true, 1.0, 3.0, 40.0, 0.0, 0.2);
+  gate = hex_edge::material_add(m, false, 3.0, 1.0, 40.0, 0.0, 0.2);
+  e = hex_field::edgeset_new(-6, -6, 13, 13);
+  hex_field::edge_set_both(e, 0, 0, 1, 0, 1, stone);
+  println("ctl_sight_clear|{hex_edge::sight_clear(e, m, 0.0, 0.0, 2.0, x1, 0.0, 2.0, 0.5)}");
+  e2 = hex_field::edgeset_new(-6, -6, 13, 13);
+  hex_field::edge_set_both(e2, 0, 0, 1, 0, 1, mixed);
+  println("material_add_height_opacity_swapped|{hex_edge::sight_clear(e2, m, 0.0, 0.0, 2.0, x1, 0.0, 2.0, 0.5)}");
+  hex_edge::material_set_solid(m, gate, true);
+  println("ctl_material_set_solid|{hex_edge::mat_solid(m, gate)}");
+  hex_edge::material_set_solid(m, 9, true);
+  println("material_set_solid_absent_material|{hex_edge::mat_solid(m, 9)}");
+
+  // Edges and the sweep across them.
+  g = hex_field::edgeset_new(-6, -6, 13, 13);
+  hex_edge::edge_block(g, 0, 0, 1, 0);
+  println("ctl_edge_block|{hex_edge::edge_blocked(g, 0, 0, 1, 0)} {hex_edge::edge_blocked(g, 1, 0, 0, 0)} {hex_field::edgeset_surf_count(g)}");
+  hex_edge::edge_block(g, 0, 0, 3, 3);
+  println("edge_block_cells_not_neighbours|{hex_edge::edge_blocked(g, 0, 0, 3, 3)} {hex_field::edgeset_surf_count(g)}");
+  sw = hex_edge::sweep_path(g, 0.0, 0.0, x1, 0.0);
+  println("ctl_sweep_path|{sw.0} {sw.1} {sw.2} {sw.3}");
+  sx = hex_edge::sweep_path(g, 0.0, x1, 0.0, 0.0);
+  println("sweep_path_x1_y0_swapped|{sx.0} {sx.1} {sx.2} {sx.3}");
+  sf = hex_edge::sweep_path_from(g, 0, 0, 0.0, 0.0, x1, 0.0);
+  println("ctl_sweep_path_from|{sf.0} {sf.1} {sf.2} {sf.3}");
+  sc = hex_edge::sweep_path_from(g, 3, 3, 0.0, 0.0, x1, 0.0);
+  println("sweep_path_from_wrong_cell|{sc.0} {sc.1} {sc.2} {sc.3}");
+
+  // An opening on the edge layer: the wall between (0, 0) and (1, 0) is the line x = x1 / 2,
+  // measured along y, and the edge's middle sits at 0 along it.
+  ws = hex_edge::surfaces_new();
+  wall = hex_edge::surf_straight(ws, 1.0, 0.0, x1 * 0.5);
+  door = hex_edge::material_add(m, false, 3.0, 0.0, 1.0, 1.0, 0.0);
+  a = hex_field::edgeset_new(-4, -4, 9, 9);
+  hex_edge::edge_block_full(a, 0, 0, 1, 0, wall, stone);
+  f = hex_edge::features_new();
+  hex_edge::feature_add(f, wall, -0.4, 0.4, 0.0, 2.0, hex_edge::FEAT_DOOR, door);
+  println("ctl_apply_features|{hex_edge::apply_features(a, ws, f, -4, -4, 9, 9)} {hex_field::edge_mat(a, 0, 0, 1, 0) == door}");
+  b = hex_field::edgeset_new(-4, -4, 9, 9);
+  hex_edge::edge_block_full(b, 0, 0, 1, 0, wall, stone);
+  fr = hex_edge::features_new();
+  hex_edge::feature_add(fr, wall, 0.4, -0.4, 0.0, 2.0, hex_edge::FEAT_DOOR, door);
+  println("feature_add_range_reversed|{hex_edge::apply_features(b, ws, fr, -4, -4, 9, 9)} {hex_field::edge_mat(b, 0, 0, 1, 0) == door}");
+  fm = hex_edge::features_new();
+  hex_edge::feature_add(fm, wall, -0.4, 0.4, 0.0, 2.0, hex_edge::FEAT_DOOR, 9);
+  println("feature_add_absent_material|{hex_edge::apply_features(b, ws, fm, -4, -4, 9, 9)} {hex_field::edge_mat(b, 0, 0, 1, 0)} {hex_edge::mat_height(m, hex_field::edge_mat(b, 0, 0, 1, 0))}");
+
+  // A wall drawn: on the line y = 0 from x = 0 to 4, 3 high and 0.5 thick.
+  ds = hex_edge::surfaces_new();
+  south = hex_edge::surf_straight(ds, 0.0, -1.0, 0.0);
+  none = hex_edge::features_new();
+  q = hex_edge::quads_new();
+  println("ctl_wall_quads|{hex_edge::wall_quads(q, ds, none, south, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7)} {top_z(q)} {span_x(q)}");
+  q2 = hex_edge::quads_new();
+  println("wall_quads_absent_surface|{hex_edge::wall_quads(q2, ds, none, 9, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7)}");
+  q3 = hex_edge::quads_new();
+  println("wall_quads_height_thick_swapped|{hex_edge::wall_quads(q3, ds, none, south, 0.0, 4.0, 0.0, 4.0, 0.0, 0.5, 3.0, 7)} {top_z(q3)} {span_x(q3)}");
+  q4 = hex_edge::quads_new();
+  println("wall_quads_range_reversed|{hex_edge::wall_quads(q4, ds, none, south, 4.0, 0.0, 4.0, 0.0, 0.0, 3.0, 0.5, 7)} {top_z(q4)} {span_x(q4)}");
+  d = hex_edge::features_new();
+  hex_edge::feature_add(d, south, 1.0, 2.0, 0.0, 2.1, hex_edge::FEAT_DOOR, 3);
+  q5 = hex_edge::quads_new();
+  println("ctl_wall_quads_door|{hex_edge::wall_quads(q5, ds, d, south, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7)}");
+  wide = hex_edge::features_new();
+  hex_edge::feature_add(wide, south, -1.0, 5.0, 0.0, 2.1, hex_edge::FEAT_DOOR, 3);
+  q6 = hex_edge::quads_new();
+  println("wall_quads_opening_wider_than_wall|{hex_edge::wall_quads(q6, ds, wide, south, 0.0, 4.0, 0.0, 4.0, 0.0, 3.0, 0.5, 7)} {span_x(q6)}");
+
+  // Junctions: the lines x = 2 and y = 0 meet square at (2, 0).
+  js = hex_edge::surfaces_new();
+  ja = hex_edge::surf_straight(js, 1.0, 0.0, 2.0);
+  jb = hex_edge::surf_straight(js, 0.0, 1.0, 0.0);
+  j = hex_edge::junctions_new();
+  hex_edge::junction_add(j, ja, jb, hex_edge::JOIN_CORNER, 2.0, 0.0);
+  println("ctl_junction_ok|{hex_edge::junction_ok(j, 0, js)} {hex_edge::junction_g0(j, 0, js, 0.01)}");
+  println("junction_ok_absent_junction|{hex_edge::junction_ok(j, 5, js)}");
+
+  // Stations along a path 4 long.
+  path = [(0.0, 0.0, 0.0), (4.0, 0.0, 0.0)];
+  println("ctl_stations_along|{len(hex_edge::stations_along(path, 1.0))}");
+  println("stations_along_pitch_negative|{len(hex_edge::stations_along(path, -1.0))}");
+}
