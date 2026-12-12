@@ -932,6 +932,20 @@ impl Run<'_> {
                     && rb.arm != crate::bind_lowering::ReArm::KeyedNull
             })
             && !displaced_off();
+        // A plain stashed free (`ReBind::stash_distinct`) asks no question: it releases the
+        // old store even where the value names it.  A graph's node can stand for several stores
+        // (a loop's mints at one site), so the free of the node the value names is taken only
+        // where the value can be the old store: it reads `x`, or `x` names a store the records'
+        // own stashed free ended (`Run::stashed_free`, which tells a loop's stores apart).
+        let plain = stash
+            && self
+                .rebinds
+                .get(&(std::ptr::from_ref(node) as usize))
+                .is_some_and(|rb| rb.stash_distinct)
+            && (val.reads_var(x)
+                || Self::stores_of(&Self::pts(st, x))
+                    .iter()
+                    .any(|k| st.stores.get(k).is_some_and(|i| i.has(super::ENDED))));
         let xname = self.var_name(x);
         // What the records let `x` name: a graph never binds it to a node of a site they rule
         // out (the two analyses' reduced product; `LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips it).
@@ -966,7 +980,7 @@ impl Run<'_> {
                         || (Some(g.nodes[n as usize].param) == alone_before
                             && run.visible_param(g.nodes[n as usize].param)))
                     && matches!(t, Tgt::Node(_) | Tgt::Null)
-                    && old != t
+                    && (old != t || plain)
                 {
                     let cause = run.rebind_cause(&g, x);
                     run.shape.subject = Some(xname.clone());
