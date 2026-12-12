@@ -1291,7 +1291,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
       && match e.p.nodes[target] { SName { name: dn, member: dm } => dn == "_" && dm == "", _ => false } {
     match el_ir::unspan(r.code) {
       NdSet { var: dv, inner: dval } => {
-        if el_types::type_owns(e, el_vars::tp(vars, dv), []) && discards_a_fresh_value(e, dval, []) {
+        if el_types::type_owns(e, el_vars::tp(vars, dv), []) && discards_a_fresh_value(e, dval) {
           el_vars::mark_user_named(vars, dv, "discard");
           r.code = el_ir::v_block([r.code], ir::TyVoid, "discard");
         }
