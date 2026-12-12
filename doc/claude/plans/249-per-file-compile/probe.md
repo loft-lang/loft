@@ -130,7 +130,7 @@ type spelled from other types is its spelling alone and belongs to no file.  The
 file's `use` name today and `main` for the program's own file, so one file has two labels.
 
 Hashed (BLAKE2b over the 2,875 distinct keys of three programs' images): no two keys share
-a hash at 64 bits or at 32; at 16 bits 124 keys do, so the count can fail.  The chance of any
+a hash at 64 bits or at 32; at 16 bits 137 keys do, so the count can fail.  The chance of any
 shared 64-bit hash among a million definitions is 3 in 10^8 — small, and not zero.
 
 An image names a file by its absolute path today, so a key made from that would change with
