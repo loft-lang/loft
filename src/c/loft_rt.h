@@ -340,12 +340,20 @@ static void loft_format_int32(loft_cx *cx, loft_text *s, int32_t val, uint8_t ra
     loft_pad_rendered(cx, s, start, sign, width, dir, token);
 }
 
+/* A view's bytes written to `f`.  The null text is a view with no pointer (`@FR-L-Null-Text`)
+ * and the C library declares the pointer of `fwrite`, `memchr` and `memcpy` never null whatever
+ * the length, so a text of no bytes — the null one, or the empty one — is not handed to them. */
+static void loft_fput(loft_cx *cx, loft_str s, FILE *f) {
+    if (s.len) fwrite(s.p, 1, s.len, f);
+}
+
 /* print (codegen_runtime::host_print): a reader that stopped reading ends the program quietly
  * with 0 — `prog | head` is the ordinary end of a pipeline, not a fault.  A POSIX host ignores
  * SIGPIPE (`loft_start`), so the closed pipe arrives here as EPIPE.  A text holding a newline is
  * flushed, as Rust's line-writing stdout flushes it: a reader on a pipe sees each line when it is
  * printed, not when a block fills or the program ends. */
 static void loft_print(loft_cx *cx, loft_str s) {
+    if (s.len == 0) return;
 #if defined(EPIPE)
     if (fwrite(s.p, 1, s.len, stdout) < s.len && errno == EPIPE) LOFT_EXIT(0);
     if (memchr(s.p, '\n', s.len) && fflush(stdout) != 0 && errno == EPIPE) LOFT_EXIT(0);
@@ -556,7 +564,7 @@ static uint8_t loft_c_library_available(loft_cx *cx, loft_str name) {
 
 /* eprint (platform::host_eprint): the text to standard error, unbuffered as Rust's is. */
 static void loft_eprint(loft_cx *cx, loft_str s) {
-    fwrite(s.p, 1, s.len, stderr);
+    loft_fput(cx, s, stderr);
 }
 
 /* The run's exit status: 1 once a fault was fatal, or surfaced under `--dev-soft-halt`. */
@@ -839,7 +847,7 @@ static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str fi
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: assertion failed: ", stderr);
-    fwrite(message.p, 1, message.len, stderr);
+    loft_fput(cx, message, stderr);
     fputc('\n', stderr);
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;
@@ -1067,7 +1075,7 @@ static void loft_fault_where(loft_cx *cx, loft_str file, int64_t line) {
                 if (text.len && text.p[text.len - 1] == '\r') text.len--;
                 if (c != EOF || text.len) {
                     fprintf(stderr, "%*s |\n%lld | ", digits, "", (long long) line);
-                    fwrite(text.p, 1, text.len, stderr);
+                    loft_fput(cx, loft_view(cx, &text), stderr);
                     fprintf(stderr, "\n%*s | ^\n", digits, "");
                 }
             }
@@ -1086,7 +1094,7 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: panic: ", stderr);
-    fwrite(message.p, 1, message.len, stderr);
+    loft_fput(cx, message, stderr);
     fputc('\n', stderr);
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;

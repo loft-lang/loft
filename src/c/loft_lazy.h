@@ -168,7 +168,7 @@ static uint8_t loft_lazy_bind_coll(loft_cx *cx, loft_ref coll, loft_str source, 
             *b = loft_lazy_binds[--loft_nlazy];
         }
         fputs("store_bind_lazy: refusing `", stderr);
-        fwrite(source.p, 1, source.len, stderr);
+        loft_fput(cx, source, stderr);
         fprintf(stderr, "` — %s\n", unservable);
         loft_lazy_refuse(cx, coll, loft_lit(cx, unservable, strlen(unservable)));
         return 0;

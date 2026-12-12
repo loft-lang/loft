@@ -1510,6 +1510,7 @@ static loft_hent *loft_h_entries_of(loft_cx *cx, loft_ref c, uint32_t *n) {
             out[*n].e.store_nr = c.store_nr;
             out[*n].e.rec = claim;
             out[*n].e.pos = loft_h_inline_pos(cx, e0, seq, h.stride);
+            out[*n].e.pad_ = 0;
             out[*n].seq = seq;
             out[*n].ours = 1;
             (*n)++;
@@ -1792,6 +1793,7 @@ static loft_ref *loft_hash_sorted_inline(loft_cx *cx, loft_ref c, const loft_key
         out[i].store_nr = c.store_nr;
         out[i].rec = claim;
         out[i].pos = packed ? sorted[i].pos : pairs[i].pos;
+        out[i].pad_ = 0;
     }
     loft_keep_give(cx, one, one_size);
     loft_keep_give(cx, pairs, pairs_size);
