@@ -3876,9 +3876,11 @@ impl Parser {
         }
         // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
         // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
+        // A capture is a field of the closure record: on pass 1 its name is a placeholder
+        // variable, which steps here as its pass-2 field read does (`@FR-I-Cursor`).
         if self.lexer.peek_token("#")
             && self.lexer.peek_glued()
-            && !matches!(code.unspan(), Value::Var(_))
+            && !matches!(code.unspan(), Value::Var(v) if !self.vars.is_capture_placeholder(*v))
         {
             let link = self.lexer.link();
             self.lexer.has_token("#");

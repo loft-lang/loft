@@ -7450,6 +7450,12 @@ impl Function {
         }
     }
 
+    /// Is `v` a pass-1 capture placeholder ([`Self::mark_capture_placeholder`])?
+    #[must_use]
+    pub fn is_capture_placeholder(&self, v: u16) -> bool {
+        self.capture_placeholders.contains(&v)
+    }
+
     /// Retire the capture placeholders the lambda's pass-2 `code` does not name.  On pass 2 a
     /// capture is read through the closure record, so such a placeholder names no storage and
     /// no code; the variable table keeps it only because the table carries over from pass 1.

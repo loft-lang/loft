@@ -752,6 +752,14 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
         return step_of(e, vars, at, ex(ir::NdVar { n: lv }, vt));
       }
     }
+    // A capture of the lambda being read is its field of the closure record: it steps there,
+    // as `h.g#next` steps a field (`Parser::place_step` on the captured place).
+    if lv < 0 && [for c in e.captures if c.name == var { 1 }] != [] {
+      cx = el_ex_name::name_expression(e, vars, var, "", false);
+      if el_types::base(el_types::peel_link(cx.tp)) is TyIterator || cursor_step(e, cx.tp) >= 0 {
+        return step_of(e, vars, at, cx);
+      }
+    }
     // (A local whose value an earlier refusal left untyped — `it = rev(1..) as iterator<T>` — is
     // no position either: that refusal is the one said.)
     lt = if lv >= 0 { el_types::base(el_vars::tp(vars, lv)) } else { ir::TyUnknown { n: 0 } };
