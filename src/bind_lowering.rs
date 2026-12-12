@@ -1294,6 +1294,108 @@ fn released_at(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     found
 }
 
+/// The walk [`released_binds`] runs: the binds found so far, per local.
+struct ReleasedWalk<'a> {
+    data: &'a Data,
+    function: &'a Function,
+    binds: HashMap<u16, Vec<(Value, bool)>>,
+}
+impl ReleasedWalk<'_> {
+    fn leaves_null(&self, x: u16, value: &Value) -> bool {
+        is_null_value(self.data, value)
+            && x < self.function.count()
+            && matches!(
+                self.function.tp(x).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+    }
+    /// Every local a node under `n` may write a store into.
+    fn live_writes(&self, n: &Value, out: &mut std::collections::HashSet<u16>, all: &mut bool) {
+        n.walk(&mut |c| match c {
+            Value::Set(x, value) => {
+                if !self.leaves_null(*x, value) {
+                    out.insert(*x);
+                }
+            }
+            Value::Call(d, _) if self.data.def(*d).name().starts_with("OpFree") => {}
+            Value::Span(_) => {}
+            _ => crate::use_analysis::slots_written_here(c, self.data, false, &mut |w| match w {
+                Some(x) => {
+                    out.insert(x);
+                }
+                None => *all = true,
+            }),
+        });
+    }
+    fn walk(&mut self, n: &Value, facts: &mut std::collections::HashSet<u16>) {
+        match n {
+            Value::Block(bl) => {
+                for op in &bl.operators {
+                    self.walk(op, facts);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    self.walk(op, facts);
+                }
+            }
+            Value::Loop(_) | Value::Iter(..) => {
+                let mut written = std::collections::HashSet::new();
+                let mut all = false;
+                self.live_writes(n, &mut written, &mut all);
+                if all {
+                    facts.clear();
+                } else {
+                    facts.retain(|x| !written.contains(x));
+                }
+                let mut inner = facts.clone();
+                n.for_each_child(&mut |c| self.walk(c, &mut inner));
+            }
+            Value::If(c, t, f) => {
+                self.walk(c, facts);
+                let mut tf = facts.clone();
+                self.walk(t, &mut tf);
+                self.walk(f, facts);
+                facts.retain(|x| tf.contains(x));
+            }
+            Value::Set(x, value) => {
+                self.walk(value, facts);
+                self.binds
+                    .entry(*x)
+                    .or_default()
+                    .push(((**value).clone(), facts.contains(x)));
+                if self.leaves_null(*x, value) {
+                    facts.insert(*x);
+                } else {
+                    facts.remove(x);
+                }
+            }
+            Value::Call(d, args) if self.data.def(*d).name().starts_with("OpFree") => {
+                for a in args {
+                    self.walk(a, facts);
+                }
+                if self.data.def(*d).name() == "OpFreeRef"
+                    && let [arg] = &args[..]
+                    && let Value::Var(x) = arg.unspan()
+                {
+                    facts.insert(*x);
+                }
+            }
+            // The node a span wraps is walked in the span's place.
+            Value::Span(_) => n.for_each_child(&mut |c| self.walk(c, facts)),
+            _ => {
+                n.for_each_child(&mut |c| self.walk(c, facts));
+                crate::use_analysis::slots_written_here(n, self.data, false, &mut |w| match w {
+                    Some(x) => {
+                        facts.remove(&x);
+                    }
+                    None => facts.clear(),
+                });
+            }
+        }
+    }
+}
+
 /// Per local of `d_nr`, each of its binds with whether the slot holds no live store there on
 /// every path: the last write before it on each path was a reference's null bind (the sentinel,
 /// `first_arm`'s `RefNull`) or a plain `OpFreeRef` of it, and nothing wrote it since
@@ -1303,114 +1405,7 @@ fn released_at(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
 /// leaves it held, and a released slot stays released.  A call through a function value may
 /// write any slot, which ends every fact.
 fn released_binds(data: &Data, d_nr: u32, function: &Function) -> HashMap<u16, Vec<(Value, bool)>> {
-    struct Walk<'a> {
-        data: &'a Data,
-        function: &'a Function,
-        binds: HashMap<u16, Vec<(Value, bool)>>,
-    }
-    impl Walk<'_> {
-        fn leaves_null(&self, x: u16, value: &Value) -> bool {
-            is_null_value(self.data, value)
-                && x < self.function.count()
-                && matches!(
-                    self.function.tp(x).base(),
-                    Type::Reference(_, _) | Type::Enum(_, true, _)
-                )
-        }
-        /// Every local a node under `n` may write a store into.
-        fn live_writes(&self, n: &Value, out: &mut std::collections::HashSet<u16>, all: &mut bool) {
-            n.walk(&mut |c| match c {
-                Value::Set(x, value) => {
-                    if !self.leaves_null(*x, value) {
-                        out.insert(*x);
-                    }
-                }
-                Value::Call(d, _) if self.data.def(*d).name().starts_with("OpFree") => {}
-                Value::Span(_) => {}
-                _ => {
-                    crate::use_analysis::slots_written_here(c, self.data, false, &mut |w| match w {
-                        Some(x) => {
-                            out.insert(x);
-                        }
-                        None => *all = true,
-                    })
-                }
-            });
-        }
-        fn walk(&mut self, n: &Value, facts: &mut std::collections::HashSet<u16>) {
-            match n {
-                Value::Block(bl) => {
-                    for op in &bl.operators {
-                        self.walk(op, facts);
-                    }
-                }
-                Value::Insert(ops) => {
-                    for op in ops {
-                        self.walk(op, facts);
-                    }
-                }
-                Value::Loop(_) | Value::Iter(..) => {
-                    let mut written = std::collections::HashSet::new();
-                    let mut all = false;
-                    self.live_writes(n, &mut written, &mut all);
-                    if all {
-                        facts.clear();
-                    } else {
-                        facts.retain(|x| !written.contains(x));
-                    }
-                    let mut inner = facts.clone();
-                    n.for_each_child(&mut |c| self.walk(c, &mut inner));
-                }
-                Value::If(c, t, f) => {
-                    self.walk(c, facts);
-                    let mut tf = facts.clone();
-                    self.walk(t, &mut tf);
-                    self.walk(f, facts);
-                    facts.retain(|x| tf.contains(x));
-                }
-                Value::Set(x, value) => {
-                    self.walk(value, facts);
-                    self.binds
-                        .entry(*x)
-                        .or_default()
-                        .push(((**value).clone(), facts.contains(x)));
-                    if self.leaves_null(*x, value) {
-                        facts.insert(*x);
-                    } else {
-                        facts.remove(x);
-                    }
-                }
-                Value::Call(d, args) if self.data.def(*d).name().starts_with("OpFree") => {
-                    for a in args {
-                        self.walk(a, facts);
-                    }
-                    if self.data.def(*d).name() == "OpFreeRef"
-                        && let [arg] = &args[..]
-                        && let Value::Var(x) = arg.unspan()
-                    {
-                        facts.insert(*x);
-                    }
-                }
-                // The node a span wraps is walked in the span's place.
-                Value::Span(_) => n.for_each_child(&mut |c| self.walk(c, facts)),
-                _ => {
-                    n.for_each_child(&mut |c| self.walk(c, facts));
-                    crate::use_analysis::slots_written_here(
-                        n,
-                        self.data,
-                        false,
-                        &mut |w| match w {
-                            Some(x) => {
-                                facts.remove(&x);
-                            }
-                            None => facts.clear(),
-                        },
-                    );
-                }
-            }
-        }
-    }
-    let mut cx = Walk {
+    let mut cx = ReleasedWalk {
         data,
         function,
         binds: HashMap::new(),
