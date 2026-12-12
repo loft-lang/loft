@@ -434,7 +434,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           continue;
         }
         heap = record_type(e, ct) || el_convert::struct_enum(el_types::base(ct)) || el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct));
-        scalar_cap = el_convert::plain_scalar(el_types::base(ct)) || el_convert::plain_enum(el_types::base(ct)) || el_types::base(ct) is TyText;
+        // (A generator's handle is held in the record as it is, as Rust's `closure_attr_type` keeps it.)
+        scalar_cap = el_convert::plain_scalar(el_types::base(ct)) || el_convert::plain_enum(el_types::base(ct)) || el_types::base(ct) is TyText || el_types::base(ct) is TyIterator;
         fn_cap = el_types::base(ct) is TyFunction;
         tuple_cap = match ct {
           TyTuple { elems: tce } => !written.contains(c) && len([for tcm in tce if !(el_convert::plain_scalar(tcm) || tcm is TyText || (tcm is TyReference && struct_ref(e, tcm) >= 0 && el_ex_object::literal_def(e, struct_ref(e, tcm)))) { 1 }]) == 0,
@@ -1662,6 +1663,12 @@ pub fn captured_names(e: el::El, vars: el_vars::Vars, n: integer, own: vector<te
     SName { name, member } => {
       if member == "" && !own.contains(name) && ((el_vars::program_var(vars, name) >= 0 && !el_vars::binding_ended(vars, el_vars::program_var(vars, name))) || outer_capture(e, name) != null) {
         r += [name];
+      }
+    },
+    // `g#next` steps the cursor `g` holds, so it reads `g` (`@FR-I-Cursor`).
+    SVarAttr { var: avar, attr: aattr } => {
+      if aattr == "next" && !own.contains(avar) && ((el_vars::program_var(vars, avar) >= 0 && !el_vars::binding_ended(vars, el_vars::program_var(vars, avar))) || outer_capture(e, avar) != null) {
+        r += [avar];
       }
     },
     SLambda { params: lps, names: lns, body: lb } => {
