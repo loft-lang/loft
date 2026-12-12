@@ -14,6 +14,7 @@ use ir_pass_tree;
 use own;
 use binds;
 use scope_fn;
+use scope_alias_partition;
 use scope_scan;
 use scope_args;
 use scope_branches;
@@ -2285,16 +2286,16 @@ fn local_projection_apart(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   if code == null || has_fn_value(code!) {
     return false;
   }
-  !scope_fn::has(derived_locals(code!, [v, ov]), r!)
+  !scope_fn::has(derived_locals(f, code!, [v, ov]), r!)
 }
 
 // port: scan_set.rs fn derived_locals — iterate to a fixpoint over the whole body.
-fn derived_locals(code: ir::Node, seeds: vector<integer>) -> vector<integer> {
+fn derived_locals(f: ir::Function, code: ir::Node, seeds: vector<integer>) -> vector<integer> {
   reach = seeds;
   grew = true;
   while grew {
     grew = false;
-    for x in derive_add(code, reach) {
+    for x in derive_add(f, code, reach) {
       if !scope_fn::has(reach, x) {
         reach += [x];
         grew = true;
@@ -2305,20 +2306,25 @@ fn derived_locals(code: ir::Node, seeds: vector<integer>) -> vector<integer> {
 }
 
 // One pass: a `Set` / `TuplePut` whose value reads a member adds its target; a call or an
-// iteration that reads a member adds every variable it names.
-fn derive_add(n: ir::Node, reach: vector<integer>) -> vector<integer> {
+// iteration that reads a member adds every variable it names.  Only a variable that carries a
+// store joins (`scope_alias_partition::carries_store`).
+fn derive_add(f: ir::Function, n: ir::Node, reach: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   if n is NdSet || n is NdTuplePut {
     t = binds::var_named_here(n);
     inner = binds::children(n)[0];
-    if t != null && !scope_fn::has(reach, t!) && inner != null && names_any(inner!, reach) {
+    if t != null && !scope_fn::has(reach, t!) && scope_alias_partition::carries_store(f, t!) && inner != null && names_any(inner!, reach) {
       out += [t!];
     }
   } else if (n is NdCall || n is NdIter) && names_any(n, reach) {
-    out += named_vars(n);
+    for w in named_vars(n) {
+      if scope_alias_partition::carries_store(f, w) {
+        out += [w];
+      }
+    }
   }
   for c in binds::children(n) {
-    out += derive_add(c, reach);
+    out += derive_add(f, c, reach);
   }
   out
 }
