@@ -698,12 +698,12 @@ pub(super) fn exit_handover(
                 Value::Boolean(false),
                 Value::Call(data.def_nr("OpConvBoolFromRef"), vec![current()]),
             );
-            let make = Value::Drop(Box::new(Value::Call(
+            let mint = Value::Drop(Box::new(Value::Call(
                 data.def_nr("OpChildRec"),
                 vec![field.clone(), Value::Int(i32::from(*tp))],
             )));
             return Some(Value::Insert(vec![
-                v_if(made, Value::Null, make),
+                v_if(made, Value::Null, mint),
                 Value::Call(
                     data.def_nr("OpSetDbRef"),
                     vec![current(), Value::Int(i32::from(pos)), Value::Var(v)],
