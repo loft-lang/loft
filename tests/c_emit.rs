@@ -6892,9 +6892,10 @@ fn a_halted_c_test_releases_the_texts_its_frames_hold() {
 /// by a panic or a failed assertion, an absent text reaches no C library call.  The answers are
 /// the interpreter's: `print` writes a text's bytes (none), `println` formats it (`null`).
 ///
-/// @falsified-at b69b3ecdd + this change with `loft_print`'s early return and `loft_fput`'s
-/// and `loft_env_variable`'s length tests removed: `runtime error: null pointer passed as
-/// argument 1, which is declared to never be null` in each of the three programs.
+/// @falsified-at a6bdeea0b with `loft_print`'s early return and `loft_fput`'s and
+/// `loft_env_variable`'s length tests removed: the first program's standard error opens with
+/// `writes.c:3669:9: runtime error: null pointer passed as argument 1, which is declared to
+/// never be null`.
 #[test]
 fn an_absent_text_reaches_no_c_library_call() {
     let dir = scratch("null-text-libc");

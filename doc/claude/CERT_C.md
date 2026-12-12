@@ -141,12 +141,22 @@ the Clang static analyzer, which reaches the memory and null rules (`MEM30-C`, `
 under AddressSanitizer and UBSan every night ([C_BACKEND.md](C_BACKEND.md)).  Those two see a
 fault that a test reaches; the static runs see one that no test reaches.
 
+**A text of no bytes reaches no C library call.**  The null text is a view with no pointer
+(`@FR-L-Null-Text`), and the C library declares the pointer of `fwrite`, `memchr` and `memcpy`
+never null whatever the length (`EXP34-C`).  The runtime writes a view's bytes through
+`loft_fput`, which tests the length first; a new site that hands a view's pointer to the C
+library does the same.  Guard: `an_absent_text_reaches_no_c_library_call`
+(`tests/c_emit.rs`).  The analyzer names one such site in a run and no more, so the instrument
+for this rule is the sanitizer: a program that hands an absent text to the function in
+question, built with `-fsanitize=undefined`, names every site it reaches.
+
 ## Open
 
 1. **No diagnostic for a discarded failure answer** (`ERR33-C`).  The count above is 33.
-2. **The C runtime has never been read against the CERT checks.**  On one emitted unit the
-   CERT run reports 375 findings and the analyzer 15, every one in the runtime and none in the
-   C written for the program.  None is triaged; the first reading is in
+2. **The C runtime's CERT findings are unread.**  On one emitted unit the CERT run reports 375
+   findings, every one in the runtime and none in the C written for the program; 366 are a
+   stream call whose answer is discarded (`ERR33-C`).  The analyzer's findings are read: 13
+   stand, each held by an invariant the analyzer cannot see, named in
    [CERT_C-history.md](CERT_C-history.md).
 3. **The C backend keeps a descriptor per write inside a loop** (`FIO42-C`,
    [loft#2897](https://github.com/loft-lang/loft/issues/2897)).

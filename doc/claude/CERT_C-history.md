@@ -75,7 +75,7 @@ One unit emitted for a 15-line program: 41,039 lines, the program's own code fro
 | `cert-dcl37-c` | 2 | `_POSIX_C_SOURCE`, `_XOPEN_SOURCE`, which a program must define |
 
 The Clang static analyzer (`core`, `unix`, `security`, `deadcode`), 2 minutes 25 seconds, 15
-findings, none read against the code yet:
+findings, read against the code in the second reading below:
 
 | Check | Function | Says |
 |---|---|---|
@@ -87,3 +87,39 @@ findings, none read against the code yet:
 | `core.NonNullParamChecker` ×3 | `loft_push_slow`, `loft_print`, `loft_case_clash` | a null pointer to `memcpy`, `memchr`, `memcmp` |
 | `security.insecureAPI.strcpy` ×5 | `loft_h_trace_layout`, `loft_normalize`, `loft_case_clash` ×2, `loft_program_directory` | `strcpy` or `strcat` without a bound |
 | `deadcode.DeadStores` | `loft_format_long` | a value stored at initialisation is never read |
+
+## The analyzer's findings read, 2026-12-12
+
+Each of the 15 read against the code.  One is a defect, one is right in the letter and
+harmless, and 13 are held by an invariant the analyzer does not see.
+
+| Finding | Function | Verdict |
+|---|---|---|
+| `NonNullParamChecker` | `loft_print` | **a defect**: an absent text is a view with no pointer, and `fwrite` and `memchr` were handed it |
+| `CallAndMessage` | `loft_eq_keyed` | right in the letter: `loft_keyed_refs` built its refs on the heap with `pad_` unset.  A struct copy, so no undefined behaviour, and nothing reads the field |
+| `unix.Malloc` | `loft_keep_give` | false: `keep_bytes` is the sum of the kept blocks' sizes and a block is kept only at or under the limit, so the evicting loop never runs on an empty list |
+| `NonNullParamChecker` | `loft_push_slow` | false: a text with no buffer has no capacity, so a push of one byte or more allocates before it copies |
+| `NonNullParamChecker` | `loft_case_clash` | false: needs a directory entry whose name is empty |
+| `BitwiseShift` | `loft_push_fixed` | false: the branch is entered with a negative exponent, so the count is 1 or more; a test for 0 that can never hold is what the analyzer follows |
+| `NullDereference` | `loft_trie_refile` | false: the flag that sends a load there is set only where the type table is present |
+| `UndefinedBinaryOperatorResult` ×2 | `loft_pg_plain_http_remote` | false: the bytes compared are behind a prefix test that read them |
+| `insecureAPI.strcpy` ×5 | `loft_h_trace_layout`, `loft_normalize`, `loft_case_clash` ×2, `loft_program_directory` | safe: each target is sized from the length of what is copied (27 + 4 + 1 in a buffer of 32; `strlen + 1`; two buffers of 4096) |
+| `DeadStores` | `loft_format_long` | a first value never read; no effect |
+
+**The defect's reach.**  Five programs that hand an absent text to the standard library's
+text, file, path, JSON and keyed-collection functions, to `panic` and `assert` and to the casts
+from text, built with gcc's `-fsanitize=address,undefined`, reported six sites: `loft_print`,
+`loft_eprint`, `loft_host_output`, `loft_env_variable`, `loft_panic` and `loft_assert`.  No
+build answered wrong for it: a null test after each call still held on `--native` and on
+`--native --ship` (gcc 13.3, glibc 2.39), and the standard output matched the interpreter's.
+
+**The fix** (`a6bdeea0b`): `loft_fput` writes a view's bytes after testing the length and is
+what the five writers call; `loft_print` returns on no bytes and `loft_env_variable` tests the
+length before its copy; the three ref arrays built on the heap zero `pad_`, as every local ref
+already did by its initialiser.  The same programs then report nothing, and the analyzer's
+count on a fresh unit is 13: the two findings above are gone and the other 13 stand.
+
+**Not read in full**: `src/c/*.h` hands a view's pointer to `memcpy`, `memcmp`, `memchr`,
+`fwrite` or `strncmp` on 74 lines.  Those not changed were read only as far as whether a
+length test or an invariant stands before them; the sanitizer run is what cleared the ones a
+program reaches through the standard library.
