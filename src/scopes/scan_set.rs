@@ -2799,7 +2799,31 @@ impl Scopes<'_> {
                     witness_ops.push(plain_release);
                 }
                 WitnessSet::Other => {
-                    witness_ops.push(guarded_release);
+                    let hands_over = crate::keys::ncc_witness_handover()
+                        && (value.reads_var(v) || value.reads_var(ov))
+                        && super::witness::coalesce_subject_temp(value, function)
+                            .is_some_and(|t| function.proxy_says_owned(t))
+                        && self.loops.last().is_some_and(|&loop_scope| {
+                            self.var_scope.get(&v).is_some_and(|&vs| vs < loop_scope)
+                        });
+                    // @PLN239 P3 S6 (A2) — a view whose store the compiler cannot place leaves
+                    // the witness as it is: what it holds goes at the next owning assignment, a
+                    // null rebind, a plain release or the scope's end (`@FR-O-Witness`).
+                    // Holding is never earlier than the store-identity test, so no value still
+                    // in the store loses it.  It is later, which three readers see, so those
+                    // keep the test: a drop hook runs at the displacement (`@FR-H-Drop`), a
+                    // returned local hands its store up and its witness is not released, and a
+                    // captured local or a hand-over below repoints the witness.
+                    // `LOFT_NO_WITNESS_HOLD=1` keeps the test.
+                    let holds = !hands_over
+                        && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_HOLD").is_some())
+                        && self.witness_hook(function, data, v, w).is_none()
+                        && !function.is_captured(v)
+                        && !function.is_captured(w)
+                        && !self.returns_local(data, v);
+                    if !holds {
+                        witness_ops.push(guarded_release);
+                    }
                     // loft#2699, `@FR-O-Witness`, `@FR-O-Owner` — a `??` in a LOOP whose local
                     // outlives the pass: on the run that takes the subject temp's store the local
                     // views it, and the temp releases it at its re-entry, which comes BEFORE the
@@ -3653,6 +3677,20 @@ impl Scopes<'_> {
                 derived_locals(&def.code, def.variables(), &[v, ov])
             })
             .as_ref()
+    }
+}
+
+impl Scopes<'_> {
+    /// Does a `return`, or the value the body yields, name `v`?  Such a local hands its store
+    /// up at the return, and the witness is not released for it (`get_free_vars`).  A function
+    /// whose result holds no store (a scalar or a text) hands none up, whatever it reads.
+    fn returns_local(&self, data: &Data, v: u16) -> bool {
+        let def = data.def(self.d_nr);
+        if !type_holds_store(&def.returned) {
+            return false;
+        }
+        let code = &def.code;
+        super::branches::returned_in(code, v) || super::branches::leaves_as_value(code, v)
     }
 }
 

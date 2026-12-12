@@ -15,7 +15,7 @@ use crate::variables::Function;
 /// Does the VALUE `val` yields name `v` — the tail of a value block, of either arm of a value
 /// `if`, or of an insert?  A statement block yields nothing, so a mention in its last
 /// statement is not a hand-out.
-fn leaves_as_value(val: &Value, v: u16) -> bool {
+pub(super) fn leaves_as_value(val: &Value, v: u16) -> bool {
     match val.unspan() {
         Value::Block(bl) => {
             !matches!(bl.result.base(), Type::Void)
@@ -31,7 +31,7 @@ fn leaves_as_value(val: &Value, v: u16) -> bool {
 }
 
 /// Does a `return` inside `node` name `v`?
-fn returned_in(node: &Value, v: u16) -> bool {
+pub(super) fn returned_in(node: &Value, v: u16) -> bool {
     if let Value::Return(value) = node.unspan()
         && mentions_of(value, v) > 0
     {
