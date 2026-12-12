@@ -856,9 +856,9 @@ fn index_on_a_programs_iterator_is_refused() {
     // without one.  The loop's `#index` companion exists for every loop, so reading it compiled
     // to an unset slot and the code generator panicked (*"Incorrect var x#index"*).
     code!(
-        "struct Ct { at: integer }\noperator next(self: Ct) -> integer? { if self.at > 2 { return null; } self.at += 1; self.at }\nfn test() { c = Ct { at: 0 }; for x in c { assert(x#index > 0, \"i\"); } }"
+        "struct Ct { at: integer }\noperator next(self: Ct) -> integer? { if self.at > 2 { return null; } self.at += 1; self.at }\nfn test() { c = Ct { at: 0 }; #bound 3 for x in c { assert(x#index > 0, \"i\"); } }"
     )
-    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_programs_iterator_is_refused:3:60");
+    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_programs_iterator_is_refused:3:69");
 }
 
 #[test]
@@ -866,9 +866,9 @@ fn index_on_a_generator_is_refused() {
     // The same question for a generator, whose loop panicked the code generator the same way —
     // COROUTINE.md claimed `#index` worked there.
     code!(
-        "fn gen() -> iterator<integer> { for i in 0..2 { yield i; } }\nfn test() { for x in gen() { assert(x#index > 0, \"i\"); } }"
+        "fn gen() -> iterator<integer> { for i in 0..2 { yield i; } }\nfn test() { #bound 2 for x in gen() { assert(x#index > 0, \"i\"); } }"
     )
-    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_generator_is_refused:2:46");
+    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_generator_is_refused:2:55");
 }
 
 #[test]
@@ -1722,9 +1722,9 @@ fn closure_record_multi_capture() {
 fn generator_remove_rejected() {
     code!(
         "fn gen() -> iterator<integer> { yield 1; yield 2; }
-         fn test() { for n in gen() { n#remove; } }"
+         fn test() { #bound 2 for n in gen() { n#remove; } }"
     )
-    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:48");
+    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:57");
 }
 
 // ── Fix #91 — Circular init detection ────────────────────────────────────────
