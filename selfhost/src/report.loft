@@ -629,6 +629,13 @@ pub fn is_stdlib(file: text) -> boolean {
   false
 }
 
+// Is `file`'s function left out of a report: a standard-library one, unless
+// `LOFT_REPORT_STDLIB=1` asks for every function (`lil_diff.py --stdlib`, where the
+// difference sits in a standard-library function both images hold).
+fn hidden(file: text) -> boolean {
+  is_stdlib(file) && (env_variable("LOFT_REPORT_STDLIB") ?? "") != "1"
+}
+
 // Single-function IR dump (`compile::show_code` for one definition `d`): `{header} {code}\n\n`.
 pub fn fn_ir_block(b: ir::Bundle, d: ir::Definition) -> text {
   r = "{header(b, d)} ";
@@ -663,7 +670,7 @@ pub fn fn_vars_table(d: ir::Definition) -> text {
 pub fn ir_report(b: ir::Bundle) -> text {
   user: vector<text> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && d.name.starts_with("n_") && !ir::def_label(d).starts_with("n___lambda_") && !is_stdlib(d.position.file) {
+    if d.def_type == 1 && d.name.starts_with("n_") && !ir::def_label(d).starts_with("n___lambda_") && !hidden(d.position.file) {
       user += [d.name];
     }
   }
@@ -672,7 +679,7 @@ pub fn ir_report(b: ir::Bundle) -> text {
     if d.def_type != 1 && d.def_type != 2 {
       continue;
     }
-    if is_op_name(d.name) || is_stdlib(d.position.file) || !names_any(d.name, user) {
+    if is_op_name(d.name) || hidden(d.position.file) || !names_any(d.name, user) {
       continue;
     }
     r += "{header(b, d)} ";
@@ -714,7 +721,7 @@ pub fn types_report(b: ir::Bundle) -> text {
     if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
-    if is_stdlib(d.position.file) || len(d.variables.variables) == 0 {
+    if hidden(d.position.file) || len(d.variables.variables) == 0 {
       continue;
     }
     f = d.variables;
@@ -789,7 +796,7 @@ pub fn slots_report(b: ir::Bundle) -> text {
     if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
-    if is_stdlib(d.position.file) || len(d.variables.variables) == 0 {
+    if hidden(d.position.file) || len(d.variables.variables) == 0 {
       continue;
     }
     f = d.variables;
@@ -906,7 +913,7 @@ pub fn state_report(b: ir::Bundle, from: integer) -> text {
     }
     // A record (a struct, a closure record) or a variant with fields: its layout and what each
     // field promises (a key, a write-once or public field, a runtime check).
-    if (d.def_type == 4 || d.def_type == 5) && !is_stdlib(d.position.file) {
+    if (d.def_type == 4 || d.def_type == 5) && !hidden(d.position.file) {
       r += record_state(b, d);
       continue;
     }
