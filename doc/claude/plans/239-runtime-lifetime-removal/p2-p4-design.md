@@ -694,6 +694,26 @@ writer writes the same 9467 functions with the cut on and off; with the port's c
 lil_check over the 20 programs that changed most passes the same 18 (2 known failing) with the
 cut on and off.  `LOFT_NO_RELEASED_BIND=1`.
 
+Next, the copy arms' stashed free, the largest class left after that cut (R2c 130 of 796).  R2c
+resets the slot and copies with `OpBindOrCopy(src, src)`: the source is its own witness, so the
+value is copied into a store minted while the stashed one is still held, or the local is left
+null.  R2d mints with `OpDatabase` and copies with `OpCopyRefOrNull`.  Neither frees its source,
+so the new value never names the stashed store and the identity test always answers distinct:
+with no entry or buffer witness the free is plain (`Codegen::free_stashed_after_copy`).  This is
+the bytecode writer's own choice; `re_bind` and the store records are unchanged, and the C writer
+copies through its own lowering, which this does not claim lands fresh.  Bytecode store tests
+9529 → 9318; the IR census stays 7009.  The suite passes on both backends; poison and strict fail
+only the two `@STORE_LIMIT` cells; `own_sweep` is CLEAN on ownership, binding, heap, calls and
+closures.  Sabotage control: the plain free on every stashed free fails 33 cells (the R-Rebind
+callee-answers-its-parameter cells among them).  `own_sweep` reads that sabotage MISS, as it must:
+the checker models `re_bind`'s answer, which a writer-only change does not touch.  The port: the
+bytecode writer in loft is `loft_bgen`'s `bgen_set::rebind` (`free_stashed_after_copy`), not
+`lower::set_again`; the cuts before this one reached it through `binds::re_bind_of`.  With
+`bgen_set` ported the loft writer writes the same 9467 functions with the cut on and off; with
+only the Rust writer cutting, 9419.  `lower::set_again` takes the same choice.  lil_check over
+the 20 programs that changed most passes the same 16 (4 known failing) with the cut on and off.
+`LOFT_NO_FRESH_STASH_FREE=1`.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
