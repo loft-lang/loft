@@ -7,7 +7,7 @@
 
 use super::Scopes;
 use super::backings::{construction_work_ref, construction_work_refs};
-use super::handoff::copy_moves_drop_from;
+use super::handoff::{copy_carries_drop, copy_moves_drop_from};
 use super::join_rewrite::branch_tail_vars;
 use crate::data::{Block, Data, Deps, Type, Value, v_set};
 use crate::variables::Function;
@@ -981,11 +981,22 @@ impl Scopes<'_> {
                 // of a variable's store would let its next rebind release that variable's — the
                 // caller's record for a parameter arm (`@FR-B-Copy`, loft#2398).  The lift copies
                 // the arm as the bare `at = a` copies it, and `lift_join_arm_tails` keeps the
-                // binding's own fact for a multi-assigned binding.  Not for a WITNESSED binding
-                // (`@FR-O-Witness`): its witness already names the store it holds on each path.
+                // binding's own fact for a multi-assigned binding.  A WITNESSED binding lifts on
+                // every assignment (`@FR-O-Witness`, `@FR-B-Copy`): no runtime join bind copies
+                // into it, and its witness releases what it owns without copying anything, so
+                // without the lift the binding ALIASED the local and a write through it changed
+                // that local (`x = alt(n) ?? d; x.k = 9` wrote `d.k`).  Not where the copy carries
+                // a drop hook: there it is a MOVE (`@FR-H-Move`), the source is not read again
+                // (`read-after-move`), and the binding takes the record whose hook runs at its
+                // displacement (`@FR-H-Drop`), which a lift's own release would run late.
+                // `LOFT_NO_WITNESSED_ARM_LIFT=1` leaves a witnessed binding unlifted.
+                let witnessed_lifts = self.owner_witness.contains_key(&bound)
+                    && !copy_carries_drop(function, data, bound, function.tp(*x))
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESSED_ARM_LIFT").is_some());
                 if self.multi_assigned.contains(&bound)
                     && !self.views_to_materialise.contains_key(&bound)
                     && !whole_into_view
+                    && !witnessed_lifts
                     && (self.first_set != bound || self.owner_witness.contains_key(&bound))
                 {
                     return None;

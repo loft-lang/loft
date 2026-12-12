@@ -112,7 +112,7 @@ pub(super) fn promoted_ret_buffer(data: &Data, d_nr: u32, function: &Function, v
 /// variant widening into its parent enum), and the record's type must actually have a cascade —
 /// a type that `owns_droppable` says yes about with no cascade gets the answer of a type owning
 /// nothing.
-fn copy_carries_drop(function: &Function, data: &Data, v: u16, src_tp: &Type) -> bool {
+pub(super) fn copy_carries_drop(function: &Function, data: &Data, v: u16, src_tp: &Type) -> bool {
     let Some(d) = function.tp(v).base().heap_def_nr() else {
         return false;
     };

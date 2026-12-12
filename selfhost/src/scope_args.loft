@@ -19,6 +19,7 @@ use scope_join_rewrite;
 use scope_buffers;
 use own;
 use scope_scan_set;
+use scope_handoff;
 use scope_move_elide;
 use opt_names;
 use scope_handoff;
@@ -339,7 +340,11 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
         }
       }
       whole_into_view = (scope_fn::has(s.whole_value_hoists, x) || !scope_fn::is_compiler_generated(f, x)) && len(scope_fn::deps(f, bound)) > 0;
-      if scope_fn::has(s.multi_assigned, bound) && scope_scan::get(s.views_to_materialise, bound) < 0 && !whole_into_view && (s.first_set != bound || scope_scan::get(s.owner_witness, bound) >= 0) {
+      // A witnessed binding lifts on every assignment (`@FR-O-Witness`, `@FR-B-Copy`): nothing
+      // else copies into it, so unlifted it aliased the local.  Not where the copy carries a drop
+      // hook: that is a move (`@FR-H-Move`) whose hook runs at the binding's displacement.
+      witnessed_lifts = scope_scan::get(s.owner_witness, bound) >= 0 && !scope_handoff::copy_carries_drop(b, f, bound, scope_fn::tp(f, x)) && env_variable("LOFT_NO_WITNESSED_ARM_LIFT") == null;
+      if scope_fn::has(s.multi_assigned, bound) && scope_scan::get(s.views_to_materialise, bound) < 0 && !whole_into_view && !witnessed_lifts && (s.first_set != bound || scope_scan::get(s.owner_witness, bound) >= 0) {
         return no_bind();
       }
       t = scope_fn::tp(f, x);
