@@ -1084,7 +1084,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         nl = el_convert::null_of(e, el_types::base(in_t));
         if nl != null {
           // `@FR-N-Store`: the element is a slot, and a bare `null` into a non-null one is asked.
-          el_convert::n_store_violation(e, x.tp, in_t, "element {x#index} of this vector literal", e.at);
+          _ = el_convert::n_store_violation(e, x.tp, in_t, "element {x#index} of this vector literal", e.at);
           conv += [ex(if e.first_pass { x.code } else { nl! }, in_t)];
           continue;
         }

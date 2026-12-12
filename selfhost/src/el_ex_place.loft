@@ -992,7 +992,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     match el_ex_call::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
       TyOptional { inner: cin } => {
         if !e.first_pass && !compound_slot_holds_null(e, vars, p.code, pt) && !el_convert::nstore_narrow(el_types::base(pt)) {
-          el_convert::nstore_unwrap_report(e, cin, el_types::base(pt), "the assignment target", e.at);
+          _ = el_convert::nstore_unwrap_report(e, cin, el_types::base(pt), "the assignment target", e.at);
         }
       },
       _ => {}
@@ -1145,7 +1145,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       match x.tp {
         TyOptional { inner: xin } => {
           dense_rec = struct_ref(e, pb) >= 0 || el_types::struct_enum_def(pb) >= 0;
-          el_convert::nstore_unwrap_report(e, xin, pb, "the assignment target", e.at, consequence: if dense_rec { "when it is null the slot takes `{el_convert::source_type_name(e, pb)}`'s default, as `?` gives it" } else { "it becomes null there" });
+          _ = el_convert::nstore_unwrap_report(e, xin, pb, "the assignment target", e.at, consequence: if dense_rec { "when it is null the slot takes `{el_convert::source_type_name(e, pb)}`'s default, as `?` gives it" } else { "it becomes null there" });
         },
         _ => {}
       }
@@ -3093,7 +3093,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // range guard gives the type's default.
   if declared && !e.first_pass && !(vt is TyRefVar) && !(vt is TyOptional) && !el_convert::nstore_narrow(vt) {
     match r.tp {
-      TyOptional { inner: cin } => { el_convert::nstore_unwrap_report(e, cin, vt, "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::name_of(vars, v)}`", e.at); },
+      TyOptional { inner: cin } => { _ = el_convert::nstore_unwrap_report(e, cin, vt, "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::name_of(vars, v)}`", e.at); },
       _ => {}
     }
   }

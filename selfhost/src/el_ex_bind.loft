@@ -369,13 +369,13 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     // (loft#1690: a copy sunk into a branch arm allocates on the second pass whatever the local
     // holds, so its `_elm_N` is minted on this one too — `lower_vec_copy_bind`'s `in_arm` leg.)
     if in_arm && !field_read {
-      el_vars::create_unique(vars, "elm", ir::TyReference { n: elm_n, dep: [v] });
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: elm_n, dep: [v] });
     }
     if field_read {
       for d in el_types::deps(el_vars::tp(vars, v)) {
         el_vars::make_independent(vars, v, d);
       }
-      el_vars::create_unique(vars, "elm", ir::TyReference { n: elm_n, dep: [v] });
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: elm_n, dep: [v] });
     } else if len(el_types::deps(x.tp)) > 0 {
       // The first pass keeps the borrow the bind's read gives (`depend_all`): only the second
       // strips it, so a literal bound before reads the local as backed and mints late.

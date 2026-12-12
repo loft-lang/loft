@@ -641,7 +641,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `@FR-N-Store` — the tail is a store into the return slot; a tail the scalar arm above did
   // not convert is asked here (`Parser::n_store_violation` at the body's tail).
   if !e.first_pass && context == "return from block" && len(l) > 0 && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && !el_convert::returns_a_place_that_may_be_missing(e, l[-1]!) {
-    el_convert::n_store_violation(e, t, result, "the return value", el_ex_null::node_start(e, stmts[-1] ?? n));
+    _ = el_convert::n_store_violation(e, t, result, "the return value", el_ex_null::node_start(e, stmts[-1] ?? n));
   }
   // …and takes the declared result's range (`guard_declared_range`) where no conversion ran.
   if !e.first_pass && !discharged && !converted && context == "return from block" && len(l) > 0 && el_types::base(result) is TyInteger && !el_convert::null_source(e, l[-1]) {
@@ -3795,6 +3795,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
   ex(el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: v }, ir::NdInt { n: sed_kt + bit }]), ir::TyVoid)
 }
 
+#long "inherited"
 fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_vec: boolean, vec_link: boolean, rhs: integer) -> Ex? {
   if e.p.nodes[rhs] is SVecLit && !el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
     el_vars::drop_use(vars, v);

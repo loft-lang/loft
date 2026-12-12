@@ -3219,7 +3219,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // `@FR-N-Store` — a returned record, collection or tuple is a store no conversion reports.
     if !el_ex_call::scalar(el_types::base(result)) && !el::def(e, e.context).returned_ref {
-      el_convert::n_store_violation(e, v.tp, result, "the return value", node_start(e, x!));
+      _ = el_convert::n_store_violation(e, v.tp, result, "the return value", node_start(e, x!));
     }
     // `validate_convert("return", …)`: a plain scalar or text the result does not take.
     if !e.first_pass && el_ex_call::plain_kind(el_types::base(v.tp)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(v.tp))) && ((el_types::base(v.tp) is TyText) != (el_types::base(result) is TyText)) {

@@ -1487,7 +1487,7 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   if src is TyNull {
     narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
     if !quiet {
-      nstore_null_report(e, should, nstore_place_what(e), e.at);
+      _ = nstore_null_report(e, should, nstore_place_what(e), e.at);
     }
     if !narrow_int && (sentinel_value(should) || plain_enum(should)) {
       return null_of(e, should);

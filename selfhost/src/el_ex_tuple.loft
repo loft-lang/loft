@@ -918,7 +918,6 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 
 // `t.N` of a stack-tuple local: the member (`TupleGet`), typed as it is, a text member
 // borrowing the tuple's local.  Any other subject is refused by name.
-#long "inherited"
 pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> Ex {
   outer = vars.absent_member;
   vars.absent_member = false;
@@ -933,6 +932,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
   r
 }
 
+#long "inherited"
 fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> Ex {
   if te == null {
     el::refuse(e, "a tuple member with no subject");

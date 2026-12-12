@@ -4359,7 +4359,7 @@ pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::Ty
   if name == "len" && el_types::base(t) is TyIndex {
     // (…but it is still a `τ?` handed to a `τ` parameter, `@FR-N-Store`.)
     match t {
-      TyOptional { inner: lin } => { el_convert::nstore_unwrap_report(e, lin, lin, "parameter 1 of `len`", e.at); },
+      TyOptional { inner: lin } => { _ = el_convert::nstore_unwrap_report(e, lin, lin, "parameter 1 of `len`", e.at); },
       _ => {}
     }
     // (Rust's call route leaves the op inside a span of the call's own: one level deeper than
