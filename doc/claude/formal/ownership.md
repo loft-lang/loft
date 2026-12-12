@@ -466,16 +466,19 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 and another hands it a VIEW, no static reading is right for both.  Such a
                 local is given a hidden witness `__own_<name>` naming the store it minted
                 for as long as it still holds it, and the sentinel otherwise.  The witness
-                is maintained in the IR at every assignment — a mint points it; a view
-                releases it by STORE IDENTITY (`OpDistinctStore`) after the value is
-                computed, per O-Detach.  Two views answer that test statically: a rebind
-                to null names no store and releases it plainly, and a projection of the
-                local itself stays in the store the witness holds unless it answers null,
-                so a null test decides it; a projection of a declared parameter names a
-                store the caller made before the frame, never the witness's, and releases
-                it plainly, as does a projection of a local no value of the witnessed one
-                flows into; a mint that reads the local releases the same way
-                — and released at scope exit.  The local itself is never-free
+                is maintained in the IR at every assignment — a mint releases what it
+                held and points it, after the value is computed, per O-Detach.  A view
+                releases it only where the view's store is known apart from the
+                witness's: a rebind to null names no store; a projection of the local
+                itself stays in the witness's store unless it answers null, so a null test
+                decides it; a projection of a declared parameter names a store the caller
+                made before the frame, as does a projection of a local no value of the
+                witnessed one flows into.  Every other view LEAVES the witness holding its
+                store, which goes at the next mint, null rebind or such release, or at
+                scope exit — never earlier than the store is free of the local.  Three
+                sites release by STORE IDENTITY (`OpDistinctStore`) instead, because they
+                see a later release: a type with a drop hook (its hook runs at the
+                displacement, H-Drop), a captured local, and the hand-over below.  The local itself is never-free
                 (O-Override), and both backends translate the one fact (O-NoDiverge).  A
                 projection bound into such a local is always a VIEW: binding.md's
                 materialise clause does not apply to it, and a binding that clause names

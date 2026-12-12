@@ -2807,12 +2807,14 @@ impl Scopes<'_> {
                     // the value that displaces it is computed, and is reset behind the bind.
                     // `LOFT_NO_NCC_WITNESS_HANDOVER=1` leaves it the temp's.
                     // Only a temp that OWNS its store hands it over: a projection subject views
-                    // its container and is never freed (`@FR-O-Override`); @FR-O-Proxy asks
-                    // free.  And only where the value reads the local: otherwise nothing reads it
-                    // between the re-entry free and the rebind, and the temp's release stands.
+                    // its container and is never freed (`@FR-O-Override`).  And only where the
+                    // value reads the local: otherwise nothing reads it between the re-entry free
+                    // and the rebind, and the temp's release stands.
                     let hand_over = if crate::keys::ncc_witness_handover()
                         && (value.reads_var(v) || value.reads_var(ov))
                         && let Some(t) = super::witness::coalesce_subject_temp(value, function)
+                        // @FR-O-Proxy asks free — the temp's store moves to the witness, which
+                        // frees it; a viewing subject stays the temp's (@FR-O-Override above).
                         && function.proxy_says_owned(t)
                         && let Some(&loop_scope) = self.loops.last()
                         && self.var_scope.get(&v).is_some_and(|&vs| vs < loop_scope)
