@@ -734,6 +734,33 @@ branch.  The loft writer writes the same 9615 functions with the cut on and off,
 the port cutting.  lil_check over the 20 programs that changed most passes the same 15 (5 known
 failing) with the cut on and off.  `LOFT_NO_STASH_DISTINCT=1`.
 
+Then the rebinds whose value reads the local.  Tagged by the oracle's answer and `s1`, the plain
+ones split into S1 calls the oracle reads as `Owned` (78, and 73 with an entry witness), minted
+values with a buffer witness (51), `Unknown` (23), and joins and borrows of `v`, which may name its
+store.  Two cuts, both in `re_bind`:
+- A minted value (`Own::Owned`, no S1) cannot be the stash, even though it reads `v`:
+  `stash_distinct` takes it (`LOFT_NO_STASH_DISTINCT_MINT=1`), 9305 → 9291.  Sabotage
+  (any oracle answer) fails one cell: `acc = f(acc, x)` through a function value, which the
+  oracle reads as `Unknown` and which answers its parameter.  `own_sweep` misses it, because
+  the records model a function-value call's answer as unknown.
+- An S1 call hands `v` as the return buffer.  Where the callee answers that buffer on every exit
+  and writes its slot only by `OpDatabase(buffer, …)` (`use_analysis::answers_its_buffer`), the
+  answer is `v`'s own store, re-initialised in place, or one minted into its null.  The stashed
+  free then always finds the same store or a null, so `re_bind` answers no free at all
+  (`LOFT_NO_S1_STASH=1`), 9291 → 9225.  A probe matrix of seven callee shapes runs right on both
+  backends with leak, strict and poison checks: a literal tail in a 1000-pass loop, an early
+  literal return, a callee answering a parameter on one path, a nullable answer, a nested fresh
+  answer, and a null local.  Sabotage (exits not checked) fails 4 cells on both backends
+  (leaks and a use after free in `O-Buffer`, `O-Move`).  `own_sweep` catches one and misses the
+  leak of `rec`'s chain: the records track which stores a value may name, and the answer may
+  still name the old store, so the leak is not certain.  The guard there is the run's leak
+  check.
+Suite on both backends, poison and strict (only the two `@STORE_LIMIT` cells), and `own_sweep`
+on six chapters are clean.  The port: `binds::answers_its_buffer` and `s1_buffer_call` in
+`re_bind_of`, and `stash_distinct` takes the oracle's `Owned`.  The loft writer writes the same
+9615 functions with both cuts on and off, 9533 with only the port cutting.  lil_check over the
+20 programs that changed most passes the same 18 (2 known failing) with both cuts on and off.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

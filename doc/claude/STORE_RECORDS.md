@@ -573,9 +573,16 @@ R2d) with no entry or buffer witness, the local holds a store minted while the s
 or null (`Codegen::free_stashed_after_copy`, a bytecode-writer choice; `LOFT_NO_FRESH_STASH_FREE=1`).
 At a plain bind of a nullable local stashed only for its null, the value reads neither the local
 nor a view of it, may not alias it, and no witness can hold the stash (`ReBind::stash_distinct`;
-`LOFT_NO_STASH_DISTINCT=1`).  The records end every store such a free's stash names, and the
-shapes free the old node where the value can be that store (it reads the local, or the records
-ended a store it names), so a plain free the value does name reads as a use after end.
+`LOFT_NO_STASH_DISTINCT=1`); the same where the value reads the local but is a store it mints
+(the oracle's `Owned`, no S1 call; `LOFT_NO_STASH_DISTINCT_MINT=1`).  The records end every store
+such a free's stash names, and the shapes free the old node where the value can be that store
+(it reads the local, or the records ended a store it names), so a plain free the value does name
+reads as a use after end.  A call handed the local as its return buffer, whose callee answers
+that buffer on every exit and writes its slot only by `OpDatabase`
+(`use_analysis::answers_its_buffer`), gives the local back its own store or one minted into its
+null: there is no stashed free (`LOFT_NO_S1_STASH=1`).  A wrong answer there is a leak the
+records cannot prove, since the value may still name the old store; the run's leak check is its
+guard.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member
