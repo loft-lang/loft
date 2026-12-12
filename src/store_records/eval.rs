@@ -1711,8 +1711,13 @@ impl Run<'_> {
             ReArm::Plain => value,
         };
         let old = s.vars.remove(&OLD_NAME).unwrap_or(old);
-        if rb.free == DisplacedFree::Stash && rb.arm != ReArm::KeyedNull && bound.pts != old {
-            self.stashed_free(&mut s, x, &old, &bound);
+        // A plain stashed free (`ReBind::stash_distinct`) releases the stash even where the new
+        // value names it: a later use of that value is then a use after end.
+        if rb.free == DisplacedFree::Stash
+            && rb.arm != ReArm::KeyedNull
+            && (bound.pts != old || rb.stash_distinct)
+        {
+            self.stashed_free(&mut s, x, &old, &bound, rb.stash_distinct);
             return Some((s, Val::null()));
         }
         self.bind(&mut s, x, &bound);
@@ -1804,8 +1809,16 @@ impl Run<'_> {
     }
 
     /// The stashed old reference of a reassignment, freed unless the new value names the
-    /// same store, with `x` bound to the new value.
-    pub(super) fn stashed_free(&mut self, s: &mut State, x: u16, old: &Pts, bound: &Val) {
+    /// same store, with `x` bound to the new value.  A `plain` free (`ReBind::stash_distinct`)
+    /// asks no question: it releases every store the stash may name.
+    pub(super) fn stashed_free(
+        &mut self,
+        s: &mut State,
+        x: u16,
+        old: &Pts,
+        bound: &Val,
+        plain: bool,
+    ) {
         // `@FR-F-ParamRebind` — a visible parameter that still names the caller's store, rebound
         // to a value that cannot be that store: the guard (`OpFreeRefIfDistinct(old, new)`) is
         // distinct on every path, so the stashed free releases the caller's store.  The rebind's
@@ -1858,7 +1871,7 @@ impl Run<'_> {
         self.bind(s, x, bound);
         let shared: Vec<SKey> = Self::stores_of(old)
             .into_iter()
-            .filter(|k| bound.pts.contains(&Pt::Store(*k)))
+            .filter(|k| !plain && bound.pts.contains(&Pt::Store(*k)))
             .collect();
         if shared.is_empty() {
             self.end(s, tmp, "the stashed free", false);
