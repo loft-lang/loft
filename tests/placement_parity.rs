@@ -70,6 +70,10 @@ struct Run {
 }
 
 fn run(root: &Path, consumer: &Path) -> Run {
+    run_env(root, consumer, &[])
+}
+
+fn run_env(root: &Path, consumer: &Path, env: &[(&str, &str)]) -> Run {
     let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
         .arg("--interpret")
         .arg("--lib")
@@ -85,6 +89,7 @@ fn run(root: &Path, consumer: &Path) -> Run {
         // interpreter makes placement the only thing that changed, which is what
         // the invariant is about.
         .env("LOFT_NO_NATIVE_LIBS", "1")
+        .envs(env.iter().copied())
         .output()
         .expect("failed to invoke loft");
     Run {
@@ -96,14 +101,23 @@ fn run(root: &Path, consumer: &Path) -> Run {
 
 /// Run `source` + `consumer` under both placements and return the two results.
 fn both_placements(name: &str, source: &str, consumer_src: &str) -> (Run, Run) {
+    both_placements_env(name, source, consumer_src, &[])
+}
+
+fn both_placements_env(
+    name: &str,
+    source: &str,
+    consumer_src: &str,
+    env: &[(&str, &str)],
+) -> (Run, Run) {
     let root = scratch(name);
     let consumer = root.join("consumer.loft");
     fa::write(&consumer, consumer_src).expect("write consumer");
 
     write_library(&root, "inproc", source);
-    let inproc = run(&root, &consumer);
+    let inproc = run_env(&root, &consumer, env);
     write_library(&root, "process", source);
-    let placed = run(&root, &consumer);
+    let placed = run_env(&root, &consumer, env);
     (inproc, placed)
 }
 
@@ -1167,7 +1181,14 @@ fn a_callee_rebinding_its_parameter_changes_nothing_either_way() {
                     \x20   w = make_v(4);\n\
                     \x20   println(\"cleared {clear_it(w)} {len(w)}\");\n\
                     }\n";
-    let (inproc, placed) = both_placements("rebind", library, consumer);
+    // `v = []` rebinds a parameter, which `@FR-F-ParamNoAssign` refuses; the switch admits it
+    // until the rebind lowering is removed, with this test.
+    let (inproc, placed) = both_placements_env(
+        "rebind",
+        library,
+        consumer,
+        &[("LOFT_NO_VP_PARAM_ASSIGN", "1")],
+    );
     assert_eq!(inproc.code, 0, "in-process run: {}", inproc.stderr);
     assert_indistinguishable("a rebound parameter", &inproc, &placed);
     for expect in ["replaced 3 4 0 e3", "cleared 0 4"] {

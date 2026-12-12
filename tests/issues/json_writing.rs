@@ -1376,7 +1376,7 @@ fn run() -> integer {
     .result(Value::Int(21));
 }
 
-/// @P326 follow-up — manual next() on a struct-yielding generator.
+/// @P326 follow-up — a manual `#next` step on a struct-yielding generator.
 #[test]
 fn p326_iterator_of_struct_manual_next() {
     code!(
@@ -1424,7 +1424,7 @@ fn run() -> integer {
     .result(Value::Int(66));
 }
 
-/// @P327 native follow-up — manual next() on a tuple-yielding generator.
+/// @P327 native follow-up — a manual `#next` step on a tuple-yielding generator.
 #[test]
 fn p327_native_iterator_of_tuple_manual_next() {
     code!(

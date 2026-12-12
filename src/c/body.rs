@@ -6732,9 +6732,22 @@ impl FnWriter<'_> {
     /// `v = c[i]` binding an owning record variable to an element of a container: the
     /// element is copied out (the bytecode writer's `gen_set_first_ref_elem_copy` test — no
     /// dependency, no owner witness, a projection of a container).  The store type.
-    fn element_copy(&self, v: u16, x: &Value) -> Option<u16> {
+    fn element_copy(&self, v: u16, x: &Value, first: bool) -> Option<u16> {
         let tp = self.vars.tp(v);
         let d = tp.base().heap_def_nr()?;
+        // `@FR-O-NoDiverge` — a rebind copies only where `bind_lowering` decides the copy (`R2d`),
+        // as the bytecode writer does.  The step of a walker into its own record
+        // (`cur = cur.next`) is `R3`, a view: a copy there is a fresh store per step that no
+        // free names (loft#2896).  `LOFT_C_OWN_ELEMENT_COPY=1` copies on the test below alone.
+        if !first
+            && !crate::keys::c_own_element_copy()
+            && !matches!(
+                crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, v, x).arm,
+                crate::bind_lowering::ReArm::ElementCopy { .. }
+            )
+        {
+            return None;
+        }
         // Not into a local the frame never frees (`skip_free`: a literal field's temporary,
         // `__ref_N = __lift.code`, which the bytecode writer binds as the view it is): the copy
         // had no owner and leaked one record per bind (the self-hosted elaborator's
@@ -7345,6 +7358,9 @@ impl FnWriter<'_> {
         self.bind_arm.push("");
         let r = self.set_stmt_arms(var, x, ind);
         let arm = self.bind_arm.pop().unwrap_or("");
+        if r.is_ok() && !first && arm == "element-copy" {
+            self.copy_beside_decision(var, x, line);
+        }
         if r.is_ok() && crate::bind_lowering::trace_enabled("LOFT_TRACE_BIND_C") {
             // Beside the arm this writer took, the one `bind_lowering` decides for the same
             // assignment (`lowering=`), so a row shows its own disagreement (@PLN220).
@@ -7365,6 +7381,27 @@ impl FnWriter<'_> {
             );
         }
         r
+    }
+
+    /// `@FR-O-NoDiverge` — under the store-records checker (`LOFT_OWN_ORACLE=check-records`), a
+    /// rebind this writer copied into a fresh store where `bind_lowering` decides no copy is a
+    /// finding: the records follow the IR's decision, so a copy only the C program makes is a
+    /// store they never see (loft#2896, the copied step of a walker).  `own_sweep.py --native`
+    /// reads it.
+    fn copy_beside_decision(&self, var: u16, x: &Value, line: u32) {
+        if !std::env::var("LOFT_OWN_ORACLE").is_ok_and(|m| m == "check-records") {
+            return;
+        }
+        let (data, d) = (self.cx.data, self.d);
+        let rb = crate::bind_lowering::re_bind(data, d, self.vars, var, x);
+        if !matches!(rb.arm, crate::bind_lowering::ReArm::ElementCopy { .. }) {
+            self.cx.bind_finding(format!(
+                "RED {}: store-diverge {} (v{var}) copied at line {line} where the bytecode binds {} (@FR-O-NoDiverge)",
+                data.def(d).name(),
+                self.vars.name(var),
+                rb.arm.trace_name(),
+            ));
+        }
     }
 
     /// Name the arm the innermost open `set_stmt` takes.
@@ -7597,7 +7634,7 @@ impl FnWriter<'_> {
         } else {
             None
         };
-        if let Some(tp) = tuple_member.or_else(|| self.element_copy(var, x)) {
+        if let Some(tp) = tuple_member.or_else(|| self.element_copy(var, x, first)) {
             self.set_arm("element-copy");
             let bytes = self.copyable(tp)?;
             let e = self.expr(x, ind)?;

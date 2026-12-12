@@ -61,7 +61,8 @@ struct Site {
 }
 
 // port: vec_copy.rs fn rewrite — `d` is the definition, `f` its settled variables.
-pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, code_in: ir::Node, f: ir::Function) -> ir::Node {
+  code = code_in;
   if (env_variable("LOFT_NO_VEC_COPY") ?? "") != "" {
     return code;
   }

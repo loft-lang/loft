@@ -20,72 +20,8 @@ fn is_var(arg: ir::Node, slot: integer) -> boolean {
   (ir_pass_tree::var_of(arg) ?? -1) == slot
 }
 
-// port: src/use_analysis.rs fn writes_slot_here
-pub fn writes_slot_here(b: ir::Bundle, n: ir::Node, slot: integer, fresh: boolean) -> boolean {
-  match n {
-    NdSet { var: target, inner: val } => {
-      if target != slot {
-        return false;
-      }
-      if !fresh {
-        return true;
-      }
-      vu = scope_fn::unspan(val);
-      if vu is NdNull {
-        return false;
-      }
-      match vu {
-        NdCall { def_nr: d, args: a } => if len(a) == 0 && ir_pass_tree::def_name(b, d) == "OpNullRefSentinel" {
-          return false;
-        },
-        _ => {}
-      }
-      true
-    },
-    NdCallRef => true,
-    NdIter { var: ix } => ix == slot,
-    NdTupleGet { var: gx } => gx == slot,
-    NdTuplePut { var: px } => px == slot,
-    NdFnRef { var: fx } => fx == slot,
-    NdFnRefDnr { n: dx } => dx == slot,
-    NdCall { def_nr: d, args } => {
-      any_v = false;
-      for a in args {
-        if is_var(a, slot) {
-          any_v = true;
-        }
-      }
-      if !any_v || d < 0 || d >= len(b.data.definitions) {
-        return false;
-      }
-      def = b.data.definitions[d]!;
-      nm = def.name;
-      if nm.starts_with("Op") {
-        len(args) > 0 && is_var(args[0]!, slot)
-          && (nm.starts_with("OpInit")
-            || nm.starts_with("OpClear")
-            || nm.starts_with("OpAppend")
-            || nm.starts_with("OpCreate")
-            || nm.starts_with("OpPut")
-            || (!fresh && (nm.starts_with("OpDatabase") || nm.starts_with("OpFree"))))
-      } else {
-        for a in args {
-          k = a#index;
-          if is_var(a, slot) {
-            if k >= len(def.attributes) || (scope_fn::base(def.attributes[k]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
-              return true;
-            }
-          }
-        }
-        false
-      }
-    },
-    _ => false
-  }
-}
-
 pub fn writes_slot(b: ir::Bundle, code: ir::Node, slot: integer, fresh: boolean) -> boolean {
-  if writes_slot_here(b, code, slot, fresh) {
+  if binds::writes_slot_here(b, code, slot, fresh) {
     return true;
   }
   for ch in scope_fn::children(code) {
@@ -289,11 +225,11 @@ fn walk_live_scan(b: ir::Bundle, n: ir::Node, buf: integer, mint: integer, st: L
         st.frees += 1;
       } else if f == mint && len(a) > 0 && is_var(a[0]!, buf) {
         st.mints += 1;
-      } else if writes_slot_here(b, n, buf, true) {
+      } else if binds::writes_slot_here(b, n, buf, true) {
         st.written = true;
       }
     },
-    _ => if writes_slot_here(b, n, buf, true) {
+    _ => if binds::writes_slot_here(b, n, buf, true) {
       st.written = true;
     }
   }
@@ -613,7 +549,7 @@ fn state_at(b: ir::Bundle, ops: vector<ir::Node>, idx: integer, has_loop: boolea
 }
 
 fn count_slot_writes(b: ir::Bundle, n: ir::Node, v: integer) -> integer {
-  c = if writes_slot_here(b, n, v, false) { 1 } else { 0 };
+  c = if binds::writes_slot_here(b, n, v, false) { 1 } else { 0 };
   for ch in scope_fn::children(n) {
     c += count_slot_writes(b, ch, v);
   }

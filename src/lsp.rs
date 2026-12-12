@@ -2283,9 +2283,20 @@ pub fn extract_function(
         return None;
     }
     let ty = |v: u16| data.display_type_name(vars.tp(v));
+    // An input the selection writes is taken as `<name>_in` and named again at the top of the
+    // body (`total = total_in;`): a parameter is never the target of `=`
+    // (`@FR-F-ParamNoAssign`), and the copied lines write the name the author wrote.
+    let mut writes: Vec<u16> = Vec::new();
+    for op in &b.operators[first_op..=last_op] {
+        collect_writes(op, &mut writes);
+    }
+    let renamed = |v: u16| writes.contains(&v);
     let params: Vec<String> = inputs
         .iter()
-        .map(|&v| format!("{}: {}", vars.written_name(v), ty(v)))
+        .map(|&v| {
+            let suffix = if renamed(v) { "_in" } else { "" };
+            format!("{}{suffix}: {}", vars.written_name(v), ty(v))
+        })
         .collect();
     // The selected lines are copied verbatim, so they spell each variable as the author wrote
     // it (`f`, never the second loop's `f#1`); the signature and the call must match them.
@@ -2305,11 +2316,17 @@ pub fn extract_function(
     if hi >= lines.len() {
         return None;
     }
-    let body = lines[lo..=hi].join("\n");
     let indent: String = lines[lo]
         .chars()
         .take_while(|c| c.is_whitespace())
         .collect();
+    let mut rebinds = String::new();
+    for &v in inputs.iter().filter(|&&v| renamed(v)) {
+        use std::fmt::Write as _;
+        let n = vars.written_name(v);
+        let _ = writeln!(rebinds, "{indent}{n} = {n}_in;");
+    }
+    let body = format!("{rebinds}{}", lines[lo..=hi].join("\n"));
 
     let ret_type = match out_types.len() {
         0 => String::new(),

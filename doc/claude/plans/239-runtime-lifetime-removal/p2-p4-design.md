@@ -483,6 +483,195 @@ with no witness and no G5 site.  Compare: the gate; every `O-Witness` suite cell
 `L-CapHeap/a-projection-bound-into-a-captured-local-…`.  Red: a walker reading a freed node, a
 leak per pass, a captured local's slot holding the wrong store.
 
+*Record (2026-12-11) — S5 started on the lift witnesses.*  The attribution re-measured at
+ae23e867c4 over `tests/scripts` and the suite (2926 programs, 7426 IR deciders): 294 name a
+`__lift_N`. 175 of them are `OpFreeRefIfDistinct(__lift_N, <call buffer or parameter>)`, a
+lift freed unless the call answered its argument, which is P4's callee question. 46 are
+keyed-view `__kvb_` guards. 57 are P3's own: `OpDistinctStore(<binding>, __lift_N)`, a
+binding's frees declining where it names a lift. The first cut (`arm_lift.rs`
+`lift_arm_moves`, `LOFT_NO_LIFT_ARM_MOVE=1` restores the view) moves an arm lift's copy into
+its multi-assigned binding, the way S3 moves a `?? return` chain temp. It applies only where
+the binding is a record that no witness, capture or dep list holds: a borrower (`x = alt(p) ??
+p` views its `??` temps) releases nothing, and moving into it leaked in 6 cells. It reaches one
+program (the 2475 cell, −9 deciders); the full suite (2220 cells × 2) and loft-in-loft pass on
+it. The other 48 guards fall into three classes, each its own sub-step: witnessed bindings
+(O-Witness 2372, 2689, 2691), borrowers (2698), and a binding that views a call's lift on one
+bind (`scan_set.rs` `call_view_root`; H-Free 2477, B-View 2489).
+
+*Record (2026-12-11) — the witness's view site; A2 corrected.*  A2's sentence "a view of
+ANOTHER store leaves the slot as it is, and the slot's store goes at the next owning assignment
+or the scope's end" breaks `(H-Drop)`: a reassignment that displaces the record runs its hook at
+that statement, and `(O-Witness)` releases the witness there.  Built as written (keep the slot at
+every `WitnessSet::Other` site), it moved the hooks of 5 suite cells later (O-Witness 1510, H-Move
+1628, H-Drop 2743, B-Copy's parameter-copy cell, N-Shape's mixed local) and leaked in O-Latest 2132;
+reverted.  So A2 at a view site is: release PLAINLY where the new value is provably outside the
+witness's store, KEEP where it is provably inside, and keep the test otherwise.  A census of
+the `Other` sites over the corpus (354): a projection rooted at another local 124, a block
+(`??` chains) 123, null 56, a projection of the local itself 14, the rest 37.  Only null is
+outside without a flow fact; it is built (`is_null_rebind`, `LOFT_NO_WITNESS_NULL_PLAIN=1`
+guards it again): −52 owner-witness deciders (377 → 325) in 17 programs.  The projection
+classes need the flow fact "the witness holds the container `v` names on every path here"
+(true after a mint, kept by a projection of `v`, false after any other view) and, for a root
+other than `v`, that the root does not view into the witness's store — reaching definitions
+(`use_analysis::function_defs`), not the dep list, which records only the last parse.
+
+*Record (2026-12-11) — the self-projection view site.*  `(O-Witness)` keeps an invariant at every
+witness op: the witness is the sentinel, or the local names a place in the witness's store.  A
+projection of the local itself (`cur = cur.next`) stays in its container's store
+(`use_analysis::is_projection_op`), so the identity test there answers "same" unless the
+projection answered null: a null test of the local replaces it (`LOFT_NO_WITNESS_SELF_PROJECTION=1`
+restores the test). −5 deciders in 4 programs. The match is `projection_container_var`, the one
+projection walk; a first build on `use_analysis::projection_root` also took `OpGetDbRef`, a stored
+reference that may name another store, where the premise fails (it reached 14 sites, and no suite
+cell told them apart). Hook-order probes (a walker stepping onto null, a view of another local's
+projection) print the same order on and off, on both backends. The probes found #2890 (a drop
+cascade skips a member of the record's own type).
+
+*Record (2026-12-11) — the parameter-projection view site.*  The witness holds only a store a mint
+of the local made in this frame (`(O-Witness)`); a projection of a declared parameter (`s = c[5]`)
+lands in the store the parameter names, which the caller made before the frame ran. So the two
+differ, and a null projection names no store: the witness releases plainly
+(`LOFT_NO_WITNESS_PARAM_PROJECTION=1` restores the test). A hidden parameter (`__retbuf`,
+`__ref_*`) is excluded: the frame may place its own values in that store. −41 deciders in 10
+programs; probes (a field, an element on one arm in a loop, a recursive call whose parameter is
+the caller's minted local, an absent element) print the same hook order on and off, on both
+backends.
+
+*Record (2026-12-11) — the local-projection view site.*  A projection of another local `o`
+(`x = o.f`) lands in `o`'s store; the witness's store is a fresh mint of `x`, so `o` names it only
+if a value of `x` flowed into `o`. `scan_set::derived_locals` computes, once per witnessed local,
+the locals that may: a flow-insensitive fixpoint over the body the scan was handed, where a `Set`
+or `TuplePut` whose value reads a member adds its target, and a call or iteration that reads one
+adds every variable it names (a `&` write, an append, a field store). A function with a closure or
+a fn-value call answers nothing. A root outside that set releases plainly
+(`LOFT_NO_WITNESS_LOCAL_PROJECTION=1` restores the test). −40 deciders in 17 programs. Probes:
+an independent local (cut), a view `o = x` then `x = o.next` (kept), a loop that feeds `x` back
+into `o`, and a container `x` was appended to (kept) — values hand-computed, hook order the same
+on and off, both backends. Census after it: 143 block sites (`??` chains and arms), 56 projections
+whose container no variable names (a stored reference, `OpGetDbRef`, among them) and 19 `if`
+values stay; the blocks and the `if`s choose their store at run time.
+
+*Record (2026-12-11) — the lift leaf guards.*  A lifted `??` join is freed under guards: the
+hook and `OpFreeRefIfDistinct(lift, jw)` run only where the lift names none of the join witness,
+its view temporaries and its extra witnesses. `scan::lift_store_leaves` reads, at `lift_set`, which
+variable's store each leaf of the lift's value is (a variable; a projection's container; a `??`
+temp through its in-block assignment), keeping it only where nothing rebinds those variables
+before the lift ends (assigned once, or written only inside this value and the prologue's null
+reservation). Where every leaf is a guard, each guard declines on every run, so
+`get_free_vars` emits nothing (`LOFT_NO_LIFT_LEAF_GUARDS=1` emits them). It removes the keyed-view
+`?? []` class whole: −92 deciders (46 guards and the 46 frees inside them) in 8 programs, the
+`lift` class 285 → 193. The rest of that class is `OpFreeRefIfDistinct(__lift_N, <call
+argument>)`, P4's callee question.
+
+*Record (2026-12-11) — the lift view move.*  A binding whose value arm ends in a projection of a
+lifted call (`d = if c { mk(5).x } else { fresh(6) }`) viewed the lift on that path: its hook and
+free ran only where it named no lift (`OpDistinctStore(d, __lift_N)`), and a rebind first nulled it
+where it did.  The lift now MOVES into the binding (reset behind the bind, as S3's chain temp and
+step 1's arm copy), so the binding owns on every path and a rebind's displaced free or the scope
+end releases it. The premise is that the binding NAMES the lift's store, so only a lift an arm's
+tail ends in moves: the first cut moved every hoist the value borrows from, and the store checker
+reported `np(mk(0))`'s Bag as leaked on the path the suite never runs (cell 1350) — the call
+answers a store of its own. Not for a hooked type (the binding's release runs its own type's
+hook), nor a witnessed, captured or borrowing binding. −18 deciders (the H-Free lift-view cells,
+2477 −12), `lift` 193 → 175. `LOFT_NO_LIFT_VIEW_MOVE=1`. The port carries the move and the
+`moved_temps` reset; S3's and step 1's moves are not in the port yet.
+
+*Record (2026-12-11) — a never-free viewer lets go of nothing.*  Before a rebind of a lift viewer
+the scope pass nulled the binding where it named the lift (`if OpDistinctStore(x, __lift_N) null
+else x = null`), so the code generator's displaced free would find the sentinel. A never-free
+binding — every owner-witnessed local, and a view — takes no displaced free at all: `re_bind`'s
+`owned_ref` needs `proxy_says_owned`, which a `skip_free` local fails, and the bind trace reads
+`b2=none owned_ref=0 witnessed=1` at each such rebind (cell 2691). So the nulling guarded nothing
+and the Set overwrote the binding; the let-go branch beside it already asked the same owner
+question. −9 deciders in 7 programs (census 7169 → 7160, `lift` 167).
+`LOFT_NO_LIFT_VIEW_NULL_SKIP=1`.
+
+*Record (2026-12-11) — the late let-go cut.*  The rest of the rebind nullings sit on locals
+whose deps or `skip_free` the scope pass cannot read as final: a later Set may strip the deps
+(B-View's materialise) and `param_rebind` may clear `skip_free`, so a scope-time answer could
+drop a let-go ahead of a rebind that does free. The question moved to the closed program
+(`opt::viewer_let_go`, after every rewrite, before `lift_reuse`): a let-go goes when the Set
+right after it gets `re_bind`'s `DisplacedFree::None`, arm R3 or R2c (R2c resets the slot before
+it copies), no exchange, no move into the callee, no S1 substitution, and the local no
+argument — the answer both writers and the store records read. Sabotaging the `re_bind` test
+(every let-go removed) fails the deferred-copy B-Copy cell with a double free, and the store
+checker reads it CAUGHT. −12 deciders in 5 programs (census 7160 → 7148, `lift` 155): 2698 −5,
+the B-Copy re-bind cell −3, 1752 −2, the value-branch cell −1, 2372 −1. What is left of the
+`lift` OpDistinctStore class (21 sites in 9 programs) is let-goes ahead of a rebind this test
+does not clear and the scope-end form `if OpDistinctStore(v, l) OpFreeRef(v)`. `LOFT_NO_VIEWER_LET_GO_CUT=1`; the
+port carries the pass (`ir_viewer_let_go`).
+
+*Record (2026-12-11) — a witness that holds nothing releases nothing.*  The `own` class was
+239 deciders, and 198 of them are the rebind test `if OpDistinctStore(__own_x, x) { release
+__own_x }`. On many paths the witness is the null sentinel there: set so by the prologue or by
+an earlier release, and written by nothing since (`c14` of the B-Copy 1612 cell: the arm that
+binds `b` from a `??` chain never set `__own_b`). The release then does nothing: its hook is
+guarded by the witness's presence, the free of a sentinel frees nothing, and the witness is set
+to what it holds. `opt::witness_null` computes the fact forward over the closed program. A `Set`
+of the sentinel makes it. Any other slot write ends it (`slots_written_here`, every spelling); a
+free leaves it. An `if` keeps what both arms keep, and a loop ends it for every witness its body
+writes. A release, guarded or not, of a witness known null is removed. One write is outside the
+IR: the C writer's deferred copy sets `__own_x` at a copy point after a whole-local bind `x =
+y`. So such a bind ends the fact for the rest of the path. No corpus program reaches that
+clause (the census is the same without it), and it stays as the guard of a write the IR does
+not show. Ignoring the fact fails 90 cells of O-Witness, B-Copy and H-Drop. −162 deciders in 49
+programs (census 7148 → 6986, `own` 239 → 77). The suite passes on both backends;
+O-Witness, B-Copy, B-View, O-Override, H-FreeTwice, H-Free, H-Drop, O-Complete, H-Move,
+O-Detach and B-Ref pass under poison and strict stores; `own_sweep` is CLEAN on the ownership,
+binding, heap and calls chapters. The port carries the pass (`ir_witness_null`): the passes
+gate gives the same agreement over the 49 programs with the pass on and off.
+`LOFT_NO_WITNESS_NULL=1`.
+
+The writers add store tests the IR does not show: over the corpus the bytecode holds 11614
+(6492 `DistinctStore`, 5122 `FreeRefIfDistinct`) against the IR's 6986.  The excess is the
+displaced free at a rebind, taken before the bind and folded into a witness test
+(`DisplacedFree::Pre`, the witness a projection's container or the call's buffer).  815 of them
+test a slot the instruction before had just reset to the sentinel.  The commonest shape is a
+hoisted lift or a call temporary bound once: `__lift_1 = null` in the prologue, then
+`__lift_1 = json_parse(…)`.  `re_bind` now asks `bound_once_locals`, memoised per function
+beside `view_binds`.  A local whose slot receives one non-null `Set`, outside every loop, and
+no other write but a reference's null bind or a free, holds its declaration's null at that
+`Set`.  So the free ahead of it frees nothing, and the answer is `DisplacedFree::None` for the
+bytecode writer, the C writer's `displacing_rebind` and the store records alike.  A tail
+self-call is a loop by then (`opt::tail_self`).  The first cut took every null bind to leave the
+slot null.  But `first_arm` mints an empty store for a vector's, a keyed collection's and a
+tuple's null bind (`___fwd_1: vector<text> = null` emits `Database`), the free released it, and
+12 cells leaked on both backends.  Only the `RefNull` arm leaves the sentinel now.  That defect
+is the sabotage control: `own_sweep --cell` reads it CAUGHT on the two cells tried.  −1446
+bytecode store tests (11614 → 10168) in 705 functions of 309 programs; the IR census stays 6986.
+The suite passes on both backends.  Poison and strict stores over the whole suite fail the same
+two `@STORE_LIMIT` cells (O-NoDiverge 1328, O-Proxy 1320) with the cut on and off.  `own_sweep`
+is CLEAN on the ownership, binding, heap and calls chapters.  The port: `binds::bound_once`,
+asked by `re_bind_of` and by the bytecode writer `lower::set_again`, which decides its free on
+its own.  `writes_slot_here` moved from `ir_buffer_guards` into `binds`, so the library and the
+selfhost passes share one rule.  lil_check over the 20 programs that changed most passes the
+same 14 (the other 6 in the ratchet) with the cut on and off.  The bytecode writer in loft
+(`bgen_survey.py`) writes the same 9425 of 9542 functions byte for byte with the cut on and off.
+Its control: the port's cut alone switched off makes `n_jk`, `n_either` and three more of the
+O-Owner returned-vector cell differ.  The survey must run with `LOFT_NO_CACHE=1` to compare a
+switch, because the warm image cache does not key on one.  `LOFT_NO_BOUND_ONCE=1`.
+
+Next, the free that goes first keeps a witness: the projection's container or the call's
+hidden buffer, against a displaced store that IS the witness's (a buffer the call answers, a
+container re-minted in place).  That needs the bind to have run before in this frame.  Where
+the witness is a compiler temporary whose store leaves its slot in one place only (any use but
+as the slot an operator mints, clears, writes, frees or tests: `bind_lowering::sole_uses`,
+memoised per function in DefsMemo's 5th slot), and that place is this bind outside every loop,
+the test always answers distinct, so `re_bind` drops the witness and the free is plain.  The C
+writer frees after the value with its own tests and is unchanged.  Attribution first: a
+temporary tag per emission site in the bytecode writer counted 2198 store tests over the
+corpus, 1147 of them this free (401 behind `__vdb`, 293 behind `__ref`); after the cut 1573
+(the free 632, the entry-witness form 113 → 3).  Bytecode store tests 10195 → 9742; the IR
+census stays 7009.  The suite passes on both backends; poison and strict fail only the two
+`@STORE_LIMIT` cells; `own_sweep` is CLEAN on ownership, binding, heap and calls.  Sabotage
+control: accepting a bind inside a loop fails 14 cells (R-HandOver, O-Latest, O-Complete,
+R-ValueRecord …), and `own_sweep --cell` reads the R-HandOver one CAUGHT, the O-Latest tail-call
+one MISS (a use after free the checker does not model for a tail call's buffer).  The port:
+`binds::sole_witness`, asked by `re_bind_of` and by `lower::set_again`.  The loft bytecode
+writer writes the same 9467 of 9578 functions with the cut on and off; with the port's cut
+alone off 9293, so the port is what keeps them equal.  lil_check over the 20 programs that changed
+most passes the same 12 (8 known failing) with the cut on and off.  `LOFT_NO_SOLE_WITNESS=1`.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

@@ -795,7 +795,13 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
                  place, a call result, a rebind to null — after the new value has been
                  computed and before anything after the statement runs (loft#1362);
                - a CONTAINER's death for what it holds, its own hook first and then its
-                 members, through the synthesized cascade (@C111);
+                 members, through the synthesized cascade (@C111): the members last declared
+                 first, and a child of the record's own type after every other member.  A
+                 member whose type is the record's own, or reaches it through another type,
+                 is a member like any other: it is out of line (`(L-OutOfLine)`) and its
+                 hooks run once, as the child's.  Released last, the child of the record's
+                 own type is the cascade's tail call (`(R-TailSelf)`), so a list of any
+                 length releases with no frame per link (loft#2890);
                - the end of the STATEMENT that discarded it, for a fresh value (H-Move's
                  first position) that no structure holds — `make(1);`, `D { n: 3 };`,
                  `w.pass_into(t, c);`, an `if`, `match` or `??` choosing between fresh

@@ -660,6 +660,13 @@ pub(crate) struct CaptureBuilds {
     /// the field again and release the record it replaces, so that record ends before the frame
     /// that owns what it captured: it BORROWS its captures and the frame keeps their release.
     pub(crate) handed_host: crate::fxhash::FxHashSet<u32>,
+    /// loft#2889, `@FR-L-CapOwn` — the closure record LOCALS this frame builds in a fn field of
+    /// a struct it hands to a call and that leaves the frame (its answer, or an argument): per
+    /// record local, the field's place (`OpGetField(host, …)`) and the field's record type.
+    /// Their record types are in [`Self::handed_host`] as well, so they borrow; each capture's
+    /// release hands the store to the record the field holds then
+    /// (`scopes::capture_builds::exit_handover`).
+    pub(crate) exit_hands: crate::fxhash::FxHashMap<u16, (crate::data::Value, u16)>,
     /// loft#2504, `@FR-L-CapOwn` — every local this body ASSIGNS somewhere.  A variable of a
     /// capture's name that is not among them is no binding of this frame: a lambda nested in a
     /// lambda relays the capture out of its own closure record, and a write through it
@@ -7421,6 +7428,12 @@ impl Function {
         if (v as usize) < self.variables.len() {
             self.capture_placeholders.insert(v);
         }
+    }
+
+    /// Is `v` a pass-1 capture placeholder ([`Self::mark_capture_placeholder`])?
+    #[must_use]
+    pub fn is_capture_placeholder(&self, v: u16) -> bool {
+        self.capture_placeholders.contains(&v)
     }
 
     /// Retire the capture placeholders the lambda's pass-2 `code` does not name.  On pass 2 a

@@ -66,6 +66,8 @@ pub enum LiteralSubscript {
     Slice,
     /// Subscripted, of a kind the scan could not read.
     Unknown,
+    /// Not subscripted, and compared: `[…] == v`, also from inside parentheses (`([…]) < v`).
+    Compared,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -3501,7 +3503,17 @@ impl Lexer {
                             self.cont();
                             self.subscript_kind()
                         } else {
-                            LiteralSubscript::None
+                            while self.peek_token(")") {
+                                self.cont();
+                            }
+                            if ["==", "!=", "<", "<=", ">", ">="]
+                                .iter()
+                                .any(|op| self.peek_token(op))
+                            {
+                                LiteralSubscript::Compared
+                            } else {
+                                LiteralSubscript::None
+                            }
                         });
                     }
                     break;

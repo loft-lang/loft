@@ -16,6 +16,7 @@ use scope_capture_builds;
 use scope_capture_adoption;
 use scope_closure_keep;
 use ir_pass_tree;
+use scope_drops;
 
 struct Slot {
   record: integer,
@@ -646,17 +647,19 @@ fn expand_rebuild_ops(ops: vector<ir::Node>, rb: Rebound) -> vector<ir::Node> {
   out
 }
 
-// port: rebound_captures.rs fn release_confined_at_end (let-go point 4)
-fn release_confined_at_end(code: ir::Node, rb: Rebound) -> ir::Node {
+// port: rebound_captures.rs fn release_confined_at_end (let-go point 4): the record's cascade
+// stays the statement right before its free and the releases follow it, so the cascade placed
+// before a record's free is found there and runs once (`@FR-L-CapOwn`, `@FR-H-FreeTwice`).
+fn release_confined_at_end(code: ir::Node, rb: Rebound, b: ir::Bundle, ops: scope_scan::Ops) -> ir::Node {
   if len(rb.confined) == 0 {
     return code;
   }
-  wrap_outside_confined(code, rb)
+  wrap_outside_confined(code, rb, b, ops)
 }
 
-fn wrap_outside_confined(n: ir::Node, rb: Rebound) -> ir::Node {
+fn wrap_outside_confined(n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(inner, rb) },
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(inner, rb, b, sops) },
     NdLoop => return n,
     _ => {}
   }
@@ -680,8 +683,12 @@ fn wrap_outside_confined(n: ir::Node, rb: Rebound) -> ir::Node {
                 }
               }
               if len(extra) > 0 {
-                extra += [op];
-                wrapped = ir::NdInsert { items: extra };
+                if len(ops) > 0 && env_variable("LOFT_NO_RELEASE_AFTER_CASCADE") == null && scope_drops::hook_var(sops, b, ops[len(ops) - 1]!) == w! {
+                  ops[len(ops) - 1] = ir::NdInsert { items: [ops[len(ops) - 1]!] + extra };
+                } else {
+                  extra += [op];
+                  wrapped = ir::NdInsert { items: extra };
+                }
               }
             }
           },
@@ -697,7 +704,7 @@ fn wrap_outside_confined(n: ir::Node, rb: Rebound) -> ir::Node {
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(ch, rb) }])
+  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(ch, rb, b, sops) }])
 }
 
 // port: rebound_captures.rs fn leaving_records
@@ -1023,7 +1030,7 @@ pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<bo
     code = d.code[0]!;
     code = detach_held_backing(code, rb);
     code = release_on_rebuild(code, false, rb);
-    code = release_confined_at_end(code, rb);
+    code = release_confined_at_end(code, rb, b, ops);
     leaving = leaving_records(code, d.variables, rb);
     if len(leaving) > 0 {
       code = keep_leaving_captures(code, rb, leaving);

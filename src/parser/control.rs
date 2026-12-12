@@ -4067,6 +4067,15 @@ impl Parser {
                 }
             }
             leaf => {
+                // @PLN236 value-or-place census: a place return of a whole binder.
+                if !self.first_pass
+                    && crate::vp_census::on()
+                    && let Value::Var(p) = leaf.unspan()
+                    && let Some(binder) = self.vp_binder(*p)
+                    && binder != "linkparam"
+                {
+                    self.vp_report_at(&format!("link-of:{binder}"), *p, at, "return");
+                }
                 if let Some((what, why)) = self.missing_place_exit(leaf, env) {
                     let fn_name = self.data.def(self.context).original_name();
                     let ret = self.fn_value_return(self.context);
@@ -13852,6 +13861,21 @@ impl Parser {
         verdict
     }
 
+    /// Does a closure built in the function being parsed capture the local named `n`?  Read
+    /// off the closure records of its lambdas (`fn_lambdas`), which both passes fill in parse
+    /// order: the variables' own capture mark is the second pass's alone.
+    fn local_captured_by_closure_here(&self, n: &str) -> bool {
+        self.fn_lambdas.get(&self.context).is_some_and(|lams| {
+            lams.iter().any(|&lam| {
+                let rec = self.data.def(lam).closure_record();
+                rec != u32::MAX
+                    && (0..self.data.attributes(rec)).any(|a| {
+                        !self.data.def(rec).attributes[a].hidden && self.data.attr_name(rec, a) == n
+                    })
+            })
+        })
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn classify_ret_promotion_inner(
         &self,
@@ -13942,6 +13966,24 @@ impl Parser {
         // buffer exists — so it leaked one store per call (loft#1182).
         if self.captured_names.iter().any(|(name, _)| name == n) {
             return RetPromotion::SkipCaptured;
+        }
+        // `@FR-L-CapHeap` with `@FR-O-Buffer` — a record local a closure built HERE captures is
+        // not the return buffer: the rename rests on every bind building into the buffer in
+        // place, and a rebind after a capture is built apart (the closure keeps the store it
+        // shares), so the store the frame minted for the buffer was displaced with nothing to
+        // release it.  It keeps its own store and owner witness, and the return copies it into
+        // the buffer.  Whether the local is bound again cannot be asked here: a `return`
+        // statement sees only its own expression.  `LOFT_NO_CAPTURED_RETURN_COPY=1` renames it.
+        if !matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _))
+            && !crate::keys::captured_return_copy_off()
+            && self.local_captured_by_closure_here(n)
+            && let Some((buf_attr, buf_var)) = self.return_buffer()
+        {
+            return RetPromotion::Bind {
+                buf_attr,
+                buf_var,
+                substitute: false,
+            };
         }
         // A reassigned returned LOCAL must NOT be NRVO-promoted — but a NAMED
         // local at a vector fn's body tail still DELIVERS: it falls through to

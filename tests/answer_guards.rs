@@ -43,6 +43,11 @@ fn script(name: &str) -> PathBuf {
 }
 
 fn introspect(file: &str, env: &[(&str, &str)]) -> String {
+    introspect_path(&script(file), env)
+}
+
+/// `introspect` of a program anywhere in the tree (a fixture kept for a switch's path).
+fn introspect_path(path: &Path, env: &[(&str, &str)]) -> String {
     let mut cmd =
         loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")));
     cmd.env("LOFT_TIMEOUT", "120")
@@ -61,7 +66,7 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_HOST_RESULT_STATIC")
         .env_remove("LOFT_NO_HOST_RESULT")
         .arg("introspect")
-        .arg(script(file));
+        .arg(path);
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -205,15 +210,19 @@ fn a_read_of_a_call_over_a_live_buffer_frees_nothing() {
 
 #[test]
 fn a_rebound_parameters_store_is_owned_by_its_witness() {
-    let file = "239-a-rebound-parameter-owns-its-store.loft";
+    // `=` on a parameter is refused (`@FR-F-ParamNoAssign`); the rebind lowering this pins is
+    // reached under `LOFT_NO_VP_PARAM_ASSIGN=1`, from the file kept for it.
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/239-a-rebound-parameter-owns-its-store.loft");
+    let admitted = ("LOFT_NO_VP_PARAM_ASSIGN", "1");
     let guard = "OpFreeRefIfDistinct(c(0), __ref_2(1));";
-    let kept = introspect(file, &[("LOFT_NO_PARAM_REBIND_OWNER", "1")]);
+    let kept = introspect_path(&file, &[admitted, ("LOFT_NO_PARAM_REBIND_OWNER", "1")]);
     let r2_kept = ir_section(&kept, "n_r2");
     assert!(
         r2_kept.contains("OpPutRef(__ref_2(1), c(0));") && r2_kept.contains(guard),
         "r2 IR under the switch: the entry witness and its guards\n{r2_kept}"
     );
-    let on = introspect(file, &[]);
+    let on = introspect_path(&file, &[admitted]);
     let r2 = ir_section(&on, "n_r2");
     assert!(
         !r2.contains("OpFreeRefIfDistinct"),

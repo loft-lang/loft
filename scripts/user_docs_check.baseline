@@ -8,13 +8,10 @@ tests/comparisons/null.loft	warning	1
 tests/comparisons/structs.loft	lost-write	1
 tests/docs/03-integer.loft	narrow-fallback	1
 tests/docs/08-struct.loft	omitted-field-zero	1
-tests/docs/23-safety.loft	dead-assignment	1
 tests/docs/23-safety.loft	lost-write	1
 tests/docs/23-safety.loft	never-read	1
 tests/docs/23-safety.loft	omitted-field-zero	1
 tests/docs/29-match.loft	match-scalar-hole	1
-tests/docs/31-ref-forward.loft	dead-assignment	2
-tests/docs/31-ref-forward.loft	never-read	1
 tests/reference/enum-variants-refused.loft	never-read	1
 tests/reference/json-values.loft	never-read	1
 tests/reference/keyed-collections.loft	never-read	1

@@ -2,9 +2,9 @@ diff --git a/src/parser/collections.rs b/src/parser/collections.rs
 index 3d8616637d..740c081808 100644
 --- a/src/parser/collections.rs
 +++ b/src/parser/collections.rs
-@@ -2799,19 +2799,6 @@ impl Parser {
-             if self.assign_target_discounted == *nr {
-                 self.assign_target_taken = true;
+@@ -2808,19 +2808,6 @@ impl Parser {
+             if op != "=" && self.compound_writes_place(*nr, &composed) {
+                 return self.compound_into_place(*nr, code);
              }
 -            // @C194 for a COMPOUND write: `e += d` on a loop variable composes `e + d`, a record
 -            // of its own the variable is rebound to, so it is built apart as `e = e + d` is —

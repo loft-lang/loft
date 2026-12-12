@@ -4,6 +4,7 @@
 // Expression elaboration, part: generic instances, calls and operators (calls.rs,
 // operators.rs, compare.rs).  A format string's holes, specs and appends are `el_ex_format`.
 use el_ex_base::*;
+use el_vp_census;
 use ir;
 use syntax::*;
 use lex;
@@ -2649,6 +2650,30 @@ fn empty_arg_syntax(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> 
 // `Parser::call` (loft#2146): an argument linked through a slot is stored back once the call
 // returns — the call held in `_amp_ret_N` (none for a void call), the stores after it, in an
 // "amp slot write-back" block.
+// `Parser::refuse_variant_for_compound_param` (`@FR-Op-Compound`, ruling QR on VP-Q1): a place
+// typed as one variant handed to a struct-enum parameter the callee writes with `⊕=` is refused,
+// the answer may be another variant; a fresh value (a literal, a call's answer) is handed on.
+fn refuse_variant_for_compound_param(e: el::El, d: integer, p: integer, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT) {
+  en = match el_types::base(pt) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  vn = match el_types::base(at) { TyReference { n } => n, _ => -1 };
+  if en < 0 || vn < 0 || el::def(e, vn).def_type != el::DT_ENUM_VALUE || el::def(e, vn).parent != en {
+    return;
+  }
+  ops = [for c in e.compound_params if c.d == d && c.site == p { c.name }];
+  if len(ops) == 0 {
+    return;
+  }
+  place = match el_ir::unspan(arg) { NdVar { n: _ } => true, NdCall { def_nr: cd } => starts_with(el::def(e, cd).name, "Op"), _ => false };
+  if !place {
+    return;
+  }
+  want = el::def(e, en).name;
+  have = el::def(e, vn).name;
+  fname = el_dispatch::original_name(el::def(e, d).name);
+  pname = el::def(e, d).attributes[p]!.name;
+  el::diag_error(e, e.at, "expected {want}, got {have} on argument {p + 1} of call to {fname}: `{fname}` writes `{pname}` with `{ops[0]!}`, whose answer may be another {want}; declare the place as the enum (`x: {want} = …`)");
+}
+
 pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
   outer_pres = vars.arg_pres;
   outer_posts = vars.arg_posts;
@@ -2869,7 +2894,12 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
       continue;
     }
+    if !e.first_pass {
+      refuse_variant_for_compound_param(e, d, a#index, arg, at, pt);
+    }
     if pt is TyRefVar && !(a.hidden) {
+      // @PLN236 value-or-place census: a binder handed to a `&` parameter.
+      el_vp_census::link_argument(e, vars, el_ir::unspan(arg), a.name);
       // loft#1287 (`@FR-F-ParamRebind`): a plain heap PARAMETER handed to a `&` parameter the
       // callee rebinds with a store of its own takes the rebind witness a body-written rebind
       // takes: its entry store is stashed, and the frame's exit frees the rebound one.
@@ -2884,6 +2914,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           }
         },
         _ => {}
+      }
+      // port: call_args.rs (`@FR-B-RefType-Return`, `@FR-Const-Value`): a `-> const &T` place
+      // cannot be handed to a mutable `&T` parameter.
+      if !e.first_pass && !a.value_const && match el_ir::unspan(arg) { NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).returned_ref && el::def(e, cd).returned_const, _ => false } {
+        el::diag_error(e, -1, "Cannot pass a `const &` return place to mutable `&` parameter '{a.name}' — declare the parameter `const &` or pass a local copy");
       }
       l = el_ex_link::link_argument(e, vars, arg, at, pt);
       if l == null {
@@ -3364,6 +3399,11 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   b = el_ex_assign::expression(e, vars, r);
   vars.enum_hint = keep_hint;
   vars.lit_hint_node = -1;
+  // `@FR-E-Eq` — `v == []`: the empty literal names no element type, so it is the empty value
+  // of the vector it is compared with (`Parser::empty_vector_value`, as an empty `if` arm is).
+  if (op == "==" || op == "!=") && el_types::base(a.tp) is TyVector && match e.p.nodes[r] { SVecLit { items: rli } => len(rli) == 0, _ => false } {
+    b = el_ex_literal::empty_arm(e, vars, b, a.tp, a.tp, elm: false, syn: r);
+  }
   x = el_ex_null::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);

@@ -40,6 +40,7 @@ use el_ex_name;
 use el_ex_link;
 use el_ex_tuple;
 use el_walk_replace;
+use el_vp_census;
 
 // `Parser::note_key_field_write`: a write to a key field through a local that views an element
 // of a keyed collection would leave the element under the wrong key, so the local stops viewing
@@ -1626,6 +1627,12 @@ fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, p
     el::refuse(e, "a compound assignment to a record place whose operator answers no record: {type_kind(c.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // `@FR-Op-Compound`, `@FR-Col-Assign`: a keyed element keeps its key fields.
+  if len(key_fields(e, struct_ref(e, pb))) > 0 {
+    kw = copy_keeping_keys(e, vars, at, c.code, pb);
+    kitems = match kw { NdInsert { items } => items, _ => [kw] };
+    return ex(ir::NdInsert { items: setup + kitems }, ir::TyVoid);
+  }
   if len(setup) == 0 {
     return record_place_write(e, vars, place, pb, c);
   }
@@ -2680,8 +2687,26 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
         return ex(ir::NdInsert { items: [el_ir::v_set(pl, px.code), el_ir::v_set(pl, comb.code)] }, ir::TyVoid);
       }
     }
+    // `@FR-Op-Compound`: a record the lambda CAPTURES is composed through its `operator` and the
+    // answer written into the captured place (`compound_into_place` at a capture's field read).
+    if e.closure_var >= 0 && match e.p.nodes[target] { SName { member: cm } => cm == "", _ => false } {
+      crx = el_ex_assign::expression(e, vars, target);
+      crt = el_types::base(crx.tp);
+      cr_ref = match el_ir::unspan(crx.code) { NdCall { def_nr: crd } => el::def(e, crd).name == "OpGetDbRef", _ => false };
+      if (e.first_pass || cr_ref) && struct_ref(e, crt) >= 0 && !el_convert::struct_enum(crt) {
+        cx = el_ex_assign::expression(e, vars, rhs);
+        crc = el_ex_null::builtin_op(e, vars, op[..-1], crx, cx, spelled: op);
+        if e.first_pass || el_types::is_unknown(crc.tp) {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        return ex(copy_keeping_keys(e, vars, crx.code, crc.code, crt), ir::TyVoid);
+      }
+    }
     el::refuse(e, "a compound assignment to a place that is not a known local");
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  if e.first_pass {
+    note_compound_param(e, vars, v, op);
   }
   // (Only where the variable IS the name written: a user's `s` can resolve to the compiler's
   // own `_mv_s_1` or `__tp_s`, which stays the compiler's.)
@@ -2941,16 +2966,20 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   if bin == "+" && lvt is TyVector && e.first_pass && el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if bin == "+" && lvt is TyVector && el_types::base(x.tp) is TyVector {
+  // (`@FR-Op-Left`: a `&vector` source appends the vector it names — `o += w`.)
+  if bin == "+" && lvt is TyVector && el_types::peel_link(x.tp) is TyVector {
     elem = match lvt { TyVector { inner } => inner, _ => ir::TyVoid };
-    xelem = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
+    xelem = match el_types::peel_link(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
     if !el_types::is_equal(e, elem, xelem) {
       refuse_known(e, x.tp, "a vector appended a vector of another element type: {type_kind(xelem)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (`a += a` appends the vector to itself — `OpAppendVector(a, a, <row>)`, which reads its
-    // length first; any other value reading it is not carried.)
-    if el_ir::reads_var(x.code, v) && el_ir::unspan(x.code) != ir::NdVar { n: v } && !el_ex_call::buffered_loft_call(e, x.code) {
+    // length first.  A concatenation is a value built apart (`@FR-E-Asgn-Compound`,
+    // `@FR-Col-Concat`): `a += a + [7]` reads `a` whole before the append.  Any other value
+    // reading it is not carried.)
+    fresh_concat = match el_ir::unspan(x.code) { NdBlock { block: xb } => xb[0].name == "Append Vector", _ => false };
+    if el_ir::reads_var(x.code, v) && el_ir::unspan(x.code) != ir::NdVar { n: v } && !el_ex_call::buffered_loft_call(e, x.code) && !fresh_concat {
       el::refuse(e, "a vector appended a value that reads it");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -2988,19 +3017,22 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // loft#1376); a `&` parameter is bound the composed record (`Set`, written back through the
   // link).
   amp_place = vars.amp_places.contains(v) && !(vt is TyRefVar);
-  if !(lk is TyOptional) && (struct_ref(e, lk) >= 0 || el_convert::struct_enum(lk)) && (el_ex_null::operator_member(e, el_ex_null::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
+  into_place = compound_writes_place(e, vars, v, el_types::base(lk));
+  if (!(lk is TyOptional) || into_place || amp_place) && (struct_ref(e, el_types::base(lk)) >= 0 || el_convert::struct_enum(lk)) && (el_ex_null::operator_member(e, el_ex_null::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
     el_vars::drop_use(vars, v);
     // (Not on the first pass beside a struct-literal operand, as at a record place.)
     if e.first_pass && e.p.nodes[rhs] is SStructLit {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    rc = el_ex_null::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, spelled: op);
+    rc = el_ex_null::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, if into_place || (amp_place && lk is TyOptional) { el_types::base(lk) } else { vt }), x, spelled: op);
     if e.first_pass || el_types::is_unknown(rc.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if amp_place && struct_ref(e, lk) >= 0 && struct_ref(e, el_types::base(rc.tp)) == struct_ref(e, lk) {
-      kt = el::def(e, struct_ref(e, lk)).known_type;
-      return ex(el::cl(e, "OpCopyRecord", [rc.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, rc.code) { 32768 } else { 0 }) }]), ir::TyVoid);
+    if into_place {
+      return ex(compound_into_place(e, vars, v, lk, rc.code), ir::TyVoid);
+    }
+    if amp_place && struct_ref(e, el_types::base(lk)) >= 0 && struct_ref(e, el_types::base(rc.tp)) == struct_ref(e, el_types::base(lk)) {
+      return ex(copy_keeping_keys(e, vars, ir::NdVar { n: v }, rc.code, el_types::base(lk)), ir::TyVoid);
     }
     if vt is TyRefVar {
       return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
@@ -3089,6 +3121,87 @@ pub fn loft_call_reads(e: el::El, ops: vector<ir::Node>, rec: integer) -> boolea
     }
   }
   false
+}
+
+// `@FR-Op-Compound` (`Parser::compound_writes_place`): a compound write through a SHARED name — a
+// record parameter, a loop variable, a pattern capture — is written into the place the name was
+// handed, never a rebind of the name.  (A `&` parameter comes too, for the key fields.)  A
+// struct-enum parameter takes no place typed as one of its variants
+// (`el_ex_call::refuse_variant_for_compound_param`), so the answer's variant always fits.
+pub fn compound_writes_place(e: el::El, vars: el_vars::Vars, v: integer, composed: ir::TypeT) -> boolean {
+  b = el_vp_census::binder(e, vars, v);
+  if struct_ref(e, composed) < 0 && !el_convert::struct_enum(composed) {
+    return false;
+  }
+  b == "param" || b == "linkparam" || b == "loopvar" || b == "capture"
+}
+
+// `Parser::note_compound_param`: first pass, `v ⊕= …` on a declared parameter of the function.
+pub fn note_compound_param(e: el::El, vars: el_vars::Vars, v: integer, op: text) {
+  if el_vp_census::binder(e, vars, v) != "param" {
+    return;
+  }
+  for a in el::def(e, e.context).attributes {
+    if !a.hidden && el_vars::var(vars, a.name, el_vars::kind_of(a.name_made)) == v {
+      if len([for c in e.compound_params if c.d == e.context && c.site == a#index { 1 }]) == 0 {
+        e.compound_params += [el::StepOver { d: e.context, name: op, site: a#index }];
+      }
+    }
+  }
+}
+
+// `Parser::compound_into_place`: the operator's answer `answer` copied into the record local `v`
+// stands for, under the key fields the place holds (`copy_keeping_keys`); through an absent
+// name, no step (`@FR-H-WriteNull`).
+pub fn compound_into_place(e: el::El, vars: el_vars::Vars, v: integer, lk: ir::TypeT, answer: ir::Node) -> ir::Node {
+  // (The write reaches the caller's record: a use of the name, not a dead store.)
+  el_vars::in_use(vars, v, true);
+  write = copy_keeping_keys(e, vars, ir::NdVar { n: v }, answer, el_types::base(lk));
+  if lk is TyOptional {
+    return el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: v }]), write, ir::NdNull);
+  }
+  write
+}
+
+// The key fields of record `d`: the stored fields a keyed collection made immutable.
+pub fn key_fields(e: el::El, d: integer) -> vector<integer> {
+  keys: vector<integer> = [];
+  if d < 0 {
+    return keys;
+  }
+  for a in 0..len(el::def(e, d).attributes) {
+    at = el::def(e, d).attributes[a]!;
+    if !at.mutable && !at.hidden && el_ex_base::field_position(e, d, at.name) != el_schema::NO_TYPE {
+      keys += [a];
+    }
+  }
+  keys
+}
+
+// `Parser::copy_keeping_keys`: the answer copied into `place`, the place keeping its key fields
+// (`@FR-Col-Assign`) — the stored fields a keyed collection made immutable.
+pub fn copy_keeping_keys(e: el::El, vars: el_vars::Vars, place: ir::Node, answer: ir::Node, rt: ir::TypeT) -> ir::Node {
+  d = struct_ref(e, rt);
+  if d < 0 {
+    d = match rt { TyEnum { n } => n, _ => -1 };
+  }
+  kt = el::def(e, d).known_type;
+  keys: vector<integer> = if el_convert::struct_enum(rt) { [] } else { key_fields(e, d) };
+  if len(keys) == 0 {
+    return el::cl(e, "OpCopyRecord", [answer, place, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, answer) { 32768 } else { 0 }) }]);
+  }
+  tmp = el_vars::create_unique(vars, "__vp_ans", el_types::without_deps(rt));
+  el_vars::set_defined(vars, tmp);
+  ops: vector<ir::Node> = [el_ir::v_set(tmp, answer)];
+  for a in keys {
+    from = el_ex_base::field_get(e, d, a, place) ?? ir::NdNull;
+    to = el_ex_base::field_get(e, d, a, ir::NdVar { n: tmp }) ?? ir::NdNull;
+    // (A text key is set as Rust's `call_to_set_op` sets it, `OpSetText`: the answer's own
+    // record is freed whole after the copy.)
+    ops += [match to { NdCall { def_nr: td, args: ta } => if el::def(e, td).name == "OpGetText" { el::cl(e, "OpSetText", ta + [from]) } else { place_write(e, to, from) ?? ir::NdNull }, _ => place_write(e, to, from) ?? ir::NdNull }];
+  }
+  ops += [el::cl(e, "OpCopyRecord", [ir::NdVar { n: tmp }, place, ir::NdInt { n: kt }])];
+  ir::NdInsert { items: ops }
 }
 
 // Every read of field `pos` of record local `rec` (`OpGetField(rec, pos, …)`) in `n` as a read

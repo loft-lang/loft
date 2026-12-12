@@ -1,0 +1,280 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F21 — References `&T`: the value-or-place census, the front end's sites
+//
+// @PLN236 — the value or the place: the census by the compiler (value-or-place-build.md step 0),
+// the self-host's half of `src/vp_census.rs` and `src/parser/vp_census.rs`.  Off, it costs one
+// env read per site; on (`LOFT_VP_CENSUS` set) each site prints one line to stderr in the Rust
+// census's format, so the two compilers' reports diff by kind, function, name and line:
+//
+//   VPCENSUS <kind> <function> <name> <file>:<line>:<col> <detail>
+//
+// The line format and the author's spelling are `vp_census.loft`'s, shared with the scope pass,
+// which says `disturbed-write` (`scope_view_walk::vp_census_views`).  The kinds, and where each
+// is said, are `src/vp_census.rs`'s table.  `amp-same:*` is not said
+// here: the self-host has neither `slow-reference-parameter` nor the "has & but is never
+// modified" refusal it rides on.
+use ir;
+use syntax::*;
+use el;
+use el_vars;
+use el_types;
+use el_ex_base;
+use el_dispatch;
+use el_length;
+use vp_census;
+
+// `vp_census::on`: is the census asked for?
+pub fn on() -> boolean {
+  vp_census::on()
+}
+
+// `vp_census::report`: one census line.
+pub fn report(kind: text, func: text, name: text, at: ir::Position, detail: text) {
+  vp_census::report(kind, func, name, at, detail);
+}
+
+// `Parser::vp_fn_name` (`Definition::original_name`): the function the census reports in, as the
+// program wrote its name.
+pub fn fn_name(e: el::El) -> text {
+  if e.context < 0 {
+    return "";
+  }
+  d = el::def(e, e.context);
+  if d.def_type == el::DT_FUNCTION || d.def_type == el::DT_GENERIC {
+    el_dispatch::original_name(d.name)
+  } else {
+    d.name
+  }
+}
+
+pub fn author_spelling(name: text) -> text {
+  vp_census::author_spelling(name)
+}
+
+// `Parser::vp_binder`: the binder `(VP-R1)` names, for a variable the program declared —
+// "param", "linkparam", "loopvar" or "capture"; "" for a local, a hidden parameter and anything
+// the compiler made.  A capture's variable is one the compiler names for the program's binding,
+// so it is asked before the compiler-made test.
+// `Parser::vp_declared`: the variable the program declared for `v`.  A written text parameter is
+// read through its owned shadow `__tp_<name>` from the first write on (`promote_text_param`),
+// and the shadow is the parameter as far as the program can tell.
+pub fn declared(vars: el_vars::Vars, v: integer) -> integer {
+  for sh in vars.promoted_shadows {
+    if sh == v {
+      return vars.promoted_params[sh#index];
+    }
+  }
+  v
+}
+
+pub fn binder(e: el::El, vars: el_vars::Vars, v_in: integer) -> text {
+  if e.context < 0 || v_in < 0 || v_in >= len(vars.vars) {
+    return "";
+  }
+  v = declared(vars, v_in);
+  if vars.pattern_captures.contains(v) {
+    return "capture";
+  }
+  if el_vars::is_compiler_generated(vars, v) {
+    return "";
+  }
+  if vars.vars[v].argument {
+    declared = false;
+    for a in el::def(e, e.context).attributes {
+      if !a.hidden && el_vars::var(vars, a.name, el_vars::kind_of(a.name_made)) == v {
+        declared = true;
+      }
+    }
+    if !declared || el_ex_base::hidden_param(e, vars, v) {
+      return "";
+    }
+    return if el_types::base(el_vars::tp(vars, v)) is TyRefVar { "linkparam" } else { "param" };
+  }
+  if el_vars::is_active_loop_var(vars, v) { "loopvar" } else { "" }
+}
+
+// Where a report without a position of its own points: the node the elaborator is at.
+pub fn here(e: el::El) -> ir::Position {
+  if e.at >= 0 {
+    return el::pos_at(e, e.at);
+  }
+  ir::Position { file: e.file, line: if e.decl_line > e.line { e.decl_line } else { e.line }, pos: 0 }
+}
+
+// `Parser::vp_report_at`: one census line at `at`, naming variable `v` as the author wrote it.
+pub fn report_var(e: el::El, vars: el_vars::Vars, kind: text, v: integer, at: ir::Position, detail: text) {
+  name = if v >= 0 && v < len(vars.vars) { author_spelling(el_vars::written_name_of(vars, declared(vars, v))) } else { "" };
+  report(kind, fn_name(e), name, at, detail);
+}
+
+// `parse_assign_op_inner`'s census: `=` / `⊕=` on a bare-named binder.  A `&` parameter's `=`
+// says whether it re-points (`a = &b`), which the Rust compiler reads once the value is parsed.
+pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, op: text, target: integer, rhs: integer?) {
+  if e.first_pass || !on() {
+    return;
+  }
+  name = match e.p.nodes[target] { SName { name: n, member: m } => if m == "" { n } else { "" }, _ => "" };
+  if name == "" {
+    return;
+  }
+  v = el_vars::var(vars, name);
+  b = binder(e, vars, v);
+  if b == "" {
+    return;
+  }
+  kind = if b == "linkparam" && op == "=" {
+    re_point = rhs != null && match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false };
+    if re_point { "repoint:linkparam" } else { "assign:linkparam:set" }
+  } else {
+    "assign:{b}:{if op == "=" { "set" } else { "compound" }}"
+  };
+  report_var(e, vars, kind, v, el::pos_at(e, at), el_dispatch::source_type_name(e, el_vars::tp(vars, declared(vars, v))));
+}
+
+// `parse_primary`'s census at an admitted `&` operand: a link made of a binder.
+pub fn amp_operand(e: el::El, vars: el_vars::Vars, code: ir::Node) {
+  if e.first_pass || !on() {
+    return;
+  }
+  v = match code { NdVar { n: x } => x, _ => -1 };
+  b = binder(e, vars, v);
+  if b != "" && b != "linkparam" {
+    report_var(e, vars, "link-of:{b}", v, here(e), "bind");
+  }
+}
+
+// `parse_primary`'s census at a `&` stored into a `reference<T>` field, and the link it makes of
+// a binder.
+pub fn amp_store(e: el::El, vars: el_vars::Vars, code: ir::Node) {
+  if e.first_pass || !on() {
+    return;
+  }
+  v = match code { NdVar { n: x } => x, _ => -1 };
+  report_var(e, vars, "amp-store", v, here(e), "reference field");
+  b = binder(e, vars, v);
+  if b != "" && b != "linkparam" {
+    report_var(e, vars, "link-of:{b}", v, here(e), "bind");
+  }
+}
+
+// `process_call_args`' census: a binder handed to a `&` parameter (`receiver` when the
+// parameter is the callee's `self`).
+pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, param_name: text) {
+  if e.first_pass || !on() {
+    return;
+  }
+  v = match arg { NdVar { n: x } => x, _ => -1 };
+  b = binder(e, vars, v);
+  if b != "" && b != "linkparam" {
+    report_var(e, vars, "link-of:{b}", v, here(e), if param_name == "self" { "receiver" } else { "arg" });
+  }
+}
+
+// `check_place_return_value`'s census: a place return of a whole plain parameter.
+pub fn place_return(e: el::El, vars: el_vars::Vars, v: integer) {
+  if e.first_pass || !on() {
+    return;
+  }
+  b = binder(e, vars, v);
+  if b != "" && b != "linkparam" {
+    report_var(e, vars, "link-of:{b}", v, here(e), "return");
+  }
+}
+
+// The census at the pass-1 store of a function's result: `-> const &T` / `-> &const T`, read off
+// the definition the store just wrote.
+pub fn const_return(e: el::El) {
+  if !e.first_pass || !on() || e.context < 0 {
+    return;
+  }
+  d = el::def(e, e.context);
+  if !d.returned_ref || !d.returned_const {
+    return;
+  }
+  report("return:const-amp", fn_name(e), "", d.position, el_dispatch::source_type_name(e, d.returned[0] ?? ir::TyVoid));
+}
+
+// `Parser::vp_binder_named`: the binder an enclosing name is, asked once a lambda is read — a
+// declared parameter by its name first (a scalar one a closure writes is boxed into a cell the
+// compiler made), then the variable the name finds.  Answers the binder and the variable.
+fn binder_named(e: el::El, vars: el_vars::Vars, name: text, out_v: &integer) -> text {
+  if e.context >= 0 {
+    for a in el::def(e, e.context).attributes {
+      if !a.hidden && a.name == name {
+        out_v = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+        t = a.typedef[0] ?? ir::TyVoid;
+        return if el_types::base(t) is TyRefVar { "linkparam" } else { "param" };
+      }
+    }
+  }
+  out_v = el_vars::var(vars, name);
+  binder(e, vars, out_v)
+}
+
+// Each `=` / `⊕=` on a captured name in a lambda's own body — not inside a lambda nested in
+// it, whose census asks its own captures — as `[node, …]`.
+fn capture_assigns(e: el::El, n: integer, names: vector<text>, out: &vector<integer>) {
+  if n < 0 || n >= len(e.p.nodes) {
+    return;
+  }
+  match e.p.nodes[n] {
+    SLambda { at: _ } => { return; },
+    SAssign { target: t } => {
+      match e.p.nodes[t] {
+        SName { name: tn, member: tm } => {
+          if tm == "" && names.contains(tn) {
+            out += [n];
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    capture_assigns(e, c, names, out);
+  }
+}
+
+// `Parser::vp_closure_census`, on pass 1 once the lambda `d` is read, with the enclosing
+// variables: each binder the lambda writes (`(VP-R9)`) — `closure-assign:<binder>` for `=`,
+// `closure-compound:<binder>` for `⊕=`, each at its statement, and `closure-write:<binder>`
+// for a captured binder its body writes otherwise (`mutated_captures`).
+pub fn closure(e: el::El, vars: el_vars::Vars, d: integer, body: integer, caps: vector<el::Capture>) {
+  if !e.first_pass || !on() || d < 0 {
+    return;
+  }
+  names: vector<text> = [for c in caps { c.name }];
+  assigns: vector<integer> = [];
+  capture_assigns(e, body, names, assigns);
+  assigned: vector<text> = [];
+  for s in assigns {
+    match e.p.nodes[s] {
+      SAssign { at: sat, op: sop, target: st } => {
+        nm = match e.p.nodes[st] { SName { name: sn } => sn, _ => "" };
+        bv = -1;
+        b = binder_named(e, vars, nm, bv);
+        if !assigned.contains(nm) {
+          assigned += [nm];
+        }
+        if b != "" {
+          kind = "closure-{if sop == "=" { "assign" } else { "compound" }}:{b}";
+          report(kind, fn_name(e), nm, el::pos_at(e, sat), el_dispatch::source_type_name(e, el_vars::tp(vars, bv)));
+        }
+      },
+      _ => {}
+    }
+  }
+  at = el::def(e, d).position;
+  for mc in el::def(e, d).mutated_captures {
+    if assigned.contains(mc.name) {
+      continue;
+    }
+    bv = -1;
+    b = binder_named(e, vars, mc.name, bv);
+    if b != "" {
+      report("closure-write:{b}", fn_name(e), mc.name, at, el_dispatch::source_type_name(e, el_vars::tp(vars, bv)));
+    }
+  }
+}

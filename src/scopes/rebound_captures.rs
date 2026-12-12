@@ -576,12 +576,19 @@ fn release_unless_named(s: Slot, c: u16, facts: &Rebound, data: &Data) -> Value 
 /// Let-go point 4 (loft#2459) — the FRAME's end for a pass-confined record: it borrows what it
 /// captured, so a store detached from under its last pass is released here, before the frame
 /// frees the record, unless a frame name still holds it.
+///
+/// The record's own cascade stays the statement right before its free, and the releases follow
+/// the cascade: `cascade_before_record_frees` places a cascade before every free of a record and
+/// reuses the one it finds just before it, so a release put between the two would have it run
+/// the cascade a second time, over an owner slot the first run already released
+/// (`@FR-L-CapOwn`'s one release, `@FR-H-FreeTwice`).  A free with no cascade before it gets the
+/// releases in front of it.
 fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
     if facts.confined.is_empty() {
         return;
     }
     let free = data.def_nr("OpFreeRef");
-    wrap_outside_loops(code, &mut |op| {
+    let releases = |op: &Value| -> Option<(u16, Vec<Value>)> {
         let Value::Call(d, args) = op.unspan() else {
             return None;
         };
@@ -599,12 +606,36 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
                 }
             }
         }
-        if out.is_empty() {
-            return None;
+        (!out.is_empty()).then_some((*w, out))
+    };
+    lists_outside_loops(code, &mut |list| {
+        for at in 0..list.len() {
+            let Some((w, mut out)) = releases(&list[at]) else {
+                continue;
+            };
+            if at > 0
+                && !crate::keys::release_after_cascade_off()
+                && super::drops::scope_hook_var(&list[at - 1], data) == Some(w)
+            {
+                out.insert(0, list[at - 1].clone());
+                list[at - 1] = Value::Insert(out);
+            } else {
+                out.push(list[at].clone());
+                list[at] = Value::Insert(out);
+            }
         }
-        out.push(op.clone());
-        Some(Value::Insert(out))
     });
+}
+
+/// Hand every block's statement list outside a `Loop` to `patch`.
+fn lists_outside_loops(code: &mut Value, patch: &mut dyn FnMut(&mut Vec<Value>)) {
+    if matches!(code.unspan(), Value::Loop(_)) {
+        return;
+    }
+    if let Value::Block(bl) = code.unspan_mut() {
+        patch(&mut bl.operators);
+    }
+    code.for_each_child_mut(&mut |ch| lists_outside_loops(ch, patch));
 }
 
 /// Insert, before every statement `pick` answers for, the statements it answers — only for

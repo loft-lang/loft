@@ -1,0 +1,226 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Kept here from tests/scripts/: `=` on a parameter, which the rebind lowering below serves,
+// is refused since @PLN236 VP step 3 (`@FR-F-ParamNoAssign`).  This file runs under
+// `LOFT_NO_VP_PARAM_ASSIGN=1` (tests/answer_guards.rs pins its IR) until the lowering and the switch go together.
+// @falsified-by: tests/falsified/239-a-rebound-parameter-owns-its-store.patch — interpret exit 1 -> 0, interpret leaked kt=104 Canvas×61, kt=20 main_vector<integer>×4, kt=107 hash<E[k]>×3, kt=105 Sq×2 -> clean, native exit 1 -> 0, native leaked kt=104 Canvas×61, kt=20 main_vector<integer>×4, kt=107 hash<E[k]>×3, kt=105 Sq×2 -> clean
+//   CHANNEL: leak, and the exit code it sets, on both backends.  The patch drops the
+//   witness's save after each rebind, so the plain frees release null.
+//   ARMED: LOFT_STRICT_STORES=1 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1
+//   WITNESS: the control leaks every rebound store: Canvas×61 (r1 4, r2 4, r3 2, r4 10, r5 8,
+//   r6 8, r7 8, r8 2, r10 3, k1 4, k2 4, r11 4 over the four calls), r9's vector×4, r14's
+//   hash×3 and r13's Sq×2.
+//   HOLDS: every assertion passes on both trees.  A rebind to another variable is a copy
+//   (`@C181`), so k1's and k2's stores are the callee's own, and the control leaks them.
+// @PLN239 P4 S2 and S2b, `@FR-F-ParamRebind`: a heap parameter rebound in the body to a store
+// of the callee's own is released through its entry witness, which OWNS that store
+// (`opt::param_rebind`): null at entry, set after each rebind, and every guard
+// `OpFreeRefIfDistinct(c, w)` the plain `OpFreeRef(w)`.  The caller's store is never freed.
+// Rewritten: r1 a literal, r2 a call answering its buffer, r3 a rebind on one path, r4 a rebind
+// in a loop that breaks, r5 two rebinds in a row, r6 a rebind in an `if` inside a loop, r7 two
+// parameters, r8 a rebind on the path that returns early, r9 a vector, r10 a rebind in an arm
+// with a value (the save stays before the value), k1 a rebind to another parameter and k2 to a
+// call that may answer an argument (both copies, `@C181`), r11 a call handed the parameter
+// itself, r12 `null`, r13 an enum variant's literal, r14 a hash literal.  Kept: k3 a returned
+// parameter.
+// Every value is hand-computed; `LOFT_NO_PARAM_REBIND_OWNER=1`, `LOFT_STRICT_STORES=1`,
+// `LOFT_POISON=1` and `LOFT_NATIVE_LEAK_CHECK=1` answer the same.  IR pins:
+// `tests/answer_guards.rs`.
+//
+// @falsified-by: tests/falsified/239-a-rebound-parameter-owns-its-store.patch — interpret exit 1 -> 0, interpret leaked kt=104 Canvas×61, kt=20 main_vector<integer>×4, kt=107 hash<E[k]>×3, kt=105 Sq×2 -> clean, native exit 1 -> 0, native leaked kt=104 Canvas×61, kt=20 main_vector<integer>×4, kt=107 hash<E[k]>×3, kt=105 Sq×2 -> clean
+//   CHANNEL: leak, and the exit code it sets, on both backends.  The patch drops the
+//   witness's save after each rebind, so the plain frees release null.
+//   ARMED: LOFT_STRICT_STORES=1 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1
+//   WITNESS: the control leaks every rebound store: Canvas×61 (r1 4, r2 4, r3 2, r4 10, r5 8,
+//   r6 8, r7 8, r8 2, r10 3, k1 4, k2 4, r11 4 over the four calls), r9's vector×4, r14's
+//   hash×3 and r13's Sq×2.
+//   HOLDS: every assertion passes on both trees.  A rebind to another variable is a copy
+//   (`@C181`), so k1's and k2's stores are the callee's own, and the control leaks them.
+
+struct Canvas { data: vector<integer>, w: integer }
+enum Sh { Sq { s: integer }, Ci { r: integer } }
+struct E { k: integer, v: integer }
+
+fn lit(t: integer) -> Canvas { Canvas { data: [t, t + 1], w: t } }
+fn pick(a: Canvas, b: Canvas, t: integer) -> Canvas { if t > 1 { a } else { b } }
+
+fn r1(c: Canvas, t: integer) -> integer {
+  z = c.w - 5;
+  c = Canvas { data: [t, t, t], w: t * 2 + z };
+  c.w + len(c.data)
+}
+
+fn r2(c: Canvas, t: integer) -> integer {
+  z = c.w - 5;
+  c = lit(t + z);
+  c.w + c.data[1]?
+}
+
+fn r3(c: Canvas, t: integer) -> integer {
+  if t % 2 == 0 { c = lit(t + 100); }
+  c.w
+}
+
+fn r4(c: Canvas, t: integer) -> integer {
+  s = 0;
+  for k in 0..10 {
+    if k > t { break; }
+    c = lit(k);
+    s += c.w;
+  }
+  s + c.w
+}
+
+fn r5(c: Canvas, t: integer) -> integer {
+  z = c.w - 5;
+  c = lit(t + z);
+  a = c.w;
+  c = Canvas { data: [1, 2, 3], w: t + 50 };
+  a + c.w + len(c.data)
+}
+
+fn r6(c: Canvas, t: integer) -> integer {
+  s = 0;
+  for k in 0..4 {
+    if (k + t) % 2 == 0 { c = lit(k + 20); }
+    s += c.w;
+  }
+  s
+}
+
+fn r7(c: Canvas, d: Canvas, t: integer) -> integer {
+  z = c.w - 5 + d.w - 7;
+  c = lit(t + z);
+  d = lit(t + 1);
+  c.w + d.w
+}
+
+fn r8(c: Canvas, t: integer) -> integer {
+  if t > 1 {
+    c = lit(t + 30);
+    return c.w;
+  }
+  c.w
+}
+
+fn r9(v: vector<integer>, t: integer) -> integer {
+  z = len(v) - 1;
+  v = [t + z, t, t];
+  len(v) + v[0]?
+}
+
+fn r10(c: Canvas, t: integer) -> integer {
+  y = if t > 0 {
+    c = lit(t);
+    c.w + 1
+  } else {
+    0
+  };
+  y + c.w
+}
+
+fn step(c: Canvas, n: integer) -> Canvas { Canvas { data: [c.w], w: c.w + n } }
+
+fn r11(c: Canvas, t: integer) -> integer {
+  c = step(c, t);
+  c.w + c.data[0]?
+}
+
+fn r12(c: Canvas?, t: integer) -> integer {
+  if t % 2 == 1 { c = null; }
+  c.w ?? -1
+}
+
+fn r13(e: Sh, t: integer) -> integer {
+  if t > 1 { e = Sq { s: t * 3 }; }
+  match e { Sq { s } => s, Ci { r } => r * 10 }
+}
+
+fn r14(h: hash<E[k]>, t: integer) -> integer {
+  if t != 1 { h = [E { k: t, v: t * 2 }, E { k: 9, v: 1 }]; }
+  len(h) * 100 + (h[9].v ?? 0)
+}
+
+fn k1(c: Canvas, d: Canvas) -> integer {
+  z = c.w - 5;
+  c = d;
+  z + c.w
+}
+
+fn k2(c: Canvas, d: Canvas, t: integer) -> integer {
+  c = pick(c, d, t);
+  c.w
+}
+
+fn k3(c: Canvas, t: integer) -> Canvas {
+  z = c.w - 5;
+  c = lit(t + z);
+  c
+}
+
+fn main() {
+  base = Canvas { data: [9], w: 5 };
+  other = Canvas { data: [8], w: 7 };
+  vs = [4];
+  sh = Ci { r: 2 };
+  hh: hash<E[k]> = [E { k: 1, v: 10 }];
+  s = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  for t in 0..4 {
+    s[0] += r1(base, t);
+    s[1] += r2(base, t);
+    s[2] += r3(base, t);
+    s[3] += r4(base, t);
+    s[4] += r5(base, t);
+    s[5] += r6(base, t);
+    s[6] += r7(base, other, t);
+    s[7] += r8(base, t);
+    s[8] += r9(vs, t);
+    s[9] += k1(base, other);
+    s[10] += k2(base, other, t);
+    s[11] += k3(base, t).w;
+    s[12] += r10(base, t);
+    s[13] += r11(base, t);
+    s[14] += r12(base, t);
+    s[15] += r13(sh, t);
+    s[16] += r14(hh, t);
+  }
+  // r1: 2t+3 -> 3+5+7+9 = 24
+  assert(s[0] == 24, "r1 {s[0]}");
+  // r2: t + t+1 -> 1+3+5+7 = 16
+  assert(s[1] == 16, "r2 {s[1]}");
+  // r3: t even -> t+100, odd -> 5: 100+5+102+5 = 212
+  assert(s[2] == 212, "r3 {s[2]}");
+  // r4: the sum of k for k in 0..=t, plus t: 0+2+5+9 = 16
+  assert(s[3] == 16, "r4 {s[3]}");
+  // r5: t + t+50 + 3 -> 53+55+57+59 = 224
+  assert(s[4] == 224, "r5 {s[4]}");
+  // r6: t even 20+20+22+22 = 84, t odd 5+21+21+23 = 70: 84+70+84+70 = 308
+  assert(s[5] == 308, "r6 {s[5]}");
+  // r7: 2t+1 -> 1+3+5+7 = 16
+  assert(s[6] == 16, "r7 {s[6]}");
+  // r8: t<=1 -> 5, else t+30: 5+5+32+33 = 75
+  assert(s[7] == 75, "r8 {s[7]}");
+  // r9: 3 + t -> 3+4+5+6 = 18
+  assert(s[8] == 18, "r9 {s[8]}");
+  // k1: 7 four times = 28
+  assert(s[9] == 28, "k1 {s[9]}");
+  // k2: t>1 -> 5, else 7: 7+7+5+5 = 24
+  assert(s[10] == 24, "k2 {s[10]}");
+  // k3: t -> 0+1+2+3 = 6
+  assert(s[11] == 6, "k3 {s[11]}");
+  // r10: t=0 -> 0+5, else (t+1)+t: 5+3+5+7 = 20
+  assert(s[12] == 20, "r10 {s[12]}");
+  // r11: (5 + t) + 5 -> 10+11+12+13 = 46
+  assert(s[13] == 46, "r11 {s[13]}");
+  // r12: t odd -> -1, even -> 5: 5-1+5-1 = 8
+  assert(s[14] == 8, "r12 {s[14]}");
+  // r13: t<=1 -> Ci 2 -> 20, else 3t: 20+20+6+9 = 55
+  assert(s[15] == 55, "r13 {s[15]}");
+  // r14: t==1 -> the caller's one entry, no key 9: 100; else 2 entries and key 9's 1: 201
+  assert(s[16] == 703, "r14 {s[16]}");
+  assert(match sh { Ci { r } => r, _ => 0 } == 2 && len(hh) == 1 && (hh[1].v ?? 0) == 10,
+    "sh and hh kept");
+  assert(base.w == 5 && len(base.data) == 1 && base.data[0]? == 9, "base kept");
+  assert(other.w == 7 && len(vs) == 1 && vs[0]? == 4, "other and vs kept");
+  println("{s}");
+}

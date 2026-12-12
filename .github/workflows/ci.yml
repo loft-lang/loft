@@ -2051,6 +2051,46 @@ jobs:
       - name: Check formatting
         run: cargo fmt -- --check
 
+  # loft's own source in the ONE format `loft fmt` writes (FORMATTER.md § The CI check): loft
+  # in loft (`selfhost/`) and the in-tree libraries (`lib/`); a published library's own CI runs
+  # the same command (`library-ci-reusable.yml`, job `format`).  RED names every file that
+  # `loft fmt --write` would change.  Not a required check, and it stays so until the formatter
+  # writes the format we want — FORMATTER.md lists what that still takes.  Then the tree is
+  # formatted once and this job is added to branch protection's required checks.
+  #
+  # On a pull request only while it is red by design: the release gate calls this workflow and
+  # counts every job in it (CI_BUDGET.md § The schedule is not a clock), and a run on main feeds the
+  # advisory-failures issue.  The `if` goes when the job becomes required.
+  loft-format:
+    # @windows-exempt: platform-free — formatting is text
+    name: loft source format (ubuntu, advisory)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install mold
+        run: timeout 300 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -y && timeout 600 sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y mold
+      # Read-only, from the `test` job's cache (saved on main), as `index-hygiene` takes it.
+      # The path list must stay IDENTICAL to that job's, or the restore never matches.
+      - name: Restore cargo registry and build (the test job's, read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.loft/build-cache
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-
+      - name: Build loft
+        run: cargo build --release --bin loft
+      - name: loft in loft and the in-tree libraries are in the canonical format
+        run: target/release/loft fmt --check selfhost lib
+
   # Prevent browser-side "Failed to grow table" / "import mismatch"
   # errors from reaching the deployed site by rebuilding BOTH browser
   # artefacts — the wasm-pack-based gallery+playground bundle and the

@@ -1748,6 +1748,10 @@ pub struct Parser {
     /// the first point that has the ENCLOSING variable table back and can ask whether the
     /// captured name is a parameter (loft#1281).
     pub(crate) rebound_captures: std::collections::HashMap<u32, Vec<String>>,
+    /// @PLN236 value-or-place census: `(lambda, name, is "=", where)` for each `=` / `⊕=` on a
+    /// captured name, judged at the lambda's exit (`vp_closure_census`).  Empty unless
+    /// `LOFT_VP_CENSUS` is on.
+    pub(crate) vp_capture_assigns: Vec<(u32, String, bool, Position)>,
     /// Accumulates captured variable names and types during lambda body parsing.
     /// Reset at the start of each lambda; read after parsing to synthesize the closure record.
     pub(crate) captured_names: Vec<(String, Type)>,
@@ -1771,6 +1775,17 @@ pub struct Parser {
     /// different type ([`Parser::unite_field_closure_records`]).  Read through
     /// [`Parser::capture_attr`].
     pub(crate) capture_alias: std::collections::HashMap<(u32, String), String>,
+    /// loft#2886, `@FR-L-CapOwn` — the function each capturing lambda is written in (its
+    /// FRAME: the body that builds its closure record), recorded on pass 1.
+    pub(crate) lambda_frames: std::collections::HashMap<u32, u32>,
+    /// loft#2886 — `(union record, slot)` → the frame whose lambdas fill that slot.  A slot of a
+    /// fn field's union record belongs to ONE frame ([`Parser::merge_closure_attrs`]).
+    pub(crate) union_slot_frames: std::collections::HashMap<(u32, String), u32>,
+    /// `@FR-L-CapScalar` — definition → the value-struct captures written in it: by its own
+    /// body when it is a lambda, or by a lambda nested in it that captures the name through it
+    /// ([`Parser::note_value_capture_writes`]).  A value struct the closure does not write is
+    /// stored inline in its record ([`Parser::capture_storage`]).
+    pub(crate) value_capture_writes: std::collections::HashMap<u32, Vec<String>>,
     /// Variable number of the __closure parameter inside a lambda body (second pass).
     /// `u16::MAX` when not inside a capturing lambda.
     pub(crate) closure_param: u16,
@@ -1930,6 +1945,11 @@ pub struct Parser {
     pub(crate) assign_target_discounted: u16,
     /// Whether the route lowering that `=` already took its target's mention back from `uses`.
     pub(crate) assign_target_taken: bool,
+    /// `@FR-Op-Compound` (VP-Q1, ruling QR): the parameters a body writes with `⊕=`, keyed
+    /// (function, attribute index) to the operator spelled, marked on the first pass so a call
+    /// met before its callee's body still knows them.  A variant-typed place handed to such a
+    /// struct-enum parameter is refused at the call (`refuse_variant_for_compound_param`).
+    pub(crate) compound_place_params: std::collections::HashMap<(u32, usize), String>,
     /// The value of the last `=` parsed was spelled with a `&` (`rhs_link` in
     /// `parse_assign_op_inner`).  At a `&` record link, no `&` means the write goes THROUGH
     /// the link (`@FR-B-Ref-Write`), so the lints count it as a read of the binding.
@@ -2340,6 +2360,7 @@ mod closure_flow;
 mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
 mod compare;
+mod compound_place;
 mod condition_facts;
 mod contract;
 mod convert;
@@ -2363,6 +2384,7 @@ mod monomorph;
 mod nullable_slots;
 mod packages;
 mod parallel;
+mod param_assign;
 mod passes;
 mod place_values;
 mod places;
@@ -2375,6 +2397,7 @@ mod suggest;
 mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
+mod vp_census;
 mod walk_follow;
 mod walk_holder;
 pub(crate) mod walk_position;
@@ -2779,10 +2802,14 @@ impl Parser {
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
             rebound_captures: std::collections::HashMap::new(),
+            vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             closure_shared_vectors: std::collections::HashMap::new(),
             capture_alias: std::collections::HashMap::new(),
+            lambda_frames: std::collections::HashMap::new(),
+            union_slot_frames: std::collections::HashMap::new(),
+            value_capture_writes: std::collections::HashMap::new(),
             fn_lambdas: std::collections::HashMap::new(),
             closure_param: u16::MAX,
             cur_type_vars: Vec::new(),
@@ -2824,6 +2851,7 @@ impl Parser {
             assign_target_discounted: u16::MAX,
             assign_rhs_link: false,
             assign_target_taken: false,
+            compound_place_params: std::collections::HashMap::new(),
             is_capture_bindings: Vec::new(),
             is_neg_captures: Vec::new(),
             is_neg_capture_bindings: Vec::new(),

@@ -118,7 +118,8 @@ fn shrink_while_reading(v: vector<integer>) -> integer {
 }
 
 // The store is never touched; the VARIABLE comes to name a different vector.
-fn rebind_while_reading(v: vector<integer>, w: vector<integer>) -> integer {
+fn rebind_while_reading(v_in: vector<integer>, w: vector<integer>) -> integer {
+  v = v_in;
   s = 0;
   for i in 0..3 { s = s + (v[i] ?? -1); v = w; }
   s

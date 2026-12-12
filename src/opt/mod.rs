@@ -54,6 +54,8 @@ pub mod tail_self;
 pub mod text_borrow;
 pub mod value_records;
 pub mod version;
+pub mod viewer_let_go;
+pub mod witness_null;
 pub mod writes;
 
 /// Forget every analysis memo: the range analysis's call memo (keyed by a definition's

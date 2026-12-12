@@ -6002,6 +6002,30 @@ use a separate collection or add after the loop"
         skip_validate: bool,
     ) -> Type {
         self.assign_value_deps = None;
+        // @PLN236 value-or-place census: `=` / `⊕=` on a binder.  A `&` parameter's `=` is
+        // counted after its value is read, which says whether it re-points; one on a
+        // closure's captured name at the lambda's exit.
+        self.vp_note_capture_assign(to, var_nr, op);
+        if self.first_pass
+            && op != "="
+            && let Value::Var(tv) = to.unspan()
+        {
+            self.note_compound_param(*tv, op);
+        }
+        if !self.first_pass
+            && crate::vp_census::on()
+            && let Value::Var(tv) = to.unspan()
+            && let Some(binder) = self.vp_binder(*tv)
+            && !(binder == "linkparam" && op == "=")
+        {
+            let tv = *tv;
+            let kind = format!(
+                "assign:{binder}:{}",
+                if op == "=" { "set" } else { "compound" }
+            );
+            let tp = self.vars.tp(self.vp_declared(tv)).source_name(&self.data);
+            self.vp_report(&kind, tv, &tp);
+        }
         // loft#2441 — a field the variants lay out at different offsets is READ through the
         // tag-switching getter (`variant_field_getter`); a write has no such route, so it is
         // refused rather than landing in another field's bytes.
@@ -6640,6 +6664,21 @@ use a separate collection or add after the loop"
         // reads it to tell a re-point of a `&` link from a write through it.
         let rhs_link = op == "=" && self.amp_pending;
         self.assign_rhs_link = rhs_link;
+        if !self.first_pass
+            && op == "="
+            && crate::vp_census::on()
+            && let Value::Var(tv) = to.unspan()
+            && self.vp_binder(*tv) == Some("linkparam")
+        {
+            let tv = *tv;
+            let kind = if rhs_link {
+                "repoint:linkparam"
+            } else {
+                "assign:linkparam:set"
+            };
+            let tp = self.vars.tp(tv).source_name(&self.data);
+            self.vp_report(kind, tv, &tp);
+        }
         if self.first_pass
             && op == "="
             && !rhs_link
@@ -7665,6 +7704,10 @@ use a separate collection or add after the loop"
                 || (matches!(code, Value::Block(_))
                     && self.value_writes_into(code, &Value::Var(var_nr))))
         {
+            // An operand after the literal that reads the destination (`walls = [9] + walls`)
+            // is read into a copy ahead of the clear (`@FR-B-Ref-Write`): read after it,
+            // `[9] + walls` gave `[9, 9]`.
+            let copies = self.copy_out_destination_reads(code, f_type, var_nr);
             let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
             // After the build's snapshot of the destination, when it took one
             // (`build_snapshot_len`): the clear is the detach the snapshot must precede, as
@@ -7678,6 +7721,11 @@ use a separate collection or add after the loop"
                 }
                 _ => Value::Insert(vec![clear, code.clone()]),
             };
+            if !copies.is_empty()
+                && let Value::Insert(ls) = code
+            {
+                ls.splice(0..0, copies);
+            }
         }
         // @P376 — POISON an errored whole-RHS that resolves to `Unknown` (pass 2)
         // so the assigned variable doesn't cascade.  In the final pass an Unknown
@@ -11009,6 +11057,7 @@ use a separate collection or add after the loop"
         for (i, constant) in constants.iter().enumerate().take(members) {
             let mut target = Value::Null;
             let mut parent_tp = Type::Unknown(0);
+            let member_at = *self.lexer.pos();
             let f_type = self.parse_operators(&Type::Unknown(0), &mut target, &mut parent_tp, 0);
             let (read, elem_tp) =
                 self.place_destructure_read(tmp, i, &elems, ref_def_nr, constant.as_ref());
@@ -11021,6 +11070,7 @@ use a separate collection or add after the loop"
                 self.vars.defined(v);
             }
             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
+            self.refuse_param_assign(&to, &member_at);
             self.preset_rhs = Some((read, elem_tp));
             self.parse_assign_op(&mut target, "=", &f_type, &to, parent_tp, var_nr, false);
             self.preset_rhs = None;
@@ -11996,6 +12046,18 @@ use a separate collection or add after the loop"
                     Level::Error,
                     "Tuple destructuring requires plain variable names"
                 );
+            }
+            // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
+            for nr in &var_nrs {
+                self.refuse_param_assign(&Value::Var(*nr), &stmt_start_pos);
+                if !self.first_pass
+                    && crate::vp_census::on()
+                    && let Some(binder) = self.vp_binder(*nr)
+                    && binder != "linkparam"
+                {
+                    let tp = self.vars.tp(*nr).source_name(&self.data);
+                    self.vp_report_at(&format!("assign:{binder}:set"), *nr, &stmt_start_pos, &tp);
+                }
             }
             let mut rhs = Value::Null;
             let destr_rhs_pos = *self.lexer.pos();
@@ -12980,6 +13042,9 @@ use a separate collection or add after the loop"
                 } else {
                     false
                 };
+                if op == "=" {
+                    self.refuse_param_assign(&to, &stmt_start_pos);
+                }
                 let forms_before = self.lexer.call_forms;
                 let result =
                     self.parse_assign_op(code, op, &f_type, &to, parent_tp, var_nr, f2_hoisted);

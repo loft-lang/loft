@@ -752,6 +752,14 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
         return step_of(e, vars, at, ex(ir::NdVar { n: lv }, vt));
       }
     }
+    // A capture of the lambda being read is its field of the closure record: it steps there,
+    // as `h.g#next` steps a field (`Parser::place_step` on the captured place).
+    if lv < 0 && len([for c in e.captures if c.name == var { 1 }]) > 0 {
+      cx = el_ex_name::name_expression(e, vars, var, "", false);
+      if el_types::base(el_types::peel_link(cx.tp)) is TyIterator || cursor_step(e, cx.tp) >= 0 {
+        return step_of(e, vars, at, cx);
+      }
+    }
     // (A local whose value an earlier refusal left untyped — `it = rev(1..) as iterator<T>` — is
     // no position either: that refusal is the one said.)
     lt = if lv >= 0 { el_types::base(el_vars::tp(vars, lv)) } else { ir::TyUnknown { n: 0 } };
@@ -2000,6 +2008,16 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   }
 }
 
+// Does the arm answer a unit variant's literal (`EnumUnitLit`) as its value?
+fn unit_variant_tail(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => unit_variant_tail(inner),
+    NdBlock { block } => block[0].name == "EnumUnitLit" || (len(block[0].operators) > 0 && unit_variant_tail(block[0].operators[-1]!)),
+    NdInsert { items } => len(items) > 0 && unit_variant_tail(items[-1]!),
+    _ => false
+  }
+}
+
 #long "inherited"
 pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, other: integer?, expected: ir::TypeT) -> Ex {
   vars.capture_ok = true;
@@ -2424,7 +2442,9 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   // `if` beside a variant arm, Rust copies into the buffer arm by arm (`Bind`) — not carried,
   // refused as before.  A local the first pass renamed onto the return buffer is a HIDDEN
   // argument: no parameter.)
-  tleaf = match el_ir::unspan(el_ex_deliver::last_value(t.code)) { NdVar { n: tlv } => vars.vars[tlv]!.argument && !hidden_param(e, vars, tlv), NdCall { def_nr: tld } => el::def(e, tld).name == "OpGetField", _ => false };
+  // (A unit variant's literal, `if c { NdNull } else { NdVar { n: i } }`, is a fresh record of
+  // the enum, no local: the join is the same.)
+  tleaf = unit_variant_tail(t.code) || match el_ir::unspan(el_ex_deliver::last_value(t.code)) { NdVar { n: tlv } => vars.vars[tlv]!.argument && !hidden_param(e, vars, tlv), NdCall { def_nr: tld } => el::def(e, tld).name == "OpGetField", _ => false };
   if !tleaf {
     fven = -1;
   }

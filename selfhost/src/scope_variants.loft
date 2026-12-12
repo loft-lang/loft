@@ -612,7 +612,7 @@ fn writes_slot_anywhere(b: ir::Bundle, n: ir::Node, slot: integer, skip_null_set
   if skip_call_ref && n is NdCallRef {
     skip = true;
   }
-  if !skip && ir_buffer_guards::writes_slot_here(b, n, slot, false) {
+  if !skip && binds::writes_slot_here(b, n, slot, false) {
     return true;
   }
   for c in scope_fn::children(n) {

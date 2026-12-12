@@ -288,6 +288,55 @@ witness at 2,698 sites in real code and 701 in tests; a written statement asks f
 counts return buffers, and what step 3 removes from @PLN239's reason R3 is those 16 and
 their tests — to be re-attributed there.
 
+### Every kind, by the census in the compiler (step 0)
+
+Step 0 put the census in the compiler (`src/vp_census.rs` names each kind and the step it
+serves) and ran it on `firewall02-pln239-variants` at `8e3e67c161` (2026-12-11) with
+`probes/value-or-place/census_corpus.sh`: 7,814 single programs (the suite at
+`loft-suite-pln241`, this repository's tests and doc programs; 6,058 compile) and 120
+package entries, every tree on a copy.  The C23 steps moved the language ahead of the
+libraries' `main`, so the libraries are read with their C23 branches merged
+(`c23-test-marks`, `c23-file-position`, `c23-operator-drop-test-marks`) and the consumers at
+their December branches (`dryopea` and `tile-world-game` at `loft-2026-12-tests-run`,
+`crawler` at `loft-2026-12-upgrade`), which resolve their libraries as published.  96
+entries compile.
+
+| Kind (step) | Real code: sites |
+|---|---|
+| `=` on a parameter (3) | the self-host 25, `tile-world-game` 8, `dryopea` 1 — the first run's 41 statements, less the ones rewritten since |
+| `=` on a capture, a loop variable (4) | the self-host 6 and 1 |
+| a link made of a plain parameter (8) | the self-host 1 |
+| a write through a disturbed view (6) | the self-host 3, each a local view; no loop variable |
+| `-> const &T` (10) | `dryopea` 4, `loft-libs-graphics` 3, `loft-libs-core` 2 (`loft-libs-plugins` was not read) |
+| a closure writing a captured parameter (9) | `lib/` 29, the self-host 11 — all appends and parts, which the body may write too; no `=` |
+| a `&` re-pointed, a `&` stored in a `reference<T>` field (9, 10) | none |
+| a `&` the program would mean the same without (10a, 10b) | parts only: the self-host 31, `lib/` 2; a collection never written whole: the self-host 120, `lib/` 32, 4 in the libraries |
+
+The tests, the suite and the doc programs hold the rest: `=` on a parameter at 205 sites in
+73 programs, on a loop variable 64 in 31, on a capture 10 in 6; a link made of a binder 138
+in 64; a re-pointed `&` parameter 118 in 81; `-> const &T` 45 in 22; a closure's `=` on a
+captured binder 31 in 12.  `census_count.py` prints the whole table from the run's output.
+
+**Not read.**  Crawler's top-level tools stop on `Library 'region' not found` (they are run
+with a `--lib` of crawler's own); the self-host's five `bench` drivers stop on a library they
+do not declare (`cgen_names`, `ir`, `lex`), as on the first run; dryopea's `loft_repros` and
+two of its `probe/` packages stop as the repros they are.  Two refusals are loft's, both on
+`main` too (today's release refuses them alike): `loft-libs-graphics/graphics` stops on
+`copy-of-droppable` at `mesh3d-0.1.6`'s `self.materials += [smat]`, a struct of a text and
+floats — `mesh3d` alone compiles, and the same function in a program of its own answers; and
+`selfhost/crt`'s own check stops because it defines `store_verify`, a standard-library name,
+which as a dependency it may.
+
+**The self-host's census** (`selfhost/src/vp_census.loft`, `el_vp_census.loft`) agrees with
+Rust's on 86 of the probe cells' 95 lines, by kind, function, name and line.  The rest: the
+`amp-same` kinds have no site in the self-host, which has neither `slow-reference-parameter`
+nor the *"never modified"* refusal; `f07` is refused there before the census point (a lambda
+writing a captured parameter of its function); and `disturbed-write` follows a difference in
+the self-host's view walk, owed to @PLN91 — it copies no view out where Rust does (`b07`
+answers `1 0 10` where Rust answers `0 0 10`, `d03` `11 1 10` for `0 1 10`) and copies one out
+where Rust does not (`d01` runs where Rust refuses the append, `d04` answers `2 0 200` for
+`2 11 211`).
+
 ## The eight rulings against the rule
 
 | Ruling | Under the rule | Why |
@@ -702,6 +751,26 @@ Each is the owner's; the first two decide how far the rule reaches.
    shows where that ends.  Under UP the three tiers of today become one advice, said
    wherever no path replaces — `a03` included — and the refusal of `a01` goes.
 
+13. **VP-Q1 — point 1's compound write through an enum PARAMETER.**  **Ruled (owner,
+   2026-12-11): QR** — no current code breaks: the step-0 census finds no compound write to a
+   struct-enum parameter in the corpus, the libraries or the consumers.  Built with step 2.  A
+   caller's local typed as one variant (`s = Box { w: 1, h: 2 }`) is handed to `s: Shape`, and
+   the program's `plus` answers another variant (`Dot { w: 7 }`).  Written into the place, the
+   caller's `s` would hold a `Dot` its type does not allow; `&Shape` already refuses that
+   argument.  Step 2 leaves an enum parameter rebound, as before the rule: the caller keeps
+   `Box {w:1,h:2}`, and the record the rebind displaced is never freed (`D-opr-2` in
+   operators.md; `m9` in step 2's probes).  A loop variable and a capture over an enum
+   collection are written, since their element type is the enum.
+
+   | | the caller's `s` | the leak |
+   |---|---|---|
+   | QR — refuse the argument | a variant-typed local handed to an enum parameter the callee writes with `⊕=` is refused, as `&Shape` refuses it; an enum-typed local is written | gone |
+   | QW — write and widen | the argument is refused only where the variant is used after the call | gone |
+   | QK — keep the rebind | `Box`, and point 1 does not hold for an enum parameter | stays: needs its own cure |
+
+   **Recommended: QR.**  It is the rule `&Shape` keeps already, and point 1 then holds for every
+   shared record without an exception.
+
 ## Crossings the rules already settle
 
 Two crossings of the rulings above were run and need no ruling (`n01`–`n05`, both
@@ -856,12 +925,12 @@ For the builder stream; not filed.  VP-D1, VP-D3 and VP-M1 are on paths the rule
 |---|---|---|---|
 | VP-D1 | Defect (silent) | a whole write to a vector parameter or loop variable whose right side is a `+` with a vector on its left writes the place, against P4-R1 and against the warning on the same line | `e04` |
 | VP-D2 | Defect (port) | `fresh_through` removes from its `set_fresh` parameter with a whole write where the Rust original calls `retain` on a `&mut Vec`: after a removal the caller keeps the removed variable and loses every later add.  Read, not run: no failing program was built | `selfhost/src/el_ex_assign.loft:4036`; `e02` is its shape |
-| VP-D3 | Defect (store) | a compound write to a by-value record parameter through the program's operator ends with *"a store was freed twice"* on the interpreter under the store checks; `--native` answers.  P5-D1's cure covers the loop variable only | `e05` |
+| VP-D3 | Defect (store), **fixed by step 2**, loft#2894 | a compound write to a by-value record parameter through the program's operator ends with *"a store was freed twice"* on the interpreter under the store checks; `--native` answers.  P5-D1's cure covers the loop variable only | `e05` |
 | VP-D4 | Defect or rule | a text capture is a value of its own from a struct's field; from an enum variant's payload it is written through and not read through; LOFT_CONTROL.md § match states the view for both — [§ Still open](#still-open), point 6 | `b05`, `t01`, `t02` |
-| VP-D7 | Defect (silent) | a compound write with the program's operator on a keyed place (`c[k] += r`) leaves the element found under neither its old key nor the answer's | `k06` |
+| VP-D7 | Defect (silent), **fixed by step 2**, loft#2893 | a compound write with the program's operator on a keyed place (`c[k] += r`) leaves the element found under neither its old key nor the answer's | `k06` |
 | VP-D8 | Defect (leak) | a link to a record loop variable written whole leaves two stores unfreed at exit on the interpreter | `l03` |
 | VP-D9 | Defect (crash) | a closure that writes a scalar loop variable it captures: the interpreter panics (`fn_call_ref`), `--native` refuses the program as not carried | `f09` |
-| VP-D10 | Defect | point 1's compound write through an absent argument gives the name a record of its own, and the interpreter reports a store not freed | `n02` |
+| VP-D10 | Defect, **fixed by step 2** | point 1's compound write through an absent argument gives the name a record of its own, and the interpreter reports a store not freed | `n02` |
 | VP-D11 | Doc (@PLN239) | the inventory's row *"a parameter's rebind witness `__rbw_`"*, 316, counts the entry witness of promoted return buffers | [§ Measured by the compiler](#measured-by-the-compiler) |
 | VP-D6 | Doc | LOFT_DECLARATIONS.md says a plain bind of a `-> &T` call views the record and warns that changing `-> T` to `-> &T` turns callers' binds into views; the bind copies (@C181), as the rule's table needs | `r01` |
 | VP-D5 | Rule text | `(I-Item)` says a write made before the disturbance reaches the collection; that holds only where the variable is not used after it (`d10`).  Where it is, the variable is a copy from its bind and that write is lost too, as `(H-Materialise)` says | `d02`, `d03`, `d10` |
