@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN244 — the coding standard: the build
 
-**Status: steps 0–2 built (the markers parse, `@FR-F-Mark`, @C199; the census, `LOFT_CS_CENSUS`; a long routine is warned, `@FR-F-Long`); step 6 next.**  What is built is ruled in
+**Status: steps 0–2 and 6 built (the markers parse, `@FR-F-Mark`, @C199; the census, `LOFT_CS_CENSUS`; a long routine is warned, `@FR-F-Long`; a dropped result is warned, `@FR-F-Unread`, @C201); step 3 next.**  What is built is ruled in
 [coding-standard.md](coding-standard.md) (owner, 2026-12-11).  The sites are anchors found
 by a `grep` on `tuxedo-main-next` at `d82d3e7b`, not a read diff: each step starts by
 opening them.  This work wants a plan issue of its own; until one is filed these steps live
