@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F124 — Operators on a program's own type: where an `operator` definition is checked.
 //
 // `@FR-Op-Def` — an `operator` definition is checked where it is written, so one that compiles
 // backs its form: its name is a form the language offers today (`@FR-Op-Name`), its first

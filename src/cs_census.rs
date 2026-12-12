@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F16 — Functions & declarations: where a function departs from the coding standard.
 
 //! The coding standard's census (@PLN244 `coding-standard-build.md` step 1): every place a later
 //! step of the standard will warn about, counted before any warning exists, so each warning's
