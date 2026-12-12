@@ -265,8 +265,17 @@ pub fn capture_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer)
 
 // port: capture_builds.rs fn frame_ids — `@FR-L-CapOwn` (loft#2886): the definitions frame `f`
 // answers for, its own and the template it is an instance of.
+// (`Data::fn_def_nr`: a body's variables carry the name as written, its definition `n_<name>`;
+// a lambda's is a made definition, which the by-name lookup passes over.)
 fn frame_ids(b: ir::Bundle, f: ir::Function) -> vector<integer> {
-  d = scope_fn::def_nr(b, f.name);
+  d = scope_fn::def_nr(b, "n_{f.name}");
+  if d < 0 {
+    for df in b.data.definitions {
+      if d < 0 && df.made && df.name == "n_{f.name}" {
+        d = df#index;
+      }
+    }
+  }
   if d < 0 {
     return [];
   }
