@@ -393,6 +393,7 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     slots: slots,
     slot_src: slot_src,
     field_captures: fc,
+    stale_records: iset_union(a.stale_records, b.stale_records),
     flags: flags,
     points: points,
     nonnull: iset_inter(a.nonnull, b.nonnull),

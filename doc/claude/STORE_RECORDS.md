@@ -598,7 +598,11 @@ capture (`LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD=1` hands it over, and that leak 
 store the frame writes, at its release, into a slot the cascade of the record its fn field holds
 frees (the exit hand-over, `OpSetDbRef(OpRefFromChildRec(field), off, v)`) is handed to that
 record (`LOFT_RECORDS_NO_EXIT_SLOT_HAND=1` keeps it the frame's, a leak on a path the host is
-dropped).  Where
+dropped).  The cascade of the record a fn field's rewrite displaces (`___oldrec`) is no drop of
+the host's store, which the frame may still return (`LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP=1`
+counts it as one).  After a call that writes a fn field of a struct again, a record local built in
+that field may name a released record, and an identity test of it is a leak: a record minted in
+its place matches it (`LOFT_RECORDS_NO_STALE_IDENTITY=1` turns it off).  Where
 the frame frees a capture only on the paths a record does not hold it, the records keep the
 correlation: the records at least one of which names a record wherever the store is live, and
 those null there.

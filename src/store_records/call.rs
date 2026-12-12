@@ -560,12 +560,29 @@ impl Run<'_> {
                 ),
             );
         }
+        // The cascade of the record a fn field's rewrite displaces (`___oldrec_N`, read in place
+        // from its host) releases a record the host no longer holds: it is no drop of the host's
+        // store that a return of the host repeats.  `LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP=1`
+        // counts it as one.
+        let function = &self.data.def(self.d_nr).variables;
+        let displaced = v < function.count()
+            && function
+                .name(v)
+                .trim_start_matches('_')
+                .starts_with("oldrec")
+            && matches!(function.tp(v).base(), crate::data::Type::Reference(r, _)
+                if self.data.def(*r).label().starts_with("__closure_"))
+            && !crate::env_once!(
+                std::env::var_os("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP").is_some()
+            );
         for k in Self::stores_of(&Self::pts(st, v)) {
             if let Some(w) = unless {
                 st.dropped_unless.insert((k, w));
             } else {
                 st.dropped.insert(k);
-                st.dropped_must.insert(k);
+                if !displaced {
+                    st.dropped_must.insert(k);
+                }
             }
         }
         let function = &self.data.def(self.d_nr).variables;
@@ -1162,6 +1179,7 @@ impl Run<'_> {
                 vals.push(value);
                 s = s2;
             }
+            self.stale_identity(&s, d, args);
             (s, vals)
         } else if d == self.ops.set_dbref && args.len() == 3 && !set_dbref_value_use() {
             // A reference WRITTEN into a slot is handed over, not read: the record (written)
@@ -2262,6 +2280,7 @@ impl Run<'_> {
                 .collect();
             let count = self.data.def(self.d_nr).variables.count();
             for w in built {
+                s.stale_records.insert(w);
                 self.end_slots(s, w, "its cascade");
                 // A store the record took over (`HANDED`, captured by it) is the frame's no
                 // longer, so `end_slots` passed it by; the cascade in the callee ends it under
@@ -2290,6 +2309,33 @@ impl Run<'_> {
                 // and the host's own cascade does not reach them again.
                 s.field_captures.remove(&w);
             }
+        }
+    }
+
+    /// loft#2889, `@FR-L-CapOwn` — an identity test (`OpEqRef`, `OpNeRef`) of a record local a
+    /// callee may have released by writing its fn field again: the callee's record can take the
+    /// released one's place, so the test answers "the frame's own" for a record the frame never
+    /// built, and what the callee's record captured is never released.
+    /// `LOFT_RECORDS_NO_STALE_IDENTITY=1` turns it off.
+    fn stale_identity(&mut self, s: &State, d: u32, args: &[Value]) {
+        if s.stale_records.is_empty()
+            || !matches!(self.data.def(d).name(), "OpEqRef" | "OpNeRef")
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STALE_IDENTITY").is_some())
+        {
+            return;
+        }
+        if let Some(w) = (0..args.len())
+            .filter_map(|i| Self::first_var(args, i))
+            .find(|w| s.stale_records.contains(w))
+        {
+            let name = self.var_name(w);
+            self.find(
+                "leak",
+                u32::MAX,
+                format!(
+                    "`{name}` is compared by identity after a call that writes its fn field again                      may have released its record: a record minted in its place matches it, and                      what that record captured is never released"
+                ),
+            );
         }
     }
 
