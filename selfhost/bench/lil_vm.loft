@@ -161,6 +161,7 @@ fn discover_tests_mode(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann:
   discover_tests(b, has_user_args, sel)
 }
 
+#long "inherited"
 fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
   test_defs = discover_tests_mode(b, len(ann.user_args) > 0, sel, rep.is_script);
   if sel.has_filter && len(test_defs) == 0 && len(rep.outcomes) == 0 {
@@ -543,6 +544,7 @@ fn run_legacy(run_path: text, closed_path: text) {
   crt::stack_free(s.stk);
 }
 
+#long "inherited"
 fn main() {
   a = arguments();
   if len(a) == 0 {

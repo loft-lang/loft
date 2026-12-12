@@ -378,6 +378,7 @@ const BYTE_N_LOWER  = 110;  // 'n'
 const BYTE_Z_LOWER  = 122;  // 'z'
 const BYTE_HYPHEN   = 45;   // '-'
 
+#long "inherited"
 fn scan_line(file_path: text, line_no: integer, line: text, out: vector<RawRef>) {
     if is_noindex_line(line) { return; }
     n = line.size();
@@ -1049,6 +1050,7 @@ fn emit_summary(s: Summary) {
 //
 // Schema: matches `scan.sh`'s `tags.json` — per-tag arrays, `links`,
 // `broken`, `broken_links`, `problems_open`, `problems_recent`, and `plans_*`.
+#long "inherited"
 fn emit_bucketed(rows: vector<RawRef>, links: vector<LinkRef>,
                  valid_pids: vector<text>, valid_plans: vector<text>,
                  valid_decisions: vector<text>, s: Summary) {

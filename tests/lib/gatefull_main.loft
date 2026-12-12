@@ -9,6 +9,7 @@ fn script_gen(n: integer) -> iterator<integer> { for i in 0..n { yield i + 1; } 
 
 fn script_words(n: integer) -> iterator<text> { for i in 0..n { yield "s{i}"; } }
 
+#long "inherited"
 fn main() {
     println("plain {plain(7)}"); // 21
     s = ret_sorted(3);

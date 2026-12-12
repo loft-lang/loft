@@ -143,7 +143,10 @@ deviates is a `warning`.
   file's routines, measured from the line of the routine's name.
 - **The cleaning.**  Every routine over the bar in this repository and the suite says
   `#long "inherited"`, the loft spelling of Rust's `reason = "inherited"` (CODE.md
-  § Functions): 399 here, 35 in the suite.  The three a generator writes say their own reason,
+  § Functions): 416 here, 35 in the suite.  The census counts only a file that compiles, so
+  the count is taken by compiling every tracked loft program and, for one that does not
+  compile alone, by its text (a column-0 `fn` to the next column-0 `}`), the two agreeing on
+  every file both read.  The three a generator writes say their own reason,
   from `selfhost/src/create.loft` and `selfhost/bench/cgen_natives_gen.py`.  A marker between a
   doc and its `fn` keeps the doc (`lsp::doc_block_above` passes over a routine's head).
 - **Guards.**  `loft-suite/rules/calls/F-Long/` (a marked 101-line routine and an unmarked
