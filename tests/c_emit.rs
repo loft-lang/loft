@@ -6885,6 +6885,54 @@ fn a_halted_c_test_releases_the_texts_its_frames_hold() {
     );
 }
 
+/// `@FR-L-Null-Text` — the null text is a view with NO pointer, and the C library declares the
+/// pointer of `fwrite`, `memchr` and `memcpy` never null whatever the length (CERT C `EXP34-C`,
+/// [CERT_C.md](../doc/claude/CERT_C.md)).  So a text of no bytes is not handed to them: printed,
+/// written to standard error, given to the host, named as an environment variable, or carried
+/// by a panic or a failed assertion, an absent text reaches no C library call.  The answers are
+/// the interpreter's: `print` writes a text's bytes (none), `println` formats it (`null`).
+///
+/// @falsified-at b69b3ecdd + this change with `loft_print`'s early return and `loft_fput`'s
+/// and `loft_env_variable`'s length tests removed: `runtime error: null pointer passed as
+/// argument 1, which is declared to never be null` in each of the three programs.
+#[test]
+fn an_absent_text_reaches_no_c_library_call() {
+    let dir = scratch("null-text-libc");
+    if !have_asan(&dir) {
+        eprintln!("skipped: no AddressSanitizer runtime for cc here");
+        return;
+    }
+    let absent = "env_variable(\"LOFT_GUARD_NO_SUCH_VARIABLE\")";
+    let run = |name: &str, body: &str| {
+        let prog = dir.join(format!("{name}.loft"));
+        fa::write(&prog, &format!("fn main() {{\n  n = {absent};\n{body}}}\n")).expect("write");
+        run_asan(&dir, &prog, &dir)
+    };
+    let (code, out, err) = run(
+        "writes",
+        "  print(n);\n  println(n);\n  eprint(n);\n  eprintln(n);\n  host_output(n);\n  \
+         e = env_variable(n);\n  println(\"env [{e}]\");\n",
+    );
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (0, "null\nenv [null]\n", "null\n\n")
+    );
+    for (name, body, says) in [
+        ("panics", "  panic(n);\n", "error: panic: \n"),
+        (
+            "asserts",
+            "  assert(n != null, n);\n",
+            "error: assertion failed: \n",
+        ),
+    ] {
+        let (code, _, err) = run(name, body);
+        assert!(
+            code == 1 && err.starts_with(says) && !err.contains("runtime error:"),
+            "{name}: exit {code}\n{err}"
+        );
+    }
+}
+
 /// `@C196` — a test that halts leaves its frames by `longjmp`, past every scope-exit free; the
 /// test main releases, at that test's end, every store the test made and did not free:
 /// teardown, as a process exit is, with no owner chosen.  A test expected to fail passes by
