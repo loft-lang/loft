@@ -12,7 +12,7 @@
 // library gains is listed from then on — and only the kind shown for one is chosen by its name.
 //
 //   loft --emit-image prog.store prog.loft
-//   loft --lib lib --lib lib/loft_ir/src tools/analyze/listing.loft [--count] prog.store ... [path ...]
+//   loft --lib lib/loft_ir/src tools/analyze/listing.loft [--count] prog.store ... [path ...]
 //
 // An argument ending in `.store` is an image; a site several images hold is listed once.  A
 // site is listed when its file ends with one of the paths given; with none, when the file is

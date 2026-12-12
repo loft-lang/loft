@@ -195,6 +195,7 @@ open plan.  Silent-wrong defects are issues, not plans: `gh issue list --label s
 | [@PLN239](https://github.com/loft-lang/plans/issues/239) | active | Every release placed by the compiler — no count, table of holders, thread local or per-run identity test picks a store's release ([plan](plans/239-runtime-lifetime-removal/README.md)) |
 | [@PLN246](plans/246-port-rule-citations/README.md) | next | The loft-in-loft port cites what its code answers to — rule, decision, feature, doc — and names no Rust source file; a Rust citation is a candidate judged live or historical before it is carried |
 | [@PLN247](plans/247-formatter/README.md) | active | One format for all loft code — `loft fmt` validated against the hand-written tree until its layout is the better one, statements and expressions broken by rule, then the format check required on CI |
+| [@PLN248](plans/248-analyzer/README.md) | active | A loft analyzer — the null answers nothing reads, discarded failures, outside data reaching a place that trusts it and order-dependent effects, listed before a program runs; assertions count as markers; loft's own source held to a count that only shrinks |
 | [@PLN82](https://github.com/loft-lang/plans/issues/82) | parked | Constant store, phases B and C |
 
 ### N — Niche / opportunistic

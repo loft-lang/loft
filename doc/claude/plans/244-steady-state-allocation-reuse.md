@@ -48,12 +48,12 @@ that claims memory on every call; only a run shows it.
 | # | The rule | Loft's reading | Evaluated here |
 |---|---|---|---|
 | 1 | Simple control flow: no `goto`, no `setjmp`/`longjmp`, no direct or indirect recursion | Recursion is **allowed**; **unbounded** recursion is not | Memory side only: a recursive routine is measured like any other, so its claims must settle at its prior high-water depth.  Proving a depth bound is static work, outside this plan |
-| 2 | Every loop has a fixed upper bound | A property of the source | No |
+| 2 | Every loop has a fixed upper bound | A property of the source | No — [@PLN248](248-analyzer/README.md) |
 | 3 | No dynamic memory allocation after initialisation | Never imposed on the surface; the engine and the shipped libraries target the **near-NASA steady state** — claim at a new high-water mark, reuse older allocations below it | **Yes — the subject of this plan** |
 | 4 | No function longer than one printed page (about 60 lines) | A property of the source | No |
-| 5 | At least two assertions per function, on average | A property of the source | No |
+| 5 | At least two assertions per function, on average | A property of the source | No — [@PLN248](248-analyzer/README.md), where an assertion is the marker that stands before a site |
 | 6 | Every data object declared at the smallest possible scope | A property of the source | No |
-| 7 | A caller checks every non-void return value; a callee checks its parameters | A property of the source | No |
+| 7 | A caller checks every non-void return value; a callee checks its parameters | A property of the source | No — [@PLN248](248-analyzer/README.md) |
 | 8 | The preprocessor only includes headers and defines simple macros | Applies to the C runtime only | No |
 | 9 | Pointers restricted: one level of dereference, no function pointers | Applies to the C runtime only | No |
 | 10 | All warnings on from the first day, zero warnings, a static analyser run daily | A property of the project's gates | No |

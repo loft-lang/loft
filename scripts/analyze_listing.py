@@ -65,7 +65,10 @@ def main() -> int:
             images.append(image)
         if not images:
             return 2
-        tool = [a.loft, "--lib", "lib", "--lib", "lib/loft_ir/src", "tools/analyze/listing.loft"]
+        # No startup cache for the tool: writing its entry costs minutes on a debug build, and
+        # a run without one takes seconds.
+        env["LOFT_NO_CACHE"] = "1"
+        tool = [a.loft, "--lib", "lib/loft_ir/src", "tools/analyze/listing.loft"]
         env["LOFT_TIMEOUT"] = str(max(a.timeout, 60 + 20 * len(images)))
         names = [str(f) for f in files]
         r = subprocess.run(tool + images + names, env=env, cwd=ROOT,
