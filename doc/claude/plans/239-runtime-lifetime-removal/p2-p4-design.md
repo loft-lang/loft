@@ -761,6 +761,24 @@ on six chapters are clean.  The port: `binds::answers_its_buffer` and `s1_buffer
 9615 functions with both cuts on and off, 9533 with only the port cutting.  lil_check over the
 20 programs that changed most passes the same 18 (2 known failing) with both cuts on and off.
 
+*Record (2026-12-12) — what the remaining owner-witness tests are.*  The census now counts all
+four test ops (`OpDistinctStore`, `OpFreeRefIfDistinct`, `OpFreeRefUnlessEntry`,
+`OpFreeRefOrHandUp`): IR 7044, bytecode 9458 at 5a7fd7684e.  80 IR tests are `if
+OpDistinctStore(__own_x, x)`.  An env-gated probe at the witness site (128 guarded releases in
+their 40 programs, before `opt::witness_null` drops the dead ones) sorts them by the rebind's
+value: a `??` chain block 56, where the store is chosen at run time; a literal built in a hoisted
+`__ref_` buffer 23, which the buffer pool may hand to more than one site, so "the witness never
+holds it" needs the pool's assignment; a stored reference (`OpGetDbRef`) 19, which may name
+another store; a projection whose root the reach analysis keeps 30.  Reading the statement
+before each test misattributed R-InPlaceLiteral's three: the test follows `r = TyOpt { inner:
+r }` (a hoisted literal), not the projection above it.  At run time, the cuts of this step remove
+up to 95 % of the tests the most-reduced suite programs execute, but those are 0.1–1.4 % of
+their ops, below the noise of a 15 ms run; a loop of the two cut shapes (3 M passes) runs 5.7 %
+fewer ops and 3.5 % faster on the interpreter, about 2 % on C.  The bench programs hold 181
+tests, about one of them cut.  Most of what is left in loops is a call rebind through a
+hoisted buffer (`d = mk(i)`: pass one frees the old store, later passes reuse the buffer's), which
+only a lowering that hands `d` itself as the buffer would remove.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
