@@ -173,9 +173,9 @@ pub struct Attribute {
   pub primary: boolean,
   pub hidden: boolean,
   pub const_field: boolean, // @PLN40 — write-once struct field; last bool keeps prior offsets stable
-  pub value_const: boolean, // C124 — a value-const field, or a `const` parameter read at every call
+  pub value_const: boolean, // @C124 — a value-const field, or a `const` parameter read at every call
   pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
-  pub pub_field: boolean, // @PLN187 — a field declared `pub`
+  pub pub_field: boolean, // @C140 — a field declared `pub`
   pub name_made: boolean, // C23-R7 — the compiler made this parameter (`Attribute::label`)
   pub value: vector<Node>,
   pub check: vector<Node>,
@@ -183,7 +183,7 @@ pub struct Attribute {
   pub alias_d_nr: integer,
   pub assigned_lambda_d_nr: integer,
   pub links: text, // @PLN86 F8b — group#right member links; "" = unlinked
-  pub fact: text, // @PLN187 where the declared type names a `type` alias; "" = nowhere
+  pub fact: text, // @C140 where the declared type names a `type` alias; "" = nowhere
 }
 
 pub struct Variable {
@@ -215,7 +215,7 @@ pub struct Variable {
   // loft#1840 — the program's own `+=` wrote into it; the `lost-write` lint reads it, because
   // the copy-fill a whole-value bind lowers to is the same op a user's append is
   pub user_appended: boolean,
-  // loft#1840 — a whole-value bind COPIED a place into it (B-Copy); the `lost-write` lint
+  // loft#1840 — a whole-value bind COPIED a place into it (`@FR-B-Copy`); the `lost-write` lint
   // reports an append only into a copy, never into a collection being built
   pub copy_bound: boolean,
   // loft#1522 — a construction work-ref still names its store, so no rebind frees it; read by
@@ -326,13 +326,13 @@ pub struct Definition {
   pub instance_args: vector<TypeT>, // @PLN165 D3 that instance's type arguments, header order
   pub builtin: boolean, // @PLN165 arc E #builtin: a call selecting it lowers through the special form of its name
   pub operator_form: boolean, // @PLN182 written `operator`: what an operator form on its `self` type reaches
-  pub returned_fact: text, // @PLN187 where the declared result names a `type` alias; "" = nowhere
+  pub returned_fact: text, // @C140 where the declared result names a `type` alias; "" = nowhere
   pub returned_const: boolean, // @FR-Const-Foreign `-> const T`: the producer's data is value-const
   pub native_answer_tp: integer, // loft#2227 a #native heap answer's copy-out type id; 65535 = none
   pub op_hot: boolean, // `#hot`: a standard-library operator numbered in the first class (`Data::op_code`)
   pub op_cold: boolean, // `#cold`: one numbered in the last class; neither = the class between
   pub no_prefill: text, // @FR-R-CompleteWrite the mints whose literal writes every field; "" = none
-  pub width32: boolean, // @PLN204 the body is under the 32-bit regime (`Data::body_width32`)
+  pub width32: boolean, // WIDTH32.md the body is under the 32-bit regime (`Data::body_width32`)
   pub value_struct: boolean, // @PLN91 a `value struct` (`Data::is_value_struct`), read by the scope pass
   // @PLN91 `Function::ref_evacuations` (`@FR-H-RefHome`), four integers each — holder, field,
   // owner, type — read by the scope pass's `insert_evacuations`
@@ -520,6 +520,76 @@ pub struct Bundle {
   // host's own store holds them, and how many.  The loft writer's own builder (`consts.loft`)
   // lays a store out as the C runtime does, a valid store with other bytes.
   pub consts: vector<ImageConst>,
+}
+
+// The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,
+// rewritten or optional wrapper; -1 for any other type.
+fn record_def(t: TypeT) -> integer {
+  match t {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TyRefVar { inner } => record_def(inner),
+    TyRewritten { inner } => record_def(inner),
+    TyOptional { inner } => record_def(inner),
+    _ => -1,
+  }
+}
+
+// `Data::hook_takes` (`@FR-Op-Hook`): the function `f` takes a value of definition `t` as its
+// `self` — `t` itself, the template of a generic instance, or a variant's enum.  A hook's key is
+// spelled from the type's bare NAME, so a lookup by key can find the hook of another type of that
+// name (a program's `Material` beside a library's, loft#2888); this match keeps the right one.
+// Only a record or enum `self` is matched — a collection's cascade takes `vector<T>` — and a
+// function without parameters answers yes.
+pub fn hook_takes(data: Data, f: integer, t: integer) -> boolean {
+  if f < 0 || f >= len(data.definitions) || t < 0 || t >= len(data.definitions) {
+    return true;
+  }
+  fd = data.definitions[f]!;
+  if len(fd.attributes) == 0 {
+    return true;
+  }
+  takes = record_def(fd.attributes[0]!.typedef[0] ?? TyVoid);
+  if takes < 0 || takes >= len(data.definitions) {
+    return true;
+  }
+  // A generic hook's `self` (`operator to_text<T>(self: Pair<T>)`) is an OPEN instance, one whose
+  // arguments still name the hook's own type variable: it stands for the template, so every
+  // instance of that template is its type.  A concrete instance is held to itself.
+  if data.definitions[takes]!.instance_of >= 0 && any_names_placeholder(data, data.definitions[takes]!.instance_args) {
+    takes = data.definitions[takes]!.instance_of;
+  }
+  kind = data.definitions[takes]!.def_type;
+  if kind != 3 && kind != 4 && kind != 5 { // DefType Enum, EnumValue, Struct
+    return true;
+  }
+  td = data.definitions[t]!;
+  takes == t || takes == td.instance_of || (td.def_type == 4 && takes == td.parent)
+}
+
+// `Data::is_type_var_placeholder` — a generic's type variable: a struct of no fields that is its
+// own type — named anywhere in one of `ts` (`Data::mentions_type_var`, for the shapes a type
+// argument takes).
+fn any_names_placeholder(data: Data, ts: vector<TypeT>) -> boolean {
+  for t in ts {
+    found = match t {
+      TyReference { n, dep: _ } => n >= 0 && n < len(data.definitions) && data.definitions[n]!.def_type == 5 && len(data.definitions[n]!.attributes) == 0 && match data.definitions[n]!.returned[0] ?? TyVoid { TyReference { n: r, dep: _ } => r == n, _ => false },
+      TyVector { inner, dep: _ } => any_names_placeholder(data, [inner]),
+      TyOptional { inner } => any_names_placeholder(data, [inner]),
+      TyTuple { elems } => any_names_placeholder(data, elems),
+      _ => false
+    };
+    if found {
+      return true;
+    }
+  }
+  false
+}
+
+// `Data::type_hook`'s last step: the hook `f` a lookup by key found for definition `t`, kept only
+// when it takes `t` (`hook_takes`); `none` — the caller's own "no hook" — otherwise.
+pub fn kept_hook(data: Data, f: integer, t: integer, none: integer) -> integer {
+  if hook_takes(data, f, t) { f } else { none }
 }
 
 // @FR-F-Test (C23-R10) — of a file's runnable functions, the tests (`Data::narrow_to_tests`):

@@ -115,6 +115,59 @@ fn same_lint_reaches_the_library_author_who_can_fix_it() {
     fa::remove_dir_all(&tmp).ok();
 }
 
+/// A library with a routine over the length bar, under the declared loft `floor`, run through
+/// its own tests: the length warnings' answer to "can this author write `#long`?".
+fn long_routine_run(tag: &str, floor: &str) -> String {
+    let tmp = tempdir(tag);
+    let pkg = tmp.join("longlib");
+    fa::create_dir_all(pkg.join("src")).expect("src");
+    fa::create_dir_all(pkg.join("tests")).expect("tests");
+    fa::write(
+        pkg.join("loft.toml"),
+        format!("[package]\nname = \"longlib\"\nversion = \"0.1.0\"\nloft = \"{floor}\"\n"),
+    )
+    .expect("manifest");
+    let steps: String = (0..99).map(|_| "  n += 1;\n").collect();
+    fa::write(
+        pkg.join("src/longlib.loft"),
+        format!("pub fn total() -> integer {{\n  n = 1;\n{steps}  n\n}}\n"),
+    )
+    .expect("lib source");
+    fa::write(
+        pkg.join("tests/t.loft"),
+        "use longlib;\nfn test_total() {\n  assert(longlib::total() == 100, \"total\");\n}\n",
+    )
+    .expect("lib test");
+    let out = loft::platform::process::harness_command(loft_bin())
+        .arg("test")
+        .current_dir(&pkg)
+        .output()
+        .expect("loft test");
+    fa::remove_dir_all(&tmp).ok();
+    diagnostics(&out).join("\n")
+}
+
+/// `@FR-F-Long`: a library whose declared floor predates the markers cannot write `#long`
+/// without breaking every user of that floor, so its own test run is not warned; the same
+/// source under a floor that reads the marker is.  The pair keeps "quiet" from passing on a
+/// build that prints nothing.
+#[test]
+fn a_length_warning_reaches_a_library_only_once_its_floor_reads_the_marker() {
+    let old = long_routine_run("long-floor-old", ">=2026.10.0");
+    assert!(
+        !old.contains("long-routine"),
+        "a floor before the markers must not be warned, got:\n{old}"
+    );
+    let reads = long_routine_run(
+        "long-floor-reads",
+        &format!(">={}", loft::cs_census::MARKERS_SINCE),
+    );
+    assert!(
+        reads.contains("long-routine"),
+        "a floor that reads `#long` must be warned about a routine over the bar, got:\n{reads}"
+    );
+}
+
 /// A consumer of that package sees none of it: they cannot edit `src/mylib.loft`.
 ///
 /// Paired with the cell above over the SAME source, so "quiet" cannot be a build that

@@ -366,6 +366,10 @@ guards hold it up, and they fail on different things:
 off a moved file, and `changed_selects_subjects_by_path` runs `changed_filter` on a synthetic
 diff — only the second catches a map that nothing reads.
 
+The map follows the source a change edits, not the programs it reaches.  A change that REFUSES
+a construct (a new error, a narrowed rule) reaches every test whose embedded program writes
+it, in binaries no subject names: after one, run the whole suite (`--bg`), not `--changed`.
+
 `make ci` uses the same mapping for ORDER only — `scripts/nextest_priority.sh` hands nextest a
 `priority` override so the diff's binaries run first and a red gate says so in its first minute
 (the gate is fail-fast); what runs is unchanged.

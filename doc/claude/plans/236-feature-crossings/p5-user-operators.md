@@ -158,7 +158,7 @@ leaves the source; `&` is the only link; a write to a field's own place is no ne
 | a plain parameter, written in the callee | **no** — the caller's changes | `e02`, `value/v01`, `v02`, `design/a02` |
 | a method's `self`, written in the method | **no** — the receiver changes | `e03` |
 | the argument's place written by a second route during the call | **no** — the parameter reads the new value | `e09`, `value/v03` |
-| a lambda that only READS its capture holds the value of its creation, as a captured scalar does (`(L-CapScalar)`) | **no** — it reads the outer's later write | `e05b` |
+| a lambda that only READS its capture holds the value of its creation, as a captured scalar does (`(L-CapScalar)`) | yes (R1 push 2) | `e05b` |
 
 The last row is the ruling carried to a capture by the scalar's own rules; it was not
 named when the question was put, so it is said here apart.
@@ -458,6 +458,17 @@ integer (a float) is the 64-bit conversion, then the i32 (the `single`) of it, n
 does not fit", and `(Op-Conv)` says that in a regime file the i32 and the `single` are
 reached that way, never named.
 
+**Built (owner, 2026-12-11): B+ through `(I-Narrow)`.**  The assumption above did not hold:
+an `i64` cast `as integer` in a regime file is not nulled but REFUSED (`(I-Narrow)`: a bare
+narrowing is refused, `as integer?` and `as integer ?? v` are the checked forms), while a
+float is nulled.  The owner chose the composition: `x as σ` into a narrowed integer is
+`to_integer(x)`, then narrowed as any 64-bit integer is, so a type's conversion narrows exactly
+as the integer it answers.  A 64-bit callee's plain `integer` answer crosses at the regime's
+width first (`(W-Call)`), as any call's does.  The rule is written in `(Op-Conv)`.  The cells:
+`w01` refused naming `-> i64`; `w03` `true` (W-Call's null); `w06` refused by `(I-Narrow)`,
+`as integer?` `7`; `w02`, `w04`, `w05`, `w07` as before.  `LOFT_NO_CONVERSION_NARROW=1`
+restores the old refusal.
+
 ## The accumulator: C17's second form, widened
 
 `t03` and `t04` are P4's reducer again (`s = step(s)`), reached through an operator:
@@ -687,7 +698,7 @@ Not filed; each is for the builder stream.
 | P5-D2 | Defect (silent) — **fixed** 2026-12-10, `6d717747d2`; guard `B-Ref-Lvalue/a-value-struct-element-or-field-is-a-place-a-link-names.loft` | a `&V` parameter, or a local link `r = &place`, given a value-struct ELEMENT or FIELD writes a copy: the place keeps its value and nothing is said; with a `&` parameter the C backend refuses the program instead (*"the C backend does not carry this program yet: main: a link to the construct Insert"*).  A local is written.  `(B-Ref-Lvalue)` names an element and a field as places | `value/v04`, `v05` |
 | P5-D3 | Defect (refusal) — **fixed** 2026-12-10, `15c3a79953`; guard `F-Spec/a-width-before-a-types-own-spec-starting-with-e-is-a-width.loft` | a format hole with a WIDTH before a spec of the type's own that starts with `e` or `E` — `"{m:>8eur}"`, `"{m:8e}"` — is refused with *"Problem parsing float"*: the width and the letter are read as one number.  `{m:eur}`, `{m:>12date}` and `{m:*>8x}` answer.  `(F-Spec)`: the rest reaches the operator as written | `docs/k11` |
 | P5-D4 | Defect (configuration) | at `--width 32` `operator to_integer` and `operator to_float` are refused (*"answers a type it names"*; *"answers `single`, whose conversion is `to_single`"*), and `to_i32` is refused at both widths: a conversion to the plain integer has no spelling at 32 bits, and one source cannot hold both widths.  `time` defines `operator to_integer` | `cross/x18` at `--width 32` — a decision, not a defect: [§ A conversion at 32 bits](#a-conversion-at-32-bits-p5-d4--ruled-c26-b) (C26) |
-| P5-D1 | Defect (leak) — **fixed** 2026-12-10, `7e20e9582b`; guard `I-Item/a-loop-variable-rebound-by-a-compound-operator-gets-a-record-of-its-own.loft` | `for e in v { e += d; }` rebinds as P4-R1 rules and leaves one store a round unreleased (*"NEVER FREED: 2 stores"* under the store checks; the static checker reports it) | `use/u11` |
+| P5-D1 | Defect (leak) — **fixed** 2026-12-10, `7e20e9582b`; guard `I-Item/a-loop-variable-rebound-by-a-compound-operator-gets-a-record-of-its-own.loft`, rewritten by VP step 2 as `I-Item/a-compound-operator-on-a-loop-variable-writes-the-element.loft` when the compound write began writing the element | `for e in v { e += d; }` rebinds as P4-R1 rules and leaves one store a round unreleased (*"NEVER FREED: 2 stores"* under the store checks; the static checker reports it) | `use/u11` |
 | P5-G1 | Gap — **fixed** 2026-12-10, `93b2add5f3`; guard `Op-Home/an-operator-on-a-generic-struct-lives-with-its-template`; loft-in-loft now carries members of a generic struct's instance, except two concrete members of one name on two instances | no operator can be put on a generic struct: `operator plus<T: Addable>(self: Pair<T>, …)` and `operator plus(self: Pair<integer>, …)` are both refused with *"can only be defined where `Pair<…>` is declared"*, in the source that declares it; the first names the type `Pair<T#3>`.  A generic FUNCTION over the same struct is admitted.  `(Op-Home)` admits a type of the same source | `design/d01` |
 | P5-G3 | Gap — **fixed** 2026-12-10, `3b678457b2`; guard `Op-Left/an-operator-on-a-link-is-the-operator-of-what-it-names`, which loft-in-loft passes too (its local link wrote nothing back until then) | a `&T` parameter of a program's type cannot be a LEFT operand: `p + d`, `-p`, `p < d` and `p += d` are refused with *"No matching operator '+' on '&V2' and 'V2'"*.  As the right operand, under `as`, under `==`, and for a built-in `T` it answers; a local link (`r = &u.pos; r += d`) does too.  `(Op-Left)` asks the operand's type, and `&` is its binding | `cross/x05`, `x05b` |
 | P5-G4 | Gap — **fixed** 2026-12-10, `faee9e6d65`; guards `H-ConstRecord/a-struct-constant-is-read-in-place-and-copied-where-it-is-bound`, `F-Order/a-constant-read-above-its-declaration-through-a-field-or-a-method`, both passing on loft-in-loft.  A struct constant is the one element of a constant vector (`@FR-H-ConstRecord`); a field that holds a record or a value known only at run time is still refused, with the function cure.  On the way: a text constant's method read above its declaration was refused, and a script declaring a struct constant did not parse | a file-scope constant of a program's type (`ORIGIN`, `UNIT`, `ZERO`) is refused, plain struct and value struct alike, with its cure — a function of no arguments | `cross/x21` |
@@ -732,8 +743,10 @@ reads is `lost-write`; `advice[slow-reference-parameter]` no longer names a valu
 - **Cells**: `rules/calls/F-ParamValue/` (the callee's write, by field, whole and `self`,
   over four argument kinds, and `&`; another route's write during the call); the
   `lost-write` guard in `tests/dead_code_lint.rs`.
-- **Left**: `everywhere/e05b`, a value struct a reading closure captures — the second half
-  of P5-R1, its own push.  The table below still holds the crossings of the third column.
+- **Push 2** holds a value struct a closure only reads inline in its record, copied when the
+  closure is built (`everywhere/e05b`); one a closure writes, and a `&V`, stays shared.  Cells:
+  the value-struct cells under `rules/closures/L-CapScalar`, `L-CapHeap`, `L-CapRef`.  The
+  table below still holds the crossings of the third column.
 
 ## What waits on the build
 

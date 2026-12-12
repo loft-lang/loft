@@ -311,6 +311,9 @@ struct Scopes<'s> {
     /// RETURNED.  Where it is not, the buffer's plain free is the store's only release and
     /// has to stay plain.
     literal_buffer: HashMap<u16, u16>,
+    /// `@FR-F-ParamRebind` — per heap parameter, the buffers its rebinds mint its store in
+    /// (`Scopes::param_mint_buffers`): reset where a closure build takes that store.
+    param_mint_buffers: HashMap<u16, Vec<u16>>,
     /// The literal buffers `pair_literal_buffers` leaves without any exit free because their
     /// adopting local is an owner assigned more than once (`@FR-H-FreeTwice`): that local's
     /// rebinds and its own free release the store.  Handed to the [`Function`] for the static
@@ -322,6 +325,10 @@ struct Scopes<'s> {
     /// against that base — `ownership.md` D-own-16's route, no witness slot.  Read by
     /// `get_free_vars`, which frees the temp only where it is NOT the caller's store.
     lift_join_witness: HashMap<u16, u16>,
+    /// Per lift: the variables whose store each leaf of its value is — a variable, or the
+    /// container of a projection, a `??` temp resolved through its in-block assignment
+    /// ([`scan::lift_store_leaves`]).  `None` for a lift with a leaf that is anything else.
+    lift_store_leaves: HashMap<u16, Option<Vec<u16>>>,
     /// Per lifted temp, the further variables its value may be besides the one in
     /// `lift_join_witness` (`f() ?? dn ?? d`): the free is guarded against each (loft#2648).
     lift_extra_witnesses: HashMap<u16, Vec<u16>>,
@@ -717,6 +724,10 @@ struct Scopes<'s> {
     /// keeps this from going stale. A `Scopes` is built per scan phase, so a
     /// second phase re-derives it.
     fn_defs: Option<crate::use_analysis::Defs>,
+    /// Per witnessed local: the locals that may come to name a store derived from it
+    /// ([`Scopes::witness_reach_of`]), or `None` where the function makes a closure or calls a
+    /// fn value.  Memoised on the same terms as `fn_defs`: it reads `data.def(d_nr).code`.
+    witness_reach: HashMap<u16, Option<HashSet<u16>>>,
     /// The reassignments this scan writes out per arm, as (the address of the `Set`'s value node
     /// inside the code the scan was handed, the variable).  `run_scan_phase` returns them, and its
     /// caller rewrites exactly those before scanning again (`rewrite_written_out`).
@@ -765,6 +776,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::ownership_cfg::oracle(data);
     // @PLN153 phase 0 — the `τ??` census, an OBSERVER gated on LOFT_NULL_CENSUS.
     crate::null_census::report(data);
+    // The coding standard's census (`crate::cs_census`), an OBSERVER gated on LOFT_CS_CENSUS.
+    crate::cs_census::report(data);
     // Behaviour-neutral USE-analysis dump (LOFT_MATERIALIZE_DUMP) — the
     // copy-vs-borrow verdict per binding, before any codegen consumes it.
     crate::use_analysis::dump_all(data);

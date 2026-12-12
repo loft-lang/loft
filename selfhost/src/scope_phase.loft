@@ -26,6 +26,7 @@ use scope_handoff;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_view_walk;
+use scope_param_handoff;
 use scope_const_fn;
 use opt_names;
 use ir_pass_tree;
@@ -46,6 +47,7 @@ pub struct Phase {
 // The scan state `run_scan_phase` starts from (`Scopes { … }` in `run_scan_phase`): also built
 // for a settled body after `check`'s loop, where `mark_borrowed_captures` asks the capture
 // analyses of it.
+#long "inherited"
 pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node) -> scope_scan::Scopes {
   scope_scan::Scopes {
     ops: ops,
@@ -93,11 +95,14 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     view_backing: [],
     paired_witness: [],
     literal_buffer: [],
+    param_mint_buffers: [],
     witness_buffer: [],
     minted_pairs: [],
     lift_join_witness: [],
     lift_decl_depth: [],
     lift_extra_witnesses: [],
+    lift_store_leaves: [],
+    lift_leaves_known: [],
     pending_join_witness: 65535,
     pending_extra_witnesses: [],
     consumed_lifts: [],
@@ -108,6 +113,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     literal_moves: [],
     moved_local: -1,
     moved_av: -1,
+    moved_temps: [],
     prefix_released: [],
     place_operand: false,
     fnref_bound: [],
@@ -166,6 +172,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
 // port: phase.rs fn run_scan_phase — the body and the table it leaves, and the first refusal.
 // `confined` is the confinement rescan's map, `late` the late owners of an earlier phase;
 // `sunk` the bindings an earlier phase wrote out per arm.
+#long "inherited"
 pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node) -> Phase {
   s = new_scopes(b, ops, d_nr, orig_code, orig_vars, stale, confined, late, sunk, def_code);
   // @PLN85 `local_source` — read before any dep strip below.  A right-hand side the oracle
@@ -191,6 +198,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
+  s.vp_views = scope_view_walk::vp_census_table(b, orig_code, orig_vars, ops.disturbed, scope_param_handoff::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position);
   function = scope_fn::copy_function(orig_vars);
   for mv in 0..scope_fn::count(function) {
     if scope_scan::get(s.views_to_materialise, mv) >= 0 {
@@ -326,7 +334,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     scope_scan::set_scope_of(s, c, 0);
     s.var_order += [c];
   }
-  // `(H-Drop)` — the locals that hold the caller's record on every path, marked before any
+  // `@FR-H-Drop` — the locals that hold the caller's record on every path, marked before any
   // reader of `copy_moves_drop_from` runs.
   s.caller_records = scope_handoff::caller_record_locals(b, orig_code, function);
   // loft#1515 — the per-path hand-offs an author wrote, and a copy written in a LOOP body that
@@ -360,7 +368,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, backing));
     scope_handoff::mint_handoff_flag(s, function, backing);
   }
-  // loft#1336 / `(H-Drop)` — a witnessed local assigned a copy off a PARAMETER anywhere in the
+  // loft#1336 / `@FR-H-Drop` — a witnessed local assigned a copy off a PARAMETER anywhere in the
   // body gets the same flag; in the order of the locals.
   witnessed: vector<integer> = [];
   for w in s.owner_witness {
@@ -373,7 +381,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       scope_handoff::mint_handoff_flag(s, function, v);
     }
   }
-  // `(H-Drop)` — a local assigned a copy off a FLAGGED local inherits that flag at the copy, so
+  // `@FR-H-Drop` — a local assigned a copy off a FLAGGED local inherits that flag at the copy, so
   // it needs a flag of its own.  A fixpoint, in the order of the pairs.
   copy_pairs = scope_handoff::local_copy_pairs(b, orig_code, function);
   minted = true;
@@ -388,6 +396,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
+  scope_scan::param_mint_buffers(function, s.ops.get_field, orig_code, s.param_mint_buffers);
   code = scope_scan::scan(s, b, orig_code, function);
 
   // Each insert below goes at the head of the body block, the last one inserted first: in
@@ -1052,7 +1061,7 @@ fn led_by(nulls: vector<integer>, here: vector<integer>) -> boolean {
 
 // port: phase.rs fn literal_moves_in — the record locals a scope moves a literal's store into:
 // bound two or more times in their FIRST binding (loft#2688: a bind outside the block of the
-// local's first bind is another binding, `(B-Scope)`; `LOFT_NO_MOVE_PER_BINDING=1` counts every
+// local's first bind is another binding, `@FR-B-Scope`; `LOFT_NO_MOVE_PER_BINDING=1` counts every
 // bind of the name), every bind an owning one.
 pub fn literal_moves_in(b: ir::Bundle, code: ir::Node, f: ir::Function, null_led_first: vector<integer>) -> vector<integer> {
   any = false;

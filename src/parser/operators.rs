@@ -176,7 +176,7 @@ impl Parser {
     /// binding and not of the route.  Held inside a route, the guard is only as complete as
     /// that route's target-shape test, and the shapes it declines fall through unchecked.
     pub(crate) fn guard_const_write(&mut self, nr: u16, op: &str) {
-        if !self.const_write_blocked(nr, op) {
+        if !self.const_write_blocked(nr, op) || self.param_assign_refused(nr, op) {
             return;
         }
         self.report_const_write(nr);
@@ -2722,6 +2722,20 @@ impl Parser {
                              or call result)"
                     );
                     self.amp_pending = false;
+                } else if crate::vp_census::on() {
+                    // @PLN236 value-or-place census: a link made of a binder, a `&` stored.
+                    let source = match code.unspan() {
+                        Value::Var(v) => *v,
+                        _ => u16::MAX,
+                    };
+                    if at_head == AmpHead::StoredRefField {
+                        self.vp_report("amp-store", source, "reference field");
+                    }
+                    if let Some(binder) = self.vp_binder(source)
+                        && binder != "linkparam"
+                    {
+                        self.vp_report(&format!("link-of:{binder}"), source, "bind");
+                    }
                 }
             }
             return t;
@@ -3093,8 +3107,10 @@ impl Parser {
                 }
             }
             // Unwrap RefVar(Text) for the + text concatenation check
+            // `@FR-Op-Left` — a `&vector` on the left joins as the vector it names (`walls +
+            // [w]`, `@FR-Col-Concat`); the RefVar arm of the dispatch below reads it in place.
             let eff_type_for_plus = if let Type::RefVar(inner) = &current_type {
-                if matches!(**inner, Type::Text(_)) {
+                if matches!(**inner, Type::Text(_) | Type::Vector(_, _)) {
                     *inner.clone()
                 } else {
                     current_type.clone()
@@ -3860,9 +3876,11 @@ impl Parser {
         }
         // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
         // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
+        // A capture is a field of the closure record: on pass 1 its name is a placeholder
+        // variable, which steps here as its pass-2 field read does (`@FR-I-Cursor`).
         if self.lexer.peek_token("#")
             && self.lexer.peek_glued()
-            && !matches!(code.unspan(), Value::Var(_))
+            && !matches!(code.unspan(), Value::Var(v) if !self.vars.is_capture_placeholder(*v))
         {
             let link = self.lexer.link();
             self.lexer.has_token("#");
@@ -6366,9 +6384,45 @@ impl Parser {
                 // does NOT fire on an explicit cast.  `as τ?` is the single CHECKED form: it
                 // lowers to a range guard yielding the value or the null sentinel, and (below)
                 // types as `Optional<τ>` so the laundering stays closed downstream.
+                // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer has no `to_` name,
+                // so `x as σ` of a user type into a narrowed integer σ (a regime file's
+                // `integer`, an `i32`, a `u8`, a `limit`) is its conversion to the 64-bit
+                // integer, narrowed as any 64-bit integer is: `as σ` is refused where the value
+                // may not fit, and `as σ?` and `as σ ?? v` are the checked forms.  The receiver
+                // is this file's integer, so a 64-bit callee's plain `integer` answer crosses at
+                // this file's width first (`@FR-W-Call`), as any call's does.
+                // `LOFT_NO_CONVERSION_NARROW=1` leaves the cast without a conversion.
+                if matches!(tp.base(), Type::Integer(_))
+                    && self.data.conversion_name(tp.base()).is_none()
+                    && matches!(ctp.base(), Type::Reference(..) | Type::Enum(..))
+                    && !crate::keys::conversion_narrow_off()
+                    && {
+                        // An explicit cast, as the conversion below is: not an implicit store.
+                        let outer_cast = self.in_explicit_cast;
+                        self.in_explicit_cast = true;
+                        let made = self.operator_conversion(code, ctp, &crate::data::I64);
+                        self.in_explicit_cast = outer_cast;
+                        made == Some(true)
+                    }
+                {
+                    let answer = self
+                        .conv_owned_result
+                        .take()
+                        .unwrap_or_else(|| crate::data::I64.clone());
+                    *ctp = self.width32_call_result(code, answer);
+                }
                 let src_base = ctp.base().clone();
                 let src_may_be_null = matches!(ctp, Type::Optional(_) | Type::Null);
-                let narrowing = Self::is_narrowing_int(&src_base, &tp);
+                // `@FR-I-Narrow-Opt` — the CHECKED forms (`as τ?`, `as τ ?? v`) ask the storage
+                // width too, the one pair range containment cannot see: `integer` → `i32`
+                // (`is_narrowing_int_store`), so `5000000000 as i32?` is null.  A bare `as i32`
+                // keeps the range test alone: it is the spellable cure other diagnostics name.
+                // `LOFT_NO_CHECKED_I32_CAST=1` checks the range alone in every form.
+                let checked_form = nullable_cast || self.lexer.peek_token("??");
+                let narrowing = Self::is_narrowing_int(&src_base, &tp)
+                    || (checked_form
+                        && !crate::keys::checked_i32_cast_off()
+                        && Self::is_narrowing_int_store(&src_base, &tp));
                 // `@FR-Op-Conv` — `x as text` of a non-text value FORMATS it, as `"{x}"` does,
                 // and a formatted text is never null (an absent value renders `null`), so the
                 // nullness refusal below has nothing to guard there.
@@ -7030,10 +7084,25 @@ impl Parser {
             );
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
-            let second_type =
+            let rhs_bracket = self.lexer.peek_token("[");
+            let mut second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, precedence + 1);
             if let Some(e) = outer_expected {
                 self.expected = e;
+            }
+            // `@FR-E-Eq` — `v == []`: an empty literal names no element type, so it takes the
+            // vector it is compared with, as an empty `if` arm takes its sibling's (loft#2407).
+            if is_eq
+                && rhs_bracket
+                && matches!(ctp.base(), Type::Vector(..))
+                && match second_code.unspan() {
+                    Value::Null => true,
+                    Value::Insert(items) => matches!(items.as_slice(), [Value::Null]),
+                    _ => false,
+                }
+            {
+                second_code = self.empty_vector_value(ctp);
+                second_type = ctp.without_deps();
             }
             self.eq_rhs_at = outer_rhs;
             self.known_var_or_type(&second_code, &second_pos);
@@ -7865,9 +7934,11 @@ impl Parser {
                 continue;
             }
             let var = self.vars.var(a.var_name());
+            let collection = self.vp_amp_collection(var); // @PLN236 census: counted only
             if var == u16::MAX
                 || self.vars.uses(var) == 0
-                || !matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _)))
+                || !(collection
+                    || matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _))))
                 || (self.data.def(self.context).returned_ref
                     && (self.data.def(self.context).returned_ref_param == var
                         || self.data.def_type(self.context) == crate::data::DefType::Generic))
@@ -7904,8 +7975,7 @@ impl Parser {
             // whole write, so `callee_param_whole_writes` — not `callee_param_reassigns`, which
             // asks what a callee displaces — answers for the callees.
             let mut reassigned = false;
-            let mut cache: std::collections::HashMap<u32, Vec<bool>> =
-                std::collections::HashMap::new();
+            let mut cache = std::collections::HashMap::<u32, Vec<bool>>::new();
             let body = &self.data.definitions[self.context as usize].code;
             let data = &self.data;
             body.walk(&mut |node| {
@@ -7948,6 +8018,9 @@ impl Parser {
                 continue;
             }
             self.lexer.to(self.vars.var_source(var));
+            if self.vp_amp_same(var, collection) {
+                continue;
+            }
             diagnostic!(
                 self.lexer,
                 Level::Advice,

@@ -287,7 +287,7 @@ fn bad_fn_prefix() {
 
 // @EXPECT_ERROR: Cannot modify const parameter
 fn bad_const(a: const integer) -> integer {
-  a = 1;
+  a += 1;
   a
 }
 

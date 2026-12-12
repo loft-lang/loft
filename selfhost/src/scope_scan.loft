@@ -15,6 +15,7 @@ use ir_pass_tree;
 use scope_variants;
 use own;
 use scope_fn;
+use vp_census;
 use scope_backings;
 use binds;
 use scope_scan_set;
@@ -202,6 +203,9 @@ pub struct Scopes {
   // buffers (`witness_buffer`, per witness).
   pub paired_witness: vector<integer>,
   pub literal_buffer: vector<integer>,
+  // `@FR-F-ParamRebind` — per heap parameter `p`, each buffer `b` its rebinds mint its store in,
+  // as `p * 65536 + b` (`param_mint_buffers`): reset where a closure build takes that store.
+  pub param_mint_buffers: vector<integer>,
   pub witness_buffer: vector<VarList>,
   pub minted_pairs: vector<integer>,
   // loft#1257 — the witness a lifted join's free compares against, and the loop depth a lift
@@ -211,6 +215,10 @@ pub struct Scopes {
   // loft#2648 — the further witnesses a lift's free compares against; the witnesses the next
   // `new_lift_var` takes (`inline_struct_return` sets them, `u16::MAX` for none).
   pub lift_extra_witnesses: vector<VarList>,
+  // @PLN239 P3 S5 — per lift, the variables whose store each leaf of its value is, known where
+  // `lift_leaves_known` holds 1 (`lift_store_leaves`).
+  pub lift_store_leaves: vector<VarList>,
+  pub lift_leaves_known: vector<integer>,
   pub pending_join_witness: integer,
   pub pending_extra_witnesses: vector<integer>,
   // loft#2319 — the lifts a call consumes, read back as null after it.
@@ -232,6 +240,9 @@ pub struct Scopes {
   pub literal_moves: vector<integer>,
   pub moved_local: integer,
   pub moved_av: integer,
+  // @PLN239 P3 S5 — (local, temp) pairs, flat: a temp whose store the local's bind takes, reset
+  // to the null sentinel behind that bind (`Scopes::moved_temps`).
+  pub moved_temps: vector<integer>,
   // The records a statement prefix releases, and the `_place` operand flag (`args.rs`).
   pub prefix_released: vector<integer>,
   pub place_operand: boolean,
@@ -264,6 +275,9 @@ pub struct Scopes {
   pub loop_refills: vector<VarList>,
   pub handle_views: vector<integer>,
   pub views_to_materialise: vector<integer>,
+  // @PLN236 value-or-place census: per variable, the census line a copy of it out of its
+  // container owes (`scope_view_walk::vp_census_table`), "" where it owes none.  Census only.
+  pub vp_views: vector<text> = [],
   pub materialise_buffers: vector<integer>,
   pub arm_projection_temps: vector<integer>,
   pub read_only_locals: vector<boolean>,
@@ -935,6 +949,25 @@ pub fn new_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
 // it; a lifted loft call that adopts its callee's minted store pairs the buffers it hands over.
 pub fn lift_set(s: Scopes, b: ir::Bundle, tmp: integer, value: ir::Node, f: ir::Function) -> ir::Node {
   unspanned = scope_fn::unspan(value);
+  // port: scan.rs — the stores the lift's leaves are, each a variable nothing rebinds before
+  // the lift ends: assigned once, or written only inside this value and the prologue.
+  sl = lift_store_leaves(b, unspanned, [], []);
+  bodies = b.data.definitions[s.d_nr]!.code;
+  if sl.v == 1 && len(bodies) > 0 {
+    body = bodies[0]!;
+    stable = true;
+    for x in sl.items {
+      if scope_fn::has(s.multi_assigned, x) && writes_of(b, unspanned, x) != writes_of(b, body, x) - prologue_reservations(body, x) {
+        stable = false;
+      }
+    }
+    if stable {
+      put(s.lift_leaves_known, tmp, 1);
+      for x in sl.items {
+        list_add(s.lift_store_leaves, tmp, x);
+      }
+    }
+  }
   match unspanned {
     NdBlock { block } => if block[0].name == "ncc" && get(s.lift_join_witness, tmp) < 0 && len(env_variable("LOFT_NO_NCC_LITERAL_WITNESS")) == 0 {
       accs = scope_inline_returns::ncc_fallback_holders(block[0].operators);
@@ -1094,6 +1127,7 @@ fn is_insert_call_tail(n: ir::Node) -> boolean {
 }
 
 // port: scan.rs fn scan_inner
+#long "inherited"
 pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ir::Node {
   // @PLN239 P4 S5 — a bound move's let-go (`scope_variants::LET_GO`): the local handed its store
   // to the callee and lets it go with a bare null, which releases nothing.  No re-init and no
@@ -1154,20 +1188,42 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       }
       // loft#2594 — the bind took the buffer's store (`literal_moves`): the buffer's slot is
       // reset to the null sentinel behind it, freeing nothing.
+      resets: vector<integer> = [];
       if s.moved_local >= 0 && s.moved_local == ov {
-        av = s.moved_av;
+        resets += [s.moved_av];
         s.moved_local = -1;
         s.moved_av = -1;
-        return ir::NdInsert { items: [set, ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: av }] }] };
       }
-      set
+      // The temps a bind of this local moved (`moved_temps`) are reset behind it too.
+      mv = mapped(s, ov);
+      kept: vector<integer> = [];
+      k = 0;
+      while k + 1 < len(s.moved_temps) {
+        local = s.moved_temps[k]!;
+        if local == ov || local == mv {
+          resets += [s.moved_temps[k + 1]!];
+        } else {
+          kept += [local, s.moved_temps[k + 1]!];
+        }
+        k += 2;
+      }
+      s.moved_temps = kept;
+      if len(resets) == 0 {
+        set
+      } else {
+        items: vector<ir::Node> = [set];
+        for av in resets {
+          items += [ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: av }] }];
+        }
+        ir::NdInsert { items: items }
+      }
     },
     NdLoop { block } => {
       lp = block[0];
       scope = enter_scope(s);
       s.loops += [scope];
       s.loop_refills += [VarList { v: scope, items: loop_body_refills(lp) }];
-      // #316 — a loop body executes repeatedly: any ownership entry the body touches is
+      // loft#316 — a loop body executes repeatedly: any ownership entry the body touches is
       // unreliable afterwards.  Keep only the entries the body left unchanged.
       owned_before = copy_ints(s.owned_refs);
       views_before = copy_ints(s.view_backing);
@@ -1243,7 +1299,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     NdInsert { items } => ir::NdInsert { items: [for x in items { scan(s, b, x, f) }] },
     NdDrop { inner } => {
       scanned = drop_span_peel(scan(s, b, inner, f));
-      // #490 — a discarded result that owns a fresh store is bound to a `__lift_N`.
+      // loft#490 — a discarded result that owns a fresh store is bound to a `__lift_N`.
       match scanned {
         NdInsert { items } => {
           k = len(items);
@@ -1269,7 +1325,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
     },
     NdIter { var: idx, create, next, init } => {
       sc = scan(s, b, create, f);
-      // #316 — `next`/`extra` execute once per iteration: drop any ownership entry they touch.
+      // loft#316 — `next`/`extra` execute once per iteration: drop any ownership entry they touch.
       owned_before = copy_ints(s.owned_refs);
       views_before = copy_ints(s.view_backing);
       backing_before = vlist_copy(s.construction_backing);
@@ -1317,6 +1373,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
 }
 
 // The `Value::Block` arm of `scan_inner`.
+#long "inherited"
 fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::Node {
   hoisted_ref = -1;
   k = len(bl.operators);
@@ -1444,7 +1501,12 @@ fn asks_minted_summary(b: ir::Bundle, value: ir::Node) -> boolean {
 }
 
 // The `Value::Call` arm of `scan_inner`.
+#long "inherited"
 fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> ir::Node {
+  slots_release = param_owner_slots_release(s, b, d_nr, args, f);
+  if slots_release != null {
+    return slots_release!;
+  }
   // loft#1510 / D-heap-4 — an IN-PLACE literal rebuild on a witnessed local: its hook runs
   // through the witness first, and the witness re-points at the rebuilt record after.
   if d_nr == s.ops.database && len(args) > 0 {
@@ -1495,6 +1557,37 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
         } else {
           ops += [ir::NdCall { def_nr: d_nr, args: [rec_arg, ir::NdInt { n: oh!.own }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] }];
         }
+        // A rebound parameter hands over the store it minted, never the caller's; a buffer it
+        // was bound from still names that store, and is reset so its next mint in a loop makes
+        // a fresh one.
+        if oh!.stash >= 0 {
+          w = oh!.stash;
+          hand: vector<ir::Node> = [
+            ir::NdCall { def_nr: d_nr, args: [rec_arg, ir::NdInt { n: oh!.own }, ir::NdVar { n: c_v }] },
+            scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: c_v }] })
+          ];
+          bufs: vector<integer> = [];
+          for pr in s.param_mint_buffers {
+            if mapped(s, pr / 65536) == c_v {
+              bm = mapped(s, pr % 65536);
+              if !scope_fn::has(bufs, bm) {
+                bufs += [bm];
+              }
+            }
+          }
+          for bb in scope_handles::sorted(bufs) {
+            hand += [ir::NdIf {
+              cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: bb }, ir::NdVar { n: c_v }] },
+              t: ir::NdNull,
+              f: scope_fn::v_set(bb, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
+            }];
+          }
+          ops += [ir::NdIf {
+            cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: c_v }, ir::NdVar { n: w }] },
+            t: ir::NdInsert { items: hand },
+            f: ir::NdNull
+          }];
+        }
         for h in oh!.temps {
           ops += [ir::NdIf {
             cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: h }, ir::NdVar { n: c_v }] },
@@ -1538,8 +1631,13 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
               return ir::NdNull;
             }
             c_v = mapped(s, c);
-            back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
             held = ir::NdCall { def_nr: g, args: [ir::NdVar { n: rec_v }, ir::NdInt { n: oh!.own }] };
+            // A parameter's owner slot was released before the record's mint
+            // (`param_owner_slots_release`), for a record and a collection capture alike.
+            if oh!.stash >= 0 {
+              return ir::NdNull;
+            }
+            back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
             return ir::NdIf {
               cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] },
               t: ir::NdCall { def_nr: s.ops.free_ref, args: [held] },
@@ -2043,7 +2141,11 @@ fn var_node(n: ir::Node) -> integer {
 pub struct OwnerHolders {
   pub own: integer,
   pub witness: integer,
-  pub temps: vector<integer>
+  pub temps: vector<integer>,
+  // `@FR-F-ParamRebind` — a rebound PARAMETER's entry stash (`rebind_orig`), -1 for none: it
+  // names the parameter's store the frame does NOT own.  A build hands the store the parameter
+  // minted to the owner slot and re-points the stash at it; a give-back points it at nothing.
+  pub stash: integer
 }
 
 // port: scan.rs fn record_field_pos — the byte position of `field` in record local `rec`'s
@@ -2086,7 +2188,18 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
     TyReference { n } => n,
     _ => -1
   };
-  if record < 0 || !scope_capture_adoption::owner_slot_takes(b, f, s.capture_build_backing, record, c) {
+  if record < 0 {
+    return null;
+  }
+  st = handed_param_stash(s, b, f, record, c);
+  if st >= 0 {
+    sp = record_field_pos(s, b, f, rec, "{scope_fn::name(f, c)}__own");
+    if sp < 0 {
+      return null;
+    }
+    return OwnerHolders { own: sp, witness: -1, temps: [], stash: st };
+  }
+  if !scope_capture_adoption::owner_slot_takes(b, f, s.capture_build_backing, record, c) {
     return null;
   }
   own_pos = record_field_pos(s, b, f, rec, "{scope_fn::name(f, c)}__own");
@@ -2114,5 +2227,307 @@ pub fn owner_slot_handoff(s: Scopes, b: ir::Bundle, f: ir::Function, rec: intege
   if w < 0 && len(temps) == 0 {
     return null;
   }
-  OwnerHolders { own: own_pos, witness: w, temps: temps }
+  OwnerHolders { own: own_pos, witness: w, temps: temps, stash: -1 }
+}
+
+// port: scan.rs fn param_owner_slots_release — `@FR-F-ParamRebind`, `@FR-L-CapOwn`: the mint
+// `OpDatabase(rec)` of a closure record whose owner slots take rebound parameters' stores,
+// preceded by the release of what a live record's slots hold — freed where the parameter moved
+// on (a stash naming it cleared), handed back to the frame where it still names it.  `null` for
+// any other call.
+fn param_owner_slots_release(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> ir::Node? {
+  if d_nr != s.ops.database || len(args) == 0 {
+    return null;
+  }
+  rec = var_node(args[0]!);
+  if rec < 0 {
+    return null;
+  }
+  rec_v = mapped(s, rec);
+  if !scope_fn::fn_label(f, rec_v).starts_with("___clos_") {
+    return null;
+  }
+  record = match scope_fn::base(scope_fn::tp(f, rec_v)) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  d = if record >= 0 { b.data.definitions[record] } else { null };
+  if d == null {
+    return null;
+  }
+  ops: vector<ir::Node> = [];
+  for a in d!.attributes {
+    if !a.name.ends_with("__own") {
+      continue;
+    }
+    c = scope_fn::var(f, a.name[0..len(a.name) - 5]);
+    if c < 0 {
+      continue;
+    }
+    oh = owner_slot_handoff(s, b, f, rec_v, c);
+    if oh == null || oh!.stash < 0 {
+      continue;
+    }
+    w = oh!.stash;
+    c_v = mapped(s, c);
+    held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: rec_v }, ir::NdInt { n: oh!.own }] };
+    clear = scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] });
+    release = ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] },
+      t: ir::NdInsert { items: [
+        ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: w }, held] }, t: ir::NdNull, f: clear },
+        ir::NdCall { def_nr: s.ops.free_ref, args: [held] }
+      ] },
+      f: clear
+    };
+    live = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: rec_v }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: rec_v }] } };
+    ops += [ir::NdIf { cond: live, t: release, f: ir::NdNull }];
+  }
+  if len(ops) == 0 {
+    return null;
+  }
+  call_args: vector<ir::Node> = [ir::NdVar { n: rec_v }];
+  for i in 1..len(args) {
+    call_args += [args[i]!];
+  }
+  ops += [ir::NdCall { def_nr: d_nr, args: call_args }];
+  ir::NdInsert { items: ops }
+}
+
+// port: scan.rs fn param_mint_buffers — `@FR-F-ParamRebind`: per heap parameter, the buffers its
+// rebinds mint its store in (a record literal's buffer, a vector literal's `__vdb_` backing), as
+// `p * 65536 + b`.  Read off the whole body before the scan.
+pub fn param_mint_buffers(f: ir::Function, get_field: integer, n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSet { var: p, inner: rhs } => if p >= 0 && scope_fn::is_argument(f, p) {
+      bb = match scope_fn::unspan(rhs) {
+        NdBlock { block } => if block[0].name == "Object" && len(block[0].operators) > 0 {
+          var_node(block[0].operators[len(block[0].operators) - 1]!)
+        } else { -1 },
+        NdCall { def_nr: g, args: ga } => if g == get_field && len(ga) > 0 && var_node(ga[0]!) >= 0 && scope_fn::fn_label(f, var_node(ga[0]!)).starts_with("__vdb_") {
+          var_node(ga[0]!)
+        } else { -1 },
+        _ => -1
+      };
+      if bb >= 0 && !scope_fn::has(out, p * 65536 + bb) {
+        out += [p * 65536 + bb];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    param_mint_buffers(f, get_field, c, out);
+  }
+}
+
+// port: scan.rs fn handed_param_stash — `@FR-F-ParamRebind` with `@FR-L-CapHeap`: the entry
+// stash of heap parameter `c` where a build of `record` hands it the store `c` minted, -1 for
+// none.  Not a parameter the function hands back, nor one whose capture slot the record adopts.
+// `LOFT_NO_CAPTURED_PARAM_HANDOVER=1` leaves the guards alone.
+fn handed_param_stash(s: Scopes, b: ir::Bundle, f: ir::Function, record: integer, c: integer) -> integer {
+  if env_variable("LOFT_NO_CAPTURED_PARAM_HANDOVER") != null || !scope_fn::is_argument(f, c) {
+    return -1;
+  }
+  stash = scope_fn::rebind_orig(f, c);
+  if stash < 0 {
+    return -1;
+  }
+  nm = scope_fn::name(f, c);
+  a = scope_capture_builds::attr(b, record, nm);
+  if a < 0 || scope_capture_builds::attr(b, record, "{nm}__own") < 0
+    || scope_fn::has(scope_fn::depend(b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid), c)
+    || scope_capture_adoption::record_adopts_capture(b, f, s.capture_build_backing, record, a) {
+    return -1;
+  }
+  stash
+}
+
+// port: scan.rs fn owner_slot_give_back — `@FR-L-CapKeep`, loft#2131: the statement that gives
+// the OWNER slot of record `rec` for capture `c` back to the frame's holder where the capture
+// still names the store it holds; run before every release of a live record that could have
+// adopted `c` through its owner slot.  `null` where the record has no owner slot for `c`.
+pub fn owner_slot_give_back(s: Scopes, b: ir::Bundle, f: ir::Function, rec: integer, c: integer) -> ir::Node? {
+  oh = owner_slot_handoff(s, b, f, rec, c);
+  if oh == null {
+    return null;
+  }
+  c_v = mapped(s, c);
+  held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }] };
+  live = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: rec }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: rec }] } };
+  sentinel = ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] };
+  clear_own = ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }, sentinel] };
+  if oh!.stash >= 0 {
+    // The parameter still names the store: the frame owns it again, so the stash names
+    // nothing.  It moved on: the record releases the store, and a stash naming it is cleared.
+    w = oh!.stash;
+    give = ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] },
+      t: ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: w }, held] }, t: ir::NdNull, f: scope_fn::v_set(w, sentinel) },
+      f: ir::NdInsert { items: [scope_fn::v_set(w, sentinel), clear_own] }
+    };
+    return ir::NdIf { cond: live, t: give, f: ir::NdNull };
+  }
+  back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
+  give_back = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] }, t: ir::NdNull, f: ir::NdInsert { items: [
+    scope_fn::v_set(back, held),
+    clear_own
+  ] } };
+  ir::NdIf { cond: live, t: give_back, f: ir::NdNull }
+}
+
+// port: scan.rs fn lift_store_leaves — the variables whose STORE each leaf of a lift's value is
+// (`v` 1 = known, 0 = a leaf that is anything else).  `lv`/`lr`: the variables assigned once in
+// an enclosing block of the value, and what each was assigned.
+pub fn lift_store_leaves(b: ir::Bundle, n: ir::Node, lv: vector<integer>, lr: vector<ir::Node>) -> VarList {
+  u = scope_fn::unspan(n);
+  if u is NdIf {
+    kids = binds::children(u);
+    a = lift_store_leaves(b, kids[1]!, lv, lr);
+    c = lift_store_leaves(b, kids[2]!, lv, lr);
+    if a.v == 1 && c.v == 1 {
+      return VarList { v: 1, items: a.items + c.items };
+    }
+    return VarList { v: 0, items: [] };
+  }
+  if u is NdBlock {
+    ops = binds::children(u);
+    nv = lv;
+    nr = lr;
+    twice: vector<integer> = [];
+    for op in ops {
+      o = scope_fn::unspan(op);
+      x = binds::var_named_here(o);
+      if o is NdSet && x != null {
+        if scope_fn::has(nv, x!) {
+          twice += [x!];
+        } else {
+          nv += [x!];
+          nr += [binds::children(o)[0]!];
+        }
+      }
+    }
+    kv: vector<integer> = [];
+    kr: vector<ir::Node> = [];
+    for i in 0..len(nv) {
+      if !scope_fn::has(twice, nv[i]) {
+        kv += [nv[i]];
+        kr += [nr[i]!];
+      }
+    }
+    t = block_tail(b, ops);
+    if t == null {
+      return VarList { v: 0, items: [] };
+    }
+    return lift_store_leaves(b, t!, kv, kr);
+  }
+  x = binds::var_named_here(u);
+  if u is NdVar && x != null {
+    for i in 0..len(lv) {
+      if lv[i] == x! && !(scope_fn::unspan(lr[i]!) is NdNull) {
+        return lift_store_leaves(b, lr[i]!, lv, lr);
+      }
+    }
+    return VarList { v: 1, items: [x!] };
+  }
+  if u is NdCall {
+    r = binds::projection_container_var(b, u);
+    if r == null {
+      return VarList { v: 0, items: [] };
+    }
+    for i in 0..len(lv) {
+      if lv[i] == r! {
+        return lift_store_leaves(b, lr[i]!, lv, lr);
+      }
+    }
+    return VarList { v: 1, items: [r!] };
+  }
+  VarList { v: 0, items: [] }
+}
+
+// A block's value: its last operator that is not a line mark or a scratch release.
+fn block_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
+  i = len(ops) - 1;
+  while i >= 0 {
+    o = scope_fn::unspan(ops[i]!);
+    skip = o is NdLine;
+    dn = match o { NdCall { def_nr } => def_nr, _ => -1 };
+    if dn >= 0 {
+      nm = b.data.definitions[dn]!.name;
+      skip = nm == "OpFreeText" || nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct";
+    }
+    if !skip {
+      return ops[i];
+    }
+    i -= 1;
+  }
+  null
+}
+
+// port: scan.rs fn writes_of — the `Set`s of `x` and the stores minted into its slot.
+fn writes_of(b: ir::Bundle, n: ir::Node, x: integer) -> integer {
+  c = 0;
+  u = scope_fn::unspan(n);
+  if u is NdSet && binds::var_named_here(u) == x {
+    c += 1;
+  }
+  dn = match u { NdCall { def_nr } => def_nr, _ => -1 };
+  if dn >= 0 && b.data.definitions[dn]!.name == "OpDatabase" {
+    a = binds::children(u)[0];
+    if a != null && scope_fn::unspan(a!) is NdVar && binds::var_named_here(scope_fn::unspan(a!)) == x {
+      c += 1;
+    }
+  }
+  for k in binds::children(n) {
+    c += writes_of(b, k, x);
+  }
+  c
+}
+
+// port: scan.rs fn prologue_reservations — the null `Set`s of `x` in the leading run of null
+// `Set`s that opens a function body.
+fn prologue_reservations(body: ir::Node, x: integer) -> integer {
+  u = scope_fn::unspan(body);
+  if !(u is NdBlock) {
+    return 0;
+  }
+  c = 0;
+  for op in binds::children(u) {
+    o = scope_fn::unspan(op);
+    if o is NdLine {
+      continue;
+    }
+    if !(o is NdSet) || !(scope_fn::unspan(binds::children(o)[0]!) is NdNull) {
+      return c;
+    }
+    if binds::var_named_here(o) == x {
+      c += 1;
+    }
+  }
+  c
+}
+
+// @PLN236 value-or-place census, `report_materialised_view`'s line: view `v`, copied out of its
+// container here, said as `disturbed-write:loopvar` for a loop's variable and
+// `disturbed-write:local` else, at the disturbing statement (`vp_views`' entry: function, file,
+// line, detail).
+pub fn vp_census_view(s: Scopes, f: ir::Function, v: integer) {
+  row = s.vp_views[v] ?? "";
+  if row == "" {
+    return;
+  }
+  parts = row.split('\t');
+  kind = if scope_fn::was_loop_var(f, v) { "disturbed-write:loopvar" } else { "disturbed-write:local" };
+  vp_census::report(kind, parts[0] ?? "", vp_census::author_spelling(scope_fn::name(f, v)), ir::Position { file: parts[1] ?? "", line: (parts[2] ?? "0") as integer ?? 0, pos: 0 }, parts[3] ?? "");
+}
+
+// A split variable inherits its original's census line with its materialise order.
+pub fn vp_census_copy(s: Scopes, ov: integer, nv: integer) {
+  row = s.vp_views[ov] ?? "";
+  if row == "" || nv < 0 {
+    return;
+  }
+  while len(s.vp_views) <= nv {
+    s.vp_views += [""];
+  }
+  s.vp_views[nv] = row;
 }

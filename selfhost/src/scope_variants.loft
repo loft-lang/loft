@@ -612,7 +612,7 @@ fn writes_slot_anywhere(b: ir::Bundle, n: ir::Node, slot: integer, skip_null_set
   if skip_call_ref && n is NdCallRef {
     skip = true;
   }
-  if !skip && ir_buffer_guards::writes_slot_here(b, n, slot, false) {
+  if !skip && binds::writes_slot_here(b, n, slot, false) {
     return true;
   }
   for c in scope_fn::children(n) {
@@ -672,7 +672,7 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
       return "the return may answer another parameter";
     }
   }
-  // `(F-ParamRebind)`: a callee that writes the parameter's slot stays shared.  A call through
+  // `@FR-F-ParamRebind`: a callee that writes the parameter's slot stays shared.  A call through
   // a fn-ref writes every slot a closure captured, so a fn-ref parameter no closure captured is
   // not reached that way.
   uncaptured = fn_ref && !scope_fn::is_captured(def.variables, p);
@@ -1271,7 +1271,7 @@ fn check_reads(fl: Flow, node: ir::Node, arrived: vector<integer>) {
   }
 }
 
-// `collect` with the candidate in place of every `(H-Move)` move: the candidate moves `t`, and
+// `collect` with the candidate in place of every `@FR-H-Move` move: the candidate moves `t`, and
 // every assignment refills its name.
 fn collect(fl: Flow, node: ir::Node, gr: Group) {
   moved: vector<integer> = [];

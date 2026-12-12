@@ -5,7 +5,7 @@
 // The bytecode writer in loft, a `yield` that hands its value to the consumer (@PLN91,
 // doc/claude/plans/91-self-host/rust-dependencies.md step 1): the port of
 // `coroutine_layout::yield_handed_over` and `yield_handed_temps` (`formal/coroutines.md`
-// `(G-Own)`, @FR-G-Own) and of the forgetting `State::generate_node`'s `Yield` arm writes.
+// `@FR-G-Own`) and of the forgetting `State::generate_node`'s `Yield` arm writes.
 // What an advance produces is the consumer's, so before it suspends the generator forgets
 // every compiler temp holding it: neither its tail nor its abandonment then releases what the
 // consumer owns.

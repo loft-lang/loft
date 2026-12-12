@@ -918,7 +918,23 @@ impl Scopes<'_> {
                                     || self.late_owners.contains(w)
                                     || self.lift_join_witness.contains_key(w))
                         });
-                    if let Some(&jw) = self.lift_join_witness.get(&v) {
+                    if let Some(hand) = super::capture_builds::exit_handover(
+                        data,
+                        self.database,
+                        function,
+                        &self.capture_build_backing,
+                        v,
+                    ) {
+                        // loft#2889, `@FR-L-CapOwn` — the store goes to the record the field
+                        // holds on the way out, which releases it once.
+                        ls.push(hand);
+                    } else if let Some(&jw) = self.lift_join_witness.get(&v)
+                        && self.lift_frees_nothing(v, jw, function)
+                    {
+                        // @PLN239 P3 S5 — every leaf of the lift's value IS a store one of the
+                        // guards below names, so each guard declines on every run: neither the
+                        // hook nor the free can fire.  `LOFT_NO_LIFT_LEAF_GUARDS=1` emits them.
+                    } else if let Some(&jw) = self.lift_join_witness.get(&v) {
                         // loft#1257 — free the lifted collection return only where it is NOT
                         // the caller's own store.  A `Join` is owned on one arm and a borrow
                         // on the other and they are the SAME call, so nothing static separates
@@ -2145,4 +2161,41 @@ fn work_ref_view_frees() -> bool {
 /// the re-free the store records must then report.
 fn rebound_adopter_disarm_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_ADOPTER_DISARM").is_some())
+}
+
+impl Scopes<'_> {
+    /// Is every leaf of lift `v`'s value a store its join free is guarded against — the join
+    /// witness `jw`, a view temporary, an extra witness (each a variable nothing rebinds
+    /// between the lift's bind and its end, `lift_set`'s `lift_store_leaves`)?  Then the
+    /// guards decline on every run and the free emits nothing.  Fallback: an unknown leaf
+    /// keeps the guards; so does a build whose hook runs unguarded.
+    fn lift_frees_nothing(&self, v: u16, jw: u16, function: &Function) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_NO_LIFT_LEAF_GUARDS").is_some())
+            || crate::env_once!(std::env::var_os("LOFT_NO_LIFT_WITNESS_HOOK_GUARD").is_some())
+        {
+            return false;
+        }
+        let Some(Some(leaves)) = self.lift_store_leaves.get(&v) else {
+            return false;
+        };
+        let mut guards: Vec<u16> = vec![jw];
+        if crate::keys::view_temp_scope_end_guard() {
+            guards.extend(
+                self.view_temps
+                    .get(&v)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|&t| t != v && t != jw && !function.is_skip_free(t)),
+            );
+        }
+        guards.extend(
+            self.lift_extra_witnesses
+                .get(&v)
+                .into_iter()
+                .flatten()
+                .copied(),
+        );
+        !leaves.is_empty() && leaves.iter().all(|l| guards.contains(l))
+    }
 }

@@ -175,7 +175,8 @@ fn walk(v: const CV) -> integer {
 }
 
 // A reader that writes its plain parameter after reading it.
-fn touch(m: CV, key: text) -> text {
+fn touch(m_in: CV, key: text) -> text {
+  m = m_in;
   r = pa_text(m, key);
   m = CInt { value: 3 };
   match m { CInt { value } => "{r}{value}", _ => r }
@@ -188,6 +189,7 @@ fn frame() -> vector<u8> { [162, 98, 111, 112, 101, 97, 112, 112, 108, 121, 97, 
 fn ok_of(f: vector<u8>) -> boolean { d = decode(f); d.ok }
 fn next_of(f: vector<u8>) -> integer { decode(f).next }
 
+#long "inherited"
 fn main() {
   m = frame();
 

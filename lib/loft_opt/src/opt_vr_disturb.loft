@@ -267,6 +267,7 @@ fn type_def_nr(t: ir::TypeT) -> integer {
 }
 
 // The producers of one body (`disturbed_param_places`), into `out` as `[v, f, depth, cause, span]`.
+#long "inherited"
 fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
   u = loop_shape::unspan(n);
   match u {

@@ -37,6 +37,8 @@ use ir_loop_buffer;
 use ir_complete_write;
 use ir_loop_record;
 use ir_lift_reuse;
+use ir_viewer_let_go;
+use ir_witness_null;
 use sidecars;
 use scope;
 use ir_pass_tree;
@@ -132,6 +134,8 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text) -> vect
   s15 = snap_codes(b, upto); ir_loop_buffer::rewrite_program(b); refresh_live(b, upto, sops, s15, non_node, false, ivs);
   ir_complete_write::rewrite_program(b);
   s16 = snap_codes(b, upto); ir_loop_record::rewrite_program(b); refresh_live(b, upto, sops, s16, non_node, false, ivs);
+  ir_viewer_let_go::rewrite_program(b);
+  ir_witness_null::rewrite_program(b);
   s17 = snap_codes(b, upto); ir_lift_reuse::rewrite_program(b); refresh_live(b, upto, sops, s17, non_node, false, ivs);
   sidecars::populate(b);
   rows = "";
@@ -159,7 +163,7 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // ledger_sites, arg_copy, value_record, leaf_inline, tail_self, zero_count, exp_pow,
   // ctor_literal, stream, quiet_log, forward_walk, same_read, self_replace, in_range, single_use, discharge_into,
   // fill_loop, keyed_entry, elem_first, text_len, loop_buffer, complete_write, loop_record,
-  // lift_reuse.
+  // viewer_let_go, witness_null, lift_reuse.
   // A closure record's borrowed capture laid out as the borrowed pointer shape.
   ir_capture_ownership::rewrite_program(b);
   // `@FR-F-ParamText` — a store-viewing text argument keeps its copy only where the call can
@@ -196,7 +200,7 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
   // would be written.
   ir_quiet_log::rewrite_program(b);
-  // (R-BoundedNest)'s reduction is its loop kernel's call: after `ir_stream`, whose walker clause
+  // (`@FR-R-BoundedNest`)'s reduction is its loop kernel's call: after `ir_stream`, whose walker clause
   // copies a function's walk, and before the forward walk reshapes walks.
   scope_loop_kernel::rewrite_program(b);
   // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
@@ -230,6 +234,11 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // `@FR-R-LoopRecord` — a record local minted by a literal inside a loop keeps its store
   // across the passes.
   ir_loop_record::rewrite_program(b);
+  // @PLN239 P3 S5 — a lift viewer's let-go ahead of a rebind that frees nothing it displaces
+  // guards nothing; asked of `re_bind` on the closed program.
+  ir_viewer_let_go::rewrite_program(b);
+  // @PLN239 P3 S5 — a witness release where the witness holds nothing on every path.
+  ir_witness_null::rewrite_program(b);
   // `@FR-R-LiftReuse` — the scalar lifts of different top-level statements share their
   // variables.  Last: it renumbers variables the passes above name.
   ir_lift_reuse::rewrite_program(b);

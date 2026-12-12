@@ -3743,6 +3743,35 @@ pub fn field_write_release() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_FIELD_WRITE_RELEASE"))
 }
 
+/// loft#2889, `@FR-L-CapOwn` — a fn field's reset compares the record it displaces with the
+/// frame's own builds of its type, by identity, and leaves an own build's captures to the
+/// frame.  A build in a field of a struct the frame hands to a call is left out of that
+/// comparison: the callee may have freed the record and minted another at its place.
+/// `LOFT_NO_HANDED_BUILD_IDENTITY=1` compares them all, and the callee's captures leak.
+#[must_use]
+pub fn handed_build_identity() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_BUILD_IDENTITY").is_some())
+}
+
+/// loft#2889, `@FR-L-CapOwn` — does a frame that hands a struct it returns (or was handed) to a
+/// call keep the stores its fn-field closure captured, and at their release hand each to the
+/// `<capture>__exit` slot of the record the field holds then?  `LOFT_NO_EXIT_CAPTURE_HANDOVER=1`
+/// lets the record built in the field adopt them: a callee that writes the field again frees a
+/// store the frame still reads.
+#[must_use]
+pub fn exit_capture_handover() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_EXIT_CAPTURE_HANDOVER").is_some())
+}
+
+/// loft#2886, `@FR-L-CapOwn` — does a fn field's union closure record give each frame that
+/// writes a lambda into the field slots of its own?  `LOFT_NO_FRAME_CAPTURE_SLOTS=1` shares a
+/// slot by name across frames: one frame's borrow verdict then holds for every frame, and a
+/// local the other frame owns leaks or is read after its release.
+#[must_use]
+pub fn frame_capture_slots() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_CAPTURE_SLOTS").is_some())
+}
+
 /// loft#2885, `@FR-L-CapOwn` — does a closure record built in a fn field of a struct the frame
 /// hands to a call BORROW its captures?  `LOFT_NO_HANDED_HOST_BORROW=1` lets it adopt them: the
 /// callee that writes the field again then frees a store the frame still reads.
@@ -3972,6 +4001,14 @@ pub fn c_own_tuple_member_bind() -> bool {
     *ON.get_or_init(|| env_set("LOFT_C_OWN_TUPLE_MEMBER_BIND"))
 }
 
+/// `LOFT_C_OWN_ELEMENT_COPY=1` — the C writer copies a projection into a rebound record local on
+/// its own test again, not only where `bind_lowering::re_bind` decides the copy (`R2d`).
+#[must_use]
+pub fn c_own_element_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_C_OWN_ELEMENT_COPY"))
+}
+
 /// `LOFT_NO_STASHED_JOIN=1` — a reassignment whose displaced free is stashed (a nullable local,
 /// or a value that reads it) deep-copies a join call's answer again instead of joining it at run
 /// time (`bind_lowering`'s R1 arm; @PLN220's A/B).
@@ -3995,6 +4032,68 @@ pub fn discharge_block_join() -> bool {
 pub fn tail_jump_frees_buffer() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_TAIL_JUMP_FREES_BUFFER"))
+}
+
+/// `LOFT_NO_VALUE_CAPTURE_COPY=1` — a value-struct capture the closure does not write is shared
+/// with the variable again, as every heap capture is, instead of copied into the closure record
+/// at its creation (`Parser::capture_storage`, `@FR-L-CapScalar`).
+#[must_use]
+pub fn value_capture_copy_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_VALUE_CAPTURE_COPY"))
+}
+
+/// `LOFT_NO_RELEASE_AFTER_CASCADE=1` — the frame end's releases of a pass-confined record go
+/// between its cascade and its free again (`rebound_captures::release_confined_at_end`), so the
+/// cascade placed before the free runs a second time.  The `@FR-L-CapOwn` defect's switch.
+#[must_use]
+pub fn release_after_cascade_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_RELEASE_AFTER_CASCADE"))
+}
+
+/// `LOFT_NO_CHECKED_I32_CAST=1` — `as i32?` and `as i32 ?? v` of a 64-bit integer check the
+/// range alone, which `integer` shares with `i32`, so they never answer null
+/// (`Parser::handle_operator`'s `as`, `@FR-I-Narrow-Opt`).
+#[must_use]
+pub fn checked_i32_cast_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CHECKED_I32_CAST"))
+}
+
+/// `LOFT_NO_CONVERSION_NARROW=1` — `x as σ` of a user type into a narrowed integer finds no
+/// conversion, as before C26 (`Parser::handle_operator`'s `as`, `@FR-Op-Conv`).
+#[must_use]
+pub fn conversion_narrow_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CONVERSION_NARROW"))
+}
+
+/// `LOFT_NO_CAPTURED_RETURN_COPY=1` — a returned record local a closure captures is still
+/// renamed onto the return buffer (`Parser::classify_ret_promotion`,
+/// `@FR-O-Buffer`).
+#[must_use]
+pub fn captured_return_copy_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_RETURN_COPY"))
+}
+
+/// `LOFT_NO_CAPTURED_PARAM_HANDOVER=1` — a closure build hands a rebound heap parameter's
+/// store to no owner slot, and the parameter's guards keep releasing it
+/// (`Scopes::owner_slot_handoff`, `@FR-F-ParamRebind`).
+#[must_use]
+pub fn captured_param_handover_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_PARAM_HANDOVER"))
+}
+
+/// `LOFT_NO_VALUE_CAPTURE_SHARE=1` — every value-struct capture no closure writes keeps the
+/// copy the build takes, even where nothing can change the variable after it
+/// (`Parser::share_unchanged_value_captures`).
+#[must_use]
+pub fn value_capture_share_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_VALUE_CAPTURE_SHARE"))
 }
 
 /// `LOFT_NO_LIFT_TEMP_VIEW=1` — a bind of a value a freeing `__lift_N` temporary holds is read as

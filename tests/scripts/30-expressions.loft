@@ -110,7 +110,8 @@ enum ExState {
   ExHalt,
 }
 
-fn first(s: ExState, c: integer) -> integer {
+fn first(s_in: ExState, c: integer) -> integer {
+  s = s_in;
   if s == ExStart { s = ExOngoing; } else if c > 10 { s = ExHalt; }
   second(s, c)
 }

@@ -47,6 +47,8 @@ list_files() {
   { find src -type f -name '*.rs'
     find default -type f -name '*.loft'
     find tools/indexer tools/features -type f -name '*.loft' -not -path '*/.loft/*'
+    # The loft-in-loft port (@PLN246 P1): the compiler again, in loft.
+    find selfhost/src lib/loft_*/src -type f -name '*.loft' -not -path '*/.loft/*'
   } 2>/dev/null | sort -u
 }
 

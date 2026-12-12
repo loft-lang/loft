@@ -1476,6 +1476,10 @@ pub struct Parser {
     /// when the block is its iterable and walks the items without the vector.
     pub(crate) literal_walk: Option<(Value, Vec<Value>, Type)>,
     pub(crate) last_range_till: Option<Value>,
+    /// The source `parse_in_range` read last: `None` when it was no range, `Some(true)` for
+    /// `a..` before a loop's body, which counts on until the body leaves, `Some(false)` for any
+    /// other range.  Read by the coding standard's census only.
+    pub(crate) last_range_open: Option<bool>,
     /// The default arms of the `??`s built last, each with the type it SYNTHESISED before it
     /// was brought to the coalesce's type.  A store whose value is a `??` checks its default
     /// against the slot (`range_guard_inside_discharge`), and a `u8` field read lowers to an
@@ -1555,6 +1559,13 @@ pub struct Parser {
     pub_taken: bool,
     /// C23-R10 — the definition being parsed was marked `#test`; `parse_function` takes it.
     test_mark: bool,
+    /// @PLN244 — the deviation markers above the definition being parsed, and where the
+    /// first stood; `parse_function` takes them, and one left over is refused.
+    routine_marks: Vec<crate::data::RoutineMark>,
+    routine_marks_at: Option<crate::lexer::Position>,
+    /// @PLN244 — a marker read at a statement's start, which the `for` or `while` after it
+    /// takes (`expression_inner`).
+    pending_loop_mark: Option<crate::data::LoopMarkKind>,
     /// every (for_source, lib_source, ImportSpec) pair that
     /// `apply_pending_imports` applied during this parse pass.  Retained so
     /// that `resolve_deferred_unknowns` can re-apply them with overwrite
@@ -1734,6 +1745,10 @@ pub struct Parser {
     /// the first point that has the ENCLOSING variable table back and can ask whether the
     /// captured name is a parameter (loft#1281).
     pub(crate) rebound_captures: std::collections::HashMap<u32, Vec<String>>,
+    /// @PLN236 value-or-place census: `(lambda, name, is "=", where)` for each `=` / `⊕=` on a
+    /// captured name, judged at the lambda's exit (`vp_closure_census`).  Empty unless
+    /// `LOFT_VP_CENSUS` is on.
+    pub(crate) vp_capture_assigns: Vec<(u32, String, bool, Position)>,
     /// Accumulates captured variable names and types during lambda body parsing.
     /// Reset at the start of each lambda; read after parsing to synthesize the closure record.
     pub(crate) captured_names: Vec<(String, Type)>,
@@ -1757,6 +1772,17 @@ pub struct Parser {
     /// different type ([`Parser::unite_field_closure_records`]).  Read through
     /// [`Parser::capture_attr`].
     pub(crate) capture_alias: std::collections::HashMap<(u32, String), String>,
+    /// loft#2886, `@FR-L-CapOwn` — the function each capturing lambda is written in (its
+    /// FRAME: the body that builds its closure record), recorded on pass 1.
+    pub(crate) lambda_frames: std::collections::HashMap<u32, u32>,
+    /// loft#2886 — `(union record, slot)` → the frame whose lambdas fill that slot.  A slot of a
+    /// fn field's union record belongs to ONE frame ([`Parser::merge_closure_attrs`]).
+    pub(crate) union_slot_frames: std::collections::HashMap<(u32, String), u32>,
+    /// `@FR-L-CapScalar` — definition → the value-struct captures written in it: by its own
+    /// body when it is a lambda, or by a lambda nested in it that captures the name through it
+    /// ([`Parser::note_value_capture_writes`]).  A value struct the closure does not write is
+    /// stored inline in its record ([`Parser::capture_storage`]).
+    pub(crate) value_capture_writes: std::collections::HashMap<u32, Vec<String>>,
     /// Variable number of the __closure parameter inside a lambda body (second pass).
     /// `u16::MAX` when not inside a capturing lambda.
     pub(crate) closure_param: u16,
@@ -1916,6 +1942,11 @@ pub struct Parser {
     pub(crate) assign_target_discounted: u16,
     /// Whether the route lowering that `=` already took its target's mention back from `uses`.
     pub(crate) assign_target_taken: bool,
+    /// `@FR-Op-Compound` (VP-Q1, ruling QR): the parameters a body writes with `⊕=`, keyed
+    /// (function, attribute index) to the operator spelled, marked on the first pass so a call
+    /// met before its callee's body still knows them.  A variant-typed place handed to such a
+    /// struct-enum parameter is refused at the call (`refuse_variant_for_compound_param`).
+    pub(crate) compound_place_params: std::collections::HashMap<(u32, usize), String>,
     /// The value of the last `=` parsed was spelled with a `&` (`rhs_link` in
     /// `parse_assign_op_inner`).  At a `&` record link, no `&` means the write goes THROUGH
     /// the link (`@FR-B-Ref-Write`), so the lints count it as a read of the binding.
@@ -2326,6 +2357,7 @@ mod closure_flow;
 mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
 mod compare;
+mod compound_place;
 mod condition_facts;
 mod contract;
 mod convert;
@@ -2349,6 +2381,7 @@ mod monomorph;
 mod nullable_slots;
 mod packages;
 mod parallel;
+mod param_assign;
 mod passes;
 mod place_values;
 mod places;
@@ -2361,6 +2394,7 @@ mod suggest;
 mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
+mod vp_census;
 mod walk_follow;
 mod walk_holder;
 pub(crate) mod walk_position;
@@ -2664,6 +2698,7 @@ impl Parser {
             last_range_from: None,
             literal_walk: None,
             last_range_till: None,
+            last_range_open: None,
             coalesce_defaults: Vec::new(),
             block_path: Vec::new(),
             pending_loop_binders: Vec::new(),
@@ -2732,6 +2767,9 @@ impl Parser {
             use_public: false,
             pub_taken: false,
             test_mark: false,
+            routine_marks: Vec::new(),
+            routine_marks_at: None,
+            pending_loop_mark: None,
             applied_imports: Vec::new(),
             width_decided: std::collections::BTreeSet::new(),
             machine_types: false,
@@ -2760,10 +2798,14 @@ impl Parser {
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
             rebound_captures: std::collections::HashMap::new(),
+            vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             closure_shared_vectors: std::collections::HashMap::new(),
             capture_alias: std::collections::HashMap::new(),
+            lambda_frames: std::collections::HashMap::new(),
+            union_slot_frames: std::collections::HashMap::new(),
+            value_capture_writes: std::collections::HashMap::new(),
             fn_lambdas: std::collections::HashMap::new(),
             closure_param: u16::MAX,
             cur_type_vars: Vec::new(),
@@ -2805,6 +2847,7 @@ impl Parser {
             assign_target_discounted: u16::MAX,
             assign_rhs_link: false,
             assign_target_taken: false,
+            compound_place_params: std::collections::HashMap::new(),
             is_capture_bindings: Vec::new(),
             is_neg_captures: Vec::new(),
             is_neg_capture_bindings: Vec::new(),
@@ -3081,8 +3124,9 @@ impl Parser {
                 break;
             }
             match self.lexer.has_identifier().as_deref() {
-                // C23-R10: `#test` marks the definition below it, so the directives end there.
-                Some("test") => {
+                // C23-R10: `#test` marks the definition below it, so the directives end there;
+                // so does a deviation marker (@PLN244).
+                Some("test" | "recursive" | "long" | "unmeasured" | "allocates") => {
                     self.lexer.revert(at);
                     break;
                 }
@@ -3127,6 +3171,149 @@ impl Parser {
                     break;
                 }
             }
+        }
+    }
+
+    /// The marks before a definition, in any order: `#test` (answered `true`) and the
+    /// deviation markers (@PLN244, kept in `routine_marks`).  Anything else is left where it is.
+    fn read_definition_marks(&mut self) -> bool {
+        let mut test = false;
+        loop {
+            if self.has_test_mark() {
+                test = true;
+            } else if !self.has_routine_mark() {
+                return test;
+            }
+        }
+    }
+
+    /// `@FR-F-Mark` (@C199) — `#recursive [unbounded] "<why>"`, `#long
+    /// "<why>"`, `#unmeasured "<why>"` or `#allocates "<why>"` before a definition: consumed and
+    /// kept.  The reason is the marker's point, so one without text is refused.
+    fn has_routine_mark(&mut self) -> bool {
+        if !self.lexer.peek_token("#") {
+            return false;
+        }
+        let at = self.lexer.link();
+        let pos = *self.lexer.peek_pos();
+        self.lexer.has_token("#");
+        let word = self.lexer.has_identifier();
+        let Some(word @ ("recursive" | "long" | "unmeasured" | "allocates")) = word.as_deref()
+        else {
+            self.lexer.revert(at);
+            return false;
+        };
+        let word = word.to_string();
+        let mut unbounded = false;
+        if word == "recursive" {
+            let l = self.lexer.link();
+            if self.lexer.has_identifier().as_deref() == Some("unbounded") {
+                unbounded = true;
+            } else {
+                self.lexer.revert(l);
+            }
+        }
+        let why = self.marker_reason(&word, &pos);
+        let mark = match word.as_str() {
+            "recursive" => crate::data::RoutineMark::Recursive { unbounded, why },
+            "long" => crate::data::RoutineMark::Long(why),
+            "unmeasured" => crate::data::RoutineMark::Unmeasured(why),
+            _ => crate::data::RoutineMark::Allocates(why),
+        };
+        self.routine_marks_at.get_or_insert(pos);
+        self.routine_marks.push(mark);
+        true
+    }
+
+    /// The reason a marker carries: a non-empty string after it.  Refused naming the form when
+    /// it is missing or empty; the marker still counts, so nothing after it cascades.
+    pub(crate) fn marker_reason(&mut self, word: &str, at: &crate::lexer::Position) -> String {
+        let text = self.lexer.has_cstring().unwrap_or_default();
+        if text.trim().is_empty() {
+            let what = match word {
+                "recursive" => "what bounds the depth",
+                "long" => "why it is one routine",
+                "unmeasured" => "why measuring it is unnecessary",
+                "allocates" => "what keeps that safe",
+                "ends" => "what ends the loop",
+                _ => "why it runs until something outside stops it",
+            };
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`#{word}` says {what}, as a text after it: `#{word} \"<{what}>\"`"
+            );
+        }
+        text
+    }
+
+    /// `@FR-F-Mark` (@C199) — a marker at a statement's start: `#ends "<why>"`, `#bound <expression>` or
+    /// `#endless "<why>"`, standing above the `for` or `while` that takes it.  Anything else
+    /// after a `#` is left where it is.
+    pub(crate) fn has_loop_mark(&mut self) -> bool {
+        if !self.lexer.peek_token("#") {
+            return false;
+        }
+        let at = self.lexer.link();
+        let pos = *self.lexer.peek_pos();
+        self.lexer.has_token("#");
+        let kind = match self.lexer.has_identifier().as_deref() {
+            Some("ends") => crate::data::LoopMarkKind::Ends(self.marker_reason("ends", &pos)),
+            Some("endless") => {
+                crate::data::LoopMarkKind::Endless(self.marker_reason("endless", &pos))
+            }
+            Some("bound") => {
+                let mut v = Value::Null;
+                self.expression(&mut v);
+                crate::data::LoopMarkKind::Bound(v)
+            }
+            Some(other) => {
+                let other = other.to_string();
+                diagnostic_at!(
+                    self.lexer,
+                    &pos,
+                    Level::Error,
+                    "Unknown marker '#{other}': a loop takes '#ends \"<why>\"', '#bound \
+                     <expression>' or '#endless \"<why>\"'"
+                );
+                let _ = self.lexer.has_cstring();
+                return true;
+            }
+            None => {
+                self.lexer.revert(at);
+                return false;
+            }
+        };
+        if !self.lexer.peek_token("for") && !self.lexer.peek_token("while") {
+            diagnostic_at!(
+                self.lexer,
+                &pos,
+                Level::Error,
+                "this marker speaks for a loop: write it on the line before its `for` or `while`"
+            );
+            return true;
+        }
+        self.pending_loop_mark = Some(kind);
+        true
+    }
+
+    /// The coding standard's census (`crate::cs_census`): `marked` when the loop whose keyword
+    /// is on `line` carries a loop marker (`@FR-F-Mark` keeps it at that keyword); empty otherwise.
+    pub(crate) fn loop_mark_detail(&self, line: u32) -> String {
+        if self.context == u32::MAX {
+            return String::new();
+        }
+        let marked = self
+            .data
+            .def(self.context)
+            .loop_marks
+            .iter()
+            .any(|m| m.at.line == line);
+        if marked {
+            "marked".to_string()
+        } else {
+            String::new()
         }
     }
 
@@ -3651,9 +3838,9 @@ impl Parser {
         self.line = 0;
         loop {
             let mark_at = *self.lexer.peek_pos();
-            let marked = self.has_test_mark();
+            let marked = self.read_definition_marks();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
-            self.test_mark = marked || self.has_test_mark();
+            self.test_mark = self.read_definition_marks() || marked;
             let before = self.data.definitions();
             let adopted_before = self.data.adopted_stub_count();
             if self.lexer.diagnostics().level() == Level::Fatal
@@ -3666,6 +3853,17 @@ impl Parser {
                     && !self.parse_constant())
             {
                 break;
+            }
+            // @PLN244 — the same for a deviation marker.
+            if !self.routine_marks.is_empty() {
+                let at = self.routine_marks_at.take().unwrap_or(mark_at);
+                self.routine_marks.clear();
+                diagnostic_at!(
+                    self.lexer,
+                    &at,
+                    Level::Error,
+                    "this marker speaks for a routine: write it on the line before `fn name(…)`"
+                );
             }
             // C23-R10 — `parse_function` took the mark; one still here marked something else.
             if std::mem::take(&mut self.test_mark) {

@@ -80,6 +80,7 @@ fn after_reassign() -> S {
   v
 }
 
+#long "inherited"
 pub fn test() {
   // c1 — the target: the result is field-read where it is made.
   c1 = 0;

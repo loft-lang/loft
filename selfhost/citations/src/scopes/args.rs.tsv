@@ -1,0 +1,4 @@
+uncarried	35
+port	selfhost/src/scope.loft
+port	selfhost/src/scope_args.loft
+port	selfhost/src/scope_scan.loft

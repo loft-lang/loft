@@ -64,7 +64,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
             for group in adopters.values_mut() {
                 group.retain(|&(local, record, a)| {
                     let c = function.var(crate::variables::VarName::written(
-                        &super::capture_builds::capture_name(data, record, a),
+                        &super::capture_builds::capture_name(data, function, record, a),
                     ));
                     let stays = !record_store_leaves_frame(data, function, d_nr, local)
                         && !delivered.contains(&local);
@@ -222,8 +222,20 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
                         .map(|(r, _)| r)
                         .collect()
                 };
+            // loft#2889 — the record locals built in a fn field of a struct this frame hands to a
+            // call: the callee may free that record and mint another at its place, so the local
+            // does not name the field's record by identity.
+            let handed: HashSet<u16> = if crate::keys::handed_build_identity() {
+                field_host_builds(data, vars, &code)
+                    .into_iter()
+                    .filter(|b| b.handed)
+                    .map(|b| b.record_local)
+                    .collect()
+            } else {
+                HashSet::default()
+            };
             patch_statement_lists(&mut code, &mut |list| {
-                ops.patch(list, data, vars, database, &plain);
+                ops.patch(list, data, vars, database, &plain, &handed);
             });
         }
         data.definitions[d as usize].code = code;
@@ -264,6 +276,7 @@ impl ReleaseOps {
         vars: &Function,
         database: &crate::database::Stores,
         plain: &HashSet<u16>,
+        handed: &HashSet<u16>,
     ) {
         let owes = list.iter().any(|op| {
             self.owed(data, vars, op).is_some() || Self::old_record(op, data, vars).is_some()
@@ -281,7 +294,7 @@ impl ReleaseOps {
                     Value::Call(c, vec![Value::Var(t)]),
                     Value::Null,
                 );
-                let placed = self.unless_own_build(t, cascade, vars);
+                let placed = self.unless_own_build(t, cascade, vars, handed);
                 // Placed once, as the free side's cascade is: a warm load restores the code
                 // this pass already patched and runs the pass over it again, and a second copy
                 // found its own build's record local emptied by the first, so it cascaded the
@@ -381,7 +394,19 @@ impl ReleaseOps {
     /// record local is emptied — the record it named is about to be cleared, and an empty one
     /// is what tells the frame's release it is the one.  Any other displaced record cascades.
     /// The record's own bytes are freed by the reset's clear either way.
-    fn unless_own_build(&self, t: u16, cascade: Value, vars: &Function) -> Value {
+    ///
+    /// A record built in a fn field of a struct the frame hands to a call (`handed`) is left
+    /// out: the callee may have freed it and minted another at the same place, which the stale
+    /// local would match, so the callee's captures would never be released.  Such a record
+    /// borrows every capture (`handed_host_records`), so its own cascade releases nothing the
+    /// frame still releases.
+    fn unless_own_build(
+        &self,
+        t: u16,
+        cascade: Value,
+        vars: &Function,
+        handed: &HashSet<u16>,
+    ) -> Value {
         if self.eq_ref == u32::MAX || self.null_ref == u32::MAX {
             return cascade;
         }
@@ -392,6 +417,7 @@ impl ReleaseOps {
         (0..vars.count())
             .filter(|&w| {
                 super::capture_builds::is_record_local(vars, w)
+                    && !handed.contains(&w)
                     && matches!(vars.tp(w).base(), Type::Reference(x, _) if *x == r)
             })
             .fold(cascade, |rest, w| {
@@ -748,10 +774,10 @@ fn strip_borrowed_capture_walk(
 /// (`Parser::add_capture_owner_slots`)?  Its store is the caller's until a take-over moves it
 /// into the slot, so its elements' walk belongs under that slot (`strip_borrowed_capture_walk`).
 fn vector_param_with_owner_slot(data: &Data, function: &Function, record: u32, a: usize) -> bool {
-    let name = data.attr_name(record, a);
-    if data.attr(record, &format!("{name}__own")) == usize::MAX {
+    if data.attr(record, &format!("{}__own", data.attr_name(record, a))) == usize::MAX {
         return false;
     }
+    let name = super::capture_builds::capture_name(data, function, record, a);
     let v = function.var(crate::variables::VarName::written(&name));
     v != u16::MAX
         && function.is_argument(v)
@@ -947,7 +973,7 @@ fn subtree_builds_record(n: &Value, r: u16) -> bool {
 /// The fallback is `false`, which is the conservative direction: an exclusive pair reported as
 /// coexisting keeps today's single-owner behaviour, while a coexisting pair reported as exclusive
 /// would double-free.
-fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
+pub(super) fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
     let mut found = false;
     body.walk(&mut |n| {
         if found {
@@ -1076,10 +1102,16 @@ pub(super) fn capture_store_adopters(
             if united
                 && !builds.adopted.get(&v).is_some_and(|caps| {
                     caps.iter().any(|(c, _)| {
-                        function.name(*c) == super::capture_builds::capture_name(data, record, a)
+                        function.name(*c)
+                            == super::capture_builds::capture_name(data, function, record, a)
                     })
                 })
             {
+                continue;
+            }
+            // loft#2889 — an EXIT slot is always the record's: only the frame's release writes
+            // it (`exit_handover`), and a slot nobody wrote is null.
+            if data.attr_name(record, a).ends_with("__exit") {
                 continue;
             }
             // loft#2131, `@FR-L-CapOwn` — an OWNER slot is the record's when its capture is
@@ -1175,7 +1207,7 @@ pub(super) fn per_run_capture_owners(
     let (adopters, _) = capture_store_adopters(data, function, builds);
     for group in adopters.values() {
         let holds = |&(_, record, a): &(u16, u32, usize)| {
-            let attr = super::capture_builds::capture_name(data, record, a);
+            let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
                 || builds
                     .backing
@@ -1193,7 +1225,7 @@ pub(super) fn per_run_capture_owners(
         .values()
         .flat_map(|g| g.iter().copied())
         .filter(|&(_, record, a)| {
-            let attr = super::capture_builds::capture_name(data, record, a);
+            let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
                 || builds
                     .backing
@@ -1301,7 +1333,7 @@ pub(super) fn owning_record_locals(
         let mut locals = Vec::new();
         for owner in owners {
             let (local, record, a) = group[owner];
-            let attr = super::capture_builds::capture_name(data, record, a);
+            let attr = super::capture_builds::capture_name(data, function, record, a);
             if attr == name
                 || arg_name.as_deref() == Some(attr.as_str())
                 || builds
@@ -1355,7 +1387,7 @@ pub(super) fn shared_slot_keeps_frame_release(
             && !group_leaver_is_per_run(data, function, d_nr, group)
             && shared_owner_slot(group, adoption_owner_index(data, function, d_nr, group))
             && group.iter().any(|&(_, record, a)| {
-                let attr = super::capture_builds::capture_name(data, record, a);
+                let attr = super::capture_builds::capture_name(data, function, record, a);
                 attr == name
                     || builds
                         .backing
@@ -1391,7 +1423,7 @@ fn adopted_store_key(
         (u32::from(record_local) << 16) | (a as u32 & 0xFFFF),
     );
     let capture = function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, record, a),
+        &super::capture_builds::capture_name(data, function, record, a),
     ));
     // `@FR-L-CapOne` — a capture the loop re-assigns still names ONE store between two of its
     // assignments, on every pass: two records built there (`h.f`, `h.g` over `v`) coexist and
@@ -1588,10 +1620,44 @@ pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32
 /// the locals it captured, so it must borrow them.  A host the frame returns, or one that is
 /// itself an argument, is left out: its record leaves with it and takes the release over.
 pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value) -> HashSet<u32> {
+    field_host_builds(data, function, code)
+        .into_iter()
+        .filter(|b| b.handed && !b.leaves)
+        .filter_map(|b| match function.tp(b.record_local).base() {
+            Type::Reference(r, _) => Some(*r),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One closure record built in a fn field of a local struct.
+pub(crate) struct HandedBuild {
+    /// The `___clos_N` local the build fills.
+    pub(crate) record_local: u16,
+    /// The struct the field is in.
+    pub(crate) host: u16,
+    /// Does the frame pass the host to a function?
+    pub(crate) handed: bool,
+    /// The field's place, `OpGetField(host, …)`, as the build reads it.
+    pub(crate) field: Value,
+    /// The field's record type, as `OpChildRec` names it.
+    pub(crate) tp: u16,
+    /// Does the host leave the frame — its answer, or an argument?
+    pub(crate) leaves: bool,
+}
+
+/// loft#2885, loft#2889 — every closure record this frame builds IN a fn field of a struct,
+/// with whether the frame passes the struct to a function and whether it leaves the frame
+/// ([`handed_host_records`] keeps the handed hosts that stay).
+pub(crate) fn field_host_builds(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> Vec<HandedBuild> {
     let child_rec = data.def_nr("OpChildRec");
     let get_field = data.def_nr("OpGetField");
     let copy_record = data.def_nr("OpCopyRecord");
-    let mut host_of: Vec<(u16, u16)> = Vec::new();
+    let mut host_of: Vec<(u16, u16, Value, u16)> = Vec::new();
     let mut handed: HashSet<u16> = HashSet::default();
     // A struct literal nested in another is built in a temporary and copied into its field
     // (`OpCopyRecord({…; tmp}, o.h, _)`): the copy's record lives in `o`, so the temporary is
@@ -1605,8 +1671,9 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
                 && let Some(Value::Call(g, gargs)) = args.first().map(Value::unspan)
                 && *g == get_field
                 && let Some(h) = gargs.first().and_then(Value::base_var)
+                && let Some(Value::Int(tp)) = args.get(1).map(Value::unspan)
             {
-                host_of.push((*w, h));
+                host_of.push((*w, h, args[0].clone(), *tp as u16));
             }
         }
         Value::Call(d, args) if *d == copy_record && args.len() > 1 => {
@@ -1627,7 +1694,7 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
         _ => {}
     });
     if host_of.is_empty() {
-        return HashSet::default();
+        return Vec::new();
     }
     if let Some(tail) = last_non_free_result(std::slice::from_ref(code), data) {
         collect_return_sources(tail, data, &mut sources);
@@ -1646,10 +1713,13 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
     }
     host_of
         .into_iter()
-        .filter(|&(_, h)| handed.contains(&h) && !function.is_argument(h) && !sources.contains(&h))
-        .filter_map(|(w, _)| match function.tp(w).base() {
-            Type::Reference(r, _) => Some(*r),
-            _ => None,
+        .map(|(w, h, field, tp)| HandedBuild {
+            record_local: w,
+            host: h,
+            handed: handed.contains(&h),
+            field,
+            tp,
+            leaves: function.is_argument(h) || sources.contains(&h),
         })
         .collect()
 }
@@ -1967,9 +2037,10 @@ pub(super) fn owner_slot_takes(
     c: u16,
 ) -> bool {
     let name = function.name(c);
-    let a = data.attr(record, name);
+    let a = super::capture_builds::capture_slot(data, function, record, name);
     a != usize::MAX
-        && data.attr(record, &format!("{name}__own")) != usize::MAX
+        && super::capture_builds::capture_slot(data, function, record, &format!("{name}__own"))
+            != usize::MAX
         && (function.owner_witness(c).is_some()
             || !join_arm_holders(function, builds, c).is_empty())
         && !record_adopts_capture(data, function, builds, record, a)
@@ -2035,7 +2106,7 @@ pub(super) fn record_adopts_capture(
         return false;
     }
     let v = function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, record, a),
+        &super::capture_builds::capture_name(data, function, record, a),
     ));
     // An unresolvable name defaults to BORROW: an unfreed store is a leak the
     // store checker reports, while an extra free silently corrupts a caller.

@@ -941,6 +941,20 @@ pub fn check_version(required: &str, current: &str) -> VersionCheck {
 /// Parse one predicate: an optional operator prefix followed by a version.  A
 /// leading non-digit that is not a recognised operator (`^`, `garbage`) is
 /// malformed — not a bare version — so unsupported syntax rejects loudly.
+/// Whether every loft a `required` constraint admits is at least `version`: its lower bound
+/// (`>=`, `>` or `=`) reaches it.  A constraint with no lower bound, or one that does not parse,
+/// does not, so a caller asking "can this package use what `version` brought?" hears no.
+#[must_use]
+pub fn floor_reaches(required: &str, version: &str) -> bool {
+    let Some(v) = parse_version(version) else {
+        return false;
+    };
+    required
+        .split(',')
+        .filter_map(|p| parse_predicate(p.trim()).ok())
+        .any(|p| matches!(p.op, VersionOp::Ge | VersionOp::Gt | VersionOp::Eq) && p.ver >= v)
+}
+
 fn parse_predicate(s: &str) -> Result<Predicate, String> {
     if s.is_empty() {
         return Err("empty version predicate (a stray comma?)".to_string());
@@ -1423,6 +1437,25 @@ mod tests {
         );
         let floor = format!(">={}.{}.0", parts[0], parts[1]);
         assert_eq!(check_version(&floor, v), VersionCheck::Satisfied, "{v}");
+    }
+
+    #[test]
+    fn a_floor_reaches_a_version_through_its_lower_bound() {
+        let at = "2026.12.20261212";
+        assert!(floor_reaches(">=2026.12.20261212", at));
+        assert!(floor_reaches(">=2027.1", at));
+        assert!(floor_reaches("2027", at), "a bare version is a lower bound");
+        assert!(floor_reaches(">=2026.12.20261212, <2028", at));
+        assert!(!floor_reaches(">=2026.12.20261211", at));
+        assert!(!floor_reaches(">=0.8", at));
+        assert!(
+            !floor_reaches("<2028", at),
+            "no lower bound reaches nothing"
+        );
+        assert!(
+            !floor_reaches(">=x.y", at),
+            "a malformed bound reaches nothing"
+        );
     }
 
     #[test]

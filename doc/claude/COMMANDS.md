@@ -108,6 +108,10 @@ make rewrite-census                      # which REWRITES still fire where they 
                                          #   and writer, and so does a rule applied by another set of
                                          #   phases (`scripts/rule_phases.py`); seconds, exact, in `make ci`
                                          #   and on the PR.  `-bless` records a deliberate decline
+scripts/port_citations.py check|table|file <rs>  # what the PORT cites against the Rust file it
+                                         #   answers for (@PLN246): one register per Rust file in
+                                         #   `selfhost/citations/`, its pinned count still to judge;
+                                         #   in the hygiene test.  `pin` lowers a pin after a batch
 make alloc-census                        # what each bench routine asks of the OS HEAP once warm
                                          #   against `bench/portal/alloc_steady.tsv`, and that table
                                          #   against `origin/main`'s (BASE=<ref>): a routine that calls

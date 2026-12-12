@@ -63,6 +63,7 @@ pub fn body_end(e: el::El, body: integer) -> integer {
 
 // `inferred`: a short lambda's first pass, whose result is read off its body — Rust's `ref_return`
 // meets it while that result is still unknown, and asks nothing.
+#long "inherited"
 pub fn report(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end_tok: integer, inferred: boolean = false) {
   if inferred {
     return;
@@ -422,6 +423,7 @@ fn b(x: boolean) -> text {
 }
 
 // `classify_ret_promotion_inner`, rung by rung in Rust's order (the order is load-bearing).
+#long "inherited"
 pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, transitive: boolean, dep: vector<integer>, ctx: Ctx) -> Verdict {
   n = el_vars::name_of(vars, v);
   // (`@FR-B-Name`: a compiler prefix is asked of the label; lookups and messages read `n`.)
@@ -461,6 +463,11 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
       return says("SkipCaptured", -1);
     }
   }
+  // `@FR-L-CapHeap` with `@FR-O-Buffer` — a record local a closure built here captures is
+  // copied into the buffer, never renamed onto it.
+  if !(el_types::base(ctx.ret) is TyVector) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null && vars.cap_names.contains(n) && buf_attr >= 0 {
+    return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: false }}", buf_attr);
+  }
   reassigned = el_ex_copy::child_allocs(e, vars, code, v) >= 2;
   if reassigned && !(!is_work_ref && ctx.is_plain_fn && ctx.site == BLOCK_TAIL && el_types::base(ctx.ret) is TyVector) {
     return says("SkipReassigned", -1);
@@ -476,7 +483,7 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   }
   vector_ret = el_types::base(ctx.ret) is TyVector;
   bound_already = buf_attr >= 0 && dep.contains(buf_attr);
-  // #425 — the return value is a field of this candidate (`return d.value`): renaming `d` would
+  // loft#425 — the return value is a field of this candidate (`return d.value`): renaming `d` would
   // hand the container to the caller.  (The A1b subject is not carried.)
   returns_own_field = own_field_base(e, vars, code, ctx) == v;
   // A vector local bound to a branch join, rebound from a call into its own buffer inside a
@@ -1021,6 +1028,7 @@ fn call_result_deps(e: el::El, call: ir::Node) -> vector<integer> {
 
 // ---- Step 4: `classify_reference_delivery` at a record result's body tail -------------------
 
+#long "inherited"
 fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end_tok: integer, ctx: Ctx, dep: vector<integer>) {
   // (A tuple result is no record delivery: its boxed `__tuple<…>` record has its own road.)
   rd = record_def(e, ctx.ret);

@@ -255,7 +255,7 @@ def main():
             print(f"\nUNCLASSIFIED: {kind} {ia} (met with {wa} ×{n}) has no entry in C_EXPECTED")
         if differ or unknown:
             print(f"\nFAIL: {len(differ)} store-relevant disagreement(s), {len(unknown)} "
-                  "unclassified arm(s) — STORE_RECORDS.md § The lowering census")
+                  "unclassified arm(s) — STORE_RECORDS_LOWERING.md § The lowering census")
             return 1
         print("\nok: the two writers decide the same store effect at every paired assignment")
     return 0

@@ -38,7 +38,8 @@
 <pre><code><span class="kw">struct</span> <span class="en">OptDb</span> {
   map: <span class="ty"><a href="stdlib-collections.html">sorted</a></span> &lt; <span class="en">OptElm</span>[key] &gt;
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="adding-elements">Adding Elements</h2>
 <p>You initialise a sorted collection the same way as a vector. The elements are automatically placed in the right position as you add them.</p>
 <pre><code>  db = <span class="en">Db</span> {map: [
@@ -235,6 +236,7 @@ struct OptDb {
 
 // @FTR-037 — a `sorted` collection keeps its order as records arrive, descending on a
 // `-key`, and answers a lookup by that key
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Adding Elements
   // You initialise a sorted collection the same way as a vector.

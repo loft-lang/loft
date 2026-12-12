@@ -14,6 +14,7 @@ use opt_lease;
 use opt_vr_layout;
 use scope_args;
 use scope_fn;
+use scope_capture_adoption;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -226,12 +227,25 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if twice_c != null {
     add_finding(r, "copied-lease", UMAX, "`{var_name(r, twice_c!)}` is a copy the code generator makes of `{var_name(r, v)}`'s value, which owns a droppable and declares no OpCopy, and {r.b.data.definitions[d]!.name} runs its drop hook on `{var_name(r, v)}` too: one value, two drops");
   }
+  // The cascade of the record a fn field's rewrite displaces (`___oldrec_N`, read in place from
+  // its host) releases a record the host no longer holds: no drop of the host's store.
+  dvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  displaced = false;
+  if v >= 0 && v < len(dvars) && scope_capture_adoption::strip_underscores(dvars[v]!.name).starts_with("oldrec") && !env_on("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP") {
+    cd = match binds::base(dvars[v]!.type_def[0] ?? ir::TyVoid) {
+      TyReference { n, dep: _ } => n,
+      _ => -1,
+    };
+    displaced = cd >= 0 && cd < len(r.b.data.definitions) && ir::def_label(r.b.data.definitions[cd]!).starts_with("__closure_");
+  }
   for sk in stores_of(state_pts(st, v)) {
     if unless_w != null {
       st.dropped_unless = iset_add(st.dropped_unless, pair_u16(sk, unless_w!));
     } else {
       st.dropped = iset_add(st.dropped, sk);
-      st.dropped_must = iset_add(st.dropped_must, sk);
+      if !displaced {
+        st.dropped_must = iset_add(st.dropped_must, sk);
+      }
     }
   }
   f = r.b.data.definitions[r.d_nr]!.variables;
@@ -298,6 +312,7 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}` is released by OpFreeRef without its drop hook: the resource leaks");
 }
 
+#long "inherited"
 fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
   st = clone_state(st_in);
   hook_skipped(r, d, args, st);
@@ -511,6 +526,7 @@ pub struct PreCallRes {
 }
 
 // Handles everything in `Run::call` BEFORE argument evaluation (`call.rs:553..975`).
+#long "inherited"
 pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, st_in: State) -> PreCallRes {
   st = clone_state(st_in);
   if d < 0 || d >= len(r.b.data.definitions) {
@@ -993,6 +1009,21 @@ fn returned_has_heap_dep(t: ir::TypeT) -> boolean {
   }
 }
 
+// port: call.rs fn stale_identity — loft#2889, `@FR-L-CapOwn`: an identity test (`OpEqRef`,
+// `OpNeRef`) of a record local a callee may have released by writing its fn field again.
+pub fn stale_identity(r: Run, s: State, nm: text, args: vector<ir::Node>) {
+  if len(s.stale_records) == 0 || (nm != "OpEqRef" && nm != "OpNeRef") || env_on("LOFT_RECORDS_NO_STALE_IDENTITY") {
+    return;
+  }
+  for i in 0..len(args) {
+    w = first_var(args, i);
+    if w != null && iset_has(s.stale_records, w!) {
+      add_finding(r, "leak", UMAX, "`{var_name(r, w!)}` is compared by identity after a call that writes its fn field again may have released its record: a record minted in its place matches it, and what that record captured is never released");
+      return;
+    }
+  }
+}
+
 // port: call.rs fn call_field_rewrites — loft#2885, `@FR-L-CapOwn` at the call: a callee that
 // writes a fn field of its struct parameter `i` again releases the record that field held by its
 // cascade.  A record this frame built in a field of the struct it passes there ends with it, and
@@ -1017,6 +1048,7 @@ fn call_field_rewrites(r: Run, s: State, d: integer, args: vector<ir::Node>) {
     }
     count = len(r.b.data.definitions[r.d_nr]!.variables.variables);
     for w in built {
+      s.stale_records = iset_add(s.stale_records, w);
       end_slots(r, s, w, "its cascade");
       // A store the record took over is the frame's no longer, so `end_slots` passed it by; the
       // cascade in the callee ends it under every variable here that still names it.
@@ -1183,6 +1215,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
 }
 
 // Handles everything in `Run::call` AFTER argument evaluation (`call.rs:1014..1811`).
+#long "inherited"
 pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>, vals: vector<Val>, s_in: State) -> StepOut {
   s = clone_state(s_in);
   def = r.b.data.definitions[d]!;
@@ -1456,6 +1489,10 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
           s.stores = stores_put(s.stores, ni);
         }
       }
+      hand_on_var(s, first_var(args, 2), v2);
+    } else if wv == null && !env_on("LOFT_RECORDS_NO_EXIT_SLOT_HAND") && owning_field_record_slot(r, args[0]!, off) {
+      // `@FR-L-CapOwn` (loft#2889) — a store the frame hands, at its release, to the slot of the
+      // record its fn field holds: that record releases it.
       hand_on_var(s, first_var(args, 2), v2);
     } else {
       f_me = r.b.data.definitions[r.d_nr]!.variables;

@@ -69,6 +69,7 @@ fn i980_takes(t: text) -> integer { len(t) }
 
 fn i980_anon() -> I980Node { Anon { k: 7 } }
 
+#long "inherited"
 fn main() {
   // ── The reproducer, read half ───────────────────────────────────────────────────
   a: I980Node = Anon { k: 7 };

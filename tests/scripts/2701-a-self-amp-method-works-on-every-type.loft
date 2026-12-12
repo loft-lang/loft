@@ -136,6 +136,7 @@ fn reset_copy<T: Resettable>(x: T) -> T {
   x
 }
 
+#long "inherited"
 fn main() {
   // 1. integer local, field lvalue, vector element lvalue, and `&` forwarding.
   n = 10;

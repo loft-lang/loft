@@ -1,0 +1,11 @@
+diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
+--- a/src/parser/vectors.rs
++++ b/src/parser/vectors.rs
+@@ -3972,6 +3972,7 @@
+     pub(crate) fn capture_storage(&mut self, lambda_d_nr: u32, name: &str, tp: &Type) -> Type {
+         if let Type::Reference(d, _) = tp.base()
+             && !crate::keys::value_capture_copy_off()
++            && false
+             && self.data.is_value_struct(*d)
+             && !self
+                 .value_capture_writes

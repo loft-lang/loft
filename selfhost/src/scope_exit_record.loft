@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/exit_record.rs` transcribed: `(R-ExitVector)`'s RECORD clause, a local record
+// @PLN91 — `src/exit_record.rs` transcribed: `@FR-R-ExitVector`'s RECORD clause, a local record
 // returned inside the exit literal is built in its field of the return buffer.  Its mint becomes
 // the buffer's guard, the local bound to the field's place (`OpGetField`) and a release of what
 // the place held (`OpClear`); the exit's copy and the local's frees go, and the local is typed a
@@ -115,7 +115,7 @@ fn apply(code: ir::Node, f: ir::Function, plans: vector<Plan>, rb: integer, guar
     out = drop_sites(out, p.local, ops);
   }
   // Each local is now a VIEW of the buffer's field, never an owner: typed so, a bind of the
-  // place is no copy (B-View-Base) and no exit releases it.
+  // place is no copy (`@FR-B-View-Base`) and no exit releases it.
   for p in plans {
     // Bound first: a vector literal stored through `f.variables[p.local]` is built in place,
     // its destination cleared before the call inside it reads the old type.

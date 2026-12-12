@@ -197,6 +197,7 @@ fn reaches(b: ir::Bundle, reached: vector<boolean>, name: text) -> boolean {
 // `unit_defines` for a unit that reaches no library needing a define of its own: one thread,
 // the call-depth cap.  A reached function that would add a define refuses
 // the unit, naming it.
+#long "inherited"
 fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, refused: &text) -> text {
   fold = false;
   json_tree = false;
@@ -405,6 +406,7 @@ pub fn assemble(b: ir::Bundle, root: integer, head: text, names: text, max_depth
 }
 
 // `emit_unit_for` for one or more roots (`[main]` or `tests`).
+#long "inherited"
 pub fn assemble_roots(b: ir::Bundle, roots_in: vector<integer>, head: text, names: text, max_depth: integer) -> Assembled {
   x = new_cx(b);
   why = "";
@@ -541,6 +543,7 @@ fn def_named(b: ir::Bundle, name: text) -> integer {
 
 // `src/c/reflect.rs` — build `loft_rtypes[]`, `loft_rnone` and `loft_rlay` directly from `b.types`
 // when the front end (`run_front --emit-image`) did not pre-bake `b.reflect`.
+#long "inherited"
 fn reflect_table(b: ir::Bundle) -> text {
   ts = b.types;
   ti = types::named(ts, "TypeInfo") ?? -1;

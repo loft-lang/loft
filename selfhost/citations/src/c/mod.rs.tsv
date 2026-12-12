@@ -1,0 +1,15 @@
+uncarried	40
+port	lib/loft_cgen/src/cgen.loft
+port	lib/loft_cgen/src/cgen_clibs.loft
+port	lib/loft_cgen/src/cgen_fn.loft
+port	lib/loft_cgen/src/cgen_inputs.loft
+port	lib/loft_cgen/src/cgen_names.loft
+port	lib/loft_cgen/src/cgen_store.loft
+port	lib/loft_cgen/src/cgen_tables.loft
+port	lib/loft_cgen/src/cgen_unit.loft
+port	lib/loft_cgen/src/cgen_value.loft
+port	lib/loft_cgen/src/cgen_w.loft
+port	lib/loft_ir/src/types.loft
+port	lib/loft_opt/src/cgen_natives.loft
+port	lib/loft_opt/src/cgen_types.loft
+registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc

@@ -67,9 +67,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                ((H-Copy-Lease)), and `operator lit(self: T, s: text)` / `operator
                hole_<kind>(self: T, v: τ)` with each piece of a format string aimed at `T`.  None
                is called by name (Op-Name); `drop`, `copy`, `lit` and `hole_<kind>` stay free as
-               ordinary names beside them.  `fn OpDrop` and `fn OpCopy` on `self` are no hooks:
-               they are refused, naming the `operator` to write; a method `fn lit` /
-               `fn hole_<kind>` is an ordinary method (C23-R1).
+               ordinary names beside them.  `T` is the type `self` names: a type of the same
+               name in another source has only its own hooks.  `fn OpDrop` and `fn OpCopy` on
+               `self` are no hooks: they are refused, naming the `operator` to write; a method
+               `fn lit` / `fn hole_<kind>` is an ordinary method (C23-R1).
 
   (Op-Left)    `a ⊕ b` calls the method of the LEFT operand's type, chosen among that name's
                members by the right operand's type as the call `a.m(b)` chooses (Disp-Select).
@@ -91,8 +92,16 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                a nullable operand — and an operand of nullable type is discharged, and warned
                about, exactly as the same argument of `a.m(b)` is.
 
-  (Op-Compound) `a ⊕= b` for ⊕ in `+ - * / %` is `a = a.m(b)` for ⊕'s method m, on any place — a
-               variable, a field, an element — with the place read once.
+  (Op-Compound) `a ⊕= b` for ⊕ in `+ - * / %` composes `a.m(b)` for ⊕'s method m, with the place
+               read once, and writes the answer INTO the place `a` stands for — a local, a
+               field, an element, or the place a shared name was handed (a record parameter, a
+               loop variable, a pattern capture): it never rebinds that name, so the caller's
+               record takes the answer.  The place keeps its key fields: a record a collection
+               keys on is written under the key it holds (Col-Assign).  Through an absent name
+               it is no step: the operator is not called and the name stays absent
+               (H-WriteNull).  A place typed as one variant is not handed to a struct-enum
+               parameter written so: the answer may be another variant, which that place
+               cannot hold, and the call is refused as a `&` parameter refuses it.
 
   (Op-Eq)      `==` and `!=` are (E-Eq), structural, on every type at every depth, and no type
                defines them: `operator equals` is refused at the definition, naming the cure — a
@@ -119,7 +128,12 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                `date_time`; an all-capital run is one word, `HTTPRequest` → `http_request`; a
                digit stays with the word before it, `Vec2` → `vec2`), and the definition answers
                exactly T.  T is one of the six base types or a non-generic struct or enum; a
-               generic instance and a narrowed integer have no `to_` name.  The one exception to
+               generic instance and a narrowed integer have no `to_` name.  `x as σ` into a
+               narrowed integer σ (a regime file's `integer`, an `i32`, a `u8`, a `limit`) is
+               `operator to_integer(x)`, the conversion to the 64-bit integer, crossing at the
+               file's width (W-Call), then narrowed as (I-Narrow) narrows any integer: a bare
+               `as σ` is refused where the value may not fit, `as σ?` and `as σ ?? v` are
+               checked.  A regime file declares that conversion `-> i64`.  The one exception to
                (Op-Home): a conversion INTO a type of this source may take a foreign `self`
                (`operator to_date_time(self: text) -> DateTime`), so no two packages claim one
                conversion.  `x as text` of a value that is not a text IS `"{x}"` — (F-Render), or

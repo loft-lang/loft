@@ -255,6 +255,8 @@ impl Run<'_> {
             }
             Value::Set(x, val) => {
                 let mut st = st;
+                // A local written again names a record of its own from here.
+                st.stale_records.remove(x);
                 let mints_before = if st.shapes.active() {
                     st.mints.0.clone()
                 } else {

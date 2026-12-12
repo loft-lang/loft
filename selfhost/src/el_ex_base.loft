@@ -27,7 +27,7 @@ pub struct Ex {
 }
 
 // The untyped `[]` (no element type anywhere): a present vector, so `true` wherever it is a
-// truth (`(E-Truthy)`, `if []`, `[] && b`, `!([])`, `assert([])`).
+// truth (`@FR-E-Truthy`, `if []`, `[] && b`, `!([])`, `assert([])`).
 pub fn untyped_empty(x: Ex) -> boolean {
   el_types::is_unknown(x.tp) && match el_ir::unspan(x.code) {
     NdInsert { items } => len(items) == 1 && match items[0]! { NdNull => true, _ => false },
@@ -402,7 +402,7 @@ pub fn op_builds(e: el::El, op: ir::Node, v: integer) -> boolean {
   }
 }
 
-// `Parser::wrap_value_text_dest` (@PLN10): a call of a text-dest native (or of a native or
+// `Parser::wrap_value_text_dest`: a call of a text-dest native (or of a native or
 // C binding answering text) in VALUE position gets a `__work_p2_N` destination of its own —
 // the call stored into it in a "synth text dest" block answering it — so its result lives in a
 // freed temp.  A call that is itself the value a `Set` stores, or the text an `OpAppendText`
@@ -1269,6 +1269,7 @@ pub fn slot_takes_min(k: text) -> boolean {
 // `Parser::get_val` of field `a` of record `d` at `r`: a collection or record field is the place
 // itself (`OpGetField` with the field's store type), a plain field its read.  Null where the
 // field's type is refused.
+#long "inherited"
 pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
   def = el::def(e, d);
   if el_types::is_open_instance(e, d) || def.def_type == el::DT_TYPE_TEMPLATE || (def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && (el_types::is_open_instance(e, def.parent) || el::def(e, def.parent).def_type == el::DT_TYPE_TEMPLATE)) {
@@ -1831,7 +1832,7 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
     }
   }
   // The type's own method, in its nullability spellings, taking this receiver; a program's
-  // `fn Op…` is never a bound's operator (`@FR-Op-Std`, C132).
+  // `fn Op…` is never a bound's operator (`@FR-Op-Std`, @C132).
   for key in ["t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}"] {
     m = el::def_nr(e, key);
     if m >= 0 && receives(e, m, tn) {
@@ -3275,6 +3276,7 @@ pub fn stored_row(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
+#long "inherited"
 pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, appended: boolean = false) -> VecRows? {
   if t is TyTuple {
     return tuple_vector_rows(e, t, lit, declared);
@@ -3853,7 +3855,7 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
   }
-  // `(C-Never)`: an operand that never arrives (a local bound to a diverging value, read in the
+  // `@FR-C-Never`: an operand that never arrives (a local bound to a diverging value, read in the
   // statements after it that no run reaches) makes the operation never arrive either.
   for t in types {
     if t is TyNever {
@@ -4057,7 +4059,7 @@ struct BxAssign {
   val: ir::Node,
 }
 
-// `(R-Place)`'s admission result for "the buffer IS the place": the caller's hidden buffer
+// `@FR-R-Place`'s admission result for "the buffer IS the place": the caller's hidden buffer
 // variable `vr` and whether an exit may answer a store the caller never owns (`foreign`).
 pub struct PlaceBuf {
   pub vr: integer,
@@ -4081,7 +4083,7 @@ fn has_null_ref_sentinel(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
-// `Parser::place_buffer_of` (src/parser/expressions.rs): `(R-Place)`'s admission for "the buffer
+// `Parser::place_buffer_of` (src/parser/expressions.rs): `@FR-R-Place`'s admission for "the buffer
 // IS the place", shared by `h.v = f(…)` and `H { v: f(…) }`.
 pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node) -> PlaceBuf? {
   if e.first_pass || (env_variable("LOFT_NO_BUFFER_IS_PLACE") ?? "0") != "0" {
@@ -4115,7 +4117,7 @@ pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::No
   }
 }
 
-// `Parser::place_answer_copy` (src/parser/expressions.rs): `(R-Place)`'s foreign-exit clause —
+// `Parser::place_answer_copy` (src/parser/expressions.rs): `@FR-R-Place`'s foreign-exit clause —
 // the call handed the place, then its answer copied in when the exit taken answered another store.
 pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node, vr: integer, elem_tp: ir::Node) -> vector<ir::Node> {
   tp = el_types::with_deps(el_vars::tp(vars, vr), [vr]);
@@ -4442,7 +4444,7 @@ fn vector_frame_release(e: el::El, vars: el_vars::Vars, vec: ir::Node, elm: ir::
 }
 
 // `Parser::keyed_frame_release` (loft#1601): walk every record of keyed collection `coll` and
-// release only the generator frames its records hold (`(H-Drop-Not)`).
+// release only the generator frames its records hold (`@FR-H-Drop-Not`).
 pub fn keyed_frame_release(e: el::El, vars: el_vars::Vars, coll: ir::Node, coll_tp0: ir::TypeT, ops: vector<ir::Node>) -> boolean {
   ct = el_types::without_deps(el_types::base(coll_tp0));
   content = el_types::keyed_elem(ct);

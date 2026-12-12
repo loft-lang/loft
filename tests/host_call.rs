@@ -237,6 +237,42 @@ fn formatter_glues_a_postfix_discharge_beside_closure_bars() {
     assert_eq!(out, Value::Text(want.into()));
 }
 
+/// `@FR-Op-Order` — the three-way comparison `<=>` is one token and is spaced as any binary
+/// operator, written glued or not.  Split into `<=` and `>` it is `a <= > b`, which does not
+/// compile; `<=` and a comparison's `<` `>` beside it keep their own spacing.
+///
+/// @falsified-at: a3dc35cb2 — by hand on that build: `loft fmt` wrote `self.cents <= > other.cents`
+/// and `o = a <= > b`.
+#[test]
+fn formatter_keeps_the_three_way_comparison_one_token() {
+    let src = fa::read_to_string("tools/fmt/whole.loft").expect("formatter source");
+    let mut p = Program::from_source(&src).expect("formatter compiles");
+    let input = "operator compare(self: Cash, other: Cash) -> Ordering { self.cents <=> other.cents }\nfn f(a: integer, b: integer) -> boolean {\n  o = a<=>b;\n  a <= b && a < b && b > a\n}\n";
+    let want = "operator compare(self: Cash, other: Cash) -> Ordering { self.cents <=> other.cents }\nfn f(a: integer, b: integer) -> boolean {\n  o = a <=> b;\n  a <= b && a < b && b > a\n}\n";
+    let out = p
+        .call("format", &[Value::Text(input.into())])
+        .expect("format runs");
+    assert_eq!(out, Value::Text(want.into()));
+}
+
+/// A function's own type variables hug its name and its parameter list (`fn first<T>(v: …)`),
+/// bounds and nested generics included.  A function's name is lower case, so it is no generic
+/// head: the angle after it read as a comparison (`fn first < T > (v: …)`).  A comparison in
+/// the body keeps its spaces.
+///
+/// @falsified-at: a3dc35cb2 — by hand on that build: `loft fmt` wrote `fn first < T > (v: …)`.
+#[test]
+fn formatter_keeps_a_function_s_type_variables_tight() {
+    let src = fa::read_to_string("tools/fmt/whole.loft").expect("formatter source");
+    let mut p = Program::from_source(&src).expect("formatter compiles");
+    let input = "fn first < T > (v: vector<vector<T>>) -> T? {\n  v[0][0]\n}\nfn diff<T: Subtractable>(a: T, b: T) -> boolean {\n  a<b\n}\n";
+    let want = "fn first<T>(v: vector<vector<T>>) -> T? {\n  v[0][0]\n}\nfn diff<T: Subtractable>(a: T, b: T) -> boolean {\n  a < b\n}\n";
+    let out = p
+        .call("format", &[Value::Text(input.into())])
+        .expect("format runs");
+    assert_eq!(out, Value::Text(want.into()));
+}
+
 /// A keyword is not a value: the bracket after `in`, `return`, `if`, `while` opens an operand and
 /// is spaced (`for c in [1, 2]`, `return (v)`), while a call or index (`g(1)`, `v[0]`), the
 /// call-like `assert(` and the type `fn(` stay tight.  The formatter used to glue all of them

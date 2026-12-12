@@ -29,7 +29,8 @@ use el_ex_object;
 use el_ex_call;
 use el_ex_null;
 use el_ex_match;
-use el_ex_pattern;
+use el_ex_literal;
+use el_ex_for;
 use el_ex_vector;
 use el_cell;
 use el_ex_assign;
@@ -178,7 +179,7 @@ pub fn file_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> b
       rv = match e.p.nodes[be!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       rd = if rv < 0 { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
       fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
-      fa >= 0 && el_ex_pattern::is_file(e, el_types::base(el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid))
+      fa >= 0 && el_ex_literal::is_file(e, el_types::base(el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid))
     },
     _ => false
   }
@@ -296,22 +297,23 @@ pub fn first_vector_bind(e: el::El, vars: el_vars::Vars, v: integer, t: ir::Type
       // (`Data::vector_def` makes the definitions only: the store types are numbered where
       // the program first uses them, after the structs.)
       if nm != "" && el_schema::wants_vector_def(e, nm) {
-        el_schema::make_vector_def(e, inner, nm, el::pos_at(e, el_ex_pattern::statement_end(e, at)), true, narrow_early: false);
+        el_schema::make_vector_def(e, inner, nm, el::pos_at(e, el_ex_for::statement_end(e, at)), true, narrow_early: false);
       }
       // (A tuple element, which `elem_name` names none of: `z = zip(a, b)` binding a
       // `vector<(integer, text)>` makes its record, `vector<(…)>` and `main_vector<(…)>`.)
-      el_schema::tuple_wrapper(e, el_types::without_deps(inner), el::pos_at(e, el_ex_pattern::statement_end(e, at)));
+      el_schema::tuple_wrapper(e, el_types::without_deps(inner), el::pos_at(e, el_ex_for::statement_end(e, at)));
     },
     _ => {}
   }
 }
 
+#long "inherited"
 pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: boolean = false, owned_field: boolean = false) -> Ex {
   elm = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
   // (`unique_elm_var`: an element of a record type — a template's type variable among them — is
   // typed as that type, so an instance at a scalar drops the element's borrows with it.)
   elm_n = match el_types::base(elm) { TyReference { n } => n, _ => 0 };
-  // loft#1840 — `(B-Copy)`: the local now holds a COPY of a place, so a `+=` into it that
+  // loft#1840 — `@FR-B-Copy`: the local now holds a COPY of a place, so a `+=` into it that
   // nothing reads is a lost write (`mark_copy_bound`, read by the `lost-write` lint).  Not for
   // the self-assign, which copies nothing.
   if !(el_ir::unspan(x.code) == ir::NdVar { n: v }) && el_ex_assign::copied_place(e, x.code) {
@@ -858,7 +860,7 @@ pub fn runs_a_call(e: el::El, n: integer) -> boolean {
 }
 
 // `keep[i]?.k += add`: the whole discharge is held ONCE in a `__place_N` — the element where
-// it is there, the type's default record where it is not (`(N-Default)`: a write through `?`
+// it is there, the type's default record where it is not (`@FR-N-Default`: a write through `?`
 // onto an absent place lands in that default, which is dropped) — and the field is read and
 // written through it.
 pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target: integer, subject: integer, rhs: integer) -> Ex {

@@ -1,0 +1,11 @@
+uncarried	241
+port	lib/loft_ir/src/binds.loft
+port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_ex_for.loft
+port	selfhost/src/el_ex_link.loft
+port	selfhost/src/el_ex_literal.loft
+port	selfhost/src/el_ex_loop.loft
+port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/scope_fn.loft
+port	selfhost/src/scope_free_vars.loft

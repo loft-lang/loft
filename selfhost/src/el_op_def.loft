@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F124 — Operators on a program's own type: where an `operator` definition is checked.
 //
 // `@FR-Op-Def` — an `operator` definition is checked where it is written, so one that compiles
 // backs its form: its name is a form the language offers today (`@FR-Op-Name`), its first
@@ -237,6 +238,12 @@ fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: ve
   visible = [for a in arguments if !a.name.starts_with("__") { a }];
   named = conversion_name(e, result);
   rn = el_convert::source_type_name(e, result);
+  // `@FR-Op-Conv` with `@FR-I-Narrow` (C26): a narrowed integer has no conversion of its own.
+  if named == "" && el_types::base(result) is TyInteger {
+    sn = if len(visible) > 0 { el_convert::source_type_name(e, visible[0]!.typedef) } else { "S" };
+    el::diag_error(e, at, "`operator {name}` answers `{rn}`, a narrowed integer, which has no conversion of its own: declare `operator to_integer(self: {sn}) -> i64`, and `x as {rn}` converts through it, then narrows (`as {rn}?` gives the value or null)");
+    return;
+  }
   if named != name[3..] {
     answers = if named == "" { "a type it names" } else { "`{rn}`, whose conversion is `to_{named}`" };
     el::diag_error(e, at, "`operator {name}` answers {answers}: the name after `to_` is the type the conversion answers, in snake case (`to_date_time` answers `DateTime`)");

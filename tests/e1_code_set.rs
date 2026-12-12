@@ -322,6 +322,12 @@ const CODES: &[(&str, &str)] = &[
          }",
     ),
     (
+        "long-routine",
+        // 101 lines from the `fn` line to the `}` that ends the body.
+        "fn main() {\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n}",
+    ),
+    ("stale-long-mark", "#long \"once a table\"\nfn main() { }"),
+    (
         "too-many-parameters",
         "fn f(a: integer, b: integer, c: integer, d: integer, e: integer, g: integer, h: integer, i: integer) -> integer { a+b+c+d+e+g+h+i }\n\
          fn main() { print(\"{f(1,2,3,4,5,6,7,8)}\"); }",
@@ -654,6 +660,10 @@ const FIX_BLOCKED: &[(&str, &str)] = &[];
 /// LATER, not a reason to have none — the notice keeps its own position and
 /// `Diagnostics::set_fix_edit` attaches the span once the default has an end.
 const EDIT_BLOCKED: &[(&str, &str)] = &[
+    (
+        "stale-long-mark",
+        "the rewrite deletes the `#long` line, a span the definition does not keep: its markers are kept as what they say, not where",
+    ),
     (
         "avoidable-copy",
         "the rewrite drops or moves a whole statement elsewhere in the body, which an edit at the notice's own span cannot spell",

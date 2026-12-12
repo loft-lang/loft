@@ -450,8 +450,9 @@ fn print_help() {
     println!("  fmt [--check|--write] <file…> format loft source (parser-driven, written in loft)");
     println!("                                default prints; --write rewrites in place; --check");
     println!(
-        "                                exits non-zero if unformatted (CI gate); `-` = stdin"
+        "                                exits non-zero if unformatted (CI gate); `-` = stdin;"
     );
+    println!("                                a directory stands for every .loft file under it");
     println!("  symbols <file> [--json]       list a file's top-level definitions (outline)");
     println!("  def <name> [file] [--json]    signature + doc + location of a symbol by name");
     println!("                                (free fn / type / const + every `Type.name` method)");
@@ -6971,7 +6972,7 @@ fn run_fmt_command(args: &[String]) -> i32 {
             "--check" => check = true,
             "--write" | "-w" => write = true,
             "--help" | "-h" => {
-                println!("usage: loft fmt [--check|--write] <file…>   (`-` = stdin→stdout)");
+                println!("usage: loft fmt [--check|--write] <file|dir…>   (`-` = stdin→stdout)");
                 return 0;
             }
             "-" => files.push("-".to_string()),
@@ -6979,11 +6980,12 @@ fn run_fmt_command(args: &[String]) -> i32 {
                 eprintln!("loft fmt: unknown option `{s}`");
                 return 1;
             }
+            s if fa::is_dir(s) => fmt_dir_files(s, &mut files),
             s => files.push(s.to_string()),
         }
     }
     if files.is_empty() {
-        eprintln!("loft fmt: usage: loft fmt [--check|--write] <file…>   (`-` = stdin→stdout)");
+        eprintln!("loft fmt: usage: loft fmt [--check|--write] <file|dir…>   (`-` = stdin→stdout)");
         return 1;
     }
     if check && write {
@@ -7063,6 +7065,30 @@ fn run_fmt_command(args: &[String]) -> i32 {
         return 1;
     }
     exit
+}
+
+/// The `.loft` files under `dir`, in name order: what `loft fmt <dir>` formats.  Build output
+/// and caches are not source, so `native-auto`, `target`, `node_modules` and a directory whose
+/// name starts with a dot (`.loft`, `.git`) are not entered.
+fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
+    let Ok(entries) = fa::read_dir(dir) else {
+        return;
+    };
+    for entry in &entries {
+        let Some(name) = fa::file_name(entry) else {
+            continue;
+        };
+        let name = name.as_str();
+        let path = format!("{}/{name}", dir.trim_end_matches(['/', '\\']));
+        if fa::is_dir(path.as_str()) {
+            if !name.starts_with('.') && !matches!(name, "native-auto" | "target" | "node_modules")
+            {
+                fmt_dir_files(&path, out);
+            }
+        } else if fa::extension(entry).as_deref() == Some("loft") {
+            out.push(path);
+        }
+    }
 }
 
 // ── agent-facing code-intelligence queries (@PLN63) ──────────────────────────

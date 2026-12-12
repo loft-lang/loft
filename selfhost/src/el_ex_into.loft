@@ -5,6 +5,7 @@
 // vector element — a record field's defaults at a construction, and a nullable record slot
 // written; split out of `el_ex_place` (assignments to places), which it reads through.
 use el_ex_base::*;
+use el_vp_census;
 use binds;
 use ir;
 use syntax::*;
@@ -31,7 +32,7 @@ use el_ex_null;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_deliver;
@@ -57,6 +58,7 @@ fn link_handover(e: el::El, vars: el_vars::Vars, vt: ir::TypeT, o: Ex) {
   }
 }
 
+#long "inherited"
 pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_object");
@@ -94,7 +96,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
           if !is_open_u && !is_whole_enum && ud >= 0 && (el::def(e, ud).def_type == el::DT_STRUCT || is_uvar) {
             uret = ir::TyReference { n: ud, dep: [] };
             if e.first_pass {
-              el_ex_pattern::first_pass_fields(e, vars, ud, ufs);
+              el_ex_literal::first_pass_fields(e, vars, ud, ufs);
               _ = el_ex_assign::expression(e, vars, ub!);
               _ = el_vars::change_var_type(e, vars, v, uret);
               return ex(ir::NdNull, ir::TyRewritten { inner: uret });
@@ -229,7 +231,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
   }
-  el_ex_pattern::name_fields(e, d, fields);
+  el_ex_literal::name_fields(e, d, fields);
   vt = el_vars::tp(vars, v);
   // (A LINK to a record local — `pd = &d`, `d: S?` — is written through: the literal is built
   // in a fresh buffer of its own and the link set to it, `pd = {#Object __ref_p2_N …}`, loft#1372.)
@@ -269,7 +271,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // type does not match yet (`p = null` on pass 1, or an ended binding before `split_ended_bind`),
   // pass 1 parses the fields and answers the rewritten record; pass 2 builds apart (`new_object`).
   if !matches && e.first_pass {
-    el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    el_ex_literal::first_pass_fields(e, vars, d, fields);
     return ex(ir::NdNull, ir::TyRewritten { inner: ir::TyReference { n: d, dep: [] } });
   }
   if !matches && vars.vars[v].argument {
@@ -399,7 +401,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   ops = list!;
-  // `(H-Drop)`'s order (`rebuild_releases`): rebuilding a whole local whose struct owns a
+  // `@FR-H-Drop`'s order (`rebuild_releases`): rebuilding a whole local whose struct owns a
   // droppable releases what it held after the re-init, so a field value the program can see
   // run (`ir_has_user_call`) would run after that release.  Such a literal is parsed again
   // built apart — in a `__ref_p2_N` of its own, then bound — and the first attempt's work
@@ -784,7 +786,7 @@ fn primed_notes(e: el::El, n: integer, d: integer) -> text {
           for a in el::def(e, d).attributes {
             if a.name == name {
               elem = match el_types::base(a.typedef[0] ?? ir::TyVoid) { TyVector { inner } => inner, _ => ir::TyVoid };
-              if !(elem is TyVoid) && el_ex_pattern::push_op(el_types::base(elem)) == "" {
+              if !(elem is TyVoid) && el_ex_literal::push_op(el_types::base(elem)) == "" {
                 notes += ["{name}:element_primed"];
               }
             }
@@ -1103,6 +1105,7 @@ pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   }
 }
 
+#long "inherited"
 pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
   def = el::def(e, d);
   list: vector<ir::Node> = [];
@@ -1139,7 +1142,7 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
     list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: off }, ir::NdInt { n: 0 }])];
   }
   // `parse_object_field`'s header prime: each WRITTEN vector field's handle zeroed right after
-  // the record is made, in literal order (#437).  A keyed field's is zeroed where its records
+  // the record is made, in literal order (loft#437).  A keyed field's is zeroed where its records
   // are added, below: those inserts are ordered against a sibling's prime.
   for fi in fields {
     match e.p.nodes[fi] {
@@ -1465,6 +1468,10 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         vars.self_read = -1;
         vars.lit_root = -1;
         x = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_operand != null { amp_operand! } else { fe! });
+        // @PLN236 value-or-place census: a `&` stored into a `reference<T>` field.
+        if el_types::is_pointer(at) && amp_operand != null {
+          el_vp_census::amp_store(e, vars, el_ir::unspan(x.code));
+        }
         vars.self_read = saved_sr;
         vars.lit_root = saved_lr;
         fc: ir::Node? = null;
@@ -2267,7 +2274,7 @@ pub fn nullable_some_literal(e: el::El, vars: el_vars::Vars, syn: integer, node:
   if e.first_pass {
     // (The literal's fields are read on the first pass as any literal's are: a format's work
     // text is minted there, ahead of the second pass's own temporaries.)
-    el_ex_pattern::first_pass_fields(e, vars, sd, fields);
+    el_ex_literal::first_pass_fields(e, vars, sd, fields);
     return ir::NdInsert { items: [] };
   }
   some_kt = el::def(e, some_d).known_type;
@@ -2396,6 +2403,7 @@ pub fn link_word_push_item(e: el::El, vars: el_vars::Vars, vec_expr: ir::Node, l
 // gives its store away is copied in and that store freed (the type's 32768 bit).  A read of
 // another child (the move), a call answering a view of its argument (the write-back) and any
 // other value are refused by name.
+#long "inherited"
 pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: integer, sd: integer, fe: integer, init: boolean = false, owner_d: integer = -1, fname: text = "") -> ir::Node? {
   k = ir::NdInt { n: kt };
   if e.p.nodes[fe] is SNull {
@@ -2404,7 +2412,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   // A struct enum's child is a literal of any of its variants — qualified by its enum or not
   // (`inner: Nd::Leaf { v: 1 }` is the variant's literal, as at every other literal road).
   el_ex_place::unqualify_literal(e, fe);
-  vl = el_ex_pattern::variant_literal_def(e, fe);
+  vl = el_ex_literal::variant_literal_def(e, fe);
   literal = struct_literal_def(e, fe) == sd || (vl >= 0 && el::def(e, vl).parent == sd);
   saved_lp = vars.lit_place;
   saved_lr = vars.lit_root;
@@ -2469,7 +2477,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     // An update of the record (`left: Tree { key: 7, ..t }`) is built apart in its own work ref
     // (`update_value`) and copied in, as `parse_object_update` answers it in Rust.
     if same && match xc { NdBlock { block: ob } => ob[0].name == "Object", _ => false } {
-      return el::cl(e, "OpSetChildRec", [field, x.code, k]);
+      return given_to_child(e, field, kt, x.code);
     }
     // (An unwrapped local, `inner!` — the `ncr` block checking it present and answering it —
     // is set as the child as the local itself is.)
@@ -2527,7 +2535,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     }
   }
   if !plain {
-    return el::cl(e, "OpSetChildRec", [field, x.code, k]);
+    return given_to_child(e, field, kt, x.code);
   }
   ops: vector<ir::Node> = [];
   for op in bl.operators {
@@ -2539,6 +2547,18 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   }
   el_vars::set_skip_free(vars, w, "literal_in_child");
   ir::NdInsert { items: ops }
+}
+
+// `literal_given_to_child` (`@FR-H-DropOnce`): a literal built in a store of its own is MOVED
+// into the child: copied with its store freed (the type's 32768 bit) and its work variable reset
+// raw, so the record is released once, as the child, through the host's cascade.
+// `LOFT_NO_CHILD_LITERAL_MOVE=1` keeps the work variable's store.
+fn given_to_child(e: el::El, field: ir::Node, kt: integer, code: ir::Node) -> ir::Node {
+  w = match el_ir::unspan(code) { NdBlock { block } => if block[0].name == "Object" { match el_ir::unspan(el_ir::last(block[0].operators)) { NdVar { n } => n, _ => -1 } } else { -1 }, _ => -1 };
+  if w < 0 || kt <= 0 || env_variable("LOFT_NO_CHILD_LITERAL_MOVE") != null {
+    return el::cl(e, "OpSetChildRec", [field, code, ir::NdInt { n: kt }]);
+  }
+  ir::NdInsert { items: [el::cl(e, "OpSetChildRec", [field, code, ir::NdInt { n: kt + 32768 }]), el::cl(e, "OpInitRefSentinel", [ir::NdVar { n: w }])] }
 }
 
 // `Parser::write_back_call`, or null where `call` is no call of a function that answers a
@@ -2676,6 +2696,7 @@ pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer,
 // `object_init` for one omitted field at `base` bytes into the record `r`: a plain field its
 // type's default; a vector field its handle zeroed (twice: the prime, then the default's own
 // write); a struct field each of ITS fields' defaults, inline at its offset.
+#long "inherited"
 pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: ir::Node, base: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
   at = def.attributes[a]!;
@@ -2883,7 +2904,7 @@ pub fn contains_struct(e: el::El, d: integer, host: integer, depth: integer) -> 
 // record made through the owning struct's field (`OpNewRecord(r, struct, field)`).
 // A vector field written from a vector place — a local, a parameter, a field read off an owned
 // record (`copies_whole_vector`): the source's elements appended into the field the header prime
-// emptied (`OpAppendVector`), a copy as a whole-value bind is (`(B-Copy)`).  A call (delivered
+// emptied (`OpAppendVector`), a copy as a whole-value bind is (`@FR-B-Copy`).  A call (delivered
 // into the field through its buffer), a slice, a nullable source and any other value are refused
 // by name.
 // Does every arm of the branch `code` ends in answer a vector built in a `__vdb_N` store?
@@ -2901,6 +2922,7 @@ fn fresh_vector_arms(vars: el_vars::Vars, code: ir::Node) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fname: text, inner: ir::TypeT, n: integer) -> vector<ir::Node>? {
   // A comprehension fills the field in place (`parse_vector_for` with `is_field`): its pushes
   // go to the field's place, with no store and no local of its own.
@@ -2928,7 +2950,7 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
       el_vars::set_defined(vars, cown);
       cel = el_vars::create_unique(vars, "elm", ir::TyReference { n: if struct_ref(e, inner) >= 0 { struct_ref(e, inner) } else { 0 }, dep: [cown] });
       el_vars::mark_inline(vars, cel, "unique_elm_var");
-      el_ex_pattern::vector_of(e, inner);
+      el_ex_literal::vector_of(e, inner);
       cmd = el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>");
       if cmd >= 0 {
         cdb = el_vars::work_vec_db(vars, ir::TyReference { n: cmd, dep: [] });
@@ -3036,23 +3058,6 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
 // The literal `n` written into field `fname` of the record `v` under construction (place `r`,
 // definition `d`): a vector field, or a keyed one (`hash`, `sorted`, `index`) whose records are
 // added through the record itself.
-// A literal item of a type that declares a drop hook, in a struct FIELD's vector literal, is built
-// apart in a store of its own and copied into its element (the copy's free-source bit releasing
-// the temporary) — not carried: refused by name rather than built in place.  A local's vector
-// literal builds such items in place, as the port does.
-pub fn refuses_hooked_items(e: el::El, items: vector<integer>) -> boolean {
-  if e.first_pass {
-    return false;
-  }
-  for it in items {
-    sd = struct_literal_def(e, it);
-    if sd >= 0 && el_types::hook_of(e, sd, "#drop") >= 0 {
-      el::refuse(e, "a vector literal item of a type with a drop hook");
-      return true;
-    }
-  }
-  false
-}
 
 // `Parser::rehome_variant_default`: a variant default's work ref `own` (an index of the
 // struct context's table) re-homed to `fresh`, a work ref of the construction — every `Var` read
@@ -3168,7 +3173,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
   }
   ret_bare = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
   if e.first_pass {
-    el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    el_ex_literal::first_pass_fields(e, vars, d, fields);
     _ = el_ex_assign::expression(e, vars, base);
     return ex(ir::NdNull, ret_bare);
   }
@@ -3193,6 +3198,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
 
 // An update's named fields written into the record at `r` (after `OpCopyRecord(base, r, kt)`), in
 // the literal's order: supports const-field diagnosis and every field type (`objects.rs:8835-9037`).
+#long "inherited"
 pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fields: vector<integer>, dest_var: integer = -1) -> vector<ir::Node>? {
   out: vector<ir::Node> = [];
   def = el::def(e, d);

@@ -289,6 +289,7 @@ pub mod const_fn;
 pub mod copy_manifest;
 pub mod copy_view;
 pub mod crash_report;
+pub mod cs_census;
 pub mod ctor_literal;
 pub mod ctor_shape;
 pub mod data;
@@ -539,6 +540,7 @@ pub mod store_guard;
 pub mod timeout;
 pub mod triggers;
 pub mod verify_self;
+pub mod vp_census;
 pub mod walks;
 
 pub mod doc_catalogue;

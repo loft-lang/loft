@@ -739,6 +739,7 @@ fn mentions_var(n: ir::Node, v: integer) -> boolean {
 
 // `site_plan`: the site plan of ordinary function `d` — its root locals, each bound from a call
 // to a function whose producer twin can be written, and the locals derived from them.
+#long "inherited"
 pub fn site_plan(x: Cx, d: integer) -> TrFn {
   if !enabled() {
     return no_fn();
@@ -1026,6 +1027,7 @@ fn var_type(def: ir::Definition, v: integer) -> ir::TypeT {
 
 // `write_twin`: twin `(d, params, result)` as `name` — its signature and body (and, for a twin
 // that holds texts for a halt, its inner function's signature); `why` says why it cannot be.
+#long "inherited"
 fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, why: &text) -> TwinText {
   out = TwinText { sig: "", body: "", inner: "" };
   def = x.b.data.definitions[d]!;
@@ -1318,6 +1320,7 @@ fn choice_of_two(x: Cx, w: W, cond: ir::Node, yes: ir::Node, no: ir::Node, ind: 
 }
 
 // `tr_place`: where transient value `v` lives.
+#long "inherited"
 pub fn place(x: Cx, w: W, v: ir::Node, ind: integer) -> Place {
   u = loop_shape::unspan(v);
   match u {
@@ -1517,6 +1520,7 @@ fn dead_or_tr(w: W, v: integer) -> boolean {
 }
 
 // `tr_operator`: the operators a transient value changes; `done` false for one that names none.
+#long "inherited"
 pub fn tr_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = false;
   if !w.tr.any {
@@ -1895,6 +1899,7 @@ fn plain_ident(s: text) -> boolean {
 }
 
 // `tr_set`: `var = v` for a transient or dead `var`; false for any other.
+#long "inherited"
 pub fn set(x: Cx, w: W, var: integer, v: ir::Node, ind: integer) -> boolean {
   if !w.tr.any {
     return false;

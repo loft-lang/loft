@@ -193,6 +193,7 @@ fn format_long(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) ->
 
 // The text operators and printing (`text_operator` and the text arms after it); `done` says
 // whether `name` is one of them.
+#long "inherited"
 pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   count = len(args);

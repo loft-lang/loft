@@ -542,6 +542,32 @@ A `??` read inline whose default is a literal built in a function-scoped accumul
 only where it holds the subject's store, and the accumulator keeps its own store for the
 function's life (`Scopes::lift_set`); `LOFT_NO_NCC_LITERAL_WITNESS=1` frees the lift plainly,
 and the accumulator's exit free releases that store again.
+Where every leaf of a lift's value is a store one of its guards names (the accumulator, a
+projection of the join witness) and nothing rebinds those variables before the lift ends, the
+guards decline on every run, so the lift emits no hook and no free (`Scopes::lift_frees_nothing`,
+`scan::lift_store_leaves`); `LOFT_NO_LIFT_LEAF_GUARDS=1` emits them.
+A lifted call whose projection ends an ARM of a binding's value (`d = if c { mk(5).x } else {
+fresh(6) }`) moves into the binding: the lift is reset behind the bind and the binding releases
+plainly on every path (`scan_set`'s lift view move, `arm_tail_names_store_of`).  A lift the value only reads through a call answering a
+store of its own (`np(mk(0))`) stays the lift's; so does a hooked type, and a witnessed, captured
+or borrowing binding.  `LOFT_NO_LIFT_VIEW_MOVE=1` keeps the view; the binding's frees skip it.
+A rebind of a binding that views a lift lets go of the lift's store first (it is nulled where it
+names it), so the code generator's displaced free finds nothing; a never-free binding (an owner
+witness's, a view) takes no displaced free (`bind_lowering::re_bind`'s `owned_ref`), so it lets
+go of nothing.  `LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets it go regardless.
+The same holds for a viewer whose ownership is decided per rebind: on the closed program, a
+let-go whose rebind `re_bind` answers with no displaced free, a plain bind or a slot-resetting
+copy, is removed (`opt::viewer_let_go`); `LOFT_NO_VIEWER_LET_GO_CUT=1` keeps it.
+A witness release (`@FR-O-Witness`) where the witness holds the null sentinel on every path
+does nothing and goes with its store test (`opt::witness_null`, a forward fact; a whole-local
+bind of the owner ends it, for the C writer's deferred copy; `LOFT_NO_WITNESS_NULL=1` keeps it).
+A local whose slot receives one store per frame (one non-null bind outside every loop, no other
+write but a reference's null bind or a free) holds its declaration's null at that bind, so the
+displaced free ahead of it frees nothing: `bind_lowering::re_bind` answers none, for both writers
+(a vector's, keyed collection's or tuple's null bind mints a store and counts; `LOFT_NO_BOUND_ONCE=1`
+keeps the free).  Its witness goes where it is a temporary whose store reaches the local only
+through that bind, outside every loop (`sole_uses`): it cannot hold the displaced store, so the
+free is plain (`LOFT_NO_SOLE_WITNESS=1` keeps the test).
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member
@@ -594,7 +620,15 @@ its cascade never frees that slot: two closures written into one fn field share 
 union record type, so each borrows a store they all capture and the frame keeps its release
 (`@FR-L-CapOwn`; `LOFT_NO_SHARED_SLOT_FRAME_RELEASE=1` demotes all but one owner, which marks
 the TYPE's slot borrowed for the owner too, and the store leaks).  The records hold such a
-capture (`LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD=1` hands it over, and that leak reads clean).  Where
+capture (`LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD=1` hands it over, and that leak reads clean).  A
+store the frame writes, at its release, into a slot the cascade of the record its fn field holds
+frees (the exit hand-over, `OpSetDbRef(OpRefFromChildRec(field), off, v)`) is handed to that
+record (`LOFT_RECORDS_NO_EXIT_SLOT_HAND=1` keeps it the frame's, a leak on a path the host is
+dropped).  The cascade of the record a fn field's rewrite displaces (`___oldrec`) is no drop of
+the host's store, which the frame may still return (`LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP=1`
+counts it as one).  After a call that writes a fn field of a struct again, a record local built in
+that field may name a released record, and an identity test of it is a leak: a record minted in
+its place matches it (`LOFT_RECORDS_NO_STALE_IDENTITY=1` turns it off).  Where
 the frame frees a capture only on the paths a record does not hold it, the records keep the
 correlation: the records at least one of which names a record wherever the store is live, and
 those null there.
@@ -715,98 +749,10 @@ A pair that reads CLEAN (no fault at all with the cure off, the `faults` column 
 the cell once per `LOFT_NO_*` switch the change added, on top of its own: the one that reads
 CAUGHT joins the line.  A rewrite with no switch gets one first.
 
-## What the IR does not say yet: how an assignment is lowered
+## How an assignment is lowered
 
-An IR `Set(v, value)` does not say what happens to stores.  The code generator decides it:
-`gen_set_first_at_tos` and the reassignment path in `src/state/codegen.rs` choose among about
-30 named lowerings (`LOFT_TRACE_BIND` prints the one each assignment takes): bind `v` to the
-value, deep-copy the value into a fresh store of `v`'s own and free the source, adopt the
-store a callee minted, move, and more.  The choice reads the facts the records must not
-trust (`deps`, `return_adopts_fresh_store`), and the C backend (`src/c/`) repeats it in its
-own code.
-
-So the IR is not yet a full description of a function's stores, and a record built from it
-alone mis-reads every assignment whose lowering copies.  Measured: `x = f(e)` where `f`
-answers its argument on some paths reads as "`x` views `e`'s store" in the IR, while the
-emitted code copies into a fresh store, so the records report a double free that never
-happens.
-
-The store abstraction therefore has two halves: the records, and **the lowering choice moved
-into the IR** — each assignment says, in the IR, whether it binds, copies, adopts or moves,
-decided once and read by all three code generators and by the records.  Until then the
-records can only read the choice the interpreter's code generator made.
-
-The C writer already reads `bind_lowering` for six of these choices, each with a switch that
-gives it back its own test: whether a rebind copies a call's answer into the variable's own
-store (only where `re_bind` copies or joins; `LOFT_C_OWN_CALL_COPY=1`) or another
-variable's record (only where `re_bind` copies it, R2c; `LOFT_C_OWN_VAR_COPY=1`), whether a
-rebind joins at run time (also a kept local, where `re_bind` joins it, R1; `LOFT_C_OWN_JOIN=1`), a vector local's first null-init mint (`LOFT_C_OWN_VECTOR_NULL=1`),
-a tuple member's first bind (`LOFT_C_OWN_TUPLE_MEMBER_BIND=1`), and whether a reassignment frees
-the store it displaces at all (`re_bind`'s `DisplacedFree`; `LOFT_C_OWN_DISPLACED_FREE=1` frees a
-compiler temporary's null reset again, a second free the writer's same-store guard makes a
-no-op).  Where the two disagreed and the rules side with the C writer, the decision itself
-moved: a rebind from a call whose answer is the store it minted in its buffer adopts that store
-at every bind, as the first bind and C do (`@FR-O-Move`); `LOFT_NO_REBIND_ADOPTS_MINTED=1` copies
-it into the local's own store again (the interpreter's arm R2b).  And a heap-enum local bound
-from a call that answers fresh on one path and a view of an argument on another is joined at
-run time as a record local is (F9a / R1, `OpBindOrCopy`); `LOFT_NO_ENUM_JOIN=1` deep-copies it at
-every bind.  That join takes no protect bracket, so no bracket stands between a wrong
-signature and the caller's store: a function's return is the join of every return site (`@FR-F-Ret`), and a mid-body
-`return` never narrows the published deps while the rest of the body is read — the prune of a
-stale parameter dep waits for the tail, or for the end of a body whose returns are all mid-body.
-Narrowed at the site, a recursive call parsed after an early fresh `return` read "fresh", and its
-append released the argument's store (`LOFT_MID_RETURN_PRUNE=1` prunes at the site again).  A renamed return buffer with an entry witness rebound from a closure call takes
-the call's answer through the runtime copy-or-adopt (`@FR-O-Unknown`, R2a) as any local does, as
-the C writer always did (`LOFT_NO_BUFFER_OPAQUE_CALL=1` binds it plain).  A rebound argument with
-no entry witness frees nothing before the bind, as the C writer never did: a by-value parameter
-is detached in the IR first, and a renamed return buffer holds the store its caller handed it,
-which that free released under the caller (`LOFT_ARG_DISPLACED_FREE=1` emits it again; the
-records report the free as a `store-wrong-end`).  The C writer's joined rebind (`join_stmt`) holds the
-same line: a renamed return buffer frees what it displaces only with its entry witness, and
-never the store the caller handed (loft#2686); `LOFT_NO_C_JOIN_ENTRY_GUARD=1` frees it bare <!-- doc-lint: ok -->
-again, which the lowering census names `join-arg-bare`, an arm the interpreter never takes.  A nullable local, whose
-displaced free waits until after the bind, joins too when
-the value is a call that does not read it, with its slot reset first so the copy arm mints a
-store of its own; `LOFT_NO_STASHED_JOIN=1` copies it.  A copied call result's source-free
-spares the stores the reference arguments hold AFTER the call (`@FR-O-Move`), a store-number
-compare in both writers: a callee that re-points a `&` argument and answers its old
-store hands that store to the copy, and one that answers the new store hands over a store the
-argument still holds.  `re_bind` itself frees nothing a
-keyed local displaces when its null init minted nothing and every value it is bound to is a null
-or a borrow (`__kvb_N = b.0`): it never holds a store (`LOFT_KEYED_VIEW_DISPLACED_FREE=1`).  A writer row's `lowering=` asks
-`bind_lowering` over the IR the writer reads; the bytecode writer changes some variables' deps
-while it generates, so its own row can answer differently for the same assignment — the census
-pairs against that row, never the `lowering=` field.  `scripts/bind_census.py` pairs every assignment's lowering on the interpreter and
-on one writer (`--writer c|native`) and lists the arms the two decide differently.  Every row
-names its source line, so the census pairs by site; an interpreter row carries the facts its
-lowering read and a C row the arm `bind_lowering` decides beside its own (`lowering=R1/b2=stash
-join`).
-
-A block that hands over a local it bound itself — a discharge read in place, `{ t = f(b); if
-!t { panic } t }` — is bound plainly on every writer (`bind_lowering::block_hands_over_its_own`,
-`@FR-O-Move`): the local's own bind already joined, copied or adopted the call's answer, so a
-second join at the outer bind had a copy arm that could not run.  `LOFT_DISCHARGE_BLOCK_JOIN=1`
-joins it again on the interpreter.
-
-### The lowering census is a gate
-
-`make bind-census` runs the census over the language suite with `--check`: it fails when the C
-writer lowers an assignment with a store effect other than the interpreter's, or meets an
-interpreter arm it has no entry for.  The judgment is two tables in `scripts/bind_census.py`:
-
-- `C_EXPECTED` — the C arm each interpreter arm becomes when both decide alike.  Three facts
-  ride on the interpreter arm's name, each the one shared answer both writers read: the
-  displaced free (`b2=`), whether a null init mints (`mint=`, `vector_null_mints` and
-  `lazy_buffer_mints_at`), and whether a call copy releases its source (`srcfree=`,
-  `call_return_frees_source`).
-- `C_REPRESENTATION` — the C arms that choose how a value is HELD (a value record, a scalar
-  kept across a chain, a rewritten bind, a write through a link) and are met under any
-  interpreter arm.  The census cannot see inside these: that each takes its store effect from
-  `bind_lowering` is checked by the C sweep and the store sweeps, not here.
-
-A new arm on either side is added to the table it belongs in, with the rule that settles it.
-The nightly `Lowering census` job runs the whole suite; `tests/bind_census.rs` holds one
-program on every PR and proves the check can fail.
+What an IR `Set` does to stores is decided once, by `bind_lowering`, and the lowering census holds the C
+writer to it: [STORE_RECORDS_LOWERING.md](STORE_RECORDS_LOWERING.md).
 
 ## The pair relation
 

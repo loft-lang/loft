@@ -818,6 +818,7 @@ fn has(list: vector<integer>, x: integer) -> boolean {
 }
 
 // port: same_read.rs fn bind_sequences — THE SEQUENCE CLAUSE over one block's statements.
+#long "inherited"
 fn bind_sequences(b: ir::Bundle, f: ir::Function, scope: integer, ops_in: vector<ir::Node>) -> Rewritten {
   ops = [for o in ops_in { o }];
   bind_at: vector<integer> = [];

@@ -1498,7 +1498,16 @@ impl State {
         // so we must read closure AFTER them but compute its offset
         // against the shifted TOS.  Adjust fn_var by hidden_bufs_size.
         let closure = self.get_var::<DbRef>(fn_var + hidden_bufs_size - 8);
-        let has_closure = closure.rec != 0;
+        // loft#2889, `@FR-L-CapOwn` — the closure is an argument only of a function that
+        // declares one.  A fn field a lambda capturing nothing was written into can still hold
+        // a record: the one a frame's exit made to hand its captured stores to
+        // (`exit_handover`), which the field's release frees.  The call ignores it, as the C
+        // backend's dispatch on the target's own signature does.
+        let has_closure = closure.rec != 0
+            && self
+                .data_ptr
+                .get()
+                .is_none_or(|d| d.def(d_nr as u32).closure_record() != u32::MAX);
         // Measured, not assumed, for the same reason as the hidden buffers above:
         // the callee's frame must be told the span these pushes really occupy.
         let before_closure = self.stack_pos;

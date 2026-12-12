@@ -540,6 +540,45 @@ program can observe: the values, and the order release hooks run, are those of t
 locals (@C168; guard `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`).
 The numbers the compiler gives definitions and hidden stores do follow the position.
 
+## Deviation markers (`#recursive`, `#ends`, …)
+
+A routine or a loop that departs from the coding standard on purpose says so, with its reason,
+on the line above it (`@FR-F-Mark`, @C199).  The markers change no answer.
+
+<!-- from tests/reference/deviation-markers.loft -->
+```loft
+#recursive "depth: n, one less on every call"
+fn count_down(n: integer) -> integer {
+  if n <= 0 { 0 } else { count_down(n - 1) + 1 }
+}
+
+fn drain(work: vector<integer>) -> integer {
+  done = 0;
+  #bound len(work)
+  while done < len(work) { done += 1; }
+  done
+}
+```
+
+| Marker | Above | Says |
+|---|---|---|
+| `#recursive "<what bounds the depth>"` | a function | it may call itself, directly or through others |
+| `#recursive unbounded "<why>"` | a function | the same, and nothing bounds the depth |
+| `#long "<why>"` | a function | it is over 100 lines on purpose |
+| `#unmeasured "<why>"` | a function | it is outside the measured set on purpose |
+| `#allocates "<what keeps that safe>"` | a function | it reaches the heap once warm, and was measured to |
+| `#ends "<what ends it>"` | a `for` or `while` | why a loop with no end of its own terminates |
+| `#bound <expression>` | a `for` or `while` | at most that many rounds |
+| `#endless "<why>"` | a `for` or `while` | it runs until something outside stops it |
+
+A function's markers stand before or after `pub` and on either side of `#test`.  A marker with
+no text, a function's marker above anything but a function and a loop's above anything but a
+`for` or `while` are refused.  A function over 100 lines, from its `fn` line to its `}`, that
+does not say `#long` is warned, and so is a `#long` on one within the bar (`@FR-F-Long`); a
+package is measured once its `loft` floor is a loft that reads the marker.
+Guards: `loft-suite/rules/calls/F-Mark/`, `…/F-Long/`.  The standard itself:
+[plans/244 coding-standard.md](plans/244-steady-state-allocation-reuse/coding-standard.md).
+
 ## External function annotations (`#rust`, `#iterator`)
 
 Used only in the standard library (`default/`) to bind loft declarations to Rust

@@ -4,6 +4,7 @@
 // Expression elaboration, part: generic instances, calls and operators (calls.rs,
 // operators.rs, compare.rs).  A format string's holes, specs and appends are `el_ex_format`.
 use el_ex_base::*;
+use el_vp_census;
 use ir;
 use syntax::*;
 use lex;
@@ -29,7 +30,8 @@ use el_ex_null;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_link;
-use el_ex_pattern;
+use el_ex_literal;
+use el_ex_for;
 use el_ex_vector;
 use el_ex_name;
 use el_ex_walk;
@@ -378,6 +380,7 @@ fn mint_nested_of_refused(e: el::El, g: integer, h: integer, bound: ir::TypeT, c
 // `fill_monomorph_body` for instance `d` of template `g` at `[h ↦ bound]`: the variable table,
 // the body and the passes this port carries; false, refused by name, where the body holds what
 // a later pass would rewrite.
+#long "inherited"
 pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::TypeT, closing: boolean = true, all_hs: vector<integer> = [], all_bounds: vector<ir::TypeT> = []) -> boolean {
   tmpl = el::def(e, g);
   is_tv = el_types::type_var(e, el_types::base(bound)) >= 0;
@@ -587,7 +590,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   before_pf_wt = len(pfv.work_texts);
   code = resolve_pending_formats(e, pfv, code, h, bound);
   code = resolve_pending_absent(e, code, h, bound);
-  code = el_ex_pattern::resolve_pending_fields(e, pfv, code, h, bound);
+  code = el_ex_for::resolve_pending_fields(e, pfv, code, h, bound);
   code = el_ex_name::resolve_pending_reflection(e, code, h, bound);
   if len(pfv.work_texts) > before_pf_wt {
     code = match code {
@@ -909,7 +912,7 @@ fn resolve_pending_formats(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
             match bb {
               TyReference { n: fd } => if el::def(e, fd).def_type == el::DT_STRUCT {
                 fdn = el::def(e, fd).name;
-                m0 = el::def_nr(e, "t_{len(fdn)}{fdn}_#to_text");
+                m0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(fdn)}{fdn}_#to_text"), fd, -1);
                 m = if m0 >= 0 { m0 } else { el::def_nr(e, "t_{len(fdn)}{fdn}_to_text") };
                 if m >= 0 && el::def(e, m).operator_form {
                   pf.spec = radix_letter(pf.radix);
@@ -1244,6 +1247,7 @@ fn retarget_vector_formats(e: el::El, f: ir::Function, code: ir::Node) -> ir::No
   if len(fixes) == 0 { code } else { apply_vec_fmt_fixes(e, code, fixes) }
 }
 
+#long "inherited"
 pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::TypeT, stale: integer, h: integer = -1) -> ir::Node {
   is_tv_bound = el_types::type_var(e, el_types::peel_link(bound)) >= 0;
   match n {
@@ -1567,7 +1571,7 @@ pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) ->
   match el_types::base(t) {
     TyInteger { spec } => {
       if ((t is TyOptional) && el_types::narrow_width(spec) > 0) || el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {
-        return el_ex_pattern::elem_write(e, t, at, src);
+        return el_ex_literal::elem_write(e, t, at, src);
       }
       // (`narrow_elm_write`: a one-byte element stores `val - min`, a four-byte signed one its
       // two's complement.)
@@ -1681,7 +1685,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
 // `OpPreAllocVector(v, n, size)`, takes the element width of the vector it reserves as that
 // vector's type stands in the instance — its storage element row's size — where the template
 // sized it for the parameter's placeholder.  A vector with no element row keeps the reservation
-// as written (capacity, which no read observes: `(Col-Capacity)`).
+// as written (capacity, which no read observes: `@FR-Col-Capacity`).
 pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: instance_preallocs(e, vars, inner) },
@@ -2567,7 +2571,7 @@ pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, 
 // may write it — asked on both passes; a callee parsed at or after the caller is assumed to write.
 //
 // A PART of the constant (`bump(PTS[0])`) is the constant's as the whole is (heap.md
-// `(H-WriteLocked-Static)`): a record element copies as a vector does (`record_arg_copy`).
+// `@FR-H-WriteLocked-Static`): a record element copies as a vector does (`record_arg_copy`).
 fn constant_arg_needs_copy(e: el::El, callee: integer, nr: integer, arg: ir::Node, pt: ir::TypeT) -> boolean {
   whole = calls(e, el_ir::unspan(arg), "OpConstRef");
   if !whole && !binds::projection_of_constant(e.b, arg) {
@@ -2646,6 +2650,30 @@ fn empty_arg_syntax(e: el::El, vars: el_vars::Vars, i: integer, pname: text) -> 
 // `Parser::call` (loft#2146): an argument linked through a slot is stored back once the call
 // returns — the call held in `_amp_ret_N` (none for a void call), the stores after it, in an
 // "amp slot write-back" block.
+// `Parser::refuse_variant_for_compound_param` (`@FR-Op-Compound`, ruling QR on VP-Q1): a place
+// typed as one variant handed to a struct-enum parameter the callee writes with `⊕=` is refused,
+// the answer may be another variant; a fresh value (a literal, a call's answer) is handed on.
+fn refuse_variant_for_compound_param(e: el::El, d: integer, p: integer, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT) {
+  en = match el_types::base(pt) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  vn = match el_types::base(at) { TyReference { n } => n, _ => -1 };
+  if en < 0 || vn < 0 || el::def(e, vn).def_type != el::DT_ENUM_VALUE || el::def(e, vn).parent != en {
+    return;
+  }
+  ops = [for c in e.compound_params if c.d == d && c.site == p { c.name }];
+  if len(ops) == 0 {
+    return;
+  }
+  place = match el_ir::unspan(arg) { NdVar { n: _ } => true, NdCall { def_nr: cd } => starts_with(el::def(e, cd).name, "Op"), _ => false };
+  if !place {
+    return;
+  }
+  want = el::def(e, en).name;
+  have = el::def(e, vn).name;
+  fname = el_dispatch::original_name(el::def(e, d).name);
+  pname = el::def(e, d).attributes[p]!.name;
+  el::diag_error(e, e.at, "expected {want}, got {have} on argument {p + 1} of call to {fname}: `{fname}` writes `{pname}` with `{ops[0]!}`, whose answer may be another {want}; declare the place as the enum (`x: {want} = …`)");
+}
+
 pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
   outer_pres = vars.arg_pres;
   outer_posts = vars.arg_posts;
@@ -2671,6 +2699,7 @@ pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::N
   ex(el_ir::v_block(pres + [el_ir::v_set(ar, rx.code)] + posts + [ir::NdVar { n: ar }], rx.tp, "amp slot write-back"), rx.tp)
 }
 
+#long "inherited"
 fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
   def = el::def(e, d);
   // A generic is called through its instance for the argument types (`@FR-G-Key`): the first
@@ -2830,7 +2859,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // parameter's hint — its `_vec_N` and `_elm_N` minted there.)
     // (An empty `[]` given a KEYED parameter is that collection, empty, in a `__kvb_N` of its own —
     // `parse_vector` under the parameter's keyed type, on both passes.)
-    if el_ex_pattern::is_empty_literal(arg) && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) {
+    if el_ex_literal::is_empty_literal(arg) && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) {
       if !starts_with(el::def(e, d).name, "i_") {
         kas = empty_arg_syntax(e, vars, a#index, a.name);
         if kas >= 0 {
@@ -2854,8 +2883,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         continue;
       }
     }
-    if e.first_pass && el_ex_pattern::is_empty_literal(arg) && el_types::base(pt) is TyVector && !el_types::is_unknown(pt) {
-      conv += [el_ex_pattern::empty_literal_to(e, vars, el_types::base(pt), lit: empty_arg_syntax(e, vars, a#index, a.name))];
+    if e.first_pass && el_ex_literal::is_empty_literal(arg) && el_types::base(pt) is TyVector && !el_types::is_unknown(pt) {
+      conv += [el_ex_literal::empty_literal_to(e, vars, el_types::base(pt), lit: empty_arg_syntax(e, vars, a#index, a.name))];
       continue;
     }
     // Pass 1 converts nothing: an argument it could not type yet is taken as it is, so the
@@ -2865,8 +2894,13 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [arg];
       continue;
     }
+    if !e.first_pass {
+      refuse_variant_for_compound_param(e, d, a#index, arg, at, pt);
+    }
     if pt is TyRefVar && !(a.hidden) {
-      // loft#1287 (`(F-ParamRebind)`): a plain heap PARAMETER handed to a `&` parameter the
+      // @PLN236 value-or-place census: a binder handed to a `&` parameter.
+      el_vp_census::link_argument(e, vars, el_ir::unspan(arg), a.name);
+      // loft#1287 (`@FR-F-ParamRebind`): a plain heap PARAMETER handed to a `&` parameter the
       // callee rebinds with a store of its own takes the rebind witness a body-written rebind
       // takes: its entry store is stashed, and the frame's exit frees the rebound one.
       match el_ir::unspan(arg) {
@@ -2880,6 +2914,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           }
         },
         _ => {}
+      }
+      // port: call_args.rs (`@FR-B-RefType-Return`, `@FR-Const-Value`): a `-> const &T` place
+      // cannot be handed to a mutable `&T` parameter.
+      if !e.first_pass && !a.value_const && match el_ir::unspan(arg) { NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).returned_ref && el::def(e, cd).returned_const, _ => false } {
+        el::diag_error(e, -1, "Cannot pass a `const &` return place to mutable `&` parameter '{a.name}' — declare the parameter `const &` or pass a local copy");
       }
       l = el_ex_link::link_argument(e, vars, arg, at, pt);
       if l == null {
@@ -2899,12 +2938,12 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     // An untyped `[]` is built as the parameter's vector (`convert`'s empty-literal arm; at a
     // generic monomorph's parameter, `call_args`'s `empty_vector_arg` with no `_elm_N`).
-    if el_ex_pattern::is_empty_literal(arg) && el_types::base(pt) is TyVector {
+    if el_ex_literal::is_empty_literal(arg) && el_types::base(pt) is TyVector {
       if starts_with(el::def(e, d).name, "i_") {
-        ev_blk = el_ex_pattern::empty_literal_to(e, vars, el_types::base(pt), elm: false);
+        ev_blk = el_ex_literal::empty_literal_to(e, vars, el_types::base(pt), elm: false);
         conv += [match ev_blk { NdBlock { block: evb } => { ev0 = evb[0]; ev0.name = "empty_vector_arg"; ev0.result = [el_types::without_deps(el_types::base(pt))]; ir::NdBlock { block: [ev0] } }, _ => ev_blk }];
       } else {
-        conv += [el_ex_pattern::empty_literal_to(e, vars, el_types::base(pt))];
+        conv += [el_ex_literal::empty_literal_to(e, vars, el_types::base(pt))];
       }
       continue;
     }
@@ -2948,7 +2987,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     // A `null` handed to a record or text parameter is its sentinel (`Parser::null`), emitting
-    // `(N-Store)` when the parameter is dense.
+    // `@FR-N-Store` when the parameter is dense.
     if at is TyNull && (el_types::base(pt) is TyReference || el_types::base(pt) is TyText) {
       _ = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
       conv += [el::cl(e, if el_types::base(pt) is TyReference { "OpNullRefSentinel" } else { "OpConvTextFromNull" }, [])];
@@ -3337,7 +3376,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   // (A vector literal as the LEFT operand of `==` / `!=` has no context naming its element:
   // its element temp keeps the bare reference it was minted with, `unique_elm_var`.)
   left_lit = (op == "==" || op == "!=") && match e.p.nodes[l] { SVecLit { items: lli } => len(lli) > 0, _ => false };
-  a = if left_lit { el_ex_pattern::vector_value(e, vars, l, hinted: false).x } else { el_ex_assign::expression(e, vars, l) };
+  a = if left_lit { el_ex_literal::vector_value(e, vars, l, hinted: false).x } else { el_ex_assign::expression(e, vars, l) };
   // The right operand is read in the left's context (`parse_operators`' `parent_tp`): a vector
   // literal there knows its element.
   match el_types::base(a.tp) {
@@ -3360,6 +3399,11 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   b = el_ex_assign::expression(e, vars, r);
   vars.enum_hint = keep_hint;
   vars.lit_hint_node = -1;
+  // `@FR-E-Eq` — `v == []`: the empty literal names no element type, so it is the empty value
+  // of the vector it is compared with (`Parser::empty_vector_value`, as an empty `if` arm is).
+  if (op == "==" || op == "!=") && el_types::base(a.tp) is TyVector && match e.p.nodes[r] { SVecLit { items: rli } => len(rli) == 0, _ => false } {
+    b = el_ex_literal::empty_arm(e, vars, b, a.tp, a.tp, elm: false, syn: r);
+  }
   x = el_ex_null::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
@@ -3642,6 +3686,7 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
 // stands; anything else is held in a `__ncc_N` first, in an "ncc" block.  A default that is null
 // or nullable keeps the result nullable.  A `return`, `break` or `continue` default, arithmetic as
 // the subject and a subject that is not a plain scalar are refused by name.
+#long "inherited"
 pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // (A subject read straight into a bind's destination borrows nothing — `parse_var`'s `into`
   // arm — so its join is no view and homes no call arm.)
@@ -3679,7 +3724,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // subject's type, `keyed_literal`.)
   kdef = match e.p.nodes[r] { SVecLit { items: kits } => if len(kits) > 0 && keyed_kind(el_types::base(x.tp)) { el_ex_vector::keyed_literal(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { null }, _ => null };
   d = if kdef != null { kdef! } else { match e.p.nodes[r] {
-    SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_pattern::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
+    SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_literal::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
     _ => el_ex_assign::expression(e, vars, r)
   } };
   // (The first pass builds a literal default's value into a `_vec_N` whose code it leaves out;
@@ -3694,7 +3739,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   // `build_null_coalesce_default` reads the default against the subject's type: an untyped
   // `[]` is the subject's empty vector, built there.
-  if el_ex_pattern::is_empty_literal(d.code) && el_types::base(x.tp) is TyVector {
+  if el_ex_literal::is_empty_literal(d.code) && el_types::base(x.tp) is TyVector {
     vt = el_types::without_deps(el_types::base(x.tp));
     // `parse_vector` reads the `[]` against the subject's element: a vector type the program has
     // not made yet is made there, at the `]` (`vector_def`).
@@ -3710,7 +3755,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     // there, in source order.
     // (Rust's first pass reads the `[]` — its `_vec_N` minted — before it holds the subject in
     // `__ncc_N`: the literal's buffer is minted here on the first pass too, its code unused.)
-    lit = el_ex_pattern::empty_literal_to(e, vars, vt, borrows: []);
+    lit = el_ex_literal::empty_literal_to(e, vars, vt, borrows: []);
     d = ex(if e.first_pass && !fresh_native_call(e, x.code) { ir::NdNull } else { lit }, vt);
     // (`build_null_coalesce_default_inner` decides the literal's flags on the first pass too, on
     // that pass's subject type — the flags are cumulative: a subject that borrows nothing yet
@@ -3721,7 +3766,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   // A keyed subject's `[]` is that collection, empty, in a `__kvb_N` of its own (`parse_vector`'s
   // keyed arm against the subject's type): nulled at the head, given its store.
-  if el_ex_pattern::is_empty_literal(d.code) && keyed_kind(el_types::base(x.tp)) && !(el_types::base(x.tp) is TyVector) {
+  if el_ex_literal::is_empty_literal(d.code) && keyed_kind(el_types::base(x.tp)) && !(el_types::base(x.tp) is TyVector) {
     kct = el_types::without_deps(el_types::base(x.tp));
     kvb = el_vars::create_unique(vars, "_kvb", kct);
     // (`parse_vector`'s keyed arm mints the literal's element too, on both passes.)
@@ -3734,7 +3779,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
       d = ex(el_ir::v_block([el_ir::v_set(kvb, ir::NdNull), el::cl(e, "OpDatabase", [kw, ir::NdInt { n: el_schema::keyed_type(e, kct) }]), kw], kct, "Vector"), kct);
     }
   }
-  if el_ex_pattern::is_empty_literal(d.code) {
+  if el_ex_literal::is_empty_literal(d.code) {
     el::refuse(e, "a `??` with an empty vector literal as its default");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -3824,7 +3869,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // The `if` borrows what its subject's read borrows: nothing where that read was a bind's
   // first (`coalesce` strips it there, `parse_var`'s `into` arm), the local where it is an
   // argument — which lends it to the call's result (`call_dependencies`).
-  // (`(N-Join)`: a default that may itself be absent — `nn ?? y ?? x` over `R?` locals — leaves
+  // (`@FR-N-Join`: a default that may itself be absent — `nn ?? y ?? x` over `R?` locals — leaves
   // the result `R?`.)
   if x.code is NdVar {
     // A VIEW join (`ref(Ms)["g"]`) gives a call default its home (`join-arm-owner`), the call's
@@ -3883,6 +3928,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
 // `__ncc_N` — never freed, the result borrowing it — and the "ncc" block answers it where its tag
 // is not null (`enum_null_test`: no record, or ordinal 0) and the default where it is.  The
 // default is the enum or one of its variants; any other is refused by name.
+#long "inherited"
 pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   lhs = el_types::base(x.tp);
   en = match lhs { TyEnum { n } => n, _ => -1 };
@@ -3948,12 +3994,12 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     el_vars::set_var_type(vars, ph, pt);
     hv = ir::NdVar { n: ph };
     // The subject's TYPE picks the read.  An optional one (`v[i]` at an index nothing proves, a
-    // `Sh?` field) is read through its slot's tag (`read_through_enum_slot`, `(L-Null-Which)`):
+    // `Sh?` field) is read through its slot's tag (`read_through_enum_slot`, `@FR-L-Null-Which`):
     // the null sentinel where the first word is zero, the record otherwise.  A dense one
     // (`v[1]`, a range loop's `v[i]`) is read through the nullable twin of its getter
     // (`rewrite_outer_arith_to_nullable`); its absence is the test around `__ncc_N` alone.
     // The tag test and the read both name the slot, so a slot whose index runs code
-    // (`v[step(c)] ?? d`) is computed once into a view of the root first (`(E-Once)`, P5-D6).
+    // (`v[step(c)] ?? d`) is computed once into a view of the root first (`@FR-E-Once`, P5-D6).
     spre: vector<ir::Node> = [];
     if !dbref_slot && (x.tp is TyOptional || computed_index_below(e, slot)) && !el_ex_name::repeatable_place(e, el_ir::unspan(slot)) {
       sw = el_vars::work_ref(vars, pt);
@@ -4084,7 +4130,7 @@ pub fn register_default_literal(e: el::El, vars: el_vars::Vars, d: ir::Node, lhs
             el_vars::set_skip_free(vars, w, "build_null_coalesce_default_inner");
           } else if backed {
             el_vars::mark_inline(vars, w, "build_null_coalesce_default_inner");
-            // loft#1322 (`(O-Borrow)`: one owner, one free) — `_vec_N` and its backing `__vdb_N`
+            // loft#1322 (`@FR-O-Borrow`: one owner, one free) — `_vec_N` and its backing `__vdb_N`
             // name ONE store; the view's free is the one that runs, so the backing goes quiet —
             // only where the view is freed at all (the flags are cumulative across passes).
             if !vars.vars[w].skip_free && bk >= 0 && bk < len(vars.vars) {

@@ -1557,16 +1557,19 @@ pub fn test() {
 // frees it via the witness `OpFreeRefIfDistinct` at exit; a REPEAT rebind pre-frees
 // the prior backing (vector_db), else it orphans it.  These guard each cell against
 // a backing leak (the harness's cloned-DB leak check catches what the binary misses).
+// A value parameter is never the target of `=` (`@FR-F-ParamNoAssign`); its cure names the new
+// value (`w = v; w = [..]`), a local that starts as a view of the caller's vector and then owns.
 #[test]
 fn pln87_vector_rebind_no_leak() {
-    let l =
-        leaks_for("fn vr(v: vector<integer>){ v = [7,8,9]; } pub fn test(){ a=[1,2,3]; vr(a); }");
+    let l = leaks_for(
+        "fn vr(v: vector<integer>) -> integer { w = v; w = [7,8,9]; len(w) } pub fn test(){ a=[1,2,3]; vr(a); }",
+    );
     assert!(l.is_empty(), "vector rebind leaked: {l:?}");
 }
 #[test]
 fn pln87_vector_repeated_rebind_no_leak() {
     let l = leaks_for(
-        "fn vm(v: vector<integer>){ v = [2]; v = [3,4]; } pub fn test(){ a=[1,2,3]; vm(a); }",
+        "fn vm(v: vector<integer>) -> integer { w = v; w = [2]; w = [3,4]; len(w) } pub fn test(){ a=[1,2,3]; vm(a); }",
     );
     assert!(
         l.is_empty(),
@@ -1576,7 +1579,7 @@ fn pln87_vector_repeated_rebind_no_leak() {
 #[test]
 fn pln87_vector_conditional_rebind_no_leak() {
     let l = leaks_for(
-        "fn vc(v: vector<integer>, c: boolean){ if c { v = [9]; } } pub fn test(){ a=[1,2,3]; vc(a, true); }",
+        "fn vc(v: vector<integer>, c: boolean) -> integer { w = v; if c { w = [9]; } len(w) } pub fn test(){ a=[1,2,3]; vc(a, true); }",
     );
     assert!(l.is_empty(), "vector conditional rebind leaked: {l:?}");
 }

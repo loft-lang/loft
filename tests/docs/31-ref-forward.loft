@@ -4,7 +4,7 @@
 // @TITLE: What a function can change about the values you hand it
 // @FR-F-ParamScalar: a scalar argument is copied.
 // @FR-F-ParamGrow: an append or clear through a plain parameter reaches the caller.
-// @FR-F-ParamRebind: a plain parameter cannot replace the whole value.
+// @FR-F-ParamNoAssign: a plain parameter is not given a whole new value; the new value takes a name of its own.
 // @FR-F-ParamRef: a `&` parameter can, also forwarded through another `&`.
 // When you pass a value to a function, what can that function change about
 // it?  The answer depends on the value's type and on one annotation, `&`.
@@ -14,10 +14,11 @@ struct Item { val: integer }
 struct Box { items: vector<Item> }
 
 // ## A scalar argument is copied
-// The callee gets its own number.  Nothing it does can reach the caller, and
-// the compiler flags the unread reassignment (`warning[dead-assignment]`),
-// naming `n: &integer` as the cure when the caller was meant to see it.
-fn bump(n: integer) { n = n + 1; }
+// The callee gets its own number, and nothing it does can reach the caller.
+// A parameter is not assigned (`n = n + 1` is refused): the new number takes a
+// name of its own, or the parameter is declared `n: &integer` when the caller
+// is meant to see it.
+fn bump(n: integer) -> integer { next = n + 1; next }
 
 // ## A struct or collection argument is SHARED
 // No annotation needed.  Writing a field, writing an element, appending,
@@ -27,14 +28,12 @@ fn add_one(b: Box) { b.items += [Item { val: 1 }]; }
 fn empty_it(b: Box) { b.items.clear(); }
 
 // ## What `&` adds: REPLACEMENT
-// Assigning the whole binding — `b = ...` — is the one operation that does
-// NOT reach the caller through a plain parameter.  It rebinds the callee's
-// own name and the caller keeps what it had.  Declaring the parameter `&`
-// turns that assignment into a write-back, and that is all `&` does.  The
-// compiler reports the plain spelling below: the value `b` came in with is
-// never read (`warning[never-read]`), and neither is the one it is given
-// (`warning[dead-assignment]`), each with `b: &Box` as the cure.
-fn replace_plain(b: Box) { b = Box { items: [Item { val: 99 }] }; }
+// Assigning the whole binding — `b = ...` — is the one operation a plain
+// parameter does not take: the compiler says `b` is a parameter and is not
+// assigned, and names the two spellings that are.  A new value takes a name
+// of its own, and the caller keeps what it had.  Declaring the parameter `&`
+// makes the assignment a write-back, and that is all `&` does.
+fn replace_plain(b: Box) -> Box { next = Box { items: [Item { val: b.items[0].val + 98 }] }; next }
 fn replace_ref(b: &Box) { b = Box { items: [Item { val: 99 }] }; }
 
 // ## Forwarding
@@ -60,8 +59,7 @@ fn set_val(b: Box, val: integer) {
 fn main() {
   // ## A scalar is copied
   n = 1;
-  bump(n);
-  assert(n == 1, "a scalar argument is copied");
+  assert(bump(n) == 2 && n == 1, "a scalar argument is copied");
 
   // ## A struct or collection is shared — no `&` required
   shared = Box { items: [Item { val: 0 }] };
@@ -77,8 +75,8 @@ fn main() {
 
   // ## Replacement is the one thing that needs `&`
   keep = Box { items: [Item { val: 1 }] };
-  replace_plain(keep);
-  assert(keep.items[0].val == 1, "a plain parameter cannot replace the whole value");
+  made = replace_plain(keep);
+  assert(keep.items[0].val == 1 && made.items[0].val == 99, "a plain parameter's new value has a name of its own");
   swap = Box { items: [Item { val: 1 }] };
   replace_ref(swap);
   assert(swap.items[0].val == 99, "a `&` parameter can");

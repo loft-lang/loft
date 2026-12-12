@@ -59,6 +59,10 @@ already done.*
   spelling slower than a less obvious equivalent is a defect of the compiler or the stdlib,
   fixed there.  The tricks are loft's to do: any optimisation is fair game as long as it is
   safe — it never changes what a program answers and never trades soundness for speed.
+- **The code describes what the programmer wants; how it is done is loft's.**  A rule states
+  what a program answers, read from its text, never a mechanism: "copy", "share", "inline" or
+  "box" is an implementation, free to change per site as long as no program can tell.  A
+  rule phrased as a storage choice is restated as a meaning before it is decided.
 - **Performance-critical decisions stay the programmer's.**  Allocation topology stays
   visible and in the programmer's hands; the bookkeeping that is not performance-critical
   is automated deterministically, and robustness is the compiler's work, not a run-time

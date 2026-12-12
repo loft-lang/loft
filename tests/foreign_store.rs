@@ -222,6 +222,9 @@ fn a_bind_into_the_locals_own_store_takes_the_view_op_and_every_other_shape_the_
         .arg("introspect")
         .arg(&path)
         .env("RUST_BACKTRACE", "0")
+        // `argument`'s `v = v[1..3]` rebinds a parameter, which `@FR-F-ParamNoAssign` refuses;
+        // the switch admits it until the rebind lowering and its `OpKeepRange` go together.
+        .env("LOFT_NO_VP_PARAM_ASSIGN", "1")
         .output()
         .expect("run loft introspect");
     let _ = fa::remove_dir_all(&root);

@@ -1,0 +1,85 @@
+diff --git b/src/keys.rs a/src/keys.rs
+index eb06569cf5..a1c08c06dd 100644
+--- b/src/keys.rs
++++ a/src/keys.rs
+@@ -3980,14 +3980,6 @@ pub fn release_after_cascade_off() -> bool {
+     *ON.get_or_init(|| env_set("LOFT_NO_RELEASE_AFTER_CASCADE"))
+ }
+ 
+-/// `LOFT_NO_CONVERSION_NARROW=1` — `x as σ` of a user type into a narrowed integer finds no
+-/// conversion, as before C26 (`Parser::handle_operator`'s `as`, `@FR-Op-Conv`).
+-#[must_use]
+-pub fn conversion_narrow_off() -> bool {
+-    static ON: OnceLock<bool> = OnceLock::new();
+-    *ON.get_or_init(|| env_set("LOFT_NO_CONVERSION_NARROW"))
+-}
+-
+ /// `LOFT_NO_CAPTURED_RETURN_COPY=1` — a returned record local a closure captures is still
+ /// renamed onto the return buffer (`Parser::classify_ret_promotion`,
+ /// `@FR-O-Buffer`).
+diff --git b/src/parser/definitions.rs a/src/parser/definitions.rs
+index da77b9e6ee..16190a6d80 100644
+--- b/src/parser/definitions.rs
++++ a/src/parser/definitions.rs
+@@ -2861,23 +2861,6 @@ impl Parser {
+             .filter(|a| !a.label().starts_with("__"))
+             .collect();
+         let named = self.data.conversion_name(result.base());
+-        // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer (a regime file's
+-        // `integer`, an `i32`, a `u8`) has no conversion of its own: the cure is the 64-bit
+-        // one, which a cast into the narrowed integer converts through and then narrows.
+-        if named.is_none() && matches!(result.base(), Type::Integer(_)) {
+-            let r = result.source_name(&self.data);
+-            let s = visible
+-                .first()
+-                .map_or_else(|| "S".to_string(), |a| a.typedef.source_name(&self.data));
+-            diagnostic!(
+-                self.lexer,
+-                Level::Error,
+-                "`operator {fn_name}` answers `{r}`, a narrowed integer, which has no conversion \
+-                 of its own: declare `operator to_integer(self: {s}) -> i64`, and `x as {r}` \
+-                 converts through it, then narrows (`as {r}?` gives the value or null)"
+-            );
+-            return;
+-        }
+         if named.as_deref() != Some(&fn_name["to_".len()..]) {
+             let answers = named.map_or_else(
+                 || "a type it names".to_string(),
+diff --git b/src/parser/operators.rs a/src/parser/operators.rs
+index 017540950b..c520eeb048 100644
+--- b/src/parser/operators.rs
++++ a/src/parser/operators.rs
+@@ -6330,33 +6330,6 @@ impl Parser {
+                 // does NOT fire on an explicit cast.  `as τ?` is the single CHECKED form: it
+                 // lowers to a range guard yielding the value or the null sentinel, and (below)
+                 // types as `Optional<τ>` so the laundering stays closed downstream.
+-                // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer has no `to_` name,
+-                // so `x as σ` of a user type into a narrowed integer σ (a regime file's
+-                // `integer`, an `i32`, a `u8`, a `limit`) is its conversion to the 64-bit
+-                // integer, narrowed as any 64-bit integer is: `as σ` is refused where the value
+-                // may not fit, and `as σ?` and `as σ ?? v` are the checked forms.  The receiver
+-                // is this file's integer, so a 64-bit callee's plain `integer` answer crosses at
+-                // this file's width first (`@FR-W-Call`), as any call's does.
+-                // `LOFT_NO_CONVERSION_NARROW=1` leaves the cast without a conversion.
+-                if matches!(tp.base(), Type::Integer(_))
+-                    && self.data.conversion_name(tp.base()).is_none()
+-                    && matches!(ctp.base(), Type::Reference(..) | Type::Enum(..))
+-                    && !crate::keys::conversion_narrow_off()
+-                    && {
+-                        // An explicit cast, as the conversion below is: not an implicit store.
+-                        let outer_cast = self.in_explicit_cast;
+-                        self.in_explicit_cast = true;
+-                        let made = self.operator_conversion(code, ctp, &crate::data::I64);
+-                        self.in_explicit_cast = outer_cast;
+-                        made == Some(true)
+-                    }
+-                {
+-                    let answer = self
+-                        .conv_owned_result
+-                        .take()
+-                        .unwrap_or_else(|| crate::data::I64.clone());
+-                    *ctp = self.width32_call_result(code, answer);
+-                }
+                 let src_base = ctp.base().clone();
+                 let src_may_be_null = matches!(ctp, Type::Optional(_) | Type::Null);
+                 let narrowing = Self::is_narrowing_int(&src_base, &tp);

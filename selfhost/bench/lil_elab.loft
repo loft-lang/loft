@@ -239,6 +239,7 @@ fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f:
   bases[idx]!.el
 }
 
+#long "inherited"
 fn elaborate_one_spec(
   base: ir::Bundle,
   std: ir::Bundle,
@@ -640,6 +641,7 @@ fn run_legacy_raw(out_raw: text, f: text, image: text, std_image: text) {
   }
 }
 
+#long "inherited"
 fn main() {
   a = arguments();
   if len(a) == 0 {

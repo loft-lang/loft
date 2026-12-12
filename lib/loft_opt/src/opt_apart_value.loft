@@ -954,6 +954,7 @@ fn is_function(b: ir::Bundle, d: ir::Definition) -> boolean {
 
 // The program's plan: the types, the twins (a fixpoint — a twin's body may call another twin),
 // the field lengths every admitted construction agrees on, and every region.
+#long "inherited"
 pub fn plan(b: ir::Bundle) -> ApPlan {
   p = no_plan();
   p.asked = true;

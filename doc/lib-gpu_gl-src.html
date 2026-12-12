@@ -23,18 +23,18 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>gpu_gl source</h1>
 <article>
-<p><a href="lib-gpu_gl.html">← gpu_gl</a> · <a href="lib-gpu_gl-api.html">API reference</a> · version 0.3.9</p>
-<p class="lib-legend">7 file(s), 880 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-gpu_gl.html">← gpu_gl</a> · <a href="lib-gpu_gl-api.html">API reference</a> · version 0.3.10</p>
+<p class="lib-legend">7 file(s), 896 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
 <tr><th>Item</th><th>Defined</th><th>Worked example</th><th>Call sites</th></tr>
-<tr><td><code>table</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L22">22</a></td><td>—</td><td><a href="#tests-after-close-loft-L91">91</a> <a href="#tests-after-close-loft-L98">98</a> <a href="#tests-after-close-loft-L112">112</a> <a href="#tests-after-close-loft-L118">118</a> <a href="#tests-checked-loft-L29">29</a> <a href="#tests-checked-loft-L41">41</a> … (19 total)</td></tr>
+<tr><td><code>table</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L22">22</a></td><td>—</td><td><a href="#tests-after-close-loft-L92">92</a> <a href="#tests-after-close-loft-L99">99</a> <a href="#tests-after-close-loft-L114">114</a> <a href="#tests-after-close-loft-L120">120</a> <a href="#tests-checked-loft-L30">30</a> <a href="#tests-checked-loft-L43">43</a> … (19 total)</td></tr>
 <tr><td><code>renderer</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L33">33</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>checked</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L55">55</a></td><td>—</td><td><a href="#tests-checked-loft-L25">25</a> <a href="#tests-checked-loft-L29">29</a> <a href="#tests-checked-loft-L34">34</a> <a href="#tests-checked-loft-L41">41</a> <a href="#tests-checked-loft-L52">52</a></td></tr>
+<tr><td><code>checked</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L55">55</a></td><td>—</td><td><a href="#tests-checked-loft-L25">25</a> <a href="#tests-checked-loft-L30">30</a> <a href="#tests-checked-loft-L35">35</a> <a href="#tests-checked-loft-L43">43</a> <a href="#tests-checked-loft-L55">55</a></td></tr>
 <tr><td><code>check</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L61">61</a></td><td>—</td><td>none in this package</td></tr>
-<tr><td><code>faults</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L66">66</a></td><td>—</td><td><a href="#tests-checked-loft-L35">35</a> <a href="#tests-checked-loft-L44">44</a> <a href="#tests-checked-loft-L47">47</a></td></tr>
-<tr><td><code>check_catches</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L73">73</a></td><td>—</td><td><a href="#tests-checked-loft-L35">35</a> <a href="#tests-checked-loft-L55">55</a></td></tr>
+<tr><td><code>faults</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L66">66</a></td><td>—</td><td><a href="#tests-checked-loft-L36">36</a> <a href="#tests-checked-loft-L46">46</a> <a href="#tests-checked-loft-L49">49</a></td></tr>
+<tr><td><code>check_catches</code> <span class="search-kind">fn</span></td><td><a href="#src-gpu-gl-loft-L73">73</a></td><td>—</td><td><a href="#tests-checked-loft-L36">36</a> <a href="#tests-checked-loft-L58">58</a></td></tr>
 </table>
 <h2 id="src-gpu-gl-loft">src/gpu_gl.loft</h2>
 <pre class="src"><code><span id="src-gpu-gl-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -203,54 +203,56 @@
 <span id="tests-after-close-loft-L87">}</span>
 <span id="tests-after-close-loft-L88"></span>
 <span id="tests-after-close-loft-L89"><span class="cm">// A device's objects are let go after it closed, with nothing else open.</span></span>
-<span id="tests-after-close-loft-L90"><span class="kw">fn</span> <span class="fn-call">test_objects_let_go_after_their_device_closed</span>() {</span>
-<span id="tests-after-close-loft-L91">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"closed-first"</span>);</span>
-<span id="tests-after-close-loft-L92">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-after-close-loft-L93">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-after-close-loft-L94">  held = <span class="en">Held</span> { kit: <span class="fn-call">kit_of</span>(dev) };</span>
-<span id="tests-after-close-loft-L95">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(held.kit != <span class="kw">null</span>, <span class="st">"the kit was made"</span>);</span>
-<span id="tests-after-close-loft-L96">  dev.<span class="fn-call">close</span>();</span>
-<span id="tests-after-close-loft-L97">  held.kit = <span class="kw">null</span>;</span>
-<span id="tests-after-close-loft-L98">  again = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"after"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second device"</span>);</span>
-<span id="tests-after-close-loft-L99">  mine = <span class="fn-call">kit_of</span>(again) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second kit"</span>);</span>
-<span id="tests-after-close-loft-L100">  again.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF0000FF</span>);</span>
-<span id="tests-after-close-loft-L101">  <span class="fn-call">fill</span>(again, mine.pipe, mine.mesh, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-after-close-loft-L102">  again.<span class="fn-call">end</span>();</span>
-<span id="tests-after-close-loft-L103">  shot = again.<span class="fn-call">capture</span>();</span>
-<span id="tests-after-close-loft-L104">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(again.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {again.refusals()}"</span>);</span>
-<span id="tests-after-close-loft-L105">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">32</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"a device opened after draws: {shot[24 * 64 + 32]:x}"</span>);</span>
-<span id="tests-after-close-loft-L106">}</span>
-<span id="tests-after-close-loft-L107"></span>
-<span id="tests-after-close-loft-L108"><span class="cm">// A closed device's objects are let go while a SECOND device is open and holds objects of its</span></span>
-<span id="tests-after-close-loft-L109"><span class="cm">// own, made after the close: the late release frees none of them.  The second device draws a</span></span>
-<span id="tests-after-close-loft-L110"><span class="cm">// frame before and a frame after, and the second frame reads as drawn.</span></span>
-<span id="tests-after-close-loft-L111"><span class="kw">fn</span> <span class="fn-call">test_objects_of_a_closed_device_let_go_beside_a_second_device</span>() {</span>
-<span id="tests-after-close-loft-L112">  firsto = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"first"</span>);</span>
-<span id="tests-after-close-loft-L113">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-after-close-loft-L114">  first = firsto ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-after-close-loft-L115">  held = <span class="en">Held</span> { kit: <span class="fn-call">kit_of</span>(first) };</span>
-<span id="tests-after-close-loft-L116">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(held.kit != <span class="kw">null</span>, <span class="st">"the first kit was made"</span>);</span>
-<span id="tests-after-close-loft-L117">  first.<span class="fn-call">close</span>();</span>
-<span id="tests-after-close-loft-L118">  second = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"second"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second device"</span>);</span>
-<span id="tests-after-close-loft-L119">  mine = <span class="fn-call">kit_of</span>(second) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second kit"</span>);</span>
-<span id="tests-after-close-loft-L120">  second.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF0000FF</span>);</span>
-<span id="tests-after-close-loft-L121">  <span class="fn-call">fill</span>(second, mine.pipe, mine.mesh, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-after-close-loft-L122">  second.<span class="fn-call">end</span>();</span>
-<span id="tests-after-close-loft-L123">  before = second.<span class="fn-call">capture</span>();</span>
-<span id="tests-after-close-loft-L124">  held.kit = <span class="kw">null</span>;</span>
-<span id="tests-after-close-loft-L125">  <span class="cm">// the left half red over the green frame, through the second device's own objects</span></span>
-<span id="tests-after-close-loft-L126">  second.<span class="fn-call">begin_window</span>(gpu::<span class="en">KEEP</span>, <span class="nm">0</span>);</span>
-<span id="tests-after-close-loft-L127">  <span class="fn-call">fill</span>(second, mine.pipe, mine.mesh, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, -<span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-after-close-loft-L128">  second.<span class="fn-call">end</span>();</span>
-<span id="tests-after-close-loft-L129">  <span class="cm">// and into its own target, which the late release must not have taken either</span></span>
-<span id="tests-after-close-loft-L130">  second.<span class="fn-call">begin</span>(mine.into, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
-<span id="tests-after-close-loft-L131">  second.<span class="fn-call">end</span>();</span>
-<span id="tests-after-close-loft-L132">  after = second.<span class="fn-call">capture</span>();</span>
-<span id="tests-after-close-loft-L133">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(second.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {second.refusals()}"</span>);</span>
-<span id="tests-after-close-loft-L134">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(before[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"before the release the frame is green: {before[24 * 64 + 16]:x}"</span>);</span>
-<span id="tests-after-close-loft-L135">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(after[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFF0000</span>, <span class="st">"after it the second device still draws, left: {after[24 * 64 + 16]:x}"</span>);</span>
-<span id="tests-after-close-loft-L136">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(after[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"and kept what it had drawn, right: {after[24 * 64 + 48]:x}"</span>);</span>
-<span id="tests-after-close-loft-L137">}</span>
+<span id="tests-after-close-loft-L90">#test</span>
+<span id="tests-after-close-loft-L91"><span class="kw">fn</span> <span class="fn-call">test_objects_let_go_after_their_device_closed</span>() {</span>
+<span id="tests-after-close-loft-L92">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"closed-first"</span>);</span>
+<span id="tests-after-close-loft-L93">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-after-close-loft-L94">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-after-close-loft-L95">  held = <span class="en">Held</span> { kit: <span class="fn-call">kit_of</span>(dev) };</span>
+<span id="tests-after-close-loft-L96">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(held.kit != <span class="kw">null</span>, <span class="st">"the kit was made"</span>);</span>
+<span id="tests-after-close-loft-L97">  dev.<span class="fn-call">close</span>();</span>
+<span id="tests-after-close-loft-L98">  held.kit = <span class="kw">null</span>;</span>
+<span id="tests-after-close-loft-L99">  again = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"after"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second device"</span>);</span>
+<span id="tests-after-close-loft-L100">  mine = <span class="fn-call">kit_of</span>(again) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second kit"</span>);</span>
+<span id="tests-after-close-loft-L101">  again.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF0000FF</span>);</span>
+<span id="tests-after-close-loft-L102">  <span class="fn-call">fill</span>(again, mine.pipe, mine.mesh, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-after-close-loft-L103">  again.<span class="fn-call">end</span>();</span>
+<span id="tests-after-close-loft-L104">  shot = again.<span class="fn-call">capture</span>();</span>
+<span id="tests-after-close-loft-L105">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(again.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {again.refusals()}"</span>);</span>
+<span id="tests-after-close-loft-L106">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">32</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"a device opened after draws: {shot[24 * 64 + 32]:x}"</span>);</span>
+<span id="tests-after-close-loft-L107">}</span>
+<span id="tests-after-close-loft-L108"></span>
+<span id="tests-after-close-loft-L109"><span class="cm">// A closed device's objects are let go while a SECOND device is open and holds objects of its</span></span>
+<span id="tests-after-close-loft-L110"><span class="cm">// own, made after the close: the late release frees none of them.  The second device draws a</span></span>
+<span id="tests-after-close-loft-L111"><span class="cm">// frame before and a frame after, and the second frame reads as drawn.</span></span>
+<span id="tests-after-close-loft-L112">#test</span>
+<span id="tests-after-close-loft-L113"><span class="kw">fn</span> <span class="fn-call">test_objects_of_a_closed_device_let_go_beside_a_second_device</span>() {</span>
+<span id="tests-after-close-loft-L114">  firsto = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"first"</span>);</span>
+<span id="tests-after-close-loft-L115">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-after-close-loft-L116">  first = firsto ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-after-close-loft-L117">  held = <span class="en">Held</span> { kit: <span class="fn-call">kit_of</span>(first) };</span>
+<span id="tests-after-close-loft-L118">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(held.kit != <span class="kw">null</span>, <span class="st">"the first kit was made"</span>);</span>
+<span id="tests-after-close-loft-L119">  first.<span class="fn-call">close</span>();</span>
+<span id="tests-after-close-loft-L120">  second = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"second"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second device"</span>);</span>
+<span id="tests-after-close-loft-L121">  mine = <span class="fn-call">kit_of</span>(second) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second kit"</span>);</span>
+<span id="tests-after-close-loft-L122">  second.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF0000FF</span>);</span>
+<span id="tests-after-close-loft-L123">  <span class="fn-call">fill</span>(second, mine.pipe, mine.mesh, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-after-close-loft-L124">  second.<span class="fn-call">end</span>();</span>
+<span id="tests-after-close-loft-L125">  before = second.<span class="fn-call">capture</span>();</span>
+<span id="tests-after-close-loft-L126">  held.kit = <span class="kw">null</span>;</span>
+<span id="tests-after-close-loft-L127">  <span class="cm">// the left half red over the green frame, through the second device's own objects</span></span>
+<span id="tests-after-close-loft-L128">  second.<span class="fn-call">begin_window</span>(gpu::<span class="en">KEEP</span>, <span class="nm">0</span>);</span>
+<span id="tests-after-close-loft-L129">  <span class="fn-call">fill</span>(second, mine.pipe, mine.mesh, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, -<span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-after-close-loft-L130">  second.<span class="fn-call">end</span>();</span>
+<span id="tests-after-close-loft-L131">  <span class="cm">// and into its own target, which the late release must not have taken either</span></span>
+<span id="tests-after-close-loft-L132">  second.<span class="fn-call">begin</span>(mine.into, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
+<span id="tests-after-close-loft-L133">  second.<span class="fn-call">end</span>();</span>
+<span id="tests-after-close-loft-L134">  after = second.<span class="fn-call">capture</span>();</span>
+<span id="tests-after-close-loft-L135">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(second.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {second.refusals()}"</span>);</span>
+<span id="tests-after-close-loft-L136">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(before[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"before the release the frame is green: {before[24 * 64 + 16]:x}"</span>);</span>
+<span id="tests-after-close-loft-L137">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(after[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFF0000</span>, <span class="st">"after it the second device still draws, left: {after[24 * 64 + 16]:x}"</span>);</span>
+<span id="tests-after-close-loft-L138">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(after[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"and kept what it had drawn, right: {after[24 * 64 + 48]:x}"</span>);</span>
+<span id="tests-after-close-loft-L139">}</span>
 </code></pre>
 <h2 id="tests-checked-loft">tests/checked.loft</h2>
 <pre class="src"><code><span id="tests-checked-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -280,40 +282,43 @@
 <span id="tests-checked-loft-L25">  gpu_gl::<span class="fn-call">checked</span>() &amp;&amp; (<span class="fn-call"><a href="stdlib-environment.html">env_variable</a></span>(<span class="st">"GPU_GL_DEBUG"</span>) ?? <span class="st">""</span>) != <span class="st">"abort"</span></span>
 <span id="tests-checked-loft-L26">}</span>
 <span id="tests-checked-loft-L27"></span>
-<span id="tests-checked-loft-L28"><span class="kw">fn</span> <span class="fn-call">test_an_unchecked_build_counts_nothing_and_a_checked_one_starts_at_none</span>() {</span>
-<span id="tests-checked-loft-L29">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"checked-none"</span>);</span>
-<span id="tests-checked-loft-L30">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-checked-loft-L31">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-checked-loft-L32">  mesh = dev.<span class="fn-call">buffer</span>([<span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>]);</span>
-<span id="tests-checked-loft-L33">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mesh.<span class="fn-call">floats</span>() == <span class="nm">3</span>, <span class="st">"a buffer was made"</span>);</span>
-<span id="tests-checked-loft-L34">  <span class="kw">if</span> !gpu_gl::<span class="fn-call">checked</span>() {</span>
-<span id="tests-checked-loft-L35">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(gpu_gl::<span class="fn-call">faults</span>() == <span class="nm">0</span> &amp;&amp; gpu_gl::<span class="fn-call">check_catches</span>() == <span class="nm">0</span>, <span class="st">"an unchecked build counts no fault: {gpu_gl::faults()}"</span>);</span>
-<span id="tests-checked-loft-L36">  }</span>
-<span id="tests-checked-loft-L37">}</span>
-<span id="tests-checked-loft-L38"></span>
-<span id="tests-checked-loft-L39"><span class="cm">// A texture wider than any OpenGL takes: the call is an error OpenGL keeps to itself.</span></span>
-<span id="tests-checked-loft-L40"><span class="kw">fn</span> <span class="fn-call">test_a_checked_build_counts_an_error_opengl_kept</span>() {</span>
-<span id="tests-checked-loft-L41">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"checked-error"</span>);</span>
-<span id="tests-checked-loft-L42">  <span class="kw">if</span> !<span class="fn-call">display</span>() || !<span class="fn-call">counting</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-checked-loft-L43">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-checked-loft-L44">  before = gpu_gl::<span class="fn-call">faults</span>();</span>
-<span id="tests-checked-loft-L45">  wide = dev.<span class="fn-call">texture</span>(<span class="nm">4000000</span>, <span class="nm">4</span>);</span>
-<span id="tests-checked-loft-L46">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wide.<span class="fn-call">width</span>() == <span class="nm">4000000</span>, <span class="st">"the texture's own record says what was asked"</span>);</span>
-<span id="tests-checked-loft-L47">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(gpu_gl::<span class="fn-call">faults</span>() &gt; before, <span class="st">"the error of a texture no OpenGL can hold was counted: {gpu_gl::faults()} after {before}"</span>);</span>
-<span id="tests-checked-loft-L48">}</span>
-<span id="tests-checked-loft-L49"></span>
-<span id="tests-checked-loft-L50"><span class="cm">// A buffer released twice and used after: two faults, and the program goes on.</span></span>
-<span id="tests-checked-loft-L51"><span class="kw">fn</span> <span class="fn-call">test_a_checked_build_refuses_a_handle_used_after_its_release</span>() {</span>
-<span id="tests-checked-loft-L52">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"checked-handle"</span>);</span>
-<span id="tests-checked-loft-L53">  <span class="kw">if</span> !<span class="fn-call">display</span>() || !<span class="fn-call">counting</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-checked-loft-L54">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-checked-loft-L55">  caught = gpu_gl::<span class="fn-call">check_catches</span>();</span>
-<span id="tests-checked-loft-L56">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(caught == <span class="nm">2</span>, <span class="st">"a second release and a use after it are each a fault: {caught}"</span>);</span>
-<span id="tests-checked-loft-L57">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF00FF00</span>);</span>
-<span id="tests-checked-loft-L58">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-checked-loft-L59">  shot = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-checked-loft-L60">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">0</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"the device draws on after the refused calls: {shot[0]:x}"</span>);</span>
-<span id="tests-checked-loft-L61">}</span>
+<span id="tests-checked-loft-L28">#test</span>
+<span id="tests-checked-loft-L29"><span class="kw">fn</span> <span class="fn-call">test_an_unchecked_build_counts_nothing_and_a_checked_one_starts_at_none</span>() {</span>
+<span id="tests-checked-loft-L30">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"checked-none"</span>);</span>
+<span id="tests-checked-loft-L31">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-checked-loft-L32">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-checked-loft-L33">  mesh = dev.<span class="fn-call">buffer</span>([<span class="nm">0.0f</span>, <span class="nm">0.0f</span>, <span class="nm">0.0f</span>]);</span>
+<span id="tests-checked-loft-L34">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mesh.<span class="fn-call">floats</span>() == <span class="nm">3</span>, <span class="st">"a buffer was made"</span>);</span>
+<span id="tests-checked-loft-L35">  <span class="kw">if</span> !gpu_gl::<span class="fn-call">checked</span>() {</span>
+<span id="tests-checked-loft-L36">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(gpu_gl::<span class="fn-call">faults</span>() == <span class="nm">0</span> &amp;&amp; gpu_gl::<span class="fn-call">check_catches</span>() == <span class="nm">0</span>, <span class="st">"an unchecked build counts no fault: {gpu_gl::faults()}"</span>);</span>
+<span id="tests-checked-loft-L37">  }</span>
+<span id="tests-checked-loft-L38">}</span>
+<span id="tests-checked-loft-L39"></span>
+<span id="tests-checked-loft-L40"><span class="cm">// A texture wider than any OpenGL takes: the call is an error OpenGL keeps to itself.</span></span>
+<span id="tests-checked-loft-L41">#test</span>
+<span id="tests-checked-loft-L42"><span class="kw">fn</span> <span class="fn-call">test_a_checked_build_counts_an_error_opengl_kept</span>() {</span>
+<span id="tests-checked-loft-L43">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"checked-error"</span>);</span>
+<span id="tests-checked-loft-L44">  <span class="kw">if</span> !<span class="fn-call">display</span>() || !<span class="fn-call">counting</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-checked-loft-L45">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-checked-loft-L46">  before = gpu_gl::<span class="fn-call">faults</span>();</span>
+<span id="tests-checked-loft-L47">  wide = dev.<span class="fn-call">texture</span>(<span class="nm">4000000</span>, <span class="nm">4</span>);</span>
+<span id="tests-checked-loft-L48">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(wide.<span class="fn-call">width</span>() == <span class="nm">4000000</span>, <span class="st">"the texture's own record says what was asked"</span>);</span>
+<span id="tests-checked-loft-L49">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(gpu_gl::<span class="fn-call">faults</span>() &gt; before, <span class="st">"the error of a texture no OpenGL can hold was counted: {gpu_gl::faults()} after {before}"</span>);</span>
+<span id="tests-checked-loft-L50">}</span>
+<span id="tests-checked-loft-L51"></span>
+<span id="tests-checked-loft-L52"><span class="cm">// A buffer released twice and used after: two faults, and the program goes on.</span></span>
+<span id="tests-checked-loft-L53">#test</span>
+<span id="tests-checked-loft-L54"><span class="kw">fn</span> <span class="fn-call">test_a_checked_build_refuses_a_handle_used_after_its_release</span>() {</span>
+<span id="tests-checked-loft-L55">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"checked-handle"</span>);</span>
+<span id="tests-checked-loft-L56">  <span class="kw">if</span> !<span class="fn-call">display</span>() || !<span class="fn-call">counting</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-checked-loft-L57">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-checked-loft-L58">  caught = gpu_gl::<span class="fn-call">check_catches</span>();</span>
+<span id="tests-checked-loft-L59">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(caught == <span class="nm">2</span>, <span class="st">"a second release and a use after it are each a fault: {caught}"</span>);</span>
+<span id="tests-checked-loft-L60">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF00FF00</span>);</span>
+<span id="tests-checked-loft-L61">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-checked-loft-L62">  shot = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-checked-loft-L63">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">0</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"the device draws on after the refused calls: {shot[0]:x}"</span>);</span>
+<span id="tests-checked-loft-L64">}</span>
 </code></pre>
 <h2 id="tests-host-loft">tests/host.loft</h2>
 <pre class="src"><code><span id="tests-host-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -367,124 +372,128 @@
 <span id="tests-host-loft-L49">  [-<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">1.0f</span>]</span>
 <span id="tests-host-loft-L50">}</span>
 <span id="tests-host-loft-L51"></span>
-<span id="tests-host-loft-L52"><span class="kw">fn</span> <span class="fn-call">test_a_small_machines_frame_is_shown_in_its_colours</span>() {</span>
-<span id="tests-host-loft-L53">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-host-loft-L54">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"host-565"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-host-loft-L55">  pipe = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">show</span>(), gpu::<span class="en">State</span> {}) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"pipeline"</span>);</span>
-<span id="tests-host-loft-L56">  quad = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>());</span>
-<span id="tests-host-loft-L57">  <span class="cm">// Two by two.  Red, green and blue at their brightest, and a mixed one: red 16 of 31,</span></span>
-<span id="tests-host-loft-L58">  <span class="cm">// green 32 of 63, blue 8 of 31 is 16 * 2048 + 32 * 32 + 8 = 33800, which widens to</span></span>
-<span id="tests-host-loft-L59">  <span class="cm">// (16 &lt;&lt; 3 | 16 &gt;&gt; 2, 32 &lt;&lt; 2 | 32 &gt;&gt; 4, 8 &lt;&lt; 3 | 8 &gt;&gt; 2) = (132, 130, 66).</span></span>
-<span id="tests-host-loft-L60">  t = dev.<span class="fn-call">texture</span>(<span class="nm">2</span>, <span class="nm">2</span>);</span>
-<span id="tests-host-loft-L61">  t.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
-<span id="tests-host-loft-L62">  t.<span class="fn-call">put_rgb565</span>(<span class="nm">0</span>, <span class="nm">0</span>, [<span class="nm">63488</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>, <span class="nm">2016</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>, <span class="nm">31</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>, <span class="nm">33800</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>], <span class="nm">2</span>, <span class="nm">2</span>);</span>
-<span id="tests-host-loft-L63">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
-<span id="tests-host-loft-L64">  dev.<span class="fn-call">bind</span>(pipe);</span>
-<span id="tests-host-loft-L65">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, t);</span>
-<span id="tests-host-loft-L66">  dev.<span class="fn-call">vertices</span>(quad);</span>
-<span id="tests-host-loft-L67">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-host-loft-L68">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-host-loft-L69">  c = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-host-loft-L70">  <span class="cm">// The texture's first row is at the bottom of the frame (clip y = -1), and a capture's first</span></span>
-<span id="tests-host-loft-L71">  <span class="cm">// row is the top: the first two values are in the lower half, the last two in the upper.</span></span>
-<span id="tests-host-loft-L72">  low_left = c[<span class="nm">40</span> * <span class="nm">64</span> + <span class="nm">8</span>] ?? <span class="nm">0</span>;</span>
-<span id="tests-host-loft-L73">  low_right = c[<span class="nm">40</span> * <span class="nm">64</span> + <span class="nm">56</span>] ?? <span class="nm">0</span>;</span>
-<span id="tests-host-loft-L74">  up_left = c[<span class="nm">8</span> * <span class="nm">64</span> + <span class="nm">8</span>] ?? <span class="nm">0</span>;</span>
-<span id="tests-host-loft-L75">  up_right = c[<span class="nm">8</span> * <span class="nm">64</span> + <span class="nm">56</span>] ?? <span class="nm">0</span>;</span>
-<span id="tests-host-loft-L76">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(low_left == <span class="nm">0xFFFF0000</span>, <span class="st">"five bits of red are full red: {low_left:x}"</span>);</span>
-<span id="tests-host-loft-L77">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(low_right == <span class="nm">0xFF00FF00</span>, <span class="st">"six of green full green: {low_right:x}"</span>);</span>
-<span id="tests-host-loft-L78">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(up_left == <span class="nm">0xFF0000FF</span>, <span class="st">"five of blue full blue: {up_left:x}"</span>);</span>
-<span id="tests-host-loft-L79">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(up_right == <span class="nm">0xFF848242</span>, <span class="st">"a mixed one widens by repeating its high bits: {up_right:x}"</span>);</span>
-<span id="tests-host-loft-L80">}</span>
-<span id="tests-host-loft-L81"></span>
-<span id="tests-host-loft-L82"><span class="kw">fn</span> <span class="fn-call">test_a_targets_pixels_are_what_the_window_shows_of_it</span>() {</span>
-<span id="tests-host-loft-L83">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-host-loft-L84">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"host-target"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-host-loft-L85">  into_colour = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">show</span>(), gpu::<span class="en">State</span> { into: gpu::<span class="en">INTO_COLOUR</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"pipeline"</span>);</span>
-<span id="tests-host-loft-L86">  into_window = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">show</span>(), gpu::<span class="en">State</span> {}) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"pipeline"</span>);</span>
-<span id="tests-host-loft-L87">  quad = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>());</span>
-<span id="tests-host-loft-L88">  picture = dev.<span class="fn-call">texture_from</span>([<span class="nm">0xFF102030</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF405060</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF708090</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFFA0B0C0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>], <span class="nm">2</span>, <span class="nm">2</span>);</span>
-<span id="tests-host-loft-L89">  picture.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
-<span id="tests-host-loft-L90">  <span class="cm">// The picture drawn into a 64 x 48 target, then that target drawn over the window.</span></span>
-<span id="tests-host-loft-L91">  held = dev.<span class="fn-call">texture</span>(<span class="nm">64</span>, <span class="nm">48</span>);</span>
-<span id="tests-host-loft-L92">  held.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
-<span id="tests-host-loft-L93">  target = dev.<span class="fn-call">colour_target</span>(held);</span>
-<span id="tests-host-loft-L94">  dev.<span class="fn-call">begin</span>(target, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
-<span id="tests-host-loft-L95">  dev.<span class="fn-call">bind</span>(into_colour);</span>
-<span id="tests-host-loft-L96">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, picture);</span>
-<span id="tests-host-loft-L97">  dev.<span class="fn-call">vertices</span>(quad);</span>
-<span id="tests-host-loft-L98">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-host-loft-L99">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-host-loft-L100">  <span class="cm">// A pass into the window in between: the target is read, not whatever was drawn into last.</span></span>
-<span id="tests-host-loft-L101">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF00FF00</span>);</span>
-<span id="tests-host-loft-L102">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-host-loft-L103">  read = dev.<span class="fn-call">capture_of</span>(target);</span>
-<span id="tests-host-loft-L104">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFFFFFFFF</span>);</span>
-<span id="tests-host-loft-L105">  dev.<span class="fn-call">bind</span>(into_window);</span>
-<span id="tests-host-loft-L106">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, held);</span>
-<span id="tests-host-loft-L107">  dev.<span class="fn-call">vertices</span>(quad);</span>
-<span id="tests-host-loft-L108">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-host-loft-L109">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-host-loft-L110">  seen = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-host-loft-L111">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(read) == <span class="nm">64</span> * <span class="nm">48</span> &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(seen) == <span class="bi"><a href="stdlib-text.html">len</a></span>(read), <span class="st">"both are 64 x 48: {len(read)} and {len(seen)}"</span>);</span>
-<span id="tests-host-loft-L112">  differ = <span class="nm">0</span>;</span>
-<span id="tests-host-loft-L113">  <span class="kw">for</span> p <span class="kw">in</span> read { <span class="kw">if</span> p != (seen[p#<span class="ty"><a href="stdlib-collections.html">index</a></span>] ?? <span class="nm">0</span>) { differ += <span class="nm">1</span>; } }</span>
-<span id="tests-host-loft-L114">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(differ == <span class="nm">0</span>, <span class="st">"{differ} pixels of the target read back differ from the window showing it"</span>);</span>
-<span id="tests-host-loft-L115">  <span class="cm">// by hand: the picture's first pixel is at the bottom left, so the capture's last row starts with it</span></span>
-<span id="tests-host-loft-L116">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((read[<span class="nm">47</span> * <span class="nm">64</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFF102030</span> &amp;&amp; (read[<span class="nm">63</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFFA0B0C0</span>, <span class="st">"the corners: {read[47 * 64] ?? 0:x} {read[63] ?? 0:x}"</span>);</span>
-<span id="tests-host-loft-L117">}</span>
-<span id="tests-host-loft-L118"></span>
-<span id="tests-host-loft-L119"><span class="cm">// Begin a pass into a target of `colour` that is gone as this returns.</span></span>
-<span id="tests-host-loft-L120"><span class="kw">fn</span> <span class="fn-call">begin_into</span>(dev: gpu::<span class="en">Device</span>, colour: const gpu::<span class="en">Texture</span>) {</span>
-<span id="tests-host-loft-L121">  gone = dev.<span class="fn-call">colour_target</span>(colour);</span>
-<span id="tests-host-loft-L122">  dev.<span class="fn-call">begin</span>(gone, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
-<span id="tests-host-loft-L123">}</span>
-<span id="tests-host-loft-L124"></span>
-<span id="tests-host-loft-L125"><span class="cm">// A target that is dropped inside the pass drawing into it (one that leaves its scope before</span></span>
-<span id="tests-host-loft-L126"><span class="cm">// `end`) is drawn into until that pass ends.  A second target made right after it takes the</span></span>
-<span id="tests-host-loft-L127"><span class="cm">// room the first one's record had, were that freed: the draws must not land in `other`.</span></span>
-<span id="tests-host-loft-L128"><span class="kw">fn</span> <span class="fn-call">test_a_target_dropped_inside_its_pass_is_drawn_into_until_the_pass_ends</span>() {</span>
-<span id="tests-host-loft-L129">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-host-loft-L130">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"host-dropped"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-host-loft-L131">  into_colour = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">show</span>(), gpu::<span class="en">State</span> { into: gpu::<span class="en">INTO_COLOUR</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"pipeline"</span>);</span>
-<span id="tests-host-loft-L132">  quad = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>());</span>
-<span id="tests-host-loft-L133">  picture = dev.<span class="fn-call">texture_from</span>([<span class="nm">0xFF102030</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF405060</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF708090</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFFA0B0C0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>], <span class="nm">2</span>, <span class="nm">2</span>);</span>
-<span id="tests-host-loft-L134">  picture.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
-<span id="tests-host-loft-L135">  held = dev.<span class="fn-call">texture</span>(<span class="nm">64</span>, <span class="nm">48</span>);</span>
-<span id="tests-host-loft-L136">  aside = dev.<span class="fn-call">texture</span>(<span class="nm">64</span>, <span class="nm">48</span>);</span>
-<span id="tests-host-loft-L137">  wipe = dev.<span class="fn-call">colour_target</span>(aside);</span>
-<span id="tests-host-loft-L138">  dev.<span class="fn-call">begin</span>(wipe, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
-<span id="tests-host-loft-L139">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-host-loft-L140">  <span class="fn-call">begin_into</span>(dev, held);</span>
-<span id="tests-host-loft-L141">  other = dev.<span class="fn-call">colour_target</span>(aside);</span>
-<span id="tests-host-loft-L142">  <span class="cm">// a texture written inside the pass: a backend that stops drawing for the copy takes the</span></span>
-<span id="tests-host-loft-L143">  <span class="cm">// pass up again from what it holds of the target</span></span>
-<span id="tests-host-loft-L144">  picture.<span class="fn-call">put</span>(<span class="nm">0</span>, <span class="nm">0</span>, [<span class="nm">0xFF102030</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF405060</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF708090</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFFA0B0C0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>], <span class="nm">2</span>, <span class="nm">2</span>);</span>
-<span id="tests-host-loft-L145">  dev.<span class="fn-call">bind</span>(into_colour);</span>
-<span id="tests-host-loft-L146">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, picture);</span>
-<span id="tests-host-loft-L147">  dev.<span class="fn-call">vertices</span>(quad);</span>
-<span id="tests-host-loft-L148">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-host-loft-L149">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-host-loft-L150">  <span class="cm">// the device draws on after it: a pass into the window, and the two textures read back</span></span>
-<span id="tests-host-loft-L151">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF00FF00</span>);</span>
+<span id="tests-host-loft-L52">#test</span>
+<span id="tests-host-loft-L53"><span class="kw">fn</span> <span class="fn-call">test_a_small_machines_frame_is_shown_in_its_colours</span>() {</span>
+<span id="tests-host-loft-L54">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-host-loft-L55">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"host-565"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-host-loft-L56">  pipe = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">show</span>(), gpu::<span class="en">State</span> {}) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"pipeline"</span>);</span>
+<span id="tests-host-loft-L57">  quad = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>());</span>
+<span id="tests-host-loft-L58">  <span class="cm">// Two by two.  Red, green and blue at their brightest, and a mixed one: red 16 of 31,</span></span>
+<span id="tests-host-loft-L59">  <span class="cm">// green 32 of 63, blue 8 of 31 is 16 * 2048 + 32 * 32 + 8 = 33800, which widens to</span></span>
+<span id="tests-host-loft-L60">  <span class="cm">// (16 &lt;&lt; 3 | 16 &gt;&gt; 2, 32 &lt;&lt; 2 | 32 &gt;&gt; 4, 8 &lt;&lt; 3 | 8 &gt;&gt; 2) = (132, 130, 66).</span></span>
+<span id="tests-host-loft-L61">  t = dev.<span class="fn-call">texture</span>(<span class="nm">2</span>, <span class="nm">2</span>);</span>
+<span id="tests-host-loft-L62">  t.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-host-loft-L63">  t.<span class="fn-call">put_rgb565</span>(<span class="nm">0</span>, <span class="nm">0</span>, [<span class="nm">63488</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>, <span class="nm">2016</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>, <span class="nm">31</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>, <span class="nm">33800</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">i32</a></span>], <span class="nm">2</span>, <span class="nm">2</span>);</span>
+<span id="tests-host-loft-L64">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
+<span id="tests-host-loft-L65">  dev.<span class="fn-call">bind</span>(pipe);</span>
+<span id="tests-host-loft-L66">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, t);</span>
+<span id="tests-host-loft-L67">  dev.<span class="fn-call">vertices</span>(quad);</span>
+<span id="tests-host-loft-L68">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-host-loft-L69">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-host-loft-L70">  c = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-host-loft-L71">  <span class="cm">// The texture's first row is at the bottom of the frame (clip y = -1), and a capture's first</span></span>
+<span id="tests-host-loft-L72">  <span class="cm">// row is the top: the first two values are in the lower half, the last two in the upper.</span></span>
+<span id="tests-host-loft-L73">  low_left = c[<span class="nm">40</span> * <span class="nm">64</span> + <span class="nm">8</span>] ?? <span class="nm">0</span>;</span>
+<span id="tests-host-loft-L74">  low_right = c[<span class="nm">40</span> * <span class="nm">64</span> + <span class="nm">56</span>] ?? <span class="nm">0</span>;</span>
+<span id="tests-host-loft-L75">  up_left = c[<span class="nm">8</span> * <span class="nm">64</span> + <span class="nm">8</span>] ?? <span class="nm">0</span>;</span>
+<span id="tests-host-loft-L76">  up_right = c[<span class="nm">8</span> * <span class="nm">64</span> + <span class="nm">56</span>] ?? <span class="nm">0</span>;</span>
+<span id="tests-host-loft-L77">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(low_left == <span class="nm">0xFFFF0000</span>, <span class="st">"five bits of red are full red: {low_left:x}"</span>);</span>
+<span id="tests-host-loft-L78">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(low_right == <span class="nm">0xFF00FF00</span>, <span class="st">"six of green full green: {low_right:x}"</span>);</span>
+<span id="tests-host-loft-L79">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(up_left == <span class="nm">0xFF0000FF</span>, <span class="st">"five of blue full blue: {up_left:x}"</span>);</span>
+<span id="tests-host-loft-L80">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(up_right == <span class="nm">0xFF848242</span>, <span class="st">"a mixed one widens by repeating its high bits: {up_right:x}"</span>);</span>
+<span id="tests-host-loft-L81">}</span>
+<span id="tests-host-loft-L82"></span>
+<span id="tests-host-loft-L83">#test</span>
+<span id="tests-host-loft-L84"><span class="kw">fn</span> <span class="fn-call">test_a_targets_pixels_are_what_the_window_shows_of_it</span>() {</span>
+<span id="tests-host-loft-L85">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-host-loft-L86">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"host-target"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-host-loft-L87">  into_colour = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">show</span>(), gpu::<span class="en">State</span> { into: gpu::<span class="en">INTO_COLOUR</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"pipeline"</span>);</span>
+<span id="tests-host-loft-L88">  into_window = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">show</span>(), gpu::<span class="en">State</span> {}) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"pipeline"</span>);</span>
+<span id="tests-host-loft-L89">  quad = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>());</span>
+<span id="tests-host-loft-L90">  picture = dev.<span class="fn-call">texture_from</span>([<span class="nm">0xFF102030</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF405060</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF708090</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFFA0B0C0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>], <span class="nm">2</span>, <span class="nm">2</span>);</span>
+<span id="tests-host-loft-L91">  picture.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-host-loft-L92">  <span class="cm">// The picture drawn into a 64 x 48 target, then that target drawn over the window.</span></span>
+<span id="tests-host-loft-L93">  held = dev.<span class="fn-call">texture</span>(<span class="nm">64</span>, <span class="nm">48</span>);</span>
+<span id="tests-host-loft-L94">  held.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-host-loft-L95">  target = dev.<span class="fn-call">colour_target</span>(held);</span>
+<span id="tests-host-loft-L96">  dev.<span class="fn-call">begin</span>(target, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
+<span id="tests-host-loft-L97">  dev.<span class="fn-call">bind</span>(into_colour);</span>
+<span id="tests-host-loft-L98">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, picture);</span>
+<span id="tests-host-loft-L99">  dev.<span class="fn-call">vertices</span>(quad);</span>
+<span id="tests-host-loft-L100">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-host-loft-L101">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-host-loft-L102">  <span class="cm">// A pass into the window in between: the target is read, not whatever was drawn into last.</span></span>
+<span id="tests-host-loft-L103">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF00FF00</span>);</span>
+<span id="tests-host-loft-L104">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-host-loft-L105">  read = dev.<span class="fn-call">capture_of</span>(target);</span>
+<span id="tests-host-loft-L106">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFFFFFFFF</span>);</span>
+<span id="tests-host-loft-L107">  dev.<span class="fn-call">bind</span>(into_window);</span>
+<span id="tests-host-loft-L108">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, held);</span>
+<span id="tests-host-loft-L109">  dev.<span class="fn-call">vertices</span>(quad);</span>
+<span id="tests-host-loft-L110">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-host-loft-L111">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-host-loft-L112">  seen = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-host-loft-L113">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(read) == <span class="nm">64</span> * <span class="nm">48</span> &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(seen) == <span class="bi"><a href="stdlib-text.html">len</a></span>(read), <span class="st">"both are 64 x 48: {len(read)} and {len(seen)}"</span>);</span>
+<span id="tests-host-loft-L114">  differ = <span class="nm">0</span>;</span>
+<span id="tests-host-loft-L115">  <span class="kw">for</span> p <span class="kw">in</span> read { <span class="kw">if</span> p != (seen[p#<span class="ty"><a href="stdlib-collections.html">index</a></span>] ?? <span class="nm">0</span>) { differ += <span class="nm">1</span>; } }</span>
+<span id="tests-host-loft-L116">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(differ == <span class="nm">0</span>, <span class="st">"{differ} pixels of the target read back differ from the window showing it"</span>);</span>
+<span id="tests-host-loft-L117">  <span class="cm">// by hand: the picture's first pixel is at the bottom left, so the capture's last row starts with it</span></span>
+<span id="tests-host-loft-L118">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((read[<span class="nm">47</span> * <span class="nm">64</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFF102030</span> &amp;&amp; (read[<span class="nm">63</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFFA0B0C0</span>, <span class="st">"the corners: {read[47 * 64] ?? 0:x} {read[63] ?? 0:x}"</span>);</span>
+<span id="tests-host-loft-L119">}</span>
+<span id="tests-host-loft-L120"></span>
+<span id="tests-host-loft-L121"><span class="cm">// Begin a pass into a target of `colour` that is gone as this returns.</span></span>
+<span id="tests-host-loft-L122"><span class="kw">fn</span> <span class="fn-call">begin_into</span>(dev: gpu::<span class="en">Device</span>, colour: const gpu::<span class="en">Texture</span>) {</span>
+<span id="tests-host-loft-L123">  gone = dev.<span class="fn-call">colour_target</span>(colour);</span>
+<span id="tests-host-loft-L124">  dev.<span class="fn-call">begin</span>(gone, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
+<span id="tests-host-loft-L125">}</span>
+<span id="tests-host-loft-L126"></span>
+<span id="tests-host-loft-L127"><span class="cm">// A target that is dropped inside the pass drawing into it (one that leaves its scope before</span></span>
+<span id="tests-host-loft-L128"><span class="cm">// `end`) is drawn into until that pass ends.  A second target made right after it takes the</span></span>
+<span id="tests-host-loft-L129"><span class="cm">// room the first one's record had, were that freed: the draws must not land in `other`.</span></span>
+<span id="tests-host-loft-L130">#test</span>
+<span id="tests-host-loft-L131"><span class="kw">fn</span> <span class="fn-call">test_a_target_dropped_inside_its_pass_is_drawn_into_until_the_pass_ends</span>() {</span>
+<span id="tests-host-loft-L132">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-host-loft-L133">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"host-dropped"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-host-loft-L134">  into_colour = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">show</span>(), gpu::<span class="en">State</span> { into: gpu::<span class="en">INTO_COLOUR</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"pipeline"</span>);</span>
+<span id="tests-host-loft-L135">  quad = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>());</span>
+<span id="tests-host-loft-L136">  picture = dev.<span class="fn-call">texture_from</span>([<span class="nm">0xFF102030</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF405060</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF708090</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFFA0B0C0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>], <span class="nm">2</span>, <span class="nm">2</span>);</span>
+<span id="tests-host-loft-L137">  picture.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-host-loft-L138">  held = dev.<span class="fn-call">texture</span>(<span class="nm">64</span>, <span class="nm">48</span>);</span>
+<span id="tests-host-loft-L139">  aside = dev.<span class="fn-call">texture</span>(<span class="nm">64</span>, <span class="nm">48</span>);</span>
+<span id="tests-host-loft-L140">  wipe = dev.<span class="fn-call">colour_target</span>(aside);</span>
+<span id="tests-host-loft-L141">  dev.<span class="fn-call">begin</span>(wipe, gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
+<span id="tests-host-loft-L142">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-host-loft-L143">  <span class="fn-call">begin_into</span>(dev, held);</span>
+<span id="tests-host-loft-L144">  other = dev.<span class="fn-call">colour_target</span>(aside);</span>
+<span id="tests-host-loft-L145">  <span class="cm">// a texture written inside the pass: a backend that stops drawing for the copy takes the</span></span>
+<span id="tests-host-loft-L146">  <span class="cm">// pass up again from what it holds of the target</span></span>
+<span id="tests-host-loft-L147">  picture.<span class="fn-call">put</span>(<span class="nm">0</span>, <span class="nm">0</span>, [<span class="nm">0xFF102030</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF405060</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFF708090</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="nm">0xFFA0B0C0</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>], <span class="nm">2</span>, <span class="nm">2</span>);</span>
+<span id="tests-host-loft-L148">  dev.<span class="fn-call">bind</span>(into_colour);</span>
+<span id="tests-host-loft-L149">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, picture);</span>
+<span id="tests-host-loft-L150">  dev.<span class="fn-call">vertices</span>(quad);</span>
+<span id="tests-host-loft-L151">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
 <span id="tests-host-loft-L152">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-host-loft-L153">  read = dev.<span class="fn-call">capture_of</span>(dev.<span class="fn-call">colour_target</span>(held));</span>
-<span id="tests-host-loft-L154">  beside = dev.<span class="fn-call">capture_of</span>(other);</span>
-<span id="tests-host-loft-L155">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(read) == <span class="nm">64</span> * <span class="nm">48</span>, <span class="st">"64 x 48: {len(read)}"</span>);</span>
-<span id="tests-host-loft-L156">  <span class="cm">// by hand: the picture's first pixel is at the bottom left, so the capture's last row starts with it</span></span>
-<span id="tests-host-loft-L157">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((read[<span class="nm">47</span> * <span class="nm">64</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFF102030</span> &amp;&amp; (read[<span class="nm">63</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFFA0B0C0</span>, <span class="st">"the corners of the dropped target's texture: {read[47 * 64] ?? 0:x} {read[63] ?? 0:x}"</span>);</span>
-<span id="tests-host-loft-L158">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((beside[<span class="nm">47</span> * <span class="nm">64</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFF000000</span> &amp;&amp; (beside[<span class="nm">63</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFF000000</span>, <span class="st">"the other target's texture stays as it was cleared: {beside[47 * 64] ?? 0:x} {beside[63] ?? 0:x}"</span>);</span>
-<span id="tests-host-loft-L159">}</span>
-<span id="tests-host-loft-L160"></span>
-<span id="tests-host-loft-L161"><span class="kw">fn</span> <span class="fn-call">test_a_window_nobody_touches_holds_no_key_and_no_text</span>() {</span>
-<span id="tests-host-loft-L162">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-host-loft-L163">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"host-input"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-host-loft-L164">  _ = dev.<span class="fn-call">poll</span>();</span>
-<span id="tests-host-loft-L165">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!dev.<span class="fn-call">key_down</span>(<span class="nm">65</span>), <span class="st">"no key is down"</span>);</span>
-<span id="tests-host-loft-L166">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(dev.<span class="fn-call">buttons</span>() == <span class="nm">0</span>, <span class="st">"no button is held"</span>);</span>
-<span id="tests-host-loft-L167">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">typed</span>()) == <span class="nm">0</span>, <span class="st">"nothing was typed"</span>);</span>
-<span id="tests-host-loft-L168">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">events</span>()) % gpu::<span class="en">EVENT_WORDS</span> == <span class="nm">0</span>, <span class="st">"events come whole"</span>);</span>
-<span id="tests-host-loft-L169">}</span>
+<span id="tests-host-loft-L153">  <span class="cm">// the device draws on after it: a pass into the window, and the two textures read back</span></span>
+<span id="tests-host-loft-L154">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF00FF00</span>);</span>
+<span id="tests-host-loft-L155">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-host-loft-L156">  read = dev.<span class="fn-call">capture_of</span>(dev.<span class="fn-call">colour_target</span>(held));</span>
+<span id="tests-host-loft-L157">  beside = dev.<span class="fn-call">capture_of</span>(other);</span>
+<span id="tests-host-loft-L158">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(read) == <span class="nm">64</span> * <span class="nm">48</span>, <span class="st">"64 x 48: {len(read)}"</span>);</span>
+<span id="tests-host-loft-L159">  <span class="cm">// by hand: the picture's first pixel is at the bottom left, so the capture's last row starts with it</span></span>
+<span id="tests-host-loft-L160">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((read[<span class="nm">47</span> * <span class="nm">64</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFF102030</span> &amp;&amp; (read[<span class="nm">63</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFFA0B0C0</span>, <span class="st">"the corners of the dropped target's texture: {read[47 * 64] ?? 0:x} {read[63] ?? 0:x}"</span>);</span>
+<span id="tests-host-loft-L161">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((beside[<span class="nm">47</span> * <span class="nm">64</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFF000000</span> &amp;&amp; (beside[<span class="nm">63</span>] ?? <span class="nm">0</span>) == <span class="nm">0xFF000000</span>, <span class="st">"the other target's texture stays as it was cleared: {beside[47 * 64] ?? 0:x} {beside[63] ?? 0:x}"</span>);</span>
+<span id="tests-host-loft-L162">}</span>
+<span id="tests-host-loft-L163"></span>
+<span id="tests-host-loft-L164">#test</span>
+<span id="tests-host-loft-L165"><span class="kw">fn</span> <span class="fn-call">test_a_window_nobody_touches_holds_no_key_and_no_text</span>() {</span>
+<span id="tests-host-loft-L166">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-host-loft-L167">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"host-input"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-host-loft-L168">  _ = dev.<span class="fn-call">poll</span>();</span>
+<span id="tests-host-loft-L169">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!dev.<span class="fn-call">key_down</span>(<span class="nm">65</span>), <span class="st">"no key is down"</span>);</span>
+<span id="tests-host-loft-L170">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(dev.<span class="fn-call">buttons</span>() == <span class="nm">0</span>, <span class="st">"no button is held"</span>);</span>
+<span id="tests-host-loft-L171">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">typed</span>()) == <span class="nm">0</span>, <span class="st">"nothing was typed"</span>);</span>
+<span id="tests-host-loft-L172">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">events</span>()) % gpu::<span class="en">EVENT_WORDS</span> == <span class="nm">0</span>, <span class="st">"events come whole"</span>);</span>
+<span id="tests-host-loft-L173">}</span>
 </code></pre>
 <h2 id="tests-in-order-loft">tests/in_order.loft</h2>
 <pre class="src"><code><span id="tests-in-order-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -564,230 +573,235 @@
 <span id="tests-in-order-loft-L75">const <span class="en">NINTH</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF948562</span>;</span>
 <span id="tests-in-order-loft-L76">const <span class="en">PATCH</span>: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0xFF00FF00</span>;</span>
 <span id="tests-in-order-loft-L77"></span>
-<span id="tests-in-order-loft-L78"><span class="kw">fn</span> <span class="fn-call">test_a_texture_put_and_refiltered_between_two_draws_of_a_pass</span>() {</span>
-<span id="tests-in-order-loft-L79">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-in-order-loft-L80">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"in order"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-in-order-loft-L81">  pipe = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">textured</span>(), gpu::<span class="en">State</span> {}) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
-<span id="tests-in-order-loft-L82">  left = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>(-<span class="nm">1.0</span>, -<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>));</span>
-<span id="tests-in-order-loft-L83">  right = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>(<span class="nm">0.0</span>, -<span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>));</span>
-<span id="tests-in-order-loft-L84">  t = dev.<span class="fn-call">texture_from</span>(<span class="fn-call">picture</span>(), <span class="nm">4</span>, <span class="nm">4</span>);</span>
-<span id="tests-in-order-loft-L85">  t.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
-<span id="tests-in-order-loft-L86">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0x40203040</span>);</span>
-<span id="tests-in-order-loft-L87">  dev.<span class="fn-call">bind</span>(pipe);</span>
-<span id="tests-in-order-loft-L88">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, t);</span>
-<span id="tests-in-order-loft-L89">  dev.<span class="fn-call">vertices</span>(left);</span>
-<span id="tests-in-order-loft-L90">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L91">  t.<span class="fn-call">put</span>(<span class="nm">1</span>, <span class="nm">2</span>, [<span class="en">PATCH</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="en">PATCH</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>], <span class="nm">2</span>, <span class="nm">1</span>);</span>
-<span id="tests-in-order-loft-L92">  dev.<span class="fn-call">vertices</span>(right);</span>
-<span id="tests-in-order-loft-L93">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L94">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-in-order-loft-L95">  c = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-in-order-loft-L96">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(c[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">12</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="en">NINTH</span>, <span class="st">"drawn before the put: {c[18 * 64 + 12]:x}"</span>);</span>
-<span id="tests-in-order-loft-L97">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(c[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">44</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="en">PATCH</span>, <span class="st">"drawn after the put: {c[18 * 64 + 44]:x}"</span>);</span>
-<span id="tests-in-order-loft-L98">  <span class="cm">// sampled between its pixels from here on: a pixel off a texel's middle is a mix</span></span>
-<span id="tests-in-order-loft-L99">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0x40203040</span>);</span>
-<span id="tests-in-order-loft-L100">  dev.<span class="fn-call">bind</span>(pipe);</span>
-<span id="tests-in-order-loft-L101">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, t);</span>
-<span id="tests-in-order-loft-L102">  dev.<span class="fn-call">vertices</span>(left);</span>
-<span id="tests-in-order-loft-L103">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L104">  t.<span class="fn-call">nearest</span>(<span class="kw">false</span>);</span>
-<span id="tests-in-order-loft-L105">  dev.<span class="fn-call">vertices</span>(right);</span>
-<span id="tests-in-order-loft-L106">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L107">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-in-order-loft-L108">  c = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-in-order-loft-L109">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(c[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">9</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="en">PATCH</span>, <span class="st">"drawn nearest: {c[18 * 64 + 9]:x}"</span>);</span>
-<span id="tests-in-order-loft-L110">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(c[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">41</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> != <span class="en">PATCH</span>, <span class="st">"drawn between its pixels: {c[18 * 64 + 41]:x}"</span>);</span>
-<span id="tests-in-order-loft-L111">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
-<span id="tests-in-order-loft-L112">}</span>
-<span id="tests-in-order-loft-L113"></span>
-<span id="tests-in-order-loft-L114"><span class="kw">fn</span> <span class="fn-call">test_a_window_has_no_alpha_and_reads_back_the_frame_it_shows</span>() {</span>
-<span id="tests-in-order-loft-L115">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-in-order-loft-L116">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"window"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-in-order-loft-L117">  pipe = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">textured</span>(), gpu::<span class="en">State</span> {}) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
-<span id="tests-in-order-loft-L118">  left = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>(-<span class="nm">1.0</span>, -<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>));</span>
-<span id="tests-in-order-loft-L119">  t = dev.<span class="fn-call">texture_from</span>(<span class="fn-call">picture</span>(), <span class="nm">4</span>, <span class="nm">4</span>);</span>
-<span id="tests-in-order-loft-L120">  t.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
-<span id="tests-in-order-loft-L121">  <span class="kw">for</span> <span class="bi"><a href="stdlib-math.html">round</a></span> <span class="kw">in</span> <span class="nm">0..3</span> {</span>
-<span id="tests-in-order-loft-L122">    sky: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0x40203040</span> + <span class="nm">0x200000</span> * <span class="bi"><a href="stdlib-math.html">round</a></span>;</span>
-<span id="tests-in-order-loft-L123">    dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, sky);</span>
-<span id="tests-in-order-loft-L124">    dev.<span class="fn-call">bind</span>(pipe);</span>
-<span id="tests-in-order-loft-L125">    dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, t);</span>
-<span id="tests-in-order-loft-L126">    dev.<span class="fn-call">vertices</span>(left);</span>
-<span id="tests-in-order-loft-L127">    dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L128">    dev.<span class="fn-call">end</span>();</span>
-<span id="tests-in-order-loft-L129">    before = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-in-order-loft-L130">    <span class="kw">for</span> p <span class="kw">in</span> before {</span>
-<span id="tests-in-order-loft-L131">      <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((p <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &gt;&gt; <span class="nm">24</span>) &amp; <span class="nm">255</span> == <span class="nm">255</span>, <span class="st">"round {round}: pixel {p#index} reads back {p:x}"</span>);</span>
-<span id="tests-in-order-loft-L132">    }</span>
-<span id="tests-in-order-loft-L133">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(before[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">12</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="en">NINTH</span>, <span class="st">"round {round}: the picture, {before[18 * 64 + 12]:x}"</span>);</span>
-<span id="tests-in-order-loft-L134">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(before[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">44</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="nm">0xFF203040</span> + <span class="nm">0x200000</span> * <span class="bi"><a href="stdlib-math.html">round</a></span>, <span class="st">"round {round}: the cleared part, {before[18 * 64 + 44]:x}"</span>);</span>
-<span id="tests-in-order-loft-L135">    dev.<span class="fn-call">present</span>();</span>
-<span id="tests-in-order-loft-L136">    after = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-in-order-loft-L137">    differ = <span class="nm">0</span>;</span>
-<span id="tests-in-order-loft-L138">    <span class="kw">for</span> p <span class="kw">in</span> before {</span>
-<span id="tests-in-order-loft-L139">      <span class="kw">if</span> p != (after[p#<span class="ty"><a href="stdlib-collections.html">index</a></span>] ?? <span class="nm">0</span>) { differ += <span class="nm">1</span>; }</span>
-<span id="tests-in-order-loft-L140">    }</span>
-<span id="tests-in-order-loft-L141">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(differ == <span class="nm">0</span>, <span class="st">"round {round}: {differ} pixels differ once the frame was presented"</span>);</span>
-<span id="tests-in-order-loft-L142">  }</span>
-<span id="tests-in-order-loft-L143">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
-<span id="tests-in-order-loft-L144">}</span>
-<span id="tests-in-order-loft-L145"></span>
-<span id="tests-in-order-loft-L146">const <span class="en">FLAT_V</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
-<span id="tests-in-order-loft-L147">#version <span class="nm">330</span> core</span>
-<span id="tests-in-order-loft-L148"><span class="fn-call">layout</span>(location = <span class="nm">0</span>) <span class="kw">in</span> vec3 pos;</span>
-<span id="tests-in-order-loft-L149"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; vec4 at; }};</span>
-<span id="tests-in-order-loft-L150">void <span class="fn-call">main</span>() {{ gl_Position = <span class="fn-call">vec4</span>(pos.xy * at.zw + at.xy, <span class="nm">0.0</span>, <span class="nm">1.0</span>); }}</span>
-<span id="tests-in-order-loft-L151">`;</span>
-<span id="tests-in-order-loft-L152"></span>
-<span id="tests-in-order-loft-L153">const <span class="en">FLAT_F</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
-<span id="tests-in-order-loft-L154">#version <span class="nm">330</span> core</span>
-<span id="tests-in-order-loft-L155"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; vec4 at; }};</span>
-<span id="tests-in-order-loft-L156">out vec4 frag;</span>
-<span id="tests-in-order-loft-L157">void <span class="fn-call">main</span>() {{ frag = color; }}</span>
-<span id="tests-in-order-loft-L158">`;</span>
-<span id="tests-in-order-loft-L159"></span>
-<span id="tests-in-order-loft-L160"><span class="cm">// Each draw of a pass shows the block it was given, also when the block is given again after</span></span>
-<span id="tests-in-order-loft-L161"><span class="cm">// it: three draws of one rectangle, a quarter of the window each, each its own colour.  The</span></span>
-<span id="tests-in-order-loft-L162"><span class="cm">// same pipeline's one uniform buffer carries all three.</span></span>
-<span id="tests-in-order-loft-L163"><span class="kw">fn</span> <span class="fn-call">test_a_block_given_again_between_draws_leaves_the_earlier_draws_as_drawn</span>() {</span>
-<span id="tests-in-order-loft-L164">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"blocks-in-order"</span>);</span>
-<span id="tests-in-order-loft-L165">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-in-order-loft-L166">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-in-order-loft-L167">  prog = gpu::<span class="en">Program</span> {</span>
-<span id="tests-in-order-loft-L168">    vertex: [gpu::<span class="en">F3</span>],</span>
-<span id="tests-in-order-loft-L169">    instance: [],</span>
-<span id="tests-in-order-loft-L170">    block: [gpu::<span class="en">F4</span>, gpu::<span class="en">F4</span>],</span>
-<span id="tests-in-order-loft-L171">    textures: <span class="nm">0</span>,</span>
-<span id="tests-in-order-loft-L172">    sources: [gpu::<span class="fn-call">source</span>(<span class="st">"glsl-330"</span>, <span class="en">FLAT_V</span>, <span class="en">FLAT_F</span>)],</span>
-<span id="tests-in-order-loft-L173">  };</span>
-<span id="tests-in-order-loft-L174">  pipe = dev.<span class="fn-call">pipeline</span>(prog, gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_OFF</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
-<span id="tests-in-order-loft-L175">  unit: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [-<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, -<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>];</span>
-<span id="tests-in-order-loft-L176">  q = dev.<span class="fn-call">buffer</span>(unit);</span>
-<span id="tests-in-order-loft-L177">  u = pipe.<span class="fn-call">block</span>();</span>
-<span id="tests-in-order-loft-L178">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
-<span id="tests-in-order-loft-L179">  dev.<span class="fn-call">bind</span>(pipe);</span>
-<span id="tests-in-order-loft-L180">  dev.<span class="fn-call">vertices</span>(q);</span>
-<span id="tests-in-order-loft-L181">  <span class="cm">// left-bottom quarter red, right-bottom green, right-top blue; the left-top stays cleared</span></span>
-<span id="tests-in-order-loft-L182">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f4</span>(<span class="nm">1</span>, -<span class="nm">0.5</span>, -<span class="nm">0.5</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-in-order-loft-L183">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L184">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f4</span>(<span class="nm">1</span>, <span class="nm">0.5</span>, -<span class="nm">0.5</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-in-order-loft-L185">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L186">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f4</span>(<span class="nm">1</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-in-order-loft-L187">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L188">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-in-order-loft-L189">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
-<span id="tests-in-order-loft-L190">  shot = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-in-order-loft-L191">  <span class="cm">// the top row first: (16, 36) is left-bottom, (48, 36) right-bottom, (48, 12) right-top</span></span>
-<span id="tests-in-order-loft-L192">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">36</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFF0000</span>, <span class="st">"the first draw kept its red: {shot[36 * 64 + 16]:x}"</span>);</span>
-<span id="tests-in-order-loft-L193">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">36</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"the second draw kept its green: {shot[36 * 64 + 48]:x}"</span>);</span>
-<span id="tests-in-order-loft-L194">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">12</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF0000FF</span>, <span class="st">"the third draw is blue: {shot[12 * 64 + 48]:x}"</span>);</span>
-<span id="tests-in-order-loft-L195">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">12</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFF000000</span>, <span class="st">"the quarter nothing drew is the clear colour: {shot[12 * 64 + 16]:x}"</span>);</span>
-<span id="tests-in-order-loft-L196">}</span>
-<span id="tests-in-order-loft-L197"></span>
-<span id="tests-in-order-loft-L198">const <span class="en">DEEP_V</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
-<span id="tests-in-order-loft-L199">#version <span class="nm">330</span> core</span>
-<span id="tests-in-order-loft-L200"><span class="fn-call">layout</span>(location = <span class="nm">0</span>) <span class="kw">in</span> vec3 pos;</span>
-<span id="tests-in-order-loft-L201"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; <span class="ty"><a href="stdlib-types.html">float</a></span> z; }};</span>
-<span id="tests-in-order-loft-L202">void <span class="fn-call">main</span>() {{ gl_Position = <span class="fn-call">vec4</span>(pos.xy, z, <span class="nm">1.0</span>); }}</span>
-<span id="tests-in-order-loft-L203">`;</span>
-<span id="tests-in-order-loft-L204"></span>
-<span id="tests-in-order-loft-L205">const <span class="en">DEEP_F</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
-<span id="tests-in-order-loft-L206">#version <span class="nm">330</span> core</span>
-<span id="tests-in-order-loft-L207"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; <span class="ty"><a href="stdlib-types.html">float</a></span> z; }};</span>
-<span id="tests-in-order-loft-L208">out vec4 frag;</span>
-<span id="tests-in-order-loft-L209">void <span class="fn-call">main</span>() {{ frag = color; }}</span>
-<span id="tests-in-order-loft-L210">`;</span>
-<span id="tests-in-order-loft-L211"></span>
-<span id="tests-in-order-loft-L212"><span class="cm">// `DEPTH_WRITE` covers what is there and leaves its own depth behind, tested by nothing: a near</span></span>
-<span id="tests-in-order-loft-L213"><span class="cm">// red frame everywhere, then a green one at the far end inside a scissor over the left half,</span></span>
-<span id="tests-in-order-loft-L214"><span class="cm">// then a yellow one further than the red, tested.  The yellow shows on the left only.</span></span>
-<span id="tests-in-order-loft-L215"><span class="kw">fn</span> <span class="fn-call">test_a_depth_written_without_a_test_lets_a_further_draw_through</span>() {</span>
-<span id="tests-in-order-loft-L216">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"depth-write"</span>);</span>
-<span id="tests-in-order-loft-L217">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-in-order-loft-L218">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-in-order-loft-L219">  prog = gpu::<span class="en">Program</span> {</span>
-<span id="tests-in-order-loft-L220">    vertex: [gpu::<span class="en">F3</span>],</span>
-<span id="tests-in-order-loft-L221">    instance: [],</span>
-<span id="tests-in-order-loft-L222">    block: [gpu::<span class="en">F4</span>, gpu::<span class="en">F1</span>],</span>
-<span id="tests-in-order-loft-L223">    textures: <span class="nm">0</span>,</span>
-<span id="tests-in-order-loft-L224">    sources: [gpu::<span class="fn-call">source</span>(<span class="st">"glsl-330"</span>, <span class="en">DEEP_V</span>, <span class="en">DEEP_F</span>)],</span>
-<span id="tests-in-order-loft-L225">  };</span>
-<span id="tests-in-order-loft-L226">  solid = dev.<span class="fn-call">pipeline</span>(prog, gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_TEST_WRITE</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
-<span id="tests-in-order-loft-L227">  wipe = dev.<span class="fn-call">pipeline</span>(prog, gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_WRITE</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline that writes a depth untested"</span>);</span>
-<span id="tests-in-order-loft-L228">  whole: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [-<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, -<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>];</span>
-<span id="tests-in-order-loft-L229">  q = dev.<span class="fn-call">buffer</span>(whole);</span>
-<span id="tests-in-order-loft-L230">  u = solid.<span class="fn-call">block</span>();</span>
-<span id="tests-in-order-loft-L231">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF0000FF</span>);</span>
-<span id="tests-in-order-loft-L232">  dev.<span class="fn-call">bind</span>(solid);</span>
-<span id="tests-in-order-loft-L233">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f1</span>(<span class="nm">1</span>, -<span class="nm">0.5</span>);</span>
-<span id="tests-in-order-loft-L234">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">vertices</span>(q); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L235">  dev.<span class="fn-call">bind</span>(wipe);</span>
-<span id="tests-in-order-loft-L236">  dev.<span class="fn-call">scissor</span>(<span class="nm">0</span>, <span class="nm">0</span>, <span class="nm">32</span>, <span class="nm">48</span>);</span>
-<span id="tests-in-order-loft-L237">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f1</span>(<span class="nm">1</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-in-order-loft-L78">#test</span>
+<span id="tests-in-order-loft-L79"><span class="kw">fn</span> <span class="fn-call">test_a_texture_put_and_refiltered_between_two_draws_of_a_pass</span>() {</span>
+<span id="tests-in-order-loft-L80">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-in-order-loft-L81">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"in order"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-in-order-loft-L82">  pipe = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">textured</span>(), gpu::<span class="en">State</span> {}) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
+<span id="tests-in-order-loft-L83">  left = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>(-<span class="nm">1.0</span>, -<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>));</span>
+<span id="tests-in-order-loft-L84">  right = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>(<span class="nm">0.0</span>, -<span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>));</span>
+<span id="tests-in-order-loft-L85">  t = dev.<span class="fn-call">texture_from</span>(<span class="fn-call">picture</span>(), <span class="nm">4</span>, <span class="nm">4</span>);</span>
+<span id="tests-in-order-loft-L86">  t.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-in-order-loft-L87">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0x40203040</span>);</span>
+<span id="tests-in-order-loft-L88">  dev.<span class="fn-call">bind</span>(pipe);</span>
+<span id="tests-in-order-loft-L89">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, t);</span>
+<span id="tests-in-order-loft-L90">  dev.<span class="fn-call">vertices</span>(left);</span>
+<span id="tests-in-order-loft-L91">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L92">  t.<span class="fn-call">put</span>(<span class="nm">1</span>, <span class="nm">2</span>, [<span class="en">PATCH</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>, <span class="en">PATCH</span> <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">u32</a></span>], <span class="nm">2</span>, <span class="nm">1</span>);</span>
+<span id="tests-in-order-loft-L93">  dev.<span class="fn-call">vertices</span>(right);</span>
+<span id="tests-in-order-loft-L94">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L95">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-in-order-loft-L96">  c = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-in-order-loft-L97">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(c[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">12</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="en">NINTH</span>, <span class="st">"drawn before the put: {c[18 * 64 + 12]:x}"</span>);</span>
+<span id="tests-in-order-loft-L98">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(c[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">44</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="en">PATCH</span>, <span class="st">"drawn after the put: {c[18 * 64 + 44]:x}"</span>);</span>
+<span id="tests-in-order-loft-L99">  <span class="cm">// sampled between its pixels from here on: a pixel off a texel's middle is a mix</span></span>
+<span id="tests-in-order-loft-L100">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0x40203040</span>);</span>
+<span id="tests-in-order-loft-L101">  dev.<span class="fn-call">bind</span>(pipe);</span>
+<span id="tests-in-order-loft-L102">  dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, t);</span>
+<span id="tests-in-order-loft-L103">  dev.<span class="fn-call">vertices</span>(left);</span>
+<span id="tests-in-order-loft-L104">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L105">  t.<span class="fn-call">nearest</span>(<span class="kw">false</span>);</span>
+<span id="tests-in-order-loft-L106">  dev.<span class="fn-call">vertices</span>(right);</span>
+<span id="tests-in-order-loft-L107">  dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L108">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-in-order-loft-L109">  c = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-in-order-loft-L110">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(c[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">9</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="en">PATCH</span>, <span class="st">"drawn nearest: {c[18 * 64 + 9]:x}"</span>);</span>
+<span id="tests-in-order-loft-L111">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(c[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">41</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> != <span class="en">PATCH</span>, <span class="st">"drawn between its pixels: {c[18 * 64 + 41]:x}"</span>);</span>
+<span id="tests-in-order-loft-L112">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
+<span id="tests-in-order-loft-L113">}</span>
+<span id="tests-in-order-loft-L114"></span>
+<span id="tests-in-order-loft-L115">#test</span>
+<span id="tests-in-order-loft-L116"><span class="kw">fn</span> <span class="fn-call">test_a_window_has_no_alpha_and_reads_back_the_frame_it_shows</span>() {</span>
+<span id="tests-in-order-loft-L117">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-in-order-loft-L118">  dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"window"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-in-order-loft-L119">  pipe = dev.<span class="fn-call">pipeline</span>(<span class="fn-call">textured</span>(), gpu::<span class="en">State</span> {}) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
+<span id="tests-in-order-loft-L120">  left = dev.<span class="fn-call">buffer</span>(<span class="fn-call">frame</span>(-<span class="nm">1.0</span>, -<span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>));</span>
+<span id="tests-in-order-loft-L121">  t = dev.<span class="fn-call">texture_from</span>(<span class="fn-call">picture</span>(), <span class="nm">4</span>, <span class="nm">4</span>);</span>
+<span id="tests-in-order-loft-L122">  t.<span class="fn-call">nearest</span>(<span class="kw">true</span>);</span>
+<span id="tests-in-order-loft-L123">  <span class="kw">for</span> <span class="bi"><a href="stdlib-math.html">round</a></span> <span class="kw">in</span> <span class="nm">0..3</span> {</span>
+<span id="tests-in-order-loft-L124">    sky: <span class="ty"><a href="stdlib-types.html">u32</a></span> = <span class="nm">0x40203040</span> + <span class="nm">0x200000</span> * <span class="bi"><a href="stdlib-math.html">round</a></span>;</span>
+<span id="tests-in-order-loft-L125">    dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, sky);</span>
+<span id="tests-in-order-loft-L126">    dev.<span class="fn-call">bind</span>(pipe);</span>
+<span id="tests-in-order-loft-L127">    dev.<span class="fn-call">sample</span>(<span class="nm">0</span>, t);</span>
+<span id="tests-in-order-loft-L128">    dev.<span class="fn-call">vertices</span>(left);</span>
+<span id="tests-in-order-loft-L129">    dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L130">    dev.<span class="fn-call">end</span>();</span>
+<span id="tests-in-order-loft-L131">    before = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-in-order-loft-L132">    <span class="kw">for</span> p <span class="kw">in</span> before {</span>
+<span id="tests-in-order-loft-L133">      <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((p <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> &gt;&gt; <span class="nm">24</span>) &amp; <span class="nm">255</span> == <span class="nm">255</span>, <span class="st">"round {round}: pixel {p#index} reads back {p:x}"</span>);</span>
+<span id="tests-in-order-loft-L134">    }</span>
+<span id="tests-in-order-loft-L135">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(before[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">12</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="en">NINTH</span>, <span class="st">"round {round}: the picture, {before[18 * 64 + 12]:x}"</span>);</span>
+<span id="tests-in-order-loft-L136">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(before[<span class="nm">18</span> * <span class="nm">64</span> + <span class="nm">44</span>] <span class="kw">as</span> <span class="ty"><a href="stdlib-types.html">integer</a></span> == <span class="nm">0xFF203040</span> + <span class="nm">0x200000</span> * <span class="bi"><a href="stdlib-math.html">round</a></span>, <span class="st">"round {round}: the cleared part, {before[18 * 64 + 44]:x}"</span>);</span>
+<span id="tests-in-order-loft-L137">    dev.<span class="fn-call">present</span>();</span>
+<span id="tests-in-order-loft-L138">    after = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-in-order-loft-L139">    differ = <span class="nm">0</span>;</span>
+<span id="tests-in-order-loft-L140">    <span class="kw">for</span> p <span class="kw">in</span> before {</span>
+<span id="tests-in-order-loft-L141">      <span class="kw">if</span> p != (after[p#<span class="ty"><a href="stdlib-collections.html">index</a></span>] ?? <span class="nm">0</span>) { differ += <span class="nm">1</span>; }</span>
+<span id="tests-in-order-loft-L142">    }</span>
+<span id="tests-in-order-loft-L143">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(differ == <span class="nm">0</span>, <span class="st">"round {round}: {differ} pixels differ once the frame was presented"</span>);</span>
+<span id="tests-in-order-loft-L144">  }</span>
+<span id="tests-in-order-loft-L145">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
+<span id="tests-in-order-loft-L146">}</span>
+<span id="tests-in-order-loft-L147"></span>
+<span id="tests-in-order-loft-L148">const <span class="en">FLAT_V</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
+<span id="tests-in-order-loft-L149">#version <span class="nm">330</span> core</span>
+<span id="tests-in-order-loft-L150"><span class="fn-call">layout</span>(location = <span class="nm">0</span>) <span class="kw">in</span> vec3 pos;</span>
+<span id="tests-in-order-loft-L151"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; vec4 at; }};</span>
+<span id="tests-in-order-loft-L152">void <span class="fn-call">main</span>() {{ gl_Position = <span class="fn-call">vec4</span>(pos.xy * at.zw + at.xy, <span class="nm">0.0</span>, <span class="nm">1.0</span>); }}</span>
+<span id="tests-in-order-loft-L153">`;</span>
+<span id="tests-in-order-loft-L154"></span>
+<span id="tests-in-order-loft-L155">const <span class="en">FLAT_F</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
+<span id="tests-in-order-loft-L156">#version <span class="nm">330</span> core</span>
+<span id="tests-in-order-loft-L157"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; vec4 at; }};</span>
+<span id="tests-in-order-loft-L158">out vec4 frag;</span>
+<span id="tests-in-order-loft-L159">void <span class="fn-call">main</span>() {{ frag = color; }}</span>
+<span id="tests-in-order-loft-L160">`;</span>
+<span id="tests-in-order-loft-L161"></span>
+<span id="tests-in-order-loft-L162"><span class="cm">// Each draw of a pass shows the block it was given, also when the block is given again after</span></span>
+<span id="tests-in-order-loft-L163"><span class="cm">// it: three draws of one rectangle, a quarter of the window each, each its own colour.  The</span></span>
+<span id="tests-in-order-loft-L164"><span class="cm">// same pipeline's one uniform buffer carries all three.</span></span>
+<span id="tests-in-order-loft-L165">#test</span>
+<span id="tests-in-order-loft-L166"><span class="kw">fn</span> <span class="fn-call">test_a_block_given_again_between_draws_leaves_the_earlier_draws_as_drawn</span>() {</span>
+<span id="tests-in-order-loft-L167">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"blocks-in-order"</span>);</span>
+<span id="tests-in-order-loft-L168">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-in-order-loft-L169">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-in-order-loft-L170">  prog = gpu::<span class="en">Program</span> {</span>
+<span id="tests-in-order-loft-L171">    vertex: [gpu::<span class="en">F3</span>],</span>
+<span id="tests-in-order-loft-L172">    instance: [],</span>
+<span id="tests-in-order-loft-L173">    block: [gpu::<span class="en">F4</span>, gpu::<span class="en">F4</span>],</span>
+<span id="tests-in-order-loft-L174">    textures: <span class="nm">0</span>,</span>
+<span id="tests-in-order-loft-L175">    sources: [gpu::<span class="fn-call">source</span>(<span class="st">"glsl-330"</span>, <span class="en">FLAT_V</span>, <span class="en">FLAT_F</span>)],</span>
+<span id="tests-in-order-loft-L176">  };</span>
+<span id="tests-in-order-loft-L177">  pipe = dev.<span class="fn-call">pipeline</span>(prog, gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_OFF</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
+<span id="tests-in-order-loft-L178">  unit: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [-<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, -<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>];</span>
+<span id="tests-in-order-loft-L179">  q = dev.<span class="fn-call">buffer</span>(unit);</span>
+<span id="tests-in-order-loft-L180">  u = pipe.<span class="fn-call">block</span>();</span>
+<span id="tests-in-order-loft-L181">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
+<span id="tests-in-order-loft-L182">  dev.<span class="fn-call">bind</span>(pipe);</span>
+<span id="tests-in-order-loft-L183">  dev.<span class="fn-call">vertices</span>(q);</span>
+<span id="tests-in-order-loft-L184">  <span class="cm">// left-bottom quarter red, right-bottom green, right-top blue; the left-top stays cleared</span></span>
+<span id="tests-in-order-loft-L185">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f4</span>(<span class="nm">1</span>, -<span class="nm">0.5</span>, -<span class="nm">0.5</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-in-order-loft-L186">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L187">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f4</span>(<span class="nm">1</span>, <span class="nm">0.5</span>, -<span class="nm">0.5</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-in-order-loft-L188">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L189">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f4</span>(<span class="nm">1</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-in-order-loft-L190">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L191">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-in-order-loft-L192">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
+<span id="tests-in-order-loft-L193">  shot = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-in-order-loft-L194">  <span class="cm">// the top row first: (16, 36) is left-bottom, (48, 36) right-bottom, (48, 12) right-top</span></span>
+<span id="tests-in-order-loft-L195">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">36</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFF0000</span>, <span class="st">"the first draw kept its red: {shot[36 * 64 + 16]:x}"</span>);</span>
+<span id="tests-in-order-loft-L196">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">36</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"the second draw kept its green: {shot[36 * 64 + 48]:x}"</span>);</span>
+<span id="tests-in-order-loft-L197">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">12</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF0000FF</span>, <span class="st">"the third draw is blue: {shot[12 * 64 + 48]:x}"</span>);</span>
+<span id="tests-in-order-loft-L198">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">12</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFF000000</span>, <span class="st">"the quarter nothing drew is the clear colour: {shot[12 * 64 + 16]:x}"</span>);</span>
+<span id="tests-in-order-loft-L199">}</span>
+<span id="tests-in-order-loft-L200"></span>
+<span id="tests-in-order-loft-L201">const <span class="en">DEEP_V</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
+<span id="tests-in-order-loft-L202">#version <span class="nm">330</span> core</span>
+<span id="tests-in-order-loft-L203"><span class="fn-call">layout</span>(location = <span class="nm">0</span>) <span class="kw">in</span> vec3 pos;</span>
+<span id="tests-in-order-loft-L204"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; <span class="ty"><a href="stdlib-types.html">float</a></span> z; }};</span>
+<span id="tests-in-order-loft-L205">void <span class="fn-call">main</span>() {{ gl_Position = <span class="fn-call">vec4</span>(pos.xy, z, <span class="nm">1.0</span>); }}</span>
+<span id="tests-in-order-loft-L206">`;</span>
+<span id="tests-in-order-loft-L207"></span>
+<span id="tests-in-order-loft-L208">const <span class="en">DEEP_F</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
+<span id="tests-in-order-loft-L209">#version <span class="nm">330</span> core</span>
+<span id="tests-in-order-loft-L210"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; <span class="ty"><a href="stdlib-types.html">float</a></span> z; }};</span>
+<span id="tests-in-order-loft-L211">out vec4 frag;</span>
+<span id="tests-in-order-loft-L212">void <span class="fn-call">main</span>() {{ frag = color; }}</span>
+<span id="tests-in-order-loft-L213">`;</span>
+<span id="tests-in-order-loft-L214"></span>
+<span id="tests-in-order-loft-L215"><span class="cm">// `DEPTH_WRITE` covers what is there and leaves its own depth behind, tested by nothing: a near</span></span>
+<span id="tests-in-order-loft-L216"><span class="cm">// red frame everywhere, then a green one at the far end inside a scissor over the left half,</span></span>
+<span id="tests-in-order-loft-L217"><span class="cm">// then a yellow one further than the red, tested.  The yellow shows on the left only.</span></span>
+<span id="tests-in-order-loft-L218">#test</span>
+<span id="tests-in-order-loft-L219"><span class="kw">fn</span> <span class="fn-call">test_a_depth_written_without_a_test_lets_a_further_draw_through</span>() {</span>
+<span id="tests-in-order-loft-L220">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"depth-write"</span>);</span>
+<span id="tests-in-order-loft-L221">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-in-order-loft-L222">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-in-order-loft-L223">  prog = gpu::<span class="en">Program</span> {</span>
+<span id="tests-in-order-loft-L224">    vertex: [gpu::<span class="en">F3</span>],</span>
+<span id="tests-in-order-loft-L225">    instance: [],</span>
+<span id="tests-in-order-loft-L226">    block: [gpu::<span class="en">F4</span>, gpu::<span class="en">F1</span>],</span>
+<span id="tests-in-order-loft-L227">    textures: <span class="nm">0</span>,</span>
+<span id="tests-in-order-loft-L228">    sources: [gpu::<span class="fn-call">source</span>(<span class="st">"glsl-330"</span>, <span class="en">DEEP_V</span>, <span class="en">DEEP_F</span>)],</span>
+<span id="tests-in-order-loft-L229">  };</span>
+<span id="tests-in-order-loft-L230">  solid = dev.<span class="fn-call">pipeline</span>(prog, gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_TEST_WRITE</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
+<span id="tests-in-order-loft-L231">  wipe = dev.<span class="fn-call">pipeline</span>(prog, gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_WRITE</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline that writes a depth untested"</span>);</span>
+<span id="tests-in-order-loft-L232">  whole: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [-<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, -<span class="nm">1.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">0.0f</span>, <span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>, -<span class="nm">1.0f</span>, <span class="nm">1.0f</span>, <span class="nm">0.0f</span>];</span>
+<span id="tests-in-order-loft-L233">  q = dev.<span class="fn-call">buffer</span>(whole);</span>
+<span id="tests-in-order-loft-L234">  u = solid.<span class="fn-call">block</span>();</span>
+<span id="tests-in-order-loft-L235">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF0000FF</span>);</span>
+<span id="tests-in-order-loft-L236">  dev.<span class="fn-call">bind</span>(solid);</span>
+<span id="tests-in-order-loft-L237">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f1</span>(<span class="nm">1</span>, -<span class="nm">0.5</span>);</span>
 <span id="tests-in-order-loft-L238">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">vertices</span>(q); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L239">  mid = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-in-order-loft-L240">  dev.<span class="fn-call">no_scissor</span>();</span>
-<span id="tests-in-order-loft-L241">  dev.<span class="fn-call">bind</span>(solid);</span>
-<span id="tests-in-order-loft-L242">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f1</span>(<span class="nm">1</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-in-order-loft-L243">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">vertices</span>(q); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
-<span id="tests-in-order-loft-L244">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-in-order-loft-L245">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
-<span id="tests-in-order-loft-L246">  shot = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-in-order-loft-L247">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mid[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"the untested frame covered the nearer one on the left: {mid[24 * 64 + 16]:x}"</span>);</span>
-<span id="tests-in-order-loft-L248">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mid[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFFFF0000</span>, <span class="st">"and was cut by the scissor on the right: {mid[24 * 64 + 48]:x}"</span>);</span>
-<span id="tests-in-order-loft-L249">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFFFF00</span>, <span class="st">"left: the further frame passed the depth it left: {shot[24 * 64 + 16]:x}"</span>);</span>
-<span id="tests-in-order-loft-L250">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFFFF0000</span>, <span class="st">"right: the near frame kept its depth: {shot[24 * 64 + 48]:x}"</span>);</span>
-<span id="tests-in-order-loft-L251">}</span>
-<span id="tests-in-order-loft-L252"></span>
-<span id="tests-in-order-loft-L253">const <span class="en">DOT_V</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
-<span id="tests-in-order-loft-L254">#version <span class="nm">330</span> core</span>
-<span id="tests-in-order-loft-L255"><span class="fn-call">layout</span>(location = <span class="nm">0</span>) <span class="kw">in</span> vec3 pos;</span>
-<span id="tests-in-order-loft-L256"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; <span class="ty"><a href="stdlib-types.html">float</a></span> size; }};</span>
-<span id="tests-in-order-loft-L257">void <span class="fn-call">main</span>() {{ gl_Position = <span class="fn-call">vec4</span>(pos.xy, <span class="nm">0.0</span>, <span class="nm">1.0</span>); gl_PointSize = size; }}</span>
-<span id="tests-in-order-loft-L258">`;</span>
-<span id="tests-in-order-loft-L259"></span>
-<span id="tests-in-order-loft-L260">const <span class="en">DOT_F</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
-<span id="tests-in-order-loft-L261">#version <span class="nm">330</span> core</span>
-<span id="tests-in-order-loft-L262"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; <span class="ty"><a href="stdlib-types.html">float</a></span> size; }};</span>
-<span id="tests-in-order-loft-L263">out vec4 frag;</span>
-<span id="tests-in-order-loft-L264">void <span class="fn-call">main</span>() {{ frag = color; }}</span>
-<span id="tests-in-order-loft-L265">`;</span>
-<span id="tests-in-order-loft-L266"></span>
-<span id="tests-in-order-loft-L267"><span class="cm">// A point is as large as its vertex stage says, here as on every other backend: one of 5</span></span>
-<span id="tests-in-order-loft-L268"><span class="cm">// pixels at the centre of pixel (40, 24) covers the 5 x 5 around it, one of 1 its own pixel.</span></span>
-<span id="tests-in-order-loft-L269"><span class="kw">fn</span> <span class="fn-call">test_a_point_has_the_size_its_shader_writes</span>() {</span>
-<span id="tests-in-order-loft-L270">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"point-size"</span>);</span>
-<span id="tests-in-order-loft-L271">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-in-order-loft-L272">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-in-order-loft-L273">  prog = gpu::<span class="en">Program</span> {</span>
-<span id="tests-in-order-loft-L274">    vertex: [gpu::<span class="en">F3</span>],</span>
-<span id="tests-in-order-loft-L275">    instance: [],</span>
-<span id="tests-in-order-loft-L276">    block: [gpu::<span class="en">F4</span>, gpu::<span class="en">F1</span>],</span>
-<span id="tests-in-order-loft-L277">    textures: <span class="nm">0</span>,</span>
-<span id="tests-in-order-loft-L278">    sources: [gpu::<span class="fn-call">source</span>(<span class="st">"glsl-330"</span>, <span class="en">DOT_V</span>, <span class="en">DOT_F</span>)],</span>
-<span id="tests-in-order-loft-L279">  };</span>
-<span id="tests-in-order-loft-L280">  pipe = dev.<span class="fn-call">pipeline</span>(prog, gpu::<span class="en">State</span> { shape: gpu::<span class="en">POINTS</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
-<span id="tests-in-order-loft-L281">  <span class="cm">// x = (40.5 / 32) - 1, y = 1 - (24.5 / 24)</span></span>
-<span id="tests-in-order-loft-L282">  dot = dev.<span class="fn-call">buffer</span>([<span class="nm">0.265625f</span>, -<span class="nm">0.0208333333f</span>, <span class="nm">0.0f</span>]);</span>
-<span id="tests-in-order-loft-L283">  u = pipe.<span class="fn-call">block</span>();</span>
-<span id="tests-in-order-loft-L284">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-in-order-loft-L285">  u.<span class="fn-call">f1</span>(<span class="nm">1</span>, <span class="nm">5.0</span>);</span>
-<span id="tests-in-order-loft-L286">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
-<span id="tests-in-order-loft-L287">  dev.<span class="fn-call">bind</span>(pipe);</span>
-<span id="tests-in-order-loft-L288">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">vertices</span>(dot); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">1</span>);</span>
-<span id="tests-in-order-loft-L289">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-in-order-loft-L290">  big = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-in-order-loft-L291">  u.<span class="fn-call">f1</span>(<span class="nm">1</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-in-order-loft-L292">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
-<span id="tests-in-order-loft-L293">  dev.<span class="fn-call">bind</span>(pipe);</span>
-<span id="tests-in-order-loft-L294">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">vertices</span>(dot); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">1</span>);</span>
-<span id="tests-in-order-loft-L295">  dev.<span class="fn-call">end</span>();</span>
-<span id="tests-in-order-loft-L296">  small = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-in-order-loft-L297">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
-<span id="tests-in-order-loft-L298">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(big[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">40</span>] == <span class="nm">0xFF00FF00</span> &amp;&amp; big[<span class="nm">26</span> * <span class="nm">64</span> + <span class="nm">42</span>] == <span class="nm">0xFF00FF00</span> &amp;&amp; big[<span class="nm">22</span> * <span class="nm">64</span> + <span class="nm">38</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"5 pixels: the corners of the 5 x 5 are drawn: {big[26 * 64 + 42]:x} {big[22 * 64 + 38]:x}"</span>);</span>
-<span id="tests-in-order-loft-L299">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(big[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">43</span>] == <span class="nm">0xFF000000</span> &amp;&amp; big[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">37</span>] == <span class="nm">0xFF000000</span>, <span class="st">"and it stops there: {big[24 * 64 + 43]:x} {big[24 * 64 + 37]:x}"</span>);</span>
-<span id="tests-in-order-loft-L300">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(small[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">40</span>] == <span class="nm">0xFF00FF00</span> &amp;&amp; small[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">41</span>] == <span class="nm">0xFF000000</span> &amp;&amp; small[<span class="nm">25</span> * <span class="nm">64</span> + <span class="nm">40</span>] == <span class="nm">0xFF000000</span>, <span class="st">"1 pixel: its own alone: {small[24 * 64 + 41]:x}"</span>);</span>
-<span id="tests-in-order-loft-L301">}</span>
+<span id="tests-in-order-loft-L239">  dev.<span class="fn-call">bind</span>(wipe);</span>
+<span id="tests-in-order-loft-L240">  dev.<span class="fn-call">scissor</span>(<span class="nm">0</span>, <span class="nm">0</span>, <span class="nm">32</span>, <span class="nm">48</span>);</span>
+<span id="tests-in-order-loft-L241">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f1</span>(<span class="nm">1</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-in-order-loft-L242">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">vertices</span>(q); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L243">  mid = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-in-order-loft-L244">  dev.<span class="fn-call">no_scissor</span>();</span>
+<span id="tests-in-order-loft-L245">  dev.<span class="fn-call">bind</span>(solid);</span>
+<span id="tests-in-order-loft-L246">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>); u.<span class="fn-call">f1</span>(<span class="nm">1</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-in-order-loft-L247">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">vertices</span>(q); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">6</span>);</span>
+<span id="tests-in-order-loft-L248">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-in-order-loft-L249">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
+<span id="tests-in-order-loft-L250">  shot = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-in-order-loft-L251">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mid[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"the untested frame covered the nearer one on the left: {mid[24 * 64 + 16]:x}"</span>);</span>
+<span id="tests-in-order-loft-L252">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(mid[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFFFF0000</span>, <span class="st">"and was cut by the scissor on the right: {mid[24 * 64 + 48]:x}"</span>);</span>
+<span id="tests-in-order-loft-L253">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFFFF00</span>, <span class="st">"left: the further frame passed the depth it left: {shot[24 * 64 + 16]:x}"</span>);</span>
+<span id="tests-in-order-loft-L254">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFFFF0000</span>, <span class="st">"right: the near frame kept its depth: {shot[24 * 64 + 48]:x}"</span>);</span>
+<span id="tests-in-order-loft-L255">}</span>
+<span id="tests-in-order-loft-L256"></span>
+<span id="tests-in-order-loft-L257">const <span class="en">DOT_V</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
+<span id="tests-in-order-loft-L258">#version <span class="nm">330</span> core</span>
+<span id="tests-in-order-loft-L259"><span class="fn-call">layout</span>(location = <span class="nm">0</span>) <span class="kw">in</span> vec3 pos;</span>
+<span id="tests-in-order-loft-L260"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; <span class="ty"><a href="stdlib-types.html">float</a></span> size; }};</span>
+<span id="tests-in-order-loft-L261">void <span class="fn-call">main</span>() {{ gl_Position = <span class="fn-call">vec4</span>(pos.xy, <span class="nm">0.0</span>, <span class="nm">1.0</span>); gl_PointSize = size; }}</span>
+<span id="tests-in-order-loft-L262">`;</span>
+<span id="tests-in-order-loft-L263"></span>
+<span id="tests-in-order-loft-L264">const <span class="en">DOT_F</span>: <span class="ty"><a href="stdlib-types.html">text</a></span> = `</span>
+<span id="tests-in-order-loft-L265">#version <span class="nm">330</span> core</span>
+<span id="tests-in-order-loft-L266"><span class="fn-call">layout</span>(std140) uniform <span class="en">Block</span> {{ vec4 color; <span class="ty"><a href="stdlib-types.html">float</a></span> size; }};</span>
+<span id="tests-in-order-loft-L267">out vec4 frag;</span>
+<span id="tests-in-order-loft-L268">void <span class="fn-call">main</span>() {{ frag = color; }}</span>
+<span id="tests-in-order-loft-L269">`;</span>
+<span id="tests-in-order-loft-L270"></span>
+<span id="tests-in-order-loft-L271"><span class="cm">// A point is as large as its vertex stage says, here as on every other backend: one of 5</span></span>
+<span id="tests-in-order-loft-L272"><span class="cm">// pixels at the centre of pixel (40, 24) covers the 5 x 5 around it, one of 1 its own pixel.</span></span>
+<span id="tests-in-order-loft-L273">#test</span>
+<span id="tests-in-order-loft-L274"><span class="kw">fn</span> <span class="fn-call">test_a_point_has_the_size_its_shader_writes</span>() {</span>
+<span id="tests-in-order-loft-L275">  devo = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"point-size"</span>);</span>
+<span id="tests-in-order-loft-L276">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-in-order-loft-L277">  dev = devo ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-in-order-loft-L278">  prog = gpu::<span class="en">Program</span> {</span>
+<span id="tests-in-order-loft-L279">    vertex: [gpu::<span class="en">F3</span>],</span>
+<span id="tests-in-order-loft-L280">    instance: [],</span>
+<span id="tests-in-order-loft-L281">    block: [gpu::<span class="en">F4</span>, gpu::<span class="en">F1</span>],</span>
+<span id="tests-in-order-loft-L282">    textures: <span class="nm">0</span>,</span>
+<span id="tests-in-order-loft-L283">    sources: [gpu::<span class="fn-call">source</span>(<span class="st">"glsl-330"</span>, <span class="en">DOT_V</span>, <span class="en">DOT_F</span>)],</span>
+<span id="tests-in-order-loft-L284">  };</span>
+<span id="tests-in-order-loft-L285">  pipe = dev.<span class="fn-call">pipeline</span>(prog, gpu::<span class="en">State</span> { shape: gpu::<span class="en">POINTS</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline"</span>);</span>
+<span id="tests-in-order-loft-L286">  <span class="cm">// x = (40.5 / 32) - 1, y = 1 - (24.5 / 24)</span></span>
+<span id="tests-in-order-loft-L287">  dot = dev.<span class="fn-call">buffer</span>([<span class="nm">0.265625f</span>, -<span class="nm">0.0208333333f</span>, <span class="nm">0.0f</span>]);</span>
+<span id="tests-in-order-loft-L288">  u = pipe.<span class="fn-call">block</span>();</span>
+<span id="tests-in-order-loft-L289">  u.<span class="fn-call">f4</span>(<span class="nm">0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-in-order-loft-L290">  u.<span class="fn-call">f1</span>(<span class="nm">1</span>, <span class="nm">5.0</span>);</span>
+<span id="tests-in-order-loft-L291">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
+<span id="tests-in-order-loft-L292">  dev.<span class="fn-call">bind</span>(pipe);</span>
+<span id="tests-in-order-loft-L293">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">vertices</span>(dot); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">1</span>);</span>
+<span id="tests-in-order-loft-L294">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-in-order-loft-L295">  big = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-in-order-loft-L296">  u.<span class="fn-call">f1</span>(<span class="nm">1</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-in-order-loft-L297">  dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
+<span id="tests-in-order-loft-L298">  dev.<span class="fn-call">bind</span>(pipe);</span>
+<span id="tests-in-order-loft-L299">  dev.<span class="fn-call">uniforms</span>(u); dev.<span class="fn-call">vertices</span>(dot); dev.<span class="fn-call">draw</span>(<span class="nm">0</span>, <span class="nm">1</span>);</span>
+<span id="tests-in-order-loft-L300">  dev.<span class="fn-call">end</span>();</span>
+<span id="tests-in-order-loft-L301">  small = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-in-order-loft-L302">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(dev.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {dev.refusals()}"</span>);</span>
+<span id="tests-in-order-loft-L303">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(big[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">40</span>] == <span class="nm">0xFF00FF00</span> &amp;&amp; big[<span class="nm">26</span> * <span class="nm">64</span> + <span class="nm">42</span>] == <span class="nm">0xFF00FF00</span> &amp;&amp; big[<span class="nm">22</span> * <span class="nm">64</span> + <span class="nm">38</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"5 pixels: the corners of the 5 x 5 are drawn: {big[26 * 64 + 42]:x} {big[22 * 64 + 38]:x}"</span>);</span>
+<span id="tests-in-order-loft-L304">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(big[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">43</span>] == <span class="nm">0xFF000000</span> &amp;&amp; big[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">37</span>] == <span class="nm">0xFF000000</span>, <span class="st">"and it stops there: {big[24 * 64 + 43]:x} {big[24 * 64 + 37]:x}"</span>);</span>
+<span id="tests-in-order-loft-L305">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(small[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">40</span>] == <span class="nm">0xFF00FF00</span> &amp;&amp; small[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">41</span>] == <span class="nm">0xFF000000</span> &amp;&amp; small[<span class="nm">25</span> * <span class="nm">64</span> + <span class="nm">40</span>] == <span class="nm">0xFF000000</span>, <span class="st">"1 pixel: its own alone: {small[24 * 64 + 41]:x}"</span>);</span>
+<span id="tests-in-order-loft-L306">}</span>
 </code></pre>
 <h2 id="tests-many-devices-loft">tests/many_devices.loft</h2>
 <pre class="src"><code><span id="tests-many-devices-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -819,18 +833,19 @@
 <span id="tests-many-devices-loft-L27"></span>
 <span id="tests-many-devices-loft-L28"><span class="cm">// Every one of 300 devices opens, is its own size, and shows the colour it was cleared to: the</span></span>
 <span id="tests-many-devices-loft-L29"><span class="cm">// i-th is 8 + i % 5 pixels wide and red i % 256.</span></span>
-<span id="tests-many-devices-loft-L30"><span class="kw">fn</span> <span class="fn-call">test_every_device_in_a_long_row_opens</span>() {</span>
-<span id="tests-many-devices-loft-L31">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-many-devices-loft-L32">  <span class="cm">// no device is kept beside the one in the loop: the server is left with no client between two</span></span>
-<span id="tests-many-devices-loft-L33">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..300</span> {</span>
-<span id="tests-many-devices-loft-L34">    dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">8</span> + i % <span class="nm">5</span>, <span class="nm">8</span>, <span class="st">"one of many"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"device {i} of 300 did not open"</span>);</span>
-<span id="tests-many-devices-loft-L35">    dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span> + ((i % <span class="nm">256</span>) &lt;&lt; <span class="nm">16</span>));</span>
-<span id="tests-many-devices-loft-L36">    dev.<span class="fn-call">end</span>();</span>
-<span id="tests-many-devices-loft-L37">    shot = dev.<span class="fn-call">capture</span>();</span>
-<span id="tests-many-devices-loft-L38">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(dev.<span class="fn-call">width</span>() == <span class="nm">8</span> + i % <span class="nm">5</span> &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(shot) == (<span class="nm">8</span> + i % <span class="nm">5</span>) * <span class="nm">8</span>, <span class="st">"device {i} is {dev.width()} wide, {len(shot)} pixels"</span>);</span>
-<span id="tests-many-devices-loft-L39">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">0</span>] == <span class="nm">0xFF000000</span> + ((i % <span class="nm">256</span>) &lt;&lt; <span class="nm">16</span>), <span class="st">"device {i} shows its own red: {shot[0]:x}"</span>);</span>
-<span id="tests-many-devices-loft-L40">  }</span>
-<span id="tests-many-devices-loft-L41">}</span>
+<span id="tests-many-devices-loft-L30">#test</span>
+<span id="tests-many-devices-loft-L31"><span class="kw">fn</span> <span class="fn-call">test_every_device_in_a_long_row_opens</span>() {</span>
+<span id="tests-many-devices-loft-L32">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-many-devices-loft-L33">  <span class="cm">// no device is kept beside the one in the loop: the server is left with no client between two</span></span>
+<span id="tests-many-devices-loft-L34">  <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">0..300</span> {</span>
+<span id="tests-many-devices-loft-L35">    dev = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">8</span> + i % <span class="nm">5</span>, <span class="nm">8</span>, <span class="st">"one of many"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"device {i} of 300 did not open"</span>);</span>
+<span id="tests-many-devices-loft-L36">    dev.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span> + ((i % <span class="nm">256</span>) &lt;&lt; <span class="nm">16</span>));</span>
+<span id="tests-many-devices-loft-L37">    dev.<span class="fn-call">end</span>();</span>
+<span id="tests-many-devices-loft-L38">    shot = dev.<span class="fn-call">capture</span>();</span>
+<span id="tests-many-devices-loft-L39">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(dev.<span class="fn-call">width</span>() == <span class="nm">8</span> + i % <span class="nm">5</span> &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(shot) == (<span class="nm">8</span> + i % <span class="nm">5</span>) * <span class="nm">8</span>, <span class="st">"device {i} is {dev.width()} wide, {len(shot)} pixels"</span>);</span>
+<span id="tests-many-devices-loft-L40">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shot[<span class="nm">0</span>] == <span class="nm">0xFF000000</span> + ((i % <span class="nm">256</span>) &lt;&lt; <span class="nm">16</span>), <span class="st">"device {i} shows its own red: {shot[0]:x}"</span>);</span>
+<span id="tests-many-devices-loft-L41">  }</span>
+<span id="tests-many-devices-loft-L42">}</span>
 </code></pre>
 <h2 id="tests-two-devices-loft">tests/two_devices.loft</h2>
 <pre class="src"><code><span id="tests-two-devices-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -896,39 +911,40 @@
 <span id="tests-two-devices-loft-L61"></span>
 <span id="tests-two-devices-loft-L62"><span class="cm">// Two devices, their passes interleaved call for call: one green on blue with a red left half,</span></span>
 <span id="tests-two-devices-loft-L63"><span class="cm">// the other yellow on black with a white right half, and of another size.</span></span>
-<span id="tests-two-devices-loft-L64"><span class="kw">fn</span> <span class="fn-call">test_two_devices_draw_and_read_back_their_own_frames</span>() {</span>
-<span id="tests-two-devices-loft-L65">  ao = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"one"</span>);</span>
-<span id="tests-two-devices-loft-L66">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
-<span id="tests-two-devices-loft-L67">  a = ao ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
-<span id="tests-two-devices-loft-L68">  b = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">32</span>, <span class="nm">24</span>, <span class="st">"two"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second device beside the first"</span>);</span>
-<span id="tests-two-devices-loft-L69">  pa = a.<span class="fn-call">pipeline</span>(<span class="fn-call">flat</span>(), gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_OFF</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline on the first"</span>);</span>
-<span id="tests-two-devices-loft-L70">  pb = b.<span class="fn-call">pipeline</span>(<span class="fn-call">flat</span>(), gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_OFF</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline on the second"</span>);</span>
-<span id="tests-two-devices-loft-L71">  ma = a.<span class="fn-call">buffer</span>(<span class="fn-call">whole</span>());</span>
-<span id="tests-two-devices-loft-L72">  mb = b.<span class="fn-call">buffer</span>(<span class="fn-call">whole</span>());</span>
-<span id="tests-two-devices-loft-L73">  a.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF0000FF</span>);</span>
-<span id="tests-two-devices-loft-L74">  b.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
-<span id="tests-two-devices-loft-L75">  <span class="fn-call">fill</span>(a, pa, ma, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-two-devices-loft-L76">  <span class="fn-call">fill</span>(b, pb, mb, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-two-devices-loft-L77">  <span class="fn-call">fill</span>(a, pa, ma, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, -<span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-two-devices-loft-L78">  <span class="fn-call">fill</span>(b, pb, mb, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-two-devices-loft-L79">  a.<span class="fn-call">end</span>();</span>
-<span id="tests-two-devices-loft-L80">  b.<span class="fn-call">end</span>();</span>
-<span id="tests-two-devices-loft-L81">  sa = a.<span class="fn-call">capture</span>();</span>
-<span id="tests-two-devices-loft-L82">  sb = b.<span class="fn-call">capture</span>();</span>
-<span id="tests-two-devices-loft-L83">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(a.<span class="fn-call">refusals</span>()) == <span class="nm">0</span> &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(b.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {a.refusals()} {b.refusals()}"</span>);</span>
-<span id="tests-two-devices-loft-L84">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(a.<span class="fn-call">width</span>() == <span class="nm">64</span> &amp;&amp; a.<span class="fn-call">height</span>() == <span class="nm">48</span> &amp;&amp; b.<span class="fn-call">width</span>() == <span class="nm">32</span> &amp;&amp; b.<span class="fn-call">height</span>() == <span class="nm">24</span>, <span class="st">"each keeps its size: {a.width()}x{a.height()} and {b.width()}x{b.height()}"</span>);</span>
-<span id="tests-two-devices-loft-L85">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(sa) == <span class="nm">64</span> * <span class="nm">48</span> &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(sb) == <span class="nm">32</span> * <span class="nm">24</span>, <span class="st">"each frame has its own size: {len(sa)} and {len(sb)}"</span>);</span>
-<span id="tests-two-devices-loft-L86">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sa[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFF0000</span> &amp;&amp; sa[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"the first shows red and green: {sa[24 * 64 + 16]:x} {sa[24 * 64 + 48]:x}"</span>);</span>
-<span id="tests-two-devices-loft-L87">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sb[<span class="nm">12</span> * <span class="nm">32</span> + <span class="nm">8</span>] == <span class="nm">0xFFFFFF00</span> &amp;&amp; sb[<span class="nm">12</span> * <span class="nm">32</span> + <span class="nm">24</span>] == <span class="nm">0xFFFFFFFF</span>, <span class="st">"the second shows yellow and white: {sb[12 * 32 + 8]:x} {sb[12 * 32 + 24]:x}"</span>);</span>
-<span id="tests-two-devices-loft-L88">  <span class="cm">// the second is closed; the first draws on and still reads its own</span></span>
-<span id="tests-two-devices-loft-L89">  b.<span class="fn-call">close</span>();</span>
-<span id="tests-two-devices-loft-L90">  a.<span class="fn-call">begin_window</span>(gpu::<span class="en">KEEP</span>, <span class="nm">0</span>);</span>
-<span id="tests-two-devices-loft-L91">  <span class="fn-call">fill</span>(a, pa, ma, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-two-devices-loft-L92">  a.<span class="fn-call">end</span>();</span>
-<span id="tests-two-devices-loft-L93">  sa = a.<span class="fn-call">capture</span>();</span>
-<span id="tests-two-devices-loft-L94">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(a.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused after the other closed: {a.refusals()}"</span>);</span>
-<span id="tests-two-devices-loft-L95">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sa[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFF0000</span> &amp;&amp; sa[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF0000FF</span>, <span class="st">"the first drew on after the second closed: {sa[24 * 64 + 16]:x} {sa[24 * 64 + 48]:x}"</span>);</span>
-<span id="tests-two-devices-loft-L96">}</span>
+<span id="tests-two-devices-loft-L64">#test</span>
+<span id="tests-two-devices-loft-L65"><span class="kw">fn</span> <span class="fn-call">test_two_devices_draw_and_read_back_their_own_frames</span>() {</span>
+<span id="tests-two-devices-loft-L66">  ao = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">64</span>, <span class="nm">48</span>, <span class="st">"one"</span>);</span>
+<span id="tests-two-devices-loft-L67">  <span class="kw">if</span> !<span class="fn-call">display</span>() { <span class="kw">return</span>; }</span>
+<span id="tests-two-devices-loft-L68">  a = ao ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no device"</span>);</span>
+<span id="tests-two-devices-loft-L69">  b = gpu::<span class="fn-call">open</span>(gpu_gl::<span class="fn-call">table</span>(), <span class="nm">32</span>, <span class="nm">24</span>, <span class="st">"two"</span>) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no second device beside the first"</span>);</span>
+<span id="tests-two-devices-loft-L70">  pa = a.<span class="fn-call">pipeline</span>(<span class="fn-call">flat</span>(), gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_OFF</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline on the first"</span>);</span>
+<span id="tests-two-devices-loft-L71">  pb = b.<span class="fn-call">pipeline</span>(<span class="fn-call">flat</span>(), gpu::<span class="en">State</span> { depth: gpu::<span class="en">DEPTH_OFF</span> }) ?? <span class="kw">return</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="kw">false</span>, <span class="st">"no pipeline on the second"</span>);</span>
+<span id="tests-two-devices-loft-L72">  ma = a.<span class="fn-call">buffer</span>(<span class="fn-call">whole</span>());</span>
+<span id="tests-two-devices-loft-L73">  mb = b.<span class="fn-call">buffer</span>(<span class="fn-call">whole</span>());</span>
+<span id="tests-two-devices-loft-L74">  a.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF0000FF</span>);</span>
+<span id="tests-two-devices-loft-L75">  b.<span class="fn-call">begin_window</span>(gpu::<span class="en">CLEAR</span>, <span class="nm">0xFF000000</span>);</span>
+<span id="tests-two-devices-loft-L76">  <span class="fn-call">fill</span>(a, pa, ma, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-two-devices-loft-L77">  <span class="fn-call">fill</span>(b, pb, mb, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-two-devices-loft-L78">  <span class="fn-call">fill</span>(a, pa, ma, <span class="nm">1.0</span>, <span class="nm">0.0</span>, <span class="nm">0.0</span>, -<span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-two-devices-loft-L79">  <span class="fn-call">fill</span>(b, pb, mb, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">1.0</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-two-devices-loft-L80">  a.<span class="fn-call">end</span>();</span>
+<span id="tests-two-devices-loft-L81">  b.<span class="fn-call">end</span>();</span>
+<span id="tests-two-devices-loft-L82">  sa = a.<span class="fn-call">capture</span>();</span>
+<span id="tests-two-devices-loft-L83">  sb = b.<span class="fn-call">capture</span>();</span>
+<span id="tests-two-devices-loft-L84">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(a.<span class="fn-call">refusals</span>()) == <span class="nm">0</span> &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(b.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused: {a.refusals()} {b.refusals()}"</span>);</span>
+<span id="tests-two-devices-loft-L85">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(a.<span class="fn-call">width</span>() == <span class="nm">64</span> &amp;&amp; a.<span class="fn-call">height</span>() == <span class="nm">48</span> &amp;&amp; b.<span class="fn-call">width</span>() == <span class="nm">32</span> &amp;&amp; b.<span class="fn-call">height</span>() == <span class="nm">24</span>, <span class="st">"each keeps its size: {a.width()}x{a.height()} and {b.width()}x{b.height()}"</span>);</span>
+<span id="tests-two-devices-loft-L86">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(sa) == <span class="nm">64</span> * <span class="nm">48</span> &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(sb) == <span class="nm">32</span> * <span class="nm">24</span>, <span class="st">"each frame has its own size: {len(sa)} and {len(sb)}"</span>);</span>
+<span id="tests-two-devices-loft-L87">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sa[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFF0000</span> &amp;&amp; sa[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF00FF00</span>, <span class="st">"the first shows red and green: {sa[24 * 64 + 16]:x} {sa[24 * 64 + 48]:x}"</span>);</span>
+<span id="tests-two-devices-loft-L88">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sb[<span class="nm">12</span> * <span class="nm">32</span> + <span class="nm">8</span>] == <span class="nm">0xFFFFFF00</span> &amp;&amp; sb[<span class="nm">12</span> * <span class="nm">32</span> + <span class="nm">24</span>] == <span class="nm">0xFFFFFFFF</span>, <span class="st">"the second shows yellow and white: {sb[12 * 32 + 8]:x} {sb[12 * 32 + 24]:x}"</span>);</span>
+<span id="tests-two-devices-loft-L89">  <span class="cm">// the second is closed; the first draws on and still reads its own</span></span>
+<span id="tests-two-devices-loft-L90">  b.<span class="fn-call">close</span>();</span>
+<span id="tests-two-devices-loft-L91">  a.<span class="fn-call">begin_window</span>(gpu::<span class="en">KEEP</span>, <span class="nm">0</span>);</span>
+<span id="tests-two-devices-loft-L92">  <span class="fn-call">fill</span>(a, pa, ma, <span class="nm">0.0</span>, <span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.5</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-two-devices-loft-L93">  a.<span class="fn-call">end</span>();</span>
+<span id="tests-two-devices-loft-L94">  sa = a.<span class="fn-call">capture</span>();</span>
+<span id="tests-two-devices-loft-L95">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(a.<span class="fn-call">refusals</span>()) == <span class="nm">0</span>, <span class="st">"nothing refused after the other closed: {a.refusals()}"</span>);</span>
+<span id="tests-two-devices-loft-L96">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sa[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">16</span>] == <span class="nm">0xFFFF0000</span> &amp;&amp; sa[<span class="nm">24</span> * <span class="nm">64</span> + <span class="nm">48</span>] == <span class="nm">0xFF0000FF</span>, <span class="st">"the first drew on after the second closed: {sa[24 * 64 + 16]:x} {sa[24 * 64 + 48]:x}"</span>);</span>
+<span id="tests-two-devices-loft-L97">}</span>
 </code></pre>
 
   </article>

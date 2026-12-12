@@ -69,7 +69,7 @@ fn c7(v: const vector<Pt>) -> float { out: vector<Pt> = []; a = ctrl(v, 1, false
 fn c8(v: const vector<Pt>) -> float { p = pick(v); p.ptx = 1.0; p.ptx + v[2]?.ptx }
 fn c9(v: const vector<Pt>) -> float { a = ctrl(v, 1, false); f = fn() -> float { a.ptx * 2.0 }; f() }
 fn c10(v: vector<Pt>) -> float { a = ctrl_nc(v, 1); a.ptx + a.pty }
-fn c11(v: const vector<Pt>, other: const vector<Pt>) -> float { a = ctrl(v, 1, false); v = other; a.ptx + v[0]?.ptx }
+fn c11(v_in: const vector<Pt>, other: const vector<Pt>) -> float { v = v_in; a = ctrl(v, 1, false); v = other; a.ptx + v[0]?.ptx }
 fn c12(o: const O) -> float { a = inner(o); a.ptx * a.pty }
 fn c13(v: const vector<Pt>) -> float { a: Pt? = ctrl(v, 1, false); (a.ptx ?? 0.0) + (a.pty ?? 0.0) }
 struct Named { name: text, x: float }

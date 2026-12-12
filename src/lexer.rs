@@ -66,6 +66,8 @@ pub enum LiteralSubscript {
     Slice,
     /// Subscripted, of a kind the scan could not read.
     Unknown,
+    /// Not subscripted, and compared: `[…] == v`, also from inside parentheses (`([…]) < v`).
+    Compared,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1370,6 +1372,12 @@ impl Lexer {
 
     pub fn pos(&self) -> &Position {
         &self.position
+    }
+
+    /// The line the last consumed token ended on — a body's closing `}` once it is read.
+    #[must_use]
+    pub fn prev_end_line(&self) -> u32 {
+        self.prev_end.line
     }
 
     /// The parse of the current file stops here, short of its end.
@@ -3495,7 +3503,17 @@ impl Lexer {
                             self.cont();
                             self.subscript_kind()
                         } else {
-                            LiteralSubscript::None
+                            while self.peek_token(")") {
+                                self.cont();
+                            }
+                            if ["==", "!=", "<", "<=", ">", ">="]
+                                .iter()
+                                .any(|op| self.peek_token(op))
+                            {
+                                LiteralSubscript::Compared
+                            } else {
+                                LiteralSubscript::None
+                            }
                         });
                     }
                     break;

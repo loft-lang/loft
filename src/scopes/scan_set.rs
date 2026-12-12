@@ -1780,6 +1780,7 @@ impl Scopes<'_> {
                 disturbance_site(data, self.d_nr, &cause),
                 self.copy_is_observable(v),
                 function.var_source(v),
+                function.was_loop_var(v),
             );
         }
         // Companion to the !adopts_fresh_store (deep-copy) branch above for the
@@ -1873,6 +1874,7 @@ impl Scopes<'_> {
                     disturbance_site(data, self.d_nr, &cause),
                     self.copy_is_observable(v),
                     function.var_source(v),
+                    function.was_loop_var(v),
                 );
             }
             rewritten_arms = rw;
@@ -1992,6 +1994,37 @@ impl Scopes<'_> {
         {
             viewed.retain(|&t| {
                 let moves = function.label(t).starts_with("_ncr_") && tails.contains(&t);
+                if moves {
+                    self.moved_temps.push((ov, t));
+                }
+                !moves
+            });
+        }
+        // @PLN239 P3 S5 (A2) — an arm that reads a projection out of a lifted call (`d = if c {
+        // mk(5).x } else { fresh(6) }`) leaves `d` naming the lift's store on that path, and `d`
+        // owns what the other arms hand it.  The lift MOVES into `d` — reset behind the bind,
+        // as a `?? return` arm's chain temp moves above — so `d` releases plainly on every path
+        // (a rebind's displaced free, the scope end) instead of declining where it names the
+        // lift.  Only a lift an arm's TAIL names (the lift, or a projection of it): a lift the
+        // value merely reads (`np(mk(0))`, whose answer is a store of its own) is not `d`'s, and
+        // moved it would leak.  Only where no hook is anywhere: `d`'s release runs its own
+        // type's hook, which is not the lift record's.  A witnessed, captured or borrowing `d`
+        // keeps the view.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
+        if !crate::keys::env_set("LOFT_NO_LIFT_VIEW_MOVE")
+            && !self.owner_witness.contains_key(&v)
+            && !function.is_captured(v)
+            // @FR-O-Proxy asks free — `d` releases what moves in: a borrower or an
+            // @FR-O-Override binding releases nothing, and the lift would leak.
+            && function.tp(v).depend().is_empty()
+            && !function.is_skip_free(v)
+            && matches!(function.tp(v).base(), Type::Reference(_, _))
+            && !data.type_owns_droppable_anywhere(function.tp(v))
+        {
+            viewed.retain(|&t| {
+                let moves = function.is_lift_temp(t)
+                    && arm_tail_names_store_of(&scanned, t, data)
+                    && !data.type_owns_droppable_anywhere(function.tp(t))
+                    && matches!(function.tp(t).base(), Type::Reference(_, _));
                 if moves {
                     self.moved_temps.push((ov, t));
                 }
@@ -2287,6 +2320,12 @@ impl Scopes<'_> {
             )
             && !value.reads_var(v)
             && !value.reads_var(ov)
+            // @PLN239 P3 S5 — @FR-O-Proxy asks free, as the let-go below asks it: a never-free
+            // local (an owner witness's, `@FR-O-Witness`; a view) takes no displaced free from
+            // the code generator (`bind_lowering::re_bind`'s `owned_ref`), so letting go of the
+            // lift's store guards nothing and the Set overwrites the local anyway.
+            // `LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets it go regardless.
+            && (!function.is_skip_free(v) || crate::keys::env_set("LOFT_NO_LIFT_VIEW_NULL_SKIP"))
         {
             // No free of its own here: where `v` names a lift's store it lets go of it, and
             // anywhere else the code generator's displaced free — with the hand-over a
@@ -2668,6 +2707,18 @@ impl Scopes<'_> {
                 plain_release.clone(),
                 Value::Null,
             );
+            let local_projection_apart = matches!(kind, WitnessSet::Other)
+                && !crate::env_once!(
+                    std::env::var_os("LOFT_NO_WITNESS_LOCAL_PROJECTION").is_some()
+                )
+                && crate::use_analysis::projection_container_var(data, value).is_some_and(|r| {
+                    r != v
+                        && r != ov
+                        && !function.is_argument(r)
+                        && self
+                            .witness_reach_of(data, v, ov)
+                            .is_some_and(|reach| !reach.contains(&r))
+                });
             match kind {
                 // `(H-Drop)`: the record a reassignment displaces is released AFTER the new
                 // value has been computed — so a mint releases what the witness held exactly as
@@ -2685,6 +2736,66 @@ impl Scopes<'_> {
                         plain_release
                     });
                     witness_ops.push(witness_points_at(w, v, data));
+                }
+                // @PLN239 P3 S5 (A2) — a rebind to NULL leaves `v` naming no store, so the
+                // witness never names `v`'s and what it holds is displaced (`@FR-H-Drop`, a
+                // rebind to null): released plainly, no store-identity test.  Every other view
+                // keeps the test until the classifier knows whether it lands inside the store
+                // the witness holds.  `LOFT_NO_WITNESS_NULL_PLAIN=1` guards it again.
+                WitnessSet::Other
+                    if is_null_rebind(value, data)
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_WITNESS_NULL_PLAIN").is_some()
+                        ) =>
+                {
+                    witness_ops.push(plain_release);
+                }
+                // @PLN239 P3 S5 (A2) — a projection of the local ITSELF (`x = x.next`): every
+                // projection op answers a place in its container's store
+                // (`use_analysis::is_projection_op`), and the witness is the sentinel or holds the
+                // store `x` names (`@FR-O-Witness`).  So `x` lands in the witness's store unless
+                // the projection answered null, which moves it off: a null test of the local
+                // decides what the store-identity test did.  `LOFT_NO_WITNESS_SELF_PROJECTION=1`
+                // keeps the identity test.
+                WitnessSet::Other
+                    if crate::use_analysis::projection_container_var(data, value)
+                        .is_some_and(|r| r == v || r == ov)
+                        && matches!(value.unspan(), Value::Call(..))
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_WITNESS_SELF_PROJECTION").is_some()
+                        ) =>
+                {
+                    witness_ops.push(v_if(
+                        Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(v)]),
+                        Value::Null,
+                        plain_release,
+                    ));
+                }
+                // @PLN239 P3 S5 (A2) — a projection of a PARAMETER (`s = c[5]`): it lands in the
+                // store the parameter names, which the caller made before this frame ran, and
+                // the witness holds only a store a mint of `v` made in this frame
+                // (`@FR-O-Witness`).  So the two stores differ, and a projection that answered
+                // null names none: what the witness holds is displaced, released plainly.  A
+                // hidden parameter (`__retbuf`, `__ref_*`) is a hand-over the frame may place its
+                // own values in, so it keeps the test.  `LOFT_NO_WITNESS_PARAM_PROJECTION=1`
+                // keeps the identity test.
+                // @PLN239 P3 S5 (A2) — a projection of another LOCAL (`x = o.f`): it lands in
+                // `o`'s store.  The witness holds a store a mint of `v` made, fresh
+                // (`@FR-O-Witness`), so `o` names it only if `o` took it from `v`: a value of `v`,
+                // or of a local that did, flowed into `o` (`witness_reach_of`).  Where none can,
+                // the stores differ and the release is plain.
+                //  `LOFT_NO_WITNESS_LOCAL_PROJECTION=1` keeps the identity test.
+                WitnessSet::Other if local_projection_apart => {
+                    witness_ops.push(plain_release);
+                }
+                WitnessSet::Other
+                    if crate::use_analysis::projection_container_var(data, value)
+                        .is_some_and(|r| is_user_parameter(function, r))
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_WITNESS_PARAM_PROJECTION").is_some()
+                        ) =>
+                {
+                    witness_ops.push(plain_release);
                 }
                 WitnessSet::Other => {
                     witness_ops.push(guarded_release);
@@ -3036,6 +3147,24 @@ fn every_arm_tail_is_var(value: &Value) -> bool {
 /// `LOFT_NO_LIFT_CALL_VIEW=1` follows projections only.
 fn lifted_view_root(value: &Value, data: &Data) -> Option<u16> {
     crate::use_analysis::projection_root(value, data).or_else(|| call_view_root(value, data))
+}
+
+/// Does some arm of `value` END in `t` or a projection of it, so that the binding it is assigned
+/// to names `t`'s store on that path?  Through `if` arms and block tails only; any other tail
+/// (a call, a literal) is a value of its own, and a lift it reads is not the binding's —
+/// answering no keeps the lift's own release, which is always sound.
+fn arm_tail_names_store_of(value: &Value, t: u16, data: &Data) -> bool {
+    match value.unspan() {
+        Value::If(_, a, b) => {
+            arm_tail_names_store_of(a, t, data) || arm_tail_names_store_of(b, t, data)
+        }
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
+        Value::Var(x) => *x == t,
+        other => crate::use_analysis::projection_container_var(data, other) == Some(t),
+    }
 }
 
 /// The call half of [`lifted_view_root`]: the argument a declared view answers into.
@@ -3480,4 +3609,85 @@ fn place_return_callref(function: &Function, value: &Value) -> bool {
         return false;
     };
     matches!(function.tp(*f).peel_link(), Type::Function(.., c) if c.ret_ref())
+}
+
+/// Is `r` a parameter the PROGRAM declared, not one the compiler added?  A hidden parameter is
+/// named `__…` (`__retbuf`, `__ref_*`, `__work_*`): a buffer the caller hands over for this
+/// frame's results, so this frame's own values may live in its store.  Anything else — a local,
+/// a hidden parameter — answers false, which keeps the caller's store-identity test.
+fn is_user_parameter(function: &Function, r: u16) -> bool {
+    function.is_argument(r) && !function.name(r).starts_with("__")
+}
+
+/// Is `value` the null a rebind to null binds (`x = null`: the sentinel, or a bare `Null`)?
+/// Anything else, a null-valued call included, is not: only these two name no store on every
+/// run.
+fn is_null_rebind(value: &Value, data: &Data) -> bool {
+    match value.unspan() {
+        Value::Null => true,
+        Value::Call(d, args) => args.is_empty() && data.def(*d).name() == "OpNullRefSentinel",
+        _ => false,
+    }
+}
+
+impl Scopes<'_> {
+    /// The locals that may come to name a store DERIVED from the witnessed local `v` (or its
+    /// original `ov`): a flow-insensitive closure over the body the scan was handed.  A `Set` or
+    /// a `TuplePut` whose value reads a member makes its target one; a call or an iteration that
+    /// reads a member makes every variable it names one (a write through a `&` argument, an
+    /// append, a field store).  `None` where the function makes a closure or calls a fn value:
+    /// what flows through a capture is not named at the site.  Fallback direction: a member
+    /// too many keeps an identity test, never drops one.
+    fn witness_reach_of(
+        &mut self,
+        data: &Data,
+        v: u16,
+        ov: u16,
+    ) -> Option<&crate::fxhash::FxHashSet<u16>> {
+        let d_nr = self.d_nr;
+        self.witness_reach
+            .entry(v)
+            .or_insert_with(|| derived_locals(&data.def(d_nr).code, &[v, ov]))
+            .as_ref()
+    }
+}
+
+/// [`Scopes::witness_reach_of`]'s walk: iterate to a fixpoint over the whole body.
+fn derived_locals(code: &Value, seeds: &[u16]) -> Option<crate::fxhash::FxHashSet<u16>> {
+    let mut closures = false;
+    code.walk(&mut |n| {
+        closures |= matches!(
+            n,
+            Value::FnRef(..) | Value::FnRefDnr(_) | Value::CallRef(..)
+        );
+    });
+    if closures {
+        return None;
+    }
+    let mut reach: crate::fxhash::FxHashSet<u16> = seeds.iter().copied().collect();
+    loop {
+        let mut add: Vec<u16> = Vec::new();
+        let reads = |x: &Value, reach: &crate::fxhash::FxHashSet<u16>| {
+            x.any_node(&mut |m| m.var_named_here().is_some_and(|w| reach.contains(&w)))
+        };
+        code.walk(&mut |n| match n {
+            Value::Set(o, rhs) | Value::TuplePut(o, _, rhs)
+                if !reach.contains(o) && reads(rhs, &reach) =>
+            {
+                add.push(*o);
+            }
+            Value::Call(..) | Value::Iter(..) if reads(n, &reach) => n.walk(&mut |m| {
+                if let Some(w) = m.var_named_here()
+                    && !reach.contains(&w)
+                {
+                    add.push(w);
+                }
+            }),
+            _ => {}
+        });
+        if add.is_empty() {
+            return Some(reach);
+        }
+        reach.extend(add);
+    }
 }

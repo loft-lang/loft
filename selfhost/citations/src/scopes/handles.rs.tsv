@@ -1,0 +1,3 @@
+uncarried	2
+port	lib/loft_ir/src/el_ir.loft
+port	selfhost/src/scope_handles.loft

@@ -152,6 +152,10 @@ struct State {
     /// Such a record takes its captures over at the capture; a guarded free reads a slot as
     /// its witness (`OpFreeRefIfDistinct(v, OpGetDbRef(___clos_1, 0))`).
     field_captures: BTreeMap<u16, Pts>,
+    /// loft#2889 — record locals a callee that writes their fn field again may have released
+    /// (`call_field_rewrites`), on some path here: the local does not name the field's record,
+    /// and a record minted in its place can compare equal to it.
+    stale_records: BTreeSet<u16>,
     /// Boolean locals whose value this path knows: an ownership flag (`__rbo_<buf>`, a
     /// `__lbo_` displacement flag) written a constant, and read by the guard of a free.
     flags: BTreeMap<u16, bool>,
@@ -438,6 +442,13 @@ fn rule_out_holder(info: &mut SInfo, x: u16) {
 fn borrowed_capture_hold() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD").is_none())
+}
+
+/// `LOFT_RECORDS_NO_EXIT_SLOT_HAND=1`: a store written into a slot the cascade of a fn field's
+/// record frees, the record read in place, stays the frame's (loft#2889's exit hand-over).
+fn exit_slot_hand() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_EXIT_SLOT_HAND").is_none())
 }
 
 /// `LOFT_RECORDS_NO_FIELD_RECORD_HOLDS=1`: a fn field's record is no holder of a store its slot
@@ -760,6 +771,7 @@ fn join_state(a: &State, b: &State) -> State {
         slots,
         slot_src,
         field_captures,
+        stale_records: a.stale_records.union(&b.stale_records).copied().collect(),
         flags,
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),

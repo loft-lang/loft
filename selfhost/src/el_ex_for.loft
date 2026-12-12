@@ -1,0 +1,780 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F28 — Expression elaboration, part: what a `for` loop walks (a literal, a range, an enum's
+// variants, a struct's fields) and the loop's index, filter and statement end.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use lex;
+use el;
+use el_ir;
+use fold;
+use el_vars;
+use el_types;
+use el_schema;
+use el_convert;
+use frame;
+use el_length;
+use el_par;
+use el_definitions;
+use el_dispatch;
+use el_trace;
+use own;
+use el_expressions;
+use el_ex_assign;
+use el_ex_place;
+use el_ex_object;
+use el_ex_call;
+use el_ex_null;
+use el_ex_match;
+use el_ex_link;
+use el_ex_loop;
+use el_ex_vector;
+use el_ex_deliver;
+use el_ex_into;
+use el_ex_proof;
+use el_ex_iter_attr;
+use el_ex_literal;
+
+// `Parser::literal_walk` (`@FR-R-LiteralWalk`): a `for` over a literal of 1 to 16 scalar items
+// walks them without the vector — each item into its own `_lit_N` before the loop, the index
+// `id#index` started at -1, and the "Iter literal" block steps it, leaves at the count, and
+// selects the item.  The literal was built first, so its temps are numbered as the vector walk's.
+pub fn literal_walk(e: el::El, vars: el_vars::Vars, h: ForHead, lit: Built) -> Ex {
+  prelude: vector<ir::Node> = [];
+  temps: vector<integer> = [];
+  for it in lit.items {
+    t = el_vars::create_unique(vars, "lit", lit.elem);
+    el_vars::set_defined(vars, t);
+    prelude += [el_ir::v_set(t, it)];
+    temps += [t];
+  }
+  idx = loop_index(e, vars, h.id);
+  prelude += [el_ir::v_set(idx, ir::NdInt { n: -1 })];
+  lv = loop_var(vars, h.src_id, h.id, lit.elem);
+  vars.active_loops += [lv];
+  vars.active_values += [ir::NdNull];
+  el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el::cl(e, "OpLeInt", [ir::NdInt { n: len(temps) }, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])]));
+  fc = loop_filter(e, vars, h.filter);
+  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  cnt = el_vars::pop_loop(vars);
+  vars.active_values = vars.active_values[..-1];
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  i = ir::NdVar { n: idx };
+  sel = ir::NdVar { n: temps[-1] };
+  for t in rev(temps[..-1]) {
+    sel = el_ir::v_if(el::cl(e, "OpEqInt", [i, ir::NdInt { n: t#index }]), ir::NdVar { n: t }, sel);
+  }
+  stepped = el_ir::v_block([
+    el_ir::v_set(idx, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }])),
+    el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdInt { n: len(temps) }, i]), ir::NdBreak { n: 0 }, ir::NdNull),
+    sel
+  ], lit.elem, "Iter literal");
+  steps: vector<ir::Node> = [el_ir::v_set(lv, stepped)];
+  if fc != null {
+    steps += [fc!];
+  }
+  steps += [b.code];
+  lp = el_ir::v_loop(steps, "For loop");
+  el_ex_null::counted(e, cnt, ex(el_ir::v_block([ir::NdInsert { items: prelude }, lp], ir::TyVoid, "For block"), ir::TyVoid))
+}
+
+// `is_walkable_scalar`: a plain scalar element, not nullable.
+pub fn walkable_scalar(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    _ => false
+  }
+}
+
+// The parts of a range walk the loop around it assembles: the hoisted bounds and their null
+// guard, the "Iter range" step, the index's start (`counter`) and, for a start that is no
+// literal, `_next_N`'s first value.  `constant`: both bounds fold; `empty`: to an exclusive
+// range whose start is not below its end.
+pub struct RangeWalk {
+  // `last_range_from` / `last_range_till`: the start where it is a constant (else null) and the
+  // end where it is a plain local of an exclusive range (else -1) — what `assume_range` reads.
+  pub lo: integer?,
+  pub end_var: integer,
+  pub prelude: vector<ir::Node>,
+  pub steps: vector<ir::Node>,
+  pub counter: ir::Node,
+  pub next_init: vector<ir::Node>,
+  pub idx: integer,
+  pub constant: boolean,
+  pub empty: boolean,
+  // The walk's type, `in_type`: a start of a declared narrow width (`u8`) where the walk stays
+  // inside it, else the count type.
+  pub elem: ir::TypeT,
+  pub lo_raw: ir::Node = ir::NdNull,
+  pub hi_raw: ir::Node = ir::NdNull
+}
+
+// `parse_in_range_body` for `lo..hi` with a literal start of zero or more and an exclusive end:
+// the index made before the loop's variable, a non-literal end hoisted into `_range_end_N`, the
+// index started one below `lo`; the "Iter range" block steps it, leaves at `hi`, and answers it.
+pub fn plain_enum_source(e: el::El, vars: el_vars::Vars, source: integer) -> integer {
+  match e.p.nodes[source] {
+    SName { name: nm, member: mb } => {
+      if mb != "" || el_vars::var(vars, nm) >= 0 {
+        return -1;
+      }
+      d = el::def_nr(e, nm);
+      if d >= 0 && el::def(e, d).def_type == el::DT_ENUM && match el::def(e, d).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false } {
+        return d;
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+// `@FR-I-Enum` — a `for` over an enum type whose variants carry fields: `parse_in_range_body`'s
+// refusal ("…carry fields"), raised once, or false where `source` names no such enum.
+pub fn fielded_enum_source(e: el::El, vars: el_vars::Vars, source: integer) -> boolean {
+  match e.p.nodes[source] {
+    SName { at, name: nm, member: mb } => {
+      if mb != "" || el_vars::var(vars, nm) >= 0 {
+        return false;
+      }
+      d = el::def_nr(e, nm);
+      if d < 0 || el::def(e, d).def_type != el::DT_ENUM || !(match el::def(e, d).returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false }) {
+        return false;
+      }
+      if !e.first_pass {
+        el::diag_error(e, at, "`for` walks the variants of an enum without fields, and `{nm}`'s variants carry fields — `type_of(x).variants` lists their names");
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// port: objects.rs REV_OPEN_RANGE (`@FR-I-RangeFrom`), the loop's and the cursor's words alike.
+pub REV_OPEN_RANGE = "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)";
+
+#long "inherited"
+pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev: boolean = false) -> RangeWalk? {
+  whole_enum = plain_enum_source(e, vars, source);
+  lo_n: integer? = null;
+  hi_n: integer? = null;
+  incl = false;
+  match e.p.nodes[source] {
+    SRange { lo: l, hi: h, inclusive: inc } => {
+      incl = inc;
+      lo_n = l;
+      hi_n = h;
+    },
+    _ => {}
+  }
+  // (`lo..`, an open range, counts to the largest integer, inclusive — the walk stops at it rather
+  // than stepping past it, `i#index == max` tested first.)
+  open = whole_enum >= 0 || (lo_n != null && hi_n == null);
+  if whole_enum < 0 && (lo_n == null || (hi_n == null && !open)) {
+    el::refuse(e, "a range that is open, inclusive or starts at no literal");
+    return null;
+  }
+  // `@FR-I-RangeNull` — a bound that is `null` where it is WRITTEN can never yield a round: the
+  // loop it spells never runs, so it is refused (judged on the second pass, as Rust's is).
+  if (lo_n != null && e.p.nodes[lo_n!] is SNull) || (hi_n != null && e.p.nodes[hi_n!] is SNull) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[source].at, "a range bound is `null`, so this loop never runs");
+    }
+    return null;
+  }
+  if open {
+    incl = true;
+  }
+  wide_t = ir::TyInteger { spec: wide_spec() };
+  int_t = count_type(e);
+  l = if whole_enum >= 0 {
+    ex(el::cl(e, "OpConvIntFromEnum", [el::def(e, whole_enum).attributes[0]?.value[0] ?? ir::NdNull]), wide_t)
+  } else {
+    el_ex_assign::expression(e, vars, lo_n!)
+  };
+  // A start that is a `&` parameter walks the value it holds when the loop starts
+  // (`@FR-I-Range`): the parameter reads as that value.
+  match l.tp {
+    TyRefVar { inner: lri } => { l = ex(l.code, lri); },
+    _ => {}
+  }
+  // `rev(a..)` (`@FR-I-RangeFrom`): over integers or characters there is no last value to start
+  // from, so it is refused, in the words the cursor spelling uses; a plain enum's open end is its
+  // last variant (`@FR-I-Enum`).
+  if rev && hi_n == null && whole_enum < 0 && !(match el_types::base(l.tp) { TyEnum { is_ref } => !is_ref, _ => false }) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[source].at, REV_OPEN_RANGE);
+    }
+    return null;
+  }
+  // A range of characters walks their code points and yields each as a character (`@FR-I-Range`).
+  char_r = el_types::base(l.tp) is TyCharacter;
+  if char_r {
+    if hi_n == null {
+      el::refuse(e, "an open range of characters");
+      return null;
+    }
+    l = ex(el::cl(e, "OpConvIntFromCharacter", [l.code]), if l.tp is TyOptional { ir::TyOptional { inner: int_t } } else { int_t });
+  }
+  enum_d = if whole_enum >= 0 {
+    whole_enum
+  } else {
+    match el_types::base(l.tp) { TyEnum { n: edn, is_ref } => if is_ref { -1 } else { edn }, _ => -1 }
+  };
+  if whole_enum < 0 && enum_d >= 0 {
+    l = ex(el::cl(e, "OpConvIntFromEnum", [l.code]), wide_t);
+  }
+  // (`in_type` is the start's type: one of a declared narrow width (`u8`, `i16`, …) types the
+  // walk, and an open range over it stops at that type's maximum (loft#2275).)
+  // (A nullable start keeps its `?` on the counters — the null is their not-started state — while
+  // the loop variable itself is non-null, `@FR-I-RangeNull`.)
+  narrow_spec = match el_types::base(l.tp) { TyInteger { spec: nls } => if nls.forced_size > 0 && nls.forced_size < 8 { nls } else { null }, _ => null };
+  h = if enum_d >= 0 && open {
+    variants = len([for x in e.b.data.definitions if x.def_type == el::DT_ENUM_VALUE && x.parent == enum_d { 1 }]);
+    ex(ir::NdInt { n: variants }, int_t)
+  } else if enum_d >= 0 {
+    eh = el_ex_assign::expression(e, vars, hi_n!);
+    // (Which enum, not only "an enum": any two enums share the shape.)
+    ehd = match el_types::base(el_types::peel_link(eh.tp)) { TyEnum { n: hd } => hd, _ => -1 };
+    if !e.first_pass && !el_types::is_unknown(eh.tp) && ehd != enum_d {
+      el::diag_error(e, e.p.nodes[source].at, "a range of `{el::def(e, enum_d).name}` ends at a `{el_dispatch::source_type_name(e, el_types::base(eh.tp))}`: both ends are variants of one enum");
+    }
+    ex(el::cl(e, "OpConvIntFromEnum", [eh.code]), wide_t)
+  } else if char_r {
+    ch = el_ex_assign::expression(e, vars, hi_n!);
+    ex(el::cl(e, "OpConvIntFromCharacter", [ch.code]), int_t)
+  } else if open && narrow_spec != null {
+    ex(ir::NdLong { n: narrow_spec!.max }, el_types::without_deps(el_types::base(l.tp)))
+  } else if open {
+    ex(ir::NdLong { n: 9223372036854775807 }, wide_t)
+  } else {
+    el_ex_assign::expression(e, vars, hi_n!)
+  };
+  if (!el_types::is_unknown(l.tp) && !(el_types::base(l.tp) is TyInteger)) || (!el_types::is_unknown(h.tp) && !(el_types::base(h.tp) is TyInteger)) {
+    why = range_start_refusal(e, l.tp);
+    if why != null {
+      if !e.first_pass {
+        el::diag_error(e, e.p.nodes[source].at, why!);
+      }
+      return null;
+    }
+    el::refuse(e, "a range over this type: {type_kind(l.tp)}");
+    return null;
+  }
+  // `parse_in_range_body`: a bound that folds to a constant is the constant; any other is held
+  // in `_range_start_N` / `_range_end_N`.
+  lc = el_convert::const_int(e, l.code);
+  hc = el_convert::const_int(e, h.code);
+  // (The counters keep the start's type; the loop variable holds every value the range yields,
+  // the union of its bounds' types (`@FR-I-Join`) unless the last value fits the start's type,
+  // `end_fits_start`.)
+  base_in = if narrow_spec != null { el_types::without_deps(el_types::base(l.tp)) } else { int_t };
+  in_t = if l.tp is TyOptional { ir::TyOptional { inner: base_in } } else { base_in };
+  elem_t = base_in;
+  if enum_d < 0 && base_in is TyInteger { spec } {
+    last = if hc == null { null } else if incl { hc } else { hc! - 1 };
+    end_fits = last != null && last! <= spec.max && last! >= spec.min;
+    if !end_fits {
+      ju = el_ex_null::int_arm_union(e, base_in, h.tp);
+      if ju != null {
+        elem_t = match ju! { TyOptional { inner: jui } => jui, _ => ju! };
+      }
+    }
+  }
+  if enum_d >= 0 {
+    elem_t = ir::TyEnum { n: enum_d, is_ref: false, dep: [] };
+  }
+  if char_r {
+    elem_t = ir::TyCharacter;
+  }
+  // (An open range from a computed start holds its end too, `_range_end_N = i64::MAX`.)
+  if open && lc == null && enum_d < 0 {
+    hc = null;
+  }
+  prelude: vector<ir::Node> = [];
+  lo_node = if lc != null { el_ex_vector::int_node(lc!) } else { l.code };
+  hi_node = if hc != null { el_ex_vector::int_node(hc!) } else { h.code };
+  rs = -1;
+  re = -1;
+  if lc == null {
+    rs = el_vars::create_unique(vars, "range_start", in_t);
+    prelude += [el_ir::v_set(rs, l.code)];
+    lo_node = ir::NdVar { n: rs };
+  }
+  if hc == null {
+    // (Typed as the end bound is, `till_tp`: `0..arg` over a `u8` holds `integer(0, 255)`.)
+    re = el_vars::create_unique(vars, "range_end", if el_types::base(h.tp) is TyInteger { el_types::without_deps(h.tp) } else { int_t });
+    prelude += [el_ir::v_set(re, h.code)];
+    hi_node = ir::NdVar { n: re };
+  }
+  // A null start makes the range empty: past a constant end, or both bounds made `1, 0`.
+  if rs >= 0 {
+    guard: vector<ir::Node> = [];
+    s_null = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: rs }])]);
+    if hc != null {
+      // (`lit`: a start typed wider than `i32` takes the bound as a long literal.)
+      past = hc! + if incl { 1 } else { 0 };
+      wide_start = match el_types::base(l.tp) { TyInteger { spec: ls } => ls.max > 2147483647, _ => false };
+      // (Measured, not derived: a start that is a local bound from an `if` of integer literals
+      // is typed wide by Rust's first pass — `lo = if c { 10 } else { 0 }; for l in lo..11` —
+      // where one bound from a parameter or from arithmetic is not.)
+      if lo_n != null {
+        match e.p.nodes[lo_n!] {
+          SName { name: sn, member: sm } => { if sm == "" && el_ex_literal::branch_bound_anywhere(e, vars.body, sn, 0) { wide_start = true; } },
+          _ => {}
+        }
+      }
+      guard += [el_ir::v_if(s_null, el_ir::v_set(rs, if wide_start { ir::NdLong { n: past } } else { ir::NdInt { n: past } }), ir::NdNull)];
+    } else {
+      // (Each written at its bound's width: a 64-bit start or end takes a long literal.)
+      ls_wide = match el_types::base(l.tp) { TyInteger { spec: lws } => lws.max > 2147483647, _ => false };
+      le_wide = match el_types::base(h.tp) { TyInteger { spec: hws } => hws.max > 2147483647, _ => false };
+      empty = el_ir::v_block([el_ir::v_set(rs, if ls_wide { ir::NdLong { n: 1 } } else { ir::NdInt { n: 1 } }), el_ir::v_set(re, if le_wide { ir::NdLong { n: 0 } } else { ir::NdInt { n: 0 } })], ir::TyVoid, "empty range");
+      guard += [el_ir::v_if(s_null, empty, ir::NdNull)];
+      guard += [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: re }])]), empty, ir::NdNull)];
+    }
+    prelude += [el_ir::v_block(guard, ir::TyVoid, "Range null guard")];
+  }
+  idx = loop_index(e, vars, id, tp: in_t);
+  i = ir::NdVar { n: idx };
+  // `rev(r)` (`want_reverse`): the same bounds and guard, walked from the end down.
+  if rev {
+    rls: vector<ir::Node> = [];
+    rcounter = el::cl(e, "OpConvIntFromNull", []);
+    rnext: vector<ir::Node> = [];
+    if incl {
+      // `rev(a..=b)`: `_next_N` starts at `b`, is tested, yielded, then steps down.
+      rnx = el_vars::create_unique(vars, "next", in_t);
+      rn_v = ir::NdVar { n: rnx };
+      rnext = [el_ir::v_set(rnx, hi_node)];
+      rls += [el_ir::v_if(el::cl(e, "OpLtInt", [rn_v, lo_node]), ir::NdBreak { n: 0 }, ir::NdNull)];
+      rls += [el_ir::v_set(idx, rn_v), el_ir::v_set(rnx, el::cl(e, "OpMinInt", [rn_v, ir::NdInt { n: 1 }]))];
+    } else {
+      // `rev(a..b)`: the counter starts AT `b` and steps before the test, so the first value is
+      // `b - 1` and no "not started yet" state is needed.
+      rcounter = hi_node;
+      rls += [el_ir::v_set(idx, el::cl(e, "OpMinInt", [i, ir::NdInt { n: 1 }]))];
+      rls += [el_ir::v_if(el::cl(e, "OpLtInt", [i, lo_node]), ir::NdBreak { n: 0 }, ir::NdNull)];
+    }
+    rls += [range_item(e, i, enum_d, char_r)];
+    rend = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
+    return RangeWalk { lo: lc, end_var: rend, prelude: prelude, steps: rls, counter: rcounter, next_init: rnext, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code };
+  }
+  // `plain_init`: only an `i32` literal start (`Value::Int`) seeds the counter at `lo - 1`; a
+  // 64-bit literal takes the `next` counter, as a computed start does.
+  plain = lc != null && lc! >= 0 && lo_node is NdInt;
+  cmp = if incl { "OpLtInt" } else { "OpLeInt" };
+  ls: vector<ir::Node> = [];
+  // (`end_can_reach_max`: tested first unless the end is an `i32` literal below the walk type's
+  // maximum.)
+  in_max = match el_types::base(in_t) { TyInteger { spec: ims } => ims.max, _ => 9223372036854775807 };
+  if incl && !(hc != null && hi_node is NdInt && hc! < in_max) {
+    ls += [el_ir::v_if(el::cl(e, "OpEqInt", [i, hi_node]), ir::NdBreak { n: 0 }, ir::NdNull)];
+  }
+  counter = el::cl(e, "OpConvIntFromNull", []);
+  next_init: ir::Node? = null;
+  if plain {
+    counter = ir::NdInt { n: lc! - 1 };
+    ls += [el_ir::v_set(idx, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]))];
+    ls += [el_ir::v_if(el::cl(e, cmp, [hi_node, i]), ir::NdBreak { n: 0 }, ir::NdNull)];
+  } else {
+    nx = el_vars::create_unique(vars, "next", in_t);
+    n_v = ir::NdVar { n: nx };
+    next_init = el_ir::v_set(nx, lo_node);
+    ls += [el_ir::v_if(el::cl(e, cmp, [hi_node, n_v]), ir::NdBreak { n: 0 }, ir::NdNull)];
+    ls += [el_ir::v_set(idx, n_v), el_ir::v_set(nx, el::cl(e, "OpAddInt", [n_v, ir::NdInt { n: 1 }]))];
+  }
+  ls += [range_item(e, i, enum_d, char_r)];
+  end_var = match el_ir::unspan(h.code) { NdVar { n } => if incl { -1 } else { n }, _ => -1 };
+  RangeWalk { lo: lc, end_var: end_var, prelude: prelude, steps: ls, counter: counter, next_init: if next_init == null { [] } else { [next_init!] }, idx: idx, constant: lc != null && hc != null, empty: !incl && lc != null && hc != null && lc! >= hc!, elem: elem_t, lo_raw: l.code, hi_raw: h.code }
+}
+
+// `@FR-I-Range`, `@FR-I-RangeFrom`, `@FR-I-Enum` — why a range cannot start at a value of `tp`,
+// or null when it can.  A range walks integers, characters and the variants of an enum without
+// fields; a fielded enum or one of its variants gets `@FR-I-Enum`'s refusal.  Only the value kinds
+// no range rule names are refused here; the rest are left to the lowering.
+pub fn range_start_refusal(e: el::El, tp: ir::TypeT) -> text? {
+  t = tp;
+  while true {
+    match t {
+      TyRefVar { inner } => { t = inner; },
+      TyRewritten { inner } => { t = inner; },
+      _ => { break; }
+    }
+  }
+  fielded = match t {
+    TyEnum { n: fe, is_ref } => if is_ref { fe } else { -1 },
+    TyReference { n: rd } => if el::def(e, rd).def_type == el::DT_ENUM_VALUE { el::def(e, rd).parent } else { -1 },
+    _ => -1
+  };
+  if fielded >= 0 {
+    return "`for` walks the variants of an enum without fields, and `{el::def(e, fielded).name}`'s variants carry fields — `type_of(x).variants` lists their names";
+  }
+  listed = match t {
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyText => true,
+    TyReference => true,
+    TyVector => true,
+    TyIterator => true,
+    TySorted => true,
+    TyIndex => true,
+    TyRadix => true,
+    TyTrie => true,
+    TyHash => true,
+    TyFunction => true,
+    TyTuple => true,
+    _ => false
+  };
+  if listed {
+    return "a range walks integers, characters or the variants of an enum without fields, and this one starts at a `{el_dispatch::source_type_name(e, t)}`";
+  }
+  null
+}
+
+// `@FR-Slice-Value` — `s[rev(a..b)]` of a text: `rev` reverses a range, a vector, a sorted or an
+// index, never a text slice.  True when `n` is such a slice, after its diagnostic.  The base is
+// read without elaborating it (a named local or a literal), so nothing is elaborated twice.
+pub fn rev_text_slice(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  inner = match e.p.nodes[n] { SIterWrap { kind: wk, e: wi } => if wk == "rev" { wi } else { null }, _ => null };
+  if inner == null {
+    return false;
+  }
+  base = match e.p.nodes[inner!] { SIndex { e: ib, range } => if range { ib } else { null }, _ => null };
+  if base == null {
+    return false;
+  }
+  is_text = match e.p.nodes[base!] {
+    SString => true,
+    SText => true,
+    SName { name: bn, member: bm } => bm == "" && el_vars::var(vars, bn) >= 0 && (el_types::base(el_vars::tp(vars, el_vars::var(vars, bn))) is TyText),
+    _ => false
+  };
+  if !is_text {
+    return false;
+  }
+  if !e.first_pass {
+    el::diag_error(e, e.p.nodes[n].at, "a text slice is not reversed — `rev` reverses a range, a vector, a sorted or an index; collect the characters first: `rev([for c in s[a..b] {{ c }}])`");
+  }
+  true
+}
+
+// The value a range walk yields from its counter: the variant, the character, or the integer.
+fn range_item(e: el::El, i: ir::Node, enum_d: integer, char_r: boolean) -> ir::Node {
+  if enum_d >= 0 {
+    el::cl(e, "OpCastEnumFromInt", [i])
+  } else if char_r {
+    el::cl(e, "OpConvCharacterFromInt", [i])
+  } else {
+    i
+  }
+}
+
+// The statements that start a range walk: the hoisted bounds, `_next_N`'s first value, the index.
+pub fn range_init(rw: RangeWalk) -> vector<ir::Node> {
+  rw.prelude + rw.next_init + [el_ir::v_set(rw.idx, rw.counter)]
+}
+
+pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, rev: boolean = false) -> Ex {
+  if rev {
+    return rev_range_for(e, vars, h, source);
+  }
+  rwo = range_walk(e, vars, h.id, source);
+  // (A `for _` statement over a range also declares the named counter `_#index` it never
+  // reads: one more variable, seen where a variable's number is printed.)
+  if h.id == "_" && rwo != null {
+    el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
+  }
+  if rwo == null {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  rw = rwo!;
+  int_t = rw.elem;
+  lv = loop_var(vars, h.src_id, h.id, int_t);
+  vars.active_loops += [lv];
+  vars.active_values += [ir::NdNull];
+  record_loop_source_places(e, vars, rw.lo_raw);
+  record_loop_source_places(e, vars, rw.hi_raw);
+  el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
+  fc = loop_filter(e, vars, h.filter);
+  facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
+  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  forget_facts(vars, facts);
+  cnt = el_vars::pop_loop(vars);
+  vars.active_values = vars.active_values[..-1];
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  starts = range_init(rw);
+  init = if len(starts) == 1 { starts[0] } else { ir::NdInsert { items: starts } };
+  steps: vector<ir::Node> = [el_ir::v_set(lv, el_ir::v_block(rw.steps, int_t, "Iter range"))];
+  if fc != null {
+    steps += [fc!];
+  }
+  steps += [b.code];
+  el_ex_null::counted(e, cnt, ex(el_ir::v_block([init, el_ir::v_loop(steps, "For loop")], ir::TyVoid, "For block"), ir::TyVoid))
+}
+
+// `Parser::parse_field_iteration`: `for f in s#fields` unrolled at compile time, one block per
+// field of a scalar or text type — a `FieldValue` variant holding the field's value, a
+// `StructField` with its name, that value and whether the field is declared nullable, the loop
+// variable set to it, then the body (read once, repeated).  A record, vector or keyed field has
+// no scalar payload and is skipped.  The walk is no loop: `break` and `#count` do not reach it.
+pub fn fields_for(e: el::El, vars: el_vars::Vars, h: ForHead, name: text) -> Ex {
+  sv = el_vars::var(vars, name);
+  sd = if sv < 0 { -1 } else { match el_types::base(el_types::peel_link(el_vars::tp(vars, sv))) { TyReference { n } => n, _ => -1 } };
+  if sd < 0 {
+    if !e.first_pass {
+      el::refuse(e, "a `#fields` walk of something other than a struct local");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  el_vars::in_use(vars, sv, true);
+  field_d = el::def_nr(e, "StructField");
+  fv_enum = el::def_nr(e, "FieldValue");
+  if field_d < 0 || fv_enum < 0 {
+    el::refuse(e, "a `#fields` walk without the standard library's reflection types");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  lv = loop_var(vars, h.src_id, h.id, ir::TyReference { n: field_d, dep: [] });
+  vars.field_loops += [lv];
+  b = el_ex_assign::parse_block(e, vars, h.body, "fields", ir::TyVoid);
+  vars.field_loops = vars.field_loops[..-1];
+  if el_types::type_var(e, ir::TyReference { n: sd, dep: [] }) >= 0 || el_types::is_open_instance(e, sd) {
+    if e.first_pass {
+      return ex(el_ir::v_block([], ir::TyVoid, "field_iter"), ir::TyVoid);
+    }
+    return ex(el_ir::v_block([ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483641 }, ir::NdInt { n: sd }, ir::NdInt { n: lv }, ir::NdVar { n: sv }, b.code] }], ir::TyVoid, "field_iter"), ir::TyVoid);
+  }
+  // Rust builds each field's two records on both passes, so their work refs number before
+  // anything only the second pass mints.
+  if e.first_pass {
+    for at in el::def(e, sd).attributes {
+      if field_value_variant(el_types::base(at.typedef[0])) != "" {
+        vd = el::variant_of(e, fv_enum, field_value_variant(el_types::base(at.typedef[0])));
+        el_vars::work_ref(vars, el::def(e, vd).returned[0] ?? ir::TyUnknown { n: vd });
+        el_vars::work_ref(vars, el::def(e, field_d).returned[0] ?? ir::TyUnknown { n: field_d });
+      }
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  ex(unroll_fields_blocks(e, vars, sd, lv, ir::NdVar { n: sv }, b.code), ir::TyVoid)
+}
+
+pub fn unroll_fields_blocks(e: el::El, vars: el_vars::Vars, sd: integer, lv: integer, src_node: ir::Node, body_code: ir::Node) -> ir::Node {
+  field_d = el::def_nr(e, "StructField");
+  fv_enum = el::def_nr(e, "FieldValue");
+  owned: vector<integer> = [];
+  for t in set_targets(body_code) {
+    if !owned.contains(t) && el_vars::label(vars, t).starts_with("_mv_") && el_types::base(el_vars::tp(vars, t)) is TyText && len(el_types::deps(el_vars::tp(vars, t))) == 0 && !vars.vars[t].argument {
+      owned += [t];
+    }
+  }
+  cnt_var = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#count");
+  ordinal = 0;
+  blocks: vector<ir::Node> = [];
+  for at in el::def(e, sd).attributes {
+    nullable = at.typedef[0] is TyOptional;
+    variant = field_value_variant(el_types::base(at.typedef[0]));
+    if variant == "" {
+      continue;
+    }
+    read = field_get(e, sd, at#index, src_node);
+    vd = el::variant_of(e, fv_enum, variant);
+    if read == null || vd < 0 {
+      el::refuse(e, "a `#fields` walk over a field this port reads no value of");
+      return ir::NdNull;
+    }
+    fv = object_ops(e, vars, vd, [el::def(e, vd).attributes[0]!.value[0] ?? ir::NdNull, read!]);
+    sf = object_ops(e, vars, field_d, [ir::NdText { s: at.name }, ir::NdVar { n: fv.w }, ir::NdBoolean { b: nullable }]);
+    this_body = body_code;
+    for t in owned {
+      this_body = rename_var(this_body, t, el_vars::copy_variable(vars, t));
+    }
+    blocks += [ir::NdInsert { items: fv.ops }, ir::NdInsert { items: sf.ops }, el_ir::v_set(lv, ir::NdVar { n: sf.w })];
+    if cnt_var >= 0 {
+      blocks += [el_ir::v_set(cnt_var, ir::NdInt { n: ordinal })];
+    }
+    ordinal += 1;
+    blocks += [this_body];
+  }
+  if len(blocks) == 0 { ir::NdNull } else { el_ir::v_block(blocks, ir::TyVoid, "field_iter") }
+}
+
+pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "field_iter" && len(bl.operators) == 1 {
+        match el_ir::unspan(bl.operators[0]!) {
+          NdCall { def_nr: cd, args } => {
+            if cd == 0 && len(args) == 5 && el_ir::unspan(args[0]!) == ir::NdInt { n: -2147483641 } {
+              holder = match el_ir::unspan(args[1]!) { NdInt { n: hv } => hv, _ => -1 };
+              lv = match el_ir::unspan(args[2]!) { NdInt { n: lvn } => lvn, _ => -1 };
+              if lv >= 0 {
+                sd = -1;
+                if holder == h {
+                  sd = match el_types::base(el_types::peel_link(bound)) { TyReference { n: sdn } => sdn, _ => -1 };
+                } else if el_types::is_open_instance(e, holder) {
+                  closed = el_types::close_open(e, ir::TyReference { n: holder, dep: [] }, [el_types::TypeBinding { holder: h, bound: bound }]);
+                  csd = match closed { TyReference { n: csdn } => csdn, _ => holder };
+                  if el_types::is_open_instance(e, csd) {
+                    if csd != holder {
+                      return el_ir::respan(n, el_ir::v_block([ir::NdCall { def_nr: 0, args: [ir::NdInt { n: -2147483641 }, ir::NdInt { n: csd }, ir::NdInt { n: lv }, args[3]!, args[4]!] }], ir::TyVoid, "field_iter"));
+                    }
+                  } else {
+                    sd = csd;
+                  }
+                }
+                if sd >= 0 && el::def(e, sd).def_type == el::DT_STRUCT && !starts_with(el::def(e, sd).name, "__tuple<") {
+                  if el::def(e, sd).known_type == el_schema::NO_TYPE {
+                    el_schema::lay_out_late(e, sd);
+                  }
+                  before = len(vars.vars);
+                  unrolled = unroll_fields_blocks(e, vars, sd, lv, args[3]!, args[4]!);
+                  for vi in before..len(vars.vars) {
+                    vars.vars[vi].uses = 0;
+                  }
+                  return el_ir::respan(n, unrolled);
+                }
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+      bl.operators = [for op in bl.operators { resolve_pending_fields(e, vars, op, h, bound) }];
+      return el_ir::respan(n, ir::NdBlock { block: [bl] });
+    },
+    NdIf { cond, t, f } => return el_ir::respan(n, ir::NdIf { cond: resolve_pending_fields(e, vars, cond, h, bound), t: resolve_pending_fields(e, vars, t, h, bound), f: resolve_pending_fields(e, vars, f, h, bound) }),
+    NdLoop { block } => {
+      lb = block[0]!;
+      lb.operators = [for op in lb.operators { resolve_pending_fields(e, vars, op, h, bound) }];
+      return el_ir::respan(n, ir::NdLoop { block: [lb] });
+    },
+    NdInsert { items } => return el_ir::respan(n, ir::NdInsert { items: [for op in items { resolve_pending_fields(e, vars, op, h, bound) }] }),
+    _ => return n
+  }
+}
+
+// The `FieldValue` variant a field of this (non-null) type is reported as, or "" for a type with
+// no scalar payload.
+pub fn field_value_variant(t: ir::TypeT) -> text {
+  match t {
+    TyBoolean => "FvBool",
+    TyInteger { spec } => if spec.forced_size == 8 || spec.min > spec.max || spec.max > 2147483647 { "FvLong" } else { "FvInt" },
+    TyFloat => "FvFloat",
+    TySingle => "FvSingle",
+    TyCharacter => "FvChar",
+    TyText { dep: _ } => "FvText",
+    _ => ""
+  }
+}
+
+// A record built into a fresh work ref, and the work ref.
+pub struct ObjectOps {
+  pub ops: vector<ir::Node>,
+  pub w: integer
+}
+
+// `Parser::build_object_ops`: definition `d`'s record made in a fresh work ref, its first fields
+// set from `values` in order.
+pub fn object_ops(e: el::El, vars: el_vars::Vars, d: integer, values: vector<ir::Node>) -> ObjectOps {
+  w = el_vars::work_ref(vars, el::def(e, d).returned[0] ?? ir::TyUnknown { n: d });
+  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: el::def(e, d).known_type }])];
+  for v in values {
+    ops += [el_ex_object::set_field(e, d, v#index, ir::NdVar { n: w }, v)];
+  }
+  ObjectOps { ops: ops, w: w }
+}
+
+// `rev(r)` over a range (`parse_in_range_body` with `reverse_iterator`): the bounds and their
+// null guard as a forward walk has them (`range_walk`), walked from the end down — `rev(a..b)`
+// steps the index before its test, `rev(a..=b)` runs a `_next_N` counter from `b`.
+pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer) -> Ex {
+  rwo = range_walk(e, vars, h.id, source, rev: true);
+  if h.id == "_" && rwo != null {
+    el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
+  }
+  if rwo == null {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  rw = rwo!;
+  int_t = rw.elem;
+  lv = loop_var(vars, h.src_id, h.id, int_t);
+  vars.active_loops += [lv];
+  vars.active_values += [ir::NdNull];
+  vars.reversed += [lv];
+  record_loop_source_places(e, vars, rw.lo_raw);
+  record_loop_source_places(e, vars, rw.hi_raw);
+  el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
+  fc = loop_filter(e, vars, h.filter);
+  facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
+  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  forget_facts(vars, facts);
+  cnt = el_vars::pop_loop(vars);
+  vars.active_values = vars.active_values[..-1];
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  starts = range_init(rw);
+  init = if len(starts) == 1 { starts[0] } else { ir::NdInsert { items: starts } };
+  steps: vector<ir::Node> = [el_ir::v_set(lv, el_ir::v_block(rw.steps, int_t, "Iter range"))];
+  if fc != null {
+    steps += [fc!];
+  }
+  steps += [b.code];
+  el_ex_null::counted(e, cnt, ex(el_ir::v_block([init, el_ir::v_loop(steps, "For loop")], ir::TyVoid, "For block"), ir::TyVoid))
+}
+
+// A loop's index: `id#index`, or a fresh `_index_N` for a `_` binding unless `named`.
+pub fn loop_index(e: el::El, vars: el_vars::Vars, id: text, named: boolean = false, tp: ir::TypeT = ir::TyVoid) -> integer {
+  int_t = if tp is TyVoid { count_type(e) } else { tp };
+  idx = if id == "_" && !named { el_vars::create_unique(vars, "index", int_t) } else { el_vars::add_variable(vars, "{id}#index", int_t, el_vars::Written) };
+  el_vars::set_defined(vars, idx);
+  idx
+}
+
+// A `for … if cond` filter: the iteration continues where the condition does not hold.
+pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node? {
+  if filter == null {
+    return null;
+  }
+  c = el_ex_assign::expression(e, vars, filter!);
+  if !el_types::is_unknown(c.tp) && !(c.tp is TyBoolean) {
+    el::refuse(e, "a `for` filter that is not a boolean: {type_kind(c.tp)}");
+    return null;
+  }
+  el_ir::v_if(c.code, ir::NdNull, ir::NdContinue { n: 0 })
+}
+
+// ── vectors (src/parser/vectors.rs, fields.rs) ───────────────────────────────────────────────
+
+// The `;` or `}` that ends the statement holding token `from`: the parser's peek once the
+// statement's expression is read.
+pub fn statement_end(e: el::El, from: integer) -> integer {
+  at = from;
+  depth = 0;
+  while at < len(e.p.src) {
+    t = e.p.src[at];
+    // (A format string's hole opens inside its `StrHole` token and closes on a `}` token.)
+    if t is LBracket || t is LParen || t is LBrace || t is StrHole {
+      depth += 1;
+    } else if t is RBracket || t is RParen || (t is RBrace && depth > 0) {
+      depth -= 1;
+    } else if depth == 0 && (t is Semi || t is RBrace) {
+      return at;
+    }
+    at += 1;
+  }
+  at
+}

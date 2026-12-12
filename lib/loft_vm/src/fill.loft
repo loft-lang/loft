@@ -2378,6 +2378,7 @@ pub fn op_walk_onto(s: state::State) {
 }
 
 // The operator in slot `op` run on `s`; false for an operator without a `#loft` template.
+#long "generated: one arm per operator"
 pub fn execute(s: state::State, op: integer) -> boolean {
   match op {
     0 => op_goto_word(s),
@@ -2777,6 +2778,7 @@ pub fn execute(s: state::State, op: integer) -> boolean {
 // The dispatch loop: `s` run from its code position until that is `end`, the run stops, or
 // a native is to be called (`s.native`).  The positions are locals; the `State` holds them
 // whenever an operator runs through it.
+#long "generated: one arm per operator"
 pub fn run(s: state::State, end: integer) {
   stk = s.stk;
   ip = s.code_pos;

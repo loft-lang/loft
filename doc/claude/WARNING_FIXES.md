@@ -87,6 +87,8 @@ one of the index constructions above, or `v[nr]!.name`.
 | `else-never-runs` | Drop the `?` (or the `?? T { … }`) from the place: `k[5].f = v else { … }` names nothing when the element is absent, so the write does not take and the arm runs.  If writing into a default record was the point, drop the `else`. |
 | `exposed-write` | Move the write after `release(tag, v)`, or write into a copy (`w = v`) and expose that again when it is done.  To change what the host sees each frame, `release`, write, and `expose` again — or hand it a fresh value with `deliver`. |
 | `view-written-back` | Bind the saved value as a copy, so it keeps what the place held at the bind; the write-back then restores it.  A struct place: `keep = Lib { ..st.lib }`; a struct-enum place the same way, naming the enum: `saved = Ty { ..v.expect }`.  If the view was meant to follow the place, drop the write-back: it copies the place onto itself. |
+| `long-routine` | Split the function into parts of at most 100 lines, each one idea, or say why it is one with `#long "<why>"` on the line above it: a reason a reader can check against the code (*one arm per opcode*, *one table of cases*), never *long*.  `#long "inherited"` marks only a function that was over the bar before the warning (CODE.md § Functions). |
+| `stale-long-mark` | Remove the `#long` line: the function fits the bar now. |
 | `avoidable-copy` (advice) | Move the line that reads the source again above the copy, or drop that line when its value is never read.  When neither holds the copy is necessary and nothing is reported. |
 
 ## When a correct program drowns in warnings — owed mechanisms

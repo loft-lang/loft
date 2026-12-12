@@ -25,6 +25,7 @@ fn churn(k: integer) -> vector<integer> {
   w
 }
 
+#long "inherited"
 fn main() {
   kept = churn(4000);
   assert(kept[0] == 4000, "churn {kept[0]}");

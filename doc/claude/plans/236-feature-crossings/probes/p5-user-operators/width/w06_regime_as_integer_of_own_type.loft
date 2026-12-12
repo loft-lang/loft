@@ -4,5 +4,6 @@
 struct K { ms: i64 }
 operator to_integer(self: K) -> i64 { self.ms }
 fn main() { k = K { ms: 7l }; n = k as integer; println("{n}"); }
-// EXPECT: 7
-// TODAY, before C26-B+ is built: error: Unknown cast from K to i32
+// EXPECT: error: narrowing cast from integer to i32 may not fit at runtime; use `i32?`
+// (C26 as built: the conversion answers an `i64`, which a bare `as integer` narrows only by
+// (I-Narrow)'s refusal; `k as integer?` answers 7, `k as integer ?? -1` too.)

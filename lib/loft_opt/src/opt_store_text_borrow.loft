@@ -830,6 +830,7 @@ fn admit(st: St, tested: vector<Tested>) {
 
 // `borrowed_store_texts`: the text locals of function `d` that borrow, beyond the ones
 // `already` admitted.  `local_roots` is the C writer's local-root clause.
+#long "inherited"
 pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>, local_roots: boolean) -> Borrows {
   def = b.data.definitions[d]!;
   vars = def.variables.variables;

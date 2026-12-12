@@ -29,10 +29,27 @@ pub struct TypeVar {
 }
 
 // A local of the enclosing function a lambda reads (`Parser::captured_names`): its name and type.
+// `Parser::value_capture_writes` (`@FR-L-CapScalar`): lambda `d` writes its value-struct
+// capture `name` — by its own body, or through a lambda nested in it.
+pub struct CapWrite {
+  pub d: integer,
+  pub name: text
+}
+
+// The lambdas a lambda's body built (`fn_lambdas` of the lambda): the records' names, kept past
+// the body's end for `share_unchanged_value_captures`.
+pub struct LambdaNest {
+  pub lam: integer,
+  pub inner: vector<text>
+}
+
 pub struct Capture {
   pub name: text,
   pub tp: ir::TypeT,
-  pub held_d: integer = -1
+  pub held_d: integer = -1,
+  // A `&` parameter's pointee, bound here or relayed from one (`@FR-L-CapRef`): `tp` holds the
+  // pointee, so the link is kept beside it.
+  pub linked: boolean = false
 }
 
 // `closure_shared_vectors`: a closure record's attribute that shares a captured VECTOR (its
@@ -118,6 +135,21 @@ pub struct DeferredLambdaField {
   pub stub: integer,
   pub field: text,
   pub lambda: integer
+}
+
+// `@FR-L-CapOwn` (loft#2886): the function a capturing lambda is written in — its FRAME, the
+// body that builds its closure record (`Parser::lambda_frames`).
+pub struct LambdaFrame {
+  pub lambda: integer,
+  pub frame: integer
+}
+
+// loft#2886: slot `slot` of union closure record `rec` belongs to frame `frame`
+// (`Parser::union_slot_frames`).
+pub struct SlotFrame {
+  pub rec: integer,
+  pub slot: text,
+  pub frame: integer
 }
 
 pub struct El {
@@ -251,7 +283,7 @@ pub struct El {
   pub declined: vector<text>,
   // the source text, by line, for a message that quotes the program (`Lexer::text_between`)
   pub lines: vector<text>,
-  // @PLN204 the files under the 32-bit regime (`#width 32`, `Data::width32_sources`)
+  // WIDTH32.md the files under the 32-bit regime (`#width 32`, `Data::width32_sources`)
   pub width32_files: vector<text>,
   // `Parser::cur_type_vars`: the header variables of the function being read, each spelling
   // to its placeholder definition
@@ -265,6 +297,8 @@ pub struct El {
   // The lambda being read: the enclosing function's locals it captures, its closure record and
   // the `__closure` parameter they are read through (-1 where there is none yet).
   pub captures: vector<Capture>,
+  pub cap_writes: vector<CapWrite> = [],
+  pub lambda_nests: vector<LambdaNest> = [],
   pub shared_vecs: vector<SharedVec>,
   pub closure_rec: integer,
   pub closure_var: integer,
@@ -273,6 +307,10 @@ pub struct El {
   // pass saw handed to a `&(…)` parameter that links the `__tuple<…>` record — the second pass
   // builds it as that record.
   pub ref_tuple_links: vector<StepOver>,
+  // `Parser::compound_place_params` (`@FR-Op-Compound`, ruling QR on VP-Q1): each parameter a
+  // body writes with `⊕=` — `d` the function, `site` the attribute, `name` the operator — marked
+  // on the first pass for the calls `refuse_variant_for_compound_param` checks.
+  pub compound_params: vector<StepOver>,
   pub nullable_text_bufs: vector<StepOver>,
   // The libraries: `Data::use_names` (emptied each pass, as `Data::reset` does), the name each
   // source was first loaded under, the file each importing source is read from, the plain
@@ -287,7 +325,7 @@ pub struct El {
   pub applied_imports: vector<PendingImport>,
   pub deferred_imports: vector<PendingImport>,
   pub loading: vector<integer>,
-  // @PLN187 (@C140) the NAME-ONLY types: not `pub`, but named by a `pub` signature of their own
+  // @C140 the NAME-ONLY types: not `pub`, but named by a `pub` signature of their own
   // file (`api_surface::name_only_defs`) — they pass on to an importer, which may name them
   pub name_only: vector<integer>,
   // The forward references' stubs a declaration adopted this pass (`Data::adopted_stubs`).
@@ -313,6 +351,8 @@ pub struct El {
   pub pending_reflect_types: vector<ir::TypeT> = [],
   pub forward_bound_holders: vector<integer> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
+  pub lambda_frames: vector<LambdaFrame> = [],
+  pub union_slot_frames: vector<SlotFrame> = [],
   pub returned_ref_ool: vector<integer> = [],
   pub stored_ref_targets: vector<integer> = [],
   pub lib_dirs: vector<text> = [],
@@ -426,6 +466,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     closure_var: -1,
     step_over: [],
     ref_tuple_links: [],
+    compound_params: [],
     nullable_text_bufs: [],
     use_names: [UseSource { name: "std", source: STD_SOURCE }],
     labels: [],
@@ -579,6 +620,23 @@ pub fn diag_error(el: El, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_ERROR, "", at, msg);
 }
 
+// @FR-F-Mark (@C199) — the reason a deviation marker carries is its point,
+// so a marker with none is refused, naming the form (`Parser::marker_reason`).
+pub fn marker_reason(el: El, at: integer, word: text, why: text) {
+  if why.trim() != "" {
+    return;
+  }
+  what = match word {
+    "recursive" => "what bounds the depth",
+    "long" => "why it is one routine",
+    "unmeasured" => "why measuring it is unnecessary",
+    "allocates" => "what keeps that safe",
+    "ends" => "what ends the loop",
+    _ => "why it runs until something outside stops it"
+  };
+  diag_error(el, at, "`#{word}` says {what}, as a text after it: `#{word} \"<{what}>\"`");
+}
+
 pub fn diag_error_coded(el: El, code: text, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_ERROR, code, at, msg);
 }
@@ -638,6 +696,26 @@ fn name_kind(el: El, what: text, name: text) {
 
 // C23-R7 — `Data::made_nr`: the definition the compiler made under `name`; a program's
 // definition of the same name is `def_nr`'s, never this one's.
+// `@FR-L-CapOwn` (loft#2886): the frame lambda `lambda` is written in, -1 when unknown.
+pub fn lambda_frame(el: El, lambda: integer) -> integer {
+  for lf in el.lambda_frames {
+    if lf.lambda == lambda {
+      return lf.frame;
+    }
+  }
+  -1
+}
+
+// loft#2886: the frame whose lambdas fill slot `slot` of union record `rec`, -1 for none.
+pub fn slot_frame(el: El, rec: integer, slot: text) -> integer {
+  for sf in el.union_slot_frames {
+    if sf.rec == rec && sf.slot == slot {
+      return sf.frame;
+    }
+  }
+  -1
+}
+
 pub fn made_nr(el: El, name: text) -> integer {
   d = own_or_std(el, made_key(name, true));
   // The other table is read only when the report is on, as `Data::crossed` does.

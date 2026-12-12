@@ -711,6 +711,7 @@ fn reads_view(v: ir::Node, moved: vector<boolean>, elms: vector<integer>) -> boo
 
 // `group_at`: one append group — (reservation +) mint + field writes + finish — starting at `k`
 // of `list`; null for none.
+#long "inherited"
 fn group_at(b: ir::Bundle, cx: Cx, list: vector<ir::Node>, idx: vector<integer>, k: integer) -> AppendGroup? {
   j = idx[k]!;
   mint_k = 0;
@@ -913,6 +914,7 @@ fn sorted_appends(g: AppendGroup) -> vector<text> {
 }
 
 // The pairs of one statement list (the body of `element_first`'s block walk).
+#long "inherited"
 fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap) {
   f = cx.f;
   ci = code_idx(ops);

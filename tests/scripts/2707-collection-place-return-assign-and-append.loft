@@ -89,6 +89,7 @@ fn copy_hash_into(dst: HBox, src: HBox) {
   dst.hash_mut() = src.by_hash;
 }
 
+#long "inherited"
 fn main() {
   // 1. Method & free-call vector += and = across literal, var, empty, concat
   vb = VBox { vec: [1, 2], nvec: null };

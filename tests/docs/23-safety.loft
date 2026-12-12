@@ -6,7 +6,7 @@
 // @FR-N-Prop: null plus one is still null.
 // @FR-E-Once: the left side of `??` is evaluated once.
 // @FR-I-Text: a text walk yields characters and `#index` is the byte offset.
-// @FR-F-ParamRebind: a plain parameter grows the caller's vector but a whole replace stays local.
+// @FR-F-ParamNoAssign: a plain parameter grows the caller's vector, and a new whole value takes a name of its own.
 // @FR-B-Copy: a plain bind of a vector copies it.
 // Loft catches most mistakes at compile time. The ones that get through are
 // surprises rather than crashes: a value that reads as null, a count in the
@@ -37,7 +37,7 @@ struct OptBoolHolder {
 // Used by the parameter section below: what a callee does to a collection it
 // is GIVEN, versus what it does to a collection it BOUND.
 fn appended_by_callee(v: vector<integer>)     { v += [4]; }
-fn replaced_by_callee(v: vector<integer>)     { v = [7, 7]; }
+fn replaced_by_callee(v: vector<integer>) -> vector<integer> { next = [7, 7]; next }
 fn replaced_through_ref(v: &vector<integer>)  { v = [7, 7]; }
 
 // One table, two indexes on it — see the hash section.
@@ -51,6 +51,7 @@ struct Catalogue {
 struct Tile      { name: text, palette_pick: integer = -1 }
 struct PlainTile { name: text, palette_pick: integer }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Null values — hidden reserved values
   // Every type reserves one special value to mean "nothing here" (null).
@@ -277,12 +278,10 @@ fn main() {
   // contents is visible to the caller once it returns: writing an element,
   // appending, removing, clearing. None of that needs `&`.
   //
-  // `&` buys exactly one thing: replacing the WHOLE value. `v = [7, 7]` inside
-  // a plain parameter gives that function a different vector and leaves the
-  // caller's alone (when neither the incoming nor the replacement value is read,
-  // loft flags `warning[never-read]` and `warning[dead-assignment]`); through a
-  // `&vector<T>` the caller sees the new vector. So `&` means "I may replace
-  // this", not "I may add to it".
+  // `&` buys exactly one thing: replacing the WHOLE value. `v = [7, 7]` on a
+  // plain parameter is refused — the new vector takes a name of its own, and
+  // the caller keeps its vector; through a `&vector<T>` the caller sees the new
+  // vector. So `&` means "I may replace this", not "I may add to it".
   //
   // A plain BIND is the opposite, and the pair is what catches people:
   // `d = self.data` COPIES, so `d += [x]` leaves `self.data` at its old
@@ -293,8 +292,8 @@ fn main() {
   appended_by_callee(shared);
   assert(len(shared) == 4, "a plain parameter grew the CALLER's vector: {len(shared)}");
   kept = [1, 2, 3];
-  replaced_by_callee(kept);
-  assert(len(kept) == 3, "…while replacing the whole value stayed local: {len(kept)}");
+  made = replaced_by_callee(kept);
+  assert(len(kept) == 3 && len(made) == 2, "…while a new whole value has a name of its own: {len(kept)}");
   swapped = [1, 2, 3];
   replaced_through_ref(swapped);
   assert(swapped[0] == 7, "…and `&` is what makes a replacement reach back");

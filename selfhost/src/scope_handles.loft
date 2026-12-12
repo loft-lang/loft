@@ -3,7 +3,7 @@
 //
 // @PLN91 — `src/scopes/handles.rs` transcribed: generator HANDLES — which locals and tuple
 // members own a handle, which only view a member's handle, and the retain that keeps a handle
-// alive while a second holder shares it (`(G-Hold)`, `retain_shared_handles`, run by `check`
+// alive while a second holder shares it (`@FR-G-Hold`, `retain_shared_handles`, run by `check`
 // on each body before its scan, as Rust's is).
 
 use ir;
@@ -252,7 +252,7 @@ struct RetainCx {
   get_dbref: integer
 }
 
-// port: handles.rs fn retain_shared_handles — `(G-Hold)`, loft#1708: a generator handle that
+// port: handles.rs fn retain_shared_handles — `@FR-G-Hold`, loft#1708: a generator handle that
 // lands in a SECOND holder while its source keeps its own hold takes a hold on the frame
 // (`OpCoroutineRetain`).
 pub fn retain_shared_handles(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {

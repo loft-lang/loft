@@ -1,0 +1,3 @@
+uncarried	9
+port	lib/loft_cgen/src/cgen_deliver.loft
+port	selfhost/src/sidecars.loft

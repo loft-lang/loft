@@ -450,6 +450,7 @@ fn fn_value_target(cx: Ctx, fv: integer) -> integer {
 // port: reshape_refusals.rs fn def_reshape_hazards, producer (2): a call handed a container and a
 // reference into it.  `via` is the function value a `CallRef` calls through, -1 for a direct call;
 // `callee` is -1 where that value's definition is not known.
+#long "inherited"
 fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, via: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
   b = cx.b;
   f = cx.f;
@@ -762,6 +763,7 @@ fn no_collection(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean 
 // plain view of a member that owns a droppable (`@FR-H-View-Drop`), still used where its container
 // is disturbed (`@FR-B-Ref-Reshape`).  The walk is `scope_view_walk::view_ends`; the copy rule's
 // second walk (the copy events of a droppable plain bind) is not ported.
+#long "inherited"
 fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
   b = cx.b;
   f = cx.f;

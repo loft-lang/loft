@@ -150,7 +150,7 @@ fn list_ops(n: ir::Node) -> vector<ir::Node>? {
 fn walk_minted_only(b: ir::Bundle, n: ir::Node, x: integer, mint: integer) -> boolean {
   bad = match n {
     NdSet { var: y, inner: val } => y == x && !(scope_fn::unspan(val) is NdNull),
-    NdCall { def_nr: g, args: a } => g != mint && len(a) > 0 && var_is(a[0]!, x) && ir_buffer_guards::writes_slot_here(b, n, x, true),
+    NdCall { def_nr: g, args: a } => g != mint && len(a) > 0 && var_is(a[0]!, x) && binds::writes_slot_here(b, n, x, true),
     _ => false
   };
   if bad {
@@ -334,7 +334,7 @@ fn deferred_at(b: ir::Bundle, code: ir::Node, d: integer, stmts: vector<ir::Node
 }
 
 fn rebinds_slot(b: ir::Bundle, n: ir::Node, c: integer) -> boolean {
-  if !ir_buffer_guards::writes_slot_here(b, n, c, false) {
+  if !binds::writes_slot_here(b, n, c, false) {
     return false;
   }
   match n {

@@ -124,6 +124,7 @@ fn placed_in_caller_holder(e: el::El, vars: ir::Function, n: ir::Node) -> boolea
   false
 }
 
+#long "inherited"
 fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
   vc = len(el::def(e, d_nr).variables.variables);
   w = RefWalk {

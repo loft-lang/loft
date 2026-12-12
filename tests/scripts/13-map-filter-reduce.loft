@@ -110,17 +110,17 @@ fn main() {
   assert(rows[0].n == 99 && rows[1].n == 99, "source after map = {rows[0].n},{rows[1].n}, want 99,99");
   assert(bumped[0].n == 99 && bumped[1].n == 99, "result after map = {bumped[0].n},{bumped[1].n}");
 
-  // A scalar is copied, so the identical shape leaves the source alone.  This is the pair
-  // that makes "the callback gets a copy" the wrong summary: which it is depends on the
-  // element type, not on how the callback is written.
+  // A scalar is copied, so the callback's value leaves the source alone (its parameter is not
+  // assigned: the new value takes a name of its own).  This is the pair that makes "the
+  // callback gets a copy" the wrong summary: which it is depends on the element type.
   scal = [1, 2, 3];
-  tens = map(scal, |x| { x = x * 10; x });
+  tens = map(scal, |x| { y = x * 10; y });
   assert(scal[0] == 1 && scal[2] == 3, "scalar source = {scal[0]},{scal[2]}, want 1,3");
   assert(tens[0] == 10 && tens[2] == 30, "scalar result = {tens[0]},{tens[2]}, want 10,30");
 
   // Text likewise.
   words = ["a", "b"];
-  loud = map(words, |s| { s = "{s}!"; s });
+  loud = map(words, |s| { t = "{s}!"; t });
   assert(words[0] == "a" && words[1] == "b", "text source = {words[0]},{words[1]}, want a,b");
   assert(loud[0] == "a!" && loud[1] == "b!", "text result = {loud[0]},{loud[1]}");
 

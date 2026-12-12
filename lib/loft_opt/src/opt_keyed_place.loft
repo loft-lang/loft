@@ -107,6 +107,7 @@ fn buffer_frees(b: ir::Bundle, code: ir::Node, buf: integer) -> integer {
 
 // `site`: the `OpSetKeyed` call of function `d` with operands `args`, when it is a keyed
 // literal assignment the clause admits.
+#long "inherited"
 pub fn site(b: ir::Bundle, args: vector<ir::Node>, d: integer) -> Site {
   if len(args) < 4 {
     return no_site();

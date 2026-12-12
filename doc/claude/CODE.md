@@ -52,6 +52,10 @@ correctly on the same file.
   enforced.  New code never gets one.  A function whose body you change loses it: split
   the function, or write the real reason.  The release file split does the same for every
   function it moves.  `make clippy-review ARGS=--lengths` counts what is left.
+- A loft routine is held to the same bar: over 100 lines, from its `fn` line to the `}` that
+  ends it, it says why with `#long "<why>"` on the line above it, or `long-routine` warns;
+  a `#long` on a routine within the bar warns as stale (`formal/calls.md` (F-Long)).
+  `#long "inherited"` is the loft spelling of `reason = "inherited"`, under the same rules.
 
 ## Doc Comments
 
