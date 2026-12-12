@@ -43,8 +43,16 @@ pub fn on() -> bool {
     crate::env_once!(std::env::var_os("LOFT_CS_CENSUS").is_some())
 }
 
-/// The line count past which a routine is `long` (CS-4).
+/// The line count past which a routine is `long` (CS-4, `@FR-F-Long`).
 pub const LONG_ROUTINE: u32 = 100;
+
+/// Whether a routine over [`LONG_ROUTINE`] lines without `#long`, and a `#long` on one within
+/// it, are warned (`long-routine`, `stale-long-mark`).  `LOFT_NO_LONG_ROUTINE=1` switches both
+/// off.
+#[must_use]
+pub fn long_routine_warned() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_LONG_ROUTINE").is_none())
+}
 
 /// Whether definition `d` is counted: a function or record a program's author wrote, outside the
 /// standard library.

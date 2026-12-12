@@ -3,7 +3,8 @@
 
 //! The advice lints a function body earns after it is parsed — a byte index driven by a
 //! character length, a cognitive complexity past the limit, too many parameters, a cluster of
-//! trailing boolean flags.  Advice never gates (DIAGNOSTICS.md § Two tiers).
+//! trailing boolean flags.  Advice never gates (DIAGNOSTICS.md § Two tiers).  Beside them, the
+//! one WARNING of a routine's shape: its length against the coding standard's bar (@C199).
 
 use super::{Level, Parser, Type, Value, diagnostic_format};
 
@@ -140,6 +141,73 @@ impl Parser {
             .get(&d)
             .copied()
             .unwrap_or(self.data.def(d).position)
+    }
+
+    /// The coding standard's bar on a routine's length (`@FR-F-Long`, @C199): one over
+    /// [`crate::cs_census::LONG_ROUTINE`] lines says why it is one routine with `#long`, and a
+    /// `#long` on one within the bar says what is no longer so.  Both are warnings, as the
+    /// decision rules: a missing or a stale marker is what the deny-warnings rule gates.
+    /// `lines` runs from the `fn` line to the line of the `}` that ends the body.  Also notes
+    /// the routine for the census (`LOFT_CS_CENSUS`).
+    pub(super) fn check_routine_length(&mut self, lines: u32, fn_line: u32) {
+        let bar = crate::cs_census::LONG_ROUTINE;
+        let marked = self
+            .data
+            .def(self.context)
+            .marks
+            .iter()
+            .any(|m| matches!(m, crate::data::RoutineMark::Long(_)));
+        if lines > bar && crate::cs_census::on() {
+            let detail = format!("{lines} lines{}", if marked { " marked" } else { "" });
+            crate::cs_census::note(&mut self.data, "long", self.context, fn_line, detail);
+        }
+        if (lines > bar) == marked || !crate::cs_census::long_routine_warned() {
+            return;
+        }
+        let name = self.data.def(self.context).original_name().clone();
+        let at_pos = self.name_position(self.context);
+        let size = format!("{lines} line{}", if lines == 1 { "" } else { "s" });
+        if marked {
+            diagnostic_at!(
+                self.lexer,
+                &at_pos,
+                Level::Warning,
+                code = "stale-long-mark",
+                "`{name}` is {size}, within the {bar}-line bar for a routine, and still \
+                 says `#long`"
+            );
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Mechanical,
+                title: "remove the `#long` line above the routine".to_string(),
+                condition: None,
+                edit: None,
+                concept: "functions",
+                concept_ref: "@F16",
+            });
+        } else {
+            diagnostic_at!(
+                self.lexer,
+                &at_pos,
+                Level::Warning,
+                code = "long-routine",
+                "`{name}` is {size}, over the {bar}-line bar for a routine, and does not \
+                 say why it is one"
+            );
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title: format!(
+                    "split it into routines of at most {bar} lines, or write `#long \"<why it is \
+                     one routine>\"` on the line above it"
+                ),
+                condition: Some(
+                    "a reason a reader can check against the code: one arm per opcode, one table"
+                        .to_string(),
+                ),
+                edit: None,
+                concept: "functions",
+                concept_ref: "@F16",
+            });
+        }
     }
 
     /// Advice: this function asks its callers for too many separate things.

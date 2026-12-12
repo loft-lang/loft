@@ -573,7 +573,9 @@ fn drain(work: vector<integer>) -> integer {
 
 A function's markers stand before or after `pub` and on either side of `#test`.  A marker with
 no text, a function's marker above anything but a function and a loop's above anything but a
-`for` or `while` are refused.  Guards: `loft-suite/rules/calls/F-Mark/`.  The standard itself:
+`for` or `while` are refused.  A function over 100 lines, from its `fn` line to its `}`, that
+does not say `#long` is warned, and so is a `#long` on one within the bar (`@FR-F-Long`).
+Guards: `loft-suite/rules/calls/F-Mark/`, `…/F-Long/`.  The standard itself:
 [plans/244 coding-standard.md](plans/244-steady-state-allocation-reuse/coding-standard.md).
 
 ## External function annotations (`#rust`, `#iterator`)

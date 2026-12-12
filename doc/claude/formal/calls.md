@@ -476,6 +476,12 @@ DESIGN_DECISIONS.md @C123.
               anything but a function; a loop marker before anything but a `for` or a
               `while`; an unknown word after a `#` at a statement's start.
 
+  (F-Long)    a routine's LENGTH runs from the line of its `fn` to the line of the `}`
+              that ends its body.  One over 100 lines carries `#long "<why it is one
+              routine>"` (F-Mark); one without is warned (`long-routine`), and a `#long` on
+              one of 100 lines or fewer is warned as stale (`stale-long-mark`) (@C199).
+              Both gate under deny-warnings.  The standard library is not measured.
+
   (F-Visible) everything a file F declares is private to F; `pub` gives consent (@C140).
               "Outside F" below means outside F and, when F says `#package`, outside F's
               directory and the one above it too (F-Package).

@@ -556,5 +556,7 @@ the deny-warnings rule already gates, and the form is the one `#test` and `#nati
 checked), or a cycle of mutual recursion wants one marker instead of one per routine.
 Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` § The markers).
 **Guard:** `loft-suite/rules/calls/F-Mark/a-deviation-marker-changes-no-answer.loft`,
-`…/a-marker-without-its-reason-or-its-place-is-refused.loft`.
-**Catalogue:** `formal/calls.md` (F-Mark) · @PLN244.
+`…/a-marker-without-its-reason-or-its-place-is-refused.loft`;
+`loft-suite/rules/calls/F-Long/a-routine-past-the-bar-without-its-reason-is-warned.loft`,
+`…/a-routine-past-the-bar-says-why-it-is-one.loft`.
+**Catalogue:** `formal/calls.md` (F-Mark), (F-Long) · @PLN244.
