@@ -7084,10 +7084,25 @@ impl Parser {
             );
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
-            let second_type =
+            let rhs_bracket = self.lexer.peek_token("[");
+            let mut second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, precedence + 1);
             if let Some(e) = outer_expected {
                 self.expected = e;
+            }
+            // `@FR-E-Eq` — `v == []`: an empty literal names no element type, so it takes the
+            // vector it is compared with, as an empty `if` arm takes its sibling's (loft#2407).
+            if is_eq
+                && rhs_bracket
+                && matches!(ctp.base(), Type::Vector(..))
+                && match second_code.unspan() {
+                    Value::Null => true,
+                    Value::Insert(items) => matches!(items.as_slice(), [Value::Null]),
+                    _ => false,
+                }
+            {
+                second_code = self.empty_vector_value(ctp);
+                second_type = ctp.without_deps();
             }
             self.eq_rhs_at = outer_rhs;
             self.known_var_or_type(&second_code, &second_pos);
