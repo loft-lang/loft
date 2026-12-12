@@ -2551,6 +2551,18 @@ pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   rb
 }
 
+// src/bind_lowering.rs `ReBind::stash_distinct` — a plain bind's stash whose store the value can
+// never name: it reads neither `v` nor a view of it, may not alias it, `v` has no owner or entry
+// witness and is not captured, and a buffer witness, if any, cannot hold the stash (the bind runs
+// once per frame).  The stashed free after the bind is then plain (@PLN239 P3 S5).
+pub fn stash_distinct(b: ir::Bundle, d: integer, v: integer, value: ir::Node, rb: ReBind) -> boolean {
+  f = b.data.definitions[d]!.variables;
+  rb.free == "stash" && rb.arm == "R3" && !rb.reads_v && !rb.alias_v && !rb.witnessed
+    && rb.entry_w == null && !is_captured(f, v) && !rhs_reads_a_view_of(f, value, v)
+    && env_variable("LOFT_NO_STASH_DISTINCT") == null
+    && (rb.buffer_w == null || sole_witness(b, d, f, v, value, rb.buffer_w!))
+}
+
 #long "inherited"
 fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
   f = b.data.definitions[d]!.variables;
