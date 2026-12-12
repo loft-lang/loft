@@ -1451,6 +1451,15 @@ impl Parser {
         // expression (e.g. a single call argument) must point here, not at the
         // cursor that has drifted to the closing `)` / `;` by detection time.
         let expr_pos = *self.lexer.peek_pos();
+        // `@FR-F-Mark` — a marker read at this statement's start belongs to this loop; taken
+        // whatever the context, so it never reaches a later one.
+        if let Some(kind) = self.pending_loop_mark.take()
+            && self.context != u32::MAX
+        {
+            self.data.definitions[self.context as usize]
+                .loop_marks
+                .push(crate::data::LoopMark { at: expr_pos, kind });
+        }
         if self.lexer.has_token("for") {
             self.parse_for(val);
             Type::Void
@@ -1850,6 +1859,16 @@ impl Parser {
         if !self.first_pass && matches!(cond, Value::Null) {
             diagnostic!(self.lexer, Level::Error, "Expected condition after 'while'");
             return;
+        }
+        // @PLN244 step 1 — a `while` has no end of its own (the coding standard's census).
+        if !self.first_pass && !self.default && crate::cs_census::on() {
+            let kind = if matches!(cond.unspan(), Value::Boolean(true)) {
+                "while-true"
+            } else {
+                "while"
+            };
+            let detail = self.loop_mark_detail(while_pos.line);
+            crate::cs_census::note(&mut self.data, kind, self.context, while_pos.line, detail);
         }
         // @PLN86 3.1 — keep the raw condition (pass 2 only) to check for a
         // decreasing variant once the body is parsed; the bound check needs both.

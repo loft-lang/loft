@@ -200,7 +200,7 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
   // would be written.
   ir_quiet_log::rewrite_program(b);
-  // (R-BoundedNest)'s reduction is its loop kernel's call: after `ir_stream`, whose walker clause
+  // (`@FR-R-BoundedNest`)'s reduction is its loop kernel's call: after `ir_stream`, whose walker clause
   // copies a function's walk, and before the forward walk reshapes walks.
   scope_loop_kernel::rewrite_program(b);
   // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.

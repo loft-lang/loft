@@ -6,6 +6,7 @@
 // and the floor-division addressing handles negative coordinates.
 use hex_world;
 
+#long "inherited"
 fn main() {
   // Empty world has no chunks.
   w = hex_world::world_empty();

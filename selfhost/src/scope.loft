@@ -475,6 +475,7 @@ fn base(t: ir::TypeT) -> ir::TypeT {
   match t { TyOptional { inner } => base(inner), _ => t }
 }
 
+#long "inherited"
 fn walk(n: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
   match n {
     NdVar { n: v } => {
@@ -958,6 +959,7 @@ struct Iv { var_nr: integer, ls: integer, le: integer, size: integer, align: int
 // `slots_v2::assign_slots_v2`: each local, in order of its first definition, at the lowest
 // aligned offset no live local of another kind or size overlaps, and that does not straddle a
 // loop the other is wholly inside or outside of.  A range loop's variable takes its index's slot.
+#long "inherited"
 pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer) {
   kept: vector<Alias> = [];
   for a in aliases {

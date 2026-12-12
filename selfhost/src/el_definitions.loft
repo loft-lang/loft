@@ -136,6 +136,7 @@ fn top_item(e: el::El, it: integer) {
   // The declaration's own line, for a refusal met outside any statement.
   dat = match e.p.nodes[it] {
     SDirective { at } => at,
+    SMark { at } => at,
     SAlias { at } => at,
     SEnum { at } => at,
     SInterface { at } => at,
@@ -165,12 +166,24 @@ fn top_item(e: el::El, it: integer) {
         el::diag_error(e, at, "`#test` marks a function: write it on the line before `fn name() {{ … }}`");
       }
     },
+    // @FR-F-Mark (@C199), `Parser::has_routine_mark` — a deviation marker no function follows
+    SMark { at, name, why } => {
+      el::marker_reason(e, at, name, why);
+      el::diag_error(e, at, "this marker speaks for a routine: write it on the line before `fn name(…)`");
+    },
     SUse { at } => {},
     SCapability { at } => {},
     SAlias { at, name, tp, size } => { parse_typedef(e, at, name, tp, size); },
     SEnum { at, name, tvars, variants } => { parse_enum(e, at, name, tvars, variants); },
     SInterface { at, name, supers, members, end } => { parse_interface(e, at, name, supers, members, end); },
-    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots, test } => {
+    SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots, test, marks } => {
+      // @PLN244 — the deviation markers above it are kept on its node; each carries its reason
+      for m in marks {
+        match e.p.nodes[m] {
+          SMark { at: ma, name: mn, why: mw } => el::marker_reason(e, ma, mn, mw),
+          _ => {}
+        }
+      }
       key = parse_function(e, at, name, params, ret, body, is_op, tvars, ret_const, annots, ret_amp: ret_amp);
       e.type_vars = [];
       // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test
@@ -359,6 +372,7 @@ fn use_region(e: el::El, items: vector<integer>) {
   apply_pending_imports(e);
 }
 
+#long "inherited"
 fn use_decl(e: el::El, it: integer) {
   public = false;
   own = false;
@@ -800,7 +814,7 @@ fn flag_lib_entry(e: el::El, id: text) -> text {
 }
 
 // `Parser::lib_path_manifest_resolve`: the entry of package `id` found in `dir` — `dir` itself
-// when it is that package (its last name is `id` and it holds a manifest, #408), else
+// when it is that package (its last name is `id` and it holds a manifest, loft#408), else
 // `<dir>/<id>` — where that directory and its entry exist; "".
 fn manifest_entry_in(dir: text, id: text) -> text {
   last = if script_dir(dir) == "" { dir } else { dir[len(script_dir(dir)) + 1..] };
@@ -1333,6 +1347,7 @@ fn claim_declared_type_names(e: el::El, items: vector<integer>) {
   }
 }
 
+#long "inherited"
 fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vector<integer>, fields: vector<integer>) {
   // (A `value struct` is a struct as any other in the parsed image: its register treatment is
   // a later pass's.)
@@ -1456,6 +1471,7 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
 // `Parser::parse_field` for each field of struct or struct variant `d`, on the first pass: an
 // attribute of its declared type, mutable, nullable only when the type is `τ?` (an integer
 // field's spec records it).  A field modifier, a default and a capture are refused by name.
+#long "inherited"
 fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
   ctx = e.context;
   e.context = d;
@@ -2120,6 +2136,7 @@ fn fold_text(e: el::El, n: integer) -> text? {
 // which every use inlines.  The value is read with no frame of its own.  A declared type, and a
 // value other than a plain scalar or a literal text — a vector, a record, a text assembled in a
 // buffer, anything that names a slot — are refused by name.
+#long "inherited"
 fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integer?) {
   if value == null {
     el::refuse(e, "a constant with no value");
@@ -2708,6 +2725,7 @@ fn iface_type(e: el::El, d: integer, tn: integer) -> ir::TypeT? {
 }
 
 // `interface Name (: Super (+ Super)*)? { member… }`               Parser::parse_interface
+#long "inherited"
 fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, members: vector<integer>, end: integer) {
   nt = el::name_tok(e, at, name);
   ipos = el::pos_at(e, nt + 1);
@@ -2893,6 +2911,7 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
 
 // `@FR-G-Default` — elaborate a default `{ … }` body on `fn <method>` inside `interface <iface_name>`
 // into the synthesised `DT_GENERIC` template `n___iface_dflt_<LEN><iface_name>_<arity>_<method>`.
+#long "inherited"
 fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, method: text, params: vector<integer>, ret: integer?, ret_amp: boolean, ret_const: boolean, body: integer, mend: integer) {
   bpos = el::pos_at(e, mend);
   holder = header_var(e, "Self", [iface_name], bpos);
@@ -3191,7 +3210,7 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   }
   // (`extract_literal_values` folds a scalar element written by `OpSetInt` but not the four-byte
   // `OpSetInt4` an `i32` element is pushed with: `const_vector_blocker` declines the twin.)
-  if el_ex_pattern::push_op(el_types::base(elem)) == "OpPushInt4" {
+  if el_ex_literal::push_op(el_types::base(elem)) == "OpPushInt4" {
     return false;
   }
   match el_types::base(elem) {
@@ -3234,6 +3253,7 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
 // The plain path: no type variables, no operator form, no annotation, no `both`.
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
 // the definition's key, or "" where the declaration was refused before one was known.
+#long "inherited"
 pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = [], made: boolean = false) -> text {
   // `@FR-Op-Def` — an `operator` whose name backs no form is refused on the second pass by the
   // name as written; its definition takes a private name so that it collides with nothing first
@@ -3577,7 +3597,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     e.b.data.definitions[e.context].returned_ref = ret_amp;
     // @PLN236 value-or-place census: `-> const &T` / `-> &const T`.
     el_vp_census::const_return(e);
-    // @PLN187 — where the declared result and each parameter's declared type name a user
+    // @C140 — where the declared result and each parameter's declared type name a user
     // `type` alias (`parse_function`'s `returned_fact`, `pending_param_facts`).  A lambda's
     // result keeps none, as `parse_lambda` records none: a lambda is called through its `fn`
     // type, whose own fact the call reads, never by its definition.
@@ -3638,7 +3658,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             el_ex_base::int4_rows(e, inner);
             // A scalar element's row is made where the parameter's type is read (`vector<single>`).
             if inner is TyFloat || inner is TySingle || inner is TyBoolean || inner is TyCharacter {
-              el_ex_pattern::vector_of(e, inner);
+              el_ex_literal::vector_of(e, inner);
             }
             // (A vector over a type variable the PROGRAM mints has its definitions made here as
             // well, under the placeholder's registered name; the library's own exist already.)
@@ -3804,7 +3824,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       }
       el::set_returned(e, e.context, if !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) { it } else { ir::TyVoid });
       // (A text answer: the lambda takes its hidden `&text` buffer now, as a declared text
-      // result takes it at its block's end, P227.)
+      // result takes it at its block's end, @P227.)
       if el_types::base(it) is TyText {
         el_expressions::text_return(e, vars, vars.tail_tp[0] ?? ir::TyVoid);
       }
@@ -4311,6 +4331,7 @@ fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolean {
 
 // `@FR-B-RefType-Return` — record the single parameter attribute `p_attr` that a `-> &T` body's
 // exits root in, refusing scalar/text/tuple place returns and multi-parameter or local exits.
+#long "inherited"
 // `direct`: `n` is the returned value itself, or a value it is bound to — not a root a place
 // was resolved to (`resolve_place_leaf_root`), which the value-or-place census tells apart.
 fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir::Node>, marks: vector<integer>, direct: boolean = true) {
@@ -4776,7 +4797,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
 }
 
 
-// @PLN187 `AliasFact::encode` of a declared type (src/data.rs): `""` plain, `a<n>` a user `type`
+// @C140 `AliasFact::encode` of a declared type (src/data.rs): `""` plain, `a<n>` a user `type`
 // alias, `v<f>` a vector whose elements carry a fact, `t(<f>,…)` a tuple whose members do (`_`
 // a plain member).  The type is read off its syntax as `parse_type`, `sub_type` and
 // `parse_type_full` record it: the alias arm names a `type` definition outside the standard

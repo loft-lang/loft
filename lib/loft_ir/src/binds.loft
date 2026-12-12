@@ -2401,6 +2401,7 @@ fn witness_uses(b: ir::Bundle, n: ir::Node, w: integer, v: integer, bind_var: in
   }
 }
 
+#long "inherited"
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
   f = b.data.definitions[d]!.variables;
   var = f.variables[v]!;

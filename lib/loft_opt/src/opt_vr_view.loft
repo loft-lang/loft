@@ -271,6 +271,7 @@ fn lists_of(n: ir::Node, num: integer, sz: vector<integer>, out: vector<text>) {
 // `view_sites_declined`: the functions `caller` declines because a read of the viewed field of a
 // value local bound from one stands before the bind or outside the bind's statement list, or
 // because a statement between the bind and its last read may disturb a place a leaf views.
+#long "inherited"
 pub fn view_sites_declined(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, caller: integer, views: vector<opt_vr_layout::VView>, admitted: vector<integer>, locals: vector<integer>, vr: opt_vr_layout::ValueRecords, declined: vector<boolean>) {
   def = b.data.definitions[caller]!;
   body = def.code[0]!;

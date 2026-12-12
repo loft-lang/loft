@@ -515,6 +515,7 @@ fn dump_const_attr(code: vector<u8>, code_held: integer, cur: &vector<integer>, 
 }
 
 // `State::dump_code` for one definition `d_nr`.
+#long "inherited"
 pub fn dump_fn_bytecode(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, op_defs: vector<integer>, code_held: integer, d_nr: integer, annotate_slots: boolean) -> text {
   def = b.data.definitions[d_nr]!;
   f = def.variables;
@@ -779,6 +780,7 @@ fn dump_child_is_value(ts: vector<ir::DbType>, content: integer) -> boolean {
   !nm.starts_with("__closure_")
 }
 
+#long "inherited"
 fn dump_compact_at(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, rec: integer, pos: integer, tp: integer, indent: integer, max_depth: integer, max_elems: integer, o: &text) {
   if rec == 0 {
     o += "null";
@@ -1124,6 +1126,7 @@ fn flush_trace_sink(sink: TraceSink) {
 }
 
 // Format one step's prefix (`State::log_step`), preserving `s.code_pos` and `s.stack_pos`.
+#long "inherited"
 fn format_log_step(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: state::State, odef: ir::Definition, code: integer, def_pos: integer, end_pc: integer, cur_d_nr: integer, frame_offset: integer, cfg: LogConfig, buf: &vector<u8>) -> text {
   cur = s.code_pos;
   stack = s.stack_pos;

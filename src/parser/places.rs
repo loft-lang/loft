@@ -845,6 +845,31 @@ impl Parser {
             let returned_as_place = self.data.def(self.context).returned_ref
                 && (self.data.def(self.context).returned_ref_param == a_nr as u16
                     || self.data.def_type(self.context) == crate::data::DefType::Generic);
+            // @PLN244 step 1 — a record or collection parameter never written, handed to no
+            // writing callee (the interprocedural facts are in `written`) and returned as no
+            // place, without `const` (the coding standard's census).
+            if !self.first_pass
+                && !self.default
+                && crate::cs_census::on()
+                && !a.constant
+                && !refused_already
+                && !a.name.starts_with("__")
+                && matches!(
+                    a.typedef.base(),
+                    Type::Reference(..)
+                        | Type::Vector(..)
+                        | Type::Hash(..)
+                        | Type::Sorted(..)
+                        | Type::Index(..)
+                )
+                && !written.contains(&(a_nr as u16))
+                && !lambda_written.contains(&a.name)
+                && !returned_as_place
+            {
+                let line = self.data.def(self.context).position.line;
+                let detail = format!("{}: {}", a.name, self.data.type_name_str(&a.typedef));
+                crate::cs_census::note(&mut self.data, "no-const", self.context, line, detail);
+            }
             if matches!(a.typedef, Type::RefVar(_))
                 && !a.constant
                 && !refused_already

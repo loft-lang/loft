@@ -67,9 +67,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                ((H-Copy-Lease)), and `operator lit(self: T, s: text)` / `operator
                hole_<kind>(self: T, v: τ)` with each piece of a format string aimed at `T`.  None
                is called by name (Op-Name); `drop`, `copy`, `lit` and `hole_<kind>` stay free as
-               ordinary names beside them.  `fn OpDrop` and `fn OpCopy` on `self` are no hooks:
-               they are refused, naming the `operator` to write; a method `fn lit` /
-               `fn hole_<kind>` is an ordinary method (C23-R1).
+               ordinary names beside them.  `T` is the type `self` names: a type of the same
+               name in another source has only its own hooks.  `fn OpDrop` and `fn OpCopy` on
+               `self` are no hooks: they are refused, naming the `operator` to write; a method
+               `fn lit` / `fn hole_<kind>` is an ordinary method (C23-R1).
 
   (Op-Left)    `a ⊕ b` calls the method of the LEFT operand's type, chosen among that name's
                members by the right operand's type as the call `a.m(b)` chooses (Disp-Select).

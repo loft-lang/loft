@@ -236,6 +236,7 @@ fn join_must_set(a: State, b: State, sa: vector<integer>, sb: vector<integer>) -
   out
 }
 
+#long "inherited"
 pub fn join_state(r: Run, a: State, b: State) -> State {
   vkeys: vector<integer> = [];
   for e in a.vars { vkeys = iset_add(vkeys, e.v); }

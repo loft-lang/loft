@@ -267,6 +267,7 @@ pub fn plan_twinned(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops) -> opt_
   plan_sites(b, w, ops, (env_variable("LOFT_NO_VR_TWIN_SITES") ?? "0") == "0")
 }
 
+#long "inherited"
 fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: boolean) -> opt_vr_layout::ValueRecords {
   vr = opt_vr_layout::no_records();
   vr.asked = true;
@@ -277,7 +278,7 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
     return vr;
   }
   views_ok = view_field_on();
-  // The callee half of `(B-Disturb)` the view leaves read, built once on first need.
+  // The callee half of `@FR-B-Disturb` the view leaves read, built once on first need.
   dmap: vector<opt_vr_disturb::DPlace> = [];
   dmap_built = false;
   cand: vector<integer> = [for _ in 0..n { -1 }];

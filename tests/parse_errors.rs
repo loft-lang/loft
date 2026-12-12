@@ -6110,6 +6110,118 @@ fn an_unknown_loop_attribute_is_named_as_written() {
         .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #after, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
 }
 
+/// `@FR-F-Mark`, @C199 — a deviation marker carries its reason: one above a routine with no
+/// text is refused, naming the form to write.
+#[test]
+fn a_deviation_marker_without_its_reason_is_refused() {
+    code!("#long\nfn f() -> integer { 1 }\nfn test() { assert(f() == 1, \"f\"); }")
+        .error("`#long` says why it is one routine, as a text after it: `#long \"<why it is one routine>\"` at a_deviation_marker_without_its_reason_is_refused:1:1");
+}
+
+/// `@FR-F-Mark`, @C199 — a marker changes no answer: a marked routine and a marked loop run as
+/// unmarked ones.
+#[test]
+fn a_deviation_marker_changes_no_answer() {
+    code!(
+        "#recursive \"n falls\"\nfn d(n: integer) -> integer { if n <= 0 { 0 } else { d(n - 1) + 1 } }\nfn test() {\n  n = 0;\n  #ends \"n reaches 3\"\n  while n < 3 { n += 1; }\n  assert(d(n) == 3, \"d\");\n}"
+    );
+}
+
+/// @PLN244 step 1 — the coding standard's census (`LOFT_CS_CENSUS`, `src/cs_census.rs`) names
+/// one site of each kind it counts, and a marked routine or loop (@C199) as `marked`.
+/// Every later step's warning is sized by this census, so a kind it stops seeing would
+/// under-size that step without a sound.  Two parameters on one line are two sites.
+#[test]
+fn the_coding_standard_census_names_each_kind() {
+    let long_body = "  s += 1;\n".repeat(100);
+    let src = format!(
+        "struct Box {{ items: vector<integer>, f: fn(integer) -> integer }}
+struct Walk {{ n: integer }}
+operator next(self: Walk) -> integer? {{ if self.n >= 3 {{ null }} else {{ self.n += 1; self.n }} }}
+fn even(n: integer) -> boolean {{ if n == 0 {{ true }} else {{ odd(n - 1) }} }}
+fn odd(n: integer) -> boolean {{ if n == 0 {{ false }} else {{ even(n - 1) }} }}
+#recursive \"n falls\"
+fn down(n: integer) -> integer {{ if n <= 0 {{ 0 }} else {{ down(n - 1) + 1 }} }}
+fn apply(g: fn(integer) -> integer, h: fn(integer) -> integer, x: integer) -> integer {{ h(g(x)) }}
+fn total(b: Box) -> integer {{ s = 0; for x in b.items {{ s += x; }} s }}
+fn grow(b: Box) {{ b.items += [1]; }}
+fn answer() -> integer {{ 42 }}
+fn gen(n: integer) -> iterator<integer> {{ for i in 0..n {{ yield i; }} }}
+fn long() -> integer {{
+  s = 0;
+{long_body}  s
+}}
+fn main() {{
+  b = Box {{ items: [1, 2], f: fn(x: integer) -> integer {{ x + 1 }} }};
+  grow(b);
+  answer();
+  n = 0;
+  #ends \"n reaches 3\"
+  while n < 3 {{ n += 1; }}
+  while true {{ n += 1; if n > 5 {{ break; }} }}
+  for i in 0.. {{ if i > 2 {{ break; }} }}
+  for w in Walk {{ n: 0 }} {{ n += w; }}
+  for g in gen(3) {{ n += g; }}
+  for i in 0..3 {{ n += i; }}
+  println(\"{{even(4)}} {{down(3)}} {{apply(b.f, b.f, 1)}} {{total(b)}} {{n}} {{long()}} {{count(b)}}\");
+}}
+fn count(b: Box?) -> integer {{ if b == null {{ 0 }} else {{ len(b!.items) }} }}
+enum Hue {{ Red, Green, Blue }}
+fn closed(k: integer) -> integer {{ s = 0; for i in 0..=k {{ s += i; }} for h in Red..Blue {{ s += 1; }} s }}
+"
+    );
+    let dir = std::env::temp_dir().join("loft_cs_census");
+    loft::file_access::create_dir_all(&dir).expect("probe dir");
+    let path = dir.join("kinds.loft");
+    std::io::Write::write_all(
+        &mut loft::file_access::create(&path).expect("create probe"),
+        src.as_bytes(),
+    )
+    .expect("write probe");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--check")
+        .arg(&path)
+        .env("LOFT_CS_CENSUS", "1")
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("spawn loft");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let sites: Vec<(&str, u32, &str, &str)> = err
+        .lines()
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let line = c.get(2)?.rsplit(':').next()?.parse().ok()?;
+            (c[0] == "cs").then(|| (c[1], line, c[3], *c.get(4).unwrap_or(&"")))
+        })
+        .collect();
+    let want: &[(&str, u32, &str, &str)] = &[
+        ("recursive", 4, "even", ""),
+        ("recursive", 5, "odd", ""),
+        ("recursive", 7, "down", "marked"),
+        ("calls-fn-value", 8, "apply", ""),
+        ("fn-param", 8, "apply", "g: fn(integer) -> integer"),
+        ("fn-param", 8, "apply", "h: fn(integer) -> integer"),
+        ("fn-field", 1, "Box", "f: fn(integer) -> integer"),
+        ("no-const", 9, "total", "b: Box"),
+        ("no-const", 131, "count", "b: Box?"),
+        ("long", 13, "long", "104 lines"),
+        ("dropped", 120, "main", "answer -> integer"),
+        ("while", 123, "main", "marked"),
+        ("while-true", 124, "main", ""),
+        ("for-open-range", 125, "main", ""),
+        ("for-iterator", 126, "main", ""),
+        ("for-generator", 127, "main", ""),
+    ];
+    for w in want {
+        assert!(sites.contains(w), "missing {w:?} in:\n{err}");
+    }
+    assert_eq!(
+        sites.len(),
+        want.len(),
+        "an extra site (a closed range on line 128 or 133, an enum range, `grow`'s write, a stdlib routine):\n{err}"
+    );
+}
+
 /// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of
 /// its name is refused naming the form, once, with nothing after it about the call's value.
 #[test]

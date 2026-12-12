@@ -620,6 +620,7 @@ pub const CRYSTAL_HALO_K = 2; // crystal reads neighbours ≤ dist 2
 // segment is tagged with the owning cell `cs_i` (cell_ix) so it stays
 // attributed to this cell's chunk (bounded extent).  `ChunkInput.halo_ixs`
 // is contextual-only for this rule — reads go through `cidx` directly.
+#long "inherited"
 pub fn crystal_cell_segments(
   snap: CellSnap,
   cidx: hash<CellRef[ck]>,
@@ -924,6 +925,7 @@ pub fn crystal_incr_full_mesh(c: CrystalIncr) -> SegMesh {
 
 // Float `CrystalMesh` reference full build — serves as the set-equivalence
 // golden in `02-gridmesh-equiv.loft` against the chunked `SegMesh` builder.
+#long "inherited"
 pub fn crystal_segments_aged_legacy(snap: CellSnap, state: CrystalState, tick: integer) -> CrystalMesh {
   mesh = CrystalMesh {
     kinds: [],

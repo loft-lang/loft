@@ -66,6 +66,7 @@ fn make_adder(base_val: integer) -> fn(integer) -> integer {
   fn(n: integer) -> integer { base_val + n }
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Integer capture
   offset = 100;

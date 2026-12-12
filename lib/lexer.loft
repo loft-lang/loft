@@ -149,6 +149,7 @@ fn skip_whitespace(self: Lexer) {
 // Scan for known tokens in the data.
 // Only increase self.index while keeping self.start at the first position.
 
+#long "inherited"
 fn scan(self: Lexer) {
   self.comment = "";
   self.behind = false;

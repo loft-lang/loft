@@ -28,6 +28,8 @@ use el_op_def;
 use el_ex_format;
 use el_ex_null;
 use el_ex_pattern;
+use el_ex_literal;
+use el_ex_for;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_bind;
@@ -110,6 +112,7 @@ fn conversion_from(e: el::El, fb: ir::TypeT, tb: ir::TypeT) -> integer {
   -1
 }
 
+#long "inherited"
 pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> Ex {
   if ae == null || tn == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -738,6 +741,7 @@ fn call_stdlib_cursor(e: el::El, vars: el_vars::Vars, fn_name: text, args: vecto
   el_ex_call::call_args(e, vars, d, args, arg_tps)
 }
 
+#long "inherited"
 fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT, want: ir::TypeT, want_keeps: integer, cast_at: integer) -> Ex? {
   rev_pending = false;
   ae_src = ae0;
@@ -843,7 +847,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
       // walks down from its last variant; over integers or characters there is no last value.
       if rev_pending && open_end && !(pfb is TyEnum) && !el_types::is_unknown(pfb) {
         if !e.first_pass {
-          el::diag_error(e, cast_at, el_ex_pattern::REV_OPEN_RANGE);
+          el::diag_error(e, cast_at, el_ex_for::REV_OPEN_RANGE);
         }
         return ex(ir::NdNull, ir::TyNever);
       }
@@ -888,7 +892,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
             if !e.first_pass {
               // port: convert.rs cursor cast (`@FR-I-Range`, `@FR-I-Enum`) — the loop's answer
               // for the same start.
-              why = el_ex_pattern::range_start_refusal(e, fx.tp) ?? "Cannot form a range cursor over `{el_dispatch::source_type_name(e, fx.tp)}`";
+              why = el_ex_for::range_start_refusal(e, fx.tp) ?? "Cannot form a range cursor over `{el_dispatch::source_type_name(e, fx.tp)}`";
               el::diag_error(e, cast_at, why);
             }
             return ex(ir::NdNull, ir::TyNever);
@@ -1006,7 +1010,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
   }
   // Evaluate subject expression (handling unhinted non-empty vector literals `[1, 2] as iterator<...>`).
   x = match e.p.nodes[ae_src] {
-    SVecLit { items: vli } => if len(vli) > 0 { el_ex_pattern::vector_value(e, vars, ae_src, hinted: false).x } else { el_ex_assign::expression(e, vars, ae_src) },
+    SVecLit { items: vli } => if len(vli) > 0 { el_ex_literal::vector_value(e, vars, ae_src, hinted: false).x } else { el_ex_assign::expression(e, vars, ae_src) },
     _ => el_ex_assign::expression(e, vars, ae_src)
   };
   fb = el_types::base(el_types::peel_link(x.tp));

@@ -971,6 +971,7 @@ fn fn_is_explained(name: text) -> boolean {
   len(ex) > 0 && name.find(ex) != null
 }
 
+#long "inherited"
 fn run_fn(
   b: ir::Bundle,
   ops: SrOps,
@@ -2102,6 +2103,7 @@ fn run_lifetime_check(b: ir::Bundle, out_dest: text, ab: AnalyseBundleOut, scope
   }
 }
 
+#long "inherited"
 pub fn observe(b: ir::Bundle, from: integer) {
   table_env = env_variable("LOFT_STORE_TABLE");
   facts_env = env_variable("LOFT_STORE_FACTS");

@@ -153,6 +153,7 @@ fn has_header(out: Inputs, p: integer, offs: text) -> boolean {
   false
 }
 
+#long "inherited"
 fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
   def = b.data.definitions[d]!;
   body = match def.code[0]! {

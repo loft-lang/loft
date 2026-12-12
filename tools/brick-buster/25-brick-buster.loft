@@ -499,6 +499,7 @@ fn draw_atlas_diag(dd_pen: Pen, w: graphics::Window, dd_sheet: graphics::Sprites
 // `[[embed]]` in loft.toml carries it into the browser page.
 FONT_PATH = "DejaVuSans-Bold.ttf";
 
+#long "inherited"
 fn main() {
   br_win = graphics::open_window(800, 600, "Brick Buster") ?? return println("Failed to create window");
   // The sound output; where the machine has none the game plays silent.

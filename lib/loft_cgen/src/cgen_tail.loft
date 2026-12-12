@@ -254,6 +254,7 @@ fn exit_at(lines: vector<text>, ret: integer, x: text, nested: hash<TailNode[k]>
 
 // `merge`: `body` with each shared release tail written once, or "" when nothing is shared.
 // `ret` is the C type the function returns.
+#long "inherited"
 pub fn merge(ret: text, body: text) -> text {
   if off() {
     return "";

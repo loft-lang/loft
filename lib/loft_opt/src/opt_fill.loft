@@ -37,6 +37,7 @@ fn statements(ops: vector<ir::Node>) -> vector<ir::Node> {
   out
 }
 
+#long "inherited"
 pub fn fill_loop(b: ir::Bundle, lp: ir::Block) -> FillLoop? {
   if lp.name != "For loop" || len(lp.operators) != 2 {
     return null;

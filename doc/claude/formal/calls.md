@@ -468,6 +468,24 @@ DESIGN_DECISIONS.md @C123.
               them.  `#test` before anything else, or before a function with parameters, is
               refused.
 
+  (F-Mark)    a DEVIATION MARKER says, with its reason, that a routine or a loop departs
+              from the coding standard on purpose (@C199).  On the lines before a
+              function, in any order with `#test` and on either side of `pub`:
+              `#recursive "<what bounds the depth>"`, `#recursive unbounded "<why>"`,
+              `#long "<why>"`, `#unmeasured "<why>"`, `#allocates "<why>"`.  At the start
+              of a statement, on the line before the `for` or `while` it speaks for:
+              `#ends "<why>"`, `#bound <expression>`, `#endless "<why>"`.  A marker
+              changes no answer; it is kept with its routine.  Refused: a marker with no
+              text, or an empty one, where a text is asked; a routine marker before
+              anything but a function; a loop marker before anything but a `for` or a
+              `while`; an unknown word after a `#` at a statement's start.
+
+  (F-Long)    a routine's LENGTH runs from the line of its `fn` to the line of the `}`
+              that ends its body.  One over 100 lines carries `#long "<why it is one
+              routine>"` (F-Mark); one without is warned (`long-routine`), and a `#long` on
+              one of 100 lines or fewer is warned as stale (`stale-long-mark`) (@C199).
+              Both gate under deny-warnings.  The standard library is not measured.
+
   (F-Visible) everything a file F declares is private to F; `pub` gives consent (@C140).
               "Outside F" below means outside F and, when F says `#package`, outside F's
               directory and the one above it too (F-Package).

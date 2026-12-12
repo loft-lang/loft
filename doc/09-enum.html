@@ -75,7 +75,8 @@
     <span class="en">West</span> =&gt; <span class="en">East</span>
   }
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <p>Plain enum values are ordered by declaration position. North comes first (smallest), West comes last (greatest).</p>
 <pre><code>  d = <span class="en">Direction</span>.<span class="en">East</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(d == <span class="en">East</span>, <span class="st">"Enum equality"</span>);
@@ -257,6 +258,7 @@ fn opposite(self: Direction) -&gt; Direction {
   }
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // Plain enum values are ordered by declaration position.
   // North comes first (smallest), West comes last (greatest).

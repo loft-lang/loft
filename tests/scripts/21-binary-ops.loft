@@ -8,6 +8,7 @@ fn cleanup() {
   delete("test_loft_13_b.bin");
 }
 
+#long "inherited"
 fn main() {
   cleanup();
   // === Seek then overwrite ===

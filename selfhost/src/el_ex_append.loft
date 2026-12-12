@@ -29,7 +29,7 @@ use el_ex_call;
 use el_ex_null;
 use el_ex_match;
 use el_ex_link;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_deliver;
@@ -83,7 +83,7 @@ fn own_buffer_item(e: el::El, vars: el_vars::Vars, inner: ir::TypeT, elm: intege
   }
   vec = el_vars::create_unique(vars, "vec", ir::TyVector { inner: inner, dep: [] });
   el_vars::set_defined(vars, vec);
-  ls = el_ex_pattern::literal_store(e, vars, vec, rows!);
+  ls = el_ex_literal::literal_store(e, vars, vec, rows!);
   size = if linked || el_ex_base::linked_record(e, inner) { 4 } else { el_ex_base::record_size(e, inner) };
   ls += [el::cl(e, "OpPreAllocVector", [ir::NdVar { n: vec }, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
   el_vars::set_var_type(vars, elm, ir::TyReference { n: rd, dep: [vec] });
@@ -119,10 +119,11 @@ fn vector_of_vectors(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   // (An anonymous `{ f: … }` item is a literal of the field's element struct, `parse_object`'s
   // expected record.)
-  el_ex_pattern::name_items(e, n, p.tp);
+  el_ex_literal::name_items(e, n, p.tp);
   // (An append that pushes names the field's vector row on the first pass, ahead of the struct
   // that holds it — as a literal that fills the field does.)
   if e.first_pass && match e.p.nodes[n] { SVecLit { items: ai } => len(ai) > 0, _ => false } {
@@ -146,7 +147,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   ev_place = match place { NdCall { def_nr: egd, args: ega } => if el::def(e, egd).name == "OpGetField" && len(ega) == 3 && calls(e, el_ir::unspan(ega[0]!), "OpGetVector") && match el_ir::unspan(ega[0]!) { NdCall { def_nr: egd2, args: ega2 } => el::def(e, egd2).name == "OpGetVector" && len(ega2) > 0 && vector_of_vectors(e, vars, ega2[0]!), _ => false } && el_ir::unspan(ega[1]!) == ir::NdInt { n: 0 } { el_ir::unspan(ega[0]!) } else { place }, _ => place };
   match ev_place {
     NdCall { def_nr: evd, args: eva } => {
-      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && el_ex_pattern::push_op(ev_inner) != "" && el_convert::plain_scalar(ev_inner) && len(ev_items) > 0 && len([for evx in ev_items if (e.p.nodes[evx] is SRepeat) { 1 }]) == 0 {
+      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && el_ex_literal::push_op(ev_inner) != "" && el_convert::plain_scalar(ev_inner) && len(ev_items) > 0 && len([for evx in ev_items if (e.p.nodes[evx] is SRepeat) { 1 }]) == 0 {
         // (`parse_vector` mints the literal's element temp on both passes before its items —
         // `unique_elm_var`, borrowing what the place borrows, the outer vector's root — and
         // `is_field` suppresses its free: it is a reference into the element's store.)
@@ -173,7 +174,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
             refuse_known(e, ev.tp, "an item appended to an element of another type: {type_kind(ev.tp)}");
             return ex(ir::NdNull, ir::TyVoid);
           }
-          ops += [el::cl(e, el_ex_pattern::push_op(ev_inner), el_ex_pattern::push_args(e, vars, ev_inner, recv, evs!))];
+          ops += [el::cl(e, el_ex_literal::push_op(ev_inner), el_ex_literal::push_args(e, vars, ev_inner, recv, evs!))];
         }
         return ex(if len(ops) == 1 { ops[0]! } else { ir::NdInsert { items: ops } }, ir::TyVoid);
       }
@@ -185,7 +186,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         el_vars::set_skip_free(vars, evelm2, "parse_vector_inner");
         if e.first_pass {
           for evit in ev_items {
-            el_ex_pattern::literal_field_exprs(e, vars, evit, holder: evelm2);
+            el_ex_literal::literal_field_exprs(e, vars, evit, holder: evelm2);
           }
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -264,7 +265,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   // (An element type named by a forward reference — `default: vector<Value>` above `enum
   // Value` — is still the stub's on the first pass; it settles at the file's end.)
   forward_elem = e.first_pass && el_types::base(p.tp) is TyVector && el_types::is_unknown(inner);
-  tuple_member_vec = fnr < 0 && pos >= 0 && el_ex_pattern::push_op(inner) != "" && !(el_types::struct_enum_def(el_types::base(el_ex_place::place_type(e, vars, holder))) >= 0);
+  tuple_member_vec = fnr < 0 && pos >= 0 && el_ex_literal::push_op(inner) != "" && !(el_types::struct_enum_def(el_types::base(el_ex_place::place_type(e, vars, holder))) >= 0);
   if !forward_elem && ((fnr < 0 && !tuple_member_vec && !e.first_pass) || el_types::is_unknown(inner)) {
     el::refuse(e, "an append to a collection of this type: {type_kind(p.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -279,7 +280,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   // of its own and appended after every part is read (loft#2397, `parse_vector`'s own-buffer
   // arm).  @FR-E-Asgn-Compound @FR-I-Comp
   if !e.first_pass && heap_def(inner) >= 0 && el_ex_place::alias_reads(e, vars, rec, inner, items) {
-    built = el_ex_pattern::vector_value(e, vars, n).x;
+    built = el_ex_literal::vector_value(e, vars, n).x;
     kt = el::def(e, heap_def(inner)).known_type;
     return ex(el::cl(e, "OpAppendVector", [p.code, built.code, ir::NdInt { n: kt }]), ir::TyVoid);
   }
@@ -297,7 +298,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   }
   r = holder;
   at = ir::NdVar { n: elm };
-  push = el_ex_pattern::push_op(inner);
+  push = el_ex_literal::push_op(inner);
   ls: vector<ir::Node> = [];
   snap_lead: vector<ir::Node> = [];
   field_snap_src = -1;
@@ -309,13 +310,13 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   if forward_elem {
     for it in items {
       fsd = struct_literal_def(e, it);
-      fvl = el_ex_pattern::variant_literal(e, it);
+      fvl = el_ex_literal::variant_literal(e, it);
       match e.p.nodes[it] {
         SStructLit { name: fln, fields: flf } => {
           if fvl && el::def_nr(e, fln) >= 0 {
-            el_ex_pattern::first_pass_fields(e, vars, el::def_nr(e, fln), flf);
+            el_ex_literal::first_pass_fields(e, vars, el::def_nr(e, fln), flf);
           } else if fsd >= 0 {
-            el_ex_pattern::literal_field_exprs(e, vars, it);
+            el_ex_literal::literal_field_exprs(e, vars, it);
           } else {
             el_ex_assign::expression(e, vars, it);
           }
@@ -381,7 +382,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
     // in the new element as a struct literal is, its `enum` field taking the variant's ordinal
     // (the form a struct literal's vector FIELD has in `el_ex_object::field_vector`).
     vsen = el_types::struct_enum_def(inner);
-    if vsen >= 0 && elm >= 0 && el_ex_pattern::variant_literal(e, it) {
+    if vsen >= 0 && elm >= 0 && el_ex_literal::variant_literal(e, it) {
       vvfs: vector<integer> = [];
       vvd = -1;
       match e.p.nodes[it] {
@@ -393,7 +394,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: vsen, dep: [rec] });
       if e.first_pass {
-        el_ex_pattern::first_pass_fields(e, vars, vvd, vvfs);
+        el_ex_literal::first_pass_fields(e, vars, vvd, vvfs);
         continue;
       }
       vvbody = el_ex_into::fields_at(e, vars, elm, at, vvd, vvfs);
@@ -412,7 +413,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         return ex(ir::NdNull, ir::TyVoid);
       }
       if e.first_pass {
-        el_ex_pattern::literal_field_exprs(e, vars, it);
+        el_ex_literal::literal_field_exprs(e, vars, it);
         continue;
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sd, dep: [rec] });
@@ -517,7 +518,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
             return ex(ir::NdNull, ir::TyVoid);
           }
           src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: inner, dep: [] });
-          sst = el_ex_pattern::literal_store(e, vars, src, rows!);
+          sst = el_ex_literal::literal_store(e, vars, src, rows!);
           // (`vector_db`'s `depend(vec, db)`: the snapshot borrows the store it is built in.)
           for sop in sst {
             match el_ir::unspan(sop) {
@@ -572,7 +573,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       continue;
     }
     in2 = match el_types::base(inner) { TyVector { inner: vi2 } => vi2, _ => ir::TyVoid };
-    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_pattern::push_op(in2) != "" && elm >= 0 {
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_literal::push_op(in2) != "" && elm >= 0 {
       subs = match e.p.nodes[it] { SVecLit { items: si } => si, _ => [] };
       el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [elm] });
       sxs: vector<Ex> = [];
@@ -596,7 +597,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
           refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {type_kind(sx.tp)}");
           return ex(ir::NdNull, ir::TyVoid);
         }
-        nbody += [el::cl(e, el_ex_pattern::push_op(in2), el_ex_pattern::push_args(e, vars, in2, at, sv!))];
+        nbody += [el::cl(e, el_ex_literal::push_op(in2), el_ex_literal::push_args(e, vars, in2, at, sv!))];
       }
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nbody + [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
       continue;
@@ -605,7 +606,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: [rec] });
       nb2: vector<ir::Node> = [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if el_ex_place::vec_lit_len(e, it) > 0 {
-        vb2 = el_ex_pattern::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
+        vb2 = el_ex_literal::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
         if e.first_pass {
           if it#index == 0 {
             ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
@@ -639,7 +640,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         if rows_s != null && row_s >= 0 {
           field_snap_src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: inner, dep: [] });
           el_vars::set_defined(vars, field_snap_src);
-          sst_s = el_ex_pattern::literal_store(e, vars, field_snap_src, rows_s!);
+          sst_s = el_ex_literal::literal_store(e, vars, field_snap_src, rows_s!);
           snap_lead = sst_s + [el::cl(e, "OpAppendVector", [ir::NdVar { n: field_snap_src }, place, ir::NdInt { n: row_s }])];
         }
       }
@@ -693,10 +694,10 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
     if el_types::base(inner) is TyFunction && !(fn_item is NdNull) {
       ls += [el::cl(e, "OpPushInt4", [place, fn_item])];
     } else if push != "" && !enum_holder {
-      ls += [el::cl(e, push, el_ex_pattern::push_args(e, vars, inner, place, x.code))];
+      ls += [el::cl(e, push, el_ex_literal::push_args(e, vars, inner, place, x.code))];
     } else if push != "" || inner is TyText || elem_size(inner) == 2 {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
-      ls += [el_ex_pattern::elem_write(e, inner, at, x.code)];
+      ls += [el_ex_literal::elem_write(e, inner, at, x.code)];
       ls += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
     } else if struct_ref(e, inner) >= 0 {
       el_vars::set_var_type(vars, elm, ir::TyReference { n: struct_ref(e, inner), dep: [rec] });
@@ -749,7 +750,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   // A keyed field's items are made with the element's vector type as their known type
   // (`build_vector_list`'s `vector_of`, there being no field-known one), which registers it.
   if !e.first_pass && len(items) > 0 && keyed_kind(el_types::base(p.tp)) {
-    el_ex_pattern::vector_of(e, inner);
+    el_ex_literal::vector_of(e, inner);
   }
   ex(ir::NdInsert { items: snap_lead + ls }, ir::TyVoid)
 }

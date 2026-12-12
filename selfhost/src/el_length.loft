@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `(N-Index)`'s length locals (src/parser/length_locals.rs): is `n = len(v)` still `len(v)` where
+// `@FR-N-Index`'s length locals (src/parser/length_locals.rs): is `n = len(v)` still `len(v)` where
 // `v[n - k]` reads it?  The Rust answers off pass 1's whole body: `n` assigned once, by that `len`,
 // and nothing that can run after it (the rest of each enclosing statement list, a loop around it
 // whole) writing `v` or a view of it.  The first pass here does not keep loop bodies, so the

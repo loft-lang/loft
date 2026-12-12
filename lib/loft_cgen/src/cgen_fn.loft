@@ -383,7 +383,7 @@ fn typed_nulls(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> vector<ir::
 
 // An operator call (`operator`): the plain form where the range proof holds, else the checked
 // helper; a comparison; the boolean operators.
-// @PLN204 — `OpNarrow32(x)`, the 32-bit regime's arithmetic (`narrow32`): `x` computed and
+// WIDTH32.md — `OpNarrow32(x)`, the 32-bit regime's arithmetic (`narrow32`): `x` computed and
 // narrowed to `int32_t`, a value that does not fit reading null.  An add, subtract, multiply,
 // divide or remainder of two 32-bit operands is written in 32 bits (`loft_add32` …), which
 // answers the same: the 64-bit operation of two `int32_t` values cannot overflow, so
@@ -419,6 +419,7 @@ fn narrow32(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
   E { code: as_int32(w, e), kind: K_INT32 }
 }
 
+#long "inherited"
 fn op_call(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   // `@FR-R-Transient`: the operators a transient value changes.
   if w.tr.any {
@@ -1179,6 +1180,7 @@ fn vr_write_args(x: Cx, w: W, args: vector<ir::Node>, vr_tps: vector<integer>, v
   }
 }
 
+#long "inherited"
 fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   // `@FR-R-AppendTwin`: the statement-level site's own call, taken before its arguments are.
   // `@FR-R-ValueRecord`: the forward mark of this call's own node, taken before its arguments.
@@ -2058,6 +2060,7 @@ fn fn_ref_field_read(x: Cx, w: W, all: vector<ir::Node>, target: text, ind: inte
 }
 
 // A call through function value `v` (`call_ref`): the dispatcher of its signature.
+#long "inherited"
 fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E {
   params: vector<ir::TypeT> = [];
   result = ir::TyVoid;
@@ -2360,6 +2363,7 @@ fn expr(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
   value
 }
 
+#long "inherited"
 fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
   node = loop_shape::unspan(v);
   match node {
@@ -2736,6 +2740,7 @@ fn assign(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: integer) {
   w.span_line = saved_line;
 }
 
+#long "inherited"
 fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: integer) {
   // `@FR-R-DecodeView`'s structure clause: a return over positions in value position is written
   // as the statement it is.
@@ -2817,7 +2822,7 @@ fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: intege
         stmt(x, w, node, ind);
         return;
       }
-      // @PLN204 — a value stored into a 32-bit local is narrowed, so an operation of two
+      // WIDTH32.md — a value stored into a 32-bit local is narrowed, so an operation of two
       // 32-bit operands it stores is the 32-bit operation (`narrow32`): a loop's `i = i + 1`
       // runs in `int32_t`.
       if shape == "int32" && (node is NdCall || node is NdInt) {
@@ -3039,6 +3044,7 @@ fn stmts(x: Cx, w: W, ops: vector<ir::Node>, ind: integer) {
 
 // `ops[..end]`, the statements of a list whose remainder the caller writes (`stmts_upto`).
 // The statements just before a loop seed its counters (`@FR-R-Peel`).
+#long "inherited"
 fn stmts_upto(x: Cx, w: W, ops: vector<ir::Node>, end: integer, ind: integer) {
   // `@FR-R-DecodeView`'s structure clause: a positional body is its statements one by one — no
   // run of them is rewritten as a whole, so each meets the clause's hooks.
@@ -3229,6 +3235,7 @@ fn ret_value(x: Cx, w: W, v: ir::Node, ind: integer) {
 }
 
 // Write `v` for its effect (`stmt`, `stmt_inner`, `stmt_kind`).
+#long "inherited"
 fn stmt(x: Cx, w: W, v: ir::Node, ind: integer) {
   // A `__nk` twin: the body without its keep statement.
   if len(w.nk_skip) > 0 && loop_shape::unspan(v) == w.nk_skip[0] {
@@ -3471,6 +3478,7 @@ fn note_site(x: Cx, w: W, v: ir::Node, ind: integer) {
   }
 }
 
+#long "inherited"
 fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
   // A marker span (line 0: `opt_below_len`, `opt_version`) locates nothing: the statement it
   // wraps notes its own site.
@@ -4046,6 +4054,7 @@ pub fn write_positional(x: Cx, d: integer, mode: integer, off: integer, vtp: int
 
 // The body of twin `twin` (`FnWriter::write`); with `work_ret` a `__wr` twin's — the body
 // alone, answering nothing, its result the caller's buffer `work_ret`.
+#long "inherited"
 fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean, helper: vector<ColdArm>, tf: cgen_transient::TrFn, ps_mode: integer, ps_off: integer, ps_vtp: integer) -> Written {
   index = twin.d;
   // `@FR-R-Base`'s guard clause: the guarded index slots marked in the code every body of the
@@ -4664,7 +4673,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   rret = resolve_tuples(x, held(ret));
   rlist = resolve_tuples(x, list);
   rinner = resolve_tuples(x, out);
-  // `(R-CSplit)`: a body over its budget of call sites goes out as a chain of parts.  By default
+  // `@FR-R-CSplit`: a body over its budget of call sites goes out as a chain of parts.  By default
   // both forms: the parts under `#if LOFT_C_SPLIT_ABOVE > 0 && <sites> > LOFT_C_SPLIT_ABOVE`, so
   // each C compiler takes them above its own size (loft_cc.h), the whole body (out of line, as
   // its parts are) in the `#else` arm.

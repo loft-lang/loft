@@ -1395,6 +1395,7 @@ fn fa_dec(arm: text, rec: integer, base: integer, src: integer) -> FirstArmDec {
   FirstArmDec { arm: arm, rec: rec, base: base, src: src }
 }
 
+#long "inherited"
 pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if v < 0 || v >= len(f.variables) {

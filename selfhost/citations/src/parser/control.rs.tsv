@@ -1,0 +1,26 @@
+uncarried	225
+port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_dispatch.loft
+port	selfhost/src/el_ex_assign.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_cast.loft
+port	selfhost/src/el_ex_copy.loft
+port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_for.loft
+port	selfhost/src/el_ex_literal.loft
+port	selfhost/src/el_ex_loop.loft
+port	selfhost/src/el_ex_match.loft
+port	selfhost/src/el_ex_name.loft
+port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_retpromo.loft
+port	selfhost/src/el_trace.loft
+port	selfhost/src/el_tret.loft
+port	selfhost/src/scope_free_vars.loft
+port	selfhost/src/scope_place_result.loft
+registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built

@@ -432,8 +432,13 @@ fn doc_block_above(src: &str, decl_line: u32, stdlib: bool) -> Vec<String> {
     // (`default/01_code.loft`'s `exp` is written marker / comment / blank / `pub fn`), and
     // breaking on it silently dropped those docs the same way `//` did.  Only blanks are
     // skipped: code, a `}` or an attribute line still ends the block, so a comment belonging
-    // to the PREVIOUS declaration can never be pulled onto this one.
-    while i >= 0 && lines[i as usize].trim().is_empty() {
+    // to the PREVIOUS declaration can never be pulled onto this one.  The routine's own head
+    // is passed over too: `#test` and a deviation marker belong to the declaration below
+    // them (`@FR-F-Mark`), wherever the author put them against the doc.
+    while i >= 0 && {
+        let t = lines[i as usize].trim();
+        t.is_empty() || is_routine_head(t)
+    } {
         i -= 1;
     }
     while i >= 0 {
@@ -465,6 +470,21 @@ fn doc_block_above(src: &str, decl_line: u32, stdlib: bool) -> Vec<String> {
         doc.pop();
     }
     doc
+}
+
+/// Is this line a routine's own head: `#test` or a deviation marker (`@FR-F-Mark`)?  A
+/// loop's markers and `#rust` are not: they sit inside or after a declaration.
+fn is_routine_head(t: &str) -> bool {
+    let Some(rest) = t.strip_prefix('#') else {
+        return false;
+    };
+    let word_end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(rest.len());
+    matches!(
+        &rest[..word_end],
+        "test" | "recursive" | "long" | "unmeasured" | "allocates"
+    )
 }
 
 /// Is this comment line a section HEADING rather than prose?

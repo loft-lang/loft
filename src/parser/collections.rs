@@ -5593,6 +5593,7 @@ use #count instead"
             let block_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
             self.last_range_from = None;
             self.last_range_till = None;
+            self.last_range_open = None;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
             // `@FR-I-Break` — the loop over a VARIABLE records it as its cursor here, on
             // both passes and for every source kind, so `c#break` in the body names this loop.
@@ -5610,6 +5611,29 @@ use #count instead"
                 in_type = inner.base().clone();
             }
             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
+            // @PLN244 step 1 — a `for` with no end of its own: an open range, a program's own
+            // iterator, a generator (the coding standard's census).
+            if !self.first_pass && !self.default && crate::cs_census::on() {
+                // A range is typed as an iterator too: only a call of the program's own
+                // generator is one.
+                let own_call = matches!(expr.unspan(), Value::Call(d, _)
+                    if !self.data.def(*d).is_stdlib());
+                let kind = match (in_type.base(), self.last_range_open) {
+                    (Type::Iterator(..), _) if own_call => Some("for-generator"),
+                    (_, Some(open)) => open.then_some("for-open-range"),
+                    (Type::Reference(d, _) | Type::Enum(d, _, _), None)
+                        if !self.data.def(*d).is_stdlib() =>
+                    {
+                        Some("for-iterator")
+                    }
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    let line = self.lexer.pos().line;
+                    let detail = self.loop_mark_detail(line);
+                    crate::cs_census::note(&mut self.data, kind, self.context, line, detail);
+                }
+            }
             let iterable_fact = std::mem::take(&mut self.operand_fact);
             self.expected = block_expected;
             self.in_control_head = outer_head;

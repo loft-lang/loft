@@ -1,0 +1,42 @@
+uncarried	238
+port	lib/loft_bgen/src/bgen.loft
+port	lib/loft_cgen/src/cgen_bind.loft
+port	lib/loft_ir/src/binds.loft
+port	lib/loft_ir/src/el_ir.loft
+port	lib/loft_ir/src/ir.loft
+port	lib/loft_ir/src/lower.loft
+port	lib/loft_ir/src/narrow.loft
+port	lib/loft_ir/src/own.loft
+port	lib/loft_opt/src/opt_lease.loft
+port	selfhost/src/el.loft
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_dispatch.loft
+port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_iter_attr.loft
+port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_ex_walk.loft
+port	selfhost/src/el_schema.loft
+port	selfhost/src/el_types.loft
+port	selfhost/src/ir_fill_loop.loft
+port	selfhost/src/report.loft
+port	selfhost/src/scope_args.loft
+port	selfhost/src/scope_buffer_detach.loft
+port	selfhost/src/scope_buffers.loft
+port	selfhost/src/scope_capture_adoption.loft
+port	selfhost/src/scope_copy_view.loft
+port	selfhost/src/scope_drops.loft
+port	selfhost/src/scope_fn.loft
+port	selfhost/src/scope_free_vars.loft
+port	selfhost/src/scope_inline_returns.loft
+port	selfhost/src/scope_lease_calls.loft
+port	selfhost/src/scope_move_elide.loft
+port	selfhost/src/scope_place_result.loft
+port	selfhost/src/scope_pure_reuse.loft
+port	selfhost/src/scope_reshape_refusals.loft
+port	selfhost/src/scope_scan.loft
+port	selfhost/src/scope_tuple_members.loft
+registered	@PLN10	no plan file in the repo (R2): a stamp
+registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
+registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc

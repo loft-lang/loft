@@ -564,6 +564,7 @@ fn producer_not_local(b: ir::Bundle, ops: Ops, prod: ir::Node, r: integer, store
 }
 
 // port: stream.rs fn fuse_list — every pattern in `list` whose parts pass, fused.
+#long "inherited"
 fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list_in: vector<ir::Node>, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>) -> vector<ir::Node> {
   list = list_in;
   at = 0;
@@ -985,6 +986,7 @@ fn comp_sets(n: ir::Node, t: integer) -> integer {
 // port: stream.rs fn walker_call — the WALKER clause at `v`: a call of a walker whose argument
 // for the walked parameter is a comprehension becomes the walker's body over fresh locals, when
 // the walk then fuses.
+#long "inherited"
 fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>, scope: integer) -> ir::Node {
   fnr = -1;
   args: vector<ir::Node> = [];

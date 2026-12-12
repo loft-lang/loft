@@ -1133,6 +1133,7 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
   StepOut { st: s, val: val_null() }
 }
 
+#long "inherited"
 fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::Node, val_nid: integer, st: State) -> StepOut? {
   f = r.b.data.definitions[r.d_nr]!.variables;
   tp_x = if x >= 0 && x < len(f.variables) { f.variables[x]!.type_def[0] ?? ir::TyVoid } else { ir::TyVoid };
@@ -1583,6 +1584,7 @@ pub fn summary_of(r: Run, pts: vector<Pt>) -> Summary {
   out
 }
 
+#long "inherited"
 fn clone_run_for_shadow(r: Run) -> Run {
   Run {
     b: r.b,
@@ -1904,6 +1906,7 @@ fn run_loop(r: Run, body: vector<ir::Node>, body_nids: vector<integer>, st: Stat
   StepOut { st: clone_state(exits!), val: val_null() }
 }
 
+#long "inherited"
 fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
   r.steps += 1;
   if r.steps > STEP_BUDGET {

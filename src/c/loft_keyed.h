@@ -926,17 +926,26 @@ static inline void loft_apv_set_at(loft_cx *cx, loft_apvec *v, int64_t i, double
  * rebuilt every iteration allocates nothing once it has grown.  A pushed element starts as zeros
  * only so that its padding is defined; the plan admits a push only when every field is written.
  * Answers the element's byte offset. */
-static size_t loft_apr_push(loft_cx *cx, loft_text *v, uint32_t esize) {
+/* The grow is its own call so the push stays small enough to inline: its `esize` is a constant
+ * at every site, and the inlined `memset` is then a few stores.  It takes and answers values,
+ * never `v`: the frame's buffer array then never escapes, so a push does not make the compiler
+ * reload every other buffer of it. */
+typedef struct { char *p; size_t cap; } loft_apr_buf;
+LOFT_NOINLINE static loft_apr_buf loft_apr_grow(loft_cx *cx, char *old, size_t len, size_t cap, size_t need) {
+    size_t c = cap ? cap * 2 : 256;
+    while (c < need) c *= 2;
+    /* Through the text pool, which keeps the frame's array between its calls (plans/244 C2). */
+    char *p = loft_tp_take(cx, c, &c);
+    if (len) memcpy(p, old, len);
+    if (old && cap) loft_tp_give(cx, old, cap);
+    return (loft_apr_buf) { p, c };
+}
+static inline size_t loft_apr_push(loft_cx *cx, loft_text *v, uint32_t esize) {
     size_t at = v->len, need = at + esize;
-    if (need > v->cap) {
-        size_t c = v->cap ? v->cap * 2 : 256;
-        while (c < need) c *= 2;
-        /* Through the text pool, which keeps the frame's array between its calls (plans/244 C2). */
-        char *p = loft_tp_take(cx, c, &c);
-        if (at) memcpy(p, v->p, at);
-        if (v->p && v->cap) loft_tp_give(cx, v->p, v->cap);
-        v->p = p;
-        v->cap = c;
+    if (LOFT_UNLIKELY(need > v->cap)) {
+        loft_apr_buf g = loft_apr_grow(cx, v->p, at, v->cap, need);
+        v->p = g.p;
+        v->cap = g.cap;
     }
     memset(v->p + at, 0, esize);
     v->len = need;

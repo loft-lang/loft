@@ -536,3 +536,27 @@ type the method, not by reopening the call.  Decided 2026-11-30 (owner, @PLN236 
 `loft-suite/rules/operators/Op-Order/a-three-way-comparison-is-the-compare-call.loft`.
 **Catalogue:** @F124 (operators) · @F32 (`for` over a program's type) · `formal/operators.md`
 (Op-Name, Op-Order) · @C132.
+
+## C199 — A deviation from the coding standard is a `#` marker with its reason, read by the compiler
+
+**Decision.** A routine or a loop that departs from the coding standard on purpose says so on
+the line above it, with its reason, in a marker the compiler reads: `#recursive "<what bounds
+the depth>"` (or `#recursive unbounded "<why>"`), `#long`, `#unmeasured` and `#allocates`
+above a function; `#ends "<why>"`, `#bound <expression>` and `#endless "<why>"` above a `for`
+or `while`.  A word names the property, not the rule's number.  The marker changes no answer;
+a marker with no reason, or out of its place, is refused (`(F-Mark)`).  The C runtime, which no
+compiler of ours reads, keeps the comment form (`/* @target: … */`, `/* @macro: … */`) and a
+script as its guard.  **Why.** What the check has to know — whether a routine recurses,
+whether a loop has an end of its own, how long a routine is — is what a parse knows and a text
+scan does not, so a comment a script reads (`// @no-split:`) would guess; with the marker read
+by the compiler, a missing marker, a marker with no text and a stale marker are three warnings
+the deny-warnings rule already gates, and the form is the one `#test` and `#native` have.
+
+**Revisit when.** The reason text needs checking beyond its presence (only `#bound` is
+checked), or a cycle of mutual recursion wants one marker instead of one per routine.
+Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` § The markers).
+**Guard:** `loft-suite/rules/calls/F-Mark/a-deviation-marker-changes-no-answer.loft`,
+`…/a-marker-without-its-reason-or-its-place-is-refused.loft`;
+`loft-suite/rules/calls/F-Long/a-routine-past-the-bar-without-its-reason-is-warned.loft`,
+`…/a-routine-past-the-bar-says-why-it-is-one.loft`.
+**Catalogue:** `formal/calls.md` (F-Mark), (F-Long) · @PLN244.

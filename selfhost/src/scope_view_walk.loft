@@ -165,7 +165,7 @@ struct Root {
   hops: vector<integer>
 }
 
-// The callee half of `(B-Disturb)` for the whole program, built once before `check`'s loop
+// The callee half of `@FR-B-Disturb` for the whole program, built once before `check`'s loop
 // (`disturbed_params_map`): every loft function's parameter places it disturbs.
 pub fn disturbed_params(b: ir::Bundle) -> vector<opt_vr_disturb::DPlace> {
   opt_vr_disturb::params_map(b)
@@ -935,6 +935,7 @@ fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
 // The inline producers of `disturbance.rs`: `reshaped_containers` (with `released_children`),
 // the `OpClearVector` rebuild, `overwritten_records`, `cleared_tagged_slots`,
 // `grown_containers`.
+#long "inherited"
 fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
   u = scope_fn::unspan(n);
   match u {

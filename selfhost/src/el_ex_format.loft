@@ -103,8 +103,8 @@ fn bound_declares(e: el::El, tv: integer, key: text) -> boolean {
 pub fn type_method(e: el::El, d: integer, name: text) -> integer {
   nm = el::def(e, d).name;
   key = "t_{len(nm)}{nm}_{name}";
-  m = el::source_nr(e, el::def(e, d).source, key);
-  if m >= 0 { m } else { el::def_nr(e, key) }
+  m = ir::kept_hook(e.b.data, el::source_nr(e, el::def(e, d).source, key), d, -1);
+  if m >= 0 { m } else { ir::kept_hook(e.b.data, el::def_nr(e, key), d, -1) }
 }
 
 // `Parser::hole_kind`: the hole kind a value of type `name` asks for, its name in the case a
@@ -250,6 +250,7 @@ fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, 
 // (`append_data`), each literal part after a hole appended — and the block answers the work
 // text, typed as text that depends on it.  A hole's format spec (`{x:>8.2}`) tunes how its value
 // renders (`hole_spec`); a spec this port does not read yet is refused by name.
+#long "inherited"
 pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>) -> Ex {
   last = parts[-1];
   if len(parts) == 1 {
@@ -423,6 +424,7 @@ pub fn plain_fmt() -> Fmt {
 // leading zero, before any `.`, makes `0` the pad; a name that is no radix letter is read as the
 // width — and a radix letter.  Null when the spec holds what this port does not read yet (a
 // width written as a longer expression), refused by name.
+#long "inherited"
 pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt? {
   f = plain_fmt();
   i = from;
@@ -758,6 +760,7 @@ pub fn append_data(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
 
 // `append_data` under a spec; `stack`: a `&text` accumulator (a promoted return buffer) takes the
 // `OpFormatStack…` ops.
+#long "inherited"
 pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: integer, val: ir::Node, tp: ir::TypeT, stack: boolean, f: Fmt) {
   start = if stack { "OpFormatStack" } else { "OpFormat" };
   w = ir::NdVar { n: var };
@@ -957,13 +960,15 @@ pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir:
 // buffer (`p242_to_text_work`), its answer appended unless the value is null, the value held in
 // a `hole_subject` temp unless it is a place a test may read twice.  False when the type has no
 // such operator and the built-in rendering stands; true when it appended or refused.
+#long "inherited"
 fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text, w: ir::Node, val: ir::Node, tp: ir::TypeT, n: integer, f: Fmt) -> boolean {
   o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
   od = el::def(e, o);
-  // (An instance of a generic struct keys its members on the template, `method_family`, P5-G1.)
+  // (An instance of a generic struct keys its members on the template, `method_family`, P5-G1;
+  // the hook found is kept when it takes `o`, `@FR-Op-Hook`.)
   fam = el::method_family(e, o);
   kn = el::def(e, fam).name;
-  tts0 = el::def_nr(e, "t_{len(kn)}{kn}_#to_text");
+  tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(kn)}{kn}_#to_text"), o, -1);
   tts = if f.radix < 0 { -1 } else if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(kn)}{kn}_to_text") };
   if tts < 0 {
     return false;
@@ -1075,7 +1080,7 @@ fn custom_format(e: el::El, t: ir::TypeT) -> boolean {
   if od.def_type != el::DT_STRUCT && od.def_type != el::DT_ENUM {
     return false;
   }
-  tts0 = el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text");
+  tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text"), o, -1);
   tts = if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
   if tts < 0 || !el::def(e, tts).operator_form {
     return false;

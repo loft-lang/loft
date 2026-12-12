@@ -3518,6 +3518,13 @@ impl Parser {
             return false;
         }
         self.fn_name_at.insert(self.context, name_at);
+        // @PLN244 — the deviation markers above it are this routine's.
+        self.routine_marks_at = None;
+        self.data.definitions[self.context as usize].marks =
+            std::mem::take(&mut self.routine_marks);
+        self.data.definitions[self.context as usize]
+            .loop_marks
+            .clear();
         // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test.
         if std::mem::take(&mut self.test_mark) {
             if is_operator || !arguments.is_empty() {
@@ -4114,6 +4121,11 @@ impl Parser {
             }
             let errors_before_body = self.lexer.diagnostics().error_count();
             self.parse_code();
+            // A routine's length, from its `fn` line to the line of the `}` that ends its body.
+            if !self.first_pass && !self.default {
+                let lines = self.lexer.prev_end_line().saturating_sub(fn_at.line) + 1;
+                self.check_routine_length(lines, fn_at.line);
+            }
             self.refuse_too_many_variables();
             // A nesting refusal in this body: what the frames above it reported while unwinding
             // over tokens they were not written for is dropped, leaving the one refusal.

@@ -312,6 +312,7 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}` is released by OpFreeRef without its drop hook: the resource leaks");
 }
 
+#long "inherited"
 fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
   st = clone_state(st_in);
   hook_skipped(r, d, args, st);
@@ -525,6 +526,7 @@ pub struct PreCallRes {
 }
 
 // Handles everything in `Run::call` BEFORE argument evaluation (`call.rs:553..975`).
+#long "inherited"
 pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, st_in: State) -> PreCallRes {
   st = clone_state(st_in);
   if d < 0 || d >= len(r.b.data.definitions) {
@@ -1213,6 +1215,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
 }
 
 // Handles everything in `Run::call` AFTER argument evaluation (`call.rs:1014..1811`).
+#long "inherited"
 pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>, vals: vector<Val>, s_in: State) -> StepOut {
   s = clone_state(s_in);
   def = r.b.data.definitions[d]!;

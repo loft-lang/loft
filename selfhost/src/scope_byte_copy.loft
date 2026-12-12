@@ -134,7 +134,7 @@ pub fn match_loop(v: ir::Node, o: Ops) -> Counted? {
   if bl == null {
     return null;
   }
-  // `(I-RangeNull)`'s guard block is left out of the prelude's shape.
+  // `@FR-I-RangeNull`'s guard block is left out of the prelude's shape.
   s: vector<ir::Node> = [];
   for op in bl! {
     if block(op, "Range null guard") == null {

@@ -289,6 +289,7 @@ pub mod const_fn;
 pub mod copy_manifest;
 pub mod copy_view;
 pub mod crash_report;
+pub mod cs_census;
 pub mod ctor_literal;
 pub mod ctor_shape;
 pub mod data;

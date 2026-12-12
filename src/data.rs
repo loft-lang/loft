@@ -4852,6 +4852,40 @@ pub const OP_NORMAL: u8 = 1;
 /// [`Definition::op_priority`] of a `#cold` operator: the last slots, two-byte opcodes.
 pub const OP_COLD: u8 = 2;
 
+/// A deviation from the coding standard written above a routine, with its reason
+/// (`@FR-F-Mark`, @C199): it says the routine departs from one rule
+/// on purpose.  Kept on the definition; what checks it comes with the standard's later steps.
+#[derive(Debug, PartialEq, Clone)]
+pub enum RoutineMark {
+    /// `#recursive "<what bounds the depth>"`, or `#recursive unbounded "<why>"`.
+    Recursive { unbounded: bool, why: String },
+    /// `#long "<why it is one routine>"`: over 100 lines.
+    Long(String),
+    /// `#unmeasured "<why>"`: outside the measured set on purpose.
+    Unmeasured(String),
+    /// `#allocates "<what keeps that safe>"`: measured, and reaches the heap once warm.
+    Allocates(String),
+}
+
+/// What a marker above a loop with no end of its own says (@PLN244 § The markers).
+#[derive(Debug, PartialEq, Clone)]
+pub enum LoopMarkKind {
+    /// `#ends "<what ends it>"`.
+    Ends(String),
+    /// `#bound <expression>`: at most that many rounds.  Parsed and kept; its check is a
+    /// later step of the standard.
+    Bound(Value),
+    /// `#endless "<why>"`: it runs until something outside stops it.
+    Endless(String),
+}
+
+/// A loop's marker, at the `for` or `while` it stands above.
+#[derive(Debug, PartialEq, Clone)]
+pub struct LoopMark {
+    pub at: Position,
+    pub kind: LoopMarkKind,
+}
+
 /// Game definition, the data cannot be changed, there can be instances with differences
 // `Definition` is the parser's per-definition RECORD, and its boolean columns are independent
 // facts about one definition rather than a state machine that could be an enum — `bound_holder`
@@ -5028,6 +5062,12 @@ pub struct Definition {
     /// @FR-F-Test (C23-R10) — written `#test`: a zero-parameter function the test runner and a
     /// program without `main` run as a test.  Persisted through the IR store (`DEF_TEST_MARK`).
     pub test_mark: bool,
+    /// @PLN244 — the deviation markers written above this routine ([`RoutineMark`]).  Not
+    /// persisted through the IR store yet: nothing reads them from a cached library.
+    pub marks: Vec<RoutineMark>,
+    /// @PLN244 — the markers above the loops of this routine's body ([`LoopMark`]), in
+    /// source order.
+    pub loop_marks: Vec<LoopMark>,
     /// C23-R7 — the compiler made this definition (a lambda, its closure record, a parameter
     /// default's function, ...): it is filed under [`made_key`] in the name index, so no name a
     /// program writes reaches it, and a program may define the same name for itself.
@@ -6366,6 +6406,9 @@ pub fn made_key(name: &str, made: bool) -> std::borrow::Cow<'_, str> {
 /// The immutable data of a parsed loft program
 pub struct Data {
     pub definitions: Vec<Definition>,
+    /// @PLN244 — the coding standard's census sites the parser found (`crate::cs_census`);
+    /// empty unless `LOFT_CS_CENSUS` is set.
+    pub cs_sites: Vec<crate::cs_census::Site>,
     /// The structural limits this program is compiled under (`crate::limits::Limits`): the
     /// defaults, or lowered by a test.
     pub limits: crate::limits::Limits,
@@ -7477,6 +7520,7 @@ impl Data {
     pub fn new() -> Data {
         Data {
             definitions: Vec::new(),
+            cs_sites: Vec::new(),
             limits: crate::limits::Limits::default(),
             open_world: false,
             inline_open_lambdas: false,
@@ -8225,6 +8269,8 @@ impl Data {
             instance_args: Vec::new(),
             builtin: false,
             test_mark: false,
+            marks: Vec::new(),
+            loop_marks: Vec::new(),
             made: self.minting_made,
             operator_form: false,
             returned_const: false,
@@ -13996,13 +14042,56 @@ impl Data {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {
             return u32::MAX;
         }
-        let def = self.def(type_def);
-        let key = Self::mangle_method(&def.name, Self::DROP_KEY);
-        let nr = self.source_nr(def.source, &key);
-        if nr != u32::MAX {
-            return nr;
+        let key = Self::mangle_method(&self.def(type_def).name, Self::DROP_KEY);
+        self.type_hook(type_def, &key)
+    }
+
+    /// The implicit method `key` (a drop or copy hook, or a cascade) OF THIS TYPE: the one in
+    /// the type's own source, else one declared elsewhere — the program's own source or the
+    /// stdlib — whose `self` is this type (`operator drop(self: lib::T)` in the program).
+    ///
+    /// `@FR-Op-Hook`: a hook belongs to the type its `self` names.  The key is spelled from the
+    /// type's bare NAME, so a lookup by key alone also answers for every other type of that
+    /// name — a program's `Material` beside a library's (loft#2888).  A candidate is kept only
+    /// when [`Self::hook_takes`] says its `self` is the type asked about.  No call site can
+    /// check this instead: a hook is called implicitly, where no argument check runs.
+    #[must_use]
+    pub fn type_hook(&self, type_def: u32, key: &str) -> u32 {
+        let nr = self.source_nr(self.def(type_def).source, key);
+        let nr = if nr == u32::MAX { self.def_nr(key) } else { nr };
+        if nr == u32::MAX || self.hook_takes(nr, type_def) {
+            nr
+        } else {
+            u32::MAX
         }
-        self.def_nr(&key)
+    }
+
+    /// Does the function `f` take a value of `type_def` as its `self` — the type itself, the
+    /// template of a generic instance (`method_family`), or a variant's enum?
+    ///
+    /// Only a `self` that is a record or an enum is matched: those are the definitions two
+    /// sources can each declare under one name.  Any other `self` — a collection's cascade
+    /// takes `vector<T>`, which `type_def_nr` maps to the generic `vector` def — answers yes,
+    /// as does a function without parameters (no hook has that shape; the declaration checks,
+    /// `check_drop_signature`, refuse one), so neither is held to a match it cannot state.
+    #[must_use]
+    pub fn hook_takes(&self, f: u32, type_def: u32) -> bool {
+        let Some(first) = self.def(f).attributes.first() else {
+            return true;
+        };
+        let takes = self.type_def_nr(&first.typedef);
+        if takes == u32::MAX
+            || !matches!(
+                self.def_type(takes),
+                DefType::Struct | DefType::Enum | DefType::EnumValue
+            )
+        {
+            return true;
+        }
+        takes == type_def
+            || takes == self.method_family(type_def)
+            || (self.def_type(type_def) == DefType::EnumValue
+                && takes == self.def(type_def).parent())
     }
 
     /// Is `d_nr` a function a drop site calls: a type's own `OpDrop` hook, its `OpDropAll` cascade,
@@ -14151,13 +14240,8 @@ impl Data {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {
             return u32::MAX;
         }
-        let def = self.def(type_def);
         let key = self.drop_cascade_key(type_def, "OpDropAll");
-        let nr = self.source_nr(def.source, &key);
-        if nr != u32::MAX {
-            return nr;
-        }
-        let nr = self.def_nr(&key);
+        let nr = self.type_hook(type_def, &key);
         if nr != u32::MAX {
             return nr;
         }
@@ -14183,13 +14267,8 @@ impl Data {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {
             return u32::MAX;
         }
-        let def = self.def(type_def);
         let key = self.drop_cascade_key(type_def, "OpDropAllExcept");
-        let nr = self.source_nr(def.source, &key);
-        if nr != u32::MAX {
-            return nr;
-        }
-        self.def_nr(&key)
+        self.type_hook(type_def, &key)
     }
 
     /// Does this type have a SYNTHESIZED drop cascade (as opposed to only its own hook)?
@@ -14204,9 +14283,8 @@ impl Data {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {
             return false;
         }
-        let def = self.def(type_def);
         let key = self.drop_cascade_key(type_def, "OpDropAll");
-        self.source_nr(def.source, &key) != u32::MAX || self.def_nr(&key) != u32::MAX
+        self.type_hook(type_def, &key) != u32::MAX
     }
 
     /// @PLN139 stage A — does dropping a value of this type require doing ANYTHING?
@@ -16247,11 +16325,13 @@ impl Data {
             return u32::MAX;
         }
         let mangled = Self::mangle_method(def.name(), &Self::op_key("to_text"));
+        // Either lookup can find the hook of another type of that name: kept only when it
+        // takes this type (`Self::hook_takes`, the rule `Self::type_hook` states).
         let mut found = self.def_nr(&mangled);
-        if found == u32::MAX {
+        if found == u32::MAX || !self.hook_takes(found, type_nr) {
             found = self.source_nr(def.source, &mangled);
         }
-        if found != u32::MAX && self.def(found).operator_form() {
+        if found != u32::MAX && self.hook_takes(found, type_nr) && self.def(found).operator_form() {
             found
         } else {
             u32::MAX

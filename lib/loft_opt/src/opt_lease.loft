@@ -457,7 +457,7 @@ pub fn copy_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
     return opt_names::NONE;
   }
   d = b.data.definitions[type_def]!;
-  opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#copy")
+  ir::kept_hook(b.data, opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#copy"), type_def, opt_names::NONE)
 }
 
 // port: data.rs fn drop_hook_nr — the type's own `OpDrop`, else NONE.
@@ -466,12 +466,12 @@ fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
     return opt_names::NONE;
   }
   d = b.data.definitions[type_def]!;
-  opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#drop")
+  ir::kept_hook(b.data, opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#drop"), type_def, opt_names::NONE)
 }
 
 // port: lease.rs struct CopyReach — what a copy of a value meets inside it, at any depth: a
-// droppable with no `OpCopy` (`refused`, `(H-Copy-Refuse)`), a type that declares `OpCopy`
-// (`leases`, `(H-Copy-Lease)`).
+// droppable with no `OpCopy` (`refused`, `@FR-H-Copy-Refuse`), a type that declares `OpCopy`
+// (`leases`, `@FR-H-Copy-Lease`).
 pub struct CopyReach {
   pub refused: boolean,
   pub leases: boolean

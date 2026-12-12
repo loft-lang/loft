@@ -690,6 +690,7 @@ fn fail(w: VWalk, why: text) {
 // `call_leaf`: a call of leaf `d` walked inline — its parameters bound to the caller's
 // arguments, its decisions and accesses joining the plan.  The value it answers as a linear
 // expression in `ok`/the result.  One level: a callee calls nothing.
+#long "inherited"
 fn call_leaf(w: VWalk, d: integer, args: vector<ir::Node>, ok: &boolean) -> Lin {
   ok = false;
   def = w.b.data.definitions[d]!;
@@ -842,6 +843,7 @@ fn walk_part(w: VWalk, v: ir::Node) {
 }
 
 // `walk`: `v` in evaluation order; `w.err` where the function is no leaf.
+#long "inherited"
 fn walk(w: VWalk, v: ir::Node) {
   if w.err != "" {
     return;

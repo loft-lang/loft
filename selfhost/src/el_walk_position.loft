@@ -2054,6 +2054,7 @@ fn is_scalar_or_text_base(tp: ir::TypeT) -> boolean {
   b is TyInteger || b is TyBoolean || b is TyFloat || b is TySingle || b is TyCharacter || b is TyText
 }
 
+#long "inherited"
 fn param_move_reason(
   e: el::El,
   f: ir::Function,
@@ -3149,6 +3150,7 @@ fn patch_registered_walk_loop(
   ir::NdLoop { block: [bl] }
 }
 
+#long "inherited"
 fn rewrite_walks_in_seq(
   e: el::El,
   f: &ir::Function,
@@ -3676,6 +3678,7 @@ fn written_var_name_for_diag(f: ir::Function, v: integer) -> text {
   nm[0..h!]
 }
 
+#long "inherited"
 fn walk_cursor_replace_calls(
   e: el::El,
   f: ir::Function,

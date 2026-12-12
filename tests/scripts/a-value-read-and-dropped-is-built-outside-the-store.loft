@@ -189,6 +189,7 @@ fn frame() -> vector<u8> { [162, 98, 111, 112, 101, 97, 112, 112, 108, 121, 97, 
 fn ok_of(f: vector<u8>) -> boolean { d = decode(f); d.ok }
 fn next_of(f: vector<u8>) -> integer { decode(f).next }
 
+#long "inherited"
 fn main() {
   m = frame();
 

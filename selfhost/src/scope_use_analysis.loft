@@ -156,6 +156,7 @@ fn is_hook_release(o: Ops, v: ir::Node) -> boolean {
 }
 
 // port: use_analysis.rs fn Uses::visit — `other` is `ctx == Ctx::Other`.
+#long "inherited"
 fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
   pos = u.pos;
   u.pos += 1;

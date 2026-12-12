@@ -53,6 +53,7 @@ fn replace_all(v: &vector<integer>) {
   v = [7, 7];
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // Create a vector with a literal and loop over it with 'for'.
   // Two special loop annotations help when you need to know where you are:

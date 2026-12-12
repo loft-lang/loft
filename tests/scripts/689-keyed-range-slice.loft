@@ -39,6 +39,7 @@
 struct R689 { k: integer, v: integer }
 struct T689 { k: text,    v: integer }
 
+#long "inherited"
 fn main() {
   // keys 1,2,3 — values 10,20,30
   s: sorted<R689[k]> = [];

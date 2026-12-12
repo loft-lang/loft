@@ -103,6 +103,7 @@ fn lt_declined_text(c: integer) -> integer {
   n
 }
 
+#long "inherited"
 fn main() {
   // l1 — reads through the record per iteration: sum a * 10 + b over 12 = 660 + 66 = 726.
   l1 = 0;

@@ -634,7 +634,7 @@ pub fn reencode_argument(g: bgen::Gen, v: integer) {
 }
 
 // The `OpSetInt4` arms of `generate_call` (`@FR-L-Ref`: a fn-ref field holds the 4-byte function
-// id): a FUNCTION-VALUE tuple member (#493) or fn-ref local stored into a field pushes only the
+// id): a FUNCTION-VALUE tuple member (loft#493) or fn-ref local stored into a field pushes only the
 // id that opens its slot, `OpVarInt` at the member's or the local's offset, where the default
 // push would put the whole fn-ref there.  False where `arg` is neither.
 pub fn fn_dnr(g: bgen::Gen, arg: ir::Node) -> boolean {

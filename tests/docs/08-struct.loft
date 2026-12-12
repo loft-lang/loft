@@ -168,6 +168,7 @@ fn touch8(w8: vector<integer>) {
   w8[0] = 99;
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // Constructing a struct: name the fields you want to set.
   // When a variable already has the field's name, write 'Product { name, price, stock: 50 }'

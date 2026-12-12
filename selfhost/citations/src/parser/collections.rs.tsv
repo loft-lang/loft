@@ -1,0 +1,10 @@
+uncarried	179
+port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_ex_format.loft
+port	selfhost/src/el_ex_iter_attr.loft
+port	selfhost/src/el_ex_loop.loft
+port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_place.loft
+port	selfhost/src/el_ex_walk.loft
+port	selfhost/src/el_par.loft
+port	selfhost/src/scope_view_walk.loft

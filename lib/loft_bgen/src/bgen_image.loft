@@ -680,11 +680,11 @@ fn drop_cascade(b: ir::Bundle, rec: integer) -> integer {
       name = "{owner.name}::{def.name}";
     }
   }
-  nr = def_named(b, "t_{len(name)}{name}_OpDropAll");
+  nr = ir::kept_hook(b.data, def_named(b, "t_{len(name)}{name}_OpDropAll"), rec, -1);
   if nr >= 0 {
     return nr;
   }
-  def_named(b, "t_{len(def.name)}{def.name}_#drop")
+  ir::kept_hook(b.data, def_named(b, "t_{len(def.name)}{def.name}_#drop"), rec, -1)
 }
 
 // `run_image_fnrefs`: what a call through a function value needs to know of its target —

@@ -435,6 +435,7 @@ fn decay_sweep(world: World, base: integer, lease: integer, window: integer) {
   }
 }
 
+#long "inherited"
 fn main() {
   srv = server::listen(PORT);
   if !srv.bound() {

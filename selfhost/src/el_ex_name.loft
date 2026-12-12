@@ -30,7 +30,7 @@ use el_ex_object;
 use el_ex_call;
 use el_ex_null;
 use el_ex_match;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_cell;
 use el_ex_assign;
@@ -370,6 +370,7 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
 }
 
 // `Parser::parse_is_variant`: `x is [not] V1 [{ f }] | V2 [{ f }] …`.
+#long "inherited"
 pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps: vector<text>, has_caps: boolean, negated: boolean = false, arms: vector<integer> = []) -> Ex {
   if ie == null {
     el::refuse(e, "an `is` with no subject");
@@ -644,7 +645,7 @@ pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
         }
         // The base must be a place, and every other operand — the index, a field's position —
         // free to compute again: `v[step(c)]` calls `step` and reads another element each time
-        // (`(E-Once)`, P5-D6).
+        // (`@FR-E-Once`, P5-D6).
         for a in args {
           if a#index > 0 && !reads_only_value(e, a) {
             return false;
@@ -693,6 +694,7 @@ pub fn reads_only_value(e: el::El, n: ir::Node) -> boolean {
 
 // A name that is no local, as a value (`parse_var`'s global arms): an enum's value, a constant,
 // a function; of library `source` for a qualified `lib::name`, else (-1) as a bare name resolves.
+#long "inherited"
 pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) -> Ex {
   // A plain enum's value: its ordinal under the enum's store type (the attribute's value).
   d = el_ex_object::look(e, source, name);
@@ -859,6 +861,7 @@ pub fn via_enum(e: el::El, lib: text, via: text, member: text) -> integer {
 }
 
 // A name as a value: the variable it names (`Parser::parse_var`, the local case).
+#long "inherited"
 pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text, into: boolean, copy_into: integer = -1, via: text = "", made: boolean = false) -> Ex {
   // `lib::Enum::V` (`@FR-F-Surface`, loft#2863): the variant of the library's enum, read as
   // `lib::V` with that enum preferred — as Rust's `qualifier_enum`.
@@ -1296,7 +1299,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
 pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, at_tok: integer, base: integer? = null) -> Ex {
   tp = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else if el::def(e, d).def_type == el::DT_ENUM { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
   if e.first_pass {
-    el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    el_ex_literal::first_pass_fields(e, vars, d, fields);
     if base != null {
       _ = el_ex_assign::expression(e, vars, base!);
     }
@@ -1499,6 +1502,7 @@ fn open_keyed_field_write(e: el::El, parent_kt: integer, r: ir::Node, a: integer
   (if over { [] } else { out }) + [el::cl(e, "OpReplaceKeyed", [fval, kto, ir::NdInt { n: knr }])]
 }
 
+#long "inherited"
 pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
   if len(bl.operators) < 3 {
     return ir::NdBlock { block: [bl] };

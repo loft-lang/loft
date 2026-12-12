@@ -169,6 +169,7 @@ fn refuse(why: text) -> Shape {
 
 // port: value_record.rs fn callee_shape — the callee half of the shape.  `views` is the
 // analysis' view offsets of `tp`.
+#long "inherited"
 pub fn callee_shape(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, d: integer, tp: integer) -> Shape {
   def = b.data.definitions[d]!;
   if def.def_type != 1 {
@@ -591,6 +592,7 @@ fn tuple_var(n: ir::Node) -> integer {
 }
 
 // port: value_record.rs fn scan
+#long "inherited"
 fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
   ops = w.ops;
   u = scope_fn::unspan(n);
@@ -892,6 +894,7 @@ fn bound_local(s: Scan, p: integer) -> boolean {
 
 // port: value_record.rs fn plan_function — the plan for `f`'s body and what it decides against
 // the admitted sets; `tuple` says `f` itself returns the tuple.
+#long "inherited"
 pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: integer, tuple: boolean, v: Verdict) -> Plan {
   def = b.data.definitions[f]!;
   vars = def.variables;
