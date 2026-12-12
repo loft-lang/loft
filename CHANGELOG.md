@@ -16,6 +16,15 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**The exit code says what stopped the run.**  Running, checking or testing a program now exits
+0 when it ran and every check held, 1 when it ran and failed (an `assert`, a fault, a failed
+test), 2 when the command line names nothing to run (an unknown option, a missing file), 3 when
+loft refused the program before anything ran (an error in it), and 4 when it was refused only
+because warnings are denied.  A program loft refused used to exit 1, like one that ran and
+failed: a script that checks for exactly 1 after a refusal now sees 3.  A run with several
+outcomes, such as `loft test` over a directory, exits with the most severe.  `loft --help`
+lists the codes.
+
 **A function over 100 lines says why it is one.**  Counted from its `fn` line to the `}` that
 ends it, a function longer than 100 lines without `#long "<why it is one routine>"` on the
 line above it is warned (`long-routine`), and `#long` on a function of 100 lines or fewer is

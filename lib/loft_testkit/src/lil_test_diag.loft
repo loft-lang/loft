@@ -47,6 +47,9 @@ pub struct DiagVerdict {
   pub print_lines: vector<text>,
   pub summary_line: text,
   pub credited_fns: vector<text>,
+  // The exit code a failing verdict gives the run (@C200, `loft::exit_code`): 3 for a file
+  // refused, 4 for one refused only by denied warnings, 1 for every other failure.
+  pub exit: integer = 1,
 }
 
 pub fn new_buckets() -> DiagBuckets {
@@ -596,7 +599,7 @@ pub fn evaluate_file_diagnostics(
       }
     }
     sum = "  FAIL  {display_name}  (parse errors)";
-    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [] };
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [], exit: 3 };
   }
 
   if has_expect_error && len(buckets.errors) == 0 {
@@ -663,7 +666,7 @@ pub fn evaluate_file_diagnostics(
   }
   if deny_warnings && len(unexpected_warnings) > 0 {
     sum = "  FAIL  {display_name}  (--deny-warnings: {len(unexpected_warnings)} unexpected warning(s))";
-    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [] };
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [], exit: 4 };
   }
 
   if len(buckets.errors) > 0 && !final_round_clean {

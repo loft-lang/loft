@@ -615,6 +615,17 @@ fn print_help() {
         "                                doc graphics  — an installed library, into ~/.loft/doc"
     );
     println!("                                output: <pkg>/doc/*.html");
+    println!();
+    // @C200 — the exit codes, by the phase that stopped the run.
+    println!("Exit codes (running, checking or testing a program):");
+    println!("  0    it ran, and every check held");
+    println!("  1    it ran and failed: an assert, a fault, a failed test");
+    println!("  2    the command line names nothing to run (an unknown option, a missing file)");
+    println!("  3    refused before anything ran: an error in the program");
+    println!("  4    refused only because warnings are denied (--deny-warnings)");
+    println!("  124  it passed its time bound (LOFT_TIMEOUT)");
+    println!("  101  a defect in loft itself");
+    println!("  A run with several outcomes exits with the most severe: 101, 3, 4, 124, then 1.");
 }
 
 fn handle_generate_log_config(path_opt: Option<&str>) {
@@ -4190,7 +4201,7 @@ fn report_parse_diagnostics(
                      plain `float` a `single`; `--width 64` builds this program as a 64-bit one"
                 );
             }
-            std::process::exit(1);
+            std::process::exit(loft::exit_code::REFUSED);
         }
     }
 }
@@ -9223,7 +9234,7 @@ fn main() {
                 println!("unknown option: {a}");
                 println!("usage: loft [options] <file>");
                 println!("Try `loft --help` for more information.");
-                std::process::exit(1);
+                std::process::exit(loft::exit_code::USAGE);
             }
         } else if file_name.is_empty() {
             file_name = a.to_string();
@@ -9450,7 +9461,11 @@ fn main() {
                 &deps_skip,
                 strict_deps,
             );
-            i32::from(exit_code != 0 || dep_fail != 0)
+            // @C200 — the host's own outcome, or a failed dependency's run, whichever ranks.
+            loft::exit_code::worst(
+                exit_code,
+                if dep_fail == 0 { loft::exit_code::OK } else { loft::exit_code::RAN_AND_FAILED },
+            )
         } else {
             exit_code
         };
@@ -9502,6 +9517,15 @@ fn main() {
         // or `node`).  Works for a terminal and for piped input; the banner
         // advertises `:help`.
         start_repl();
+    }
+    // @C200 — a program file that is not there is a command line that names nothing to run,
+    // not a program loft refused: the lexer's own words, with its nearest-sibling suggestion.
+    if !file_access::exists(file_name.as_str()) {
+        match loft::suggest_sibling_file(&file_name) {
+            Some(s) => eprintln!("loft: no such file: {file_name} — did you mean '{s}'?"),
+            None => eprintln!("loft: no such file: {file_name}"),
+        }
+        std::process::exit(loft::exit_code::USAGE);
     }
     // Resolve the script path to absolute before potentially changing directory.
     let abs_file = file_access::plain_canonical(std::path::Path::new(&file_name));
@@ -9832,7 +9856,7 @@ fn main() {
                     // The message carries its own cure; the path hint below would
                     // send the reader looking for a directory that is right there.
                     eprintln!("loft: {e}");
-                    std::process::exit(1);
+                    std::process::exit(loft::exit_code::REFUSED);
                 }
                 eprintln!(
                     "loft: cannot load standard library from `{}`: {e}",
@@ -9990,7 +10014,7 @@ fn main() {
             .count();
         if warnings > 0 {
             eprintln!("loft: --check failed: {warnings} warning(s) with warnings denied");
-            std::process::exit(1);
+            std::process::exit(loft::exit_code::WARNINGS_DENIED);
         }
     }
     // @PLN86 F12 — `sandbox-check`: report the admission verdict and STOP, never
@@ -11848,7 +11872,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
              ({reason}); refusing to fall back to the interpreter.  Fix what that names, or \
              unset LOFT_REQUIRE_NATIVE to allow interpreter fallback."
         );
-        std::process::exit(1);
+        std::process::exit(loft::exit_code::REFUSED);
     }
 
     // Initialize the runtime logger

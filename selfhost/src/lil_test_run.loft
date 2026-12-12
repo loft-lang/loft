@@ -71,6 +71,9 @@ pub struct FileReport {
   pub ignored: integer,
   pub stop_code: integer,
   pub stop_reason: text,
+  // The exit code this file's failure gives the run (@C200): 3 refused, 4 warnings denied,
+  // 1 otherwise; read only when the file failed.
+  pub exit: integer = 1,
   pub is_script: boolean,
   pub diag_lines: vector<text>,
   pub diag_done: boolean,
@@ -591,6 +594,9 @@ pub fn compile_bundle_with_diags(
     deny_warnings
   );
   rep.diag_lines = verdict.print_lines;
+  if !verdict.ok {
+    rep.exit = verdict.exit;
+  }
   for cfn in verdict.credited_fns {
     rep.passed += 1;
     rep.outcomes += [TestOutcome { fn_name: cfn, passed: true, ignored: false, message: "" }];
@@ -1169,6 +1175,8 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
   total_pass = 0;
   total_fail = 0;
   files_failed = 0;
+  // @C200 — the highest-ranked outcome of the run, as `loft::exit_code::worst` ranks them.
+  worst = 0;
   first_stop = 0;
   sb_seen = false;
   sb_files = 0;
@@ -1195,6 +1203,7 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
     total_fail += rep.failed;
     if rep.failed > 0 || rep.stop_code != 0 {
       files_failed += 1;
+      worst = worse_exit(worst, rep.exit);
       if rep.stop_code >= 2 && first_stop == 0 {
         first_stop = rep.stop_code;
       }
@@ -1226,7 +1235,16 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
   if len(specs) == 1 && first_stop >= 2 {
     return first_stop;
   }
-  if files_failed > 0 { 1 } else { 0 }
+  if files_failed > 0 { worse_exit(worst, 1) } else { 0 }
+}
+
+// port: exit_code.rs rank/worst — the code a run with outcomes `a` and `b` exits with (@C200).
+fn exit_rank(code: integer) -> integer {
+  if code == 0 { 0 } else if code == 101 { 6 } else if code == 3 { 5 } else if code == 4 { 4 } else if code == 124 { 3 } else if code == 2 { 2 } else { 1 }
+}
+
+fn worse_exit(a: integer, b: integer) -> integer {
+  if exit_rank(b) > exit_rank(a) { b } else { a }
 }
 
 pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean) -> integer {

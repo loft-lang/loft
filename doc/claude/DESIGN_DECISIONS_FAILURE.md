@@ -219,3 +219,30 @@ live store), or a cheaper form needs nothing at run time.  The per-call text hol
 (`a_fault_releases_what_the_abandoned_call_made_on_both_backends`, the driver window on both
 backends) and `tests/c_emit.rs` (`a_halted_c_test_releases_the_stores_its_frames_made`, the
 test main).
+
+## C200 — The exit code names the phase that stopped the run; several outcomes give the most severe
+
+**Decision.** Running, checking or testing a program exits with a code that says which phase
+stopped it: 0 it ran and every check held; 1 it ran and failed (an `assert`, a fault, a failed
+test, a program's own `exit(n)` is its own); 2 the command line names nothing to run (an
+unknown option, a program file or tests path that is not there); 3 refused before anything ran
+(an error diagnostic, a library that does not load); 4 refused only because warnings are denied;
+124 past its time bound; 101 a defect in loft (a panic).  A run with several outcomes — a
+`loft test` over many files, `--deps` — exits with the most severe, ranked 101, 3, 4, 124, 2,
+1.  The code never carries a diagnostic: the text names what went wrong.  Other subcommands
+answer 0, 1 for "the command failed", and 2 for a command line they cannot read.
+**Why.** A script, a CI job or a harness can tell "loft refused the program" from "the program
+ran and failed" without reading the text.  With one code for both, a refusal and a failed
+assertion looked alike to every caller, and the self-hosted front end's gate filed 185 of its
+holdouts under one undifferentiated "exit 1".  A diagnostic per code fits neither the 8 bits of
+an exit status nor a run that reports several, and it would freeze every diagnostic twice.
+**Revisit when.** A caller needs a distinction the phases do not make (a refusal of one
+backend only, a missing native toolchain), or a platform reserves one of these codes.  Decided
+2026-12-12 — [record](DESIGN_DECISIONS-history.md#c200--the-exit-code-names-the-phase-that-stopped-the-run-several-outcomes-give-the-most-severe).
+**Holds at:** `@C200` — `src/exit_code.rs` (the table and `worst`), `report_parse_diagnostics`,
+the `--check` deny, the unknown-option and missing-file exits and the `--deps` total
+(`src/main.rs`), `run_tests` (`src/test_runner.rs`), `limit_exceeded`
+(`src/crash_report.rs`); the self-hosted runner's twin (`selfhost/src/lil_test_run.loft`
+`worse_exit`, `lib/loft_testkit/src/lil_test_diag.loft` `DiagVerdict.exit`); `loft --help`;
+LOFT_TEST.md; guard `tests/exit_codes.rs`
+(`the_exit_code_names_the_phase_that_stopped_the_run`).

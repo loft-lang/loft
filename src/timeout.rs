@@ -299,7 +299,7 @@ fn graceful_exit() -> ! {
         entry_suffix(&fn_name),
         blocked_suffix()
     );
-    std::process::exit(124);
+    std::process::exit(crate::exit_code::TIMEOUT);
 }
 
 /// What this process is BLOCKED on, if anything, and since when (loft#1238).
@@ -734,7 +734,7 @@ fn print_breadcrumb_and_abort(timeout: u64, grace: u64) {
     // (core dump on `ulimit -c`).  Test/CI runs may prefer the
     // cleaner `_exit`; pick via env `LOFT_TIMEOUT_CLEAN_EXIT`.
     if std::env::var("LOFT_TIMEOUT_CLEAN_EXIT").is_ok() {
-        std::process::exit(124); // GNU `timeout` convention
+        std::process::exit(crate::exit_code::TIMEOUT); // GNU `timeout` convention
     }
     std::process::abort();
 }
