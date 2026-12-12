@@ -107,3 +107,32 @@ cell: `assert`, `assert_eq`, `assert_ne`, `panic`, `log_info`, `log_warn`, `log_
 `store_lazy_range`, `store_load_key_text`, `store_load_prefix`, `store_load_range`,
 `store_load_url`.  The census read exit 1 with two `moved:` lines on a copy of the table with
 one answer and one report changed, and exit 2 on a target that is not there.
+
+## The first extension census, 2026-12-12
+
+Taken to see whether "extensible" (S8) separates one library from another.  A throwaway script
+over each library's `src/**/*.loft` in local clones of `loft-libs-game`, `loft-libs-graphics`,
+`loft-libs-world` and `loft-libs-core`: 46 libraries.
+
+| | Count | Where |
+|---|---|---|
+| `pub enum` | 10 | `tween` 3, `stage` 2, `drawing` 2, `graphics` 1, `cbor` 1, `zttext` 1 |
+| Families of three or more numbered `pub const`s under one prefix | 22 | `graphics` 6, `hex_draw` 4, `gpu` 3, `hex_edge` 2, seven libraries with 1 |
+| Function-typed fields of a `pub struct` | 2 | `hex_draw`'s `DetailKind` |
+| Function-typed parameters of a `pub fn` | 21 | `zttext` 18, `hex_draw` 3 |
+| Interfaces | 0 | |
+
+Read by hand: `tween`'s `Curve` is a closed enum in a library with no function-typed
+parameter, so a game cannot bring an easing curve of its own; its `Shape { In, Out, InOut }`
+is closed by its nature.
+
+`hex_draw`'s `tests/04-details.loft` defines a lamp beside the library's four kinds and hangs
+it from the anchor a door offers.  Run with `loft test` on a scratch copy of the clone
+(`loft-libs-world` at `e704cbe`) with a debug build of the branch: 26 tests in 3 files passed,
+on the interpreter only.  The copy needed one change first: `hex_field.loft` wrote `f#next` on
+a `File` in four places, which the build refuses and names `f#after` for.  Whether the
+published `hex_field` holds that change was not checked.
+
+Not run: a cell that merges two buildings and hands the result back, and one that places a
+merged building inside a bigger one.  `hex_place`'s `hexcombine.loft` was read, not run, and
+the function that places one building inside another was not found.

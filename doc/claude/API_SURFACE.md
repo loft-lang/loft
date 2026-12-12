@@ -37,6 +37,7 @@ applied at the **named-API** level: F guards the *syntax*, this guards the
 | **S5** | **Names express intent, consistently; no implementation leak** | One spelling per concept (`_to_text` everywhere, never sometimes `_to_string`); the name predicts the behaviour (not C's `strcmp()==0`-means-equal). And an **implementation constraint must never name the API** — C's `creat` lost its `e` to a 6-char linker limit, permanently. |
 | **S6** | **No brittle setup, no hidden state** | A required `init()` before `use()`, a global one call sets and another reads, a constructor that returns a half-built-but-usable object — the user must reconstruct an unseen setup contract, and getting it wrong fails *silently*. |
 | **S7** | **Docs don't go stale** | A doc that's present and clean but describes behaviour the code no longer has is *silent-wrong* — the worst kind. Bind docs to code: examples run, referenced symbols resolve, rot-prone language is flagged. Spans the `.loft` API doc comments AND the HTML guide/comparison corpus. |
+| **S8** | **Extensible without editing the library** | A library that fixes its set of kinds, or that cannot take back what it made, sends its user to a copy or a fork: a game adds its own easing curve, its own detail on a building, a bigger building made of two, by changing code that is not its own. The library is extended through the form its own members use. |
 
 **S6 is the project's brittleness doctrine, with the user as the second deriver.**
 [GOALS_METHOD.md § "Don't tolerate re-derivation patterns"](GOALS_METHOD.md#dont-tolerate-re-derivation-patterns--engineer-the-class-away) defines brittleness
@@ -226,6 +227,27 @@ caller.
 travels together (a range, a point, a key with its nonce); an enum where a flag or a text
 selects a mode; an order in which the types alternate; and, where the signature stays, the
 library's own examples calling it with named arguments.
+
+**Extensible (S8).**  The bar has three parts, each built somewhere in the hex libraries:
+
+1. **Open kinds** — a consumer adds a member in the form the library's own members use.
+   `hex_draw`'s `DetailKind` is a name, a reach and two routines; its door, window, gable and
+   chimney are built through that struct, and so is a game's lamp.
+2. **Closed under combination** — what the library makes, it takes back: two buildings merged
+   are a building.  The combination states its law, as `hex_place` does:
+   `combine_cut(a, b) == combine_cut(b, a)`, and the edge two parts share is nobody's wall.
+3. **Nesting** — a combined thing is placed inside a bigger one, and is a member there like any
+   other.
+
+A set closed by its nature stays closed: `In`, `Out`, `InOut`; a key code.  So a count of
+closed sets names candidates, as `S4` does, and a reader decides each.
+
+| Item | What | Done when |
+|---|---|---|
+| **The extension census** | `api_lint.py` counts, for a target, its closed sets — a `pub enum`, a family of three or more numbered `pub const`s under one prefix — and its seams: a function-typed field of a `pub struct`, a function-typed parameter of a `pub fn`, an interface.  Printed, never gating. | each closed set of each library and of the stdlib is read once and is either marked closed by its nature, with the reason, or has a seam |
+| **The extension cells** | A library with kinds, a combination or a placing carries a test written as its consumer writes: the `pub` surface only.  It adds a kind of its own beside the library's, combines two results and hands the result back, places one inside another, and asserts the law the library states for each.  `hex_draw`'s `tests/04-details.loft` is the first, for part 1. | every seam the census counts has a cell; parts 2 and 3 have one in the hex libraries |
+| **The same-seam rule** | A library's own members go through the seam its consumer uses.  A private path for the built-in ones leaves the public one untested. | a `[review]` row in [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md) |
+| **The checklist row** | [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s API-surface block has no S8 row. | the row cites the census and the cells |
 
 ---
 
