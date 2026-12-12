@@ -9,7 +9,7 @@ Ruling `Q6` of [the comment rules](comments.md#rulings-the-owner-makes): a comme
 a blank line, a declaration — does the formatter take the blank line out?  This rule moves
 blank lines only, so nothing was built: the sites were counted from the source with the
 documentation reader's own rule (`src/lsp.rs::doc_block_above`), and that count was checked
-against `loft def` on four of them.  Measured on commit `2ad4dc439`.
+against `loft def` on four of them.  Measured on commit `5dc5ddbcf`.
 
 ## What the reader does now
 

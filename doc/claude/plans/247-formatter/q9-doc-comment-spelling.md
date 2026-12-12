@@ -8,7 +8,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 Ruling `Q9` of [the comment rules](comments.md#rulings-the-owner-makes): outside `default/`,
 is one of the two spellings the right one, and does anything enforce it?  Nothing was
 built: the blocks were counted from the source with the documentation reader's own rule,
-over this repo at commit `18afde9f4` and over the published libraries as they are checked
+over this repo at commit `c1c31eec1` and over the published libraries as they are checked
 out beside it (`loft-libs-core` `401c304`, `-game` `d381cb9`, `-graphics` `628ced6`,
 `-world` `e704cbe`), and the two readers were run on one probe package.
 

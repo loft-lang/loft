@@ -18,7 +18,7 @@ opt_non_sentinel::walk(code, fn(n: ir::Node) {
 — or is it broken one element per line, as rule 2 of the enum ruling would have it?  The
 alternatives were built on the variant that holds `Q1`–`Q4` and `Q10`, and run on every
 fourth file of the code that is not a test (88 files, 81,711 lines); how the code writes
-these by hand is counted over all 352 files.  Measured on the build of commit `2ad4dc439`.
+these by hand is counted over all 352 files.  Measured on the build of commit `5dc5ddbcf`.
 
 ## The alternatives
 

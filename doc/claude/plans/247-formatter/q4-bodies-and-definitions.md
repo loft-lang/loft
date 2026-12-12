@@ -9,7 +9,7 @@ Ruling `Q4` of [the validation pass](validation.md#rulings-the-owner-makes): the
 breaks every function body and every struct definition, so `fn dbl(x: integer) -> integer
 { x * 2 }` and `struct Pt { x: integer, y: integer }` take three and four lines.  The two
 rules the owner set for an enum definition were tried on both.  Measured on the build of
-commit `2ad4dc439`.
+commit `5dc5ddbcf`.
 
 **How it was measured.**  A run of one setting over all 1,364 files takes eight minutes, so
 the variant was run on a subset: every sixth file of the code that is not a test and every

@@ -41,8 +41,16 @@ split broke.
 
 ## The census — where the pass starts
 
-`scripts/fmt_census.py selfhost lib`, on the build of commit `aaba24624`: 591 files, 552
+`scripts/fmt_census.py selfhost lib`, on the build of commit `1c72c75a5`: 591 files, 552
 changed, 27,492 hunks.
+
+**The figures predate the rebase.**  The branch was rebased onto main `54e9fe880` on
+2026-12-12.  Every figure in this plan, the table below and the `Q` pages included, was
+counted before that, on a tree that held main as of `3a1ff6f65`; the commits the pages name
+are the same changes as the rebase left them.  On the rebased tree the census reads 634
+files, 582 changed, 30,903 hunks: main brought 43 files, and the fourteen classes keep their
+order.  No ruling rests on a figure that this moves; design.md's stage 0
+re-counts before any rule is built.
 
 | Hunks | Files | Class | What a read of it shows | Verdict |
 |---:|---:|---|---|---|

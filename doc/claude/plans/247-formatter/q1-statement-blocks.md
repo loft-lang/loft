@@ -8,7 +8,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 Ruling `Q1` of [the validation pass](validation.md#rulings-the-owner-makes): does
 `if k == 88 { break; }` stay on one line, or is it broken over three?  Each alternative was
 built as a variant of the formatter and run over the trees, and each premise the
-recommendation rested on was probed.  Measured on the build of commit `98c9862de`.
+recommendation rested on was probed.  Measured on the build of commit `e8c07697c`.
 
 ## The alternatives
 

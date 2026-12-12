@@ -8,7 +8,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 How the rulings `Q1`–`Q11`, the defects `D1`–`D10` and the statement half of the formatter
 are built.  It replaces the sketch of phase T in the [README](README.md): the probe that
 phase waited for has an answer, and the answer removes the new tree and the new layout
-engine from the plan.  Measured on commit `f852120e8`.
+engine from the plan.  Measured on commit `88f4cfcf4`.
 
 ## The invariant
 
