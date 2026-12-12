@@ -860,8 +860,14 @@ closure still read (heap-history.md D-heap-53).  The bind now moves the join
 (`Parser::bind_moves_owned_join`, `Function::is_join_moved`, image flag `join_moved`): the
 scope pass resets the subject temp and the default's holders behind the bind, the witness reads
 a mint, the `owned_refs` record keeps the owner, and the literal-buffer pairing skips the moved
-work-ref (`LOFT_NO_OWNED_JOIN_BIND`).  The port carries every clause, and loft#2698's
-temp-held view, which the port had lacked, with it.  Guard:
+work-ref (`LOFT_NO_OWNED_JOIN_BIND`).  A moved temp holds no store at any exit, so the exit
+sweep releases nothing for it (`Scopes::moved_join_vars`): without that, each kept a guarded
+drop hook, and the ten functions the move reached rose from 143/234 deciders (IR/bytecode) to
+more; with it they fall to 119/205.  A local an earlier bind left viewing a parameter keeps that
+view through the move (`Parser::earlier_views`), so it stays a witnessed mixed local and is never
+renamed onto the return buffer — renamed, its first bind's record was freed twice.  The port
+carries every clause, loft#2698's temp-held view and loft#2737's owned-join chain (the flag on
+`??`, the rebind clearing, the return leg), which it had lacked, with it.  Guard:
 `H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind`.
 
 ## P4 — callee summaries, conventions, and the reuse caches (R3, D4 A1)
