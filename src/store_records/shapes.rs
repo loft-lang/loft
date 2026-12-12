@@ -922,30 +922,7 @@ impl Run<'_> {
             self.data.def(self.d_nr).variables.tp(x).base(),
             crate::data::Type::Function(..)
         );
-        // A reassignment whose lowering stashes the old store and frees it after the value,
-        // unless the value names that store (`DisplacedFree::Stash`, `Run::reassign`).
-        let stash = self
-            .rebinds
-            .get(&(std::ptr::from_ref(node) as usize))
-            .is_some_and(|rb| {
-                rb.free == crate::bind_lowering::DisplacedFree::Stash
-                    && rb.arm != crate::bind_lowering::ReArm::KeyedNull
-            })
-            && !displaced_off();
-        // A plain stashed free (`ReBind::stash_distinct`) asks no question: it releases the
-        // old store even where the value names it.  A graph's node can stand for several stores
-        // (a loop's mints at one site), so the free of the node the value names is taken only
-        // where the value can be the old store: it reads `x`, or `x` names a store the records'
-        // own stashed free ended (`Run::stashed_free`, which tells a loop's stores apart).
-        let plain = stash
-            && self
-                .rebinds
-                .get(&(std::ptr::from_ref(node) as usize))
-                .is_some_and(|rb| rb.stash_distinct)
-            && (val.reads_var(x)
-                || Self::stores_of(&Self::pts(st, x))
-                    .iter()
-                    .any(|k| st.stores.get(k).is_some_and(|i| i.has(super::ENDED))));
+        let (stash, plain) = self.stashed_free_of(st, node, x, val);
         let xname = self.var_name(x);
         // What the records let `x` name: a graph never binds it to a node of a site they rule
         // out (the two analyses' reduced product; `LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips it).
@@ -1011,6 +988,28 @@ impl Run<'_> {
             }
             out
         });
+    }
+
+    /// Does the bind `node` (`x = val`) stash the old store and free it after the value
+    /// (`DisplacedFree::Stash`, `Run::reassign`), and is that free plain?  A free that tests
+    /// keeps the store where the value names it; a plain one (`ReBind::stash_distinct`) asks no
+    /// question.  A graph's node can stand for several stores (a loop's mints at one site), so
+    /// the plain free of the node the value names is taken only where the value can be the old
+    /// store: it reads `x`, or `x` names a store the records' own stashed free ended
+    /// (`Run::stashed_free`, which tells a loop's stores apart).
+    fn stashed_free_of(&self, st: &State, node: &Value, x: u16, val: &Value) -> (bool, bool) {
+        let rb = self.rebinds.get(&(std::ptr::from_ref(node) as usize));
+        let stash = rb.is_some_and(|rb| {
+            rb.free == crate::bind_lowering::DisplacedFree::Stash
+                && rb.arm != crate::bind_lowering::ReArm::KeyedNull
+        }) && !displaced_off();
+        let plain = stash
+            && rb.is_some_and(|rb| rb.stash_distinct)
+            && (val.reads_var(x)
+                || Self::stores_of(&Self::pts(st, x))
+                    .iter()
+                    .any(|k| st.stores.get(k).is_some_and(|i| i.has(super::ENDED))));
+        (stash, plain)
     }
 
     /// The target a bind gives its local in `g`: the store minted at the bind, the join's
