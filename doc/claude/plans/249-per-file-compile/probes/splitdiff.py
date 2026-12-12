@@ -47,6 +47,9 @@ def without_table(lines: list[str]) -> list[str]:
 
 
 def main() -> int:
+    if sys.argv[1:2] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if len(args) < 2:
         print(__doc__.strip(), file=sys.stderr)
