@@ -517,6 +517,12 @@ pub SET_MINT_UNLESS = 4;
 // written to `temps`.
 pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integer, ov: integer, f: ir::Function, temps: vector<integer>) -> integer {
   reads = scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov);
+  // `@FR-H-Move` — an owned-join `??` a bind took: its temps are reset behind the bind, so the
+  // store is the local's alone — a mint.
+  jt = coalesce_subject_temp(value, f);
+  if jt >= 0 && scope_fn::is_join_moved(f, jt) {
+    return if reads { SET_MINT_READING } else { SET_MINT };
+  }
   if held_by_compiler_temp(b, value, f) {
     return SET_OTHER;
   }
@@ -697,7 +703,7 @@ fn is_view_of_storage(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: 
 }
 
 // port: witness.rs fn held_by_compiler_temp
-fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boolean {
+pub fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boolean {
   u = scope_fn::unspan(value);
   match u {
     NdVar { n: r } => {

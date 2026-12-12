@@ -723,6 +723,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t77, "pattern_capture", t4);
     db.field(t77, "const_view", t4);
     db.field(t77, "made", t4);
+    db.field(t77, "join_moved", t4);
     let vec_viewed = db.vector(t0);
     db.field(t77, "viewed", vec_viewed);
     let vec_join_owners = db.vector(t0);

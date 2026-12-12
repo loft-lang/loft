@@ -850,6 +850,20 @@ witnessed-binding` (the alias); the slot matrix's sequence axis reaches the shap
 its new `co.y` row (`alt_<t>(p) ?? y`).  The static checker reports the first and third
 with the cure off; the second is a value defect it does not model.
 
+### Found by the `??` loop families (2026-12-12) — a bound owned join is a move
+
+`x = rk(i) ?? R { … }` binds a fresh value, so `@FR-H-Move` makes `x` its owner; the parser
+typed `x` as a view of the `??`'s temps instead, and only loft#2737's return leg read it as an
+owner.  On main both backends leaked at a rebind, lost a hook where a renamed return buffer was
+rebuilt over the record, ran a hook twice in a non-renamed loop, and freed a record a capturing
+closure still read (heap-history.md D-heap-53).  The bind now moves the join
+(`Parser::bind_moves_owned_join`, `Function::is_join_moved`, image flag `join_moved`): the
+scope pass resets the subject temp and the default's holders behind the bind, the witness reads
+a mint, the `owned_refs` record keeps the owner, and the literal-buffer pairing skips the moved
+work-ref (`LOFT_NO_OWNED_JOIN_BIND`).  The port carries every clause, and loft#2698's
+temp-held view, which the port had lacked, with it.  Guard:
+`H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind`.
+
 ## P4 — callee summaries, conventions, and the reuse caches (R3, D4 A1)
 
 P4 has its own doc: [p4-design.md](p4-design.md).

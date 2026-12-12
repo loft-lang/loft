@@ -11700,15 +11700,69 @@ use a separate collection or add after the loop"
             return;
         };
         let tp = self.vars.tp(v).clone();
-        let kept: Vec<u16> = tp
+        // A local an earlier bind left VIEWING a store it does not own (`x = alt(p) ?? p;
+        // x = alt(p) ?? P { … }`) is mixed: the moved store is its owner witness's to release
+        // (`@FR-O-Witness`), and its earlier views stay in its deps, so the return promotion
+        // never renames it onto the buffer every bind would have to build into.
+        let mut kept: Vec<u16> = tp
             .depend()
             .into_iter()
             .filter(|d| !temps.contains(d))
             .collect();
+        for d in self
+            .earlier_views
+            .get(&(self.first_pass, self.context, v))
+            .cloned()
+            .unwrap_or_default()
+        {
+            if !kept.contains(&d) {
+                kept.push(d);
+            }
+        }
         self.vars
             .set_type(v, tp.with_deps(&crate::data::Deps::frame(kept)));
         for t in temps {
             self.vars.set_join_moved(t);
+        }
+    }
+
+    /// Record the stores this bind left a local viewing that it does not own — an argument, a
+    /// user's local, a `??` temp that kept its store, an arm-lift copy — for a later moved bind
+    /// of the same local to keep (`bind_moves_owned_join`).  A call's work-ref the local adopted
+    /// is its own store, and a moved join's temps were reset behind the bind: neither is kept.
+    fn note_earlier_views(&mut self, code: &Value) {
+        let Value::Set(v, _) = code.unspan() else {
+            return;
+        };
+        let v = *v;
+        if v >= self.vars.count() || self.vars.is_compiler_generated(v) {
+            return;
+        }
+        let views: Vec<u16> = self
+            .vars
+            .tp(v)
+            .depend()
+            .into_iter()
+            .filter(|&d| {
+                d != u16::MAX
+                    && d < self.vars.count()
+                    && (self.vars.is_argument(d)
+                        || !self.vars.is_compiler_generated(d)
+                        || self.vars.name(d).starts_with("__lift_")
+                        || (self.vars.name(d).starts_with("__ncc_") && !self.vars.is_join_moved(d)))
+            })
+            .collect();
+        if views.is_empty() {
+            return;
+        }
+        let seen = self
+            .earlier_views
+            .entry((self.first_pass, self.context, v))
+            .or_default();
+        for d in views {
+            if !seen.contains(&d) {
+                seen.push(d);
+            }
         }
     }
 
@@ -11741,6 +11795,7 @@ use a separate collection or add after the loop"
         let at = *self.lexer.peek_pos();
         let tp = self.parse_assign_inner(code);
         self.bind_moves_owned_join(code);
+        self.note_earlier_views(code);
         // `@FR-H-Move` — a `??` whose join borrows nothing makes its local an owner only when
         // it is that local's ONLY binding.  A local bound again (`x = mk(3); x = f() ?? d`,
         // `x = f() ?? d; x = mk(5)`, a loop's `x = f(x) ?? d` handing its store to the next

@@ -255,6 +255,9 @@ pub struct Variable {
   pub const_view: boolean,
   // C23-R7 — the compiler made it (`Function::made`): a variable read back keeps its kind
   pub made: boolean,
+  // `@FR-H-Move` — an owned-join `??` temp a bind took (`Function::is_join_moved`): the bind
+  // moves its store into the local; read by the scope pass, so the loft port reads it
+  pub join_moved: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   pub viewed: vector<integer>,

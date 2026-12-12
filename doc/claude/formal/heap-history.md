@@ -2741,6 +2741,30 @@ channel (`m55,55,V56,56` here, `m55,55,V56,56,56` with the witness disabled), wh
 bisect this family on: the loft#1336 guard only reports as a hang, and a control that can only
 time out cannot say which tree moved.
 
+### D-heap-53 — OPENED AND CLOSED (2026-12-12, @PLN239 P3): a local bound to an owned coalesce was a view of its temps
+
+- **Violates:** (H-Move) — a FRESH value placed where it is produced moves there, and a `??`
+  whose every arm is fresh (a call's answer, a literal, an owned call) is one.  So
+  `x = rk(i) ?? R { … }` makes `x` the record's one owner: a rebind of `x` releases it, a
+  `return` hands it out, the frame releases what `x` holds last.
+- **Where:** the parser typed such a binding as a VIEW of the `??`'s subject temp `__ncc_N`
+  (`set_owned_join` marks the temp, loft#2737), and only the `return` leg read it as an owner.
+  Everywhere else the temp kept the store: a rebind of `x` released nothing; a returned local
+  renamed onto the return buffer was rebuilt in place over a record without its hook; a temp and
+  the binding both ran a hook; a closure capturing `x` read a record the temp had freed.
+- **Effect:** measured on main d80d3f343c, a 25-shape matrix (the subject a record or an enum;
+  the default a literal, a unit variant, an owned call, a nested `??`; the rebind after a nested
+  `return`, in a loop, in an `if` block; read by a `return`, a field, a capturing closure):
+  **12 shapes wrong on both backends** — leaks (up to 14 stores in one run), lost hooks, a hook
+  run twice, and a use after free (the closure), none with a diagnostic.
+- **Closed:** the bind MOVES the join into the local (`Parser::bind_moves_owned_join`): the
+  binding's deps lose the temps, which are marked `Function::is_join_moved`.  The scope pass
+  resets the subject temp and the temps holding the defaults behind the bind (`moved_temps`), the
+  owner witness reads the bind as a mint, the `owned_refs` record keeps the local an owner, and
+  the literal-buffer pairing skips a work-ref the bind took.  Switch
+  `LOFT_NO_OWNED_JOIN_BIND=1`.  After: 25 of 25 on both backends.  Guard: the suite cell
+  `heap/H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind`.
+
 ### D-heap-52 — OPENED AND CLOSED (2026-10-30, @PLN91 1b-reference.md E-1): the interpreter named a vector root at two positions
 
 `(H-ClearRelease)` reads the vector a store-root clear releases from the `main_vector<T>`
