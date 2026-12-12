@@ -1572,6 +1572,9 @@ pub struct Parser {
     /// `@FR-F-Bound` — the per-round check of a `#bound` loop (`Parser::loop_bound_check`),
     /// which the loop takes before its header and puts at the start of its body.
     pub(crate) loop_round: Option<Value>,
+    /// The position of the `for` or `while` keyword `parse_for` or `parse_while` was entered
+    /// after: where the loop's marker is kept and its diagnostics point.
+    pub(crate) loop_keyword_pos: Option<crate::lexer::Position>,
     /// every (for_source, lib_source, ImportSpec) pair that
     /// `apply_pending_imports` applied during this parse pass.  Retained so
     /// that `resolve_deferred_unknowns` can re-apply them with overwrite
@@ -2778,6 +2781,7 @@ impl Parser {
             routine_marks_at: None,
             pending_loop_mark: None,
             loop_round: None,
+            loop_keyword_pos: None,
             applied_imports: Vec::new(),
             width_decided: std::collections::BTreeSet::new(),
             machine_types: false,

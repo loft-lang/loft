@@ -5524,6 +5524,8 @@ use #count instead"
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_for(&mut self, code: &mut Value) {
         let round = self.loop_round.take();
+        // The loop's keyword, where its marker is kept (`expression_inner`).
+        let for_pos = self.loop_keyword_pos.take().unwrap_or(*self.lexer.pos());
         // P235: tuple destructure — `for (a, b, ...) in items { ... }`.
         // Parse the parenthesised name list now; later (after the iter
         // type is known) we synthesize a temp loop var and prepend
@@ -5612,9 +5614,9 @@ use #count instead"
                 in_type = inner.base().clone();
             }
             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
-            // @PLN244 step 1 — a `for` with no end of its own: an open range, a program's own
-            // iterator, a generator (the coding standard's census).
-            if !self.first_pass && !self.default && crate::cs_census::on() {
+            // `@FR-F-Ends` — a `for` with no end of its own: an open range, a program's own
+            // iterator, a generator.  It says what ends it (and the census counts it).
+            if !self.first_pass && !self.default {
                 // A range is typed as an iterator too: only a call of the program's own
                 // generator is one.
                 let own_call = matches!(expr.unspan(), Value::Call(d, _)
@@ -5630,9 +5632,7 @@ use #count instead"
                     _ => None,
                 };
                 if let Some(kind) = kind {
-                    let line = self.lexer.pos().line;
-                    let detail = self.loop_mark_detail(line);
-                    crate::cs_census::note(&mut self.data, kind, self.context, line, detail);
+                    self.check_loop_end(kind, &for_pos);
                 }
             }
             let iterable_fact = std::mem::take(&mut self.operand_fact);

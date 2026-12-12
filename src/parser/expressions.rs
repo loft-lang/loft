@@ -1469,10 +1469,12 @@ impl Parser {
                 .push(crate::data::LoopMark { at: expr_pos, kind });
         }
         if self.lexer.has_token("for") {
+            self.loop_keyword_pos = Some(expr_pos);
             self.parse_for(val);
             Self::add_bound_before(val, bound_before);
             Type::Void
         } else if self.lexer.has_token("while") {
+            self.loop_keyword_pos = Some(expr_pos);
             self.parse_while(val);
             Self::add_bound_before(val, bound_before);
             Type::Void
@@ -1863,6 +1865,7 @@ impl Parser {
 
     pub(crate) fn parse_while(&mut self, code: &mut Value) {
         let round = self.loop_round.take();
+        let keyword_pos = self.loop_keyword_pos.take().unwrap_or(*self.lexer.pos());
         // @PLN86 3.1 — the `while`'s position, taken before the condition so an
         // unbounded-loop diagnostic points at the `while` itself.
         let while_pos = *self.lexer.peek_pos();
@@ -1881,15 +1884,15 @@ impl Parser {
             diagnostic!(self.lexer, Level::Error, "Expected condition after 'while'");
             return;
         }
-        // @PLN244 step 1 — a `while` has no end of its own (the coding standard's census).
-        if !self.first_pass && !self.default && crate::cs_census::on() {
+        // `@FR-F-Ends` — a `while` has no end of its own: it says what ends it (and the
+        // coding standard's census counts it).
+        if !self.first_pass {
             let kind = if matches!(cond.unspan(), Value::Boolean(true)) {
                 "while-true"
             } else {
                 "while"
             };
-            let detail = self.loop_mark_detail(while_pos.line);
-            crate::cs_census::note(&mut self.data, kind, self.context, while_pos.line, detail);
+            self.check_loop_end(kind, &keyword_pos);
         }
         // @PLN86 3.1 — keep the raw condition (pass 2 only) to check for a
         // decreasing variant once the body is parsed; the bound check needs both.

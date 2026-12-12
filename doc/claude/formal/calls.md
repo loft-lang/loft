@@ -482,6 +482,14 @@ DESIGN_DECISIONS.md @C123.
               anything but a function; a loop marker before anything but a `for` or a
               `while`; an unknown word after a `#` at a statement's start.
 
+  (F-Ends)    a LOOP WITH NO END OF ITS OWN — a `while`, a `for` over an open range, over
+              the program's own iterator or over its own generator — says what ends it:
+              one with none of `#ends`, `#bound`, `#endless` (F-Mark) is warned
+              (`loop-without-end`, @C199).  A `for` over a closed range or a collection
+              ends of its own.  It gates under deny-warnings; the standard library and a
+              package whose floor predates the coding standard are not measured, as
+              (F-Long).
+
   (F-Bound)   `#bound e` above a loop is CHECKED (@C199): `e`, an integer, is read once,
               before the loop's header, and a round is counted each time the body is
               entered — a `continue` ends a counted round, the test that ends a `while` is

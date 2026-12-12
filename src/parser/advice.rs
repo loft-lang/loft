@@ -180,6 +180,55 @@ impl Parser {
         });
     }
 
+    /// `@FR-F-Ends` (@C199) — a loop with no end of its own says what ends it: a `while`, a
+    /// `for` over an open range, over the program's own iterator or its own generator, with
+    /// none of `#ends`, `#bound`, `#endless` on the line above, is warned (`loop-without-end`).
+    /// `kind` is the census's name for the loop ([`crate::cs_census`]); `at` the loop's
+    /// keyword, which is where its marker is kept.  Also notes the site for the census.
+    pub(super) fn check_loop_end(&mut self, kind: &'static str, at: &crate::lexer::Position) {
+        if self.first_pass || self.default || self.context == u32::MAX {
+            return;
+        }
+        let detail = self.loop_mark_detail(at.line);
+        let marked = !detail.is_empty();
+        if crate::cs_census::on() {
+            crate::cs_census::note(&mut self.data, kind, self.context, at.line, detail);
+        }
+        if marked
+            || !crate::cs_census::loop_without_end_warned()
+            || !crate::cs_census::package_meets_standard(at.file.as_str())
+        {
+            return;
+        }
+        let what = match kind {
+            "for-open-range" => "this `for` over an open range",
+            "for-iterator" => "this `for` over the program's own iterator",
+            "for-generator" => "this `for` over the program's own generator",
+            _ => "this `while`",
+        };
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "loop-without-end",
+            "{what} has no end of its own and does not say what ends it"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: "write on the line above it `#ends \"<what ends it>\"`, `#bound <most \
+                    rounds>` or `#endless \"<why it runs on>\"`"
+                .to_string(),
+            condition: Some(
+                "a reason a reader can check: the variable that reaches its limit, the input \
+                 that runs out"
+                    .to_string(),
+            ),
+            edit: None,
+            concept: "loops",
+            concept_ref: "@F16",
+        });
+    }
+
     /// The coding standard's bar on a routine's length (`@FR-F-Long`, @C199): one over
     /// [`crate::cs_census::LONG_ROUTINE`] lines says why it is one routine with `#long`, and a
     /// `#long` on one within the bar says what does not hold.  Both are warnings, as the

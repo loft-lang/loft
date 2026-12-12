@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""@PLN244 step 3b — mark every loop the `loop-without-end` warning names (`@FR-F-Ends`).
+
+    loop_mark_sweep.py LOFT ROOT… [--apply] [--reason TEXT] [--jobs N]
+
+Compiles every `.loft` file under each ROOT with `loft --check`, from its package root (the
+nearest directory with a `loft.toml`, else the file's own), as `cs_census_run.sh` does; a file
+under `tests/` is compiled too, as an entry that pulls its package in.  Every
+`warning[loop-without-end]` is kept once, by its position.  Without `--apply` it lists them;
+with it, it writes `#ends "<reason>"` (default `inherited`: a reason nobody has written yet, and
+a grep for the ones still owed) on a line of its own above each loop, at the loop's
+indentation.  A loop that does not start its line takes the marker before its keyword, on the
+same line, and is listed so a reader can move it.
+
+The warning decides what is marked, not a text search: a package whose `loft` floor predates
+the coding standard is not warned, and a marker there would break that floor's users.
+
+Compiling writes caches beside a package: run it on COPIES of other projects' trees.
+"""
+import argparse
+import concurrent.futures
+import os
+import re
+import subprocess
+import sys
+
+WARN = re.compile(r"warning\[loop-without-end\]")
+AT = re.compile(r"^\s*--> (.+):(\d+):(\d+)\s*$")
+
+
+def package_root(f):
+    d = os.path.dirname(f)
+    while d != "/" and not os.path.exists(os.path.join(d, "loft.toml")):
+        d = os.path.dirname(d)
+    return os.path.dirname(f) if d == "/" else d
+
+
+def sources(roots):
+    for root in roots:
+        for dirpath, dirs, files in os.walk(root):
+            dirs[:] = [x for x in dirs if x not in (".loft", "native-auto", "target", ".git")]
+            for name in files:
+                if name.endswith(".loft"):
+                    yield os.path.realpath(os.path.join(dirpath, name))
+
+
+def check(loft, f):
+    env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="120")
+    try:
+        out = subprocess.run([loft, "--check", f], cwd=package_root(f), env=env,
+                             capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return []
+    lines = (out.stdout + out.stderr).splitlines()
+    found = []
+    for i, line in enumerate(lines):
+        if WARN.search(line):
+            for nxt in lines[i + 1:i + 4]:
+                m = AT.match(nxt)
+                if m:
+                    found.append((os.path.realpath(m.group(1)), int(m.group(2)), int(m.group(3))))
+                    break
+    return found
+
+
+def apply(sites, reason):
+    by_file = {}
+    for f, line, col in sites:
+        by_file.setdefault(f, set()).add((line, col))
+    inline = []
+    for f, at in sorted(by_file.items()):
+        text = open(f, encoding="utf-8").read().split("\n")
+        for line, col in sorted(at, reverse=True):
+            src = text[line - 1]
+            before = src[:col - 1]
+            marker = f'#ends "{reason}"'
+            if before.strip() == "":
+                text.insert(line - 1, before + marker)
+            else:
+                text[line - 1] = before + marker + " " + src[col - 1:]
+                inline.append(f"{f}:{line}")
+        open(f, "w", encoding="utf-8").write("\n".join(text))
+    return inline
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("loft")
+    ap.add_argument("roots", nargs="+")
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--reason", default="inherited")
+    ap.add_argument("--jobs", type=int, default=6)
+    o = ap.parse_args()
+    o.loft = os.path.realpath(o.loft)
+    files = sorted(set(sources(o.roots)))
+    sites = set()
+    with concurrent.futures.ThreadPoolExecutor(o.jobs) as ex:
+        for found in ex.map(lambda f: check(o.loft, f), files):
+            sites.update(found)
+    roots = [os.path.realpath(r) + "/" for r in o.roots]
+    sites = sorted(s for s in sites if any(s[0].startswith(r) for r in roots))
+    for f, line, col in sites:
+        print(f"{f}:{line}:{col}")
+    print(f"{len(sites)} unmarked loop(s) in {len({s[0] for s in sites})} file(s), "
+          f"{len(files)} file(s) compiled", file=sys.stderr)
+    if o.apply:
+        for at in apply(sites, o.reason):
+            print(f"inline: {at}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
