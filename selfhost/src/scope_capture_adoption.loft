@@ -344,7 +344,7 @@ fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: 
         local = g.locals[i]!;
         record = g.records[i]!;
         a = g.attrs[i]!;
-        c = scope_fn::var(f, scope_capture_builds::capture_name(b, record, a));
+        c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
         stays = !record_store_leaves_frame(s, b, f, local) && !scope_fn::has(delivered, local);
         borrows = c >= 0 && scope_fn::has(builds.reassigned_after_build, c)
           && scope_fn::has(builds.join_bound_builds, local * 65536 + c)
@@ -437,7 +437,7 @@ pub fn shared_slot_keeps_frame_release(s: scope_scan::Scopes, b: ir::Bundle, f: 
       continue;
     }
     for i in 0..len(g.locals) {
-      at = scope_capture_builds::capture_name(b, g.records[i]!, g.attrs[i]!);
+      at = scope_capture_builds::capture_name(b, f, g.records[i]!, g.attrs[i]!);
       av = scope_fn::var(f, at);
       if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
         return true;
@@ -523,7 +523,8 @@ fn vector_param_with_owner_slot(b: ir::Bundle, f: ir::Function, record: integer,
   if !has_own {
     return false;
   }
-  v = scope_fn::var(f, nm);
+  // (The local the slot holds in this frame: a frame's own slot is named for it, loft#2886.)
+  v = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
   v >= 0 && scope_fn::is_argument(f, v) && (scope_fn::base(opt_names::peel_link(scope_fn::tp(f, v))) is TyVector)
 }
 
@@ -1315,7 +1316,7 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
     }
     locals: vector<integer> = [];
     for o in owners {
-      at = scope_capture_builds::capture_name(b, g.records[o]!, g.attrs[o]!);
+      at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
       av = scope_fn::var(f, at);
       if at == nm || (arg_name != "" && arg_name == at) || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
         locals += [g.locals[o]!];
@@ -1344,7 +1345,7 @@ pub fn per_run_capture_owners(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   for g in groups {
     matched: vector<integer> = [];
     for o in 0..len(g.locals) {
-      at = scope_capture_builds::capture_name(b, g.records[o]!, g.attrs[o]!);
+      at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
       av = scope_fn::var(f, at);
       if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
         matched += [g.locals[o]!, g.records[o]!, g.attrs[o]!];
@@ -1359,7 +1360,7 @@ pub fn per_run_capture_owners(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   u_attrs: vector<integer> = [];
   for g in groups {
     for o in 0..len(g.locals) {
-      at = scope_capture_builds::capture_name(b, g.records[o]!, g.attrs[o]!);
+      at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
       av = scope_fn::var(f, at);
       if at == nm || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
         u_locals += [g.locals[o]!];
@@ -1421,7 +1422,7 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
         continue;
       }
       if united {
-        nm = scope_capture_builds::capture_name(b, record, a);
+        nm = scope_capture_builds::capture_name(b, f, record, a);
         hit = false;
         for p in scope_scan::list_of(builds.adopted, v) {
           if scope_fn::name(f, p / 65536) == nm {
@@ -1472,7 +1473,7 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
 // `(NONE, record_local << 16 | a)` that groups with nothing; as `capture * 2^32 + second`.
 fn adopted_store_key(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record_local: integer, record: integer, a: integer) -> integer {
   unique = scope_fn::NONE * 4294967296 + record_local * 65536 + a % 65536;
-  capture = scope_fn::var(f, scope_capture_builds::capture_name(b, record, a));
+  capture = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
   if capture < 0 || (scope_fn::has(builds.rebuilt_in_loop, capture) && env_variable("LOFT_NO_LOOP_CAPTURE_GROUP") != null) {
     return unique;
   }
@@ -2014,7 +2015,7 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   if scope_fn::has(builds.pass_confined, record) {
     return false;
   }
-  v = scope_fn::var(f, scope_capture_builds::capture_name(b, record, a));
+  v = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
   if v < 0 || scope_fn::is_argument(f, v) {
     return false;
   }
@@ -2075,9 +2076,9 @@ fn frame_owns_capture_store(f: ir::Function, start: integer) -> boolean {
 // the record's OWNER slot (the record borrows `c` but the frame's holder of it is handed over).
 pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record: integer, c: integer) -> boolean {
   nm = scope_fn::name(f, c);
-  a = scope_capture_builds::attr(b, record, nm);
+  a = scope_capture_builds::capture_slot(b, f, record, nm);
   w = scope_fn::owner_witness(f, c);
-  a >= 0 && scope_capture_builds::attr(b, record, "{nm}__own") >= 0
+  a >= 0 && scope_capture_builds::capture_slot(b, f, record, "{nm}__own") >= 0
     && ((w >= 0 && w != scope_fn::NONE) || len(join_arm_holders(f, builds, c)) > 0)
     && !record_adopts_capture(b, f, builds, record, a)
 }

@@ -483,7 +483,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         fr = e.closure_rec;
         for fa in el::def(e, fr).attributes {
           if (fa.typedef[0] ?? ir::TyVoid) == ir::TyUnknown { n: 0 } {
-            orig_nm = if own_ld >= 0 && fa.name.ends_with("__{own_ld}") { fa.name[0..len(fa.name) - len("__{own_ld}")] } else { fa.name };
+            own_fr = if own_ld >= 0 { el::lambda_frame(e, own_ld) } else { -1 };
+            orig_nm = if own_ld >= 0 && fa.name.ends_with("__{own_ld}") { fa.name[0..len(fa.name) - len("__{own_ld}")] } else if own_fr >= 0 && fa.name.starts_with("f{own_fr}__") { fa.name[len("f{own_fr}__")..] } else { fa.name };
             fcv = el_vars::var(vars, orig_nm);
             foc: el::Capture? = null;
             for sc in saved_caps {
@@ -508,6 +509,10 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.context = ctx;
       e.type_vars = tvs;
       d = if key == "" { -1 } else { el::made_nr(e, key) };
+      // (`@FR-L-CapOwn`, loft#2886: the frame the lambda is written in, `lambda_frames`.)
+      if e.first_pass && d >= 0 && el::lambda_frame(e, d) < 0 {
+        e.lambda_frames += [el::LambdaFrame { lambda: d, frame: ctx }];
+      }
       if d < 0 {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1048,6 +1053,11 @@ fn forward_capture(e: el::El, vars: el_vars::Vars, c: text) -> boolean {
 pub fn capture_slot(e: el::El, lambda: integer, rd: integer, name: text) -> text {
   if lambda >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "{name}__{lambda}") >= 0 {
     return "{name}__{lambda}";
+  }
+  // `@FR-L-CapOwn` (loft#2886): a frame's own slot of a union record, `f<frame>__<name>`.
+  fr = if lambda >= 0 { el::lambda_frame(e, lambda) } else { -1 };
+  if fr >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "f{fr}__{name}") >= 0 {
+    return "f{fr}__{name}";
   }
   name
 }

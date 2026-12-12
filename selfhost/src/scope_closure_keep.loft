@@ -561,7 +561,7 @@ fn capture_set_in(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, lp:
     if !old && !scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
       continue;
     }
-    c = scope_fn::var(f, scope_capture_builds::capture_name(b, record, a));
+    c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
     if c < 0 {
       continue;
     }
@@ -1369,7 +1369,7 @@ fn owned_capture_pair(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, r: 
     _ => return []
   };
   xm = scope_scan::mapped(s, x);
-  a = scope_capture_builds::attr(b, record, scope_fn::name(f, xm));
+  a = scope_capture_builds::capture_slot(b, f, record, scope_fn::name(f, xm));
   if a < 0 {
     return [];
   }

@@ -516,7 +516,7 @@ impl Scopes<'_> {
             return None;
         };
         let x = *self.var_mapping.get(&x).unwrap_or(&x);
-        let a = data.attr(*record, function.name(x));
+        let a = super::capture_builds::capture_slot(data, function, *record, function.name(x));
         if a == usize::MAX {
             return None;
         }
@@ -1839,7 +1839,7 @@ impl ConfinementWalk {
                 return false;
             }
             let c = function.var(crate::variables::VarName::written(
-                &super::capture_builds::capture_name(data, record, a),
+                &super::capture_builds::capture_name(data, function, record, a),
             ));
             c != u16::MAX
                 && self.sets.get(&c).is_some_and(|ids| {

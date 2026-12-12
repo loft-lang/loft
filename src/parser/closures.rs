@@ -1030,9 +1030,16 @@ impl Parser {
     }
 
     /// Add closure record `from`'s attributes — lambda `lambda`'s captures — to `into` by name.
-    /// A name `into` already holds as another type gets an attribute of its own for this
-    /// lambda, `<name>__<lambda>`, recorded in [`Self::capture_alias`].
+    ///
+    /// loft#2886, `@FR-L-CapOwn` — a slot belongs to ONE frame, the function whose body builds
+    /// the record: whether a capture is owned or borrowed is that frame's verdict, and the
+    /// record's one cascade reads it per slot.  So a name `into` already holds for another
+    /// frame gets a slot of its own, `f<frame>__<name>` ([`crate::scopes::capture_slot`] finds
+    /// it from the frame); lambdas of one frame share the name's slot.  A name `into` holds as
+    /// another type in the same frame gets `<name>__<lambda>`.  Both are recorded in
+    /// [`Self::capture_alias`].
     pub(super) fn merge_closure_attrs(&mut self, into: u32, from: u32, lambda: u32) {
+        let frame = self.lambda_frames.get(&lambda).copied().unwrap_or(u32::MAX);
         let attrs: Vec<(String, Type, bool)> = self
             .data
             .def(from)
@@ -1042,8 +1049,26 @@ impl Parser {
             .collect();
         for (name, tp, value_const) in attrs {
             let at = self.data.attr(into, &name);
+            let other_frame = at != usize::MAX
+                && crate::keys::frame_capture_slots()
+                && frame != u32::MAX
+                && self
+                    .union_slot_frames
+                    .get(&(into, name.clone()))
+                    .is_some_and(|f| *f != frame);
+            let framed = format!("f{frame}__{name}");
             let slot = if at == usize::MAX {
                 name.clone()
+            } else if other_frame {
+                let fa = self.data.attr(into, &framed);
+                if fa != usize::MAX && self.data.attr_type(into, fa) == tp {
+                    self.capture_alias.insert((lambda, name.clone()), framed);
+                    continue;
+                }
+                let alias = if fa == usize::MAX { framed } else { format!("{name}__{lambda}") };
+                self.capture_alias
+                    .insert((lambda, name.clone()), alias.clone());
+                alias
             } else if self.data.attr_type(into, at) == tp {
                 continue;
             } else {
@@ -1052,6 +1077,7 @@ impl Parser {
                     .insert((lambda, name.clone()), alias.clone());
                 alias
             };
+            self.union_slot_frames.insert((into, slot.clone()), frame);
             let at = self.data.add_attribute(&mut self.lexer, into, &slot, tp);
             self.data.definitions[into as usize].attributes[at].value_const = value_const;
             if let Some(shared) = self

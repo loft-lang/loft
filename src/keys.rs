@@ -3743,6 +3743,15 @@ pub fn field_write_release() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_FIELD_WRITE_RELEASE"))
 }
 
+/// loft#2886, `@FR-L-CapOwn` — does a fn field's union closure record give each frame that
+/// writes a lambda into the field slots of its own?  `LOFT_NO_FRAME_CAPTURE_SLOTS=1` shares a
+/// slot by name across frames: one frame's borrow verdict then holds for every frame, and a
+/// local the other frame owns leaks or is read after its release.
+#[must_use]
+pub fn frame_capture_slots() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_CAPTURE_SLOTS").is_some())
+}
+
 /// loft#2885, `@FR-L-CapOwn` — does a closure record built in a fn field of a struct the frame
 /// hands to a call BORROW its captures?  `LOFT_NO_HANDED_HOST_BORROW=1` lets it adopt them: the
 /// callee that writes the field again then frees a store the frame still reads.
