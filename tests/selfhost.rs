@@ -147,7 +147,7 @@ fn binary_key(h: &mut impl std::hash::Hasher) {
 /// one test build it while the others wait, and a `READY` mark says it is whole.
 fn built_once(dir: PathBuf, build: impl FnOnce(&std::path::Path)) -> PathBuf {
     let lock = fa::open_with(
-        dir.with_extension("lock"),
+        fa::with_extension(&dir, "lock"),
         std::fs::OpenOptions::new()
             .create(true)
             .write(true)

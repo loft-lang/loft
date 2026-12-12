@@ -196,7 +196,6 @@ impl Parser {
         self.lambda_counters.clear();
         self.fn_lambdas.clear();
         self.parse_file();
-        crate::timeout::checkpoint_phase("parse/deferred-unknowns");
         self.resolve_deferred_unknowns();
         // H5 — two-pass name-stability contract: snapshot every def's attribute
         // count at the end of pass 1.  `data.reset()` between passes preserves
@@ -227,7 +226,6 @@ impl Parser {
         // worker" only fills as pass 1 reaches each par site.  Promote those here, so
         // the boxing lands before `reserve_late_return_buffers` hands the now-heap
         // return its `__retbuf` and before the H5 snapshot counts attributes.
-        crate::timeout::checkpoint_phase("parse/between-passes");
         self.between_passes();
         let pass1_attr_counts: Vec<usize> = (0..self.data.definitions.len())
             .map(|d| self.data.attributes(d as u32))
@@ -626,7 +624,6 @@ impl Parser {
         self.store_handoffs.clear();
         Self::load_main_file(&mut self.lexer, filename, content);
         self.parse_file();
-        crate::timeout::checkpoint_phase("parse/deferred-unknowns");
         self.resolve_deferred_unknowns();
     }
 
@@ -1039,6 +1036,7 @@ impl Parser {
     }
 
     pub(super) fn between_passes(&mut self) {
+        crate::timeout::checkpoint_phase("parse/between-passes");
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
         self.record_deferred_lambda_fields();
@@ -1919,6 +1917,7 @@ impl Parser {
     /// Stubs that remain unresolved after this reconciliation surface as
     /// the original "Undefined type" error at the stored `Position`.
     pub(super) fn resolve_deferred_unknowns(&mut self) {
+        crate::timeout::checkpoint_phase("parse/deferred-unknowns");
         // loft#1023 — every template body now exists for this pass, so any monomorph
         // derived from a PASS-1 body can be derived again from the real one.  Empty (and
         // so a no-op) on the first pass, which records nothing.
