@@ -424,7 +424,7 @@ pub operator next(self: Pairs) -> vector<integer>? {
 }
 fn run() -> text {
     st = \"\";
-    for b in Flip { n: 0, max: 4 } { st += \"{b},\"; }
+    #ends \"Flip runs out\" for b in Flip { n: 0, max: 4 } { st += \"{b},\"; }
     co = [for b in Flip { n: 0, max: 2 } { b }];
     fm = \"{for b in Flip { n: 0, max: 2 } { b }}\";
     pv = [for p in Pairs { n: 0, max: 3 } { len(p) + p[1] }];
@@ -522,7 +522,7 @@ fn run() -> integer {
     m.value = 20;
     cur: Node? = a;
     total = 0;
-    while cur != null {
+    #ends \"cur != null stops holding\" while cur != null {
         total = total + cur.value;
         cur = cur.next;
     }

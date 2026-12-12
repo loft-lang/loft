@@ -58,7 +58,7 @@ fn main() {
     if !reload {
       for hi in 0..n { ch += [Rec { id: hi, n: hi % 97, label: "label-{hi}-xxxxxxxx" }] }
       for hd in keep..n { ch[hd] = null }
-      store_reclaim(ch);
+      _ = store_reclaim(ch);
       if !store_persist_copy(ch, path) { println("FAIL bind"); return }
     } else if !store_load(ch, path) { println("FAIL load"); return }
     s = 0; c = 0;
@@ -73,7 +73,7 @@ fn main() {
     if !reload {
       for si in 0..n { cs += [Rec { id: si, n: si % 97, label: "label-{si}-xxxxxxxx" }] }
       for sd in keep..n { cs[sd] = null }
-      store_reclaim(cs);
+      _ = store_reclaim(cs);
       if !store_persist_copy(cs, path) { println("FAIL bind"); return }
     } else if !store_load(cs, path) { println("FAIL load"); return }
     s = 0; c = 0;
@@ -100,7 +100,7 @@ fn main() {
       // takes them, so compaction rightly declines and the cell would prove
       // nothing.  Keeping every fifth leaves inner 80%.
       for id2 in 0..(n * 4) { if id2 % 5 != 0 { ci[id2, id2] = null } }
-      store_reclaim(ci);
+      _ = store_reclaim(ci);
       if !store_persist_copy(ci, path) { println("FAIL bind"); return }
     } else if !store_load(ci, path) { println("FAIL load"); return }
     s = 0; c = 0;
@@ -151,7 +151,7 @@ fn main() {
         cn += [Holder { id: ni, name: "holder-{ni}", parts: ps }];
       }
       for nd in keep..n { cn[nd] = null }
-      store_reclaim(cn);
+      _ = store_reclaim(cn);
       if !store_persist_copy(cn, path) { println("FAIL bind"); return }
     } else if !store_load(cn, path) { println("FAIL load"); return }
     s = 0; c = 0;

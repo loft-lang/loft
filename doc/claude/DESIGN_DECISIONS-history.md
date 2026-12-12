@@ -5441,3 +5441,18 @@ frame (the cleanup block @C80 refuses, and a cost on the plain path); a process 
 `fork` on Windows or wasm, and no help for a driver fault inside a running program); the
 release at the abandoned call's end, recorded as teardown.  Ruled 2026-12-10 (owner): the last,
 for the two store sweeps; the hold table's per-call cost stays @PLN239 P8's.
+
+## C200 — The exit code names the phase that stopped the run; several outcomes give the most severe
+
+The question (owner, 2026-12-12): should loft's exit codes say which error stopped a run?
+Measured 2026-12-12 on b39c597468: a parse error, a type error, a failed `assert` and a failed
+`#test` all exited 1 on both backends; usage errors exited 2, a panic 101, a timeout 124.  The
+self-hosted gate's holdout list then held 185 programs whose two halves both read "exit 1"; 163
+of them were diagnostic cells, a refusal or a warning the self-host missed or worded apart.
+Alternatives weighed: one code per diagnostic (does not fit 8 bits, ambiguous for a run that
+reports several, freezes every diagnostic code a second time); keep exit 1 for everything (the
+text is the only channel, and every harness parses it); a small table by phase, the most severe
+outcome winning.  Ruled 2026-12-12 (owner): the table, implemented on purpose against the soft
+freeze ("we break the freeze daily right now, but on purpose we want to prevent future
+breakage") — moving a refusal from 1 to 3 is the one break, made once, so later callers can
+rely on the phases.

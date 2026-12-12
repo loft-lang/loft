@@ -351,6 +351,7 @@ fn admit(cx: Cx, bl: ir::Block) -> integer {
     return -1;
   }
   i = 1;
+  #ends "inherited"
   while i < n - 1 && before_copy(cx, ops[i]!) {
     i += 1;
   }

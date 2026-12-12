@@ -306,6 +306,7 @@ pub fn out_of_line_def(b: ir::Bundle, t: ir::TypeT) -> integer? {
 pub fn link_targets(f: ir::Function, v: integer) -> vector<integer> {
   out: vector<integer> = [];
   todo: vector<integer> = [v];
+  #ends "inherited"
   while len(todo) > 0 {
     x = todo[len(todo) - 1]!;
     todo.remove(len(todo) - 1);
@@ -933,6 +934,7 @@ pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
 pub fn projection_of_constant(b: ir::Bundle, value: ir::Node) -> boolean {
   cur = unspan_node(value);
   projected = false;
+  #ends "inherited"
   while true {
     if call_args(b, cur, "OpConstRef") != null {
       return projected;
@@ -952,6 +954,7 @@ pub fn projection_of_constant(b: ir::Bundle, value: ir::Node) -> boolean {
 
 fn slot_read_var(b: ir::Bundle, v: integer, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> integer? {
   at = len(slot_vars) - 1;
+  #ends "inherited"
   while at >= 0 {
     if slot_vars[at]! == v {
       return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);
@@ -974,6 +977,7 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
     NdSpan { pos: _, inner } => projection_container_walk(b, inner, slot_vars, slot_reads),
     NdVar { n: sv } => {
       at = len(slot_vars) - 1;
+      #ends "inherited"
       while at >= 0 {
         if slot_vars[at]! == sv {
           return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);
@@ -1320,6 +1324,7 @@ fn choice_leaves(b: ir::Bundle, n: ir::Node, out: vector<ir::Node>) {
       }
       at = len(ops) - 1;
       if bl.name == "ncc" && !ncc_choice_join_off() {
+        #ends "inherited"
         while at >= 0 && is_free_call(b, ops[at]!) {
           at -= 1;
         }
@@ -1876,6 +1881,7 @@ pub fn rhs_reads_a_view_of(f: ir::Function, value: ir::Node, v: integer) -> bool
     views[v] = true;
   }
   grew = true;
+  #ends "inherited"
   while grew {
     grew = false;
     for w in 0..n {
@@ -2663,7 +2669,26 @@ pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, valu
   rb.free == "stash" && rb.arm == "R3" && (reads_nothing_of_v || mints_its_store) && !rb.alias_v
     && !rb.witnessed && rb.entry_w == null && !is_captured(f, v)
     && env_variable("LOFT_NO_STASH_DISTINCT") == null
-    && (rb.buffer_w == null || sole_witness(b, d, f, v, value, rb.buffer_w!))
+    && stash_carrier_clear(b, d, f, v, value, rb.buffer_w)
+}
+
+// src/bind_lowering.rs fn stash_carrier — the compiler temporary whose store the bind hands `v`:
+// the call's return buffer, else the local the value delivers as its tail (a record literal's
+// own build buffer).  The frame re-uses it, so it clears the stash only as the bind's sole
+// witness.  `LOFT_NO_STASH_DISTINCT_TAIL` reads only the call's buffer.
+fn stash_carrier_clear(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value: ir::Node, buffer_w: integer?) -> boolean {
+  w = buffer_w;
+  if w == null && env_variable("LOFT_NO_STASH_DISTINCT_TAIL") == null {
+    match delivered_tail(value) {
+      NdVar { n } => {
+        if n != v && is_compiler_generated(f, n) {
+          w = n;
+        }
+      },
+      _ => {}
+    }
+  }
+  w == null || sole_witness(b, d, f, v, value, w!)
 }
 
 #long "inherited"

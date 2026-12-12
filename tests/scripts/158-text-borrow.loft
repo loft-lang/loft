@@ -247,6 +247,7 @@ fn main() {
   assert(t17(w3, fill) == 217, "t17 {t17(w3, fill)}");
   assert(size(w3[0]?) == 65536 && size(w3[4]?) == 65536, "t17 elements {size(w3[0]?)}");
   n18 = 0;
+  #ends "inherited"
   for x in t18(ws) { n18 += x; }
   assert(n18 == 17, "t18 {n18}");
   println("ok");

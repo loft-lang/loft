@@ -582,12 +582,14 @@ fn release_unless_named(s: Slot, c: integer, rb: Rebound) -> ir::Node {
   }
   test: ir::Node = ir::NdCall { def_nr: rb.op_free_ref, args: [old] };
   k = len(others) - 1;
+  #ends "inherited"
   while k >= 0 {
     test = v_if(ir::NdCall { def_nr: rb.op_distinct, args: [old, others[k]!] }, test, ir::NdNull);
     k -= 1;
   }
   ss = slots_for(rb.slots, c);
   j = len(ss) - 1;
+  #ends "inherited"
   while j >= 0 {
     o = ss[j]!;
     if !same_slot(o, s) {
@@ -882,6 +884,7 @@ fn wrap_leaving_op(op: ir::Node, rb: Rebound, kept_by: vector<KeptSlots>, stand_
     _ => op
   };
   j = len(ss!) - 1;
+  #ends "inherited"
   while j >= 0 {
     s = ss![j]!;
     same = v_if(

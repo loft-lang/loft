@@ -50,7 +50,7 @@ fn write_binds(progs: vector<lower::Lowering>) {
     }
   }
   f = file(path);
-  f.write(rows);
+  assert(f.write(rows).ok(), "cannot write {path}");
 }
 
 // A value pushed at `sp` on its kind's stack: overwritten below the length, appended at it.
@@ -161,6 +161,7 @@ STACK_START = 4096;
 // Element type `tp`'s default image (`types::default_image`), derived once a run and kept in
 // `images`; the cache grows to the type on first use.
 fn image_of(b: ir::Bundle, images: vector<vector<u8>>, imaged: vector<boolean>, tp: integer) -> vector<u8> {
+  #ends "inherited"
   while len(imaged) <= tp {
     images += [[]];
     imaged += [false];
@@ -352,6 +353,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
   pc = 0;
   base = 0;
   prog = progs[entry]!;
+  #ends "inherited"
   while true {
     op = prog.ops[pc]!;
     pc += 1;
@@ -426,6 +428,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
       StoreTuple => {
         leaves = prog.shapes[op.b]!.leaves;
         li = len(leaves) - 1;
+        #ends "inherited"
         while li >= 0 {
           leaf = leaves[li]!;
           if leaf.kind == KText {
@@ -491,6 +494,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
           crt::stack_grow(stk, stk_cap);
         }
         arg_at = len(callee_prog.arg_vars) - 1;
+        #ends "inherited"
         while arg_at >= 0 {
           arg_nr = callee_prog.arg_vars[arg_at] ?? 0;
           at = callee_base + (callee_prog.var_slot[arg_nr] ?? 0);
@@ -511,6 +515,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
             // A tuple argument's leaves into its slot, the last leaf first (F-T1).
             leaves = callee_prog.shapes[callee_prog.var_shape[arg_nr] ?? 0]!.leaves;
             li = len(leaves) - 1;
+            #ends "inherited"
             while li >= 0 {
               leaf = leaves[li]!;
               if leaf.kind == KText {

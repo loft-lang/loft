@@ -1,0 +1,141 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# Debugging loft in loft: compare every layer with the Rust implementation
+
+A program the Rust implementation answers and loft in loft does not (a `FAIL` row of
+`selfhost/bench/lil_check.py`), or answers differently, is debugged by one method: **compare
+every debug output the two implementations give for that program, and start at the earliest
+layer where they differ.**  The symptom — the bytecode writer's `stopped: …`, a wrong answer at
+run time — is usually several layers after the cause, and reading it first is how a fix lands in
+the wrong layer.  The tool is `make lil-diff`.
+
+The two implementations are meant to agree on every one of these outputs, not only on the
+answer (§ The parity goal).
+
+## First, the binary
+
+Every comparison reads the Rust side through ONE `loft` binary: it runs the program, it writes
+the standard-library image the loft side starts from (`std.store`, `LOFT_EMIT_PARSED` of an
+empty program), and it compiles the loft-side tools.  A binary built before the tree's last
+compiler edit makes every program look broken in the same way, and a matrix of trees run with
+that one binary agrees with itself in every cell.
+
+- `lil_diff.py` refuses a binary that is not this tree's current build: one outside the tree's
+  `target/` (a copy takes the time it was copied, so it cannot be checked), or one older than a
+  file under `src/` or `default/`.  `--any-loft` overrides it.
+- `lil_check.py` warns on the same conditions and runs anyway.
+
+Both read `scratch.loft_not_of_tree` (`selfhost/bench/scratch.py`).  Build with
+`cargo build --release --bin loft` in the checkout the comparison runs from.
+
+## The tool
+
+```bash
+make lil-diff P=tests/docs/07-vector.loft                 # the summary and the first difference
+make lil-diff P=prog.loft ARGS="--show image:slots"       # one channel's whole diff
+make lil-diff P=prog.loft ARGS="--stdlib --show image:slots"   # with the stdlib's functions
+make lil-diff P=prog.loft ARGS="--channels '^LOFT_VAR' --fn n_main"
+make lil-diff P=prog.loft ARGS="--native"                 # adds the C layer, both C writers
+```
+
+It runs the program with the environment `lil_check.py` uses for it (`_cell_env_for`: the
+leak checks, `LOFT_SCOPE_PORT=1`, a `TMPDIR` per run) on the Rust side
+(`loft --tests`, or `--interpret` for a `@SCRIPT`) and on loft in loft (`run_front --tests`
+with the standard-library image).  A program that writes files runs its channels one at a time.
+
+### What it prints
+
+```
+lil_diff tests/docs/07-vector.loft — score 1260
+  differ       6 channels, 1260 lines
+  no twin      0 channels, 0 lines  (Rust prints them; loft in loft reads no such switch)
+  agree        2 channels
+  silent       0 channels  (this program does not reach them)
+
+  layer     channel                              rust    lil   diff  status
+  front     diagnostics                             0      1      1  differ
+  image     image:slots                           419    416    291  differ
+  …
+what the run answered differently (the symptom):
+  diagnostics: +stopped: not carried by the bytecode writer in loft: n_println: a text without a slot
+
+the first difference, in the earliest layer: …
+```
+
+The rows are in pipeline order — `front`, `scope`, `rewrite`, `image`, `bytecode`, `run`,
+`c` — so the first `differ` row is where to start.  Each channel's status:
+
+| status | meaning | what to do |
+|---|---|---|
+| `differ` | both sides print it, and the lines differ | the work: the earliest one is the cause's layer |
+| `no twin` | the Rust side prints it; loft in loft reads no such switch | a port is owed (§ The parity goal) |
+| `no rust` | only loft in loft prints it | a Rust twin is owed, or the name is a loft-in-loft-only reader |
+| `agree` | the same lines | — (`--all` lists them) |
+| `silent` | neither side printed anything for this program | the program does not reach that code |
+
+The **score** is the lines that differ plus the lines with no twin.  It measures how far the two
+implementations are apart on this program, and a change to either side is judged by whether it
+lowers it.
+
+### The channels
+
+- **Every `LOFT_*` debug switch either side reads**, found in the sources on each run
+  (`src/**/*.rs`; `selfhost/src`, `lib/loft_*/src`), so a new trace is a channel without an
+  edit to the tool.  A switch runs as a flag (`1`), as a file the trace is written to
+  (`LOFT_TRACE_BYTECODE`, `LOFT_TRACE_BIND`, …), as a function-name filter (`LOFT_VAR_TABLE`,
+  `LOFT_TRACE_VARFLAGS`: `--fn`, default `main` or the first test), or once per preset
+  (`LOFT_LOG=full|static|minimal`).  What the switch ADDED to the run is compared: the lines
+  past the run without it, and the file it wrote.  Behaviour switches (`LOFT_NO_*`, limits) and
+  switches about something other than compiling and running a program (the engine host's
+  channel, the startup cache, a debugger snapshot) are not channels.
+- **The image reports** `image:ir`, `image:types`, `image:slots`, `image:ownership`,
+  `image:schema`, `image:ctable`: each side writes its own image of the program
+  (`loft --emit-image`, `run_front --emit-image`) and ONE printer, `selfhost/compare/reports.loft`,
+  reads both, so a difference is one the two pipelines made and never one of two printers.  The
+  reports list the program's own functions; `--stdlib` (`LOFT_REPORT_STDLIB=1` on the printer)
+  lists the standard library's too in `ir`, `types` and `slots`, for a difference inside one of them.
+- **`diagnostics`** and **`output`**: the program's own stderr and stdout, the symptom.
+
+`--keep DIR` writes each side's text per channel; `--tsv FILE` one row per channel.  A run takes
+a few minutes once the tools are built (each channel runs both sides); `--channels REGEX`
+narrows it to seconds.
+
+## The method, worked through one program
+
+`tests/docs/07-vector.loft` stopped with `n_println: a text without a slot` — the bytecode
+writer's message, the `run` layer.
+
+1. `make lil-diff P=tests/docs/07-vector.loft`: `image:slots` differs, two layers earlier.
+2. `--stdlib --show image:slots`: on the loft side `println`'s `__work_1` has scope `-` and no
+   slot; on the Rust side scope 1, slot `[24, 48)`.  Six more standard-library functions are
+   unslotted on the loft side only.
+3. Where does the loft side get `println`?  Its scope pass lays out only the program's own
+   functions and takes the standard library's as settled from `std.store`
+   (`scope_check::check`, `settled`), so the question moves to the image: the same printer on
+   `std.store` alone shows `println` unslotted — the Rust binary wrote it that way.
+4. The same image from a binary built from the current tree slots it: the gate's binary was
+   older than the tree (§ First, the binary), and no source was at fault.
+
+Each step read a layer earlier than the last, and none read the bytecode writer.
+
+## The parity goal
+
+Every debug output the Rust implementation gives has a twin in loft in loft with the same text,
+for every program: a trace is ported with its switch, its format and its points.  Until then a
+`no twin` row is a port owed, and the score over a set of programs is the measure that shrinks
+as the twins are written.  The conventions a ported trace follows are
+[plans/91-self-host/port-debug-output.md](plans/91-self-host/port-debug-output.md).
+
+## Beside it
+
+- `selfhost/bench/lil_check.py` — the gate: which programs fail, not why.  Its `FAIL` lines end
+  with the `make lil-diff` line for the first one.
+- `selfhost/compare/compare.py` — the strict per-layer verdict (`EQUAL` / `DIFFERENT` /
+  `MISSING`) of the image layers, the run's allocations and leaks, and the binds:
+  [plans/91-self-host/1b-compare.md](plans/91-self-host/1b-compare.md).
+- `selfhost/front/elab_trace.py` — the elaborator's own trace, statement by statement, when the
+  first difference is in the `front` layer:
+  [plans/91-self-host/debugging-the-port.md](plans/91-self-host/debugging-the-port.md).

@@ -237,10 +237,10 @@ records the layout they were written under.  `store_persist_copy` writes one and
 path = "{temp_dir()}/loft-reference-world.store";
 h: hash<Entry[key]> = [];
 h += Entry { key: 7, value: 700 };
-store_persist_copy(h, path);          // the image, rebuilt in key order
+_ = store_persist_copy(h, path);          // the image, rebuilt in key order
 
 back: hash<Entry[key]> = [];
-store_load(back, path);               // an empty collection of the same type
+_ = store_load(back, path);               // an empty collection of the same type
 ```
 
 To keep a file current, write it again when the state is worth saving: a write is one

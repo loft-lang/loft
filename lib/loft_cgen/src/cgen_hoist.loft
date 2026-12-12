@@ -418,7 +418,7 @@ pub fn pushed_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, 
       return none();
     }
     vtp = 0;
-    opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
+    _ = opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
     if path == "" {
       return none();
     }
@@ -1366,7 +1366,7 @@ pub fn verdict(x: Cx, w: W, lp: ir::Block, ok: &boolean) -> opt_hoist::LoopHoist
     return v;
   }
   opt_hoist::with_rebound(x.b, x.writes, w.facts, w.index, lp, v);
-  opt_hoist::with_grown(x.b, x.writes, w.facts, w.index, lp, v);
+  _ = opt_hoist::with_grown(x.b, x.writes, w.facts, w.index, lp, v);
   v
 }
 

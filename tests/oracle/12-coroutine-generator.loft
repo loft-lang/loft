@@ -6,10 +6,12 @@ fn squares(n: integer) -> iterator<integer> { for i in 0..n { yield i * i; } }
 fn labels(prefix: text, n: integer) -> iterator<text> { for i in 0..n { yield prefix + "{i}"; } }
 fn main() {
     sum = 0;
+    #ends "inherited"
     for s in squares(5) { sum += s; }
     assert(sum == 30, "0+1+4+9+16 = 30; got {sum}");
     println("squares_sum={sum}");
     out = "";
+    #ends "inherited"
     for l in labels("k", 3) { out = out + l + ","; }
     // The generator's ARGUMENT has to survive each yield: a prefix that came back empty
     // (or repeated) after a suspend is the divergence this cell exists for, and a sum
@@ -18,6 +20,7 @@ fn main() {
     println("labels={out}");
     // take only the first two of a longer generator
     seen = 0; acc = 0;
+    #ends "inherited"
     for s in squares(100) { if seen >= 2 { } else { acc += s; seen += 1; } }
     assert(acc == 1, "only the first two squares are taken: 0+1 = 1; got {acc}");
     assert(seen == 2, "…and exactly two were consumed; got {seen}");

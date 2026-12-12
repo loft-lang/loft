@@ -241,6 +241,7 @@ pub fn targets(b: ir::Bundle, t: Targets, d: integer, p: integer) -> vector<inte
   todo: vector<integer> = [d * 65536 + p];
   out: vector<integer> = [];
   why = "";
+  #ends "inherited"
   while len(todo) > 0 && why == "" {
     x = todo[len(todo) - 1]!;
     todo = todo[0..len(todo) - 1];

@@ -143,6 +143,7 @@ struct Rebuild {
 fn visit_list(start: vector<ir::Node>, o: Ops, whole: ir::Node) -> vector<ir::Node> {
   ls: vector<ir::Node> = [for x in start { x }];
   i = 0;
+  #ends "inherited"
   while i < len(ls) {
     sig = significant(ls, i);
     r: Rebuild? = null;
@@ -223,6 +224,7 @@ fn guarded(r: Rebuild, original: vector<ir::Node>, o: Ops) -> ir::Node {
   tests += [ir::NdCall { def_nr: o.le_int, args: [r.hi, ln] }];
   cond = tests[len(tests) - 1]!;
   k = len(tests) - 2;
+  #ends "inherited"
   while k >= 0 {
     cond = ir::NdIf { cond: tests[k]!, t: cond, f: ir::NdBoolean { b: false } };
     k -= 1;

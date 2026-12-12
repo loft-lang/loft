@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN244 — the coding standard: the build
 
-**Status: steps 0–2 built (the markers parse, `@FR-F-Mark`, @C199; the census, `LOFT_CS_CENSUS`; a long routine is warned, `@FR-F-Long`); step 6 next.**  What is built is ruled in
+**Status: steps 0–2 and 6 built (the markers parse, `@FR-F-Mark`, @C199; the census, `LOFT_CS_CENSUS`; a long routine is warned, `@FR-F-Long`; a dropped result is warned, `@FR-F-Unread`, @C201); step 3 next.**  What is built is ruled in
 [coding-standard.md](coding-standard.md) (owner, 2026-12-11).  The sites are anchors found
 by a `grep` on `tuxedo-main-next` at `d82d3e7b`, not a read diff: each step starts by
 opening them.  This work wants a plan issue of its own; until one is filed these steps live
@@ -64,7 +64,7 @@ deviates is a `warning`.
 | **3 — a loop with no end of its own** (CS-2) | `while`, an open range, a custom iterator and a `for` over what its body can grow, without `#ends`, `#bound` or `#endless`, are warned.  `#bound e` evaluates `e` once at entry and counts rounds: past it, a development run halts and names the loop, `--production` logs and goes on, a ship build carries no check | `parser/expressions.rs::parse_while`, `parser/collections.rs::parse_for`, `scopes/view_walk.rs` (which already knows a body that grows its collection), the `assert` lowering for the halt-or-log (`parser/control.rs:15696`); `el_*`, `scope_check.loft` | cells: each loop kind unmarked warns, marked does not; a `#bound 3` loop that runs four rounds halts in `--interpret` and `--native`, logs under `--production`, and a `--ship` build runs on; a `for` that ends draws nothing; the C the backend emits for a `#bound` loop in ship is byte-identical to the unmarked loop's | M, and the cleaning M (729 loops) |
 | **4 — a recursion** (CS-1) | A routine on a call cycle without `#recursive` is warned, every routine of the cycle; a call through a function value puts its caller on a cycle unless the function type rules it out (step 7).  `#recursive` on a routine on no cycle is stale | the call graph of step 1; `parser/definitions.rs:4180` (`MAX_CALL_DEPTH`, unchanged) | direct, mutual (`even`/`odd`) and through-a-function-value cells warn unmarked; a tail self-call that runs as a loop still counts as recursion in the source; the development stop at 10,000 frames is unchanged; a ship build has no stop | M |
 | **5 — a read-only parameter says `const`** (CS-5) | A record or collection parameter the routine never writes, hands to no writing callee and returns no place of, without `const`, is warned.  An implementation of an interface method and a function used as a function value keep their declared type | where the `&` check reads its write facts (`parser/places.rs:903`), `parser/hints.rs:179` (`const-to-plain-parameter`, the other direction of the same fact) | read-only, field-written, appended-to and handed-on cells; adding `const` where warned changes no answer (`lil_check.py` on the package); the count of step 1 falls to zero in `lib/` and `selfhost/` | M, and the cleaning H |
-| **6 — a dropped result** (CS-6) | An expression statement that is a call of a non-void routine is warned; `_ = f()` and `_name = f()` are not.  A routine may be declared as answering only for chaining if the count shows such routines exist | the statement parse in `parser/expressions.rs`; `variables/mod.rs` | the five drops of the probe (a value, a record whose `ok` is false, an absent optional, a false status, a failed `delete`) each warn; `_ =` clears each; a void call draws nothing | S–M, and the cleaning sized by step 1 |
+| **6 — a dropped result** (CS-6) ✅ | An expression statement that is a call of a non-void routine is warned; `_ = f()` and `_name = f()` are not.  A routine may be declared as answering only for chaining if the count shows such routines exist | the statement parse in `parser/expressions.rs`; `variables/mod.rs` | the five drops of the probe (a value, a record whose `ok` is false, an absent optional, a false status, a failed `delete`) each warn; `_ =` clears each; a void call draws nothing | S–M, and the cleaning sized by step 1 |
 | **7 — a function type's list** (CS-7) | `fn(A) -> B[#write, …]` in a parameter's or a field's type: what the function held may do — write something it captured, reach a host capability, call back into the routine it is handed to.  Checked where a lambda or a named function is handed over; a plain function type refuses one that does any of them.  The parallel worker's refusal becomes this check | the function type's parse (where the capability suffix is read today), `parser/vectors.rs::reject_rebound_heap_parameter_captures` and `flip_scalars_to_box_types` (what a closure writes), `sandbox.rs::admit_capabilities`; `(I-Keep)` in formal/iteration.md as the model | cells: a counting closure handed to a plain type is refused and to `[#write]` accepted; the `par` cells of P17 answer as today; first, one cell that says what `f: fn(text) -> boolean fs#update` enforces today, which was not read | H |
 | **8 — warnings denied for our own code** (CS-8) | `selfhost/` built under `LOFT_DENY_WARNINGS=1` in its gate; the blanket `.allow_warnings` removed from the compiler, `make test-packages` and the library workflow; an opt-out of one named warning in a project's `loft.toml`, refused in a package that is published and in this repository | `parser/definitions.rs:199`, `main.rs:3406`, `Makefile:1645`, `.github/workflows/library-ci-reusable.yml:200`, `.github/workflows/loft-in-loft.yml`; `manifest.rs` for the `loft.toml` key | a project with the key is silent on that warning and still told every other; a library with the key is refused; `selfhost/` gate red on a planted warning; reported to their streams: `dryopea` and `crawler` (no deny), `moros` (five `.allow_warnings`) | M |
 | **9 — the measured set** (CS-3) | `bench/portal/alloc_steady.py` lists, beside its verdicts, the routines of a package no measurement reaches; such a routine carries `#unmeasured` or is added to a lane.  A frame of a game and a run of the compiler are lanes | `bench/portal/alloc_steady.py`, the lanes under `bench/`; [README.md § The measurement and the gate](README.md#the-measurement-and-the-gate-a0) | the list is empty for a package whose every public routine is measured or marked; a `none` verdict without `#allocates` fails the census; a frame lane for one project reads clean or names its sites | M |
@@ -160,6 +160,86 @@ deviates is a `warning`.
   packages that carry a marker declare that floor.  Guard: `tests/diagnostic_reach.rs`, a
   library under each floor.
 - **Owed:** the counts for `crawler` (29) and `moros` (12) to their streams.
+
+### Step 6 as built
+
+- **The warning** `dropped-result` (`formal/calls.md` (F-Unread), @C201): a statement that
+  calls a routine declared with a result, or calls through a function value, and reads none of
+  it.  A routine declared with no result is never warned, whatever type the statement carries
+  (a call through a nullable receiver is typed by its null branch).  `LOFT_NO_DROPPED_RESULT=1`
+  switches it off.  It reaches a package as the length warnings do: once its `loft` floor
+  states the standard (`cs_census::package_meets_standard`), so a published library is not
+  warned over code it did not touch.  The cure `_ = ` is read by every released loft.
+- **Rust.**  `Parser::warn_dropped_result` (`src/parser/advice.rs`), from the statement loop's
+  drop path (`src/parser/control.rs`), which also notes the site for the census.  The fix is
+  mechanical: `loft fix --apply` writes `_ = ` at the statement's first token.
+- **Self-host.**  The same check in `selfhost/src/el_ex_assign.loft`'s statement loop; the
+  floor test is `selfhost/src/el_standard.loft`, shared with the length warnings.
+- **`_ = value` is the discard written out.**  Before, the `_` slot was a compiler temporary
+  homed at the function's scope, so `_ = make(1)` ran its drop hook at the function's end
+  where `make(1);` runs it at the statement's: the cure the warning names would have held a
+  resource open.  `Parser::parse_assign` now binds a fresh droppable value taken by `_` in a
+  block of its own, as the statement discard does (`formal/heap.md` (H-Drop)).  The
+  self-host's port needed one more fix: a variable carried from the first pass lost its place
+  among those whose `made` follows `user_named` (`el_vars::respell`), so pass 2's mark left a
+  `_` slot made and its vector was released at the function's end.
+- **The cleaning.**  939 sites in this repository and 532 in the suite.  Code whose output
+  something else reads checks its write and stops when it fails: the self-hosted front ends,
+  the doc, gallery and catalogue generators, the test kit's result files, the store-records
+  report and `examples/files.loft`; the demo server reports a snapshot it could not save.
+  Every other site says `_ = `.  The suite's `2861-…` cell keeps its bare drops, which are its
+  subject, and expects the warning.
+- **Guards.**  `loft-suite/rules/calls/F-Unread/` (seven kinds of dropped result warned; the
+  same calls dropped with `_ =` quiet, a dropped vector released in a loop);
+  `loft-suite/rules/heap/H-Drop/a-value-dropped-with-underscore-dies-at-its-statement.loft`;
+  `tests/diagnostic_reach.rs` (a library under each floor).
+
+### Step 3, the design
+
+Three parts, each able to fail alone, in this order: the bound is a checked claim before any
+warning tells an author to write it.
+
+- **3a — `#bound e` is checked.**  The marker's expression is parsed where it stands, above
+  the loop, and must be an integer.  Outside a shipped build the loop is lowered as if written
+  `{ bound = e; rounds = 0; <loop> { rounds += 1; if rounds > bound { assert(false, …) } <body> } }`:
+  `e` is read once, at entry; a round is counted where the body starts, so a `continue` counts
+  and the test that ends the loop does not.  The failure is `n_assert`'s, at the loop's line, so
+  a development run halts and names the loop and `--production` logs and goes on, as the
+  ruling asks.  A shipped build (`ship_tier::shipped_units`) gets no lowering at all, as
+  `arm_drop_marks` adds no development check there: its IR, and so its C, is the unmarked
+  loop's.  The self-host has no ship tier and always lowers.  The check is carried to the loop
+  the marker stands above, and each loop takes it before its own header, so a marked loop in a
+  lambda in that header keeps its own.
+- **3b — the warning.**  A `while`, a `for` over an open range, over a program's own iterator
+  or generator, with none of `#ends`, `#bound`, `#endless`, is warned (`loop-without-end`); a
+  marker on a loop that ends of its own is warned as stale (`stale-loop-mark`).  Both reach a
+  package as the length warnings do.  The cleaning marks each existing site
+  `#ends "inherited"`, as step 2 marked its routines `#long "inherited"`: a reason nobody has
+  written yet, and a grep for the ones still owed.
+- **3a as built.**  Rust: `Parser::loop_bound_check` (`src/parser/mod.rs`) builds the
+  check where `expression_inner` takes the marker; `parse_while` and `parse_for` take the
+  round (`Parser::loop_round`) before their header and put it first in the body.  The
+  `#fields` unrolling and `par` loops end of their own and take none: a `#bound` there is the
+  stale marker of 3b.  Self-host: `el_ex_assign::bound_check`, from `loop_marker`, keys the
+  round by the body's syntax node (`el_vars::LoopRound`) and `parse_block` takes it, the one
+  place every `for` builder's body passes.  Rule `formal/calls.md` (F-Bound).  Guards:
+  `loft-suite/rules/calls/F-Bound/` (three cells); `tests/panic_halts_both_backends.rs` —
+  the halt on both backends, a `bound` row of the production test, and the ship C byte for
+  byte the unmarked loop's with the development C as its control.
+- **3b as built.**  `loop-without-end` only: a stale marker on a `for` is decided with 3c,
+  since a `for` over a collection its body grows has no end of its own, and a `while` is
+  never stale.  Rust: `Parser::check_loop_end` (`src/parser/advice.rs`), from `parse_while`
+  and `parse_for`'s classification, both at the loop's keyword; a program's own iterator is
+  a type with an `operator next` (a keyed slice of a program's records is not one — the
+  step 1 census had counted those).  Self-host: `el_ex_assign::check_loop_end`, the `while`
+  from `loop_marker`, the `for` kinds from `el_ex_loop::for_expr`.  Rule `formal/calls.md`
+  (F-Ends); switch `LOFT_NO_LOOP_WITHOUT_END`.  The cleaning:
+  [`probes/cs-census/loop_mark_sweep.py`](probes/cs-census/loop_mark_sweep.py) marked 836
+  loops in this repository `#ends "inherited"`; `doc/` is left, its probes are records no
+  gate runs.  Guards: `loft-suite/rules/calls/F-Ends/` (each kind warned; the same loops
+  marked are quiet); `tests/diagnostic_reach.rs` (a library under each floor).
+- **3c — a `for` over what its body grows.**  Needs the scope pass's disturbance fact (step 1
+  did not count it); warned like 3b once that fact is read.
 
 ## Order
 

@@ -203,6 +203,56 @@ pub fn arm(timeout_secs: u64, grace_secs: u64) {
             print_breadcrumb_and_abort(timeout_secs, grace_secs);
         })
         .expect("loft: failed to spawn watchdog thread");
+    if std::env::var_os("LOFT_TIMING").is_some() {
+        start_phase_sampler();
+    }
+}
+
+/// Samples taken of the breadcrumb, per phase (and per file while parsing): what
+/// [`phase_samples_report`] prints.  Filled only under `LOFT_TIMING` with a deadline armed.
+static PHASE_SAMPLES: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+
+/// How often the phase sampler reads the breadcrumb.
+const PHASE_SAMPLE_EVERY: Duration = Duration::from_millis(5);
+
+/// Read the breadcrumb every [`PHASE_SAMPLE_EVERY`] and count where the compiler is: the
+/// checkpoints already name each pass, so the counts say which pass a slow front end spends its
+/// time in without a profiler's call graph.  A `parse` sample also names the file being read.
+fn start_phase_sampler() {
+    let _ = std::thread::Builder::new()
+        .name("loft-phase-sampler".to_string())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(PHASE_SAMPLE_EVERY);
+                let key = match BREADCRUMB.try_lock() {
+                    Ok(bc) if bc.phase == "parse" => format!("parse {}", bc.file),
+                    Ok(bc) if !bc.phase.is_empty() => bc.phase.to_string(),
+                    _ => continue,
+                };
+                if let Ok(mut samples) = PHASE_SAMPLES.lock() {
+                    match samples.iter_mut().find(|(k, _)| *k == key) {
+                        Some((_, n)) => *n += 1,
+                        None => samples.push((key, 1)),
+                    }
+                }
+            }
+        });
+}
+
+/// `LOFT_TIMING phase …` lines, most time first: the sampled time each compiler phase took so
+/// far (`LOFT_TIMING` with `LOFT_TIMEOUT` set).  Empty when the sampler never ran.
+#[must_use]
+pub fn phase_samples_report() -> String {
+    let Ok(samples) = PHASE_SAMPLES.lock() else {
+        return String::new();
+    };
+    let mut rows: Vec<&(String, u32)> = samples.iter().collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    let every = PHASE_SAMPLE_EVERY.as_millis();
+    rows.iter()
+        .filter(|(_, n)| u128::from(*n) * every >= 50)
+        .map(|(k, n)| format!("LOFT_TIMING phase {:>9}ms {k}\n", u128::from(*n) * every))
+        .collect()
 }
 
 /// The dispatch-stop flag of the interpreter running on the main thread, while it runs
@@ -299,7 +349,7 @@ fn graceful_exit() -> ! {
         entry_suffix(&fn_name),
         blocked_suffix()
     );
-    std::process::exit(124);
+    std::process::exit(crate::exit_code::TIMEOUT);
 }
 
 /// What this process is BLOCKED on, if anything, and since when (loft#1238).
@@ -734,7 +784,7 @@ fn print_breadcrumb_and_abort(timeout: u64, grace: u64) {
     // (core dump on `ulimit -c`).  Test/CI runs may prefer the
     // cleaner `_exit`; pick via env `LOFT_TIMEOUT_CLEAN_EXIT`.
     if std::env::var("LOFT_TIMEOUT_CLEAN_EXIT").is_ok() {
-        std::process::exit(124); // GNU `timeout` convention
+        std::process::exit(crate::exit_code::TIMEOUT); // GNU `timeout` convention
     }
     std::process::abort();
 }

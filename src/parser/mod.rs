@@ -681,10 +681,6 @@ pub struct Parser {
     /// `slot = slot.next` it is: the refusal of that spelling and the `walk-or-write` warning
     /// stand aside, since the word says the removal is meant.
     pub(crate) unlink_word: bool,
-    /// The deps of the value the assignment being parsed stores, once its type is final: what
-    /// a lowering that moves the value into a temporary hands that temporary, so the temporary
-    /// owns or views what the value does (`rebind_local_heap_param`).  `None` until then.
-    pub(crate) assign_value_deps: Option<Vec<u16>>,
     /// `@FR-B-Ref-Lvalue` — `x = &E!`: the halt the `!` stands for, kept by `handle_present`
     /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
     /// check and reads `x` present for the rest of the block.  Cleared per statement.
@@ -854,16 +850,6 @@ pub struct Parser {
     /// `create_vector`, the field clear — as that site's insertion point, so the detach lands
     /// after the snapshot.  Reset per assignment beside [`Parser::assign_target`].
     pub(crate) build_snapshot_len: usize,
-    /// The user-visible heap PARAMETER whose whole-binding reassignment already carried its
-    /// own `(F-ParamRebind)` lowering; `u16::MAX` otherwise.  Read and cleared by
-    /// [`Parser::parse_assign_op`], which supplies that lowering for every OTHER right-hand
-    /// side (loft#1290).
-    ///
-    /// A struct LITERAL builds IN PLACE, so its detach-and-mint has to sit inside
-    /// `parse_object` between the construction's own ops; every other spelling produces a
-    /// finished value the statement can be wrapped around.  Two sites, one rule, and this
-    /// says which of them ran.
-    pub(crate) rebind_lowered: u16,
     /// @PLN86 step 0.1 — true while parsing the BODY of a sandboxed def.  Gates
     /// the parser nesting guard so it never touches trusted code (zero cost
     /// there); set per-def in `parse_function`, cleared at its end.
@@ -1521,6 +1507,9 @@ pub struct Parser {
     /// With the loop ordinal the ended binding was made in, which decides whether loft#1145's
     /// per-loop split owns the bind instead.
     pub(crate) bind_after_end: Option<(u16, Option<u16>)>,
+    /// The slot the last `_ =` target made (`Parser::parse_assign` wraps that bind as the
+    /// statement discard it is).
+    pub(crate) discard_slot: Option<u16>,
     /// The variable the assignment being finished binds after its name's block ended, for
     /// `note_late_call_join`.
     pub(crate) late_join_ended: Option<u16>,
@@ -1570,6 +1559,12 @@ pub struct Parser {
     /// @PLN244 — a marker read at a statement's start, which the `for` or `while` after it
     /// takes (`expression_inner`).
     pending_loop_mark: Option<crate::data::LoopMarkKind>,
+    /// `@FR-F-Bound` — the per-round check of a `#bound` loop (`Parser::loop_bound_check`),
+    /// which the loop takes before its header and puts at the start of its body.
+    pub(crate) loop_round: Option<Value>,
+    /// The position of the `for` or `while` keyword `parse_for` or `parse_while` was entered
+    /// after: where the loop's marker is kept and its diagnostics point.
+    pub(crate) loop_keyword_pos: Option<crate::lexer::Position>,
     /// every (for_source, lib_source, ImportSpec) pair that
     /// `apply_pending_imports` applied during this parse pass.  Retained so
     /// that `resolve_deferred_unknowns` can re-apply them with overwrite
@@ -2574,7 +2569,6 @@ impl Parser {
             pending_param_positions: Vec::new(),
             amp_pending: false,
             unlink_word: false,
-            assign_value_deps: None,
             amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),
@@ -2606,7 +2600,6 @@ impl Parser {
             fn_field_displaces: false,
             assign_replaces: false,
             build_snapshot_len: 0,
-            rebind_lowered: u16::MAX,
             in_sandbox: false,
             parse_depth: 0,
             depth_overflowed: false,
@@ -2713,6 +2706,7 @@ impl Parser {
             bound_in_block: std::collections::HashMap::new(),
             block_rebinds: Vec::new(),
             bind_after_end: None,
+            discard_slot: None,
             late_join_ended: None,
             match_cursor: None,
             match_cursor_farthest: None,
@@ -2775,6 +2769,8 @@ impl Parser {
             routine_marks: Vec::new(),
             routine_marks_at: None,
             pending_loop_mark: None,
+            loop_round: None,
+            loop_keyword_pos: None,
             applied_imports: Vec::new(),
             width_decided: std::collections::BTreeSet::new(),
             machine_types: false,
@@ -3270,7 +3266,19 @@ impl Parser {
             }
             Some("bound") => {
                 let mut v = Value::Null;
-                self.expression(&mut v);
+                let tp = self.expression(&mut v);
+                // `@FR-F-Bound` — an `integer?` is refused too: a null bound bounds nothing.
+                let nullable = matches!(tp, Type::Optional(_));
+                if !self.first_pass && (nullable || !matches!(tp.base(), Type::Integer(_))) {
+                    diagnostic_at!(
+                        self.lexer,
+                        &pos,
+                        Level::Error,
+                        "`#bound` takes the most rounds the loop may run, an integer; this \
+                         expression is {}",
+                        tp.source_name(&self.data)
+                    );
+                }
                 crate::data::LoopMarkKind::Bound(v)
             }
             Some(other) => {
@@ -3301,6 +3309,50 @@ impl Parser {
         }
         self.pending_loop_mark = Some(kind);
         true
+    }
+
+    /// `@FR-F-Bound` — `#bound e` is checked: `e` is read once, before the loop, into a counter's
+    /// limit, and every round adds one where the body starts; past the limit the round fails as
+    /// `assert(false, …)` does at the loop's line — a development run halts, `--production`
+    /// logs and goes on.  Answers the statements that run before the loop and the round's
+    /// check.  A shipped build carries no check (`arm_drop_marks` adds none there either), so
+    /// it is not called for one.
+    pub(crate) fn loop_bound_check(
+        &mut self,
+        bound: Value,
+        at: &crate::lexer::Position,
+    ) -> (Vec<Value>, Value) {
+        // Plain `integer` in both passes: a pass that types the bound differently must not
+        // change the counters' type.
+        let tp = crate::data::I32.clone();
+        let limit = self.create_unique("bound", &tp);
+        let rounds = self.create_unique("rounds", &tp);
+        let before = vec![v_set(limit, bound), v_set(rounds, Value::Int(0))];
+        let fail = Value::Call(
+            self.data.def_nr("n_assert"),
+            vec![
+                Value::Boolean(false),
+                Value::str("this loop ran past its `#bound`"),
+                self.site_file(at.file.as_str()),
+                Value::Int(at.line as i32),
+            ],
+        );
+        let step = self.cl("OpAddInt", &[Value::Var(rounds), Value::Int(1)]);
+        let past = self.cl("OpLtInt", &[Value::Var(limit), Value::Var(rounds)]);
+        let round = v_block(
+            vec![v_set(rounds, step), v_if(past, fail, Value::Null)],
+            Type::Void,
+            "round",
+        );
+        (before, round)
+    }
+
+    /// `@FR-F-Bound` — a `#bound` loop's round check, put first in its body; the loop takes it
+    /// before its header, so a marked loop inside that header keeps its own.
+    pub(crate) fn add_loop_round(body: &mut Value, round: Option<Value>) {
+        if let Some(round) = round {
+            Self::prepend_destructure(body, vec![round], &Type::Void);
+        }
     }
 
     /// The coding standard's census (`crate::cs_census`): `marked` when the loop whose keyword

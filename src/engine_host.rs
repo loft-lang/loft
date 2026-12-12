@@ -926,7 +926,9 @@ fn read_frame(stream: &mut TcpStream, from_client: bool) -> FrameRead {
     let _ = stream.set_nonblocking(false);
     match peeked {
         Ok(0) => return FrameRead::Closed,
-        Ok(n) if n < 2 => return FrameRead::None, // header still arriving
+        // One byte is enough to start: the frame is then read within its budget.  Waiting for a
+        // second byte by peeking can wait for ever, because a peek consumes nothing: when that
+        // byte is the last the receive window allowed, the window opens again only once it is read.
         Ok(_) => {}
         Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
             return FrameRead::None;

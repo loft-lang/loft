@@ -109,34 +109,34 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text) -> vect
   ir_arg_copy::rewrite_program(b);
   ir_param_value_copy::rewrite_program(b);
   s0 = snap_codes(b, upto); refused += ir_value_record::rewrite_program(b); refresh_live(b, upto, sops, s0, non_node, false, ivs);
-  s1 = snap_codes(b, upto); ir_leaf_inline::rewrite_program(b); refresh_live(b, upto, sops, s1, non_node, false, ivs);
+  s1 = snap_codes(b, upto); _ = ir_leaf_inline::rewrite_program(b); refresh_live(b, upto, sops, s1, non_node, false, ivs);
   s2 = snap_codes(b, upto); refused += ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
-  ir_buffer_guards::rewrite_program(b);
-  ir_param_rebind::rewrite_program(b);
+  _ = ir_buffer_guards::rewrite_program(b);
+  _ = ir_param_rebind::rewrite_program(b);
   ir_prebuild_guards::rewrite_program(b);
-  ir_alias_guards::rewrite_program(b);
+  _ = ir_alias_guards::rewrite_program(b);
   ir_zero_count::rewrite_program(b);
   ir_exp_pow::rewrite_program(b);
-  s3 = snap_codes(b, upto); ir_ctor_literal::rewrite_program(b); refresh_live(b, upto, sops, s3, non_node, false, ivs);
-  s4 = snap_codes(b, upto); n4 = snap_nodes(b, upto); ir_stream::rewrite_program(b); refresh_live(b, upto, sops, s4, n4, true, ivs);
-  s5 = snap_codes(b, upto); ir_quiet_log::rewrite_program(b); refresh_live(b, upto, sops, s5, non_node, false, ivs);
-  s6 = snap_codes(b, upto); n6 = snap_nodes(b, upto); scope_loop_kernel::rewrite_program(b); refresh_live(b, upto, sops, s6, n6, true, ivs);
-  s7 = snap_codes(b, upto); ir_forward_walk::rewrite_program(b); refresh_live(b, upto, sops, s7, non_node, false, ivs);
-  s8 = snap_codes(b, upto); ir_same_read::rewrite_program(b); refresh_live(b, upto, sops, s8, non_node, false, ivs);
+  s3 = snap_codes(b, upto); _ = ir_ctor_literal::rewrite_program(b); refresh_live(b, upto, sops, s3, non_node, false, ivs);
+  s4 = snap_codes(b, upto); n4 = snap_nodes(b, upto); _ = ir_stream::rewrite_program(b); refresh_live(b, upto, sops, s4, n4, true, ivs);
+  s5 = snap_codes(b, upto); _ = ir_quiet_log::rewrite_program(b); refresh_live(b, upto, sops, s5, non_node, false, ivs);
+  s6 = snap_codes(b, upto); n6 = snap_nodes(b, upto); _ = scope_loop_kernel::rewrite_program(b); refresh_live(b, upto, sops, s6, n6, true, ivs);
+  s7 = snap_codes(b, upto); _ = ir_forward_walk::rewrite_program(b); refresh_live(b, upto, sops, s7, non_node, false, ivs);
+  s8 = snap_codes(b, upto); _ = ir_same_read::rewrite_program(b); refresh_live(b, upto, sops, s8, non_node, false, ivs);
   ir_self_replace::rewrite_program(b);
-  s9 = snap_codes(b, upto); ir_in_range::rewrite_program(b); refresh_live(b, upto, sops, s9, non_node, false, ivs);
-  s10 = snap_codes(b, upto); ir_single_use::rewrite_program(b); refresh_live(b, upto, sops, s10, non_node, false, ivs);
-  s11 = snap_codes(b, upto); ir_discharge_into::rewrite_program(b); refresh_live(b, upto, sops, s11, non_node, false, ivs);
-  ir_fill_loop::rewrite_program(b);
-  s12 = snap_codes(b, upto); ir_keyed_entry::rewrite_program(b); refresh_live(b, upto, sops, s12, non_node, false, ivs);
+  s9 = snap_codes(b, upto); _ = ir_in_range::rewrite_program(b); refresh_live(b, upto, sops, s9, non_node, false, ivs);
+  s10 = snap_codes(b, upto); _ = ir_single_use::rewrite_program(b); refresh_live(b, upto, sops, s10, non_node, false, ivs);
+  s11 = snap_codes(b, upto); _ = ir_discharge_into::rewrite_program(b); refresh_live(b, upto, sops, s11, non_node, false, ivs);
+  _ = ir_fill_loop::rewrite_program(b);
+  s12 = snap_codes(b, upto); _ = ir_keyed_entry::rewrite_program(b); refresh_live(b, upto, sops, s12, non_node, false, ivs);
   s13 = snap_codes(b, upto); refused += ir_elem_first::rewrite_program(b); refresh_live(b, upto, sops, s13, non_node, false, ivs);
   s14 = snap_codes(b, upto); ir_text_len::rewrite_program(b); refresh_live(b, upto, sops, s14, non_node, false, ivs);
-  s15 = snap_codes(b, upto); ir_loop_buffer::rewrite_program(b); refresh_live(b, upto, sops, s15, non_node, false, ivs);
+  s15 = snap_codes(b, upto); _ = ir_loop_buffer::rewrite_program(b); refresh_live(b, upto, sops, s15, non_node, false, ivs);
   ir_complete_write::rewrite_program(b);
-  s16 = snap_codes(b, upto); ir_loop_record::rewrite_program(b); refresh_live(b, upto, sops, s16, non_node, false, ivs);
+  s16 = snap_codes(b, upto); _ = ir_loop_record::rewrite_program(b); refresh_live(b, upto, sops, s16, non_node, false, ivs);
   ir_viewer_let_go::rewrite_program(b);
   ir_witness_null::rewrite_program(b);
-  s17 = snap_codes(b, upto); ir_lift_reuse::rewrite_program(b); refresh_live(b, upto, sops, s17, non_node, false, ivs);
+  s17 = snap_codes(b, upto); _ = ir_lift_reuse::rewrite_program(b); refresh_live(b, upto, sops, s17, non_node, false, ivs);
   sidecars::populate(b);
   rows = "";
   for d in b.data.definitions {
@@ -177,49 +177,49 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   refused += ir_value_record::rewrite_program(b);
   // `@FR-R-InlineLeaf` (with `R-MaskRange`, `R-SingleUse`, `R-ScaleFold` inside the inlined
   // bodies) — after the value records, so a leaf it inlines is final.
-  ir_leaf_inline::rewrite_program(b);
+  _ = ir_leaf_inline::rewrite_program(b);
   // `@FR-R-TailSelf` — a self-call in tail position of a function is a jump to its entry.
   refused += ir_tail_self::rewrite_program(b);
   // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one answer.
-  ir_buffer_guards::rewrite_program(b);
+  _ = ir_buffer_guards::rewrite_program(b);
   // @PLN239 P4 S2 — a rebound parameter's store, owned by its entry witness.
-  ir_param_rebind::rewrite_program(b);
+  _ = ir_param_rebind::rewrite_program(b);
   // @PLN239 P1c S4 — a closure build that runs once per frame displaces no capture.
   ir_prebuild_guards::rewrite_program(b);
   // @PLN239 P2 S2 — a store guard between two names no route can make one store has one answer.
-  ir_alias_guards::rewrite_program(b);
+  _ = ir_alias_guards::rewrite_program(b);
   // `@FR-R-ZeroCount` — a character count compared with zero reads the byte count.
   ir_zero_count::rewrite_program(b);
   // `@FR-R-ExpPow` — `pow(E, x)` is `exp(x)`.
   ir_exp_pow::rewrite_program(b);
   // `@FR-R-CtorLiteral` — a constructor's call is its literal.
-  ir_ctor_literal::rewrite_program(b);
+  _ = ir_ctor_literal::rewrite_program(b);
   // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at the
   // push.  Before the forward walk, which reshapes the walks it matches.
-  ir_stream::rewrite_program(b);
+  _ = ir_stream::rewrite_program(b);
   // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
   // would be written.
-  ir_quiet_log::rewrite_program(b);
+  _ = ir_quiet_log::rewrite_program(b);
   // (`@FR-R-BoundedNest`)'s reduction is its loop kernel's call: after `ir_stream`, whose walker clause
   // copies a function's walk, and before the forward walk reshapes walks.
-  scope_loop_kernel::rewrite_program(b);
+  _ = scope_loop_kernel::rewrite_program(b);
   // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
-  ir_forward_walk::rewrite_program(b);
+  _ = ir_forward_walk::rewrite_program(b);
   // `@FR-R-SameRead` — a discharged read a statement spells twice, read once.
-  ir_same_read::rewrite_program(b);
+  _ = ir_same_read::rewrite_program(b);
   // `@FR-R-SelfReplace` — a vector delivered into the buffer it already is, dropped.
   ir_self_replace::rewrite_program(b);
   // `@FR-R-InRange` — a record element its loop proves in range, read without a discharge.
-  ir_in_range::rewrite_program(b);
+  _ = ir_in_range::rewrite_program(b);
   // `@FR-R-SingleUse`'s statement clause — a comprehension's element temporary.
-  ir_single_use::rewrite_program(b);
+  _ = ir_single_use::rewrite_program(b);
   // `@FR-R-DischargeInto` — a text discharge read straight into the local it assigns.
-  ir_discharge_into::rewrite_program(b);
+  _ = ir_discharge_into::rewrite_program(b);
   // `@FR-R-PushFill`'s fill form — a counted loop that pushes one invariant onto a vector
   // variable is one fill of its tail.
-  ir_fill_loop::rewrite_program(b);
+  _ = ir_fill_loop::rewrite_program(b);
   // `@FR-R-KeyedEntry` — a keyed insert written into the entry its key names.
-  ir_keyed_entry::rewrite_program(b);
+  _ = ir_keyed_entry::rewrite_program(b);
   // `@FR-R-ElemFirst` — a literal-built vector appended once as a record field is built in the
   // appended element.
   refused += ir_elem_first::rewrite_program(b);
@@ -227,13 +227,13 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   ir_text_len::rewrite_program(b);
   // `@FR-R-LoopBuffer` — a vector local declared `[]` inside a loop keeps its store and its
   // vector across the passes.  LAST of the rewrites: it leaves every buffer another rule owns.
-  ir_loop_buffer::rewrite_program(b);
+  _ = ir_loop_buffer::rewrite_program(b);
   // `@FR-R-CompleteWrite` — a copy into a field of an element its literal just minted is flagged
   // fresh.
   ir_complete_write::rewrite_program(b);
   // `@FR-R-LoopRecord` — a record local minted by a literal inside a loop keeps its store
   // across the passes.
-  ir_loop_record::rewrite_program(b);
+  _ = ir_loop_record::rewrite_program(b);
   // @PLN239 P3 S5 — a lift viewer's let-go ahead of a rebind that frees nothing it displaces
   // guards nothing; asked of `re_bind` on the closed program.
   ir_viewer_let_go::rewrite_program(b);
@@ -241,7 +241,7 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   ir_witness_null::rewrite_program(b);
   // `@FR-R-LiftReuse` — the scalar lifts of different top-level statements share their
   // variables.  Last: it renumbers variables the passes above name.
-  ir_lift_reuse::rewrite_program(b);
+  _ = ir_lift_reuse::rewrite_program(b);
   sidecars::populate(b);
   refused
 }

@@ -24,6 +24,7 @@ fn main() {
   // Acceptance 1: sum 1..=100 = 5050 (4 threads).
   range100: vector<integer> = [];
   i = 1;
+  #ends "inherited"
   while i <= 100 {
     range100 += [i];
     i = i + 1;

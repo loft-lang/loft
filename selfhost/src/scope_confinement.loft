@@ -156,6 +156,7 @@ fn guard_note(stack: vector<integer>, lca: Lca) {
     return;
   }
   k = 0;
+  #ends "inherited"
   while k < len(lca.path) && k < len(stack) && lca.path[k] == stack[k] {
     k += 1;
   }
@@ -312,14 +313,14 @@ struct Dom {
 // non-null assignment earlier in the same straight-line block.
 pub fn confine_reassign_safe(code: ir::Node, local: integer) -> boolean {
   d = Dom { ok: true };
-  dominance_walk(code, local, false, d, false);
+  _ = dominance_walk(code, local, false, d, false);
   d.ok
 }
 
 // port: confinement.rs fn store_dead_after_block
 fn store_dead_after_block(code: ir::Node, local: integer) -> boolean {
   d = Dom { ok: true };
-  dominance_walk(code, local, true, d, true);
+  _ = dominance_walk(code, local, true, d, true);
   d.ok
 }
 
@@ -327,7 +328,7 @@ fn store_dead_after_block(code: ir::Node, local: integer) -> boolean {
 fn dominance_walk(node: ir::Node, local: integer, dom: boolean, ok: Dom, inv: boolean) -> boolean {
   match node {
     NdSet { var, inner } => {
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       if var == local {
         return !(scope_fn::unspan(inner) is NdNull);
       }
@@ -371,8 +372,8 @@ fn dominance_walk(node: ir::Node, local: integer, dom: boolean, ok: Dom, inv: bo
     },
     NdIf { cond, t, f } => {
       dc = dominance_walk(cond, local, dom, ok, inv);
-      dominance_walk(t, local, dc, ok, inv);
-      dominance_walk(f, local, dc, ok, inv);
+      _ = dominance_walk(t, local, dc, ok, inv);
+      _ = dominance_walk(f, local, dc, ok, inv);
       if inv && (assigns_local(t, local) || assigns_local(f, local)) { false } else { dc }
     },
     NdIter { var, create, next, init } => {
@@ -381,7 +382,7 @@ fn dominance_walk(node: ir::Node, local: integer, dom: boolean, ok: Dom, inv: bo
       }
       d = dominance_walk(create, local, dom, ok, inv);
       d = dominance_walk(next, local, d, ok, inv);
-      dominance_walk(init, local, d, ok, inv);
+      _ = dominance_walk(init, local, d, ok, inv);
       if inv && assigns_local(node, local) { false } else { d }
     },
     NdCall { args } => dom_seq(args, local, dom, ok, inv),
@@ -389,22 +390,22 @@ fn dominance_walk(node: ir::Node, local: integer, dom: boolean, ok: Dom, inv: bo
     NdTuple { items } => dom_seq(items, local, dom, ok, inv),
     NdParallel { arms } => dom_seq(arms, local, dom, ok, inv),
     NdReturn { inner } => {
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       dom
     },
     NdDrop { inner } => {
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       dom
     },
     NdYield { inner } => {
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       dom
     },
     NdTuplePut { var, inner } => {
       if var == local && !dom {
         ok.ok = false;
       }
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       dom
     },
     NdSpan { inner } => dominance_walk(inner, local, dom, ok, inv),

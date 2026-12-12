@@ -21,7 +21,7 @@ fn main() {
   colour = sh.material();
   colour.set_vec3("uColor", 0.2, 0.4, 0.6);
   for frame in 0..3 {
-    w.poll();
+    _ = w.poll();
     {
       p = w.pass(rgb(0, 0, 0));
       p.draw(m, colour);

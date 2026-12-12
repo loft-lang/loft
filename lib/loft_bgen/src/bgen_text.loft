@@ -57,7 +57,7 @@ fn dest_call_args(g: bgen::Gen, op: integer, args: vector<ir::Node>) {
   def = bgen::def_of(g, op);
   for a in args {
     before = g.position;
-    bgen::generate(g, a, false);
+    _ = bgen::generate(g, a, false);
     null_arg = match bgen::unspan(a) {
       NdNull => true,
       _ => false,

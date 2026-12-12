@@ -491,7 +491,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   // (A `for _` statement over a range also declares the named counter `_#index` it never
   // reads: one more variable, seen where a variable's number is printed.)
   if h.id == "_" && rwo != null {
-    el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
+    _ = el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
   }
   if rwo == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -560,8 +560,8 @@ pub fn fields_for(e: el::El, vars: el_vars::Vars, h: ForHead, name: text) -> Ex 
     for at in el::def(e, sd).attributes {
       if field_value_variant(el_types::base(at.typedef[0])) != "" {
         vd = el::variant_of(e, fv_enum, field_value_variant(el_types::base(at.typedef[0])));
-        el_vars::work_ref(vars, el::def(e, vd).returned[0] ?? ir::TyUnknown { n: vd });
-        el_vars::work_ref(vars, el::def(e, field_d).returned[0] ?? ir::TyUnknown { n: field_d });
+        _ = el_vars::work_ref(vars, el::def(e, vd).returned[0] ?? ir::TyUnknown { n: vd });
+        _ = el_vars::work_ref(vars, el::def(e, field_d).returned[0] ?? ir::TyUnknown { n: field_d });
       }
     }
     return ex(ir::NdNull, ir::TyVoid);
@@ -703,7 +703,7 @@ pub fn object_ops(e: el::El, vars: el_vars::Vars, d: integer, values: vector<ir:
 pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer) -> Ex {
   rwo = range_walk(e, vars, h.id, source, rev: true);
   if h.id == "_" && rwo != null {
-    el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
+    _ = el_vars::add_variable(vars, "_#index", count_type(e), el_vars::Written);
   }
   if rwo == null {
     return ex(ir::NdNull, ir::TyVoid);

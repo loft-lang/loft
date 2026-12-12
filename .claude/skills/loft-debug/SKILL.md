@@ -30,6 +30,10 @@ switches, [RUN_BOUNDS.md](../../../doc/claude/RUN_BOUNDS.md)):
   with `LOFT_TIMELINE_BT=1` for the stack; it logs every write in both parser passes, in
   order and unlabelled, each with the compiler site that made it (`origin=… at file:line`)
   — a dep that "keeps coming back" is usually a second-pass write.
+- *Why does loft in loft fail (or answer otherwise) where Rust passes?* `make lil-diff
+  P=prog.loft` — every debug output of both implementations, in pipeline order; read the
+  earliest `differ` row, not the symptom, after checking the binary is the tree's build
+  ([DEBUG_LOFT_IN_LOFT.md](../../../doc/claude/DEBUG_LOFT_IN_LOFT.md)).
 - *What does the function's variable table really hold?* `LOFT_VAR_TABLE=<fn>` — every
   dep resolved to `name(index)`, with OWNS / skipfree flags.
 - *Which free released the store a later read touched?* `LOFT_POISON=1` (freed bytes read

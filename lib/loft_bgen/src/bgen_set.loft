@@ -158,7 +158,7 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
   if function {
     before = g.position;
     if null_value {
-      bgen::generate(g, value, false);
+      _ = bgen::generate(g, value, false);
     } else {
       bgen::fn_ref_value(g, value);
     }
@@ -193,7 +193,7 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
     return;
   }
   before = g.position;
-  bgen::generate(g, value, false);
+  _ = bgen::generate(g, value, false);
   if g.position == before && null_value {
     bgen::push_sentinel(g);
   }
@@ -229,7 +229,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     _ => false,
   };
   if repoints {
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
     bgen::init_slot(g, v, "OpPutRef");
     return;
   }
@@ -250,7 +250,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
       return;
     }
     bgen::init_slot(g, v, "OpClearStackText");
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
     bgen::init_slot(g, v, "OpAppendStackText");
     return;
   }
@@ -305,7 +305,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     src = binds::slot_self_step(g.b, value, v);
     if src != null {
       bgen::init_slot(g, v, "OpVarRef");
-      bgen::generate(g, src!, false);
+      _ = bgen::generate(g, src!, false);
       bgen::add_op(g, "OpMoveSlotRef");
       bgen::put_u16(g.o, g.b.data.definitions[slot_def!]!.known_type);
       // A tagged link's record and payload position (`@C182`, C18 step 5b); this port lays every
@@ -316,7 +316,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     }
   }
   bgen::init_slot(g, v, "OpVarRef");
-  bgen::generate(g, value, false);
+  _ = bgen::generate(g, value, false);
   if slot_def != null {
     bgen::add_op(g, "OpSetSlotRef");
     bgen::put_u16(g.o, g.b.data.definitions[slot_def!]!.known_type | if owned_writeback { 32768 } else { 0 });
@@ -367,7 +367,7 @@ fn call_copy(g: bgen::Gen, v: integer, value: ir::Node, rb: binds::ReBind, stash
     prot_stash = g.position;
     bgen::init_slot(g, v, "OpVarRef");
   }
-  bgen::generate(g, value, false);
+  _ = bgen::generate(g, value, false);
   if rb.fresh {
     bgen::init_slot(g, v, "OpInitRef");
   }

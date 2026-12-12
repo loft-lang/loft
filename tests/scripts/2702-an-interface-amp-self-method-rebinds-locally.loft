@@ -103,8 +103,8 @@ fn test_conditional_and_returned_amp_self_rebind() {
   c3 = Counter { n: 9 };
   a = run_ret(c3, true);
   b = run_ret(c3, false);
-  run_ret(c3, true);
-  run_ret(c3, false);
+  _ = run_ret(c3, true);
+  _ = run_ret(c3, false);
   assert(a.n == 42 && b.n == 9 && c3.n == 9, "ret: {a.n} {b.n} {c3.n}");
 }
 

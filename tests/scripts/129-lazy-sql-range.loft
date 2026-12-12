@@ -20,7 +20,7 @@ fn main() {
   if target == "" { return }
 
   events: sorted<SqEvent[at]> = [];
-  store_bind_lazy(events, target);
+  _ = store_bind_lazy(events, target);
 
   // A keyed lookup on an ORDERED collection.
   e = events[12];
@@ -40,7 +40,7 @@ fn main() {
 
   // A hash has no order to range over, and says so rather than scanning.
   h: hash<SqEvent[at]> = [];
-  store_bind_lazy(h, target);
+  _ = store_bind_lazy(h, target);
   println("hash_range={store_lazy_range(h, 1, 3)} why_empty={store_lazy_error(h) == ""}");
 
   println("sound={store_verify(events)}");

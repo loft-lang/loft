@@ -34,10 +34,7 @@ fn emit(src: &Path, out: &Path, env: &[(&str, &str)]) -> String {
         // The predictions pin `(R-Inputs)`' twin selection.  `(R-RangedCall)` would add a
         // guarded copy of every loop whose callee's arithmetic repays it, doubling each
         // count for a reason this file does not test; its own guard pins that.
-        .env("LOFT_NO_RANGED_CALLS", "1")
-        // `rb_copy` rebinds a parameter (`img = other`), which `@FR-F-ParamNoAssign` refuses;
-        // the switch admits it until the rebind lowering is removed, with this cell.
-        .env("LOFT_NO_VP_PARAM_ASSIGN", "1");
+        .env("LOFT_NO_RANGED_CALLS", "1");
     for (k, v) in env {
         cmd.env(k, v);
     }

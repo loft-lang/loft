@@ -247,7 +247,7 @@ static void loft_log_refusal_once(loft_cx *cx, loft_str raw, const char *why, si
     loft_fs_loft_log_refusal_once_said[loft_fs_loft_log_refusal_once_nsaid++] = loft_text_own(cx, raw);
     loft_pub_unlock();
     fputs("loft: the path `", stderr);
-    fwrite(raw.p, 1, raw.len, stderr);
+    loft_fput(cx, raw, stderr);
     fputs("` is refused: ", stderr);
     fwrite(why, 1, why_len, stderr);
     fputc('\n', stderr);
@@ -822,6 +822,11 @@ static int loft_file_get(loft_cx *cx, loft_ref f, int how, loft_fh *h, char **pa
     *h = loft_fh_open(cx, *path, how);
 #if defined(LOFT_FD)
     if (*h < 0) return 0;
+    {
+        int64_t now;
+        LOFT_PUB_ADD(loft_fh_live, 1, now);
+        (void) now;
+    }
     int32_t kept = *h + 1;
     memcpy(loft_at(cx, loft_store_of(cx, f), f.rec, f.pos + 28), &kept, 4);
 #else
@@ -846,7 +851,12 @@ static void loft_file_close(loft_cx *cx, loft_ref f) {
     if (h == INT32_MIN) return;
     memcpy(loft_at(cx, loft_store_of(cx, f), f.rec, f.pos + 28), &none, 4);
 #if defined(LOFT_FD)
-    if (h >= 0) loft_fh_close(cx, h);
+    if (h >= 0) {
+        loft_fh_close(cx, h);
+        int64_t now;
+        LOFT_PUB_ADD(loft_fh_live, -1, now);
+        (void) now;
+    }
 #endif
 }
 
@@ -2141,7 +2151,7 @@ static uint32_t loft_path_sep(loft_cx *cx) { return '/'; }
 static loft_text loft_env_variable(loft_cx *cx, loft_str name) {
     char *n = (char *) malloc(name.len + 1);
     if (!n) { fputs("loft: out of memory\n", stderr); abort(); }
-    memcpy(n, name.p, name.len);
+    if (name.len) memcpy(n, name.p, name.len);
     n[name.len] = 0;
     const char *v = getenv(n);
     free(n);

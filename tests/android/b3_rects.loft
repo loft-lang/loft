@@ -11,7 +11,7 @@ fn main() {
   w = open_window(320, 480, "b3_rects") ?? return assert(false, "no window");
   println("size {w.width() > 0} {w.height() > 0}");
   for frame in 0..3 {
-    w.poll();
+    _ = w.poll();
     {
       p = w.pass(rgb(20, 24, 48));
       p.rect(30.0, 60.0, 120.0, 90.0, rgb(255, 102, 0));

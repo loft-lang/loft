@@ -1157,38 +1157,6 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
   }
 }
 
-pub fn source_name_of_key(key: text) -> text {
-  k = key;
-  for _ in 0..len(key) {
-    if k.starts_with("n_") {
-      at = k.find("@");
-      return if at != null { k[2..at!] } else { k[2..] };
-    }
-    if !(k.starts_with("t_") || k.starts_with("f_") || k.starts_with("i_")) {
-      break;
-    }
-    body = k[2..];
-    digits = 0;
-    while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
-      digits += 1;
-    }
-    if digits == 0 {
-      break;
-    }
-    rest = body.char_slice(digits + (body[0..digits] as integer ?? 0), len(body));
-    if !rest.starts_with("_") {
-      break;
-    }
-    if !k.starts_with("i_") {
-      tail = rest[1..];
-      at = tail.find("@");
-      return if at != null { tail[..at!] } else { tail };
-    }
-    k = rest[1..];
-  }
-  if len(k) > 2 { k[2..] } else { k }
-}
-
 fn walk_lined_refusals(
   code: ir::Node,
   line_in: integer,
@@ -1203,6 +1171,7 @@ fn walk_lined_refusals(
 ) {
   line = line_in;
   cur_node = code;
+  #ends "inherited"
   while cur_node is NdSpan {
     match cur_node {
       NdSpan { pos, inner } => {
@@ -1221,7 +1190,7 @@ fn walk_lined_refusals(
     match cur_node {
       NdCall { def_nr: c, args: ca } => {
         nm = scope_fn::name(f, h.param);
-        callee = source_name_of_key(b.data.definitions[c]!.name);
+        callee = ir::source_name_of_key(b.data.definitions[c]!.name);
         i_at = -1;
         for a in ca {
           if i_at < 0 && handed_var(a, b) == h.param {

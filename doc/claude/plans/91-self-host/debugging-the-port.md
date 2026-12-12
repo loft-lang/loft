@@ -6,6 +6,11 @@ it differs from the Rust front end.  One switch, `LOFT_STATE_TRACE=1`; one reade
 [elaborator-instruments.md](elaborator-instruments.md) and
 [port-debug-output.md](port-debug-output.md).
 
+A failing program starts one step before this page: `make lil-diff P=prog.loft` compares every
+debug output of the two implementations and names the earliest layer that differs
+([DEBUG_LOFT_IN_LOFT.md](../../DEBUG_LOFT_IN_LOFT.md)).  This page is the next step when that
+layer is the front end.
+
 ## Start from the question
 
 | you want to know | run |

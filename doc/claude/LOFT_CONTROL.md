@@ -189,8 +189,10 @@ updated record, and one added at a new key is not seen ([formal/iteration.md](fo
 
 <!-- from tests/comparisons/loops.loft -->
 ```loft
+#ends "done() says so"
 while !done() { step(); }  // while works
 
+#ends "should_exit() breaks out"
 while true {           // infinite until a break
     if should_exit() { break; }
     step();
@@ -198,7 +200,8 @@ while true {           // infinite until a break
 ```
 
 Repeats as long as the condition holds — `while true { }` runs until something stops
-it.  A `for` over a bounded range carries its own end; `for i in 0.. { }` is the other
+it.  A `while` says what ends it on the line above, `#ends "<what>"`, `#bound <rounds>`
+or `#endless "<why>"` ([LOFT_DECLARATIONS.md](LOFT_DECLARATIONS.md), `loop-without-end`).  A `for` over a bounded range carries its own end; `for i in 0.. { }` is the other
 unbounded loop, counting up until the body breaks out (`for i in 1.. { if i * i > 50 {
 first = i; break; } }` leaves `first` at 8). `break` and `continue` work inside a `while`
 exactly as in a `for`.

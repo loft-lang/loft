@@ -262,6 +262,7 @@ fn safe_params(b: ir::Bundle, fresh: vector<integer>, settled: vector<boolean>, 
     }
   }
   loop_on = true;
+  #ends "inherited"
   while loop_on {
     struck: vector<integer> = [];
     for k in safe {
@@ -362,7 +363,7 @@ fn value_only_text_params(def: ir::Definition, replace: integer) -> boolean {
       continue;
     }
     w = ReadAfterRelease { param: x#index, replace: replace, read_after: false };
-    rar_value(w, def.code[0]!, false);
+    _ = rar_value(w, def.code[0]!, false);
     if w.read_after {
       return false;
     }

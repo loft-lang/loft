@@ -203,7 +203,7 @@ it takes, in order:
 | `tests/host_call.rs::formatter_enum_variant_if_body_is_a_block` | `if x == E.A { … }` is a block, no `;,` |
 | `tests/host_call.rs::formatter_qualified_variant_before_block_is_not_a_struct_lit` | `Light::Point { … }` and `-> a::B { … }` bodies are blocks |
 | `tests/host_call.rs::formatter_width_counts_characters_not_bytes` | width is measured in characters |
-| `tests/host_call.rs::formatter_keeps_the_three_way_comparison_one_token` | `a <=> b` stays one operator |
+| `tests/host_call.rs::formatter_keeps_the_three_way_comparison_one_operator` | `a <=> b` stays one operator |
 | `tests/host_call.rs::formatter_keeps_a_function_s_type_variables_tight` | `fn first<T>(…)` |
 | `tests/exit_codes.rs::fmt_check_walks_a_directory_and_skips_build_output` | `loft fmt --check <dir>` |
 | `tests/lsp_transport.rs::formatting_returns_a_whole_document_edit_and_noops_when_tidy` | LSP formatting = one whole-document edit; tidy buffer = none |

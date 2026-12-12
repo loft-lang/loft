@@ -506,7 +506,7 @@ fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
 
 fn leading_then_leaf(w: VW, b: ir::Bundle, u: ir::Node) {
   if (env_variable("LOFT_NO_LEADING_VALUE_WALK") ?? "") == "" && holds_carrier(u) {
-    walk_leading_values(w, b, u);
+    _ = walk_leading_values(w, b, u);
     leaf(w, b, u);
   } else {
     leaf(w, b, u);
@@ -544,7 +544,7 @@ fn walk_leading_values(w: VW, b: ir::Bundle, v: ir::Node) -> boolean {
       ir_same_read::pure(b, ir::NdCall { def_nr: cd, args: [] })
     },
     NdSet { inner: si } => {
-      walk_leading_values(w, b, si);
+      _ = walk_leading_values(w, b, si);
       false
     },
     NdReturn { inner: ri } => walk_leading_values(w, b, ri),
@@ -622,6 +622,7 @@ fn arm_returns(branch: ir::Node) -> boolean {
     _ => return scope_fn::unspan(branch) is NdReturn
   };
   k = len(ops) - 1;
+  #ends "inherited"
   while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
     k -= 1;
   }
@@ -1910,6 +1911,7 @@ fn collect_callee_param_vplaces(b: ir::Bundle, code: ir::Node, param_var: intege
         }
       }
       k = len(ops) - 1;
+      #ends "inherited"
       while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
         k -= 1;
       }
@@ -1954,6 +1956,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
         }
       }
       k = len(ops) - 1;
+      #ends "inherited"
       while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
         k -= 1;
       }
@@ -1970,6 +1973,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
         }
       }
       k = len(items) - 1;
+      #ends "inherited"
       while k >= 0 && (scope_fn::unspan(items[k]!) is NdLine) {
         k -= 1;
       }
@@ -1982,6 +1986,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
         out += [VPlace { v: param_var, f: ANY, depth: 0 }];
       } else {
         k = len(env.vars) - 1;
+        #ends "inherited"
         while k >= 0 {
           if env.vars[k]! == v {
             collect_leaf_param_vplace(b, env.vals[k]!, param_var, env, call_depth, step + 1, out);
@@ -2003,6 +2008,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
           out += [vp!];
         } else {
           k = len(env.vars) - 1;
+          #ends "inherited"
           while k >= 0 {
             if env.vars[k]! == vp!.v {
               bp = view_source_place_depth_at(b, env.vals[k]!, call_depth);
@@ -2210,6 +2216,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
         return;
       }
       k = len(env.vars) - 1;
+      #ends "inherited"
       while k >= 0 {
         if env.vars[k]! == x {
           view_place_in(b, env.vals[k]!, f, env, depth + 1, out);
@@ -2245,6 +2252,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
 
 fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   k = len(ops) - 1;
+  #ends "inherited"
   while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
     k -= 1;
   }
@@ -2426,6 +2434,7 @@ fn is_null_node(b: ir::Bundle, x: ir::Node) -> boolean {
 fn links_reach_their_places(f: ir::Function, written: vector<integer>) {
   n = scope_fn::count(f);
   more = true;
+  #ends "inherited"
   while more {
     more = false;
     added: vector<integer> = [];
@@ -2455,6 +2464,7 @@ fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, env: Env, depth: integer, out
   match u {
     NdVar { n: v } => {
       k = len(env.vars) - 1;
+      #ends "inherited"
       while k >= 0 {
         if env.vars[k]! == v {
           collect_arg_roots(b, env.vals[k]!, env, depth + 1, out);
@@ -2552,6 +2562,7 @@ fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>,
   onward: vector<integer> = [];
   collect_onward_calls(b, func, def.code[0]!, onward);
   k = 0;
+  #ends "inherited"
   while k + 2 < len(onward) {
     c = onward[k]!;
     i = onward[k + 1]!;

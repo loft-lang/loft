@@ -11,6 +11,7 @@
 
 struct Tree { k: integer, left: Tree?, right: Tree? }
 fn take_min(tm_s: &Tree?) -> integer {
+  #ends "inherited"
   while tm_s.left != null { tm_s = &tm_s.left; }
   k = tm_s.k!;
   tm_s = tm_s.right;

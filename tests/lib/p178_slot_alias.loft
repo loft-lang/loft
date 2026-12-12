@@ -36,6 +36,6 @@ pub fn p178_router(dummy: integer, tools: &P178FakeTools) -> P178Ui {
 #test
 fn test_captures_correctly() {
   ft = P178FakeTools { ft_cur: 0 };
-  p178_router(99, ft);
+  _ = p178_router(99, ft);
   assert(ft.ft_cur == 2, "captured tb_id was {ft.ft_cur} (expected 2) — P178");
 }

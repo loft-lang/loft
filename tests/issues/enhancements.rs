@@ -962,7 +962,7 @@ fn p178_router(dummy: integer, tools: P178Tools) -> P178Ui {
 }
 fn test() {
     ft = P178Tools { ft_cur: 0 };
-    p178_router(99, ft);
+    _ = p178_router(99, ft);
     assert(ft.ft_cur == 2, \"captured was {ft.ft_cur} (expected 2)\");
 }"
     )
@@ -1598,7 +1598,7 @@ fn test() {
     nl = line.len();
     name = \"\";
     lh = 0;
-    while lh < nl {
+    #ends \"lh < nl stops holding\" while lh < nl {
         if line.byte_at(lh) == 35 {
             name = line[lh + 1..nl];
             break;

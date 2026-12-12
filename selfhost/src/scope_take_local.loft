@@ -236,6 +236,7 @@ fn admit(stmts: vector<ir::Node>, at: integer, whole: ir::Node, f: ir::Function,
   }
   mint_at = -1;
   j = at - 1;
+  #ends "inherited"
   while j >= 0 {
     m = mint_group(stmts, j, o);
     if m != null && m!.wit == wy && m!.local == src {
@@ -317,6 +318,7 @@ fn source_run(run: vector<ir::Node>, whole: ir::Node, src: integer, o: Ops) -> b
 fn rewrite_list(stmts: vector<ir::Node>, whole: ir::Node, f: ir::Function, o: Ops) -> vector<ir::Node> {
   s = stmts;
   at = 0;
+  #ends "inherited"
   while at + 3 < len(s) {
     p = admit(s, at, whole, f, o);
     if p != null {

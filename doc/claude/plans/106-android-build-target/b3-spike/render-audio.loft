@@ -4,7 +4,7 @@
 use graphics;
 
 fn main() {
-  graphics::gl_create_window(320, 480, "loft audio");
+  _ = graphics::gl_create_window(320, 480, "loft audio");
   // 0.5s ~441 Hz square wave at 22050 Hz (no trig needed).
   n = 11025;
   samples: vector<single> = [for i in 0..n { if (i % 50) < 25 { 0.4f } else { -0.4f } }];

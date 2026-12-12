@@ -72,6 +72,7 @@ fn main() {
     println("loft-view: http://127.0.0.1:{port}/  (loopback only)");
     println("  remote:  ssh -N -L {port}:127.0.0.1:{port} <host>   then open the URL locally");
 
+    #ends "inherited"
     while true {
         req = srv#next;
         if req == null { continue; }
@@ -174,6 +175,7 @@ fn page_landing() -> text {
         body += "<section><h2>Recent activity <span class=\"ct\">{n}</span></h2>";
         body += "<div class=\"activity\">";
         i = 0;
+        #ends "inherited"
         while i < n {
             e = kv.item(i);
             sh = e.field("sha").as_text();
@@ -203,6 +205,7 @@ fn page_landing() -> text {
                 body += "<section><h2>Open problems <span class=\"ct\">{n}</span></h2>";
                 body += "<div class=\"problems\">";
                 i = 0;
+                #ends "inherited"
                 while i < n {
                     line_n = po.item(i).field("line").as_long();
                     body += "<a class=\"prob-link\" href=\"/file/doc/claude/PROBLEMS.md#L{line_n}\">PROBLEMS.md:{line_n}</a>";
@@ -225,6 +228,7 @@ fn page_landing() -> text {
             body += "<section><h2>Uncommitted <span class=\"ct\">{n}</span></h2>";
             body += "<ul class=\"changed\">";
             i = 0;
+            #ends "inherited"
             while i < n {
                 e = uv.item(i);
                 st = e.field("status").as_text();
@@ -258,6 +262,7 @@ fn page_landing() -> text {
             // per group.
             groups: vector<text> = [];
             i = 0;
+            #ends "inherited"
             while i < n {
                 pa = cv.item(i).field("path").as_text();
                 top = top_level_dir(pa);
@@ -267,6 +272,7 @@ fn page_landing() -> text {
             for g in groups {
                 gcount = 0;
                 j = 0;
+                #ends "inherited"
                 while j < n {
                     pa = cv.item(j).field("path").as_text();
                     if top_level_dir(pa) == g { gcount = gcount + 1; }
@@ -277,6 +283,7 @@ fn page_landing() -> text {
                 body += "<ul class=\"changed\">";
                 k = 0;
                 idx = 0;
+                #ends "inherited"
                 while k < n {
                     e = cv.item(k);
                     pa = e.field("path").as_text();
@@ -380,6 +387,7 @@ fn page_welcome() -> text {
         body += "<p class=\"sec-sub\">P-issues whose severity column contains <code>open</code> or <code>(partial)</code>.  Click any row → its full PROBLEMS.md entry.</p>";
         body += "<div class=\"problems\">";
         i = 0;
+        #ends "inherited"
         while i < n {
             line_n = po.item(i).field("line").as_long();
             body += "<a class=\"prob-link\" href=\"/file/doc/claude/PROBLEMS.md#L{line_n}\">PROBLEMS.md:{line_n}</a>";
@@ -402,6 +410,7 @@ fn page_welcome() -> text {
         body += "<details class=\"welcome-sec\"><summary class=\"h2-summary\">Recently closed <small>last 30 days</small> <span class=\"ct\">{n}</span></summary>";
         body += "<ul class=\"recent-fixes\">";
         i = 0;
+        #ends "inherited"
         while i < head_n {
             body += render_recent_fix(pc.item(i));
             i = i + 1;
@@ -411,6 +420,7 @@ fn page_welcome() -> text {
             tail_n = n - head_n;
             body += "<details class=\"recent-more\"><summary>+ {tail_n} older closures</summary>";
             body += "<ul class=\"recent-fixes\">";
+            #ends "inherited"
             while i < n {
                 body += render_recent_fix(pc.item(i));
                 i = i + 1;
@@ -464,6 +474,7 @@ fn render_plan_bucket(title: text, sub: text, arr: JsonValue, fold: text) -> tex
     }
     out += "<ul class=\"plan-list\">";
     i = 0;
+    #ends "inherited"
     while i < n {
         e = arr.item(i);
         slug = e.field("slug").as_text();
@@ -896,6 +907,7 @@ fn render_md_table_row(file_path: text, line_n: integer) -> text {
 
     out = "<article class=\"row-card\">";
     i = 0;
+    #ends "inherited"
     while i < nc {
         label = "Col " + n_to_text(i + 1);
         if i < nh { label = headers[i] ?? ""; }
@@ -928,6 +940,7 @@ fn parse_md_row(raw: text) -> vector<text> {
     segs = raw.split('|');
     out: vector<text> = [];
     i = 1;
+    #ends "inherited"
     while i + 1 < segs.len() {
         cell = segs[i].trim();
         // Strip leading `**@P<id>** — ` if present (a body
@@ -959,6 +972,7 @@ fn find_table_headers(lines: vector<text>, line_n: integer) -> vector<text> {
     empty: vector<text> = [];
     walk = line_n - 1;
     steps = 0;
+    #ends "inherited"
     while walk > 0 && steps < 1000 {
         candidate = lines[walk - 1];
         trimmed = candidate.trim();
@@ -1054,6 +1068,7 @@ fn render_definition(tag: text, arr: JsonValue) -> text {
         // home dir is keyed on just the leading digits.
         i = 0;
         bare = "";
+        #ends "inherited"
         while i < len(plan_num) {
             c = plan_num[i];
             if c >= '0' && c <= '9' { bare += "{c}"; i = i + 1; }
@@ -1065,6 +1080,7 @@ fn render_definition(tag: text, arr: JsonValue) -> text {
     // For `PLAN*` tags, run two passes: first prefer the plan dir's own
     // `README.md`, then fall back to any file under `/plans/<num>-`.
     i = 0;
+    #ends "inherited"
     while i < n {
         ref_v = arr.item(i);
         file_path = ref_v.field("file").as_text();
@@ -1104,6 +1120,7 @@ fn render_definition(tag: text, arr: JsonValue) -> text {
     // narrative without its own table row).
     if !is_plan && best_idx < 0 {
         i = 0;
+        #ends "inherited"
         while i < n {
             ref_v = arr.item(i);
             file_path = ref_v.field("file").as_text();
@@ -1120,6 +1137,7 @@ fn render_definition(tag: text, arr: JsonValue) -> text {
     // Fallback for `PLAN*`: any file under the plan dir, lowest line.
     if is_plan && best_idx < 0 {
         i = 0;
+        #ends "inherited"
         while i < n {
             ref_v = arr.item(i);
             file_path = ref_v.field("file").as_text();
@@ -1189,6 +1207,7 @@ fn sidebar_referenced_by(rel: text) -> text {
     out = "<section class=\"sidebar\"><h2>Referenced by <span class=\"ct\">{n}</span></h2>";
     out += "<ul class=\"refs\">";
     i = 0;
+    #ends "inherited"
     while i < n {
         ref_v = inbound.item(i);
         file_path = ref_v.field("file").as_text();
@@ -1222,6 +1241,7 @@ fn sidebar_tags_on_page(rel: text) -> text {
         nr = refs.len();
         j = 0;
         found = false;
+        #ends "inherited"
         while j < nr {
             ref_v = refs.item(j);
             if ref_v.field("file").as_text() == rel {
@@ -1253,6 +1273,7 @@ fn render_refs(arr: JsonValue) -> text {
     out = "<ul class=\"refs\">";
     n = arr.len();
     i = 0;
+    #ends "inherited"
     while i < n {
         ref_v = arr.item(i);
         file_path = ref_v.field("file").as_text();
@@ -1580,6 +1601,7 @@ fn render_activity_card(sha: text, esc_sha: text, esc_date: text, esc_msg: text)
     inline = 4;
     out += "<ul class=\"act-files\">";
     j = 0;
+    #ends "inherited"
     while j < n_min(nfiles, inline) {
         out += render_file_row(fjson.item(j));
         j = j + 1;
@@ -1590,6 +1612,7 @@ fn render_activity_card(sha: text, esc_sha: text, esc_date: text, esc_msg: text)
         rest = nfiles - inline;
         out += "<details class=\"act-more\"><summary>+ {rest} more</summary>";
         out += "<ul class=\"act-files\">";
+        #ends "inherited"
         while j < nfiles {
             out += render_file_row(fjson.item(j));
             j = j + 1;

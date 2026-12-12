@@ -46,6 +46,7 @@ pub fn views(f: ir::Function, x: integer) -> vector<boolean> {
   }
   set[x] = true;
   grew = true;
+  #ends "inherited"
   while grew {
     grew = false;
     for v in 0..len(f.variables) {

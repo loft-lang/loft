@@ -57,13 +57,13 @@ fn handle_connect(srv: server::Server, count: ServerCount, cid: integer) {
   count.by_id += [ClientSeat { cs_id: cid, cs_seat: seat }];
   println("v5-t3: connected seat={seat}");
   // Welcome the client with its seat number so it can prefix output.
-  srv.send_to(cid, "{H_WELCOME}:{seat}");
+  _ = srv.send_to(cid, "{H_WELCOME}:{seat}");
   // Once all N clients are connected, broadcast READY — clients
   // gate their hello-send on this so late-connectors never miss a
   // peer's earlier hello.
   if count.next == count.expected {
     println("v5-t3: ready");
-    srv.broadcast("{H_READY}:{count.next}");
+    _ = srv.broadcast("{H_READY}:{count.next}");
   }
 }
 
@@ -72,7 +72,7 @@ fn handle_hello(srv: server::Server, count: ServerCount, cid: integer, payload: 
   if !cs { return; }
   count.hellos += 1;
   println("v5-t3: broadcast hello from {payload}");
-  srv.broadcast("{H_HELLO}:{payload}");
+  _ = srv.broadcast("{H_HELLO}:{payload}");
 }
 
 fn main() {

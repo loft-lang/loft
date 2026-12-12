@@ -447,7 +447,7 @@ pub fn read_after(b: ir::Bundle, def: ir::Definition, site: integer, var: intege
   count = len(def.variables.variables);
   uses: vector<boolean> = if itself { [for i in 0..count { i == var }] } else { readers_of(b, def, var) };
   p = Pass { b: b, f: def.variables, var: var, uses: uses, target: site, exits: [], headers: [], found: 0 };
-  before(p, def.code[0] ?? ir::NdNull, false);
+  _ = before(p, def.code[0] ?? ir::NdNull, false);
   if p.found == 0 { -1 } else if p.found == 1 { 0 } else { 1 }
 }
 

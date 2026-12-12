@@ -30,8 +30,8 @@ struct Z { k: integer limit(5000, 70000), v: integer }
 fn path(tag: text) -> text { "{temp_dir() ?? "/tmp"}/loft_2172_{now()}_{ticks()}_{tag}.store" }
 
 fn done(p: text) {
-  delete(p);
-  delete("{p}.dschema");
+  _ = delete(p);
+  _ = delete("{p}.dschema");
 }
 
 #test

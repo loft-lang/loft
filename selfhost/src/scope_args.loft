@@ -469,7 +469,7 @@ pub fn lift_join_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node,
     // A source that OUTLIVES the loop keeps its release: the lift is per ITERATION.
     if stopped == src && !source_outlives_loop(s, src, f) {
       scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(tmp, src));
-      scope_handoff::mint_handoff_flag(s, f, src);
+      _ = scope_handoff::mint_handoff_flag(s, f, src);
     } else {
       scope_scan::set_add(s.drop_transferred, tmp);
     }
@@ -1650,6 +1650,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
   for a in args {
     arg_idx = a#index;
     if len(preamble) > 0 {
+      #ends "inherited"
       while len(hoisted_from) < arg_idx {
         hoisted_from += [0];
       }
@@ -1773,6 +1774,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     ls += [scanned];
   }
   if len(preamble) > 0 && len(ls) == len(args) {
+    #ends "inherited"
     while len(hoisted_from) < len(args) {
       hoisted_from += [0];
     }

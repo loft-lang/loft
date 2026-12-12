@@ -121,11 +121,11 @@ fn send_placement_pair(
   h_spec_placement: integer
 ) {
   // Tell the player about their own placement.
-  srv.send_to(client_id, pack(h_placement, "{mark},{r},{c}"));
+  _ = srv.send_to(client_id, pack(h_placement, "{mark},{r},{c}"));
   // Tell the partner about it as a spectator update.
   cs = state.ss_clients[client_id];
   if cs.cs_partner >= 0 {
-    srv.send_to(cs.cs_partner, pack(h_spec_placement, "{mark},{r},{c}"));
+    _ = srv.send_to(cs.cs_partner, pack(h_spec_placement, "{mark},{r},{c}"));
   }
 }
 
@@ -137,17 +137,17 @@ fn send_gameover_pair(
   h_gameover: integer,
   h_spec_gameover: integer
 ) {
-  srv.send_to(client_id, pack(h_gameover, winner));
+  _ = srv.send_to(client_id, pack(h_gameover, winner));
   cs = state.ss_clients[client_id];
   if cs.cs_partner >= 0 {
-    srv.send_to(cs.cs_partner, pack(h_spec_gameover, winner));
+    _ = srv.send_to(cs.cs_partner, pack(h_spec_gameover, winner));
   }
 }
 
 // Send the test-orchestration shutdown frame to a client.
 fn send_shutdown(srv: Server, client_id: integer, reason: text, h_shutdown: integer) {
   if client_id < 0 { return; }
-  srv.send_to(client_id, pack(h_shutdown, reason));
+  _ = srv.send_to(client_id, pack(h_shutdown, reason));
 }
 
 // After a client's game ends, decide whether to shut down BOTH
@@ -247,8 +247,8 @@ fn handle_connect(
   h_gameover: integer
 ) {
   if state.ss_count >= 2 {
-    srv.send_to(cid, "MAP:{map_text}");
-    srv.send_to(cid, pack(h_gameover, "server-full"));
+    _ = srv.send_to(cid, "MAP:{map_text}");
+    _ = srv.send_to(cid, pack(h_gameover, "server-full"));
     srv.disconnect(cid);
     log_info("rejected extra client {cid}");
     return;

@@ -1,0 +1,295 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN249 — the design in steps: the quick path first, then the per-file build
+
+The plan is [README.md](README.md); the toy program's measurements are [probe.md](probe.md).
+This page has two parts.  **Part A** is the quick path: steps that make a development build of
+a large program faster without the header, each small, each with a guard that can fail on its
+own, ordered by the time they can save.  **Part B** is the whole design — the README's phases
+cut into steps of the same size, with the code each one changes.
+
+Every step in both parts follows one rule: **the compiler's output is checked, not trusted.**  A
+step that must not change what is built proves the emitted C byte for byte equal before and
+after (`--native-emit` on the suite's multi-file programs and on the self-hosted stages); a step
+that changes what is built proves the linked program's output equal to the one-unit build's.
+
+## What a rebuild of a large program costs
+
+The program the plan is for: the self-hosted elaborator stage, `selfhost/bench/lil_elab.loft`
+over its `--lib` directories (`scratch.selfhost_lib_dirs`), on a release loft, with
+`LOFT_TIMING=1 LOFT_C_UNITS=1 loft --native-emit out.c …`.  11,411 definitions; the box was
+under load (about 21), so the two runs differ and the proportions are what to read.
+
+| Step | Run 1 | Run 2 | Where |
+|---|---|---|---|
+| parsing the program's files | 40.4 s | 34.4 s | `src/parser/` |
+| the scope pass | 82.4 s | 80.8 s | `scopes::check`, `src/scopes.rs:744` |
+| the lints | 6.1 s | 5.6 s | `use_analysis::post_scope_lints` |
+| **front end, total** | **128.9 s** | **120.8 s** | `LOFT_TIMING … front_end`, `src/main.rs:9997` |
+| loop records (`loop_records` 5.2 / 13.6 s) | 5.4 s | 13.9 s | `LOFT_TIMING loop_record` |
+| the rewrites (`buffer_guards` 7–9 s, `param_rebind` 2–3 s, `stream` 1–1.5 s) | 31.5 s | 34.7 s | `compile::close_program`, `src/compile.rs:51` |
+| bytecode, which the C build does not run | 7.2 s | 7.6 s | `compile::byte_code_from`, `src/compile.rs:238` |
+| **the C writer and the unit cut** (the remainder; no timing line) | ≈ 1,880 s | **≈ 220 s** | `c::emit_program`, `src/c/mod.rs:3593`; `units::into_units`, `src/c/units.rs:556` |
+| **total, nothing compiled by gcc** | 2,055 s | **400 s** | |
+
+The C: 112 units, 264 MB.  The smallest unit is 893 KB — the hot runtime every unit carries.
+
+**What gcc does after one edit.**  A statement changed inside one function body
+(`report.loft`, one string literal) changes ONE of the 112 units, by two lines.  The object
+cache (`c_driver::split_build`, `src/c_driver.rs:1121`, keyed by `build_key`,
+`src/c_driver.rs:465`) compiles that unit and links the rest.  So for an edit to a body, gcc
+is already cheap: **the cost is the 400 s above, paid in full for every edit, in each of the
+three stage binaries the edit reaches.**
+
+**What the three stages already save.**  The runner is three binaries (`lil_elab`,
+`lil_middle`, `lil_vm`; `scratch.stage_tools`), each cached by a digest of its own `use` closure
+(`scratch.tool_digest`, `selfhost/bench/scratch.py:231`).  An edit to a file only one stage
+uses rebuilds that stage; an edit to a file all three use (`report.loft`) rebuilds all three.
+That is the per-file idea at the size of a stage, and it stays.
+
+## Part A — the quick path
+
+Each step is independent of Part B and of the others unless it says so.  The effort letters are
+the plans' (`XS` … `L`).
+
+### A1 — time the C writer (XS)
+
+The largest block has no timing line.  Add one `LOFT_TIMING c_write=… cut=… units=… bytes=…`
+line beside the front end's (`src/main.rs:9997`), timing `c::emit_program` and
+`units::into_units` apart, and per function the 20 slowest bodies under
+`LOFT_TIMING=c_fns`.
+
+- **Guard:** the timing lines of a `--native-emit` run sum to its wall time within 5 %, on the
+  toy program and on `lil_elab` — a missing phase fails it.
+- **Why first:** A2–A4 are ranked by what it shows.  Without it the 220 s is a guess.
+
+### A2 — the unit cut, measured and made linear (S)
+
+`into_units` works on the C as text: `head_items` (`src/c/units.rs:307`) splits the head into
+items, `identifiers` (`:172`) collects the names each unit's text uses, `unit_head` (`:398`)
+copies the items a unit names, and `split_runtime` (`:96`) cuts the runtime.  For 112 units of
+a 264 MB program, a scan of the whole head for each unit is quadratic in practice.
+
+- **Probe first:** `--native-emit` of `lil_elab` with `LOFT_C_UNITS=0` against `=1`: the
+  difference is the cut's whole cost.  Under 10 s, stop here — the cut is not the problem.
+- **The step, if it pays:** build the name → item index once (one pass over the head), and give
+  each unit its items from the index by the names its bodies use.
+- **Guard:** the units' text byte-identical before and after, on the suite under
+  `LOFT_C_UNITS=1` and on the three stages.
+
+### A3 — the C writer's slow bodies (S each)
+
+What A1's per-function lines name.  Expected forms, each a hypothesis until A1 shows it: a
+string built by repeated `format!` and copy, a lookup by linear search over definitions or
+types (`data.def_nr` by name inside a loop), a type's C name computed again at every use.
+
+- **One step per finding**, each with the emitted C byte-identical and the phase's time before
+  and after in the commit message.
+
+### A4 — no bytecode in a C build (S)
+
+A C build writes the program's bytecode and never runs it: 7–8 s on `lil_elab`.
+
+- **Probe first:** the C writer reads nothing the bytecode writer makes.  A sentinel: make
+  `byte_code_from` (`src/compile.rs:238`) a no-op under `--native-emit` and diff the C on the
+  suite's programs and the stages.  Any difference names the fact the C writer takes from it
+  (a code position, a constant store); that fact moves to where both writers read it, first.
+- **Guard:** the same diff, zero lines; and `LOFT_TIMING` shows no `byte_code_from` line on a C
+  build.
+
+### A5 — the scope pass on a large program (M)
+
+82 s for 11,411 definitions, where the toy's 2,332 lines took 225 ms on a DEBUG build.  The
+scope pass grows faster than the program.
+
+- **Probe first:** time `scopes::check` per function (`LOFT_TIMING=scopes_fns`, the 20 slowest
+  with their sizes).  A function whose time is out of proportion to its size names the walk to
+  read; a uniform cost names the per-function setup.
+- **The step:** the hot spot that probe names, nothing wider.
+- **Guard:** the image after the scope pass (`LOFT_EMIT_SCOPED`, `src/main.rs`) byte-identical
+  before and after on the suite and the three stages.
+
+The same treatment, afterwards, for `close_program`'s `buffer_guards` (7–9 s) and for
+`loop_records`, whose time doubled between two runs and so may depend on memory pressure.
+
+### A6 — the type table in one unit (S) — README `P1`
+
+For an edit that adds a field or a type.  Today every unit that makes a record holds the whole
+table (`static const loft_tdesc loft_types[…]`, `src/c/mod.rs:1585`) and hands it to the
+runtime, which already holds the same pair (`loft_T`, `loft_T_n`, `src/c/loft_rt.h:4739`, set
+at `src/c/mod.rs:2703`).
+
+- **The step:** a unit's call sites pass `loft_T, loft_T_n` (the runtime's state) instead of
+  `loft_types, loft_ntypes`; the table is written only into the shared unit.  The call sites
+  are the `loft_types` arguments of `src/c/body.rs` (`:2767`, `:5403`, `:6851`, `:6996`),
+  `src/c/fnval.rs:501`, `src/c/parse.rs:281` and `src/c/mod.rs` (`:1018`, `:1023`, `:5308`,
+  `:5313`, `:5407`).
+- **Guard:** `a_split_build_compiles_only_the_units_a_change_reaches` (`tests/c_emit.rs`) gains
+  the case "a field added to a struct compiles the unit that owns the table and the units that
+  read the struct": 9 units today, 2 after (README P1, `probes/table_once.py`).  The suite
+  under `LOFT_C_UNITS=1` stays green.
+
+### A7 — a type by name in a unit (S) — README `P2`
+
+A unit writes a type's number as a literal (`loft_database_typed(cx, &v, 24, 103)`,
+`src/c/body.rs:7838`, `:7858`, `:7952`, `:11569`; `src/c/mod.rs:3708`), so a type added before it
+renumbers every later unit.
+
+- **The step:** in a split build only, a unit names the type through a constant the shared unit
+  defines (`extern const uint32_t loft_tp_<key>;`, the key from `lib_ids::TypeKeys::key`,
+  `src/lib_ids.rs:83`).  The one-unit build and `--ship` keep the literal.
+- **Guard:** the same test, "a struct added to the first file compiles the units that name it",
+  9 today; `probes/splitdiff.py --no-table` reads 0 changed lines in the other units.  A
+  measurement beside it: the development build's run time on the toy program, since a load
+  replaces a literal (README `Q2`).
+
+### A8 — the hot runtime compiled once (M) — README `Q8`
+
+Every unit carries the hot runtime as text: 893 KB, about 0.2 s of each unit's compile.  For
+an edit to a body this is one unit's 0.2 s; for a cold build of the three stages it is about
+340 compiles.
+
+- **The step:** the hot runtime becomes a header the units include, compiled once per flag set
+  as a gcc precompiled header (`-include loft_hot.h`, `loft_hot.h.gch` in the object cache
+  beside the units).
+- **Probe first:** a cold build of `lil_elab` with and without it.  Under 20 % of the gcc time
+  saved, drop the step — the cache keying it needs is not free.
+- **Guard:** the linked binary's output equal on the suite; the object cache keys the header's
+  identity (a changed runtime compiles every unit again).
+
+### The order
+
+A1, then A2–A5 by what A1 measures, then A6 and A7 (these pay for edits to types, not bodies),
+then A8 if its probe says so.  None waits for Part B, and nothing in Part B undoes them: the
+per-file build still writes C and still cuts it.
+
+## Part B — the per-file build
+
+The README's invariant: a file's header and its C unit are each a function of its own source
+and the headers of the files it uses.  Part A makes each whole-program build cheaper; Part B
+stops a build from reading what did not change.
+
+### B1 — the file's identity (S) — README `Q10`
+
+A definition's key today: `lib_ids::fn_key` (`src/lib_ids.rs:178`) and `TypeKeys::key`
+(`:83`), which take the file's label — its `use` name, or `main` for the program's file — and
+an image names a file by its absolute path.
+
+- **The step:** `file_key(data, source)`: the package's name and the path inside it, for the
+  program's own file too.  `fn_key` and `TypeKeys::key` build on it.
+- **Guard:** the keys of `probes/ids/` equal from two checkouts at different paths, and equal
+  for `x` in `p1` and `p2` (`probes/ids/names.loft` prints them).
+
+### B2 — the header record, written only (M)
+
+The record goes in the image schema, `lib/loft_ir/src/ir.loft`, beside `Bundle` (`:487`): its
+file key, its own definitions and types numbered from zero, a table of outside names (keys),
+the build signature, the source's length, and a content stamp.  Its writer is
+`ir_store::materialize_data` (`src/ir_store.rs:561`) restricted to one file's definitions, the
+bodies left out; the temp-file-and-rename write is `save_data`'s (`:851`).
+
+- **The step:** `LOFT_WRITE_HEADERS=1` writes one header per used file at the end of an
+  ordinary run.  Nothing reads them.
+- **Guard:** a header read back (`ir_read::read_definition` with `bodies = false`,
+  `src/ir_read.rs:765`) into an empty `Data` equals that file's definitions in the
+  whole-program `Data`, declaration by declaration (`ir_schema::DataDiff`, as
+  `ir_roundtrip_check` at `:549` compares).  Falsified by writing one field unmapped.
+- **Loft in loft:** the record is in `lib/loft_ir`, so the self-hosted loader reads it with the
+  code it has; a test reads a Rust-written header there and prints the same declarations.
+
+### B3 — the one mapping function (S)
+
+The reader maps every number it reads: a local definition number to the program's, an outside
+key to the program's number (`lib_ids` already has the reverse lookups, `type_id` `:226`,
+`fn_id` `:234`).  One function per kind of number, and every field that holds one is read
+through it — the relocation `@C70` calls brittle, made one site.
+
+- **Guard:** a test lists the schema's number-holding fields (a table in the test) and fails
+  when a field is added to the schema without an entry.  Falsified by removing one entry.
+
+### B4 — a used file taken from its header (M) — README `P3a`
+
+At the `use` (`src/parser/mod.rs:3438`, where `data.use_exists` decides whether a file is
+loaded), a fresh header is read instead of the file being parsed.  Fresh: the header newer than
+the source, with the same build signature and source length.  Behind `LOFT_HEADERS=1`, off by
+default.
+
+- **Guard:** `--emit-image` of the toy program with headers equals the image parsed whole —
+  but only for declarations, since the bodies of used files are now absent: compare with
+  `read_data_skeleton` (`src/ir_read.rs:428`) on both sides.  `LOFT_TIMING` counts the files
+  parsed: a source made newer than its header is parsed, one made older is not opened.
+- **What it does not give yet:** a build.  The rewrites and the C writer need every body; this
+  step only proves the relocation.
+
+### B5 — the facts a caller reads, one per step (S each) — README `P3b`, `Q4`
+
+One field per fact, written when its file is compiled: the return type's dependencies,
+result-not-null, result-is-a-reference and its kinds, the alias fact, purity, null-safety, the
+hidden buffer parameters, the parameters a function writes through (`parser/closures.rs`'s
+fixpoint), the class of the result's ownership (`use_analysis.rs`).
+
+- **Each step's guard:** one composition-matrix cell (README § Composition matrix): the user's
+  definitions typed through the header equal the whole-program ones, and differ when the fact
+  is left out.
+
+### B6 — generics, defaults, constants (S each) — README `P3c`
+
+The bodies a user needs (`Q5`): a generic's body, a default's expression, a constant's value,
+in the header.  One cell each.
+
+### B7 — files that use each other (M) — README `P3d`, `Q3`
+
+First count the cycles in loft's own tree and the libraries (a script over `use` lines); the
+count decides between "a cycle compiles as one file with one header" and a refusal.
+
+### B8 — one file's front end and C (L) — README `P4`
+
+The front end, the rewrites and the C writer run on one file's bodies, with every outside
+definition from headers.  The cut already exists in text form: `units::by_file`
+(`src/c/units.rs:425`) groups the whole program's C by file.  This step makes that group the
+only thing written.
+
+- **The step, in three:** the parser stops at the file's own bodies; `close_program` runs on
+  the file's definitions (its whole-program rewrites stay out of the development tier, which is
+  `Data::open_world`); `emit_program` writes the file's unit.
+- **Guard, per file of the toy program and of the three stages:** the unit equals the one cut
+  from the whole build (`probes/splitdiff.py`: 0 lines).
+
+### B9 — the link unit from headers (M) — README `P5`
+
+The shared unit — dispatchers, drop cascades, the type table, `main` — written from the headers
+alone.
+
+- **Guard:** the linked program's output equals the one-unit build's over the suite's multi-file
+  programs.
+
+### B10 — the driver (M) — README `P6`
+
+A program build walks its files: stale headers first (all at once, `Q9`'s declaration scan),
+then each file whose source or whose used headers' stamps moved, then the link.  The object
+cache stays `split_build`'s.
+
+- **Guard:** a compiler wrapper counts — one body edited: one front end and one C compile; a
+  field added: the file and its readers; nothing edited: none.
+
+### B11 — loft in loft, and the crossing pass (M) — README `P7`
+
+Every step above has its self-hosted twin (the plans' stage 2: the loft front end in
+`selfhost/src`, the C writer in `lib/loft_cgen`).  The self-hosted C writer writes one unit
+today; its unit cut is a step of its own before B8's twin.  Then the crossing pass: packages,
+dependencies, `loft test`, the lints, the caches, a moved tree.
+
+## What each part buys, measured where it can be
+
+| Edit | Today | After Part A (estimate, to be measured) | After Part B |
+|---|---|---|---|
+| one body, in a file one stage uses | ≈ 400 s, front end + rewrites + C writer, then 1 unit | the front end and rewrites (≈ 160 s) plus whatever A1–A3 leave of the C writer | that file's front end and C, then 1 unit |
+| one body, in a file all three stages use | three times that | three times that | three files' worth |
+| a field added | every unit of every stage | the file and its readers | the file and its readers |
+| a cold build | three whole programs, every unit | the same, minus A8's share | the same |
+
+The estimate column is filled in by each Part A step's commit; the README's Status names the
+step that last changed it.

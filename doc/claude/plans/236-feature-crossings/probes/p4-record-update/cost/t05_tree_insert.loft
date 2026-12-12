@@ -25,4 +25,4 @@ fn run(n: integer) -> text {
   println("n {n}: update {(t1 - t0) / 1000}  in place {(t2 - t1) / 1000}");
   "{count(t)} {count(r)}"
 }
-fn main() { run(500); run(1000); run(2000); println(run(4000)); }
+fn main() { _ = run(500); _ = run(1000); _ = run(2000); println(run(4000)); }

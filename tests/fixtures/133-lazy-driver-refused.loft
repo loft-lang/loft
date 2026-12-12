@@ -35,7 +35,7 @@ fn lazy_fetch_also(coll: hash<LdrThing[id]>, source: text, key_int: integer, key
 
 fn main() {
   w = LdrWorld { };
-  store_bind_lazy(w.things, "postgres://db/things");
+  _ = store_bind_lazy(w.things, "postgres://db/things");
   r = w.things[1];
   println("value {r.nm ?? "<none>"}");
   println("why {store_lazy_error(w.things) ?? "<no error>"}");
