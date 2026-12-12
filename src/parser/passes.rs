@@ -1035,6 +1035,7 @@ impl Parser {
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
         self.record_deferred_lambda_fields();
+        self.add_field_exit_slots();
         if let Some(start) = self.deferred_layout_from.take() {
             self.lay_out_types(start);
         }

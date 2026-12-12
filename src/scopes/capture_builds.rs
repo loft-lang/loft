@@ -549,7 +549,169 @@ pub(crate) fn capture_build_backings(
         }
         _ => {}
     });
+    pick_exit_hands(data, function, code, &mut out);
     out
+}
+
+/// loft#2889, `@FR-L-CapOwn` — the builds whose captures the frame keeps and hands, at their
+/// release, to the record the field holds then ([`CaptureBuilds::exit_hands`]).
+///
+/// A record built in a fn field of a struct the frame hands to a call may be released by that
+/// call, which writes the field again; when the struct LEAVES the frame, the record still in
+/// the field on the way out may be this one or another.  Neither adopting nor borrowing at the
+/// build is right on every run, so the frame keeps the store and the exit decides where it
+/// goes, which is the same place on every run: the field's record.  Taken only where every
+/// capture's release is the frame's plain one — a local of this frame, bound once and not by a
+/// join, a literal's buffer or a loop pass — and each store is handed by one build; every other
+/// build keeps the record's adoption.
+fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut CaptureBuilds) {
+    if !crate::keys::exit_capture_handover() || out.adopted.is_empty() {
+        return;
+    }
+    let mut picks = Vec::new();
+    let mut handed: HashMap<u16, u32> = HashMap::default();
+    for b in super::capture_adoption::handed_host_builds(data, function, code) {
+        let Type::Reference(record, _) = function.tp(b.record_local).base() else {
+            continue;
+        };
+        let record = *record;
+        let Some(caps) = out.adopted.get(&b.record_local) else {
+            continue;
+        };
+        let mut heap = Vec::new();
+        let plain = b.leaves
+            && caps.iter().all(|&(c, _)| {
+                match exit_hand_capture(data, function, out, b.record_local, record, c) {
+                    Some(true) => {
+                        heap.push(c);
+                        true
+                    }
+                    Some(false) => true,
+                    None => false,
+                }
+            });
+        if plain && !heap.is_empty() {
+            for &c in &heap {
+                *handed.entry(c).or_default() += 1;
+            }
+            picks.push((b, record, heap));
+        }
+    }
+    for (b, record, heap) in picks {
+        if heap.iter().all(|c| handed.get(c) == Some(&1)) {
+            out.handed_host.insert(record);
+            out.exit_hands.insert(b.record_local, (b.field, b.tp));
+        }
+    }
+}
+
+/// loft#2889 — may capture `c` of the build into record local `w` (type `record`) be handed at
+/// its release?  `Some(true)` a heap store the frame releases plainly, with an exit slot;
+/// `Some(false)` a value the record copies (a scalar, a text), nothing to hand; `None` any
+/// other capture, which keeps the record's adoption.
+fn exit_hand_capture(
+    data: &Data,
+    function: &Function,
+    out: &CaptureBuilds,
+    w: u16,
+    record: u32,
+    c: u16,
+) -> Option<bool> {
+    let heap = match function.tp(c).base() {
+        Type::Vector(..) => true,
+        Type::Reference(d, _) => {
+            if data.def(*d).def_type != crate::data::DefType::Struct
+                || data.def(*d).name.starts_with("__")
+            {
+                return None;
+            }
+            true
+        }
+        Type::Text(..)
+        | Type::Integer(..)
+        | Type::Float
+        | Type::Single
+        | Type::Boolean
+        | Type::Character => false,
+        _ => return None,
+    };
+    if !heap {
+        return Some(false);
+    }
+    // (A store that owns a droppable keeps the frame's release: its scope-end hook runs there.)
+    let plain = !function.is_argument(c)
+        && !data.type_owns_droppable_anywhere(function.tp(c))
+        && !out.reassigned_after_build.contains(&c)
+        && !out.rebound_in_loop.contains(&c)
+        && !out.rebuilt_in_loop.contains(&c)
+        && !out.join_bound_builds.contains(&(w, c))
+        && !out
+            .buffer_adopted
+            .values()
+            .flatten()
+            .any(|&(r, cc)| r == w && cc == c)
+        && capture_slot(
+            data,
+            function,
+            record,
+            &format!("{}__exit", function.name(c)),
+        ) != usize::MAX;
+    plain.then_some(true)
+}
+
+/// loft#2889, `@FR-L-CapOwn` — the release of `v` where a build in [`CaptureBuilds::exit_hands`]
+/// captured the store it holds: the store goes to the `__exit` slot of the record the field
+/// holds NOW, made where the field holds none (a callee wrote a lambda that captures nothing).
+/// That record's cascade is the store's one release, on every run; the null test picks where
+/// the record comes from, never who releases.
+pub(super) fn exit_handover(
+    data: &Data,
+    database: &crate::database::Stores,
+    function: &Function,
+    builds: &CaptureBuilds,
+    v: u16,
+) -> Option<Value> {
+    let mut hands: Vec<(&u16, &(Value, u16))> = builds.exit_hands.iter().collect();
+    hands.sort_by_key(|(w, _)| **w);
+    for (w, (field, tp)) in hands {
+        let Type::Reference(record, _) = function.tp(*w).base() else {
+            continue;
+        };
+        for &(c, _) in builds.adopted.get(w).into_iter().flatten() {
+            if builds.backing.get(&c).copied().unwrap_or(c) != v {
+                continue;
+            }
+            let a = capture_slot(
+                data,
+                function,
+                *record,
+                &format!("{}__exit", function.name(c)),
+            );
+            if a == usize::MAX {
+                continue;
+            }
+            let pos =
+                database.position(data.def(*record).known_type(), &data.attr_name(*record, a));
+            let current = || Value::Call(data.def_nr("OpRefFromChildRec"), vec![field.clone()]);
+            let made = v_if(
+                Value::Call(data.def_nr("OpRefIsNull"), vec![current()]),
+                Value::Boolean(false),
+                Value::Call(data.def_nr("OpConvBoolFromRef"), vec![current()]),
+            );
+            let make = Value::Drop(Box::new(Value::Call(
+                data.def_nr("OpChildRec"),
+                vec![field.clone(), Value::Int(i32::from(*tp))],
+            )));
+            return Some(Value::Insert(vec![
+                v_if(made, Value::Null, make),
+                Value::Call(
+                    data.def_nr("OpSetDbRef"),
+                    vec![current(), Value::Int(i32::from(pos)), Value::Var(v)],
+                ),
+            ]));
+        }
+    }
+    None
 }
 
 /// The local that HOLDS the store `root` reaches, as `latest` stands at this point.
@@ -761,7 +923,8 @@ pub(super) fn reassigned_join_capture_slot(
             if slot.is_some() || !record_store_leaves_frame(data, function, d_nr, w) {
                 return None;
             }
-            let pos = database.position(data.def(*record).known_type(), &data.attr_name(*record, a));
+            let pos =
+                database.position(data.def(*record).known_type(), &data.attr_name(*record, a));
             slot = Some((w, pos));
         }
     }
@@ -805,7 +968,10 @@ pub(super) fn rebound_capture_slots(
             && capture_slot(data, function, *record, name) != usize::MAX
         {
             let a = capture_slot(data, function, *record, name);
-            slots.push((w, database.position(data.def(*record).known_type(), &data.attr_name(*record, a))));
+            slots.push((
+                w,
+                database.position(data.def(*record).known_type(), &data.attr_name(*record, a)),
+            ));
         }
     }
     slots
@@ -1523,9 +1689,7 @@ pub(super) fn free_unless_leaver_holds(
 pub(crate) fn capture_name(data: &Data, function: &Function, record: u32, a: usize) -> String {
     let name = frame_local_name(data, function, record, a);
     match name.strip_suffix("__clos") {
-        Some(base) if capture_slot(data, function, record, base) != usize::MAX => {
-            base.to_string()
-        }
+        Some(base) if capture_slot(data, function, record, base) != usize::MAX => base.to_string(),
         _ => name,
     }
 }

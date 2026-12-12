@@ -918,7 +918,17 @@ impl Scopes<'_> {
                                     || self.late_owners.contains(w)
                                     || self.lift_join_witness.contains_key(w))
                         });
-                    if let Some(&jw) = self.lift_join_witness.get(&v) {
+                    if let Some(hand) = super::capture_builds::exit_handover(
+                        data,
+                        self.database,
+                        function,
+                        &self.capture_build_backing,
+                        v,
+                    ) {
+                        // loft#2889, `@FR-L-CapOwn` — the store goes to the record the field
+                        // holds on the way out, which releases it once.
+                        ls.push(hand);
+                    } else if let Some(&jw) = self.lift_join_witness.get(&v) {
                         // loft#1257 — free the lifted collection return only where it is NOT
                         // the caller's own store.  A `Join` is owned on one arm and a borrow
                         // on the other and they are the SAME call, so nothing static separates
