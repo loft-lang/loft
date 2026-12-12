@@ -672,6 +672,113 @@ writer writes the same 9467 of 9578 functions with the cut on and off; with the 
 alone off 9293, so the port is what keeps them equal.  lil_check over the 20 programs that changed
 most passes the same 12 (8 known failing) with the cut on and off.  `LOFT_NO_SOLE_WITNESS=1`.
 
+Next, the stashed free.  Tagging it with the stash's reasons counted 1187 (an earlier tag sat
+inside one branch of `free_stashed` and read 607).  Its largest classes: a nullable local's plain
+bind of a call with a hidden buffer (296), and a plain bind whose value reads `v` (256).  An
+example of the second shows a free that is dead for a reason no stash fact names: `OpFreeRef
+(__ref_1); __ref_1 = n_mk(…, __ref_1)`, a call's hidden buffer freed and reset right before it is
+rebound, so the stash always holds the sentinel.  The fact is the general form of bound-once:
+at the bind the slot holds no live store on any path, the last write on each being a reference's
+null bind or a plain `OpFreeRef` of it (`bind_lowering::released_binds`, a forward walk over the
+structured body; an `if` keeps what both arms keep, a loop starts without each slot its body
+writes a store into, a conditional free changes nothing; memoised per function in DefsMemo's 6th
+slot).  Applied to a free that goes first and to a stash at a plain bind (R3), where the free
+decides nothing else: a copy arm reads the stash for its fresh-store and reset choices.  Bytecode
+store tests 9742 → 9529, stashed frees 1187 → 796; the IR census stays 7009.  The suite passes on
+both backends; poison and strict fail only the two `@STORE_LIMIT` cells; `own_sweep` is CLEAN on
+ownership, binding, heap, calls and closures.  Sabotage control: no kill at a loop's head fails 46
+cells, and `own_sweep --cell` reads R-Rebind's persistent-tree insert and R-TailSelf's tuple tail
+CAUGHT.  The port: `binds::released_at`, asked by `re_bind_of` (now a wrapper over the arm choice,
+as the Rust cut follows `re_arm`) and by `lower::set_again` after its arm.  The loft bytecode
+writer writes the same 9467 functions with the cut on and off; with the port's cut alone off 9319.
+lil_check over the 20 programs that changed most passes the same 18 (2 known failing) with the
+cut on and off.  `LOFT_NO_RELEASED_BIND=1`.
+
+Next, the copy arms' stashed free, the largest class left after that cut (R2c 130 of 796).  R2c
+resets the slot and copies with `OpBindOrCopy(src, src)`: the source is its own witness, so the
+value is copied into a store minted while the stashed one is still held, or the local is left
+null.  R2d mints with `OpDatabase` and copies with `OpCopyRefOrNull`.  Neither frees its source,
+so the new value never names the stashed store and the identity test always answers distinct:
+with no entry or buffer witness the free is plain (`Codegen::free_stashed_after_copy`).  This is
+the bytecode writer's own choice; `re_bind` and the store records are unchanged, and the C writer
+copies through its own lowering, which this does not claim lands fresh.  Bytecode store tests
+9529 → 9318; the IR census stays 7009.  The suite passes on both backends; poison and strict fail
+only the two `@STORE_LIMIT` cells; `own_sweep` is CLEAN on ownership, binding, heap, calls and
+closures.  Sabotage control: the plain free on every stashed free fails 33 cells (the R-Rebind
+callee-answers-its-parameter cells among them).  `own_sweep` reads that sabotage MISS, as it must:
+the checker models `re_bind`'s answer, which a writer-only change does not touch.  The port: the
+bytecode writer in loft is `loft_bgen`'s `bgen_set::rebind` (`free_stashed_after_copy`), not
+`lower::set_again`; the cuts before this one reached it through `binds::re_bind_of`.  With
+`bgen_set` ported the loft writer writes the same 9467 functions with the cut on and off; with
+only the Rust writer cutting, 9419.  `lower::set_again` takes the same choice.  lil_check over
+the 20 programs that changed most passes the same 16 (4 known failing) with the cut on and off.
+`LOFT_NO_FRESH_STASH_FREE=1`.
+
+On main d80d3f343c with suite pin 4beded58 the corpus counts 7044 IR and 9374 bytecode store
+tests.  The stash classes left: 602, of which 528 at a plain bind (R3).  Next the nullable
+local stashed only for its null (`stash_for_null_only`): the value reads neither the local nor a
+view of it and may not alias it, so it cannot name the stash, and with no owner, entry or
+buffer witness that could hold it the free after the bind is plain (`ReBind::stash_distinct`,
+read by the bytecode writer at R3).  Bytecode store tests 9374 → 9305 (the 69 of that class with
+no buffer witness; those with one reach the bind from a loop or another use).  The suite passes on
+both backends; poison and strict fail only the two `@STORE_LIMIT` cells; `own_sweep` is CLEAN on
+ownership, binding, heap, calls, closures and rewrites.  Sabotage control: dropping the reads,
+view and alias conditions fails 39 cells (41 under poison).  The checker models the cut: the
+records end every store a plain free's stash names, and the shapes free the old node where the
+value can be that store, that is where it reads the local or the records ended a store it
+names.  A loop's mints at one site share one node, so a fresh literal there would otherwise read
+as freeing itself.  With that, the sabotage is CAUGHT in 30 runs and MISSES none; the
+records alone missed `x = w(x)`, whose callee answers its parameter while the records model
+the answer as a store of its own.  The port: `binds::stash_distinct`, asked by `bgen_set`'s R3
+branch.  The loft writer writes the same 9615 functions with the cut on and off, 9570 with only
+the port cutting.  lil_check over the 20 programs that changed most passes the same 15 (5 known
+failing) with the cut on and off.  `LOFT_NO_STASH_DISTINCT=1`.
+
+Then the rebinds whose value reads the local.  Tagged by the oracle's answer and `s1`, the plain
+ones split into S1 calls the oracle reads as `Owned` (78, and 73 with an entry witness), minted
+values with a buffer witness (51), `Unknown` (23), and joins and borrows of `v`, which may name its
+store.  Two cuts, both in `re_bind`:
+- A minted value (`Own::Owned`, no S1) cannot be the stash, even though it reads `v`:
+  `stash_distinct` takes it (`LOFT_NO_STASH_DISTINCT_MINT=1`), 9305 → 9291.  Sabotage
+  (any oracle answer) fails one cell: `acc = f(acc, x)` through a function value, which the
+  oracle reads as `Unknown` and which answers its parameter.  `own_sweep` misses it, because
+  the records model a function-value call's answer as unknown.
+- An S1 call hands `v` as the return buffer.  Where the callee answers that buffer on every exit
+  and writes its slot only by `OpDatabase(buffer, …)` (`use_analysis::answers_its_buffer`), the
+  answer is `v`'s own store, re-initialised in place, or one minted into its null.  The stashed
+  free then always finds the same store or a null, so `re_bind` answers no free at all
+  (`LOFT_NO_S1_STASH=1`), 9291 → 9225.  A probe matrix of seven callee shapes runs right on both
+  backends with leak, strict and poison checks: a literal tail in a 1000-pass loop, an early
+  literal return, a callee answering a parameter on one path, a nullable answer, a nested fresh
+  answer, and a null local.  Sabotage (exits not checked) fails 4 cells on both backends
+  (leaks and a use after free in `O-Buffer`, `O-Move`).  `own_sweep` catches one and misses the
+  leak of `rec`'s chain: the records track which stores a value may name, and the answer may
+  still name the old store, so the leak is not certain.  The guard there is the run's leak
+  check.
+Suite on both backends, poison and strict (only the two `@STORE_LIMIT` cells), and `own_sweep`
+on six chapters are clean.  The port: `binds::answers_its_buffer` and `s1_buffer_call` in
+`re_bind_of`, and `stash_distinct` takes the oracle's `Owned`.  The loft writer writes the same
+9615 functions with both cuts on and off, 9533 with only the port cutting.  lil_check over the
+20 programs that changed most passes the same 18 (2 known failing) with both cuts on and off.
+
+*Record (2026-12-12) — what the remaining owner-witness tests are.*  The census now counts all
+four test ops (`OpDistinctStore`, `OpFreeRefIfDistinct`, `OpFreeRefUnlessEntry`,
+`OpFreeRefOrHandUp`): IR 7044, bytecode 9458 at 5a7fd7684e.  80 IR tests are `if
+OpDistinctStore(__own_x, x)`.  An env-gated probe at the witness site (128 guarded releases in
+their 40 programs, before `opt::witness_null` drops the dead ones) sorts them by the rebind's
+value: a `??` chain block 56, where the store is chosen at run time; a literal built in a hoisted
+`__ref_` buffer 23, which the buffer pool may hand to more than one site, so "the witness never
+holds it" needs the pool's assignment; a stored reference (`OpGetDbRef`) 19, which may name
+another store; a projection whose root the reach analysis keeps 30.  Reading the statement
+before each test misattributed R-InPlaceLiteral's three: the test follows `r = TyOpt { inner:
+r }` (a hoisted literal), not the projection above it.  At run time, the cuts of this step remove
+up to 95 % of the tests the most-reduced suite programs execute, but those are 0.1–1.4 % of
+their ops, below the noise of a 15 ms run; a loop of the two cut shapes (3 M passes) runs 5.7 %
+fewer ops and 3.5 % faster on the interpreter, about 2 % on C.  The bench programs hold 181
+tests, about one of them cut.  Most of what is left in loops is a call rebind through a
+hoisted buffer (`d = mk(i)`: pass one frees the old store, later passes reuse the buffer's), which
+only a lowering that hands `d` itself as the buffer would remove.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
