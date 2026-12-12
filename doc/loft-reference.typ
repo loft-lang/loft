@@ -293,8 +293,10 @@ Downside The \*\* operator is loft-specific — Rust has no exponentiation opera
 === No loop keyword — an infinite loop is while true
 
 ```rust
+#ends "done() says so"
 while !done() { step(); }  // while works
 
+#ends "should_exit() breaks out"
 while true {           // infinite until a break
     if should_exit() { break; }
     step();
@@ -384,8 +386,8 @@ fn greet(self: Person) -> text {
 fn name_len(self: const Person) -> integer {
     len(self.name)  // const: read-only access guaranteed
 }
-p.greet();     // dot syntax
-greet(p);      // free-function call — identical
+_ = p.greet();     // dot syntax
+_ = greet(p);      // free-function call — identical
 ```
 
 ```rust
@@ -414,7 +416,7 @@ enum Shape {
 fn area(self: Circle) -> float { PI * pow(self.r, 2.0) }
 fn area(self: Rect)   -> float { self.w * self.h }
 
-s.area();   // dispatches on the runtime variant
+_ = s.area();   // dispatches on the runtime variant
 ```
 
 ```rust
@@ -478,13 +480,13 @@ Downside You do not choose the capture mode, so a case Rust expresses by picking
 ```rust
 // Pass-through generics work:
 fn identity<T>(x: T) -> T { x }
-identity(42);          // integer
-identity("hello");     // text
+_ = identity(42);          // integer
+_ = identity("hello");     // text
 
 // Interface bounds work, and are satisfied structurally:
 fn largest<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
-largest(3, 9);         // 9
-largest("ada", "bob"); // "bob" — same function
+_ = largest(3, 9);         // 9
+_ = largest("ada", "bob"); // "bob" — same function
 
 // A per-type version is still what you write when the bound does not fit:
 fn max_int(a: integer, b: integer) -> integer {
@@ -566,6 +568,7 @@ struct Tree { k: integer, left: Tree?, right: Tree? }
 
 // remove the smallest key below a slot and answer it
 fn take_min(slot: &Tree?) -> integer {
+    #ends "the left chain ends at a leaf"
     while slot.left != null { slot = &slot.left; }   // walk: `&`
     k = slot.k!;
     slot = slot.right;                                // write: unlinks the node
@@ -688,14 +691,17 @@ Downside No inheritance, no properties or descriptors. Printing needs no \_\_rep
 === while loop — yes, and while true; no while ... else
 
 ```rust
+#ends "ready() says so"
 while !ready() { step(); }  // works
 
+#bound len(queue)
 while len(queue) > 0 {
     process(queue[0]);
     queue.remove(0);   // `#remove` is for a loop variable
 }
 
 // An infinite loop, left by a break:
+#ends "should_exit() breaks out"
 while true {
     if should_exit() { break; }
     step();
@@ -728,7 +734,7 @@ enum Shape {
 fn area(self: Circle) -> float { PI * pow(self.r, 2.0) }
 fn area(self: Rect)   -> float { self.w * self.h }
 
-s.area();   // dispatches on the runtime variant
+_ = s.area();   // dispatches on the runtime variant
 ```
 
 ```python
@@ -939,13 +945,13 @@ Downside A worker is a named function, not a lambda: workers share the caller's 
 ```rust
 // Pass-through generics work:
 fn identity<T>(x: T) -> T { x }
-identity(42);          // integer
-identity("hello");     // text
+_ = identity(42);          // integer
+_ = identity("hello");     // text
 
 // Interface bounds work, and are satisfied structurally:
 fn largest<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
-largest(3, 9);         // 9
-largest("ada", "bob"); // "bob" — same function
+_ = largest(3, 9);         // 9
+_ = largest("ada", "bob"); // "bob" — same function
 
 // A per-type version is still what you write when the bound does not fit:
 fn max_int(a: integer, b: integer) -> integer {
@@ -974,9 +980,9 @@ Downside Operations on T require an explicit interface bound (\<T: Ordered\> for
 ```rust
 fn connect(host: text, port: integer = 80, tls: boolean = true) -> text { "{host}:{port} tls={tls}" }
 
-connect("localhost");                // uses defaults
-connect("localhost", tls: false);    // named arg — skips port
-connect("localhost", 443, false);    // positional — all explicit
+_ = connect("localhost");                // uses defaults
+_ = connect("localhost", tls: false);    // named arg — skips port
+_ = connect("localhost", 443, false);    // positional — all explicit
 ```
 
 ```python
@@ -1118,6 +1124,7 @@ A range with no upper bound, 'a..', counts up until the body leaves it with 'bre
 
 ```rust
   first = 0;
+  #ends "inherited"
   for i in 1.. {
     if i * i > 50 {
       first = i;
@@ -1134,6 +1141,7 @@ Loft has two loop statements: 'for', which walks a range or a collection, and 'w
 ```rust
   n = 1;
   t = 0;
+  #ends "inherited"
   while n <= 5 {
     t += n;
     n += 1;
@@ -1739,7 +1747,7 @@ fn connect(host: text, port: integer = 8080, tls: boolean = true) -> text {
 
 === Reference Parameters and Defaults
 
-A function with no '-\> type' is called for its side effects, not its result. Adding '&' before a parameter type makes it a reference: the function receives a direct link to the caller's variable and can read or write it. Without '&', a number, boolean or text is copied in, so reassigning it inside the function stays local. A struct or vector parameter still shares its contents with the caller: a field or element write inside the function reaches the caller too. Default values (written '= value' after the type) are substituted when the caller omits that argument.
+A function with no '-\> type' is called for its side effects, not its result. Adding '&' before a parameter type makes it a reference: the function receives a direct link to the caller's variable and can read or write it. Without '&', a number, boolean or text is copied in, so a change inside the function ('n += 1') stays local. A struct or vector parameter still shares its contents with the caller: a field or element write inside the function reaches the caller too. No parameter is the target of '=': a new value gets a name of its own ('next = …'), or the parameter is declared '&' to replace the caller's value. Default values (written '= value' after the type) are substituted when the caller omits that argument.
 
 ```rust
 fn add(a:  & integer, b: integer, c: integer = 0) {
@@ -1765,7 +1773,7 @@ fn classify(n: integer) -> text {
 
 === Const and Reference Parameters
 
-Write 'const' with the TYPE, not before the name — 'fn f(s: const text)', not 'fn f(const s: text)', which does not parse. 'p: const T' freezes the VALUE so mutating its contents ('v += \[1\]', 'v\[0\] = 9', 'c.field = 1', 's += "!"') or assigning a scalar ('n = 2') is a compile error ("Cannot modify const parameter"). Re-pointing the local parameter name ('s = "other"', 'v = \[7, 8\]') only rebinds the callee's local slot without changing the frozen value or reaching the caller (a plain 'text' parameter never writes through to the caller anyway). '&' is the opposite promise: "this function will modify the caller's variable." Declaring '&' without actually writing to the parameter is also a compile error ("Parameter 'a' has & but is never modified; remove the &").
+Write 'const' with the TYPE, not before the name — 'fn f(s: const text)', not 'fn f(const s: text)', which does not parse. 'p: const T' freezes the VALUE so mutating its contents ('v += \[1\]', 'v\[0\] = 9', 'c.field = 1', 's += "!"', 'n += 1') is a compile error ("Cannot modify const parameter"). Assigning it ('s = "other"') is refused as for every parameter ("is a `const` parameter and is not assigned"). '&' is the opposite promise: "this function will modify the caller's variable." Declaring '&' without actually writing to the parameter is also a compile error ("Parameter 'a' has & but is never modified; remove the &").
 
 Put 'const' on parameters whose contents could otherwise be mutated in place (a vector, struct, or text). On an unmodified primitive such as 'integer', 'const' emits 'warning\[needless-const-parameter\]', because a plain 'integer' parameter is already an independent copy.
 
@@ -6127,6 +6135,7 @@ fn scaled_by(factor: integer) -> iterator<integer> {
 
 ```rust
 fn forwards_with_argument() -> iterator<integer> {
+  #ends "inherited"
   for v in scaled_by(4) {
     yield v;
   }
@@ -6160,6 +6169,7 @@ fn main() {
 
 ```rust
   total = 0;
+  #ends "inherited"
   for n in count_up(1, 6) {
     total += n;
   }
@@ -6170,6 +6180,7 @@ Squares via for loop with index tracking.
 
 ```rust
   idx = 0;
+  #ends "inherited"
   for s in squares(4) {
     idx += 1;
     if idx == 1 { assert(s == 1, "sq1: {s}"); }
@@ -6187,6 +6198,7 @@ Squares via for loop with index tracking.
 ```rust
   trace = Trace { steps: 0 };
   seen = 0;
+  #ends "inherited"
   for _ in counted(1000, trace) {
     seen += 1;
     if seen > 5 { break; }
@@ -6218,6 +6230,7 @@ So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 
 
 ```rust
   lt_total = 0;
+  #ends "inherited"
   for n in len_twice("hello") {
     lt_total += n;
   }
@@ -6228,6 +6241,7 @@ So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 
 
 ```rust
   yf_total = 0;
+  #ends "inherited"
   for n in outer_combined() {
     yf_total += n;
   }
@@ -6238,6 +6252,7 @@ A forwarding loop — 'for v in sub(arg) { yield v; }' — means the same thing 
 
 ```rust
   fwd_total = 0;
+  #ends "inherited"
   for n in forwards_with_argument() {
     fwd_total += n;
   }
@@ -6250,6 +6265,7 @@ Stop after the first 5 values from a 1000-element generator.
 
 ```rust
   limit_total = 0;
+  #ends "inherited"
   for n in large_range(1000) {
     if n > 5 { break; }
     limit_total += n;
@@ -6275,6 +6291,7 @@ And a generator has no 'return': values leave it only through 'yield', so 'retur
 
 ```rust
   fp_seq = 0;
+  #ends "inherited"
   for n in first_positive([-1, 5, 9]) { fp_seq = fp_seq * 10 + n; }
   assert(fp_seq == 5, "first_positive stops after its one value: {fp_seq}");
 }
@@ -7979,6 +7996,7 @@ fn is_prime(n: integer) -> boolean {
     return false;
   }
   d = 2;
+  #ends "inherited"
   while d * d <= n {
     if n % d == 0 {
       return false;
@@ -7993,6 +8011,7 @@ fn is_prime(n: integer) -> boolean {
 fn nth_prime(n: integer) -> integer {
   found = 0;
   candidate = 1;
+  #ends "inherited"
   while found < n {
     candidate += 1;
     if is_prime(candidate) {
@@ -8053,6 +8072,7 @@ The panel can also stop the program mid-flight.  Click a line number in the code
 fn walk_to(limit: integer) -> integer {
   total = 0;
   step = 0;
+  #ends "inherited"
   while step < limit {
     step += 1;
     total += fib(step);

@@ -119,7 +119,7 @@ fn issue_654_jumps_survive_a_body_past_the_16_bit_displacement() {
         (
             "while",
             format!(
-                "fn test() {{ acc = 0; i = 0; while true {{ i = i + 1; if i > 3 {{ break; }} {filler} }} \
+                "fn test() {{ acc = 0; i = 0; #ends \"the break once i passes 3\" while true {{ i = i + 1; if i > 3 {{ break; }} {filler} }} \
              assert(i == 4, \"while ran {{i}} times, expected 4\"); \
              assert(acc == {}, \"while body ran the wrong number of times\"); }}",
                 once * 3
@@ -139,7 +139,7 @@ fn issue_654_jumps_survive_a_body_past_the_16_bit_displacement() {
         (
             "break",
             format!(
-                "fn test() {{ acc = 0; i = 0; while true {{ i = i + 1; if i > 2 {{ break; }} {filler} }} \
+                "fn test() {{ acc = 0; i = 0; #ends \"the break once i passes 2\" while true {{ i = i + 1; if i > 2 {{ break; }} {filler} }} \
              assert(i == 3, \"break left the loop at {{i}}, expected 3\"); \
              assert(acc == {}, \"break body ran the wrong number of times\"); }}",
                 once * 2

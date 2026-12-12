@@ -1598,7 +1598,7 @@ fn test() {
     nl = line.len();
     name = \"\";
     lh = 0;
-    while lh < nl {
+    #ends \"lh < nl stops holding\" while lh < nl {
         if line.byte_at(lh) == 35 {
             name = line[lh + 1..nl];
             break;
