@@ -2058,6 +2058,18 @@ static void loft_double_free_report(loft_cx *cx) {
 }
 #endif
 
+/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed returns the
+ * leases its records hold.  A tentative definition, so a unit without the file layer — the
+ * allocator and keyed harnesses — leaves it null. */
+LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
+
+/* The descriptors `File` records hold: up where a record keeps one it opened
+ * (`loft_file_get`), down where a record lets one go (`loft_file_close`) — from any worker, so
+ * always through `LOFT_PUB_ADD`.  One still held at
+ * exit is a death that did not release it — `open File handles×N` in the leak report, as
+ * `Stores::open_file_handles_entry` reports the interpreter's (`@FR-H-Handle`, `@FR-H-FreeAll`). */
+LOFT_STATE int64_t loft_fh_live LOFT_INIT(0);
+
 static void loft_database(loft_cx *cx, loft_ref *var, uint32_t bytes) {
     uint32_t nr;
     uint32_t *kept = 0, nkept = 0;
@@ -2178,11 +2190,6 @@ typedef struct loft_evac { loft_ref old; uint16_t holder; loft_ref copy; } loft_
 
 /* OpFreeRef: the whole store goes, everything the root owned with it. */
 static void loft_gen_free(loft_cx *cx, loft_ref g);
-
-/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed returns the
- * leases its records hold.  A tentative definition, so a unit without the file layer — the
- * allocator and keyed harnesses — leaves it null. */
-LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
 
 /* `@FR-R-Transient`: the arena a transient value lives in — a value built, read and dropped
  * without being stored, held outside every store.  One block per thread, then a chain of

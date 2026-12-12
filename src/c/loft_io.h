@@ -822,6 +822,11 @@ static int loft_file_get(loft_cx *cx, loft_ref f, int how, loft_fh *h, char **pa
     *h = loft_fh_open(cx, *path, how);
 #if defined(LOFT_FD)
     if (*h < 0) return 0;
+    {
+        int64_t now;
+        LOFT_PUB_ADD(loft_fh_live, 1, now);
+        (void) now;
+    }
     int32_t kept = *h + 1;
     memcpy(loft_at(cx, loft_store_of(cx, f), f.rec, f.pos + 28), &kept, 4);
 #else
@@ -846,7 +851,12 @@ static void loft_file_close(loft_cx *cx, loft_ref f) {
     if (h == INT32_MIN) return;
     memcpy(loft_at(cx, loft_store_of(cx, f), f.rec, f.pos + 28), &none, 4);
 #if defined(LOFT_FD)
-    if (h >= 0) loft_fh_close(cx, h);
+    if (h >= 0) {
+        loft_fh_close(cx, h);
+        int64_t now;
+        LOFT_PUB_ADD(loft_fh_live, -1, now);
+        (void) now;
+    }
 #endif
 }
 

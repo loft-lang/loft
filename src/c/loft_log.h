@@ -676,8 +676,22 @@ static void loft_leak_report(loft_cx *cx) {
     }
     /* The headline counts stores, not type rows: one row of forty records is forty. */
     for (i = 0; i < nk; i++) total += count[i];
-    if (nk > 5) {
-        sprintf(buf, " ... and %u more", (unsigned) (nk - 5));
+    /* The handles `File` records still hold are one more row, after the types, counted in the
+     * headline (`Stores::open_file_handles_entry`, `Stores::leak_total`). */
+    uint32_t rows = nk;
+    int64_t held;
+    LOFT_PUB_GET(loft_fh_live, held);
+    if (held > 0) {
+        if (nk < 5) {
+            if (nk) loft_push(cx, &out, ", ", 2);
+            sprintf(buf, "open File handles\xc3\x97%u", (unsigned) held);
+            loft_push(cx, &out, buf, strlen(buf));
+        }
+        total += (uint32_t) held;
+        rows++;
+    }
+    if (rows > 5) {
+        sprintf(buf, " ... and %u more", (unsigned) (rows - 5));
         loft_push(cx, &out, buf, strlen(buf));
     }
     if (total && (check || getenv("LOFT_STRICT_STORES"))) {
