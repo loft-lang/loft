@@ -7899,8 +7899,15 @@ use a separate collection or add after the loop"
         // `break` belongs to — an internal compiler error on both backends (loft#2084; the
         // `if`-arm spelling was loft#1941).  Materialised through the one home for the
         // coercion, it binds as any vector does.
+        // `@FR-B-Ref-Uniform` — a `&vector` destination takes a bare slice the same way: its `=`
+        // is a whole-value write-back (below), so the slice is first the fresh vector it binds.
+        // The bare-slice routes below admit only a vector-typed destination, and `v = v[1..3]`
+        // through a `&vector<T>` parameter, the cure a parameter's refusal prints, was refused
+        // as a type change to `iterator<T>`.
+        let link_dest = matches!(f_type.base(), Type::RefVar(_))
+            && matches!(f_type.peel_link(), Type::Vector(..));
         if op == "="
-            && !matches!(code, Value::Iter(..))
+            && (!matches!(code, Value::Iter(..)) || link_dest)
             && Self::slice_shaped(code)
             && let Type::Iterator(elm, ..) = s_type.base().clone()
         {
