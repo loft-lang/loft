@@ -132,8 +132,9 @@ fn clear_in_place<T: Resettable>(x: &T) {
 }
 
 fn reset_copy<T: Resettable>(x: T) -> T {
-  x.reset_val();
-  x
+  c = x;
+  c.reset_val();
+  c
 }
 
 #long "inherited"

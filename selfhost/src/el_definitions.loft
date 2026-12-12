@@ -315,6 +315,7 @@ pub fn resolve_adopted_stubs(e: el::El) {
     }
   }
   el_ex_link::declare_tagged_place_returns(e);
+  el_ex_link::record_forward_ref_tuple_links(e);
 }
 
 // `Function::rewrite_unknown`: `t` with `Unknown(stub)` replaced by `target` at any depth of a
@@ -4313,6 +4314,8 @@ const PLACE_UNREAD = 1;
 const PLACE_TEMP = 2;
 const PLACE_LOCAL = 3;
 const PLACE_NO_PARAM = 4;
+// An exit `refuse_binder_link` refused: told already.
+const PLACE_REFUSED = 5;
 
 // Is `v` bound, in `env`, to a call that returns a place (`x = first(s)`)?
 fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolean {
@@ -4394,6 +4397,16 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       }
     },
     NdVar { n: v } => {
+      // `@FR-B-Ref-Source` — a binder returned whole as a place.  A parameter no place can
+      // root (a scalar, a text) is told as a copy in the frame instead.
+      if direct && v >= 0 && v < len(vars.vars) {
+        vb = el_types::base(el_vars::tp(vars, v));
+        roots = vb is TyRefVar || vb is TyReference || vb is TyVector || keyed(vb) || match vb { TyEnum { is_ref } => is_ref, _ => false };
+        if (!vars.vars[v].argument || roots) && el_ex_assign::refuse_binder_link(e, vars, v, "return", -1) {
+          marks[1] = PLACE_REFUSED;
+          return;
+        }
+      }
       if v >= 0 && v < len(vars.vars) && vars.vars[v].argument && !el_ex_base::hidden_param(e, vars, v) {
         // @PLN236 value-or-place census: a place return of a whole plain parameter.
         if direct {
@@ -4591,6 +4604,9 @@ fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rt: 
 fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt: ir::TypeT) {
   fname = el_dispatch::original_name(el::def(e, e.context).name);
   rd = el_ex_base::display_type_name(e, rt);
+  if marks[1] == PLACE_REFUSED {
+    return;
+  }
   if marks[1] == PLACE_LOCAL {
     el::diag_error(e, -1, "'{fname}' cannot return a place rooted in local '{el_vars::written_name_of(vars, marks[3])}' — its frame is freed when '{fname}' returns");
   } else if marks[1] == PLACE_TEMP {

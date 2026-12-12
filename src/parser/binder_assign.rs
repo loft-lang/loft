@@ -9,6 +9,11 @@
 //! spellings that compile — a name of its own for the new value; for a parameter a `&`
 //! parameter, whose assignment replaces the caller's value; for a loop variable over a
 //! collection the write that replaces the element.  `⊕=` and a write to a part stay.
+//!
+//! Nor is a link made of one of them, whole (`@FR-B-Ref-Source`): not by a bind (`l = &p`),
+//! an argument to a `&` parameter (`set(p)`), a receiver `self: &τ` (`p.reset()`) or a
+//! `-> &τ` exit (`{ p }`).  A link is the name that replaces what it names, and these three
+//! view a value they cannot replace.  A part of one links: it is a place of its own.
 
 use crate::data::{Type, Value};
 use crate::diagnostics::{Fix, FixKind, Level, diagnostic_format};
@@ -96,7 +101,7 @@ impl Parser {
 
     fn refuse_loop_var_assign(&mut self, v: u16, pos: &Position) {
         let name = crate::variables::author_spelling(self.vars.written_name(self.vp_declared(v)));
-        if let Some(cure) = self.vars.loop_replace_cure(v).map(str::to_string) {
+        if let Some(cure) = self.vars.loop_element_place(v).map(replace_spelling) {
             crate::diagnostic_at!(
                 self.lexer,
                 pos,
@@ -135,12 +140,12 @@ impl Parser {
         });
     }
 
-    /// The spelling that replaces the element loop variable `name` stands for while it walks
-    /// `spelling` of type `walked`: by its index in a vector, through a link by its key in a
-    /// keyed collection.  `None` when the walk is not over a place the program names (a call's
-    /// answer, a slice, a range, a text), where no element of the program's own is replaced.
-    pub(crate) fn loop_replace_cure(
-        &self,
+    /// The element loop variable `name` stands for while it walks `spelling` of type
+    /// `walked`, spelled as a place of the program's: by its index in a vector
+    /// (`units[u#index]`), by its key in a keyed collection (`h[u.k]`).  `None` when the walk
+    /// is not over a place the program names (a call's answer, a slice, a range, a text),
+    /// where the loop variable stands for no element of the program's own.
+    pub(crate) fn loop_element_place(
         name: &str,
         spelling: Option<&str>,
         walked: &Type,
@@ -160,15 +165,120 @@ impl Parser {
                 .map(|k| format!("{name}.{k}"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            Some(format!("l = &{coll}[{key}]; l = …"))
+            Some(format!("{coll}[{key}]"))
         };
         match walked.base() {
-            Type::Vector(..) => Some(format!("{coll}[{name}#index] = …")),
+            Type::Vector(..) => Some(format!("{coll}[{name}#index]")),
             Type::Hash(_, keys, _) => keyed(keys.iter().map(String::as_str).collect()),
             Type::Sorted(_, keys, _) | Type::Index(_, keys, _) => {
                 keyed(keys.iter().map(|(k, _)| k.as_str()).collect())
             }
             _ => None,
         }
+    }
+
+    /// Refuse a link made of `v` whole when `v` is a parameter that is not `&`, a loop
+    /// variable or a pattern capture (`@FR-B-Ref-Source`), at `pos`.  Answers whether it
+    /// refused.  Each message names the spellings that compile: for a parameter `&`, for a
+    /// loop variable over a collection the element's own place, and a copy with a name of
+    /// its own (a place return, which a copy cannot answer, names the value return).
+    pub(crate) fn refuse_binder_link(&mut self, v: u16, how: &LinkOf, pos: &Position) -> bool {
+        if self.first_pass {
+            return false;
+        }
+        let kind = match self.vp_binder(v) {
+            Some("param") => "a parameter",
+            Some("loopvar") => "a loop variable",
+            Some("capture") => "a pattern capture",
+            _ => return false,
+        };
+        let d = self.vp_declared(v);
+        // Only a link that can replace what it names is refused: a `const` parameter and a
+        // view of a const value (a loop over a `const` collection) have their own refusal in
+        // every form (`@FR-Const-Value`), and a `-> &const τ` exit writes nothing.
+        if (kind == "a parameter" && self.vars.is_const_any(d))
+            || self.const_views.contains_key(&(self.context, d))
+            || (matches!(how, LinkOf::Return) && self.data.def(self.context).returned_const)
+        {
+            return false;
+        }
+        let name = crate::variables::author_spelling(self.vars.written_name(d));
+        let shown = self.vars.tp(d).source_name(&self.data);
+        let what = match how {
+            LinkOf::Bind => "no link is made of it".to_string(),
+            LinkOf::Arg { callee, param } if param.is_empty() => {
+                format!("is not handed to a `&` parameter of `{callee}`")
+            }
+            LinkOf::Arg { callee, param } => {
+                format!("is not handed to the `&` parameter `{param}` of `{callee}`")
+            }
+            LinkOf::Receiver { callee } => {
+                format!("is not the receiver of `{callee}`, which takes `self: &…`")
+            }
+            LinkOf::Return => "is not returned as a place".to_string(),
+        };
+        let mut cures = Vec::new();
+        // A generator takes no `&` parameter (`@FR-G-Yield`), so it is offered none.
+        let generator = matches!(
+            self.data.def(self.context).returned.base(),
+            Type::Iterator(..)
+        );
+        if kind == "a parameter" && !self.is_lambda_context() && !generator {
+            cures.push(format!(
+                "declare `{name}: &{shown}` to reach the caller's value"
+            ));
+        }
+        // A keyed element is handed to no `&` parameter (@C186: a whole write would move it
+        // off its key), so only a vector's element is named as the one to hand on.
+        if kind == "a loop variable"
+            && let Some(place) = self.vars.loop_element_place(v).map(str::to_string)
+        {
+            match how {
+                LinkOf::Bind => cures.push(format!("link the element, `&{place}`")),
+                LinkOf::Return => cures.push(format!("return the element, `{place}`")),
+                _ if place.ends_with("#index]") => {
+                    cures.push(format!("hand on the element, `{place}`"));
+                }
+                _ => {}
+            }
+        }
+        cures.push(if matches!(how, LinkOf::Return) {
+            format!("return by value (`-> {shown}`)")
+        } else {
+            format!("give a copy a name of its own (`copy = {name}`)")
+        });
+        crate::diagnostic_at!(
+            self.lexer,
+            pos,
+            Level::Error,
+            "`{name}` is {kind} and {what}: {}",
+            cures.join(", or ")
+        );
+        true
+    }
+}
+
+/// How a link would be made of a binder (`@FR-B-Ref-Source`): the four forms the refusal
+/// tells apart in its message.
+pub(crate) enum LinkOf {
+    /// `l = &p`.
+    Bind,
+    /// `set(p)`, where `set` takes `param: &τ`; `param` is empty for a function value's
+    /// parameter, which has no name.
+    Arg { callee: String, param: String },
+    /// `p.reset()`, where `reset` takes `self: &τ`.
+    Receiver { callee: String },
+    /// A `-> &τ` exit `{ p }`.
+    Return,
+}
+
+/// The write that replaces the element at `place` (`Parser::loop_element_place`): by index in
+/// a vector, through a link by its key in a keyed collection, which keeps the key
+/// (`@FR-Col-Assign`).  A vector's place is the one spelled with `#index`.
+fn replace_spelling(place: &str) -> String {
+    if place.ends_with("#index]") {
+        format!("{place} = …")
+    } else {
+        format!("l = &{place}; l = …")
     }
 }

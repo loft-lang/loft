@@ -181,6 +181,24 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       }
       continue;
     }
+    // port: members.rs `emit_set_one_element`'s keyed arm and `keyed_member_write` — a keyed
+    // member read off a tuple variable is a place, copied into the record's own field
+    // (`OpReplaceKeyed`, as a keyed struct field takes it); a vector literal is filled in
+    // record by record after the member is cleared (`OpClearKeyed`, `OpFillKeyed` naming the
+    // member itself, field `u16::MAX`).  (A call's keyed value is not carried here.)
+    vec_lit = match um2 { NdBlock { block: vlb } => len(vlb) > 0 && vlb[0].name == "Vector", _ => false };
+    if !(full is TyOptional) && el_ex_base::keyed_kind(mt) && (um2 is NdTupleGet || vec_lit) {
+      kkt = el_schema::keyed_type(e, mt);
+      if kkt >= 0 {
+        kplace = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: kkt }]);
+        if vec_lit {
+          ops += [el::cl(e, "OpClearKeyed", [kplace, ir::NdInt { n: kkt }]), el::cl(e, "OpFillKeyed", [kplace, raw_m, ir::NdInt { n: kkt }, ir::NdInt { n: kkt }, ir::NdInt { n: 65535 }])];
+        } else {
+          ops += [el::cl(e, "OpReplaceKeyed", [raw_m, kplace, ir::NdInt { n: kkt }])];
+        }
+        continue;
+      }
+    }
     // (A nullable plain scalar or text is set as its value is, its null the type's own sentinel.)
     if ((full is TyOptional) && !(el_convert::plain_scalar(mt) || (mt is TyText))) || !(el_convert::plain_scalar(mt) || (mt is TyText) || struct_ref(e, mt) >= 0 || el_convert::struct_enum(mt)) {
       el::refuse(e, "a boxed tuple with a member that is no plain scalar, text or record");

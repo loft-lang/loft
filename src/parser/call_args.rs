@@ -219,6 +219,35 @@ impl Parser {
                     continue;
                 }
             }
+            // `@FR-B-Ref-Source` — a binder handed whole to a `&` parameter: no link is made of
+            // it, as a bind makes none.
+            if report
+                && matches!(tp.base(), Type::RefVar(_))
+                && !self
+                    .data
+                    .def(d_nr)
+                    .attributes
+                    .get(nr)
+                    .is_some_and(|a| a.value_const)
+                && let Value::Var(v) = actual_code.unspan()
+            {
+                let param = self.data.attr_name(d_nr, nr).to_string();
+                let how = if param == "self" {
+                    crate::parser::binder_assign::LinkOf::Receiver {
+                        callee: callee_name.clone(),
+                    }
+                } else {
+                    crate::parser::binder_assign::LinkOf::Arg {
+                        callee: callee_name.clone(),
+                        param,
+                    }
+                };
+                let at = arg_pos.get(nr).copied().unwrap_or(*self.lexer.pos());
+                if self.refuse_binder_link(*v, &how, &at) {
+                    actual.push(actual_code);
+                    continue;
+                }
+            }
             // @PLN236 value-or-place census: a binder handed to a `&` parameter.
             if !self.first_pass
                 && crate::vp_census::on()

@@ -6512,6 +6512,16 @@ use a separate collection or add after the loop"
         // reads it to tell a re-point of a `&` link from a write through it.
         let rhs_link = op == "=" && self.amp_pending;
         self.assign_rhs_link = rhs_link;
+        // `@FR-B-Ref-Source` — a local bound as a link (`l = &p`, `l: &T = p`) is not made a
+        // link of a binder whole.  Asked at the bind and not at the `&`: a `&` feeding a
+        // reference field (`d.r = &o`, `D { r: &o }`) stores the record, as `d.r = o` does.
+        if rhs_link
+            && matches!(to.unspan(), Value::Var(_))
+            && let Value::Var(v) = code.unspan()
+        {
+            let at = rhs_at.unwrap_or(*self.lexer.pos());
+            self.refuse_binder_link(*v, &crate::parser::binder_assign::LinkOf::Bind, &at);
+        }
         if !self.first_pass
             && op == "="
             && crate::vp_census::on()

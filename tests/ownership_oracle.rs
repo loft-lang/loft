@@ -465,21 +465,6 @@ fn records_flag_an_injected_free_of_a_never_free_binding() {
     );
 }
 
-/// `@FR-F-ParamRebind` / `@FR-O-Complete` (@C188): a plain heap parameter handed to a `&`
-/// callee that writes it whole gets a local copy of its own (`__hoc_x`), released at scope exit
-/// as any local is; an interface `&Self` method in a bounded generic and a callee declared below
-/// its caller take it too.  Without that release the records report the record the callee wrote
-/// as leaked.
-#[test]
-fn records_flag_an_unreleased_handoff_copy() {
-    injected_is_reported(
-        "tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft",
-        ("LOFT_OWN_INJECT_DROP_FREE", "__hoc_x"),
-        "i_7Counter_n_run_it",
-        "Counter",
-    );
-}
-
 /// A closure kept across loop passes, for the stores' facts (`store_facts_tell_each_store_in_the_sources_terms`).
 const FACTS_PROG: &str = "struct In { v: vector<integer> }
 fn mk(n: integer) -> In { In { v: [1, 2, n] } }

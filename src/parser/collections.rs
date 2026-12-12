@@ -5599,8 +5599,8 @@ use #count instead"
             {
                 in_type = inner.base().clone();
             }
-            let cure = self.loop_replace_cure(&src_id, in_spelling.as_deref(), &in_type);
-            self.vars.set_loop_replace_cure(cure);
+            let place = Self::loop_element_place(&src_id, in_spelling.as_deref(), &in_type);
+            self.vars.set_loop_element_place(place);
             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
             // @PLN244 step 1 — a `for` with no end of its own: an open range, a program's own
             // iterator, a generator (the coding standard's census).

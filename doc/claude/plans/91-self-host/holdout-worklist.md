@@ -171,7 +171,6 @@ Silent first: each is a port that answers differently from Rust.  Matrix first, 
 
 **2.19 calls/F-ParamRebind** — 1 program
 
-- `loft-suite/rules/calls/F-ParamRebind/a-whole-write-through-a-link-to-a-plain-parameter-rebinds-the-callees-name-only.loft` — fault FAIL test_a_link_to_a_plain_parameter_walks_without_releasing_the_callers_list — asserti
 
 **2.20 collections/Col-Assign** — 1 program
 

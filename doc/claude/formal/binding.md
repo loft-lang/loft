@@ -110,6 +110,21 @@ parameters, and calling it stands for that place everywhere. There is no `&` ope
                      (`x = &v[i]!`, N-Present) is one: the bind links the lvalue, then
                      halts where it is absent, and the rest of the block reads `x`
                      present, as after a guard (N-Guard).
+  (B-Ref-Source)     a link is made of a local, of a part, or of a link — never of a
+                     parameter that is not `&`, a loop variable or a pattern capture,
+                     whole: not by a bind (`l = &p`, `l: &τ = p`), an argument to a `&`
+                     parameter (`set(p)`, a function value's included), a receiver
+                     `self: &τ` (`p.reset()`) or a `-> &τ` exit (`{ p }`).  A link is the
+                     name that replaces what it names, and these three are never replaced
+                     (calls.md F-ParamNoAssign, iteration.md I-LoopNoAssign,
+                     P-CapNoAssign).  So only a link that can replace is refused: a
+                     `&const τ` parameter or exit takes any of them, a `const` parameter
+                     is refused by its own rule (Const-Value), and a `&` into a
+                     `reference<τ>` field stores the record, which is no link of the
+                     binder (B-Ref-StoredRef).  A part of one (`&p.inner`, `&u.inner`) is
+                     a place of its own and links.  The program declares the parameter
+                     `&τ`, links the element itself (`&v[u#index]`), or links a copy with
+                     a name of its own (@C194).
   (B-Ref-AnnotationOnly)  ⚑ VITAL.  `&` occurs ONLY as a reference-type annotation — in a
                      type (`&τ`, including a parameter or `-> &τ` return signature) or at
                      the bind site that gives a variable that type.  A

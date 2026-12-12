@@ -1874,6 +1874,10 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
         el_ex_base::display_type_name(e, t)
       }
     },
+    // port: data.rs `Type::render` (source) — `hash` and `spatial` carry no direction, so their
+    // keys are plain names.
+    TyHash { n: hn } => "hash<{el::def(e, hn).name}[{join(el_types::key_names(t), ", ")}]>",
+    TyRadix { n: rn } => "spatial<{el::def(e, rn).name}[{join(el_types::key_names(t), ", ")}]>",
     _ => el_ex_base::display_type_name(e, t)
   }
 }

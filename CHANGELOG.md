@@ -282,6 +282,18 @@ sorted or an index; for a capture, write the subject's field.  A compound write 
 a write to a part (`u.hp = 0`) are unchanged, and a name the loop or the arm bound is free
 again after it ends.
 
+**A link is no longer made of a parameter, a loop variable or a capture, whole.**  `l = &p`
+(and `l: &T = p`), handing `p` to a `&` parameter (`set(p)`, through a function value too),
+calling a method whose receiver is `self: &T` (`p.reset()`) and a `-> &T` function returning
+`p` are refused where `p` is a parameter that is not `&`, a loop variable or a `match`
+capture: a link is the name that replaces what it names, and these three are never replaced.
+The message says what to write: declare the parameter `&`, link the element itself
+(`l = &v[u#index]`, or hand on `v[u#index]` in a vector), or work on a copy with a name of its
+own (`c = p; set(c)`).  A link to a part (`l = &p.inner`), handing on a `&` parameter, a
+`&const` parameter or return, and a `&` stored into a `reference<T>` field are unchanged.  A
+`&` parameter that is only linked whole (`cur = &l`) or handed on to another `&` parameter is
+no longer told to drop its `&`.
+
 ### New
 
 **`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`

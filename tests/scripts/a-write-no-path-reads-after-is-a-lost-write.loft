@@ -11,7 +11,8 @@
 // Each warning cell names its local after the cell; `tests/dead_code_lint.rs` runs this file
 // and asserts the EXACT set of locals warned — the silent cells are half the claim: a `&`
 // cursor, a write read back, read by the loop head, returned, passed on, read after a `break`,
-// read after a `continue`, a read through a `&` link, and a fresh literal.
+// read after a `continue`, a read through a `&` link, and a fresh literal.  The `&` cursor starts
+// at a `&` parameter: a by-value one is never linked whole (`@FR-B-Ref-Source`).
 //
 // @falsified-at: b8db68cc4 — BY HAND, because `make falsify` cannot see a warning: 0 path
 //   `lost-write` reports there, 5 here (bk_c cu_c rb_c vc_v vw_c), on both backends;
@@ -72,7 +73,7 @@ fn vector_copy(s: S) -> integer {
 
 // ------------------------------------------------------------------ the write is observed
 
-fn linked(t: Tree, k: integer) {
+fn linked(t: &Tree, k: integer) {
   lk_c = &t;
   while true {
     if k < lk_c.k {

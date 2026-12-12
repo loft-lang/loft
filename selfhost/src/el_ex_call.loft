@@ -2897,6 +2897,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if !e.first_pass {
       refuse_variant_for_compound_param(e, d, a#index, arg, at, pt);
     }
+    // `@FR-B-Ref-Source` — a binder handed whole to a `&` parameter: no link is made of it.
+    if pt is TyRefVar && !(a.hidden) && !a.value_const && el_ex_assign::refuse_binder_link(e, vars, match el_ir::unspan(arg) { NdVar { n: rv } => rv, _ => -1 }, if a.name == "self" { "receiver" } else { "arg" }, -1, callee: el_dispatch::original_name(el::def(e, d).name), param: a.name) {
+      conv += [arg];
+      continue;
+    }
     if pt is TyRefVar && !(a.hidden) {
       // @PLN236 value-or-place census: a binder handed to a `&` parameter.
       el_vp_census::link_argument(e, vars, el_ir::unspan(arg), a.name);

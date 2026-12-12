@@ -136,10 +136,11 @@ struct Iterator {
     /// a local the lowering ELIDES, so the operand was measured against a slot that does not
     /// exist and the compile ended in an arithmetic overflow (loft#1272).
     state_var: u16,
-    /// `@FR-I-LoopNoAssign` — the spelling that replaces the element this loop's variable
-    /// stands for (`units[u#index] = …`, or a link by its key), which the refusal of `u = …`
-    /// names; `None` where the walk has no element to replace (a range, a text, an iterator).
-    replace_cure: Option<String>,
+    /// `@FR-I-LoopNoAssign`, `@FR-B-Ref-Source` — the element this loop's variable stands
+    /// for, spelled as a place of the program's (`units[u#index]`, or by its key
+    /// `h[u.k]`), which the refusals of `u = …` and of a link to `u` name; `None` where the
+    /// walk has no element of the program's own (a range, a text, an iterator).
+    element_place: Option<String>,
     /// `@FR-I-Item` — the compiler-only `{id}#cur` local that receives `iter_next` so a
     /// disturbed loop variable can copy out of it without turning an undisturbed loop variable
     /// into a copy; `u16::MAX` until minted.
@@ -1751,7 +1752,7 @@ impl Function {
             source_places: Vec::new(),
             state_var: u16::MAX,
             step_var: u16::MAX,
-            replace_cure: None,
+            element_place: None,
         });
         self.current_loop = self.loops.len() as u16 - 1;
         // loft#2676, `@F100` — the body may run zero times, so a write the loop's code makes
@@ -2158,21 +2159,21 @@ impl Function {
         out
     }
 
-    /// Record the spelling that replaces the element the current loop's variable stands for
-    /// (`Iterator::replace_cure`).  No-op when there is no active loop, matching `set_loop`.
-    pub(crate) fn set_loop_replace_cure(&mut self, cure: Option<String>) {
+    /// Record the place of the element the current loop's variable stands for
+    /// (`Iterator::element_place`).  No-op when there is no active loop, matching `set_loop`.
+    pub(crate) fn set_loop_element_place(&mut self, place: Option<String>) {
         if self.current_loop == u16::MAX || self.current_loop as usize >= self.loops.len() {
             return;
         }
-        self.loops[self.current_loop as usize].replace_cure = cure;
+        self.loops[self.current_loop as usize].element_place = place;
     }
 
-    /// The spelling that replaces the element the active loop variable `var_nr` stands for.
-    pub(crate) fn loop_replace_cure(&self, var_nr: u16) -> Option<&str> {
+    /// The place of the element the active loop variable `var_nr` stands for.
+    pub(crate) fn loop_element_place(&self, var_nr: u16) -> Option<&str> {
         let mut c = self.current_loop;
         while c != u16::MAX {
             if self.loops[c as usize].variable == var_nr {
-                return self.loops[c as usize].replace_cure.as_deref();
+                return self.loops[c as usize].element_place.as_deref();
             }
             c = self.loops[c as usize].inside;
         }

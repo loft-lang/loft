@@ -100,7 +100,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   }
   // (`parse_for`'s `start_loop`, after the `in`: the loop's number.)
   loop_nr = el_ex_base::start_loop(e, vars);
-  vars.pending_loop_cure = "";
+  vars.pending_loop_place = "";
   // `@FR-I-LoopNoAssign`: the source as written, from its first token to the body's `{`
   // (`parse_for`'s `in_spelling`).
   in_spelling = match e.p.nodes[body!] { SBlock { at: bat } => el_ex_null::source_between(e, el_ex_null::node_start(e, source), bat), _ => "" };
@@ -209,7 +209,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // loft#2477: through a local — `x` may name a lifted call's field.
   x = lx;
   if par == null && filter == null && !rev && !unordered {
-    vars.pending_loop_cure = el_ex_assign::loop_replace_cure(h.src_id, in_spelling, x.tp);
+    vars.pending_loop_place = el_ex_assign::loop_element_place(h.src_id, in_spelling, x.tp);
   }
   rev_ordered = (el_types::base(x.tp) is TySorted || el_types::base(x.tp) is TyIndex) && !(x.tp is TyOptional) && !(x.code is NdIter);
   if rev && (x.code is NdIter || (keyed_kind(x.tp) && !rev_ordered) || x.tp is TyIterator || x.tp is TyText) {

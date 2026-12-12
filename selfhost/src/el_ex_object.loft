@@ -22,6 +22,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_vp_census;
 use el_ex_place;
 use el_ex_call;
 use el_ex_format;
@@ -2370,6 +2371,13 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     el::refuse(e, "a call through a function value with too few arguments");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // `@FR-B-Ref-Source` — a binder handed whole to a function value's `&` parameter, as to a
+  // named function's (a `&const` one writes nothing).
+  for g in given {
+    if el_types::base(pts[g#index] ?? ir::TyVoid) is TyRefVar && ((fconsts >> g#index) & 1) == 0 {
+      _ = el_ex_assign::refuse_binder_link(e, vars, match el_ir::unspan(g.code) { NdVar { n: gv } => gv, _ => -1 }, "arg", -1, callee: el_vp_census::author_spelling(el_vars::written_name_of(vars, v)));
+    }
+  }
   // `@FR-F-ParamText` (`copy_store_text_args_to`): the function a value names may grow the
   // store a text argument views, so such an argument is passed as a copy.
   if !e.first_pass && el::def(e, e.context).def_type == el::DT_FUNCTION {
@@ -2815,6 +2823,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       _ => {}
     }
   }
+  el_ex_link::note_pending_tuple_args(e, vars, name, list);
   // loft#1147 (`parse_call`): `assert_eq` / `assert_ne` take the CALLER's position — an empty
   // label where none is given, then the call's file and line — and are ordinary calls of the
   // standard library's generic from there.

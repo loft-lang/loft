@@ -3257,6 +3257,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   if !vars.annotated.contains(v) {
     vars.annotated += [v];
   }
+  _ = el_ex_assign::refuse_bind_of_binder(e, vars, rhs);
   x = el_ex_vector::unary(e, vars, "&", rhs);
   if !(e.p.nodes[rhs] is SName) && !vars.amp_places.contains(v) {
     vars.amp_places += [v];

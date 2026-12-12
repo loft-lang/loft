@@ -1177,7 +1177,10 @@ pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target:
   if binder == "capture" {
     el::diag_error(e, at, "`{shown}` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)");
   } else if binder == "loopvar" {
-    cure = el_vars::loop_replace_cure(vars, v);
+    place = el_vars::loop_element_place(vars, v);
+    // port: parser/binder_assign.rs replace_spelling — by index in a vector, through a link by
+    // its key in a keyed collection, which keeps the key (`@FR-Col-Assign`).
+    cure = if place == "" { "" } else if place.ends_with("#index]") { "{place} = …" } else { "l = &{place}; l = …" };
     if cure == "" {
       el::diag_error(e, at, "`{shown}` is a loop variable and is not assigned: give the new value a name of its own (`next = …`)");
     } else {
@@ -1196,11 +1199,72 @@ pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target:
   }
 }
 
-// port: parser/binder_assign.rs loop_replace_cure — the spelling that replaces the element loop
-// variable `name` stands for while it walks `spelling` of type `walked`: by its index in a
-// vector, through a link by its key in a keyed collection; "" when the walk is not over a place
-// the program names (a call's answer, a slice, a range, a text).
-pub fn loop_replace_cure(name: text, spelling: text, walked: ir::TypeT) -> text {
+// port: parser/binder_assign.rs refuse_binder_link — `@FR-B-Ref-Source`: no link is made of a
+// parameter that is not `&`, a loop variable or a pattern capture, whole.  `how` is the form:
+// "bind" (`l = &p`), "arg" (`set(p)` into `callee`'s `&` parameter `param`), "receiver"
+// (`p.reset()`) or "return" (a `-> &τ` exit); true when refused.  The message names the
+// spellings that compile, as the refusal of `=` does.
+// port: parser/expressions.rs (the `@FR-B-Ref-Source` check at the bind) — a local bound as a
+// link (`l = &p`, `l: &T = p`) is not made a link of a binder whole.  Asked at the bind and
+// not at the `&`: a `&` feeding a reference field (`d.r = &o`) stores the record.
+pub fn refuse_bind_of_binder(e: el::El, vars: el_vars::Vars, rhs: integer) -> boolean {
+  n = rhs;
+  match e.p.nodes[n] {
+    SUnary { op: uo, e: ue } => if uo == "&" && ue != null {
+      n = ue!;
+    },
+    _ => {}
+  }
+  match e.p.nodes[n] {
+    SName { name: bn, member: bm } => if bm == "" {
+      bv = el_vars::var(vars, bn);
+      return bv >= 0 && refuse_binder_link(e, vars, bv, "bind", -1);
+    },
+    _ => {}
+  }
+  false
+}
+
+pub fn refuse_binder_link(e: el::El, vars: el_vars::Vars, v: integer, how: text, at: integer, callee: text = "", param: text = "") -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  b = el_vp_census::binder(e, vars, v);
+  kind = if b == "param" { "a parameter" } else if b == "loopvar" { "a loop variable" } else if b == "capture" { "a pattern capture" } else { "" };
+  if kind == "" {
+    return false;
+  }
+  d = el_vp_census::declared(vars, v);
+  // Only a link that can replace what it names is refused: a `const` parameter and a view of a
+  // const value (a loop over a `const` collection, `mark_const_view`) have their own refusal in
+  // every form (`@FR-Const-Value`), and a `-> &const τ` exit writes nothing.
+  if vars.vars[d].value_const || (how == "return" && el::def(e, e.context).returned_const) {
+    return false;
+  }
+  name = el_vp_census::author_spelling(el_vars::written_name_of(vars, d));
+  shown = el_dispatch::source_type_name(e, el_vars::tp(vars, d));
+  what = if how == "bind" { "no link is made of it" } else if how == "arg" && param == "" { "is not handed to a `&` parameter of `{callee}`" } else if how == "arg" { "is not handed to the `&` parameter `{param}` of `{callee}`" } else if how == "receiver" { "is not the receiver of `{callee}`, which takes `self: &…`" } else { "is not returned as a place" };
+  cures: vector<text> = [];
+  // A generator takes no `&` parameter (`@FR-G-Yield`), so it is offered none.
+  generator = el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyIterator;
+  if b == "param" && !starts_with(el::def(e, e.context).name, "n___lambda") && !generator {
+    cures += ["declare `{name}: &{shown}` to reach the caller's value"];
+  }
+  place = if b == "loopvar" { el_vars::loop_element_place(vars, v) } else { "" };
+  // (A keyed element is handed to no `&` parameter, @C186: only a vector's is named.)
+  if place != "" && (how == "bind" || how == "return" || place.ends_with("#index]")) {
+    cures += [if how == "bind" { "link the element, `&{place}`" } else if how == "return" { "return the element, `{place}`" } else { "hand on the element, `{place}`" }];
+  }
+  cures += [if how == "return" { "return by value (`-> {shown}`)" } else { "give a copy a name of its own (`copy = {name}`)" }];
+  el::diag_error(e, at, "`{name}` is {kind} and {what}: {cures.join(", or ")}");
+  true
+}
+
+// port: parser/binder_assign.rs loop_element_place — the element loop variable `name` stands
+// for while it walks `spelling` of type `walked`, spelled as a place of the program's: by its
+// index in a vector (`units[u#index]`), by its key in a keyed collection (`h[u.k]`); "" when the
+// walk is not over a place the program names (a call's answer, a slice, a range, a text).
+pub fn loop_element_place(name: text, spelling: text, walked: ir::TypeT) -> text {
   if len(spelling) == 0 {
     return "";
   }
@@ -1215,13 +1279,13 @@ pub fn loop_replace_cure(name: text, spelling: text, walked: ir::TypeT) -> text 
   }
   keys: vector<text> = [];
   match el_types::base(walked) {
-    TyVector { inner: _ } => { return "{spelling}[{name}#index] = …"; },
+    TyVector { inner: _ } => { return "{spelling}[{name}#index]"; },
     TyHash { names } => { for k in names { keys += ["{name}.{k.name}"]; } },
     TySorted { keys: sk } => { for k in sk { keys += ["{name}.{k.name}"]; } },
     TyIndex { keys: ik } => { for k in ik { keys += ["{name}.{k.name}"]; } },
     _ => { return ""; }
   }
-  "l = &{spelling}[{keys.join(", ")}]; l = …"
+  "{spelling}[{keys.join(", ")}]"
 }
 
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
@@ -2285,6 +2349,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // plain view would rebind — not carried yet, so refused by name.  A new `&` re-points it.
   amp_rhs = match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false };
   amp_place_rhs = amp_rhs && match e.p.nodes[rhs!] { SUnary { e: o } => o != null && !(e.p.nodes[o!] is SName), _ => false };
+  if amp_rhs && op == "=" {
+    _ = refuse_bind_of_binder(e, vars, rhs!);
+  }
   if ended_bind != v && amp_place_rhs && !vars.amp_places.contains(v) {
     vars.amp_places += [v];
     el_vars::set_amp_link(vars, v);
@@ -2894,6 +2961,20 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     ux = el_ex_tuple::unbox_tuple_element(e, vars, x);
     if ux != null {
       x = ux!;
+    }
+  }
+  // port: expressions.rs `parse_assign_op_inner` (loft#822, `@FR-T-Ref-Rep`) — a stack-tuple
+  // local bound the stored spelling of its own tuple (`u = a`, `a` a linked tuple local and so
+  // the `__tuple<…>` record) is unboxed at the bind, at the destination's members; a local that
+  // is itself linked keeps the record.
+  if op == "=" && v >= 0 && !e.first_pass {
+    ves = match el_types::base(el_vars::tp(vars, v)) { TyTuple { elems: ve } => ve, _ => [] };
+    xtd = match el_types::base(x.tp) { TyReference { n: xn } => xn, _ => -1 };
+    if len(ves) > 0 && xtd >= 0 && el_types::tuple_def_of(e, [for ve in ves { el_types::without_deps(ve) }]) == xtd && len([for rl in e.ref_tuple_links if rl.d == e.context && rl.name == el_vars::name_of(vars, v) { 1 }]) == 0 {
+      ub = el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, xtd, [for ve in ves { el_types::without_deps(ve) }]);
+      if ub != null {
+        x = ub!;
+      }
     }
   }
   // `@FR-L-Null-Which`: a local spells `S?` as the pointer, so a tagged slot (a field, a vector

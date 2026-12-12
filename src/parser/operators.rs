@@ -8014,6 +8014,27 @@ impl Parser {
                     }
                 });
             }
+            // `@FR-B-Ref-Source` — a parameter linked whole or handed on to a `&` parameter
+            // keeps its `&`: dropped, the link or the hand-off is refused.
+            if !reassigned {
+                reassigned = !crate::parser::closures::whole_var_links(body, data, var).is_empty();
+            }
+            if !reassigned {
+                body.walk(&mut |node| {
+                    if let Value::Call(fn_nr, args) = node.unspan() {
+                        let params = data.def(*fn_nr).attributes();
+                        for (i, arg) in args.iter().enumerate() {
+                            if matches!(arg.unspan(), Value::Var(v) if *v == var)
+                                && params
+                                    .get(i)
+                                    .is_some_and(|a| matches!(a.typedef, Type::RefVar(_)))
+                            {
+                                reassigned = true;
+                            }
+                        }
+                    }
+                });
+            }
             if reassigned {
                 continue;
             }

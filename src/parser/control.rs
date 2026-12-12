@@ -4001,6 +4001,11 @@ impl Parser {
                 }
             }
             Value::Var(v) if !self.vars.is_argument(*v) => {
+                // `@FR-B-Ref-Source` — a loop variable or a capture returned whole as a place.
+                if self.refuse_binder_link(*v, &crate::parser::binder_assign::LinkOf::Return, at) {
+                    *had_error = true;
+                    return;
+                }
                 // @FR-O-Proxy asks oracle — distinguishes an owned local from a view alias for the place-return check.
                 let user_owned_local = !self.vars.is_compiler_generated(*v)
                     && !matches!(self.vars.tp(*v).base(), Type::RefVar(_))
@@ -4055,6 +4060,19 @@ impl Parser {
                 }
             }
             leaf => {
+                // `@FR-B-Ref-Source` — a binder returned whole as a place.  A parameter no
+                // place can root (a scalar, a text) is told below, as a copy in the frame.
+                if let Value::Var(p) = leaf.unspan()
+                    && Self::param_can_root_place(self.vars.tp(*p))
+                    && self.refuse_binder_link(
+                        *p,
+                        &crate::parser::binder_assign::LinkOf::Return,
+                        at,
+                    )
+                {
+                    *had_error = true;
+                    return;
+                }
                 // @PLN236 value-or-place census: a place return of a whole binder.
                 if !self.first_pass
                     && crate::vp_census::on()
@@ -17187,6 +17205,19 @@ impl Parser {
                     }
                     callref_pres.extend(setup);
                     converted[i] = tail;
+                }
+                // `@FR-B-Ref-Source` — a binder handed whole to a function value's `&`
+                // parameter, as to a named function's (a `&const` one writes nothing).
+                if matches!(expected.base(), Type::RefVar(_))
+                    && !param_consts.is(i)
+                    && let Value::Var(v) = converted[i].unspan()
+                {
+                    let here = *self.lexer.pos();
+                    let how = crate::parser::binder_assign::LinkOf::Arg {
+                        callee: name.to_string(),
+                        param: String::new(),
+                    };
+                    self.refuse_binder_link(*v, &how, &here);
                 }
                 self.convert(&mut converted[i], &types[i], expected);
             }

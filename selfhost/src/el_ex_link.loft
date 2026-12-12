@@ -517,12 +517,6 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     },
     _ => {}
   }
-  // A vector local is linked as any local is; a keyed collection's link (its appends and
-  // lookups through `&`) is not carried yet.
-  if el_types::is_collection(vt) && !(el_types::base(vt) is TyVector) && !(el_types::base(vt) is TyHash) && !(el_types::base(vt) is TySorted) && !(el_types::base(vt) is TyIndex) {
-    el::refuse(e, "a keyed collection local handed to a `&` parameter");
-    return null;
-  }
   // @C118 (`null_local_slot`): a nullable collection LOCAL handed by `&` is given its slot
   // first, marked ABSENT, so an append through the link lands in it — a vector with no backing
   // yet by a guarded mint (`vector_db_init`, `OpRefIsNull`), the backing an inline ref.  A local
@@ -592,6 +586,81 @@ fn record_heap_member_link(e: el::El, vars: el_vars::Vars, t: integer, i: intege
     },
     _ => {}
   }
+}
+
+// port: control.rs `parse_call` (`@FR-T-Ref-Rep`, loft#1883) — a tuple LOCAL handed to a callee
+// the first pass may not see yet: whether its parameter is a record-backed `&(…)` is judged
+// between the passes (`record_forward_ref_tuple_links`).
+pub fn note_pending_tuple_args(e: el::El, vars: el_vars::Vars, name: text, list: vector<ir::Node>) {
+  if !e.first_pass {
+    return;
+  }
+  for la in list {
+    match el_ir::unspan(la) {
+      NdVar { n: lv } => {
+        if !vars.vars[lv].argument && el_types::base(el_vars::tp(vars, lv)) is TyTuple {
+          e.pending_tuple_args += [el::PendingTupleArg { d: e.context, callee: "n_{name}", index: la#index, local: el_vars::name_of(vars, lv) }];
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+// port: passes.rs `record_forward_ref_tuple_links` (`@FR-T-Ref-Rep`, loft#1883) — a tuple LOCAL
+// handed to a record-backed `&(…)` parameter is built as the `__tuple<…>` record, and the bind
+// that builds it comes before the call.  The first pass records the local at the call
+// (`ref_tuple_links`) only when the callee's signature is already known; for a callee declared
+// below its caller, each tuple-local argument was kept (`pending_tuple_args`) and is judged here,
+// where every signature is known.
+pub fn record_forward_ref_tuple_links(e: el::El) {
+  pending = e.pending_tuple_args;
+  e.pending_tuple_args = [];
+  for p in pending {
+    d = el::def_nr(e, p.callee);
+    if d < 0 || p.index >= len(el::def(e, d).attributes) {
+      continue;
+    }
+    pt = el::def(e, d).attributes[p.index]!.typedef[0] ?? ir::TyVoid;
+    inner = match el_types::base(pt) { TyRefVar { inner: pi } => el_types::base(pi), _ => ir::TyVoid };
+    record_elems: vector<ir::TypeT> = [];
+    record_param = false;
+    match inner {
+      TyReference { n: t } => {
+        if starts_with(el::def(e, t).name, "__tuple<") {
+          record_param = true;
+        } else if el_types::is_type_var_placeholder(e, t) {
+          record_elems = local_record_tuple_elems(e, p.d, p.local);
+          record_param = len(record_elems) > 0;
+        }
+      },
+      TyTuple { elems: pe } => {
+        record_param = ref_tuple_record_ok(pe);
+      },
+      _ => {}
+    }
+    if len(record_elems) > 0 {
+      _ = el_types::tuple_def(e, record_elems, el::def(e, p.d).position);
+    }
+    if record_param && len([for rl in e.ref_tuple_links if rl.d == p.d && rl.name == p.local { 1 }]) == 0 {
+      e.ref_tuple_links += [el::StepOver { d: p.d, name: p.local, site: -1 }];
+    }
+  }
+}
+
+// port: passes.rs `local_record_tuple_elems` — the members of local `local` of definition
+// `context` where it is a tuple the record can lay out; empty otherwise.
+fn local_record_tuple_elems(e: el::El, context: integer, local: text) -> vector<ir::TypeT> {
+  for lv in el::def(e, context).variables.variables {
+    if lv.name == local {
+      match el_types::base(lv.type_def[0] ?? ir::TyVoid) {
+        TyTuple { elems: le } => if ref_tuple_record_ok(le) { return le; },
+        _ => {}
+      }
+      return [];
+    }
+  }
+  []
 }
 
 fn ref_tuple_record_ok(elems: vector<ir::TypeT>) -> boolean {

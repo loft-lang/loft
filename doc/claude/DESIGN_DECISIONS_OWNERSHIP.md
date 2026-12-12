@@ -950,7 +950,8 @@ spelling of "write the place" (P2-R1).
 **Revisit when.** A consumer program needs a whole write to a binder that neither cure
 expresses without a second walk of its collection.
 **Holds at:** `@C194` — `Parser::refuse_binder_assign` (`src/parser/binder_assign.rs`, the
-self-host's `refuse_binder_assign` in `selfhost/src/el_ex_assign.loft`), the `&` base and destination of an
+self-host's `refuse_binder_assign` in `selfhost/src/el_ex_assign.loft`), and the same binders never made a
+link whole, `Parser::refuse_binder_link` (`(B-Ref-Source)`, the self-host's `refuse_binder_link`), the `&` base and destination of an
 update in `parse_object_update` (switch `LOFT_NO_UPDATE_THROUGH_LINK`); `(I-LoopNoAssign)` in
 [formal/iteration.md](formal/iteration.md), `(P-CapNoAssign)` in [formal/binding.md](formal/binding.md),
 `(F-ParamNoAssign)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells
@@ -961,6 +962,8 @@ update in `parse_object_update` (switch `LOFT_NO_UPDATE_THROUGH_LINK`); `(I-Loop
 `calls/F-ParamNoAssign/a-parameter-is-not-the-target-of-an-assignment-refused`,
 `binding/B-Copy/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place`,
 `…/an-update-whose-base-is-a-link-reads-and-writes-the-record-it-links`,
-`…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record`.
+`…/an-update-bound-to-a-link-parameter-copies-into-its-callers-record`,
+`binding/B-Ref-Source/a-link-is-not-made-of-a-parameter-a-loop-variable-or-a-capture-refused`,
+`…/a-link-is-made-of-a-local-a-part-or-a-link`.
 **Catalogue:** `(F-ParamNoAssign)`, `(I-LoopNoAssign)` and `(P-CapNoAssign)` · P4-R1 and VP-R1 of
 [plans/236-feature-crossings](plans/236-feature-crossings/value-or-place-build.md) · @F21 (references)
