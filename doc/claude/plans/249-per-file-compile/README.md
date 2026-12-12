@@ -9,7 +9,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 Open — measured, not built.  `P0` is done: [probe.md](probe.md) holds what a build costs
 today and what a file's C unit depends on, with the scripts in [probes/](probes/).  Nothing in
-the compiler is changed yet.
+the compiler is changed yet.  [design.md](design.md) cuts the work into steps: a quick path
+that makes the whole-program build of a large program faster without the header (Part A), then
+the per-file build (Part B), each step with the code it changes and a guard that can fail alone.
 
 Today the unit of compilation is the program.  `LOFT_C_UNITS=1` cuts the C into one unit per
 file, but only after the whole program is parsed, typed and written; and each unit's text
@@ -267,6 +269,7 @@ bodies are 95 % of a used file — so the plan does not count on it.
 
 ## See also
 
+- [design.md](design.md) — the steps, the quick path first, and the self-hosted elaborator's costs.
 - [probe.md](probe.md) — the measurements.
 - [C_BACKEND.md § The split build](../../C_BACKEND.md#the-split-build-one-unit-per-source-file-opt-in).
 - [STARTUP_CACHE.md](../../STARTUP_CACHE.md) — the image format the header reuses.
