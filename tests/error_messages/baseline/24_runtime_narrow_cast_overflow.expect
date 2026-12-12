@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: narrowing cast from integer to i32 may not fit at runtime; use `i32?` for a checked cast (value or null), give it a fallback with `as i32 ?? <value>`, or mask it first, `(<value> & 2147483647) as i32`

@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: loop variable 'p' shadows a local named 'p' — rename the loop variable (e.g. loop_p) or drop the outer `p` if it was a dead placeholder; a loop variable cannot reuse the name of a local still in scope

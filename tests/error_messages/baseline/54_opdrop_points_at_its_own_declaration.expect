@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: `operator drop` cannot return — it runs at scope end with no caller to answer; anything whose failure matters stays an explicit call

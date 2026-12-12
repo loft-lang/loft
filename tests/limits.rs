@@ -86,7 +86,7 @@ fn assert_refused(tag: &str, src: &str, backend: &str) {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(
         out.status.code(),
-        Some(1),
+        Some(loft::exit_code::REFUSED),
         "{tag} {backend}: exit\nstderr: {stderr}"
     );
     assert_eq!(
@@ -154,7 +154,7 @@ fn lowered_limits_refuse_one_integer_more() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(
             out.status.code(),
-            Some(1),
+            Some(loft::exit_code::REFUSED),
             "wide28 {backend}: exit\nstderr: {stderr}"
         );
         assert_eq!(

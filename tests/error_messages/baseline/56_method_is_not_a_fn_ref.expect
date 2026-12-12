@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: `scaled` is a method on `P56`, and a method is not a function VALUE — there is nothing to pass here. Wrap it: `|x| { x.scaled(…) }`, or declare the function with a plain first-parameter name (not `self`), which makes it a free function and a usable fn-ref

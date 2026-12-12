@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: `s = …` binds nothing: the right-hand side answers no value — `tally55e` declares no result: give it one (`-> T`), or call it as a statement, `tally55e(…);`

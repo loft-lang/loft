@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: #c "lc_f64": parameter 1 is a 64-bit float, which travels in an SSE register the caller does not write. Wrap `lc_f64` in an ANSI-C shim that takes it by POINTER instead, and bind that — a loft `vector<float>` crosses as a pointer plus a count, so a 1-element vector carries a scalar

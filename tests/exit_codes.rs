@@ -1525,7 +1525,7 @@ fn a_compile_error_still_exits_nonzero_through_a_closed_pipe() {
     let status = run_with_merged_pipe(&script, &dir, 1);
     assert_eq!(
         status.code(),
-        Some(1),
+        Some(loft::exit_code::REFUSED),
         "a program that does not compile still fails, whatever the reader did; got {status:?}"
     );
     let _ = fa::remove_dir_all(&dir);
@@ -2145,7 +2145,11 @@ fn ship_builds_the_program_and_is_refused_where_nothing_is_built() {
         assert!(stderr.contains(why), "{args:?} names why: {stderr}");
     }
     let old = run(&["--native-release"]);
-    assert_eq!(old.status.code(), Some(1), "--native-release is unknown");
+    assert_eq!(
+        old.status.code(),
+        Some(loft::exit_code::USAGE),
+        "--native-release is unknown"
+    );
     assert!(
         String::from_utf8_lossy(&old.stdout).contains("unknown option: --native-release"),
         "{}",

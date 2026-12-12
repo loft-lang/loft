@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: `{ ok }` after `is A` reads as a field-capture list, and `A` has no field `ok` — to make the braces the then-branch, put the test in parentheses: `if (… is A) { ok } else { … }`

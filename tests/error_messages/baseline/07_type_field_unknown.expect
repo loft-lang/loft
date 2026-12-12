@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error[unknown-field]: Unknown field Player.naem — did you mean 'name'?

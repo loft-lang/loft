@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: redundant `#native "n_redundant_symbol"` — the symbol equals the function name; write a bare `#native` instead (an explicit string is only for a symbol that differs)

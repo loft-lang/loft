@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: No matching operator '+=' on '&hash<Row58[id]>' and 'hash<Row58[id]>'

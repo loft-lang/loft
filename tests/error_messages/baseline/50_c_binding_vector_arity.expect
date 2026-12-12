@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: #c "lc_scale": the C signature takes 5 parameter(s), the loft declaration needs between 2 and 4 — a `vector` crosses as a bare element pointer, or as a pointer AND a count where the C signature has an integer for it

@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error[local-out-of-scope]: `inner` was bound inside a block that has ended, so it does not exist here — bind it before the block, or give the block a value: `inner = if … { … } else { … }`

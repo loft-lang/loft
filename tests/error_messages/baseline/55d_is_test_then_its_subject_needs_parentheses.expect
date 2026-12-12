@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: `{ c }` after `is Circle` reads as a field-capture list, and `Circle` has no field `c` — to make the braces the then-branch, put the test in parentheses: `if (… is Circle) { c } else { … }`

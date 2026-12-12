@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: Variable 'bare' cannot change type from integer to hash<Row58b[id]>; use a new variable name or cast with 'as'
