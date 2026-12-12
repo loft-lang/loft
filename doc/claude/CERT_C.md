@@ -70,7 +70,7 @@ each one with its position during development (`@FR-E-Report`).
 | `DCL30-C` | a reference that outlives what it names | a `-> &T` answer must root in a parameter; a function value keeps the locals it captured |
 | `MEM30-C` | use after free | removing, overwriting or growing a collection while a link into it is live is an error, and so is adding to a collection inside its own walk |
 | `MEM31-C` | memory never released | the compiler decides every release ([RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md)); a leak is a compiler defect, found by [STORE_RECORDS.md](STORE_RECORDS.md)'s checker |
-| `FIO42-C` | a file never closed | the programmer has no close to forget: the runtime closes with the `File` value.  The C backend keeps the descriptor of a write inside a loop until the function returns ([loft#2897](https://github.com/loft-lang/loft/issues/2897)) |
+| `FIO42-C` | a file never closed | the programmer has no close to forget: the runtime closes with the `File` value.  The C backend keeps the descriptor of a write inside a loop until the function returns ([#2897](https://github.com/loft-lang/loft/issues/2897)) |
 | `INT31-C` | a conversion that loses data | a narrowing cast or store that may not fit is an error; the checked forms are `as u8?`, `?? d` and a mask |
 | `ERR34-C` | text to number without an error check | a bare `s as integer` is `text-parse-may-fail` |
 | `MSC37-C` | control reaches the end of a function that answers | an error; a `match` that misses a variant is an error as well |
@@ -165,7 +165,7 @@ question, built with `-fsanitize=undefined`, names every site it reaches.
    stand, each held by an invariant the analyzer cannot see, named in
    [CERT_C-history.md](CERT_C-history.md).
 3. **The C backend keeps a descriptor per write inside a loop** (`FIO42-C`,
-   [loft#2897](https://github.com/loft-lang/loft/issues/2897)).
+   [#2897](https://github.com/loft-lang/loft/issues/2897)).
 4. **No check for a float-bounded loop** (`FLP30-C`).  A pattern search finds 5 loops in
    loft's own source, each a normalising loop and none a counter, so a check must tell the two
    apart before it is worth a diagnostic.
