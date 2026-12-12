@@ -23,12 +23,21 @@ have one today, in four kinds:
 | `overflow` | the integer add, subtract and multiply | a result past the width |
 | `index` | the vector, byte and character reads | an index out of range |
 
+A compound assignment to a variable (`t += n`, `d /= n`) carries no span of its own, only its
+line, so it is listed by line with no column.
+
 Two things are not listed, by construction:
 
 - **A call the compiler made.**  It stands under no span of its own — the prelude that hands
-  `main` its arguments, a loop's own counter — and is no place in the source.
+  `main` its arguments, a loop's own counter, the adds and index reads a `match` lowers to —
+  and is no place in the source.
 - **What a rewrite folded away.**  The image is the program after the rewrites, so
   `for e in v { t += e }`, which compiles to one library call, holds no add (`Q1`).
+
+One thing is not listed yet and should be: **a compound assignment to a field or to an
+element** (`p.x += n`, `v[i] *= 2`).  It has no span either, and its shape — a write whose
+value is the operator over a read of the same place — is not matched yet.  The count below was
+taken before compound assignments were listed at all, so it is low.
 
 ## The first count, 2026-12-12
 
