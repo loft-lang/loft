@@ -2224,3 +2224,97 @@ fn batch_flags_without_source_file_exit_two_instead_of_repl() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-E-Report` — a site whose null nothing reads compiles to the plain operator and a
+/// guarded one (the operand of `??`, a value a null test follows) to its `Nullable` twin.  The
+/// listing (`tools/analyze/listing.loft`, @PLN248) reads that from the compiled program: it
+/// names each unguarded divide, remainder, index read and add or multiply, and no guarded one.
+/// What it names is held against the run: every position `--dev-soft-halt` reports for the
+/// program is a line of the listing, so a site that faults is never one the listing left out.
+///
+/// @falsified-at: 0696e869e + this change with the twin test turned round (a site is a call
+/// of the `Nullable` operator): the listing names lines 6, 7 and 10 and none of the five.
+#[test]
+fn the_listing_names_every_unguarded_site_and_no_guarded_one() {
+    let tmp = std::env::temp_dir().join(format!("loft_listing_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tmp);
+    fa::create_dir_all(&tmp).expect("dir");
+    let prog = tmp.join("sites.loft");
+    let image = tmp.join("sites.store");
+    fa::write(
+        &prog,
+        "fn main(args: vector<text>) {\n  a = len(args) + 7;\n  b = len(args);\n  \
+         v = [1, 2, 3];\n  q1 = a / b;\n  q2 = a / b ?? 0;\n  q3 = a / b;\n  \
+         if q3 == null { q3 = 0; }\n  r1 = v[a];\n  r2 = v[a] ?? 0;\n  m = a % b;\n  \
+         p = a * 3;\n  println(\"{q1} {q2} {q3} {r1} {r2} {m} {p}\");\n}\n",
+    )
+    .expect("write");
+    let loft = |args: &[&std::ffi::OsStr]| {
+        loft::platform::process::harness_command(loft_bin())
+            .args(args)
+            .current_dir(workspace_root())
+            .output()
+            .expect("run loft")
+    };
+    let os = std::ffi::OsStr::new;
+    let emit = loft(&[os("--emit-image"), image.as_os_str(), prog.as_os_str()]);
+    assert!(
+        emit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let listed = loft(&[
+        os("--lib"),
+        os("lib"),
+        os("--lib"),
+        os("lib/loft_ir/src"),
+        os("tools/analyze/listing.loft"),
+        image.as_os_str(),
+    ]);
+    let listing = String::from_utf8_lossy(&listed.stdout).into_owned();
+    // `file:line:column kind` → (line, kind)
+    let sites: Vec<(String, String)> = listing
+        .lines()
+        .filter_map(|l| {
+            let (at, kind) = l.rsplit_once(' ')?;
+            let mut back = at.rsplitn(3, ':');
+            let _column = back.next()?;
+            Some((back.next()?.to_string(), kind.to_string()))
+        })
+        .collect();
+    let want = [
+        ("2", "overflow"),
+        ("5", "divide"),
+        ("9", "index"),
+        ("11", "remainder"),
+        ("12", "overflow"),
+    ];
+    assert_eq!(
+        sites
+            .iter()
+            .map(|(l, k)| (l.as_str(), k.as_str()))
+            .collect::<Vec<_>>(),
+        want,
+        "{listing}\n{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let run = loft(&[os("--dev-soft-halt"), os("--interpret"), prog.as_os_str()]);
+    let faults: Vec<String> = String::from_utf8_lossy(&run.stderr)
+        .lines()
+        .filter(|l| l.starts_with("soft-halt:"))
+        .filter_map(|l| {
+            let at = l.rsplit_once(" at ")?.1;
+            let mut back = at.rsplitn(3, ':');
+            let column = back.next()?;
+            Some(format!(":{}:{column} ", back.next()?))
+        })
+        .collect();
+    assert_eq!(faults.len(), 3, "the divide, the index and the remainder");
+    for at in &faults {
+        assert!(
+            listing.contains(at.as_str()),
+            "the run faults at {at}, which the listing does not name:\n{listing}"
+        );
+    }
+    let _ = fa::remove_dir_all(&tmp);
+}
