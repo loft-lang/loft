@@ -8,6 +8,7 @@ use super::backings::{
     bind_backing_of, construction_work_ref, construction_work_refs, delivered_lift,
     delivered_work_ref, member_backing,
 };
+use super::alias_partition::type_holds_store;
 use super::buffers::{coalesce_tail_calls, tail_calls};
 use super::capture_builds::adopted_work_refs;
 use super::disturbance::{disturbance_site, disturbance_via, report_materialised_view};
@@ -3647,13 +3648,20 @@ impl Scopes<'_> {
         let d_nr = self.d_nr;
         self.witness_reach
             .entry(v)
-            .or_insert_with(|| derived_locals(&data.def(d_nr).code, &[v, ov]))
+            .or_insert_with(|| {
+                let def = data.def(d_nr);
+                derived_locals(&def.code, def.variables(), &[v, ov])
+            })
             .as_ref()
     }
 }
 
 /// [`Scopes::witness_reach_of`]'s walk: iterate to a fixpoint over the whole body.
-fn derived_locals(code: &Value, seeds: &[u16]) -> Option<crate::fxhash::FxHashSet<u16>> {
+fn derived_locals(
+    code: &Value,
+    vars: &Function,
+    seeds: &[u16],
+) -> Option<crate::fxhash::FxHashSet<u16>> {
     let mut closures = false;
     code.walk(&mut |n| {
         closures |= matches!(
@@ -3664,6 +3672,13 @@ fn derived_locals(code: &Value, seeds: &[u16]) -> Option<crate::fxhash::FxHashSe
     if closures {
         return None;
     }
+    // Only a variable that can hold a store's identity carries one: a scalar, a text, or a `&`
+    // place of either (a format buffer `__work_N: &text`) does not, so a call that writes a
+    // member into one and later reads it does not join the container it reads.
+    let carries = |w: u16| match vars.tp(w) {
+        Type::RefVar(inner) => type_holds_store(inner),
+        tp => type_holds_store(tp),
+    };
     let mut reach: crate::fxhash::FxHashSet<u16> = seeds.iter().copied().collect();
     loop {
         let mut add: Vec<u16> = Vec::new();
@@ -3672,13 +3687,14 @@ fn derived_locals(code: &Value, seeds: &[u16]) -> Option<crate::fxhash::FxHashSe
         };
         code.walk(&mut |n| match n {
             Value::Set(o, rhs) | Value::TuplePut(o, _, rhs)
-                if !reach.contains(o) && reads(rhs, &reach) =>
+                if !reach.contains(o) && carries(*o) && reads(rhs, &reach) =>
             {
                 add.push(*o);
             }
             Value::Call(..) | Value::Iter(..) if reads(n, &reach) => n.walk(&mut |m| {
                 if let Some(w) = m.var_named_here()
                     && !reach.contains(&w)
+                    && carries(w)
                 {
                     add.push(w);
                 }

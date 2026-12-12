@@ -9,9 +9,14 @@ use crate::data::{Data, Type, Value};
 use crate::variables::Function;
 
 /// A variable that can hold a store's identity: anything but a scalar or a text.
-fn holds_store(vars: &Function, v: u16) -> bool {
+pub(crate) fn holds_store(vars: &Function, v: u16) -> bool {
+    type_holds_store(vars.tp(v))
+}
+
+/// [`holds_store`] of a type: anything but a scalar or a text.
+pub(crate) fn type_holds_store(tp: &Type) -> bool {
     !matches!(
-        vars.tp(v).base(),
+        tp.base(),
         Type::Integer(..)
             | Type::Boolean
             | Type::Float
