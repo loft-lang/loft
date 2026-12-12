@@ -196,6 +196,7 @@ impl Parser {
         self.lambda_counters.clear();
         self.fn_lambdas.clear();
         self.parse_file();
+        crate::timeout::checkpoint_phase("parse/deferred-unknowns");
         self.resolve_deferred_unknowns();
         // H5 — two-pass name-stability contract: snapshot every def's attribute
         // count at the end of pass 1.  `data.reset()` between passes preserves
@@ -226,6 +227,7 @@ impl Parser {
         // worker" only fills as pass 1 reaches each par site.  Promote those here, so
         // the boxing lands before `reserve_late_return_buffers` hands the now-heap
         // return its `__retbuf` and before the H5 snapshot counts attributes.
+        crate::timeout::checkpoint_phase("parse/between-passes");
         self.between_passes();
         let pass1_attr_counts: Vec<usize> = (0..self.data.definitions.len())
             .map(|d| self.data.attributes(d as u32))
@@ -245,6 +247,7 @@ impl Parser {
                 Vec::new()
             };
             self.reparse_main(filename, content, default);
+            crate::timeout::checkpoint_phase("parse/settle-returns");
             // `@FR-O-Borrow-Final`: a caller typed against a return pass 2 then changed.  The
             // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
             self.settle_returns(
@@ -254,6 +257,7 @@ impl Parser {
                 diagnostics_at_pass2,
                 returns_read,
             );
+            crate::timeout::checkpoint_phase("parse/close-pass2");
             self.close_pass2(&pass1_attr_counts);
         }
         self.backfill_native_symbol_crates();
@@ -622,6 +626,7 @@ impl Parser {
         self.store_handoffs.clear();
         Self::load_main_file(&mut self.lexer, filename, content);
         self.parse_file();
+        crate::timeout::checkpoint_phase("parse/deferred-unknowns");
         self.resolve_deferred_unknowns();
     }
 

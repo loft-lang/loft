@@ -9998,6 +9998,7 @@ fn main() {
              lints={lints_ms:.2}ms front_end={:.2}ms",
             t_parse_default.elapsed().as_secs_f64() * 1000.0
         );
+        eprint!("{}", loft::timeout::phase_samples_report());
     }
     // @PLN102 build step 2/3 — report-only link oracles (no-op unless LOFT_DUMP_LINK_SAFE/OBS).
     loft::use_analysis::dump_link_safety(&p.data);
