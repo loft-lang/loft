@@ -1269,6 +1269,7 @@ pub fn slot_takes_min(k: text) -> boolean {
 // `Parser::get_val` of field `a` of record `d` at `r`: a collection or record field is the place
 // itself (`OpGetField` with the field's store type), a plain field its read.  Null where the
 // field's type is refused.
+#long "inherited"
 pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
   def = el::def(e, d);
   if el_types::is_open_instance(e, d) || def.def_type == el::DT_TYPE_TEMPLATE || (def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 && (el_types::is_open_instance(e, def.parent) || el::def(e, def.parent).def_type == el::DT_TYPE_TEMPLATE)) {
@@ -3275,6 +3276,7 @@ pub fn stored_row(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
+#long "inherited"
 pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, appended: boolean = false) -> VecRows? {
   if t is TyTuple {
     return tuple_vector_rows(e, t, lit, declared);

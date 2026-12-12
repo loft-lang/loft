@@ -260,6 +260,7 @@ fn copy(live: Live) -> Live {
 }
 
 // `visit`, writing the node again with each guarded index slot marked.
+#long "inherited"
 fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
   match node {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: visit(cx, inner, live) },

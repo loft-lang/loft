@@ -294,6 +294,7 @@ pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, re
   r
 }
 
+#long "inherited"
 fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result: ir::TypeT) -> Ex {
   stmts: vector<integer> = [];
   match e.p.nodes[n] {
@@ -874,6 +875,7 @@ pub fn expression(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   x
 }
 
+#long "inherited"
 fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   vars.site = n;
   match e.p.nodes[n] {
@@ -1386,6 +1388,7 @@ fn cap_rebind_held_nodes(e: el::El, vars: el_vars::Vars, v: integer) -> vector<i
 // local (`v = null; OpReplaceKeyed(call, v, type, held…)`), the call's store freed after where it
 // gives it away and differs from every guarded reference argument's store (`@FR-O-Move`,
 // `@PLN239` P4 S6e').  Read by the plain bind and by a declared keyed local.
+#long "inherited"
 pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: ir::TypeT, kg: vector<ir::Node>) -> Ex {
   cd = match el_ir::unspan(x.code) { NdCall { def_nr: cdn } => cdn, _ => -1 };
 
@@ -1602,6 +1605,7 @@ pub fn assign_existing_var(e: el::El, vars: el_vars::Vars, v: integer, target: i
   assignment_inner(e, vars, 0, false, "=", target, rhs, var_override: v)
 }
 
+#long "inherited"
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?, var_override: integer = -1) -> Ex {
   via_link = -1;
   v = -1;

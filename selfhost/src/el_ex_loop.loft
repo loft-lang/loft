@@ -73,6 +73,7 @@ pub fn nullable_collection_refusal(e: el::El, t: ir::TypeT, verb: text, capabili
   true
 }
 
+#long "inherited"
 pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   binds: vector<text> = [];
   source = -1;
@@ -1725,6 +1726,7 @@ fn nested_constant_range(e: el::El, vars: el_vars::Vars, v: integer, source: int
   }
 }
 
+#long "inherited"
 pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false) -> Ex {
   binds: vector<text> = [];
   source = 0;
@@ -2553,6 +2555,7 @@ fn held_on_first_pass(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 // `iterator`'s keyed arm: a walk over a hash, sorted or index from its first record
 // (`OpIterate(c, on, arg, keys, 0, 0)` into `x#iter_state`), each step `OpStep` — the record,
 // borrowing what the collection does, or the null sentinel past the last.
+#long "inherited"
 pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean = false) -> Ex {
   // (`unordered_iterator`, taken here once: it cannot reach the next walk.)
   unordered = vars.unordered_walk;
@@ -2728,6 +2731,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
 // the call names directly (a function's name, a lambda that captures nothing) to a plain
 // scalar; a function value, a record or text element and a callee with hidden parameters are
 // refused by name.  The first pass answers the result's type alone, as Rust's does.
+#long "inherited"
 pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
   el_ex_base::start_loop(e, vars);
   if el_trace::on() {
@@ -2927,6 +2931,7 @@ fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v:
 
 // `Parser::parse_filter`: as `map_call`, the element kept where the predicate holds
 // (`if pred(elm) null else continue`), then pushed as it is.
+#long "inherited"
 pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
   el_ex_base::start_loop(e, vars);
   if el_trace::on() {
@@ -3119,6 +3124,7 @@ pub fn special_form_hint(e: el::El, vars: el_vars::Vars, name: text, arg_idx: in
 
 // `Parser::parse_reduce`: `src.reduce(init, f)` folds in place — the accumulator seeded in an
 // independent store from `init`, then updated per element — in a "reduce" block answering it.
+#long "inherited"
 pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_reduce");
@@ -3428,6 +3434,7 @@ fn vector_call_source(e: el::El, n: integer) -> boolean {
 // when the appender counts; a filter continues the walk where it does not hold.  Carried for
 // one binding over a vector local or an integer range, no `par`; null (refused by name)
 // otherwise.
+#long "inherited"
 pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack: boolean, f: el_ex_format::Fmt) -> vector<ir::Node>? {
   binds: vector<text> = [];
   source = -1;

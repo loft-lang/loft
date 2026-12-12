@@ -1094,6 +1094,7 @@ fn is_insert_call_tail(n: ir::Node) -> boolean {
 }
 
 // port: scan.rs fn scan_inner
+#long "inherited"
 pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ir::Node {
   // @PLN239 P4 S5 — a bound move's let-go (`scope_variants::LET_GO`): the local handed its store
   // to the callee and lets it go with a bare null, which releases nothing.  No re-init and no
@@ -1317,6 +1318,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
 }
 
 // The `Value::Block` arm of `scan_inner`.
+#long "inherited"
 fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::Node {
   hoisted_ref = -1;
   k = len(bl.operators);
@@ -1444,6 +1446,7 @@ fn asks_minted_summary(b: ir::Bundle, value: ir::Node) -> boolean {
 }
 
 // The `Value::Call` arm of `scan_inner`.
+#long "inherited"
 fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> ir::Node {
   // loft#1510 / D-heap-4 — an IN-PLACE literal rebuild on a witnessed local: its hook runs
   // through the witness first, and the witness re-points at the rebuilt record after.

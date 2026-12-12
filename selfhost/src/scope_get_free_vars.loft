@@ -24,6 +24,7 @@ use scope_capture_adoption;
 use opt_names;
 
 // port: get_free_vars.rs fn get_free_vars
+#long "inherited"
 pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_scope: integer, tp: ir::TypeT, ret_var: integer, delivered: scope_free_vars::Delivered) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
   // `fnref_releases`: each fn-ref this sweep released, with the records it carries.
@@ -618,6 +619,7 @@ fn owns_text_copy(f: ir::Function, v: integer) -> boolean {
 }
 
 // The heap leg of `get_free_vars` for one RECORD or VECTOR local.
+#long "inherited"
 fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>, pass_records: vector<integer>) {
   // `closure_keep`, `outer_collection_backing`, `outer_tuple_backings`: a closure record, a
   // vector, a tuple's members — refused where they are made.
@@ -1083,6 +1085,7 @@ fn hook_of_var(st: ir::Node, x: integer) -> boolean {
 }
 
 // port: get_free_vars.rs fn captured_record_stand_down
+#long "inherited"
 fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>) {
   if env_variable("LOFT_NO_CAPTURED_RECORD_STAND_DOWN") != null || len(ls) == 0 {
     return;

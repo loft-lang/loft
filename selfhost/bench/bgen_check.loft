@@ -16,6 +16,7 @@ use bgen;
 use bgen_image;
 use native_table;
 
+#long "inherited"
 fn main() {
   a = arguments();
   b = load::load(a[0] ?? "");

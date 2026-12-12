@@ -57,6 +57,7 @@ fn link_handover(e: el::El, vars: el_vars::Vars, vt: ir::TypeT, o: Ex) {
   }
 }
 
+#long "inherited"
 pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_object");
@@ -1103,6 +1104,7 @@ pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   }
 }
 
+#long "inherited"
 pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
   def = el::def(e, d);
   list: vector<ir::Node> = [];
@@ -2396,6 +2398,7 @@ pub fn link_word_push_item(e: el::El, vars: el_vars::Vars, vec_expr: ir::Node, l
 // gives its store away is copied in and that store freed (the type's 32768 bit).  A read of
 // another child (the move), a call answering a view of its argument (the write-back) and any
 // other value are refused by name.
+#long "inherited"
 pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: integer, sd: integer, fe: integer, init: boolean = false, owner_d: integer = -1, fname: text = "") -> ir::Node? {
   k = ir::NdInt { n: kt };
   if e.p.nodes[fe] is SNull {
@@ -2676,6 +2679,7 @@ pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer,
 // `object_init` for one omitted field at `base` bytes into the record `r`: a plain field its
 // type's default; a vector field its handle zeroed (twice: the prime, then the default's own
 // write); a struct field each of ITS fields' defaults, inline at its offset.
+#long "inherited"
 pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: ir::Node, base: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
   at = def.attributes[a]!;
@@ -2901,6 +2905,7 @@ fn fresh_vector_arms(vars: el_vars::Vars, code: ir::Node) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fname: text, inner: ir::TypeT, n: integer) -> vector<ir::Node>? {
   // A comprehension fills the field in place (`parse_vector_for` with `is_field`): its pushes
   // go to the field's place, with no store and no local of its own.
@@ -3193,6 +3198,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
 
 // An update's named fields written into the record at `r` (after `OpCopyRecord(base, r, kt)`), in
 // the literal's order: supports const-field diagnosis and every field type (`objects.rs:8835-9037`).
+#long "inherited"
 pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fields: vector<integer>, dest_var: integer = -1) -> vector<ir::Node>? {
   out: vector<ir::Node> = [];
   def = el::def(e, d);

@@ -126,6 +126,7 @@ fn is_null_guard(b: ir::Bundle, v: ir::Node, h: integer) -> boolean {
 
 // port: forward_result.rs fn admit — the site, or null (a block that holds no candidate, or one
 // that declines).
+#long "inherited"
 fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, rb: integer) -> Site? {
   clear = -1;
   k = 0;

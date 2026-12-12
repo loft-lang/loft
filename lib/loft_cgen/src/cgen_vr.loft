@@ -182,6 +182,7 @@ const SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full"
 
 // `vr_operator`: the operators a value local, a phantom buffer or a dead buffer changes; `done`
 // false for any other.
+#long "inherited"
 pub fn vr_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = false;
   if !w.vr.any {

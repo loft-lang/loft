@@ -249,6 +249,7 @@ pub fn text_value_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Ty
 // `T` is linked (`OpCreateStack`), and a local that is itself a `&T` link is forwarded as it is
 // (a link to the link would point at this frame's slot).  A place — a field, an element, a tuple
 // member — a narrow or collection local and any other value are refused by name.
+#long "inherited"
 pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT, reason: text = "convert_store_as") -> ir::Node? {
   inner = match pt {
     TyRefVar { inner } => inner,

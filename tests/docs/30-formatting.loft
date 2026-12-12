@@ -36,6 +36,7 @@ fn shape(self: Query) -> text {
   return out;
 }
 
+#long "inherited"
 fn main() {
   name = "world";
   assert("hello {name}" == "hello world", "basic interpolation");

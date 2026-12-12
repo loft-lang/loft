@@ -58,6 +58,7 @@ fn bn_taps_from(a: const vector<integer>, k: const vector<integer>, n: integer,
 
 fn bn_null_int() -> integer { m = MAXI; m + 1 }
 
+#long "inherited"
 fn main() {
   a8: vector<integer> = [10, 20, 30, 40, 50, 60, 70, 80];
 

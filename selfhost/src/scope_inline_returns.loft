@@ -750,6 +750,7 @@ pub fn ncc_fallback_holders(ops: vector<ir::Node>) -> vector<integer> {
 // ── the decision ──
 
 // port: inline_returns.rs fn inline_struct_return — the lifted temp's type, null for `None`.
+#long "inherited"
 pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
   place_ret = match scope_fn::unspan(val) {
     NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref,

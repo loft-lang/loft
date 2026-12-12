@@ -322,6 +322,7 @@ fn write(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer
 
 // One value (`ShowDb::write_one`, `loft_show{tp}`): a leaf written to `o`, anything with parts
 // as the steps that write it, appended to `out`.
+#long "inherited"
 fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text, out: vector<Job>) {
   s = at.s;
   r = at.r;

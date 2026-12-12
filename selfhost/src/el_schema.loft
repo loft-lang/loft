@@ -60,6 +60,7 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
 
 // `typedef::fill_all`, the part a plain struct reaches: every struct the file declared that has
 // no type number yet is registered, in definition order, then the schema is finished.
+#long "inherited"
 pub fn fill_all(e: el::El, start_def: integer = 0) {
   // Re-resolve forward references on definitions still waiting for a layout (`typedef.rs:564`)
   // and register any plain enums not yet registered.
@@ -692,6 +693,7 @@ pub fn lay_out_late(e: el::El, d: integer) {
   }
 }
 
+#long "inherited"
 fn fill_database(e: el::El, d: integer) {
   def = el::def(e, d);
   // `main_vector<unknown>` — a first-pass literal's wrapper whose element was not typed yet — is
@@ -1067,6 +1069,7 @@ pub fn content_type(e: el::El, t: ir::TypeT) -> integer {
 }
 
 // `field`: a struct field's keyed collection makes its key fields immutable; a local's does not.
+#long "inherited"
 fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
   match t {
     TyInteger { spec } => {
@@ -1826,6 +1829,7 @@ fn is_record(t: ir::DbType) -> boolean {
 }
 
 // `Stores::finish`, for the struct types: every one not sized yet is laid out.
+#long "inherited"
 fn finish(e: el::El) {
   // `@C145`, `@FR-H-LongRef`: a linked record — one a pointer field names, the element of a
   // keyed field (`hash`, `index`, `radix`, `trie`), or of a field in a linked group — has every

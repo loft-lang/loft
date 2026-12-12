@@ -1296,6 +1296,7 @@ fn satisfies(e: el::El, d: integer, b: el_ex_object::Binding) -> boolean {
 }
 
 // port: bounds.rs satisfaction_failures
+#long "inherited"
 fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_tp: ir::TypeT, assoc: el_ex_object::Binding, checked_methods: &vector<text>) -> vector<text> {
   out: vector<text> = [];
   unoverridden: vector<integer> = [];
@@ -2067,6 +2068,7 @@ fn variant_positions(e: el::El, set: integer, args: vector<ir::TypeT>, nullable:
 // returns the member `Disp-Select` picks for the tuple's types; the result type's null last.
 // Made once per spelling, on the second pass.  A tuple no member or two members take, members of
 // different result types, or a member with hidden parameters is refused by name.
+#long "inherited"
 fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::TypeT>, positions: vector<integer>, pos: ir::Position, fallback: integer = -1) -> integer {
   spelling = full_spelling(e, args);
   key = "n_{name}__dyn_{spelling}";
@@ -2327,6 +2329,7 @@ fn one_implementation_per_variant(e: el::El, nrs: vector<integer>) -> vector<int
 // per implementation in order, then the result's typed null, which only an absent receiver
 // reaches (`@FR-M-Variant`).  Made at the end of the first pass, numbered after every source
 // definition.
+#long "inherited"
 fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   if en < 0 || len(nrs) == 0 {
     return;

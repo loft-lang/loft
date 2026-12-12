@@ -2203,6 +2203,7 @@ pub fn moves_in(b: ir::Bundle, value: ir::Node, v: integer) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
   f = b.data.definitions[d]!.variables;
   var = f.variables[v]!;

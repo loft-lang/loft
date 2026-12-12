@@ -1256,6 +1256,7 @@ struct Guard {
 
 // `chain_guard`: the guard of counted loop `lp`, written before it — or null: no chain, one
 // admitted operator, a nested loop whose seed or end is not a leaf, or the release-pass probe.
+#long "inherited"
 fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
   if w.gen_elem != "" || (env_variable("LOFT_RELEASE_PASS_PROBE") ?? "0") != "0" || (env_variable("LOFT_NO_GUARDED_CHAIN") ?? "0") != "0" {
     return null;
@@ -1975,6 +1976,7 @@ fn loop_copy(x: Cx, w: W, lp: ir::Block, ind: integer) {
 // buffer's, the pairs to test at run time (`tests`, `[param, buffer, …]`) and the pairs the
 // tested copy may assume apart (`pairs`).  False for a loop that gains nothing, cannot be copied
 // (a `yield`, a `par`, a function-value call), or under `LOFT_NO_DISTINCT_VERSION=1`.
+#long "inherited"
 fn distinct_version(x: Cx, w: W, lp: ir::Block, tests: &vector<integer>, pairs: &vector<integer>) -> boolean {
   if cgen_transient::lean(w) || (env_variable("LOFT_NO_DISTINCT_VERSION") ?? "0") != "0" || !opt_facts::enabled() || len(w.facts.assumed) > 0 {
     return false;

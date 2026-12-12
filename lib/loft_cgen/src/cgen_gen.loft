@@ -480,6 +480,7 @@ fn peel(t: ir::TypeT) -> ir::TypeT {
 }
 
 // The generator operators, `done` false for another.
+#long "inherited"
 pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   // The next value: the iterator's element type, its null when the generator has run to its

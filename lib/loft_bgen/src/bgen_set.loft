@@ -188,6 +188,7 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
 
 // `set_var` for a link: the value written through the reference its slot holds — unless the
 // set re-points it (`@FR-B-Ref-Repoint`), when the reference goes into the slot itself.
+#long "inherited"
 fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
   f = g.b.data.definitions[g.d]!.variables;
   var = f.variables[v]!;

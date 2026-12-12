@@ -105,6 +105,7 @@ fn w_narrow_opt(x: integer?, bias: integer) -> text {
   if x == null { "null" } else { "{x + bias}" }
 }
 
+#long "inherited"
 fn main() {
   cfg1 = Cfg { scale: 10, tag: "c1" };
   cfg2 = Cfg { scale: 3, tag: "c2" };

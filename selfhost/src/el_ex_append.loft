@@ -119,6 +119,7 @@ fn vector_of_vectors(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   // (An anonymous `{ f: … }` item is a literal of the field's element struct, `parse_object`'s
   // expected record.)

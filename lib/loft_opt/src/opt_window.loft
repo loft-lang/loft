@@ -74,6 +74,7 @@ fn first_path(b: ir::Bundle, args: vector<ir::Node>) -> text {
 }
 
 // `push_loop`: the counted loop `lp` as a push loop, null where it is none.
+#long "inherited"
 pub fn push_loop(b: ir::Bundle, lp: ir::Block) -> PushLoop? {
   body = push_loop_body(lp);
   if len(body) == 0 {

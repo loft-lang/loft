@@ -317,6 +317,7 @@ fn has_rep_token(kids: vector<Node>, a: integer, b: integer) -> boolean {
 // ── render (Step 4 whole-file) ───────────────────────────────────────────────
 
 // Render kids[a..b] INLINE from column `col0`; nested groups dispatch by kind.
+#long "inherited"
 fn render_range(kids: vector<Node>, a: integer, b: integer, col0: integer, indent: integer) -> text {
   s = "";
   prev = "";
@@ -527,6 +528,7 @@ fn min_len(kids: vector<Node>) -> integer {
   total
 }
 
+#long "inherited"
 fn render_container(open: text, kids: vector<Node>, close: text, col: integer, indent: integer, force: boolean) -> text {
   n = len(kids);
   if !has_real(kids, 0, n) {

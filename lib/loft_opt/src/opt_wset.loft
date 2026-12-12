@@ -260,6 +260,7 @@ fn is_mint(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir::Node>)
 }
 
 // One call of the walk; false where the write cannot be typed.
+#long "inherited"
 fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: integer, args: vector<ir::Node>, fresh: vector<boolean>, set: WSet) -> boolean {
   if def_nr < 0 || def_nr >= len(b.data.definitions) {
     return false;

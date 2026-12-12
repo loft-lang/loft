@@ -19,6 +19,7 @@
 // slicing, 'find' — counts bytes, while 'len()' and iterating a text count
 // characters. Positions in bytes are fast and simple; the thing to watch is mixing
 // the two counts, which has its own section below.
+#long "inherited"
 fn main() {
   // ## Joining and measuring text
   // Use '+' to join two pieces of text into one. The result is a new value —

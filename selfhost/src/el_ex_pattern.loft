@@ -44,6 +44,7 @@ use el_ex_iter_attr;
 // A capture reads at its branch's position under that branch's test, `τ?` where a branch does not
 // bind it; a rest starts at the taken branch's end (`_alt_pos_N`).  A group capture and the
 // single-element alternation are refused by name.
+#long "inherited"
 pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> el_ex_match::SliceArm? {
   sed = el_types::struct_enum_def(elm);
   es = element_stride(e, elm);
@@ -355,6 +356,7 @@ pub fn single_alt(e: el::El, vars: el_vars::Vars, g: integer, sed: integer, elm:
 
 // `parse_slice_alternation_element` over any struct-enum value `at` (slice element, tuple element,
 // or field read — `@FR-P-Alt`): returns its tag-or condition, conditional field binds, and aliases.
+#long "inherited"
 pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: integer, elm: ir::TypeT, at: ir::Node, src: integer) -> VArm? {
   if sed < 0 || len(items) == 0 {
     el::refuse(e, "a single-element alternation over this element");
@@ -568,6 +570,7 @@ pub fn rep_group(e: el::El, n: integer) -> integer {
 // a capture collects the run's elements, a `{ f }` the run's fields, and the rest what follows
 // the tail — each a fresh vector.  An alternation or a `?` group, a literal and a cursor subject
 // are refused by name.
+#long "inherited"
 pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> el_ex_match::SliceArm? {
   sed = el_types::struct_enum_def(elm);
   es = element_stride(e, elm);
@@ -966,6 +969,7 @@ pub fn forward_field_type(e: el::El, ft: ir::TypeT) -> ir::TypeT {
 // to a fresh `name#N` — copied into the first alternative's variable of that name where there is
 // one (`shared`), whose spelling then names it — and each sub-pattern a `field_sub` test.  The
 // names it binds keep what they named before, for the arm's end.
+#long "inherited"
 pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn: integer, shared: vector<el_vars::VarName>) -> el_ex_match::SAlt? {
   r = el_ex_match::SAlt { binds: [], conds: [], names: [] };
   if e.first_pass && pd > 0 && el::def(e, pd).def_type == el::DT_UNKNOWN {
@@ -1204,6 +1208,7 @@ pub struct VArm { pub cond: ir::Node?, pub binds: vector<ir::Node>, pub aliases:
 // record that frees nothing, its spelling naming it for the arm (`bind_match_field_capture`).
 // `_` is no test.  A field pattern with a sub-pattern, a binding in an alternation, a qualified
 // pattern and a binding of a heap field are refused by name.
+#long "inherited"
 pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: integer, subj: ir::Node) -> VArm? {
   r = VArm { cond: null, binds: [], aliases: [], alts: [], fcond: null };
   // An alternation whose patterns bind (`Circle { r } | Ring { r }`) is split per pattern, each
@@ -1633,6 +1638,7 @@ pub fn empty_vector_arm(e: el::El, vars: el_vars::Vars, body: integer?, expected
   null
 }
 
+#long "inherited"
 pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::TypeT) -> Ex {
   if body == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -2123,6 +2129,7 @@ pub fn fielded_enum_source(e: el::El, vars: el_vars::Vars, source: integer) -> b
 // port: objects.rs REV_OPEN_RANGE (`@FR-I-RangeFrom`), the loop's and the cursor's words alike.
 pub REV_OPEN_RANGE = "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)";
 
+#long "inherited"
 pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev: boolean = false) -> RangeWalk? {
   whole_enum = plain_enum_source(e, vars, source);
   lo_n: integer? = null;
@@ -3347,6 +3354,7 @@ fn type_placeholder_element(e: el::El, vars: el_vars::Vars, elm: integer, in_t: 
   el_vars::set_var_type(vars, elm, typed);
 }
 
+#long "inherited"
 pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT, append: boolean = false, value: boolean = false, hinted: boolean = true, at_close: boolean = false, borrows: vector<integer> = [], typed: boolean = false, elm_made: integer = -1) -> Built {
   if el_trace::on() {
     el_trace::route(e, "parse_vector");

@@ -87,6 +87,7 @@ pub fn synth_copy_cascades(e: el::El) {
   }
 }
 
+#long "inherited"
 fn synth_cascades(e: el::El, h: Hook) {
   // A closure record that shares a captured store releases it in its drop cascade, whatever
   // hooks the program declares.
@@ -517,6 +518,7 @@ fn variant_number(e: el::El, t: integer, v: integer) -> integer {
 }
 
 // `fill_drop_cascade` / `fill_copy_cascade`: cascade `c` of type `t`.
+#long "inherited"
 fn fill(e: el::El, t: integer, c: integer, h: Hook) {
   vars = el_vars::new_vars(cascade_name(e, t, h), el::def(e, t).position.file);
   sv = el_vars::add_variable(vars, "self", self_type(e, t), el_vars::Written);

@@ -35,6 +35,7 @@ use el_ex_builtin::*;
 use el_diag;
 use diagnostics;
 
+#long "inherited"
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
   // A `vector<T>?` field is built as its dense twin.
@@ -550,6 +551,7 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
 // names the instance its field values bind: each type variable, in header order, takes the
 // first field whose declared type mentions it and whose value resolves it (`resolve_type_var`),
 // and the instance is minted (`instance_def`).
+#long "inherited"
 pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }, base: integer? = null) -> integer {
   if d < 0 {
     return -1;
@@ -1021,6 +1023,7 @@ pub fn closure_lambda_at(e: el::El, vars: el_vars::Vars, n: integer) -> integer 
 // record IN PLACE in that child slot (`OpChildRec`, the record the host's), writes the captures
 // straight into it and then the function's number.  Carried for plain scalar captures and one
 // lambda per field; a union of lambdas and a record or collection capture are refused by name.
+#long "inherited"
 pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: text, r: ir::Node, ld: integer, val: ir::Node, ft: ir::TypeT, replaces: boolean) -> ir::Node? {
   a = attr_nr(el::def(e, hd), fname);
   if a < 0 || ld < 0 {
@@ -1409,6 +1412,7 @@ pub fn member(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: t
   if call { el_ex_call::width32_call_result(e, x) } else { x }
 }
 
+#long "inherited"
 fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false, kept: boolean = true) -> Ex {
   if re == null {
     el::refuse(e, "a method call: {name}");
@@ -1724,6 +1728,7 @@ fn first_variant_with(e: el::El, ed: integer, name: text) -> integer {
   -1
 }
 
+#long "inherited"
 pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text) -> Ex {
   owning: vector<integer> = [];
   total = 0;
@@ -1979,6 +1984,7 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
 // (`work_refs`), then each place assigned its member (`tmp.i`) as a plain `=` assigns it — a
 // name bound or rebound, `_` a fresh `_discard_N`.  A nullable or record-laid tuple, a place that
 // is not a bare name, and a member that is not a plain scalar are refused by name.
+#long "inherited"
 pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer>, rhs: integer?) -> Ex {
   if rhs == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -2239,6 +2245,7 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   ex(el_ir::v_block([el_ir::v_set(v, load), r.code], r.tp, "captured_fn_ref_call"), r.tp)
 }
 
+#long "inherited"
 fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>) -> Ex {
   ft = el_types::base(el_vars::tp(vars, v));
   pts: vector<ir::TypeT> = [];
@@ -2628,6 +2635,7 @@ pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?,
   el_ex_call::width32_call_result(e, call_expression_inner(e, vars, at, f, args))
 }
 
+#long "inherited"
 fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer?, args: vector<integer>) -> Ex {
   name = "";
   // A qualified `lib::f(…)` reaches the library's own definitions alone (`Parser::parse_var`'s
@@ -3338,6 +3346,7 @@ pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) 
 // `_store_target_N`, taken over by the reported null where the place is absent or locked; a
 // narrow integer write whose VALUE may not fit is computed into `_store_value_N`, its range
 // guard reading that.  A statement that writes no place is refused by name (Rust reports it).
+#long "inherited"
 pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer) -> ir::Node {
   arm = el_ex_assign::parse_block(e, vars, orelse, "else", ir::TyVoid).code;
   // (`flatten_inserts`: a nested `Insert` — a compound store's `__place` binding in front of an
@@ -3926,6 +3935,7 @@ fn field_path_of_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: integer, name: text, args: vector<integer>) -> Ex {
   // (A tagged `__nullable<S>` slot receiver — a `vector<S?>` element, an `S?` field — is read as
   // the `S?` it holds (`read_through_tag`): the overload set selects on that.)
@@ -4216,6 +4226,7 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
   -1
 }
 
+#long "inherited"
 pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1) -> integer {
   // A standard-library operator called by its name (`OpAbsInt(x)`) is registered under it
   // (`Data::add_op`).
@@ -4425,6 +4436,7 @@ pub struct Binding { pub vars: vector<integer>, pub types: vector<ir::TypeT>, pu
 
 // Each type variable of `p` bound to the part of `a` it stands for, in the order the variables
 // first appear; a second meeting must agree, and a shape the two do not share fails the bind.
+#long "inherited"
 pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
   // A `&` link argument or parameter binds on the referent shape (`@FR-F-ParamRef`, `@FR-G-Mono`).
   match a {

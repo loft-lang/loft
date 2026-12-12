@@ -83,6 +83,7 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
 }
 
 // port: branches.rs fn scan_if
+#long "inherited"
 pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> ir::Node {
   pre_inits: vector<integer> = [];
   find_first_ref_vars(s, t_val, f, pre_inits);

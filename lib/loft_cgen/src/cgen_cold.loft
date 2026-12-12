@@ -187,6 +187,7 @@ fn statement_arms(code: ir::Node, unnamed: &boolean) -> vector<ir::Node> {
 
 // `cold_plan`: the arms the clause outlines, each with the variables it owns; those are not
 // declared in the body.  "" or the reason the function is refused.
+#long "inherited"
 pub fn cold_plan(x: Cx, w: W) -> text {
   if (env_variable("LOFT_NO_COLD_EXIT") ?? "0") != "0" {
     return "";

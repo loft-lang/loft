@@ -347,6 +347,7 @@ struct Planned {
 
 // port: value_record.rs fn rewrite_program — every admitted function, parameter and call site
 // rewritten; answers the functions it refuses by name.
+#long "inherited"
 pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   refused: vector<text> = [];
   if (env_variable("LOFT_NO_IR_VALUE_RECORD") ?? "0") != "0" || b.open_world {

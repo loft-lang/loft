@@ -210,6 +210,7 @@ fn var_type(vars: vector<ir::Variable>, var: integer) -> ir::TypeT {
 
 // `collect_fn_ref_literals`: the function values a body names as plain numbers — a write to a
 // `fn(…)` slot, a tuple member, an argument of a `fn(…)` parameter, a returned or yielded one.
+#long "inherited"
 fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: vector<ir::Variable>, calls: vector<boolean>, returns_fn: boolean) {
   match val {
     NdSet { var, inner } => {

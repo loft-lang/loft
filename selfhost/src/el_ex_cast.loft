@@ -75,6 +75,7 @@ fn conversion_from(e: el::El, fb: ir::TypeT, tb: ir::TypeT) -> integer {
   -1
 }
 
+#long "inherited"
 pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> Ex {
   if ae == null || tn == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -691,6 +692,7 @@ fn call_stdlib_cursor(e: el::El, vars: el_vars::Vars, fn_name: text, args: vecto
   el_ex_call::call_args(e, vars, d, args, arg_tps)
 }
 
+#long "inherited"
 fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT, want: ir::TypeT, want_keeps: integer, cast_at: integer) -> Ex? {
   rev_pending = false;
   ae_src = ae0;

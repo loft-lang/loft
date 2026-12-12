@@ -81,6 +81,7 @@ pub fn held_vector(x: Cx, w: W, v: ir::Node) -> text {
 // `hold_vectors` and `hold_pushes`: open loop `lp`'s frames — the headers of the vectors it
 // reads, then the push headers of the paths it pushes to.  The loop's caller closes them
 // with `release`, by the two lengths it saved.
+#long "inherited"
 pub fn hold_vectors(x: Cx, w: W, lp: ir::Block, ind: integer) -> opt_hoist::LoopHoist {
   // Not in a generator, whose locals live in its frame between resumes (`verdict`), nor in a
   // transient body or an instance-2 one.
@@ -847,6 +848,7 @@ fn pa_reader(name: text, kind: &integer) -> text {
 
 // `held_access`: an access of a vector whose header a loop holds goes through the header.
 // `done` says whether `name` over `args` is one.
+#long "inherited"
 pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = false;
   count = len(args);

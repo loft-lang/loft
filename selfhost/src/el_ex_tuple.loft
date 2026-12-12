@@ -45,6 +45,7 @@ use el_ex_into;
 // A tuple literal whose members are scalars, texts, record or vector locals (copied) or struct
 // literals (`@FR-T-Cons`): a stack tuple, typed by its members.  Any other member — nullable,
 // null, a call's record — is refused by name.
+#long "inherited"
 pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   in_boxed_tail = vars.boxed_tail >= 0 && vars.site == vars.boxed_tail;
   want_elems: vector<ir::TypeT> = if vars.expect_node == vars.site { match el_types::base(vars.expect) { TyTuple { elems: we0 } => we0, _ => [] } } else { [] };
@@ -917,6 +918,7 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 
 // `t.N` of a stack-tuple local: the member (`TupleGet`), typed as it is, a text member
 // borrowing the tuple's local.  Any other subject is refused by name.
+#long "inherited"
 pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> Ex {
   if te == null {
     el::refuse(e, "a tuple member with no subject");

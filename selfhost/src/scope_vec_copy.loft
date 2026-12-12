@@ -293,6 +293,7 @@ fn break_if(v: ir::Node) -> ir::Node? {
 }
 
 // port: vec_copy.rs fn match_copy
+#long "inherited"
 fn match_copy(v: ir::Node, o: Ops, d: ir::Definition, f: ir::Function, whole: ir::Node) -> Site? {
   ops = for_block(v);
   if ops == null {

@@ -571,6 +571,7 @@ fn walk_call_arg_diag(
   }
 }
 
+#long "inherited"
 fn walk_fn_syn_diags(
   cx: el::El,
   b: ir::Bundle,
@@ -1110,6 +1111,7 @@ fn walk_fn_syn_diags(
 }
 
 // Run read-only syntax + declaration semantic diagnostics over `tree`.
+#long "inherited"
 pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer) {
   if tree < 0 || tree >= len(e.p.nodes) {
     return;

@@ -805,6 +805,7 @@ struct Unit {
 
 // `split`: the written text of `<storage> <ret> <name>(<params>) { <body> }` in parts, or "" when
 // it stays as it is: under the budget, or a body this pass does not split.
+#long "inherited"
 pub fn split_body(storage: text, ret: text, name: text, params: text, body: text) -> text {
   bud = budget();
   if bud == 0 {

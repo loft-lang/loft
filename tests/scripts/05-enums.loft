@@ -68,6 +68,7 @@ fn tag_name(t: Tagged) -> text {
 
 // @FTR-032 — a plain enum's ordering, text conversion and vector storage, and a struct
 // enum's construction, field access and polymorphic dispatch
+#long "inherited"
 fn main() {
   // --- Plain enum: equality and ordering ---
   d = Direction.East;

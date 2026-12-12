@@ -110,6 +110,7 @@ N_CHAR_PREDICATE = 31;
 N_FILE_MAP = 225;
 N_GET_STORE_LOCK = 226;
 
+#long "inherited"
 pub fn native_handler(name: text) -> integer {
   match name {
     "n_assert" => N_ASSERT,
@@ -996,6 +997,7 @@ pub fn par_start(pk: integer, img: ir::RunImage, stk: integer, regs: vector<inte
 // in released), a function reference's 20 bytes, a fold's accumulator — then the next worker
 // called (true, `regs` updated), or after the last the job's buffer pushed and its count
 // answered, a fold its result (false).
+#long "inherited"
 pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pbufs: vector<ParBuf>, io: vector<integer>, tb: vector<u8>) -> boolean {
   sp = regs[0] ?? 0;
   k = len(pjobs) - 1;

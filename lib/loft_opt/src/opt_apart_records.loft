@@ -547,6 +547,7 @@ fn walk(b: ir::Bundle, p: Plan, cand_at: vector<integer>, cand_rec: vector<integ
 }
 
 // The program's plan: the types, the twins (a greatest fixpoint) and each body's owners.
+#long "inherited"
 pub fn plan(b: ir::Bundle) -> Plan {
   p = no_plan();
   p.asked = true;

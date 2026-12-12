@@ -63,6 +63,7 @@ pub fn body_end(e: el::El, body: integer) -> integer {
 
 // `inferred`: a short lambda's first pass, whose result is read off its body — Rust's `ref_return`
 // meets it while that result is still unknown, and asks nothing.
+#long "inherited"
 pub fn report(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end_tok: integer, inferred: boolean = false) {
   if inferred {
     return;
@@ -422,6 +423,7 @@ fn b(x: boolean) -> text {
 }
 
 // `classify_ret_promotion_inner`, rung by rung in Rust's order (the order is load-bearing).
+#long "inherited"
 pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, transitive: boolean, dep: vector<integer>, ctx: Ctx) -> Verdict {
   n = el_vars::name_of(vars, v);
   // (`@FR-B-Name`: a compiler prefix is asked of the label; lookups and messages read `n`.)
@@ -1021,6 +1023,7 @@ fn call_result_deps(e: el::El, call: ir::Node) -> vector<integer> {
 
 // ---- Step 4: `classify_reference_delivery` at a record result's body tail -------------------
 
+#long "inherited"
 fn record_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end_tok: integer, ctx: Ctx, dep: vector<integer>) {
   // (A tuple result is no record delivery: its boxed `__tuple<…>` record has its own road.)
   rd = record_def(e, ctx.ret);

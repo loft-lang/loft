@@ -369,6 +369,7 @@ fn use_region(e: el::El, items: vector<integer>) {
   apply_pending_imports(e);
 }
 
+#long "inherited"
 fn use_decl(e: el::El, it: integer) {
   public = false;
   own = false;
@@ -1343,6 +1344,7 @@ fn claim_declared_type_names(e: el::El, items: vector<integer>) {
   }
 }
 
+#long "inherited"
 fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vector<integer>, fields: vector<integer>) {
   // (A `value struct` is a struct as any other in the parsed image: its register treatment is
   // a later pass's.)
@@ -1466,6 +1468,7 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
 // `Parser::parse_field` for each field of struct or struct variant `d`, on the first pass: an
 // attribute of its declared type, mutable, nullable only when the type is `τ?` (an integer
 // field's spec records it).  A field modifier, a default and a capture are refused by name.
+#long "inherited"
 fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
   ctx = e.context;
   e.context = d;
@@ -2130,6 +2133,7 @@ fn fold_text(e: el::El, n: integer) -> text? {
 // which every use inlines.  The value is read with no frame of its own.  A declared type, and a
 // value other than a plain scalar or a literal text — a vector, a record, a text assembled in a
 // buffer, anything that names a slot — are refused by name.
+#long "inherited"
 fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integer?) {
   if value == null {
     el::refuse(e, "a constant with no value");
@@ -2718,6 +2722,7 @@ fn iface_type(e: el::El, d: integer, tn: integer) -> ir::TypeT? {
 }
 
 // `interface Name (: Super (+ Super)*)? { member… }`               Parser::parse_interface
+#long "inherited"
 fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, members: vector<integer>, end: integer) {
   nt = el::name_tok(e, at, name);
   ipos = el::pos_at(e, nt + 1);
@@ -2903,6 +2908,7 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
 
 // `@FR-G-Default` — elaborate a default `{ … }` body on `fn <method>` inside `interface <iface_name>`
 // into the synthesised `DT_GENERIC` template `n___iface_dflt_<LEN><iface_name>_<arity>_<method>`.
+#long "inherited"
 fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, method: text, params: vector<integer>, ret: integer?, ret_amp: boolean, ret_const: boolean, body: integer, mend: integer) {
   bpos = el::pos_at(e, mend);
   holder = header_var(e, "Self", [iface_name], bpos);
@@ -3244,6 +3250,7 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
 // The plain path: no type variables, no operator form, no annotation, no `both`.
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
 // the definition's key, or "" where the declaration was refused before one was known.
+#long "inherited"
 pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = [], made: boolean = false) -> text {
   // `@FR-Op-Def` — an `operator` whose name backs no form is refused on the second pass by the
   // name as written; its definition takes a private name so that it collides with nothing first
@@ -4288,6 +4295,7 @@ pub fn interface_method_name(name: text) -> text {
 
 // `@FR-B-RefType-Return` — record the single parameter attribute `p_attr` that a `-> &T` body's
 // exits root in, refusing scalar/text/tuple place returns and multi-parameter or local exits.
+#long "inherited"
 fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir::Node>, marks: vector<integer>) {
   match el_ir::unspan(n) {
     NdNull => {},

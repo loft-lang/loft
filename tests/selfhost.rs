@@ -338,3 +338,23 @@ fn c_type_table(c: &str) -> String {
     }
     rows.join("\n")
 }
+
+/// The loft C generator's table of which C runtime function implements a native
+/// (`lib/loft_opt/src/cgen_natives.loft`) is written from the Rust generator's
+/// (`src/c/mod.rs`) by `selfhost/bench/cgen_natives_gen.py`.  The table has one home, the
+/// Rust one, so the loft copy is checked to follow it: a native the Rust side drops and the
+/// copy keeps is C the loft generator writes and the Rust one no longer does.
+#[test]
+fn the_loft_c_generators_native_table_follows_the_rust_one() {
+    let out = loft::platform::process::harness_command("python3")
+        .args(["selfhost/bench/cgen_natives_gen.py", "--check"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("cannot run selfhost/bench/cgen_natives_gen.py");
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

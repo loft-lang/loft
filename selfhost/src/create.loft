@@ -477,6 +477,7 @@ fn pool(names: vector<text>, locals: vector<text>, name: text, kind: text) -> te
 // (`tmp0`…).  Before it: `slots:` (every `u16` operand is a frame slot the guard tests),
 // `slots(a, b):` (those alone), `guard(<test>):` (a test of its own).  A text answer the form
 // pushes itself, and so does a `State` method behind `answer:`.
+#long "inherited"
 fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
   // A slot past 254 is two bytes in the code — 255, then the slot less 255: its arm is one of
   // the second byte's (`run_fn`), its operands a byte further.
@@ -713,6 +714,7 @@ fn run_fn(arms: text, wide_arms: text) -> text {
   out = "\n// The dispatch loop: `s` run from its code position until that is `end`, the run stops, or\n";
   out += "// a native is to be called (`s.native`).  The positions are locals; the `State` holds them\n";
   out += "// whenever an operator runs through it.\n";
+  out += "#long \"generated: one arm per operator\"\n";
   out += "pub fn run(s: state::State, end: integer) {{\n";
   out += "  stk = s.stk;\n  ip = s.code_pos;\n  sp = s.stack_pos;\n  cap = s.stack_cap;\n";
   out += "  base = crt::stack_base(stk);\n  cbase = s.code_held;\n  fbase = s.fbase;\n  fd = s.depth;\n  rp = -1;\n";
@@ -756,6 +758,7 @@ pub fn generate(e: el::El, state_src: text) -> text {
     }
   }
   out += "\n// The operator in slot `op` run on `s`; false for an operator without a `#loft` template.\n";
+  out += "#long \"generated: one arm per operator\"\n";
   out += "pub fn execute(s: state::State, op: integer) -> boolean {{\n  match op {{\n";
   for slot in 0..len(order) {
     d = order[slot] ?? 0;

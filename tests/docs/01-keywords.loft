@@ -11,6 +11,7 @@
 // helpers that make common patterns shorter. Every example is verified: most
 // with an assert naming the exact expected result, and the first with a panic
 // that would fire if the rule it shows did not hold.
+#long "inherited"
 fn main() {
   // ## Conditionals
   // 'if' runs a block only when its condition is true. If the condition is

@@ -46,6 +46,7 @@ pub struct Phase {
 // The scan state `run_scan_phase` starts from (`Scopes { … }` in `run_scan_phase`): also built
 // for a settled body after `check`'s loop, where `mark_borrowed_captures` asks the capture
 // analyses of it.
+#long "inherited"
 pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node) -> scope_scan::Scopes {
   scope_scan::Scopes {
     ops: ops,
@@ -166,6 +167,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
 // port: phase.rs fn run_scan_phase — the body and the table it leaves, and the first refusal.
 // `confined` is the confinement rescan's map, `late` the late owners of an earlier phase;
 // `sunk` the bindings an earlier phase wrote out per arm.
+#long "inherited"
 pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node) -> Phase {
   s = new_scopes(b, ops, d_nr, orig_code, orig_vars, stale, confined, late, sunk, def_code);
   // @PLN85 `local_source` — read before any dep strip below.  A right-hand side the oracle

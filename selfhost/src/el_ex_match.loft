@@ -259,6 +259,7 @@ fn subject_literal(n: ir::Node) -> boolean {
   }
 }
 
+#long "inherited"
 fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_match");
@@ -940,6 +941,7 @@ fn shared_slot_of(shared: vector<SharedCap>, name: text) -> integer {
 // guard) — chained from the last arm back, ending in a wildcard arm's code or the result's null.
 // Alternatives link shared bindings (`@FR-P-Multi`) and promote partial captures to `τ?`
 // (`@FR-P-Alt-Diff`).
+#long "inherited"
 pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, at_bind: boolean) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_tuple_match");
@@ -1117,6 +1119,7 @@ pub struct TPat {
   pub plain: boolean
 }
 
+#long "inherited"
 fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::TypeT>, tmp: integer) -> TPat? {
   cond: ir::Node? = null;
   tnames: vector<el_vars::VarName> = [];
@@ -1418,6 +1421,7 @@ fn match_null_widens(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: vector<integer>) -> Ex {
   result = ir::TyVoid;
   null_arm = false;
@@ -1672,6 +1676,7 @@ pub fn arm_block_deps(n: ir::Node) -> vector<integer> {
 // `Parser::materialise_stream` + `parse_vector_match`: a match over an ITERATOR pulls the whole
 // stream into a buffer vector of its own (`_stream_buf_N`, bounded by `max_lookahead`), then
 // matches the buffer as a vector.  Carried for a plain integer element; any other is refused.
+#long "inherited"
 pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, node: integer) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_vector_match");
@@ -1886,6 +1891,7 @@ pub fn slice_element_view(vars: el_vars::Vars, bv: integer, t: ir::TypeT) {
   }
 }
 
+#long "inherited"
 pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, bind: boolean = false) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_vector_match");
@@ -2481,6 +2487,7 @@ fn both(c: ir::Node?, x: ir::Node) -> ir::Node {
 // with a sub-rule that fails puts the cursor back ("sub-rule miss").  The arm that wins
 // advances the cursor past its last segment.  A rest, a group, and a rule answering anything
 // but a record are refused by name.
+#long "inherited"
 pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> SliceArm? {
   cur = vars.cursor;
   sed = el_types::struct_enum_def(elm);
@@ -2793,6 +2800,7 @@ pub fn lengths_covered(shapes: vector<SliceShape>) -> boolean {
 }
 
 // `parse_slice_pattern` for plain names, `_` and one `..` / `..rest` over `sv`.
+#long "inherited"
 pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> SliceArm? {
   // A repetition group (`( V )*`, `( V )+`) over a struct enum: `parse_slice_repetition`; an
   // optional group or a multi-element alternation: `parse_multi_element_alternation`.

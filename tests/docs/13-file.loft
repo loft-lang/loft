@@ -37,6 +37,7 @@ struct Buffer {
   data: vector < single >
 }
 
+#long "inherited"
 fn main() {
   cleanup();
   // Asking for the format of a directory path returns Directory, not a file

@@ -39,6 +39,7 @@ fn shifted(self: testlib::Point, dx: float, dy: float) -> testlib::Point {
   testlib::Point {x: self.x + dx, y: self.y + dy }
 }
 
+#long "inherited"
 fn main() {
   // A library constant, both ways: the prefix always works, and the bare name
   // works because `use testlib::*;` brought every `pub` name into this file.

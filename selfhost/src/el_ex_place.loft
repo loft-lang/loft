@@ -154,6 +154,7 @@ fn place_assignment_inner(e: el::El, vars: el_vars::Vars, op: text, target: inte
   ex(fix_place_before_value(e, vars, x.code, to), x.tp)
 }
 
+#long "inherited"
 fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
   // The place, read as a value: its code names the record and position the write takes.
   vars.tuple_raw = target;
@@ -1923,6 +1924,7 @@ fn projection_place_chain(e: el::El, place: ir::Node) -> boolean {
 
 // (`in_place`: a shared capture's record, `OpGetDbRef(__closure, pos)`, built where it is rather
 // than re-pointed — `@FR-H-RefSet` is a `reference<T>` field's.)
+#long "inherited"
 pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: integer, rhs: integer, in_place: boolean = false) -> Ex {
   fields: vector<integer> = [];
   unqualify_literal(e, rhs);
@@ -2582,6 +2584,7 @@ pub fn promotes_text_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolea
   e.first_pass && v >= 0 && vars.vars[v]!.argument && el_types::base(el_vars::tp(vars, v)) is TyText && !hidden_param(e, vars, v)
 }
 
+#long "inherited"
 pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer, var_override: integer = -1) -> Ex {
   v = var_override;
   if v < 0 {
@@ -3238,6 +3241,7 @@ pub fn text_payload_mirror(e: el::El, vars: el_vars::Vars, v: integer, assign_co
   out
 }
 
+#long "inherited"
 pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean = false) -> Ex {
   if rhs != null {
     unqualify_literal(e, rhs!);

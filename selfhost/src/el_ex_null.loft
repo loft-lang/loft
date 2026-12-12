@@ -59,6 +59,7 @@ pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
   x
 }
 
+#long "inherited"
 pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   // `@FR-B-Ref-Uniform`: a link to a scalar or text place is read as the value it names (`p ?? 0`
   // on a `p: &integer?`, `got ?? "<null>"` on a `&text?`).
@@ -695,6 +696,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
 
 // `x#index` of a loop variable: the loop's own counter (the `x#index` local its `for` made).
 // The other attributes (`#first`, `#remove`, `#break`, a file's `#read`…) are refused by name.
+#long "inherited"
 pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: integer?, tp: integer?, at: integer = -1) -> Ex {
   // (A `name#attr` read is a mention of `name`, loft#1834's `mark_user_named`.)
   mv = el_vars::var(vars, var);
@@ -861,6 +863,7 @@ pub fn counted(e: el::El, cnt: integer, x: Ex) -> Ex {
 // `x?` is `x ?? <the type's default>`; `x!` holds `x` where it is present and halts naming it
 // (`panic("<x> is null")`) where it is not — an "ncr" block, the subject held in `_ncr_N` unless
 // it is a local.  The subject's fault-prone operation is made nullable first.
+#long "inherited"
 pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: integer?) -> Ex {
   if pe == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1529,6 +1532,7 @@ fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: intege
 }
 
 // `spelled`: the operator as written, which a refusal names (`+=` for a compound step).
+#long "inherited"
 pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled: text = "") -> Ex {
   // `@FR-Op-Back`: on a program's own type `a ⊕ b` is one call of the left operand's
   // `operator` method, its type the method's (`arith_through_operator`).
@@ -1995,6 +1999,7 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   }
 }
 
+#long "inherited"
 pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, other: integer?, expected: ir::TypeT) -> Ex {
   vars.capture_ok = true;
   // (`fit_in_condition`: a `!local` here may take an armed fit temp; the body's may not.)
@@ -3109,6 +3114,7 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
   res
 }
 
+#long "inherited"
 fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: integer) -> Ex {
   if kind == "break" && x == null {
     return ex(ir::NdBreak { n: 0 }, ir::TyNever);
@@ -3790,6 +3796,7 @@ fn ncr_projection_root(e: el::El, x: ir::Node) -> integer {
   }
 }
 
+#long "inherited"
 pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -> Ex {
   rb = el_vars::var(vars, "__retbuf", el_vars::Made);
   if rb < 0 {
@@ -4207,6 +4214,7 @@ pub fn first_arm_ref(vars: el_vars::Vars, n: ir::Node) -> integer {
 // - a local viewing a store of this frame (a `for` variable over a field), and a field or an
 //   element of a record the body owns, are copied into a work ref the first pass renames the
 //   buffer onto (`materialize_view_return`).
+#long "inherited"
 pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, result: ir::TypeT) -> Ex? {
   d = e.context;
   x = el_ir::unspan(v.code);

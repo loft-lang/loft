@@ -479,6 +479,7 @@ fn lazy_pkg(b: ir::Bundle, pkg: text) -> boolean {
 
 // `c_libraries`: the unit's tables of the program's C libraries and the link lines the C
 // compiler driver reads (`/* link: */`, `/* bound: */`, a shim's sources and archive).
+#long "inherited"
 pub fn tables(b: ir::Bundle) -> text {
   out = "";
   links: vector<text> = [];

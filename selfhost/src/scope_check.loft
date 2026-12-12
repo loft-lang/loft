@@ -68,6 +68,7 @@ use store_records;
 
 // port: scopes.rs fn check — every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
+#long "inherited"
 pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   refused: vector<text> = [];
   all_reasons = (env_variable("LOFT_SCOPE_ALL_REASONS") ?? "0") != "0";

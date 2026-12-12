@@ -57,6 +57,7 @@ fn total(v: vector<integer>) -> integer {
   }
 }
 
+#long "inherited"
 fn main() {
   assert(direction_name(North) == "north", "simple enum match");
   assert(direction_name(West) == "west", "west");

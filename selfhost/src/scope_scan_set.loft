@@ -31,6 +31,7 @@ use opt_lease;
 use ir_fill_loop;
 
 // port: scan_set.rs fn scan_set
+#long "inherited"
 pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::Node, f: ir::Function) -> ir::Node {
   // Did THIS bind start a new binding of a name whose earlier one has ended (`@FR-B-Scope`)?
   // Read by the written-out join below (loft#2687).

@@ -610,6 +610,7 @@ fn detach_type(t: ir::TypeT) -> ir::TypeT {
 }
 
 // The type node `n` resolved; `attach` false reads it with its dependency list set aside.
+#long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
     STy { at, name, member, args, elem_null, keys, deps, limit, not_null, assoc, nullable } => {

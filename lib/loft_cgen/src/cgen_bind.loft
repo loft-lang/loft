@@ -270,6 +270,7 @@ fn slot_self_step(b: ir::Bundle, value: ir::Node, var: integer) -> ir::Node? {
 }
 
 // `v = value` for a record or vector variable (`set_stmt_arms` from the first bind on).
+#long "inherited"
 pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: integer) {
   b = x.b;
   d = w.index;

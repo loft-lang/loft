@@ -250,6 +250,7 @@ fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, 
 // (`append_data`), each literal part after a hole appended — and the block answers the work
 // text, typed as text that depends on it.  A hole's format spec (`{x:>8.2}`) tunes how its value
 // renders (`hole_spec`); a spec this port does not read yet is refused by name.
+#long "inherited"
 pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>) -> Ex {
   last = parts[-1];
   if len(parts) == 1 {
@@ -423,6 +424,7 @@ pub fn plain_fmt() -> Fmt {
 // leading zero, before any `.`, makes `0` the pad; a name that is no radix letter is read as the
 // width — and a radix letter.  Null when the spec holds what this port does not read yet (a
 // width written as a longer expression), refused by name.
+#long "inherited"
 pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt? {
   f = plain_fmt();
   i = from;
@@ -758,6 +760,7 @@ pub fn append_data(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
 
 // `append_data` under a spec; `stack`: a `&text` accumulator (a promoted return buffer) takes the
 // `OpFormatStack…` ops.
+#long "inherited"
 pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: integer, val: ir::Node, tp: ir::TypeT, stack: boolean, f: Fmt) {
   start = if stack { "OpFormatStack" } else { "OpFormat" };
   w = ir::NdVar { n: var };
@@ -957,6 +960,7 @@ pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir:
 // buffer (`p242_to_text_work`), its answer appended unless the value is null, the value held in
 // a `hole_subject` temp unless it is a place a test may read twice.  False when the type has no
 // such operator and the built-in rendering stands; true when it appended or refused.
+#long "inherited"
 fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text, w: ir::Node, val: ir::Node, tp: ir::TypeT, n: integer, f: Fmt) -> boolean {
   o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
   od = el::def(e, o);

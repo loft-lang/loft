@@ -1896,6 +1896,7 @@ fn followed_removal_node(
   el_ir::v_block(ops, ir::TyBoolean, "walk follow remove")
 }
 
+#long "inherited"
 fn follow_in_node(
   e: el::El,
   f: &ir::Function,

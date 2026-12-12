@@ -86,6 +86,7 @@ fn opposite(self: Direction) -> Direction {
   }
 }
 
+#long "inherited"
 fn main() {
   // Plain enum values are ordered by declaration position.
   // North comes first (smallest), West comes last (greatest).

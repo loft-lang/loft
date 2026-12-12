@@ -800,6 +800,7 @@ fn has_yield(n: ir::Node) -> boolean {
 
 // `tuple_param_candidates`: the by-value parameters that MAY be received as tuples, by the facts
 // that do not depend on what else is admitted.
+#long "inherited"
 pub fn tuple_param_candidates(b: ir::Bundle, w: opt_writes::Writes, vr: ValueRecords) {
   if value_local_disabled() {
     return;

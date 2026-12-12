@@ -130,6 +130,7 @@ fn capture_slots_walk(n: ir::Node, record: integer, set_dbref: integer, out: vec
 }
 
 // port: free_vars.rs fn free_vars
+#long "inherited"
 pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr: ir::Node, f: ir::Function, tp0: ir::TypeT, to_scope: integer) -> vector<ir::Node> {
   def = b.data.definitions[s.d_nr]!;
   def_ret = def.returned[0] ?? ir::TyVoid;
@@ -1696,6 +1697,7 @@ fn push_text_arms(b: ir::Bundle, n: ir::Node, av: integer) -> ir::Node {
 }
 
 // port: insert_free.rs fn insert_free — the frees placed around a block's value.
+#long "inherited"
 fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vector<ir::Node>, is_return: boolean, f: ir::Function) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
   ops = block.operators;

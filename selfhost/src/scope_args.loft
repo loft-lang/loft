@@ -1627,6 +1627,7 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
 
 // port: args.rs fn scan_args
 // `(preamble, ls, postamble)`: the three lists are the caller's, filled here.
+#long "inherited"
 pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function, outer_call: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) {
   callee: ir::Definition? = if outer_call >= 0 { b.data.definitions[outer_call] } else { null };
   borrows = callee != null && binds::is_loft_defined(callee!) && returns_borrowed_view(callee!)

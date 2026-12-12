@@ -64,6 +64,7 @@ fn touch<T>(x: &T, y: T) -> text {
   "gen"
 }
 
+#long "inherited"
 fn main() {
   xi = 1;
   yi = 2;

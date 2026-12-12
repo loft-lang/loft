@@ -275,6 +275,7 @@ fn reserved_roots(b: ir::Bundle, lp: ir::Block) -> vector<integer> {
 // store otherwise, where it rebinds a path it pushes to, or where a push could alias another
 // held vector.  The mint tier, the held scalars, the callee inputs and every apart clause are
 // not carried.
+#long "inherited"
 fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block) -> LoopHoist {
   tier = (if (env_variable("LOFT_NO_WRITE_HOIST") ?? "0") == "0" { 1 } else { 0 }) + (if (env_variable("LOFT_NO_PUSH_HOIST") ?? "0") == "0" { 4 } else { 0 }) + (if (env_variable("LOFT_NO_MINT_HOIST") ?? "0") == "0" { 8 } else { 0 });
   d = b.data.definitions[vd]!;

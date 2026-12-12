@@ -267,6 +267,7 @@ fn glb_light_node_json(lt: scene::Light, li: integer) -> text {
 // Build the full glTF JSON for a Scene.
 // BIN layout: for each mesh in order — pos, norm, uv, idx (no padding between meshes).
 // accessor base = mesh_idx * 4; bufferView base = mesh_idx * 4.
+#long "inherited"
 fn glb_scene_json(sc: scene::Scene, bin_offset: vector<integer>) -> text {
   sn = sc.name;
 

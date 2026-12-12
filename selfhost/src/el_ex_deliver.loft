@@ -58,6 +58,7 @@ fn slice_returns(ops: vector<ir::Node>) -> integer {
   r
 }
 
+#long "inherited"
 pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
   // A literal tail is read against the result's element (`-> vector<u8> { [104, 101] }` holds
   // bytes): a tail built at another element than the result names is not carried.
@@ -1164,6 +1165,7 @@ pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
 
 // A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it
 // first and answering it; the result borrows the buffer.  Any other tail is left as it is.
+#long "inherited"
 pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
   bl = match code { NdBlock { block } => block[0], _ => return code };
   if len(bl.operators) == 0 {
@@ -1462,6 +1464,7 @@ fn all_leaves_null(e: el::El, n: ir::Node) -> boolean {
 // `vector_return`'s `arm_delivery`: an `if` whose arms are all literals (or, for `τ?`, literals
 // (or the null sentinel) delivering each literal into it.  On the first pass each marks the
 // result as delivered in the buffer; null where the tail is neither.
+#long "inherited"
 pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT, ba: integer) -> ir::Node? {
   d = e.context;
   bl = match code { NdBlock { block } => block[0], _ => return null };
@@ -2600,6 +2603,7 @@ pub fn deliver_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, re
   deliver_arms_into(e, vars, n, rb, rec, c0)
 }
 
+#long "inherited"
 fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, rec: integer, consumed: vector<integer>) -> ir::Node {
   match n {
     NdIf { cond, t, f } => if is_vec_null_guard(e, cond, t) {

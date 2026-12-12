@@ -149,6 +149,7 @@ fn tail_var(v: ir::Node) -> integer {
 }
 
 // port: closure_keep.rs fn closure_classes + introspect.rs `build ___clos_N class=...` lines.
+#long "inherited"
 pub fn closure_build_lines(b: ir::Bundle, f: ir::Function, code: ir::Node) -> text {
   has_clos = false;
   for v in 0..scope_fn::count(f) {
@@ -372,6 +373,7 @@ fn is_loft_fn(w: CWalk, d: integer) -> boolean {
 }
 
 // port: closure_keep.rs fn ConfinementWalk::walk — `lp` -1 outside every loop.
+#long "inherited"
 fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
   u = scope_fn::unspan(node);
   match u {
@@ -1169,6 +1171,7 @@ fn collect_built_here(n: ir::Node, database: integer, out: vector<integer>) {
 }
 
 // port: closure_keep.rs fn closure_keep_pass_end
+#long "inherited"
 pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> vector<ir::Node> {
   if !s.closure_keep.gated || len(s.loops) == 0 || !((bl.result[0] ?? ir::TyVoid) is TyVoid) {
     return [];

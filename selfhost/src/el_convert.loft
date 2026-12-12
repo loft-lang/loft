@@ -115,6 +115,7 @@ fn wrap32(x: integer) -> integer {
 // own shape proves — a constant its value, a local or a call its declared range, a narrow field
 // read its width, `+ - *` the interval arithmetic, `a & c` (c ≥ 0) `[0, c]`, `a % c` by `|c|`.
 // Null is "anything an integer holds".
+#long "inherited"
 pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
   c = const_int(e, code);
   if c != null {
@@ -1041,6 +1042,7 @@ fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node
 // slot is the base's null, a value into one converts to the base; a nullable value into a
 // non-null slot is the unwrap `@FR-N-Store` refuses (null).  Otherwise as `convert`, a text taken
 // as it is.
+#long "inherited"
 pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, quiet: boolean = false) -> ir::Node? {
   if !e.first_pass && src is TyNull && !(el_ir::unspan(code) is NdNull) {
     sb = el_types::base(should);

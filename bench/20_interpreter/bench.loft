@@ -64,6 +64,7 @@ fn put(stack: vector<integer?>, sp: integer, v: integer?) {
 }
 
 // Program `entry` called with `args`: its result.
+#long "inherited"
 fn run(progs: vector<Prog>, entry: integer, args: vector<integer>) -> integer? {
   first = progs[entry] ?? panic("no such program");
   stack: vector<integer?> = [];

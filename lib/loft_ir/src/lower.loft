@@ -786,6 +786,7 @@ fn format_kind(name: text) -> Kind {
 
 // How many values `code` adds to the stacks (negative: takes); a call takes its `b` arguments
 // and leaves its value.
+#long "inherited"
 fn effect(code: Code, b: integer) -> integer {
   match code {
     PushInt => 1,
@@ -1168,6 +1169,7 @@ fn value(l: Lowering, b: ir::Bundle, n: ir::Node, k: Kind) {
 }
 
 // `n`, an expression: its ops leave its value on its kind's stack.
+#long "inherited"
 fn expr(l: Lowering, b: ir::Bundle, n: ir::Node) {
   match n {
     NdInt { n: v } => emit(l, PushInt, KInt, v, 0),
@@ -1463,6 +1465,7 @@ fn key_parts_n(l: Lowering, b: ir::Bundle, keys: vector<ir::Key>, args: vector<i
 // routine: true when `name` is one.  A field operand is the IR's literal byte offset, passed on
 // unchanged; an operator that writes a VARIABLE (`OpDatabase`, `OpFreeRef` of one,
 // `OpFreeRefIfDistinct`) names its slot, because the runtime routine changes the variable.
+#long "inherited"
 fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) -> boolean {
   // The three operator families numbered by name, each null for an operator outside it.
   w = width_of(name);
@@ -2733,6 +2736,7 @@ fn set_inner(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
 // The reassignment: the facts and the arm `bind_lowering::re_bind` / `re_arm` decide, in their
 // order, then the arm emitted as `generate_set_inner` emits it (B0, B2's free of the displaced
 // store, R1–R3).
+#long "inherited"
 fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   v = fvar(b, l.def_nr, var);
   f = fn_of(b, l.def_nr);
@@ -3055,6 +3059,7 @@ fn copy_operand(b: ir::Bundle, raw: integer) -> integer {
 }
 
 // The first assignment (`gen_set_first_at_tos`, `codegen.rs:3558`): the arms in its order.
+#long "inherited"
 fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   v = fvar(b, l.def_nr, var);
   f = fn_of(b, l.def_nr);
@@ -3577,6 +3582,7 @@ fn param_kinds(d: ir::Definition) -> vector<Kind> {
 // The stdlib's own loft functions are therefore never written again here: only operators and
 // natives are.  A text-WRITING operator's first argument is the variable it writes, not a
 // value.
+#long "inherited"
 fn call(l: Lowering, b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) {
   d = b.data.definitions[def_nr]?;
   // `@FR-R-RetAdopt`: the adopted result's witness is never minted, nor zeroed.
@@ -4257,6 +4263,7 @@ fn close_mark(l: Lowering, level: integer) {
 }
 
 // `n`, a statement: its ops leave the stacks as they found them.
+#long "inherited"
 fn statement(l: Lowering, b: ir::Bundle, n: ir::Node) {
   match n {
     NdLine { n } => { l.line = n; },

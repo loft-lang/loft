@@ -344,6 +344,7 @@ fn var_by_name(f: ir::Function, name: text) -> integer {
 }
 
 // port: leaf_inline.rs fn admit — the leaf a call of `d` may be replaced by.
+#long "inherited"
 fn admit(b: ir::Bundle, d: integer) -> Leaf {
   def = b.data.definitions[d]!;
   if def.def_type != 1 {

@@ -322,6 +322,7 @@ fn is_pointer_marker_ref(t: ir::TypeT) -> boolean {
 }
 
 // port: capture_takeover.rs fn owner_place
+#long "inherited"
 fn owner_place(b: ir::Bundle, ops: Ops, f: ir::Function, arg: ir::Node) -> Place? {
   u = scope_fn::unspan(arg);
   match u {
