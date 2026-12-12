@@ -797,6 +797,28 @@ variable field, with the program-cache format version bumped, ownership.md:496);
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
 identity test, its cells re-asserted.  Byte-identical: the corpus, against S5's binary.
 
+*Design (2026-12-12) — the residue holds.*  S6's byte-identical restatement assumes S5 left
+no witness test, and 77 remain where the rebind's store is chosen at run time (a `??` chain, a
+stored reference, a literal in a pooled buffer, a projection of a local in the reach).  A2's own
+text answers them: a view of another store leaves the slot as it is, and its store goes at the
+next owning assignment or the scope's end.  Holding is never earlier than today's test, so it
+cannot free a store a value still lies in; it can only free later, and three readers observe
+later:
+
+- a drop hook runs when its record is displaced (`@FR-H-Drop`), so a hooked type keeps the test;
+- a returned local hands its store up and skips the witness's release (`get_free_vars`), so a
+  held store would leak: a local a `return` or the body's value names keeps the test;
+- a captured local hands its witness to the closure record at the build, and the loft#2699
+  hand-over and `MintUnless` repoint the witness right after the release: those keep it too.
+
+Every other reader already treats the slot as possibly a view (the C writer's
+`fresh_unless_owned` and `call-copy` arms), and the deferred copy writes the witness only right
+after a whole-local bind, whose release emptied it.  The cost is memory: at most one store per
+witnessed local, held until its next mint, null rebind or plain release, or the scope's end.
+`LOFT_NO_WITNESS_HOLD=1` keeps the test.  Red: a leak (a returned or captured shape the
+exclusions miss), a hook running late, or a double free where a later release assumed the
+sentinel.
+
 ## P4 — callee summaries, conventions, and the reuse caches (R3, D4 A1)
 
 P4 has its own doc: [p4-design.md](p4-design.md).
