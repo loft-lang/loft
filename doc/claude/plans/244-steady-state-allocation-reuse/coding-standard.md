@@ -14,6 +14,7 @@ wants a plan of its own, and this file is what that plan starts from.
 - [The ten rules](#the-ten-rules)
 - [The rulings](#the-rulings)
 - [What was found](#what-was-found)
+- [The census](#the-census)
 - [The markers](#the-markers)
 - [Not settled](#not-settled)
 
@@ -140,21 +141,58 @@ annotations runs on the nightly schedule with the other checks.
 ## What was found
 
 Read on `tuxedo-main-next` at `d82d3e7b`, 2026-12-11; counts are text counts over `lib/` and
-`selfhost/src` unless said, tests apart, and the probes ran on the interpreter and `--native`
+`selfhost/src` unless said, tests apart (the figures § The census took replace theirs), and the probes ran on the interpreter and `--native`
 of `tuxedo-loft2` at `a3d38b08`, which agree.
 
 | # | What holds today | What does not | Asked by the ruling |
 |---|---|---|---|
 | 1 | No `goto` in the language.  A development build stops a call chain at 10,000 frames, direct or mutual, naming the function | A ship build has no stop and crashes (CAVEATS.md); no routine says what bounds its depth; only a self tail call runs as a loop | an annotation on every recursive routine; @PLN177 for the ship build |
-| 2 | 9,738 `for` loops against 729 `while` (49 `while true`): the bounded form is nine in ten | nothing tells a `while` that ends from one that does not; a `for` over what a call grows runs on (probe: stopped by its own `break` at 100,000) | an annotation or assertions on every loop with no end of its own |
+| 2 | 9,738 `for` loops against 704 `while` (48 `while true`): the bounded form is nine in ten | nothing tells a `while` that ends from one that does not; a `for` over what a call grows runs on (probe: stopped by its own `break` at 100,000) | an annotation or assertions on every loop with no end of its own |
 | 3 | 229 routines measured, all clean; the census gates in `make ci` | the measured set is the benchmarks': `lib/` has 4,934 routines, `selfhost/src` 7,014; no project is measured per frame | per routine: measured, or annotated as not needing it |
-| 4 | Rust: `too_many_lines` at 100 gates, 247 functions carry a reason | no check on a loft routine: 321 are over 100 lines (100 in `lib/`, 221 in `selfhost/src`; 810 over 60), none says why.  A brace-matching script's count | the same bar and the same reason for a loft routine |
-| 5 | `e!` is written 13,230 times, 1.1 a routine; a read past the end, a division by zero and a value past a narrow type answer null or the default and cannot corrupt (probe) | a relation between values has no check (`mid(v, 2, 0)` answers `2`); 3 of 729 `while` loops have an assertion near them; a field's `limit(…)` is written 10 times and a field `assert` relating two fields nowhere; a step past a narrow type is an advice | no count; loops annotated or asserted; the advice reconsidered for the warning tier |
+| 4 | Rust: `too_many_lines` at 100 gates, 247 functions carry a reason | no check on a loft routine: 325 are over 100 lines (100 in `lib/`, 225 in `selfhost/src`; a text count found 810 over 60), none says why | the same bar and the same reason for a loft routine |
+| 5 | `e!` is written 13,230 times, 1.1 a routine; a read past the end, a division by zero and a value past a narrow type answer null or the default and cannot corrupt (probe) | a relation between values has no check (`mid(v, 2, 0)` answers `2`); 3 of about 700 `while` loops have an assertion near them; a field's `limit(…)` is written 10 times and a field `assert` relating two fields nowhere; a step past a narrow type is an advice | no count; loops annotated or asserted; the advice reconsidered for the warning tier |
 | 6 | A local ends with its block (`local-out-of-scope`), nothing mutable sits at file level, a constant is not assigned (probe) | `const` is written on 5 parameters of 11,948 routines here; a read-only record parameter that does not say so is reported by nothing.  The refusal of an assignment to a constant reads *"Not implemented operation = for type integer"* | the warning above |
 | 7 | A parameter's validity is its type's and its record's validations (rule 5).  `_ = f()` drops a result on purpose | a dropped result is reported by nothing: a plain value, a record whose `ok` is false, an absent optional, a false status and a failed `delete` all pass, and the program prints `done` (probe).  The standard library's file operations answer a `FileResult` nothing makes a caller read | the warning above; its count needs a line in the compiler |
 | 8 | Loft code has no macro, no token pasting and no conditional compilation; `#rust` bodies (387) are confined to the standard library | the C runtime: 632 `#define` (172 function-like), 596 conditionals, 4 token-pasting and 8 variadic macros in 42 headers.  The six skin files @PLN243 keeps hold 114 conditionals, 3 variadic macros and 70 function-like macros in 1,659 lines today; the 482 conditionals of the part it rewrites follow the target-specific line into the skin | the skin annotated: a conditional names its target, a variadic or multi-line macro says why a function would not do |
-| 9 | No pointer arithmetic, no pointer to a pointer; 6 `reference<T>` fields; no `interface` is declared in `lib/`, `selfhost/src` or the libraries read.  A function type already takes a capability suffix (`f: fn(text) -> boolean fs#update` compiles; what it enforces there was not checked), and whether a closure writes a capture is decided where it is compiled (P17-R1) | about 83 parameters or fields are typed `fn(…)` (`loft-libs-core` 38, `loft-libs-world` 23, `lib/` 17, `loft-libs-graphics` 4, `selfhost/src` 1).  A function value may write what it captured and may call back into the routine it was handed to, and no signature says so (probes) | the function type's list, above |
+| 9 | No pointer arithmetic, no pointer to a pointer; 6 `reference<T>` fields; no `interface` is declared in `lib/`, `selfhost/src` or the libraries read.  A function type already takes a capability suffix (`f: fn(text) -> boolean fs#update` compiles; what it enforces there was not checked), and whether a closure writes a capture is decided where it is compiled (P17-R1) | 80 parameters or fields are typed `fn(…)` (the libraries 58, `lib/` 22, `selfhost/src` none).  A function value may write what it captured and may call back into the routine it was handed to, and no signature says so (probes) | the function type's list, above |
 | 10 | Warnings are denied in the published libraries' CI and in `make test-packages` for `lib/`, where no package carries `.allow_warnings`; `miri`, the library and consumer health runs and the switch comparison run nightly, CodeQL weekly | no gate denies warnings for `selfhost/`; `dryopea` and `crawler` set no deny; `moros` sets it and switches it off with `.allow_warnings` in five of its packages; the 22 advice codes never gate.  How many warnings our own packages draw was not measured | the rulings above; the projects' part is reported to their streams |
+
+## The census
+
+`LOFT_CS_CENSUS` ([coding-standard-build.md § Step 1 as built](coding-standard-build.md#step-1-as-built))
+on `agents-work` at `7b87c797`, 2026-12-12, over every `.loft` file outside a `tests/`
+directory: the eight `loft-libs-*` repositories at their `main`, `crawler` at `72150af`,
+`dryopea` at `fd06171` and `moros` at `425f2c5`, each on a copy.  A site is counted once;
+each row names the build step that answers it.
+
+| Kind | `lib/` | `selfhost/src` | `selfhost/front` | libraries | crawler | dryopea | moros |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| routines on a call cycle (step 4) | 973 | 2238 | 15 | 11 | 1 | 1 | 3 |
+| routines calling through a function value (steps 4, 7) | 6 | 1 | 26 | 23 | 0 | 0 | 6 |
+| `while` loops (step 3) | 194 | 462 | 8 | 258 | 17 | 2 | 20 |
+| `while true` loops (step 3) | 9 | 39 | 0 | 12 | 0 | 0 | 0 |
+| `for` over an open range (step 3) | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
+| `for` over a program's own iterator (step 3) | 0 | 0 | 2 | 1 | 0 | 0 | 0 |
+| `for` over a program's own generator (step 3) | 0 | 0 | 0 | 3 | 0 | 0 | 0 |
+| routines over 100 lines (step 2) | 100 | 225 | 1 | 18 | 29 | 0 | 12 |
+| read-only record or collection parameters without `const` (step 5) | 3913 | 8003 | 90 | 952 | 176 | 34 | 171 |
+| dropped call results (step 6) | 208 | 184 | 4 | 120 | 134 | 7 | 9 |
+| parameters of function type (step 7) | 22 | 0 | 4 | 56 | 0 | 0 | 14 |
+| fields of function type (step 7) | 0 | 0 | 10 | 2 | 0 | 0 | 0 |
+| sources no compile reached | 0 of 161 | 0 of 183 | 0 of 206 | 4 of 219 | 0 of 234 | 1 of 118 | 0 of 241 |
+
+- **No site carries a marker yet.**  Every count is work for its step, or a marker.
+- **The self-hosted compiler walks its trees by recursion:** 2,238 of its routines sit on a
+  call cycle, and the routines of `lib/` that it is built from add 973.  Step 4 asks each
+  cycle for its bound.
+- **What is not reached:** `loft-libs-game`'s `fixstep`, three `hex_*` packages of
+  `loft-libs-world` and one repro in `dryopea` compile through no test and alone are refused
+  before pass 2.  A part of a package refused alone is otherwise counted on what its
+  second pass read, so the many failed compiles of the projects lose no site.
+- **Checked by hand:** every `while`, file by file, against a text count, and every routine
+  over 100 lines against a brace count (325 both).  The `for` sites, the call cycles,
+  the dropped results and the calls through a function value were read site by site in
+  samples.
 
 ## The markers
 
@@ -215,9 +253,7 @@ exception.  A mutual recursion carries the marker on every routine of its cycle.
 
 ## Not settled
 
-- **Counts not taken:** the recursive routines; the read-only record parameters that do not
-  say `const`; the dropped results; the warnings our own packages draw today.  The last three
-  need a count line in the compiler, as @PLN236's census had.
+- **Count not taken:** the warnings our own packages draw today.
 - **Not verified:** what the capability suffix on a function type enforces today; what the
   `setjmp` in `loft_lazy.h` guards; how the C runtime's 596 conditionals divide between targets
   and build modes.

@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN244 — the coding standard: the build
 
-**Status: step 0 built (the markers parse, `@FR-F-Mark`, @C199); step 1 next.**  What is built is ruled in
+**Status: steps 0 and 1 built (the markers parse, `@FR-F-Mark`, @C199; the census, `LOFT_CS_CENSUS`); step 2 next.**  What is built is ruled in
 [coding-standard.md](coding-standard.md) (owner, 2026-12-11).  The sites are anchors found
 by a `grep` on `tuxedo-main-next` at `d82d3e7b`, not a read diff: each step starts by
 opening them.  This work wants a plan issue of its own; until one is filed these steps live
@@ -59,7 +59,7 @@ deviates is a `warning`.
 | Step | What | Sites (Rust; selfhost) | Verify | Size |
 |---|---|---|---|---|
 | **0 — the markers parse** ✅ | `#recursive`, `#long`, `#unmeasured`, `#allocates` above a routine; `#ends`, `#bound`, `#endless` above a loop.  Kept on the definition and on the loop node; they change no answer yet.  A marker in a place it does not belong, and one with no text where text is asked, are refused | `parser/mod.rs:3125` (*Unknown file directive*), `build_phase.rs:40` and `test_runner.rs:433` (how `#native` and `#test` are read), `parser/expressions.rs:1835` (`parse_while`), `parser/collections.rs:5520` (`parse_for`); the self-host's lexer and `el_*` statement parse | a cell per marker in each position compiles and answers as without it; `x#break` and `e#index` beside a marked loop still parse; `introspect` of an unmarked corpus program is byte-identical before and after | S |
-| **1 — the count** | One census run of every deviation the later steps warn of: routines in a call cycle (a call through a function value counted as *may call anything*), loops with no end of their own, routines over 100 lines, read-only record parameters without `const`, dropped results, parameters and fields of function type | the call graph the tail-call lint already walks (`parser/generics.rs:2773`), `parser/advice.rs:122` (where `function-complexity` counts a routine at parse), `variables/mod.rs` (the write tracker `never-read` reads), `parser/places.rs:903` | each count against the text counts of coding-standard.md, which are floors or reading aids: 729 `while`, 321 routines over 100 lines, about 83 function-typed declarations; every site a reader opens is a real one | S–M |
+| **1 — the count** ✅ | One census run of every deviation the later steps warn of: routines in a call cycle (a call through a function value counted as *may call anything*), loops with no end of their own, routines over 100 lines, read-only record parameters without `const`, dropped results, parameters and fields of function type | the call graph the tail-call lint already walks (`parser/generics.rs:2773`), `parser/advice.rs:122` (where `function-complexity` counts a routine at parse), `variables/mod.rs` (the write tracker `never-read` reads), `parser/places.rs:903` | each count against the text counts of coding-standard.md, which are floors or reading aids: 729 `while`, 321 routines over 100 lines, about 83 function-typed declarations; every site a reader opens is a real one | S–M |
 | **2 — a long routine** (CS-4) | A loft routine over 100 lines without `#long` is warned; with it and no longer over, warned as stale | `parser/advice.rs` beside `function-complexity`; `post_scope_lints.loft` | a 101-line routine warns, 100 does not, `#long` clears it, `#long` on a short routine warns; `lib/` and `selfhost/` clean under `LOFT_DENY_WARNINGS=1` after 321 routines are split or marked | S, and the cleaning M |
 | **3 — a loop with no end of its own** (CS-2) | `while`, an open range, a custom iterator and a `for` over what its body can grow, without `#ends`, `#bound` or `#endless`, are warned.  `#bound e` evaluates `e` once at entry and counts rounds: past it, a development run halts and names the loop, `--production` logs and goes on, a ship build carries no check | `parser/expressions.rs::parse_while`, `parser/collections.rs::parse_for`, `scopes/view_walk.rs` (which already knows a body that grows its collection), the `assert` lowering for the halt-or-log (`parser/control.rs:15696`); `el_*`, `scope_check.loft` | cells: each loop kind unmarked warns, marked does not; a `#bound 3` loop that runs four rounds halts in `--interpret` and `--native`, logs under `--production`, and a `--ship` build runs on; a `for` that ends draws nothing; the C the backend emits for a `#bound` loop in ship is byte-identical to the unmarked loop's | M, and the cleaning M (729 loops) |
 | **4 — a recursion** (CS-1) | A routine on a call cycle without `#recursive` is warned, every routine of the cycle; a call through a function value puts its caller on a cycle unless the function type rules it out (step 7).  `#recursive` on a routine on no cycle is stale | the call graph of step 1; `parser/definitions.rs:4180` (`MAX_CALL_DEPTH`, unchanged) | direct, mutual (`even`/`odd`) and through-a-function-value cells warn unmarked; a tail self-call that runs as a loop still counts as recursion in the source; the development stop at 10,000 frames is unchanged; a ship build has no stop | M |
@@ -92,6 +92,43 @@ deviates is a `warning`.
   the corpus is byte-identical before and after (`scripts/introspect_diff.sh`, 4093 files):
   the only differences are the two marked cells, plus one file whose existing panic changed
   its line number.
+
+### Step 1 as built
+
+- **`LOFT_CS_CENSUS=1`** (this is the switch's home) makes a compile print, on stderr, one
+  `cs	<kind>	<file>:<line>	<routine>	<detail>` line per site, a `cs-file	<file>` line per
+  source it counted and a `cs-total` line.  `<detail>` is `marked` where a @C199 marker
+  already says the deviation, the parameter or the dropped callee where there is one.  The
+  standard library and the definitions the compiler writes are not counted.  Off, nothing is
+  recorded and nothing is printed.  `loft --check` reaches it.
+- **Where each kind is read** (`src/cs_census.rs` holds the call graph, the report and the
+  kinds' list):
+  - `recursive`: a routine on a cycle of the call graph of user calls (Tarjan's strongly
+    connected components); `calls-fn-value`: a routine that calls through a function value,
+    which may call anything;
+  - `while`, `while-true`: `parse_while`;
+  - `for-open-range`, `for-iterator`, `for-generator`: `parse_for`, from what
+    `parse_in_range` records (an `a..` before the loop's body, `@FR-I-RangeFrom`; a plain
+    enum's open end is its last variant, so that range has one);
+  - `long`: `parse_function`, from the `fn` line to the closing `}`;
+  - `no-const`: the `&` check's write facts (`check_ref_mutations`): a record or collection
+    parameter, nullable or not, that is not written, written by no lambda and returned as no
+    place;
+  - `dropped`: the statement parse, a call of a non-void routine whose value is dropped;
+  - `fn-param`, `fn-field`: read off the finished definitions.
+  A `for` over a collection its body grows through a call is NOT counted: that needs the scope
+  pass's disturbance fact, and step 3 adds it.
+- **A refused program is still counted** on what its second pass read: a part of a package
+  that does not compile alone is reached through the tests that pull it in.
+- **The runs:** [`probes/cs-census/cs_census_run.sh`](probes/cs-census/cs_census_run.sh) compiles
+  every `.loft` file under a set of roots, keeps each site once and only those in a non-test
+  file under a root, and lists the sources no compile reached;
+  [`cs_census_table.py`](probes/cs-census/cs_census_table.py) makes the table in
+  [coding-standard.md § The census](coding-standard.md#the-census).  Run it on COPIES of another project's tree: a compile
+  writes caches beside its package.
+- **Guard:** `tests/parse_errors.rs` `the_coding_standard_census_names_each_kind` — one site
+  of each kind, a marked routine and a marked loop, two parameters on one line as two sites, a
+  nullable parameter, and a closed range and an enum range that are not counted.
 
 ## Order
 
