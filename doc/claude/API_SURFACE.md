@@ -199,14 +199,15 @@ scripts/misuse_census.py <cells.loft> --lib <library>/src --surface <library>/sr
   interpreter and the C backend.  It fails when a cell's answer or report left its row, and
   `--surface` lists the functions `S4` names that have no cell.  The stdlib's cells are
   `tools/misuse/stdlib.loft`.  A cell is a call the compiler accepts, and its row records what
-  the library answers, not what it should.
+  the library answers, not what it should.  A `ctl_` cell, rung `ok`, is a right call beside
+  the wrong ones: it shows the failure answer is not the only one the program gives.
 
 What is still owed:
 
 | Item | What | Done when |
 |---|---|---|
 | **The libraries' baselines** (S4) | The stdlib's count is in `.api_lint_baseline`.  A library that has none reads every `S4` signature as active, in `api_lint.py --check` and in `doc_review.py`'s `auto` column. | each published library has fixed or accepted its count in its own baseline |
-| **The stdlib's cells** (S4, S6, errors) | `scripts/misuse_census.py --list` names the flagged functions with no cell and the cells on rung 5.  `assert`, `panic` and the `log_*` family need none: the two parameters `S4` names there, `file` and `line`, are filled by the compiler. | every other flagged `pub fn` has a cell; no cell is on rung 5; a cell on rung 4 names why its failure value cannot be a real answer |
+| **The stdlib's cells** (S4, S6, errors) | `scripts/misuse_census.py --list` names the flagged functions with no cell and the cells on rung 5.  `assert`, `panic` and the `log_*` family need none: the two parameters `S4` names there, `file` and `line`, are filled by the compiler.  `store_lazy_range` and `store_load_url` need a source the cells program does not have: a database, a server.  The cells cover numbers, text, vectors, files, JSON and stores read from a file; the rest of the surface has none. | every other flagged `pub fn` has a cell; no cell is on rung 5; a cell on rung 4 names why its failure value cannot be a real answer |
 | **The libraries' cells** | Each library carries its own cells file: two arguments swapped wherever their types allow it, a value outside the documented domain, an absent value, a call out of its order. | the same three conditions, per library, run by its testbed |
 | **The positional-call lint** | An advice-tier diagnostic for a call that passes two adjacent arguments of one type by position to a function of another package, cured by naming them: named arguments work at every call site.  A diagnostic code is a frozen surface, so this is the owner's call.  A failure answer nobody reads is the analyzer's ([@PLN248](plans/248-analyzer/README.md)). | decided; if built, its code is in [DIAGNOSTICS.md](DIAGNOSTICS.md) |
 | **The checklist rows** | [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s row for swap footguns is `[auto]`.  Its `[review]` row for brittle setup and its Goal F row for errors name the misuse census once a library carries cells. | the two rows cite the census |

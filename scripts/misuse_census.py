@@ -24,6 +24,10 @@ that answers differently has changed rung: read it again and correct its row.
   scripts/misuse_census.py --list ...            every cell with its rung and reason
   scripts/misuse_census.py --surface DIR ...     the functions api_lint's S4 names in DIR that
                                                  have no cell yet
+  scripts/misuse_census.py --answers ...         what each cell answers, to write its row from
+
+A row of rung `ok` is a control: a right call beside the wrong ones, held to its answer like
+any cell and counted on no rung.
 
 Prints one line per rung.  Exit 1 when a cell left its row, 2 when the program did not run.
 """
@@ -83,8 +87,9 @@ def main():
     args = sys.argv[1:]
     native = "--native" in args
     listing = "--list" in args
+    show = "--answers" in args
     libs, surfaces, rest = [], [], []
-    it = iter(a for a in args if a not in ("--native", "--list"))
+    it = iter(a for a in args if a not in ("--native", "--list", "--answers"))
     for a in it:
         if a == "--lib":
             libs.append(next(it))
@@ -118,6 +123,9 @@ def main():
                   file=sys.stderr)
             print(reported[-2000:], file=sys.stderr)
             return 2
+        if show:
+            for cell, answer in answers.items():
+                print(f"{mode}\t{cell}\t{answer}")
         for row in table:
             got = answers.get(row["cell"])
             if got != row["answer"]:
@@ -131,6 +139,8 @@ def main():
 
     if listing:
         for row in sorted(table, key=lambda r: (r["rung"], r["cell"])):
+            if row["rung"] == "ok":
+                continue
             print(f"{row['rung']}  {row['cell']:<28} {row['function']:<22} {row['why']}")
     for rung in "2345":
         print(f"rung {rung}: {sum(1 for row in table if row['rung'] == rung)}")

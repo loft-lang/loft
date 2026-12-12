@@ -136,3 +136,46 @@ published `hex_field` holds that change was not checked.
 Not run: a cell that merges two buildings and hands the result back, and one that places a
 merged building inside a bigger one.  `hex_place`'s `hexcombine.loft` was read, not run, and
 the function that places one building inside another was not found.
+
+## The stdlib's cells, second pass, 2026-12-12
+
+The cells grew from 13 to 61, with 21 controls beside them, over numbers, text, vectors, files,
+JSON and stores read from a file.  The same 82 answers on `--interpret` and `--native`, debug
+build of the branch.
+
+| Rung | Cells | Read |
+|---|---|---|
+| 2 | 0 | |
+| 3 | 2 | a write into a directory that is not there, and a write to a directory |
+| 4 | 34 | null for a number, an element, a text or a type that is not there; `inf` and `-inf` from the float functions; a `FileResult` that names the cause (`NotFound`, `NotEmpty`, `IsDirectory`) or does not (`Other` for a directory that is already there and for a file in the way of a move) |
+| 5 | 25 | below |
+
+The rung 5 cells that the first pass did not have:
+
+- **A file handle keeps what it saw when it was made.**  `early = file(p)` before `p` is there,
+  then `early.write("abcdef")` answers `Ok`, and after it `early.exists()` is false and
+  `early.content()` is null; a handle made after the write reads `abcdef`.  The other way
+  round, a handle made while the file is there answers `exists()` true after `delete(p)`.
+  No doc says a handle is a picture of one moment.
+- **`exists("")`** is true: an empty path is the program's directory.
+- **`"abc".byte_at(9)`** is 0, the byte `"\0"` holds.
+- **A reversed range answers what an empty one does**: `"abc"[2..1]`, `v[2..1]`,
+  `store_load_range(s, path, 42, 13)`.
+- **The store loaders answer 0 or false for every failure**: a file that is not there
+  (`store_load_range` 0), path and key the wrong way round (`store_load_key_text` false,
+  `store_load_prefix` 0), each the answer for a key the file does not hold.
+- **JSON**: `json_parse("{bad")` is `JNull`, the answer for the document `null`, and
+  `json_errors()` tells them apart only until the next parse; a missing field is `JNull` as a
+  field holding null is; `as_long` of `1.5` is 1 (documented).
+- **`ymd_days_ago(-1)`** is today (documented), and `lines` of a directory is no lines.
+
+Where the language already does better: `"12abc" as integer` is refused when compiled unless
+the caller writes `?` or `??`; `list_dir` and `read_bytes` of a path that is not there answer
+null, apart from the empty vector, and the compiler warns when that null is passed on unread;
+`pow(10, 30)` is null, not a wrapped number; a move onto a file that is there is refused and
+the file kept.
+
+Functions `S4` names that still have no cell: `store_lazy_range` and `store_load_url`, which
+need a database and a server, and the eight whose `file` and `line` the compiler fills.
+`store_bind_lazy` of a store file answered false in the cells program, so no lazy cell was
+kept.
