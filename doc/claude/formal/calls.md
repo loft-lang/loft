@@ -484,7 +484,10 @@ DESIGN_DECISIONS.md @C123.
               that ends its body.  One over 100 lines carries `#long "<why it is one
               routine>"` (F-Mark); one without is warned (`long-routine`), and a `#long` on
               one of 100 lines or fewer is warned as stale (`stale-long-mark`) (@C199).
-              Both gate under deny-warnings.  The standard library is not measured.
+              Both gate under deny-warnings.  The standard library is not measured, and
+              neither is a package whose declared `loft` floor predates the markers
+              (`cs_census::MARKERS_SINCE`): its author cannot write `#long` without
+              breaking every user of that floor.
 
   (F-Visible) everything a file F declares is private to F; `pub` gives consent (@C140).
               "Outside F" below means outside F and, when F says `#package`, outside F's

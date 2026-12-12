@@ -164,8 +164,11 @@ impl Parser {
         if (lines > bar) == marked || !crate::cs_census::long_routine_warned() {
             return;
         }
-        let name = self.data.def(self.context).original_name().clone();
         let at_pos = self.name_position(self.context);
+        if !crate::cs_census::package_reads_markers(at_pos.file.as_str()) {
+            return;
+        }
+        let name = self.data.def(self.context).original_name().clone();
         let size = format!("{lines} line{}", if lines == 1 { "" } else { "s" });
         if marked {
             diagnostic_at!(

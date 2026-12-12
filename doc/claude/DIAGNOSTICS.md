@@ -841,8 +841,9 @@ standard's bar that does not say why (`long-routine`), and a marker that claims 
 function does not have (`stale-long-mark`), gate.  Not for a wrong result: a marker is how code says where
 it departs from the standard, and a departure nobody wrote down is what the standard exists to
 report.  They reach only the code's author (§ Who a diagnostic is addressed to), so a program
-is never warned about a library's routines, but a library's own CI is; a library carrying such
-a routine is marked when the warning ships, under `freeze:broken`.
+is never warned about a library's routines, but a library's own CI is, once its declared `loft`
+floor reads the marker: before that, its author could not write `#long` without breaking every
+user of that floor (`formal/calls.md` (F-Long)).
 
 The split is not a convenience. With one tier the compatibility doctrine contradicted
 itself: `revalidate-libs.yml` states that a new deprecation must not fail an

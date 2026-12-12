@@ -20,7 +20,8 @@ invariants, internal phase numbers)?  See
 ends it, a function longer than 100 lines without `#long "<why it is one routine>"` on the
 line above it is warned (`long-routine`), and `#long` on a function of 100 lines or fewer is
 warned as stale (`stale-long-mark`).  Both are warnings, so `LOFT_DENY_WARNINGS=1` and a
-library's own CI fail on them; a program is not warned about the libraries it uses.  Split
+library's own CI fail on them; a program is not warned about the libraries it uses, and a
+library is warned only once its `loft` floor is a loft that reads `#long`.  Split
 the function, or write its reason; `LOFT_NO_LONG_ROUTINE=1` silences both for a run.
 
 **Two closures over one value no longer travel in one tuple.**  `(fn() { v += [1]; },

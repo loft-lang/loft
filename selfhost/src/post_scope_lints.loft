@@ -11,6 +11,7 @@ use syntax;
 use el;
 use el_ir;
 use el_types;
+use el_definitions;
 use binds;
 use diagnostics;
 use scope_param_handoff;
@@ -1337,8 +1338,56 @@ fn walk_expr_structures(
 // `@FR-F-Long` (@C199) — a routine over 100 lines says why it is one with `#long`, and a `#long`
 // on one within the bar is stale: both warned, as `Parser::check_routine_length` does.  The
 // length runs from the line of the routine's name to the line of the `}` that ends its body.
+// `cs_census::MARKERS_SINCE`: the first loft that reads the deviation markers (`#long`).
+MARKERS_SINCE = "2026.12.20261212";
+
+// `cs_census::package_reads_markers`: the author of file `f` can write `#long` — it is in no
+// package, its package declares no `loft` floor, or that floor is `MARKERS_SINCE` or later.
+fn package_reads_markers(f: text) -> boolean {
+  root = el_definitions::package_root(f);
+  if root == "" {
+    return true;
+  }
+  floor = el_definitions::toml_unquote(el_definitions::toml_raw("{root}/loft.toml", "[package]", 0, "loft"));
+  trim(floor) == "" || floor_reaches(floor, MARKERS_SINCE)
+}
+
+// `manifest::floor_reaches`: a lower bound of constraint `req` (`>=`, `>`, `=` or a bare
+// version) is at least version `v`.  A part that does not parse reaches nothing.
+fn floor_reaches(req: text, v: text) -> boolean {
+  want = version_parts(v);
+  for part in req.split(',') {
+    p = trim(part);
+    low = if p.starts_with(">=") { p[2..] } else if p.starts_with("<") { "" } else if p.starts_with(">") || p.starts_with("=") { p[1..] } else { p };
+    got = version_parts(trim(low));
+    if len(got) == 3 && len(want) == 3 && (got[0] > want[0] || (got[0] == want[0] && (got[1] > want[1] || (got[1] == want[1] && got[2] >= want[2])))) {
+      return true;
+    }
+  }
+  false
+}
+
+// `manifest::parse_version`: `X`, `X.Y` or `X.Y.Z` as three numbers, or `[]` when it is not one.
+fn version_parts(s: text) -> vector<integer> {
+  r: vector<integer> = [];
+  if s == "" {
+    return r;
+  }
+  for piece in s.split('.') {
+    n = piece as integer?;
+    if n == null || len(r) == 3 {
+      return [];
+    }
+    r += [n!];
+  }
+  while len(r) < 3 {
+    r += [0];
+  }
+  r
+}
+
 fn check_routine_lengths(e: el::El, items: vector<integer>) {
-  if env_variable("LOFT_NO_LONG_ROUTINE") != null {
+  if env_variable("LOFT_NO_LONG_ROUTINE") != null || !package_reads_markers(e.file) {
     return;
   }
   for item in items {

@@ -12,7 +12,7 @@
 [package]
 name    = "brick_buster"
 version = "0.0.0"
-loft    = ">=0.8"
+loft    = ">=2026.12.20261212"
 entry   = "25-brick-buster.loft"
 
 [dependencies]

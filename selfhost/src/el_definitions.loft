@@ -703,7 +703,7 @@ fn apply_pending_imports(e: el::El) {
 // first `key` in a section named `section` (`[package]`, or `[[package]]` with `at` the index of
 // the block among those of that name), "" where there is none.  Only the shapes a manifest and a
 // lock are written in: one key per line, `#` comments, no multi-line values.
-fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
+pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
   cur = "";
   block = -1;
   for raw in (file(path).content() ?? "").split('\n') {
@@ -724,7 +724,7 @@ fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
 }
 
 // A raw TOML string value without its quotes ("" for no quoted string).
-fn toml_unquote(v: text) -> text {
+pub fn toml_unquote(v: text) -> text {
   q = v.find("\"");
   if q == null {
     return "";
@@ -1193,7 +1193,7 @@ fn satisfies(version: text, constraint: text) -> boolean {
 }
 
 // The directory holding a `loft.toml` at or above `f`'s, or "".
-fn package_root(f: text) -> text {
+pub fn package_root(f: text) -> text {
   d = script_dir(f);
   while d != "" {
     if exists("{d}/loft.toml") {
