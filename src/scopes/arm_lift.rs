@@ -992,7 +992,7 @@ impl Scopes<'_> {
                 // `LOFT_NO_WITNESSED_ARM_LIFT=1` leaves a witnessed binding unlifted.
                 let witnessed_lifts = self.owner_witness.contains_key(&bound)
                     && !copy_carries_drop(function, data, bound, function.tp(*x))
-                    && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESSED_ARM_LIFT").is_some());
+                    && crate::env_once!(std::env::var_os("LOFT_NO_WITNESSED_ARM_LIFT").is_some());
                 if self.multi_assigned.contains(&bound)
                     && !self.views_to_materialise.contains_key(&bound)
                     && !whole_into_view
