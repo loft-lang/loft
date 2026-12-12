@@ -2894,7 +2894,14 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
     plain_set(l, b, var, x);
   }
   if stash {
-    free_stashed(l, var, entry_w ?? buffer_w);
+    // A copy arm lands `v` in a store minted while the stashed one is held, or leaves it null,
+    // and frees no source: with no keep-witness the free is plain (@PLN239 P3 S5).
+    if (arm == "R2c" || arm == "R2d") && entry_w == null && buffer_w == null
+      && env_variable("LOFT_NO_FRESH_STASH_FREE") == null {
+      emit(l, FreeRef, KRef, 0, 0);
+    } else {
+      free_stashed(l, var, entry_w ?? buffer_w);
+    }
   }
 }
 

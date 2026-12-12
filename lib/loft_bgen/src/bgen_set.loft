@@ -42,6 +42,17 @@ fn free_stashed(g: bgen::Gen, v: integer, rb: binds::ReBind) {
   }
 }
 
+// `free_stashed_after_copy`: a copy arm (`R2c`, `R2d`) lands `v` in a store minted while the
+// stashed one is held, or leaves it null, and frees no source, so with no keep-witness the free
+// of the stash is plain (@PLN239 P3 S5).
+fn free_stashed_after_copy(g: bgen::Gen, v: integer, rb: binds::ReBind) {
+  if rb.entry_w == null && rb.buffer_w == null && env_variable("LOFT_NO_FRESH_STASH_FREE") == null {
+    bgen::add_op(g, "OpFreeRef");
+  } else {
+    free_stashed(g, v, rb);
+  }
+}
+
 // `State::generate_set_inner` for a local that holds a value and is no scalar and no text:
 // the displaced store released before the value (`pre`) or kept under it and released after
 // (`stash`), then the arm.
@@ -71,7 +82,7 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
   if rb.arm == "R2c" {
     bgen::var_copy(g, v, rb.src, rb.rec);
     if stash {
-      free_stashed(g, v, rb);
+      free_stashed_after_copy(g, v, rb);
     }
     return;
   }
@@ -100,7 +111,7 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
   if rb.arm == "R2d" {
     bgen::elem_copy(g, v, value, rb.rec, binds::value_can_exit(value) || rb.reads_v);
     if stash {
-      free_stashed(g, v, rb);
+      free_stashed_after_copy(g, v, rb);
     }
     return;
   }
