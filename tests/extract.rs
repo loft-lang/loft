@@ -236,9 +236,11 @@ fn e4_extraction_is_behaviour_preserving_loop_in_out() {
              fn main() { print(\"{g(4)}\"); }\n";
     let e = extract_function(g, "buf.loft", "default", 3, 5).expect("extracts the loop");
     eprintln!("NEW FN:\n{}\nCALL: {}", e.new_function, e.call);
-    // `total` is both a parameter and the return value (in-out).
+    // `total` is both a parameter and the return value (in-out): taken as `total_in` and named
+    // again at the top, since a parameter is never the target of `=` (`@FR-F-ParamNoAssign`).
     assert!(
-        e.new_function.contains("total: integer"),
+        e.new_function.contains("total_in: integer")
+            && e.new_function.contains("total = total_in;"),
         "total param: {}",
         e.new_function
     );

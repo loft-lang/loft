@@ -103,10 +103,10 @@ fn defaults(n: integer) -> integer {
   s
 }
 
-// A parameter read, and then a vector of the callee's own under a name of its own (a plain
-// parameter is not assigned): the callee's store is freed at its end, the caller's stays.
-// rebind([x, x]) = len 3 * 10 + 7 + the caller's len 2 * 100 = 237; the caller's vector keeps
-// len 2 and sum 2x.  rebound_param(5) = 237 * 1000 + 200 + 10 = 237210.
+// A parameter read, then a vector of the callee's own named beside it: the callee's store is
+// freed at its exit, the caller's stays.  rebind([x, x]) = len 3 * 10 + 7 + the caller's
+// len 2 * 100 = 237; the caller's vector keeps len 2 and sum 2x.
+// rebound_param(5) = 237 * 1000 + 200 + 10 = 237210.
 fn rebind(p: vector<integer>) -> integer {
   before = len(p);
   q = [7, 8];

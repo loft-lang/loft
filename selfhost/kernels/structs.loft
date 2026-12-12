@@ -133,7 +133,7 @@ fn unbound(n: integer) -> integer {
   make(n, 0).x + pick(make(n, 2))
 }
 
-// A record of the callee's own beside a parameter leaves the caller's alone.
+// A record of the callee's own, named beside the parameter, leaves the caller's alone.
 // reset_kept(3) = p.x * 10 + reset(p) = 30 + (9 - 3) = 36.
 fn reset(p: Point) -> integer {
   was = p.x;

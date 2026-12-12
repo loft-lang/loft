@@ -76,7 +76,13 @@ fn check(cells: &[(&str, &str, &str)]) {
     let mut wrong = Vec::new();
     for (tag, body, want) in cells {
         for mode in ["--interpret", "--native"] {
-            let got = run(tag, body, mode);
+            // `p = p` rebinds a parameter, which `@FR-F-ParamNoAssign` refuses; the switch admits
+            // it until the rebind lowering is removed, with this cell.
+            let got = if *tag == "self_rebind" {
+                run_env(tag, body, mode, &[("LOFT_NO_VP_PARAM_ASSIGN", "1")])
+            } else {
+                run(tag, body, mode)
+            };
             if got != *want {
                 wrong.push(format!("{tag} {mode}: got `{got}`, want `{want}`"));
             }

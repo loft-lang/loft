@@ -251,13 +251,15 @@ fn exe_identity_of(release: bool, mtime: &dyn Fn() -> String) -> u64 {
 /// this run: **on**, for an installed `loft` and a development build alike, unless
 /// `LOFT_NO_CACHE` is set — see [`cache_decision`] for the policy.
 ///
-/// The value-or-place census (`LOFT_VP_CENSUS`, [`crate::vp_census`]) turns it off as well: it
-/// reports from the parse, and a warm load replaced by a bundle a census run wrote would be
-/// silent, a count of zero no one could tell from a program with no site.
+/// The value-or-place census (`LOFT_VP_CENSUS`, the compiler's `vp_census`) turns it off as
+/// well: it reports from the parse, and a warm load replaced by a bundle a census run wrote
+/// would be silent, a count of zero no one could tell from a program with no site.  Read here
+/// by name: a runtime module names no compiler module.
 #[must_use]
 pub fn program_cache_enabled() -> bool {
     cache_decision(
-        std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty()) || crate::vp_census::on(),
+        std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("LOFT_VP_CENSUS").is_some(),
     )
 }
 
