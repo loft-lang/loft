@@ -950,8 +950,7 @@ spelling of "write the place" (P2-R1).
 **Revisit when.** A consumer program needs a whole write to a binder that neither cure
 expresses without a second walk of its collection.
 **Holds at:** `@C194` — `Parser::refuse_binder_assign` (`src/parser/binder_assign.rs`, the
-self-host's `refuse_binder_assign` in `selfhost/src/el_ex_assign.loft`), `Parser::rebinds_its_view`
-in `parse_object_update` for a local bound from a view, the `&` base and destination of an
+self-host's `refuse_binder_assign` in `selfhost/src/el_ex_assign.loft`), the `&` base and destination of an
 update in `parse_object_update` (switch `LOFT_NO_UPDATE_THROUGH_LINK`); `(I-LoopNoAssign)` in
 [formal/iteration.md](formal/iteration.md), `(P-CapNoAssign)` in [formal/binding.md](formal/binding.md),
 `(F-ParamNoAssign)` in [formal/calls.md](formal/calls.md); guards: the `loft-suite` cells

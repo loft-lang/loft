@@ -483,26 +483,12 @@ the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it 
 **`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->
 copies the record the write has just released (`null`).  Guards
 `loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
-A whole write of a record to a loop variable — a call's result, another variable, an element of
-another collection — is copied into a work reference the function owns, and the variable keeps
-the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REBIND_APART=1`** <!-- doc-lint: ok -->
-binds the value to the variable directly, which makes it an owner: the loop's free of it releases
-the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
-`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
 A statement that discards a fresh value whose type owns a droppable — `make(1);`, `D { n: 3 };`,
 an `if`, `match` or `??` choosing between fresh values — binds it to a hidden local in a block of
 its own, so its hook runs at the end of that statement (`@FR-H-Drop`);
 **`LOFT_NO_DISCARD_SCOPE=1`** keeps the plain `drop`: the value then lives to the end of the <!-- doc-lint: ok -->
 enclosing block, or to the function's end for a literal's work reference.  Guards
 `loft-suite/rules/heap/H-Drop/2861-a-discarded-value-runs-its-hook-at-the-end-of-its-statement.loft`.
-A value that may be absent rebound to such a variable is copied only when present, and an absent
-one binds the variable null; a variable walking a `vector<S?>` takes a tagged `__nullable<S>`
-record of its own, present or absent (`@FR-L-Null-Tag`); **`LOFT_NO_LOOP_REBIND_ABSENT=1`** binds <!-- doc-lint: ok -->
-both directly: an `S` variable rebound to a call answering `S?` leaks each record, a variable
-walking a `vector<S?>` so rebound frees a store twice, and a dense `S` written to it is refused as
-a type change.  Guards
-`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-value-that-may-be-absent-gets-a-record-of-its-own-or-null.loft`
-and `a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record.loft` beside it.
 A record update reads a `&` name as the record it links and writes through it
 (`@FR-C-Ref`, `@FR-B-Ref-Write`, @C194): `u = Unit { hp: u.hp + 1, ..u }` with `u: &Unit` updates
 the caller's record, and an update bound to a `&` parameter is built apart and copied into the

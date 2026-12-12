@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 //! A parameter, a loop variable and a pattern capture are never the target of `=`
-//! (`@FR-F-ParamNoAssign`, `@FR-I-LoopNoAssign`, @PLN236 VP-R1).
+//! (@C194; `@FR-F-ParamNoAssign`, `@FR-I-LoopNoAssign`, `@FR-P-CapNoAssign`, @PLN236 VP-R1).
 //!
 //! How a name is bound is part of its type, and neither changes in a function: `p = …` is
 //! refused on any of the three binders, whatever the value's type.  Each refusal names the

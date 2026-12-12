@@ -2808,19 +2808,6 @@ impl Parser {
             if op != "=" && self.compound_writes_place(*nr, &composed) {
                 return self.compound_into_place(*nr, code);
             }
-            // @C194 for a COMPOUND write: `e += d` on a loop variable composes `e + d`, a record
-            // of its own the variable is rebound to, so it is built apart as `e = e + d` is —
-            // bound directly, the operator's fresh store was dropped every round (@PLN236 P5-D1,
-            // `@FR-I-Item`).
-            if op != "="
-                && matches!(
-                    composed.base(),
-                    Type::Reference(..) | Type::Enum(_, true, _)
-                )
-            {
-                let mut rebound = composed.clone();
-                self.rebind_loop_var_apart(*nr, &mut code, &mut rebound);
-            }
             v_set(*nr, code)
         } else {
             if !self.first_pass {
@@ -6063,9 +6050,6 @@ use #count instead"
             // iteration unpacks the loop var into the user-named binders
             // before the user's body runs.
             Self::prepend_destructure(&mut block, destructure_setup, &Type::Void);
-            if !self.first_pass {
-                self.vars.report_unread_loop_write(&mut self.lexer, for_var);
-            }
             self.vars.restore_write_state(&loop_write_state);
             let count = self.vars.loop_counter();
             let existing_step = self.vars.loop_step_var(loop_nr);

@@ -3037,9 +3037,6 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     if vt is TyRefVar {
       return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
     }
-    // @C194 for a compound write: a loop variable rebound to the operator's answer gets a
-    // record of its own, built apart as for `e = e + d` (@PLN236 P5-D1, `@FR-I-Item`).
-    rc = el_ex_bind::rebind_loop_var_apart(e, vars, v, rc, false);
     return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
   }
   // `keyed_local_fill`: a vector of the collection's records added to a keyed local
@@ -3123,9 +3120,9 @@ pub fn loft_call_reads(e: el::El, ops: vector<ir::Node>, rec: integer) -> boolea
   false
 }
 
-// `@FR-Op-Compound` (`Parser::compound_writes_place`): a compound write through a SHARED name — a
-// record parameter, a loop variable, a pattern capture — is written into the place the name was
-// handed, never a rebind of the name.  (A `&` parameter comes too, for the key fields.)  A
+// `@FR-Op-Compound` (`Parser::compound_writes_place`, @PLN236 VP-R2/VP-R3): a compound write
+// through a SHARED name — a record parameter, a loop variable, a pattern capture — is written
+// into the place the name was handed, never a rebind of the name.  (A `&` parameter comes too, for the key fields.)  A
 // struct-enum parameter takes no place typed as one of its variants
 // (`el_ex_call::refuse_variant_for_compound_param`), so the answer's variant always fits.
 pub fn compound_writes_place(e: el::El, vars: el_vars::Vars, v: integer, composed: ir::TypeT) -> boolean {

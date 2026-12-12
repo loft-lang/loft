@@ -1158,8 +1158,8 @@ fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: inte
 }
 
 // port: parser/binder_assign.rs refuse_binder_assign — a parameter, a loop variable and a
-// pattern capture are never the target of `=` (`@FR-F-ParamNoAssign`, `@FR-I-LoopNoAssign`,
-// @PLN236 VP-R1); each message names the cures: a name of its own, for a parameter `&`, for a
+// pattern capture are never the target of `=` (@C194; `@FR-F-ParamNoAssign`,
+// `@FR-I-LoopNoAssign`, `@FR-P-CapNoAssign`, @PLN236 VP-R1); each message names the cures: a name of its own, for a parameter `&`, for a
 // loop variable over a collection the write that replaces the element.
 pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target: integer) {
   if e.first_pass {
@@ -3282,10 +3282,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       },
       _ => {}
     }
-  }
-  // @C194 — a loop variable rebound to a record of its own: built apart.
-  if op == "=" {
-    x = el_ex_bind::rebind_loop_var_apart(e, vars, v, x, rhs != null && match e.p.nodes[rhs!] { SUnary { op: ao } => ao == "&", _ => false });
   }
   // `Parser::change_var`: a record local never borrows itself — `d = step(d, k)` answers a
   // borrow of `d`, and that dep is left out of `d`'s own type.
