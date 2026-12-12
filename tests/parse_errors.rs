@@ -1771,8 +1771,8 @@ fn a_non_loop_variable_in_break_says_so() {
 /// is the plain form. A cell that only ever saw `for` would not have found that.
 #[test]
 fn a_non_loop_variable_in_continue_says_so() {
-    code!("fn test() { k = 0; while k < 3 { k#continue } }").error(
-        "`k` is not a loop variable — `k#continue` names the loop to continue by the variable that loop binds, and no enclosing loop binds `k`; write a plain `continue` at a_non_loop_variable_in_continue_says_so:1:46",
+    code!("fn test() { k = 0; #ends \"k < 3 stops holding\" while k < 3 { k#continue } }").error(
+        "`k` is not a loop variable — `k#continue` names the loop to continue by the variable that loop binds, and no enclosing loop binds `k`; write a plain `continue` at a_non_loop_variable_in_continue_says_so:1:74",
     );
 }
 
@@ -2760,7 +2760,7 @@ fn a_generator_tail_value_names_the_tail() {
 fn gtail() -> iterator<integer> {
   gsrc(1)
 }
-fn test() { for v in gtail() { assert(v == 1, \"\"); } }"
+fn test() { #ends \"gtail() runs out\" for v in gtail() { assert(v == 1, \"\"); } }"
     )
     .error(
         "a generator's body produces values only through `yield`, so this tail value is \
