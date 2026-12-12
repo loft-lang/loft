@@ -1,0 +1,39 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The cbor library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `cbor_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use cbor::*;
+
+fn kind(v: const CborValue) -> text {
+  match v {
+    CNull => "null",
+    CBool { value } => "bool {value}",
+    CInt { value } => "int {value}",
+    CBytes { value } => "bytes {len(value)}",
+    CText { value } => "text {value}",
+    CArray { items } => "array {len(items)}",
+    CMap { entries } => "map {len(entries)}",
+  }
+}
+
+fn main() {
+  five = decode(encode(CInt { value: 5 }));
+  println("ctl_decode|{five.ok} {five.next} {kind(five.value)}");
+  nothing = decode(encode(CNull));
+  println("ctl_decode_null|{nothing.ok} {kind(nothing.value)}");
+  empty: vector<u8> = [];
+  none = decode(empty);
+  println("decode_no_bytes|{none.ok} {none.next} {kind(none.value)}");
+  cut = decode([0x18 as u8]);
+  println("decode_truncated|{cut.ok} {kind(cut.value)}");
+  more = decode([0x05 as u8, 0x06 as u8]);
+  println("decode_trailing_bytes|{more.ok} {more.next} {kind(more.value)}");
+  long = decode([0x18 as u8, 0x05 as u8]);
+  println("decode_not_shortest_form|{long.ok} {kind(long.value)}");
+  m = CMap { entries: [CborEntry { key: CText { value: "a" }, value: CInt { value: 1 } }] };
+  println("ctl_get|{kind(m.get("a") ?? CNull)}");
+  println("ctl_get_absent_key|{m.get("b") == null}");
+  println("get_on_a_number|{five.value.get("a") == null}");
+}
