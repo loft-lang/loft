@@ -203,3 +203,25 @@ Two controls caught the cells program itself: `base64_decode` of 32 derived byte
 a control that measured a key by decoding it read 0 for the right call; and a program named
 `crypto.loft` is what `use crypto` finds, which refused every call with "the `crypto` this
 build resolved does not have it".
+
+## Library cells: arguments, random and script, 2026-12-12
+
+The same sources (`loft-libs-core` at `32d8bf8`), the same answers on both backends.
+
+| Library | Cells | Controls | Rung 4 | Rung 5 | Flagged with no cell |
+|---|---|---|---|---|---|
+| arguments 0.2.9 | 10 | 2 | 4 | 6 | `get_or`, `optional`, `required` |
+| random 0.5.4 | 7 | 3 | 3 | 4 | none |
+| script 0.4.1 | 5 | 5 | 2 | 3 | `walk` |
+
+arguments' rung 5 is one shape six times: `get`, `has` and `get_int` answer "not given" for
+an option read before `parse`, never declared, named by its short letter, or not a number.
+A second flag under a letter that is taken is accepted and never set.  `parse` itself refuses
+loudly: an unknown option, a missing value and a missing required option answer false with
+the cause in `error_msg`, and a second `parse` forgets the first.
+
+random: reversed bounds answer null everywhere; `rand_below(0)` and `rand_below(-5)` answer
+0.  script: `glob_match` with pattern and name the wrong way round answers false, and
+`walk_sorted` of a path that is not there, or of a file, answers no files.
+
+No cells: cbor, zttext, and the game, graphics and world libraries.
