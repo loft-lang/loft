@@ -2058,9 +2058,9 @@ static void loft_double_free_report(loft_cx *cx) {
 }
 #endif
 
-/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed returns the
- * leases its records hold.  A tentative definition, so a unit without the file layer — the
- * allocator and keyed harnesses — leaves it null. */
+/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed, or made again
+ * in place, returns the leases its records hold.  A tentative definition, so a unit without the
+ * file layer — the allocator and keyed harnesses — leaves it null. */
 LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
 
 /* The descriptors `File` records hold: up where a record keeps one it opened
@@ -2092,6 +2092,10 @@ static void loft_database(loft_cx *cx, loft_ref *var, uint32_t bytes) {
         if (!s->pinned) loft_st_release_foreign(cx, s);
 #endif
         if (s->live) kept = loft_st_kept_positions(cx, s, &nkept);
+        /* `@FR-H-Handle` — a LIVE store made again in place loses every record it held, so
+         * the `File`s among them close their descriptors first (a `File` re-made by each pass
+         * of a loop kept one per pass); a freed store released them at its free. */
+        if (s->live && loft_release_file_leases_hook) loft_release_file_leases_hook(cx, nr);
         loft_st_init(cx, s);
         s->live = 1;
     } else {
@@ -6008,6 +6012,9 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
         if (elem != 0xFFFF && (by_ref || T[elem].owns_heap)) {
             uint32_t size = by_ref ? 4 : T[elem].size;
             if (one_field && s->nplaced == 0) {
+                /* `@FR-H-Handle` — the `File`s the elements hold die with the reset: their
+                 * descriptors close first, as `Stores::clear_vector_release` releases them. */
+                if (loft_release_file_leases_hook) loft_release_file_leases_hook(cx, v.store_nr);
                 uint32_t reached = loft_vec_reached(cx, v, size);
                 loft_walk_cleared(cx, v, 1);
                 /* `@FR-H-Removed`: a record a stored reference named is removed with the rest,

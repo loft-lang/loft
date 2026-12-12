@@ -991,10 +991,14 @@ rule.  Sites: a copy leases in `Stores::copy_claims` (`lease_if_file`); a death 
 path) through `release_file_leases`, which walks the store from its root, in `park_spare`, and
 in `remove_claims` for a record dying inside a living store; `release_file_handle` detaches the
 record as it releases, so a second walk over the same bytes returns nothing twice; the exit
-residue is `open_file_handles_entry`.  Guards, both backends:
-`a-file-local-moved-into-a-structure-keeps-its-handle.loft` (a moved `File` keeps its handle)
-and `a-file-dying-anywhere-releases-its-handle.loft` (each death releases — the leak report is
-its channel).  `(H-Copy-Refuse)` and `(H-Spent)` reach declared droppables and generator handles
+residue is `open_file_handles_entry`.  The C runtime releases at the same two re-mints
+(`loft_database` and the root reset of `loft_vec_clear_release_body`, through
+`loft_release_file_leases_hook`), and its exit residue is the count `loft_fh_live`, printed as the
+same leak-report row.  Guards, both backends:
+`a-file-local-moved-into-a-structure-keeps-its-handle.loft` (a moved `File` keeps its handle),
+`a-file-dying-anywhere-releases-its-handle.loft` (each death releases — the leak report is
+its channel) and `2897-a-file-made-by-each-pass-of-a-loop-releases-its-handle-each-pass.loft`
+(a `File` re-made in place by each pass of a loop releases the one before).  `(H-Copy-Refuse)` and `(H-Spent)` reach declared droppables and generator handles
 (`(G-Hold)`) only, and a `File` copy whose two structures both stay in use compiles by
 `(H-Handle-Copy)`.
 The two share one handle, each with its OWN position: an access starts at the record's `#after`
