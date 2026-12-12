@@ -1,0 +1,7 @@
+cell	function	rung	answer	report	why
+ctl_key_down	is_key_down	ok	true 3 true	-	the right calls: a key, the pointer, the left button by `MB_LEFT`
+mouse_button_by_number	mouse_button_down	5	false true	-	a button is a mask: button 0 is never down, and any odd number answers the left button
+action_never_bound	is_action_pressed	5	false false	-	an action that was never bound answers as one not pressed
+axis_never_bound	get_axis	5	0	-	an axis that was never bound answers 0, as one at rest does
+tick_with_too_few_keys	input_tick_from_state	5	true false	-	a key vector that is too short is read as far as it goes
+tick_device_never_opened	input_tick_device	5	false	-	a device that was never opened reads as no key down

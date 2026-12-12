@@ -225,3 +225,52 @@ random: reversed bounds answer null everywhere; `rand_below(0)` and `rand_below(
 `walk_sorted` of a path that is not there, or of a file, answers no files.
 
 No cells: cbor, zttext, and the game, graphics and world libraries.
+
+## Library cells: zttext, cbor and the game libraries, 2026-12-12
+
+`loft-libs-core` at `32d8bf8`, `loft-libs-game` at `cd161d1`.  The same answers on both
+backends; no sound device, no window.
+
+| Library | Cells | Controls | Rung 3 | Rung 4 | Rung 5 | Flagged with no cell |
+|---|---|---|---|---|---|---|
+| zttext 0.1.7 | 16 | 9 | 0 | 1 | 15 | 11 |
+| cbor 0.1.15 | 5 | 4 | 0 | 4 | 1 | 0 |
+| time 0.4.3 | 13 | 7 | 0 | 1 | 12 | 8 |
+| fixstep 0.1.4 | 13 | 6 | 0 | 0 | 13 | 5 |
+| replay 0.1.0 | 6 | 4 | 1 | 1 | 4 | 0 |
+| audio 0.2.8 | 10 | 4 | 0 | 7 | 3 | 0 |
+| audio_bus 0.2.1 | 16 | 3 | 0 | 9 | 7 | 0 |
+| screen 0.2.2 | 11 | 2 | 0 | 7 | 4 | 0 |
+| input 0.3.5 | 5 | 1 | 0 | 0 | 5 | 0 |
+
+What the rung 5 cells show, a library at a time:
+
+- **zttext** — `insert_text(d, -3, "!", 0)` on `hello world` answers `!ld!hello world`: a
+  document that holds text nobody wrote.  Every other editing call takes a range the wrong
+  way round as empty and cuts an offset past the end to fit.  An edit called as a statement
+  changes nothing and draws no warning (the README's first thing to know).
+- **time** — every part out of its range is carried into the next unit: `from_ymd(2026, 2,
+  31)` is the 3rd of March, `from_ymd(2026, 25, 12)` is `2028-01-14`, `parse("2026-13-01")`
+  and `combine(day, "25:99")` answer a time.  `month_name(12)` is `Jan` and
+  `weekday_name(3)` is `Thu`: the number is read as a time.
+- **fixstep** — nothing refuses: a negative rate moves `approach` away from its target, a
+  clock made with a step of 0 or less answers a step for every unit, a rate over 0 is kept
+  as a rate over 1, and a negative time is taken as none.
+- **replay** — text that is no tape, and a file that is not there, play as an empty tape; a
+  frame of negative time is dropped.  A recorder for a path that cannot be written reports
+  it on stderr and goes on counting frames.
+- **audio, audio_bus** — most misuse is refused by the result.  Not refused: a volume
+  below 0 or of 40, a voice that is not playing attached to a bus, and a bus that is not
+  there answering a gain of 0.
+- **screen** — everything before `open` answers a value that is no size and no colour.  A
+  frame of another shape is shown in part; after `close` the screen answers the size it
+  had.
+- **input** — `mouse_button_down` takes a mask: button 0 is never down and any odd number
+  answers the left button.  An action or an axis that was never bound answers as one at
+  rest.
+- **cbor** — every bad byte stream answers `ok` false, trailing bytes included.
+
+Still without cells, with their `S4` counts from the current sources (`loft-libs-world` at
+`00f2347`, `loft-libs-graphics` at `58e5fc7`): the 17 world libraries, 358 signatures
+(`hex_shape` 51, `hex_field` 47, `tile_world` 43, `hex_edge` 41), and the 18 graphics
+libraries, 159 (`stage` 31, `tiles` 22, `canvas` 21, `graphics` 20).

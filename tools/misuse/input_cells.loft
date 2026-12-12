@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The input library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `input_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No window
+// and no device: the state is fed by `input_tick_from_state`.
+use input;
+
+fn main() {
+  s = input::input_new(input::Bindings { bnd_actions: [], bnd_axes: [] });
+  keys: vector<boolean> = [for i in 0..256 { i == 65 }];
+  s.input_tick_from_state(keys, 3.0, 4.0, 1, 0);
+  println("ctl_key_down|{s.is_key_down(65)} {s.mouse_x()} {s.mouse_button_down(input::MB_LEFT)}");
+  println("mouse_button_by_number|{s.mouse_button_down(0)} {s.mouse_button_down(99)}");
+  println("action_never_bound|{s.is_action_pressed("jump")} {s.is_action_just_pressed("jump")}");
+  println("axis_never_bound|{s.get_axis("move")}");
+  few: vector<boolean> = [true];
+  s.input_tick_from_state(few, 3.0, 4.0, 0, 0);
+  println("tick_with_too_few_keys|{s.is_key_down(0)} {s.is_key_down(65)}");
+  s.input_tick_device();
+  println("tick_device_never_opened|{s.is_key_down(0)}");
+}
