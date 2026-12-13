@@ -152,6 +152,7 @@ pub(super) fn run_scan_phase(
     // @PLN85 `local_source` over-free fix (gated): the heap slots whose OWNED store
     // is displaced by a later borrow/join reassignment. Computed on the pre-scope
     // code so the dep classification is read before any dep-strip below mutates it.
+    crate::data::checkpoint_def("scopes/scan/displaced", data, d_nr);
     let displaced_owned = if crate::keys::join_own_enabled() {
         crate::use_analysis::displaced_owned_slots(orig_code, orig_vars, data)
     } else {
@@ -160,6 +161,7 @@ pub(super) fn run_scan_phase(
     // Computed BEFORE the struct takes its `&mut` on the store: the walk reads the store to
     // convert a field NUMBER into the byte OFFSET a view carries, and the two borrows cannot
     // overlap inside one initialiser.
+    crate::data::checkpoint_def("scopes/scan/views", data, d_nr);
     let (views_to_materialise, write_backs) =
         collect_views_to_materialise(orig_code, orig_vars, data, database, disturbed);
     // `view-written-back` — told where the walk saw it, as a copied view is.
@@ -178,6 +180,7 @@ pub(super) fn run_scan_phase(
         );
     }
     // Read by `literal_moves_in` as well as kept in the scan's state: computed once.
+    crate::data::checkpoint_def("scopes/scan/literal-moves", data, d_nr);
     let null_led_first = null_led_first_binds_in(orig_code, data);
     let (literal_moves, linked_moves) =
         literal_moves_in(orig_code, orig_vars, data, &null_led_first);
@@ -300,6 +303,7 @@ pub(super) fn run_scan_phase(
         witness_reach: HashMap::default(),
         written_out: Vec::new(),
     };
+    crate::data::checkpoint_def("scopes/scan/setup", data, d_nr);
     let mut function = Function::copy(orig_vars);
     // loft#2245 — the materialise verdict goes on the function, where every reader of its
     // capture builds (this pass, `witness`, `capture_adoption`, `leak_check`) finds it.
@@ -360,6 +364,7 @@ pub(super) fn run_scan_phase(
     // that a minting call reassigns, recording whether the store it holds is this frame's sole
     // property.  Minted BEFORE the scan for the reason the buffer's is: the first assignment
     // that has to maintain it already needs a flag to write.
+    crate::data::checkpoint_def("scopes/scan/mixed-ownership", data, d_nr);
     for v in mixed_ownership_locals(orig_code, &function, data, d_nr) {
         function.mark_borrow_arm(v);
     }
@@ -388,6 +393,7 @@ pub(super) fn run_scan_phase(
     // so a witnessed local is never also given a `__lbo_` flag whose guarded free the codegen
     // veto would drop anyway — one release mechanism per local, and no dead free in the IR.  The witness carries a self-dep: not a borrow, and
     // not the empty list @FR-O-Proxy reads as "owner", so no site frees it on its own.
+    crate::data::checkpoint_def("scopes/scan/owner-witness", data, d_nr);
     let witness_locals = owner_witness_locals(
         orig_code,
         &function,
@@ -522,6 +528,7 @@ pub(super) fn run_scan_phase(
     // A copy that stops its DESTINATION written in a LOOP body is per path too — per iteration: the
     // next pass displaces what this one copied, so the answer is the flag's (heap-history.md `D-heap-7`, the
     // loop).  A copy that moves its source's release keeps the loop's early seed.
+    crate::data::checkpoint_def("scopes/scan/loop-copies", data, d_nr);
     let loop_copies = loop_self_stopping_copies(orig_code, &function, data);
     scopes.per_path_pairs = per_path_handoffs(orig_code)
         .into_iter()
@@ -542,6 +549,7 @@ pub(super) fn run_scan_phase(
     // a branch arm: a field, an element, a construction or a return buffer.  Recorded as the pair
     // `(u16::MAX, source)` beside the `Set` pairs above, so the collector keeps the source out of
     // the static set, and the scan sets the source's flag where the copy runs.
+    crate::data::checkpoint_def("scopes/scan/handoffs", data, d_nr);
     for src in arm_container_handoffs(orig_code, &function, data) {
         scopes.per_path_pairs.insert((u16::MAX, src));
         scopes.mint_handoff_flag(&mut function, src);
@@ -572,6 +580,7 @@ pub(super) fn run_scan_phase(
     // (`scan_set`), so it needs a flag of its own: the record it takes is not its to release on
     // exactly the paths it was not the source's.  A fixpoint, because a copy of such a copy
     // inherits in turn.
+    crate::data::checkpoint_def("scopes/scan/copy-pairs", data, d_nr);
     let copy_pairs = local_copy_pairs(orig_code, &function, data);
     loop {
         let mut minted = false;
@@ -585,6 +594,7 @@ pub(super) fn run_scan_phase(
             break;
         }
     }
+    crate::data::checkpoint_def("scopes/scan/displace", data, d_nr);
     let displace_locals =
         nullable_locals_that_displace(orig_code, &function, data, &scopes.null_led_first);
     for &v in &displace_locals {
@@ -619,9 +629,12 @@ pub(super) fn run_scan_phase(
     // loft#1697 — the scan reads `orig_code` and writes the body back only below, so the
     // ownership oracle's whole-function walk holds for the whole scan: done once, not once per
     // call site `inline_struct_return` asks about.
+    crate::data::checkpoint_def("scopes/scan/param-mints", data, d_nr);
     let defs_memo = crate::use_analysis::defs_memo_scope(data, d_nr);
     scopes.param_mint_buffers = Scopes::param_mint_buffers(orig_code, &function, data);
+    crate::data::checkpoint_def("scopes/scan/walk", data, d_nr);
     let mut code = scopes.scan(orig_code, &mut function, data);
+    crate::data::checkpoint_def("scopes/scan/after", data, d_nr);
     drop(own_memo);
     drop(defs_memo);
     // The witness starts FALSE: on entry the buffer holds the CALLER's store, which this
@@ -795,6 +808,7 @@ pub(super) fn run_scan_phase(
     function.set_adopter_released(scopes.adopter_released.drain().collect());
     data.definitions[d_nr as usize].code = code;
     data.set_body(d_nr, function);
+    crate::data::checkpoint_def("scopes/scan/checks", data, d_nr);
     #[cfg(debug_assertions)]
     check_ref_leaks(
         &data.definitions[d_nr as usize].code,

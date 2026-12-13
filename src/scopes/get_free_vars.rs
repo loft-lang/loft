@@ -1535,10 +1535,10 @@ impl Scopes<'_> {
             data,
             &self.closure_keep.classes,
         );
-        let sets = self
+        let found = self
             .captured_fnref_sets
-            .get_or_insert_with(|| captured_fnref_sets(data, self.d_nr));
-        captured_record_stand_down(&mut ls, function, data, self.d_nr, sets);
+            .get_or_insert_with(|| captured_fnref_sets(data, function, self.d_nr));
+        captured_record_stand_down(&mut ls, function, data, self.d_nr, found);
         captured_view_stand_down(&mut guarded, function, data);
         if !guarded.is_empty() {
             guarded.append(&mut ls);
@@ -1839,10 +1839,17 @@ fn fnref_stand_down(
 /// `R`'s release pair whenever `R` is live (the cascade's own test) and its slot names `r`'s
 /// store — so `r`'s free does nothing.  `LOFT_NO_CAPTURED_RECORD_STAND_DOWN=1` restores the
 /// double release.
-/// Every `OpSetDbRef(R, off, OpFnRefClosure(h, …))` of `d_nr`'s body, in walk order, as
-/// `(R, off, h)`: the syntactic half of [`captured_record_stand_down`]'s search, a function of
-/// the body alone.
-fn captured_fnref_sets(data: &Data, d_nr: u32) -> Vec<(u16, i32, u16)> {
+/// The syntactic half of [`captured_record_stand_down`]'s search, a function of the body (and
+/// of which locals are function-typed) alone, so one scan finds it once.
+pub(super) struct CapturedFnRefs {
+    /// Every `OpSetDbRef(R, off, OpFnRefClosure(h, …))`, in walk order, as `(R, off, h)`.
+    sets: Vec<(u16, i32, u16)>,
+    /// Per function-typed local, every record a fn-ref bound to it was built over — empty
+    /// when there are no `sets` or the rebound clause is switched off.
+    fn_records: super::HashMap<u16, Vec<u16>>,
+}
+
+fn captured_fnref_sets(data: &Data, function: &Function, d_nr: u32) -> CapturedFnRefs {
     let set_dbref = data.def_nr("OpSetDbRef");
     let fn_closure = data.def_nr("OpFnRefClosure");
     let mut sets = Vec::new();
@@ -1857,7 +1864,29 @@ fn captured_fnref_sets(data: &Data, d_nr: u32) -> Vec<(u16, i32, u16)> {
             sets.push((*big, *off, *h));
         }
     });
-    sets
+    let rebound_fix = !crate::env_once!(crate::keys::env_set(
+        "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
+    ));
+    let mut fn_records: super::HashMap<u16, Vec<u16>> = super::HashMap::default();
+    if rebound_fix && !sets.is_empty() {
+        data.def(d_nr).code.walk(&mut |n| {
+            if let Value::Set(f, rhs) = n.unspan()
+                && matches!(function.tp(*f).base(), Type::Function(..))
+            {
+                rhs.walk(&mut |m| {
+                    if let Value::FnRef(_, r, _) = m.unspan()
+                        && *r != u16::MAX
+                    {
+                        let list = fn_records.entry(*f).or_default();
+                        if !list.contains(r) {
+                            list.push(*r);
+                        }
+                    }
+                });
+            }
+        });
+    }
+    CapturedFnRefs { sets, fn_records }
 }
 
 #[expect(
@@ -1869,35 +1898,20 @@ fn captured_record_stand_down(
     function: &Function,
     data: &Data,
     d_nr: u32,
-    sets: &[(u16, i32, u16)],
+    found: &CapturedFnRefs,
 ) {
     if crate::env_once!(std::env::var_os("LOFT_NO_CAPTURED_RECORD_STAND_DOWN").is_some()) {
+        return;
+    }
+    let free = data.def_nr("OpFreeRef");
+    let distinct = data.def_nr("OpDistinctStore");
+    let (sets, all_fn_records) = (&found.sets, &found.fn_records);
+    if sets.is_empty() {
         return;
     }
     let rebound_fix = !crate::env_once!(crate::keys::env_set(
         "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
     ));
-    let free = data.def_nr("OpFreeRef");
-    let distinct = data.def_nr("OpDistinctStore");
-    let mut all_fn_records: super::HashMap<u16, Vec<u16>> = super::HashMap::default();
-    if rebound_fix && !sets.is_empty() {
-        data.def(d_nr).code.walk(&mut |n| {
-            if let Value::Set(f, rhs) = n.unspan()
-                && matches!(function.tp(*f).base(), Type::Function(..))
-            {
-                rhs.walk(&mut |m| {
-                    if let Value::FnRef(_, r, _) = m.unspan()
-                        && *r != u16::MAX
-                    {
-                        let list = all_fn_records.entry(*f).or_default();
-                        if !list.contains(r) {
-                            list.push(*r);
-                        }
-                    }
-                });
-            }
-        });
-    }
     // (capturing record R, slot offset, the record r the captured fn-ref was built over).
     let mut adopted: Vec<(u16, i32, u16)> = Vec::new();
     for &(big, off, h) in sets {
@@ -1940,9 +1954,12 @@ fn captured_record_stand_down(
             if *v < function.count() && function.label(*v).starts_with("__fklink_"))
     };
     // A record confined to one loop pass BORROWS what it captured (`@FR-L-CapOwn`): its cascade
-    // releases nothing, so nothing is handed to it.
-    let confined = super::closure_keep::pass_confined_records(data, function, &data.def(d_nr).code);
+    // releases nothing, so nothing is handed to it.  Walked only when a candidate asks.
+    let confined = std::cell::OnceCell::new();
     let big_cascades = |big: u16, ls: &[Value]| -> bool {
+        let confined = confined.get_or_init(|| {
+            super::closure_keep::pass_confined_records(data, function, &data.def(d_nr).code)
+        });
         if matches!(function.tp(big).base(), Type::Reference(rec, _) if confined.contains(rec)) {
             return false;
         }
