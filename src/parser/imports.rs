@@ -743,6 +743,9 @@ impl Parser {
         // name for exactly this question — "is this the same module" — so ask it, and
         // take the same already-loaded path a repeated `use` of the qualified key takes:
         // alias the key onto the source that exists and do not read the file again.
+        // @PLN249 B4 — a module with a fresh header is placed, and then bound below as one
+        // already loaded.
+        self.place_at(&key, f);
         let existing = if self.data.use_exists(&key) {
             Some(self.data.get_source(&key))
         } else {
@@ -823,6 +826,102 @@ impl Parser {
             crate::file_access::PathText::from_os(&crate::registry_index::cache_dir()),
         )
     }
+
+    /// @PLN249 B4 — with a [`Parser::headers_dir`], a library whose header there is fresh is
+    /// placed from it on pass 1 instead of being parsed (`headers::place`); its `use` then
+    /// binds it as it binds any loaded library.  Any reason the header cannot stand for the
+    /// file leaves it to be parsed, as without headers; `LOFT_TRACE_HEADERS=1` says why.
+    #[cfg(feature = "mmap")]
+    pub(super) fn place_from_header(&mut self, id: &str) {
+        if self.headers_dir.is_none() || !self.first_pass || self.data.use_exists(id) {
+            return;
+        }
+        let f = self.lib_path(id);
+        self.place_at(id, &f);
+    }
+
+    /// [`Parser::place_from_header`] for a library `id` already resolved to file `f`: every
+    /// site that would load a used file asks this first, and finds the library loaded when
+    /// it was placed.
+    #[cfg(feature = "mmap")]
+    pub(super) fn place_at(&mut self, id: &str, f: &str) {
+        let Some(dir) = self.headers_dir.clone() else {
+            return;
+        };
+        if !self.first_pass || self.data.use_exists(id) || !crate::file_access::exists(f) {
+            return;
+        }
+        if let Err(why) = self.place_file(&dir, id, f, &mut Vec::new())
+            && std::env::var_os("LOFT_TRACE_HEADERS").is_some()
+        {
+            eprintln!("[headers] {id} parsed: {why}");
+        }
+    }
+
+    /// Place library `id`, read from `f`, from its header in `dir`: first each library it
+    /// uses that the program has not loaded, then the file.  `placing` holds the files on the
+    /// way here, so a file that reaches itself again is refused (README `Q3`).
+    #[cfg(feature = "mmap")]
+    fn place_file(
+        &mut self,
+        dir: &str,
+        id: &str,
+        f: &str,
+        placing: &mut Vec<String>,
+    ) -> Result<(), String> {
+        // A file already loaded under another name is that library, as a parse binds it
+        // (loft#1080): the name is aliased onto it, never placed a second time.
+        if let Some(lib) = self.source_loaded_from(f) {
+            if !self.data.use_exists(id) {
+                self.data.use_alias(id, lib);
+                self.data.preload_use(id, lib);
+                self.record_use_path(id, f);
+            }
+            return Ok(());
+        }
+        let canonical = crate::file_access::plain_canonical_str(f);
+        if placing.contains(&canonical) {
+            return Err(format!("{id} uses itself through {}", placing.join(", ")));
+        }
+        if self.data.use_exists(id) {
+            return Err(format!("{id} names another loaded library"));
+        }
+        let path = crate::headers::header_path(dir, f, id);
+        let header = crate::headers::fresh(&path, f)?;
+        placing.push(canonical);
+        for (lib, file) in &header.uses {
+            if self.source_loaded_from(file).is_none() {
+                self.place_file(dir, lib, file, placing)
+                    .map_err(|e| format!("uses {lib}: {e}"))?;
+            }
+        }
+        placing.pop();
+        let used: std::collections::HashMap<String, u16> = header
+            .uses
+            .iter()
+            .filter_map(|(lib, file)| Some((lib.clone(), self.source_loaded_from(file)?)))
+            .collect();
+        crate::headers::place(
+            &mut self.data,
+            &self.database,
+            &mut self.lexer,
+            &header,
+            f,
+            id,
+            &used,
+        )?;
+        self.record_use_path(id, f);
+        if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+            eprintln!("[headers] {id} placed from {path}");
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "mmap"))]
+    pub(super) fn place_from_header(&mut self, _id: &str) {}
+
+    #[cfg(not(feature = "mmap"))]
+    pub(super) fn place_at(&mut self, _id: &str, _f: &str) {}
 
     pub(super) fn record_use_path(&mut self, id: &str, f: &str) {
         let canonical = crate::file_access::plain_canonical_str(f);

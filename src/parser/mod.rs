@@ -325,6 +325,10 @@ pub(crate) struct RangeCursorSpec {
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
+    /// @PLN249 B4 — the directory a library's header is placed from instead of parsing the
+    /// library (`Parser::place_from_header`); set only for a parse that runs nothing, since a
+    /// placed library has no bodies.
+    pub headers_dir: Option<String>,
     /// loft#1621 — the last `limit(…)` refused one of its bounds.  The declaration then
     /// recovers as plain `integer`, and a `size(…)` checked against that recovery would name
     /// a missing `limit(…)` over a line that wrote one — so the size check stands down and the
@@ -2487,6 +2491,7 @@ impl Parser {
         let data = Data::new();
         Parser {
             todo_files: Vec::new(),
+            headers_dir: None,
             track_sources: false,
             parsed_sources: Vec::new(),
             store_handoffs: Vec::new(),
@@ -3496,6 +3501,9 @@ impl Parser {
                         self.bind_own_module(&id, &pkg, &f, lib_alias.as_ref(), spec, "");
                         continue;
                     }
+                    // @PLN249 B4 — a library with a fresh header is placed from it, and is
+                    // then bound below as a loaded library is.
+                    self.place_from_header(&id);
                     // loft#912 — the name is taken, but by WHICH file?  A package with
                     // its own `<id>.loft` took it above; reaching here means this file
                     // has none, so the import binds whichever package's did load.
@@ -3624,7 +3632,9 @@ impl Parser {
                 } else {
                     self.lib_path(&dep_id)
                 };
-                if file_exists(&f) {
+                // @PLN249 B4 — placed from a fresh header, the dependency is loaded.
+                self.place_at(&dep_id, &f);
+                if file_exists(&f) && !self.data.use_exists(&dep_id) {
                     let cur = &self.lexer.pos().file;
                     self.todo_files.push((cur.to_string(), self.data.source));
                     self.data.use_add(&dep_id);
@@ -3863,6 +3873,8 @@ impl Parser {
                 }
             }
             for (name, f) in resolved {
+                // @PLN249 B4 — placed from a fresh header, the library is loaded.
+                self.place_at(&name, &f);
                 if self.data.use_exists(&name) {
                     continue;
                 }

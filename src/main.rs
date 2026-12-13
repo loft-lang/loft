@@ -9773,8 +9773,17 @@ fn main() {
     p.data.inline_open_lambdas = ships_live_tier && html_out.is_none();
     // @PLN249: writing or checking headers builds each file's signatures as a per-file build
     // would, so headers written by two programs can be compared.
+    // `LOFT_HEADERS=<dir>` places each library with a fresh header there instead of parsing
+    // it, for `--check`, which runs nothing: a placed library has no bodies.
+    let headers = std::env::var("LOFT_HEADERS").ok();
+    if headers.is_some() && !check_only {
+        eprintln!("loft: LOFT_HEADERS is read by --check only; every file is parsed");
+    } else {
+        p.headers_dir = headers;
+    }
     p.data.per_file = std::env::var_os("LOFT_CHECK_HEADERS").is_some()
-        || std::env::var_os("LOFT_WRITE_HEADERS").is_some();
+        || std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+        || p.headers_dir.is_some();
     let mut warm_store: Option<(loft::database::Stores, loft::keys::DbRef)> = None;
     if html_out.is_some() {
         loft::interp::extensions::set_browser_target();

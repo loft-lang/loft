@@ -533,6 +533,57 @@ fn every_number_a_header_holds_says_what_it_numbers() {
     );
 }
 
+/// @PLN249 B4 — a program checked with its libraries placed from their headers
+/// (`LOFT_HEADERS`) holds the declarations the whole parse holds: each library's, read back
+/// through the program's numbers, and the program's own, whose signatures name the placed
+/// declarations.  Both programs of `probes/ids`: `y`'s tuples are made by the reader, and
+/// `x` names types `y` names too.
+#[cfg(feature = "mmap")]
+#[test]
+fn a_program_checked_against_placed_headers_declares_what_it_parses() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("doc/claude/plans/249-per-file-compile/probes/ids");
+    for (program, libs) in [("p1.loft", &["x"][..]), ("p2.loft", &["x", "y"][..])] {
+        let headers =
+            std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));
+        let _ = fa::remove_dir_all(&headers);
+        fa::create_dir_all(&headers).expect("header dir");
+        let run = |env: &[(&str, &std::path::Path)]| {
+            let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+            cmd.current_dir(&dir)
+                .args(["--lib", "lib", "--check", program]);
+            for (k, v) in env {
+                cmd.env(k, v);
+            }
+            let out = cmd.output().expect("run loft");
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let written = run(&[("LOFT_WRITE_HEADERS", &headers)]);
+        let err = run(&[
+            ("LOFT_HEADERS", &headers),
+            ("LOFT_CHECK_HEADERS", &headers),
+            ("LOFT_TRACE_HEADERS", std::path::Path::new("1")),
+        ]);
+        let _ = fa::remove_dir_all(&headers);
+        for lib in libs {
+            assert!(
+                err.lines()
+                    .any(|l| l.starts_with(&format!("[headers] {lib} placed"))),
+                "{program}: {lib} was not placed from its header:\n{written}\n{err}"
+            );
+        }
+        let checked: Vec<&str> = err.lines().filter(|l| l.starts_with("header ")).collect();
+        assert_eq!(
+            checked.len(),
+            libs.len() + 1,
+            "{program}: files checked:\n{err}"
+        );
+        for line in checked {
+            assert!(line.contains(": ok "), "{program}: {line}\n{err}");
+        }
+    }
+}
+
 // The header is an image, written and opened through the `mmap` store.
 #[cfg(feature = "mmap")]
 #[test]

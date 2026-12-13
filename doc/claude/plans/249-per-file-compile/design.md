@@ -197,8 +197,10 @@ check of the record is reading it back into the program's numbering.
 file's own definitions first, numbered from zero, bodies left out; then one STUB definition
 for each outside definition they name — its name, its source's label, its kind, nothing
 else — so an outside name is a definition number like any other, and its key is `fn_key` of
-the stub.  No new record type; the build signature, the source's length and the content stamp
-ride in the `Bundle` around it.
+the stub.  No new record type.  A tuple's stub keeps its fields, so a reader makes the tuple
+as the parser does (B4).  Beside the image, `<file>.hdr.keys` holds the count of the file's
+own definitions, the source's length (`@source`), the build signature (`@build`) and the
+database type keys.
 
 **One mapping function per kind of number** (`@C70`'s relocation, made one site):
 
@@ -216,22 +218,32 @@ ride in the `Bundle` around it.
   three stages, the header read back equals that file's declarations in the whole-program
   `Data` (`ir_schema::DataDiff` on the skeleton, as `ir_roundtrip_check` compares).
   Falsified by leaving one kind of number unmapped: the diff names the field.
-- **A second guard on the table:** a test lists every number-holding field of the schema
-  with its kind, and fails on a field added without an entry.  Falsified by removing one.
+- **A second guard on the table:** `headers::NUMBERED_FIELDS` lists every number-holding
+  field of the schema with its kind, and `every_number_a_header_holds_says_what_it_numbers`
+  fails on a field added without an entry.  Falsified by removing one.
 - **Loft in loft:** a test in `lib/loft_ir` loads a Rust-written header and prints the same
   declarations (the stubs included) as the Rust reader.
 
 ### B4 — a used file taken from its header (M) — README `P3a`
 
-At the `use` (`src/parser/mod.rs:3438`, where `data.use_exists` decides whether a file is
-loaded), a fresh header is read instead of the file being parsed.  Fresh: the header newer than
-the source, with the same build signature and source length.  Behind `LOFT_HEADERS=1`, off by
-default.
+At the `use`, before `data.use_exists` decides whether a file is loaded, a fresh header is
+placed instead of the file being parsed (`Parser::place_from_header`, `headers::place`).
+Fresh: the header newer than the source, with the same build signature and source length.
+`LOFT_HEADERS=<dir>`, read by `--check` only: a placed library has no bodies to run.
+`LOFT_TRACE_HEADERS=1` names each file placed, and why a header was not used.
 
-- **Guard:** `--emit-image` of the toy program with headers equals the image parsed whole —
-  but only for declarations, since the bodies of used files are now absent: compare with
-  `read_data_skeleton` (`src/ir_read.rs:428`) on both sides.  `LOFT_TIMING` counts the files
-  parsed: a source made newer than its header is parsed, one made older is not opened.
+- **Placing:** the declarations are appended and bound to the program's definitions by key;
+  the library's source is registered and stays bound across the second pass
+  (`Data::preload_use`); each tuple a declaration names is made with `Data::tuple_def` from
+  its stub's fields, innermost first; the types are laid out between the passes with the
+  program's own.  A header run does not use the program cache, whose key does not hold the
+  headers.
+- **Guard:** `--check` with the libraries placed and `LOFT_CHECK_HEADERS` on the same
+  directory: every library reads back equal through the program's numbers, and the program's
+  own file declares what it declares parsed whole (`main.hdr`).  Both programs of
+  `probes/ids` (`a_program_checked_against_placed_headers_declares_what_it_parses`).  The
+  plan's first guard, `--emit-image` compared on the skeleton, needs bodies: `--emit-image`
+  closes the program.
 - **What it does not give yet:** a build.  The rewrites and the C writer need every body; this
   step only proves the relocation.
 
@@ -291,8 +303,9 @@ cache stays `split_build`'s.
 Every step above has its self-hosted twin (the plans' stage 2: the loft front end in
 `selfhost/src`, the C writer in `lib/loft_cgen`).  The self-hosted C writer writes one unit
 today; its unit cut is a step of its own before B8's twin.  The twins owed so far: the header
-writer and reader (`src/headers.rs`), the file keys (`FileKeys`), and `runs_again`'s per-file
-seed (`selfhost/src/el_buffers.loft`, README `Q11`).  Then the crossing pass: packages,
+writer and reader (`src/headers.rs`), the file keys (`FileKeys`), `runs_again`'s per-file
+seed (`selfhost/src/el_buffers.loft`, README `Q11`), and placing a header at a `use`
+(`headers::place`, the tuples it makes).  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
 
 ## What each part buys, measured where it can be

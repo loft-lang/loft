@@ -7676,6 +7676,13 @@ impl Data {
         }
     }
 
+    /// @PLN249 B4 — library `id`, placed from its header as `source`, stays bound across the
+    /// parser's second pass as a preloaded library does (`freeze_uses`): its `use` binds the
+    /// definitions already here instead of reading the file.
+    pub fn preload_use(&mut self, id: &str, source: u16) {
+        self.preloaded_uses.insert(id.to_string(), source);
+    }
+
     pub fn freeze_uses(&mut self) {
         self.preloaded_uses = self.use_names.clone();
         self.preloaded_uses.remove("std"); // `reset` seeds it unconditionally
@@ -8094,7 +8101,16 @@ impl Data {
         // `(name, source)` collision); imported libraries number up from 2.
         // `use_names` holds std + the libs (never the main file), so `len() + 1`
         // is the next free source after the reserved main slot.
-        let n = self.use_names.len() as u16 + 1;
+        // @PLN249 B4 — a library the first pass numbered keeps its number on the second: with
+        // libraries placed from headers kept bound across the passes (`preload_use`), the
+        // second pass reaches a parsed library with more names bound than the first did.
+        let n = self
+            .source_labels
+            .iter()
+            .filter(|(s, l)| l.as_str() == short && !self.use_names.values().any(|v| v == *s))
+            .map(|(s, _)| *s)
+            .min()
+            .unwrap_or(self.use_names.len() as u16 + 1);
         self.use_names.insert(short.to_string(), n);
         self.source_labels
             .entry(n)
@@ -15571,7 +15587,47 @@ impl Data {
     #[must_use]
     pub fn source_shares_package(&self, source: u16) -> bool {
         self.source_file(source)
-            .is_some_and(|f| self.package_files.contains(&Self::package_path(f).native()))
+            .is_some_and(|f| self.file_shares_package(f))
+    }
+
+    /// `@FR-F-Package` — does `file` say `#package`?
+    #[must_use]
+    pub fn file_shares_package(&self, file: &str) -> bool {
+        self.package_files
+            .contains(&Self::package_path(file).native())
+    }
+
+    /// @PLN249 — the qualifier of each bare `use` in file `source`, with the library it names.
+    #[must_use]
+    pub fn bare_uses_of(&self, source: u16) -> Vec<(String, u16)> {
+        self.bare_uses
+            .iter()
+            .filter(|(into, _, _)| *into == source)
+            .map(|(_, q, lib)| (q.clone(), *lib))
+            .collect()
+    }
+
+    /// @PLN249 — the libraries file `source` uses, by a bare `use` or an import, in the order
+    /// it named them.
+    #[must_use]
+    pub fn uses_of(&self, source: u16) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        let bare = self
+            .bare_uses
+            .iter()
+            .filter(|(into, _, _)| *into == source)
+            .map(|(_, _, lib)| *lib);
+        let imported = self
+            .applied
+            .iter()
+            .filter(|a| a.into_source == source)
+            .map(|a| a.lib_source);
+        for lib in bare.chain(imported) {
+            if lib != crate::data::STD_SOURCE && lib != source && !out.contains(&lib) {
+                out.push(lib);
+            }
+        }
+        out
     }
 
     /// `#package` (`@FR-F-Package`): `file` shows its internals to the other files of its own
