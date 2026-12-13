@@ -171,6 +171,11 @@ Either is nothing beside the 105 ms of parsing it.
 - The parser's first pass apart from its second: `LOFT_TIMING` reports the two as one.
 - A file used through a package (`loft.toml`, a dependency) instead of `--lib`.
 
+With `Q11`'s rule, a hidden parameter named by its position in the header, and the trailing
+work buffers compared as a set (their order is the body's numbering): 89 of the 90 files
+read back equal.  The one left is `Q12`: `run_scan_phase` promotes one buffer more in
+`lil_middle`, which reaches its callee's file first.
+
 ## Which rule decides a hidden parameter
 
 A scratch switch in `runs_again` tried each rule of README `Q11` on `lil_elab --check`, the

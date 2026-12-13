@@ -27,7 +27,7 @@ changes only when that source or one of those headers does.
 ## Effort + design
 
 - **Effort:** H
-- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` are open, `Q11` is answered)
+- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` and `Q12` are open, `Q11` is answered)
 
 ## The design in one rule
 
@@ -262,6 +262,18 @@ bodies are 95 % of a used file — so the plan does not count on it.
 
     No file of lil takes a function of another file as a value, the other fact a hidden
     parameter reads from outside its file (`address_taken_defs`, `src/parser/work_buffer.rs`).
+
+12. **`Q12` — a whole-program build's buffers depend on the order it reaches files.**  A
+    caller parsed before its callee's declaration (pass 1 cannot see the callee's return
+    buffer) takes the buffer on pass 2: its own return buffer becomes an argument with a late
+    number, and every result buffer numbered before it is declined ("numbered before an
+    argument", `admit_result_ref`, `src/parser/result_buffer.rs`).  `lil_middle` reaches
+    `scope_handles` before `scope_witness` and `lil_elab` after, so `run_scan_phase` promotes
+    one buffer more in `lil_middle`, and `owner_witness_locals` numbers its buffers in
+    another order.  A per-file build has one order — a used file's header is read before the
+    file that uses it — so this is the whole-program build's loss, not the header's.  Open: whether
+    pass 1 should see every callee's return buffer, so that the whole-program build promotes
+    as the per-file one does.
 
 ## Cross-arc dependencies
 

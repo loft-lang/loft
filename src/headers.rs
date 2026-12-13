@@ -135,11 +135,45 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
 }
 
 /// What a header holds of definition `def`: everything but its body and its variable table.
+///
+/// A hidden parameter (a work or result buffer, `__ref_<n>`) is named by its position: its
+/// name is the body's local it was promoted from, which depends on the order the body was
+/// built in — two programs reaching a callee before or after its caller number the caller's
+/// buffers differently — while a caller fills it by position and no call can name it.
 #[must_use]
 pub fn declaration(def: &Definition) -> Definition {
     let mut d = def.clone();
     d.code = Value::Null;
     d.variables = crate::variables::Function::new(&def.name, "");
+    for (i, a) in d.attributes.iter_mut().enumerate() {
+        if a.hidden && a.name.starts_with("__ref_") {
+            d.attr_names.remove(&a.name);
+            a.name = format!("__hidden_{i}");
+            d.attr_names.insert(a.name.clone(), i);
+        }
+    }
+    d
+}
+
+/// `d` as two whole-program builds can be compared: its trailing work buffers in an order of
+/// their own.  A build appends a function's work buffers in the order its body numbers their
+/// locals, and that order follows which file the program reached first (a caller parsed
+/// before its callee's declaration takes the buffer on pass 2 rather than pass 1).  Every
+/// caller in one build reads that build's order, and a per-file build has one order: the
+/// header keeps it, and only a comparison between two programs reads them as a set.
+fn comparable(mut d: Definition) -> Definition {
+    let first = d
+        .attributes
+        .iter()
+        .rposition(|a| !a.work_buffer)
+        .map_or(0, |i| i + 1);
+    d.attributes[first..].sort_by_cached_key(|a| format!("{:?}", a.typedef));
+    for i in first..d.attributes.len() {
+        let a = &mut d.attributes[i];
+        d.attr_names.remove(&a.name);
+        a.name = format!("__hidden_{i}");
+        d.attr_names.insert(a.name.clone(), i);
+    }
     d
 }
 
@@ -520,8 +554,9 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
     let placed: Vec<u32> = theirs.iter().map(|k| ours[k]).collect();
     let back = read(header, data, stores, source, &placed)?;
     for (i, decl) in back.iter().enumerate() {
-        let want = crate::ir_schema::definition_to_json(&declaration(data.def(placed[i])));
-        let got = crate::ir_schema::definition_to_json(decl);
+        let want =
+            crate::ir_schema::definition_to_json(&comparable(declaration(data.def(placed[i]))));
+        let got = crate::ir_schema::definition_to_json(&comparable(decl.clone()));
         if want != got {
             let at = want
                 .char_indices()
