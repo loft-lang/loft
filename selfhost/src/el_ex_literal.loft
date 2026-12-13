@@ -1269,6 +1269,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if rows == null {
     return refused_build();
   }
+  // (The context's element types the temp from its mint, `unique_elm_var`, on this pass too: the
+  // right operand of `xs == [10, 20]` is `ref(integer)`.)
+  // (Only a temp minted bare: one the mint already typed — a generic `ref(T)` — keeps it.)
+  if e.first_pass && value && elm >= 0 && len(recs) == 0 && n == vars.lit_hint_node && match el_vars::tp(vars, elm) { TyReference { n: hn } => hn == 0, _ => false } {
+    el_vars::set_var_type(vars, elm, ir::TyReference { n: type_def_of(e, vars.lit_hint), dep: if v >= 0 { [v] } else { [] } });
+  }
   if e.first_pass {
     codes1: vector<ir::Node> = [];
     for x in xs {
