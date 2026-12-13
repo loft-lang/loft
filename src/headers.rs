@@ -305,13 +305,13 @@ pub fn read(
     }
 }
 
-/// Save `header` as `path` (an image) and `path.keys` (its own count, then its type keys,
-/// one per line).
+/// Save `header` as `path`, an image bundle the self-hosted loader reads too (`load::load` of
+/// `lib/loft_ir`), and `path.keys`: its own count, then its type keys, one per line.
 ///
 /// # Errors
 /// The file system's.
 pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
-    crate::ir_store::save_data(&header.data, path)?;
+    crate::ir_store::save_bundle(&header.data, &Stores::new(), path)?;
     let mut keys = format!("{}\n", header.own);
     for k in &header.type_keys {
         keys.push_str(k);
@@ -326,7 +326,7 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
 /// The file system's, or a keys file that does not start with the own count.
 #[cfg(feature = "mmap")]
 pub fn load(path: &str) -> std::io::Result<Header> {
-    let data = crate::ir_read::open_data(path)?;
+    let (data, _) = crate::ir_read::open_bundle(path)?;
     let keys = crate::file_access::read_to_string(format!("{path}.keys"))?;
     let mut lines = keys.lines();
     let own = lines

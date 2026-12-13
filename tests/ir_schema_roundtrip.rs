@@ -445,6 +445,8 @@ fn a_const_parameter_survives_both_codecs() {
 /// enums with a data variant `Dot` each: their types are one key apart only when a variant's
 /// key names its enum (`lib_ids::TypeNames::key`).
 ///
+/// The self-hosted loader (`probes/ids/header.loft`) reads the same definitions from it.
+///
 /// @falsified-at: 6ff4a69050 — `known_type` left out of the walk: `x::Box differs`.
 #[test]
 fn a_used_files_header_reads_back_as_its_declarations() {
@@ -467,6 +469,31 @@ fn a_used_files_header_reads_back_as_its_declarations() {
     assert!(
         fa::exists(headers.join("x.hdr")),
         "p1 wrote no header of x:\n{written}"
+    );
+    // The self-hosted loader reads the same header: the same definitions, in order.
+    let hdr = headers.join("x.hdr");
+    let rust: Vec<String> = loft::headers::load(&hdr.to_string_lossy())
+        .expect("load x.hdr")
+        .data
+        .definitions
+        .iter()
+        .map(|d| d.name.clone())
+        .collect();
+    let lil = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .args(["--lib", &root.join("lib/loft_ir/src").to_string_lossy()])
+        .arg(dir.join("header.loft"))
+        .arg(&hdr)
+        .env("LOFT_NO_CACHE", "1")
+        // Interpreted: the loader's answer is the question, and compiling `loft_ir` first
+        // would take two minutes.
+        .env("LOFT_NO_NATIVE_LIBS", "1")
+        .output()
+        .expect("run header.loft");
+    let lil = String::from_utf8_lossy(&lil.stdout);
+    assert_eq!(
+        lil.lines().collect::<Vec<_>>(),
+        rust.iter().map(String::as_str).collect::<Vec<_>>(),
+        "the self-hosted loader read another header"
     );
     let err = run("p2.loft", "LOFT_CHECK_HEADERS");
     let _ = fa::remove_dir_all(&headers);
