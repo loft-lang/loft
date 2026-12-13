@@ -290,7 +290,9 @@ cache stays `split_build`'s.
 
 Every step above has its self-hosted twin (the plans' stage 2: the loft front end in
 `selfhost/src`, the C writer in `lib/loft_cgen`).  The self-hosted C writer writes one unit
-today; its unit cut is a step of its own before B8's twin.  Then the crossing pass: packages,
+today; its unit cut is a step of its own before B8's twin.  The twins owed so far: the header
+writer and reader (`src/headers.rs`), the file keys (`FileKeys`), and `runs_again`'s per-file
+seed (`selfhost/src/el_buffers.loft`, README `Q11`).  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
 
 ## What each part buys, measured where it can be
