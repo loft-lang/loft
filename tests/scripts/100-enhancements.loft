@@ -325,6 +325,7 @@ fn test_break_value_first_even() {
 
 fn find_bv_sqrt(limit: integer) -> integer {
   x = 0;
+  #ends "inherited"
   while x < limit {
     x = x + 1;
     if x * x > 50 { break x; }

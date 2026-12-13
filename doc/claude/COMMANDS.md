@@ -96,6 +96,11 @@ make falsify GUARD=<guard.loft> [REF=<commit>]  # does this guard FAIL on the bu
                                          #   `make install-main` once per main change, and
                                          #   score BEFORE the branch is joined (once main has
                                          #   the fix, REF= and a full build per control)
+scripts/analyze_listing.py <path …>      # the UNGUARDED null-producing sites of loft programs,
+                                         #   counted by kind: a divide, remainder, add or index
+                                         #   read whose null nothing reads (`--list` for each
+                                         #   `file:line:column`, `--entry` for a package,
+                                         #   `--max N` as a ceiling) — plans/248-analyzer
 make speed                               # what got slower/faster — a REPORT, never a gate
 make speed-gate                          # the one speed GATE: a test 3x and +5 s slower than on
                                          #   main (median speed divided out) that is STILL that slow

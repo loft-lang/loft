@@ -28,9 +28,9 @@
 <p><code>file(path)</code> creates a File handle without opening anything yet. <code>f#format</code> is the mode the handle will read and write in. Two of its values answer what the path IS — Directory, and NotExists for a path with nothing at it. The other three are modes you choose: TextFile (UTF-8 text, and the default for any file that exists), LittleEndian (binary, bytes stored least-significant first — common on most PCs) and BigEndian (binary, most-significant first — common in network protocols). It does not inspect content: a PNG you have not set a format on reads as TextFile, so <code>#format</code> cannot tell you a file is text. <code>lines()</code> reads a text file and returns it as a vector of lines. <code>exists(path)</code> is a convenience shorthand for checking that a path is not NotExists. <code>delete(path)</code> removes a file and returns a <code>FileResult</code> enum; use <code>.ok()</code> to check success. Clean up any leftover files from a previous interrupted run. <code>#cwd</code> opts this program into cwd-relative paths (CLI-tool semantics): a relative path resolves against the working directory, not the program's own directory.  Without it, relative paths re-home next to the program (the portable-bundle default).</p>
 <pre><code>#cwd
 <span class="kw">fn</span> <span class="fn-call">cleanup</span>() {
-  <span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"test.bin"</span>);
-  <span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"test2.bin"</span>);
-  <span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"buffer.bin"</span>);
+  _ = <span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"test.bin"</span>);
+  _ = <span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"test2.bin"</span>);
+  _ = <span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(<span class="st">"buffer.bin"</span>);
 }</code></pre>
 <pre><code><span class="kw">struct</span> <span class="en">Buffer</span> {
   size: <span class="ty"><a href="stdlib-types.html">i32</a></span>,
@@ -200,9 +200,9 @@
 // portable-bundle default).
 #cwd
 fn cleanup() {
-  delete("test.bin");
-  delete("test2.bin");
-  delete("buffer.bin");
+  _ = delete("test.bin");
+  _ = delete("test2.bin");
+  _ = delete("buffer.bin");
 }
 
 struct Buffer {

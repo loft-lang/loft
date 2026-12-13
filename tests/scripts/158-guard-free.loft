@@ -147,6 +147,7 @@ fn firsts(n: integer) -> iterator<integer> { for i in 0..n { yield i * 2; } }
 fn total(n: integer) -> integer {
   if n == 0 { return 0; }
   s = 0;
+  #ends "inherited"
   for x in firsts(n) { s += x; }
   s + total(n - 1)
 }

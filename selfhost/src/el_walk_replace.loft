@@ -518,7 +518,7 @@ fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
     }
     links = links_for(fn_links, w.d);
     for ev in w.writes {
-      record_param_or_capture_replace(e, w.d, el_walk_places::resolve_place_links(ev.place, links), el::def(e, w.d).variables, max_steps, out);
+      _ = record_param_or_capture_replace(e, w.d, el_walk_places::resolve_place_links(ev.place, links), el::def(e, w.d).variables, max_steps, out);
     }
   }
   changed = len(out) > 0;

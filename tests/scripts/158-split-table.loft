@@ -314,6 +314,7 @@ fn pieces(src: text) -> iterator<text> {
 
 fn s20() {
   out = "";
+  #ends "inherited"
   for p in pieces("g,h,,i") { out += "{p}."; }
   assert(out == "g.h..i.", "s20 {out}");
   println("s20 {out}");

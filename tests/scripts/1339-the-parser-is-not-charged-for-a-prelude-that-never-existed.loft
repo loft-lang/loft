@@ -60,14 +60,14 @@ fn main() {
   run = now();
   src = "{base}/loft-1339-{run}-src";
   out = "{base}/loft-1339-{run}-out";
-  mkdir_all(src);
-  mkdir_all(out);
+  _ = mkdir_all(src);
+  _ = mkdir_all(out);
 
   // A loft source, a file carrying the dead extension, and a DIRECTORY whose name ends
   // in `.loft` — which is what the build cache is called.
-  file("{src}/one.loft").write("pub fn a() -> integer {{ 1 }}\n");
-  file("{src}/old.lav").write("pub fn b() -> integer {{ 2 }}\n");
-  mkdir_all("{src}/.loft");
+  _ = file("{src}/one.loft").write("pub fn a() -> integer {{ 1 }}\n");
+  _ = file("{src}/old.lav").write("pub fn b() -> integer {{ 2 }}\n");
+  _ = mkdir_all("{src}/.loft");
 
   docs::convert(src, out);
 
@@ -80,10 +80,10 @@ fn main() {
   // The cache directory matches the suffix but is not a file.
   assert(!exists("{out}/.html"), "a directory named .loft was converted as a source");
 
-  delete("{out}/one.html");
-  delete("{src}/one.loft");
-  delete("{src}/old.lav");
-  rmdir("{src}/.loft");
-  rmdir(src);
-  rmdir(out);
+  _ = delete("{out}/one.html");
+  _ = delete("{src}/one.loft");
+  _ = delete("{src}/old.lav");
+  _ = rmdir("{src}/.loft");
+  _ = rmdir(src);
+  _ = rmdir(out);
 }

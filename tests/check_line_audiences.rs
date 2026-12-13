@@ -128,15 +128,15 @@ fn check_with_warnings_denied_fails_on_a_warning() {
     .expect("source");
     let cases: [(&[&str], Option<&str>, &str, i32); 6] = [
         (&["--interpret", "--check"], None, "warn.loft", 0),
-        (&["--interpret", "--check"], Some("1"), "warn.loft", 1),
+        (&["--interpret", "--check"], Some("1"), "warn.loft", 4),
         (&["--interpret", "--check"], Some("0"), "warn.loft", 0),
         (
             &["--interpret", "--deny-warnings", "--check"],
             None,
             "warn.loft",
-            1,
+            4,
         ),
-        (&["check"], Some("1"), "warn.loft", 1),
+        (&["check"], Some("1"), "warn.loft", 4),
         (&["--interpret", "--check"], Some("1"), "advice.loft", 0),
     ];
     for (args, deny, file, want) in cases {

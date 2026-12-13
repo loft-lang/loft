@@ -300,6 +300,7 @@ pub fn delivery(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, in_value:
     return [];
   }
   m = j;
+  #ends "inherited"
   while m > 0 && (is_release(b, ops[m - 1]!) || is_line(ops[m - 1]!)) {
     m -= 1;
   }
@@ -355,6 +356,7 @@ pub fn ret_pattern(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> vec
       continue;
     }
     j = k + 1;
+    #ends "inherited"
     while j < len(ops) && (is_release(b, ops[j]!) || is_line(ops[j]!)) {
       j += 1;
     }

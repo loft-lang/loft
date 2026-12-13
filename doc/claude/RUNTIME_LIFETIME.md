@@ -142,4 +142,4 @@ mechanisms did not grow.  So the audit reads the PR's diff for the thing itself:
 4. **Analyse one register row toward its removal**, and put it in a comment on the PR with
    the census table: the row's sites, the static rule that would replace it, and the probe that
    shows the rule holds.  The PR text itself describes only the PR's code
-   ([DEVELOPMENT.md § The PR cycle](DEVELOPMENT.md#the-pr-cycle), step 6).
+   ([DEVELOPMENT.md § Writing the PR text](DEVELOPMENT.md#writing-the-pr-text)).

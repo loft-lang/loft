@@ -54,7 +54,9 @@ fn main() {
   // between two appends has to be WRITTEN — it is not layout.  Until loft#990 a block
   // containing a `{…}` kept its closing line verbatim and this file inherited the
   // newlines from it, which is why they were not here.
-  out.set_file_size(0);
+  // A file not there yet answers `NotFound`, and the write below creates it.
+  t = out.set_file_size(0);
+  assert(t.ok() || t == FileResult.NotFound, "cannot truncate doc/examples.js: {t}");
   out += `
     // Auto-generated — regenerate with: loft scripts/build-playground-examples.loft
     export const EXAMPLES = {{\n

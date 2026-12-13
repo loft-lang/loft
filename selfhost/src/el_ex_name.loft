@@ -1068,7 +1068,7 @@ pub fn capture_target_placeholder(e: el::El, vars: el_vars::Vars, target: intege
       if member == "" && el_vars::var(vars, name, el_vars::node_kind(nmade)) < 0 {
         for c in e.captures {
           if c.name == name {
-            make_capture_placeholder(vars, c);
+            _ = make_capture_placeholder(vars, c);
             return;
           }
         }

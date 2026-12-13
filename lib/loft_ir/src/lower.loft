@@ -1029,6 +1029,7 @@ fn bind_row(l: Lowering, b: ir::Bundle, var: integer, first: boolean, at: intege
   for i in at..len(l.notes) {
     joined += if i > at { " {l.notes[i] ?? ""}" } else { l.notes[i] ?? "" };
   }
+  #ends "inherited"
   while len(l.notes) > at {
     l.notes.remove(len(l.notes) - 1);
   }
@@ -1301,6 +1302,7 @@ fn expr(l: Lowering, b: ir::Bundle, n: ir::Node) {
 // it lowers to is read through them, as the generators read it.
 pub fn unspan(n: ir::Node) -> ir::Node {
   at = n;
+  #ends "inherited"
   while at is NdSpan {
     match at {
       NdSpan { inner } => { at = inner; }
@@ -2553,6 +2555,7 @@ fn deps_of(ts: vector<ir::TypeT>) -> vector<integer> {
 // variable, as `projection_container_var` finds one for the field reads this slice carries?
 fn projects_a_variable(b: ir::Bundle, n: ir::Node) -> boolean {
   at = unspan(n);
+  #ends "inherited"
   while true {
     match at {
       NdVar { n: _ } => { return true; }
@@ -2822,6 +2825,15 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
       arm = "R2d";
     }
   }
+  // A slot that holds no live store here on any path (`binds::released_at`): the free, first or
+  // stashed, frees nothing where it decides nothing else (@PLN239 P3 S5).
+  if (pre || (stash && arm == "R3")) && env_variable("LOFT_NO_RELEASED_BIND") == null
+    && binds::released_at(b, l.def_nr, f, var, x) {
+    stash = false;
+    pre = false;
+    rb.stash = false;
+    b2 = "none";
+  }
   // The facts the decision read (`ReBind::trace_facts`), noted before the arm.
   facts = "b2={b2} owned_ref={flag(owned_ref)} s1={flag(s1)} reads_v={flag(reads_v)} witnessed={flag(witnessed)} entry_w={flag(entry_w != null)} buffer_w={flag(buffer_w != null)} nullable={flag(nullable_local)} kept={flag(buffer_kept)} base={trace_var(f, rhs_base)} alias_v={flag(rhs_may_alias_v)}";
   if arm == "R2c" {
@@ -2885,7 +2897,14 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
     plain_set(l, b, var, x);
   }
   if stash {
-    free_stashed(l, var, entry_w ?? buffer_w);
+    // A copy arm lands `v` in a store minted while the stashed one is held, or leaves it null,
+    // and frees no source: with no keep-witness the free is plain (@PLN239 P3 S5).
+    if (arm == "R2c" || arm == "R2d") && entry_w == null && buffer_w == null
+      && env_variable("LOFT_NO_FRESH_STASH_FREE") == null {
+      emit(l, FreeRef, KRef, 0, 0);
+    } else {
+      free_stashed(l, var, entry_w ?? buffer_w);
+    }
   }
 }
 
@@ -3707,6 +3726,7 @@ pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
   at = unspan(n);
   // The guarded release's arm, followed as a loop: a tail call on a part of `unspan(n)` stays a
   // call.
+  #ends "inherited"
   while true {
     match at {
       NdIf { cond: _, t, f } => {
@@ -3747,6 +3767,7 @@ pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
 // The position of the last operator of `ops` that is not a line, or -1.
 fn last_non_line(ops: vector<ir::Node>) -> integer {
   at = len(ops) - 1;
+  #ends "inherited"
   while at >= 0 && unspan(ops[at]!) is NdLine {
     at -= 1;
   }
@@ -3774,6 +3795,7 @@ fn tail_capture(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>) -> integer? {
     _ => { return null; }
   }
   at = ret - 1;
+  #ends "inherited"
   while at >= 0 && (unspan(ops[at]!) is NdLine || is_free(b, ops[at]!)) {
     at -= 1;
   }
@@ -3807,6 +3829,7 @@ fn block_value(l: Lowering, b: ir::Bundle, whole: ir::Block) {
     return;
   }
   at = len(blk.operators) - 1;
+  #ends "inherited"
   while at >= 0 {
     o = unspan(blk.operators[at]!);
     if !(o is NdLine) && !(o is NdSet) && !is_free(b, o) {

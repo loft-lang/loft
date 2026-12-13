@@ -214,7 +214,7 @@ pub fn finish_deferred_imports(e: el::El) {
       el::import_all(e, pi.lib_source, pi.for_source, pi.public, over_stub: true);
     } else {
       for n in pi.names {
-        el::import_name(e, pi.lib_source, pi.for_source, n.name, n.bind, pi.public, over_stub: true);
+        _ = el::import_name(e, pi.lib_source, pi.for_source, n.name, n.bind, pi.public, over_stub: true);
       }
     }
   }
@@ -1343,7 +1343,7 @@ fn claim_declared_type_names(e: el::El, items: vector<integer>) {
       _ => ""
     };
     if nm != "" && nm[0] >= 'A' && nm[0] <= 'Z' && el::prelude_shadowed(e, nm) {
-      el::add_def(e, nm, el::pos_at(e, 0), el::DT_UNKNOWN);
+      _ = el::add_def(e, nm, el::pos_at(e, 0), el::DT_UNKNOWN);
     }
   }
 }
@@ -1667,10 +1667,10 @@ fn field_init_expr(e: el::El, mods: vector<integer>) -> integer? {
 fn computed_value(e: el::El, cx: integer, ft: ir::TypeT) -> ir::Node? {
   vars = el_vars::new_vars("__default", e.file);
   for pad in 0..e.dflt_vars {
-    el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid, el_vars::Made);
+    _ = el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid, el_vars::Made);
   }
   if len(vars.vars) == 0 {
-    el_vars::add_variable(vars, "$", ir::TyReference { n: e.context, dep: [] });
+    _ = el_vars::add_variable(vars, "$", ir::TyReference { n: e.context, dep: [] });
   }
   x = el_ex_assign::expression(e, vars, cx);
   if el_types::is_unknown(x.tp) {
@@ -1970,7 +1970,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   vars = el_vars::new_vars("__default", e.file);
   // (The file's one default table: this default's variables follow the earlier defaults'.)
   for pad in 0..e.dflt_vars {
-    el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid, el_vars::Made);
+    _ = el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid, el_vars::Made);
   }
   x = el_ex_assign::expression(e, vars, init);
   e.dflt_vars = len(vars.vars);
@@ -2230,6 +2230,18 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     return;
   }
   el::set_returned(e, d, el_types::without_deps(ctp));
+  // (`narrow_store_checks`: an integer that may not fit a narrower declared width is refused,
+  // once — the value stays unconverted, as at a declared local's store.)
+  if !e.first_pass && declared != null && el_convert::narrowing_int(el_types::base(x.tp), el_types::base(declared!)) {
+    prev_at = e.at;
+    e.at = el_ex_null::node_start(e, value!);
+    nx = el_convert::convert_store(e, vars, x.code, x.tp, declared!);
+    e.at = prev_at;
+    if nx == null {
+      return;
+    }
+    x = el_ex_base::Ex { code: nx!, tp: declared! };
+  }
   if declared != null && !el_types::is_equal(e, el_types::base(x.tp), el_types::base(declared!)) {
     cx = el_convert::convert(e, vars, x.code, x.tp, declared!, false);
     if cx == null {
@@ -3752,11 +3764,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         match ha.typedef {
           TyTuple { elems: hpe } => {
             if len([for hm in hpe if tuple_elem_carries_heap(hm) { hm }]) > 0 {
-              el_vars::promote_tuple_param(vars, hv);
+              _ = el_vars::promote_tuple_param(vars, hv);
             }
           },
           _ => if el_ex_base::is_value_param(e, ha.typedef) {
-            el_vars::promote_tuple_param(vars, hv);
+            _ = el_vars::promote_tuple_param(vars, hv);
           }
         }
       }

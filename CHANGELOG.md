@@ -16,6 +16,15 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**The exit code says what stopped the run.**  Running, checking or testing a program now exits
+0 when it ran and every check held, 1 when it ran and failed (an `assert`, a fault, a failed
+test), 2 when the command line names nothing to run (an unknown option, a missing file), 3 when
+loft refused the program before anything ran (an error in it), and 4 when it was refused only
+because warnings are denied.  A program loft refused used to exit 1, like one that ran and
+failed: a script that checks for exactly 1 after a refusal now sees 3.  A run with several
+outcomes, such as `loft test` over a directory, exits with the most severe.  `loft --help`
+lists the codes.
+
 **A function over 100 lines says why it is one.**  Counted from its `fn` line to the `}` that
 ends it, a function longer than 100 lines without `#long "<why it is one routine>"` on the
 line above it is warned (`long-routine`), and `#long` on a function of 100 lines or fewer is
@@ -23,6 +32,18 @@ warned as stale (`stale-long-mark`).  Both are warnings, so `LOFT_DENY_WARNINGS=
 library's own CI fail on them; a program is not warned about the libraries it uses, and a
 library is warned only once its `loft` floor is a loft that reads `#long`.  Split
 the function, or write its reason; `LOFT_NO_LONG_ROUTINE=1` silences both for a run.
+
+**A call whose result nothing reads is warned.**  A statement such as `delete(tmp);` that
+calls a function answering a value and does nothing with it is warned
+(`dropped-result`): a failed `delete` or an absent optional would otherwise pass unseen.
+Read the result, or write `_ = delete(tmp);` to drop it on purpose; `loft fix --apply`
+writes the `_ = ` for you.  As with the long functions above, a program is not warned about
+its libraries, and a library only once its `loft` floor is this loft.
+`LOFT_NO_DROPPED_RESULT=1` silences it for a run.
+
+**`_ = value` releases where `value;` does.**  A value with an `operator drop` bound to `_`
+now runs its hook at the end of the statement, as a value dropped without `_` always did;
+before, it ran at the end of the function.
 
 **Two closures over one value no longer travel in one tuple.**  `(fn() { v += [1]; },
 fn() -> integer { len(v) })`, and the same tuple built from fn locals or from calls that
@@ -385,6 +406,9 @@ vector on only some paths, the call is refused with a message that says what to 
 and then stopped the program with "a store was freed twice": the write released the record
 the field lives in.  The field now holds what was written, and the record is untouched
 (loft#2857).
+**`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
+`a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
+
 **`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
 `a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
 

@@ -301,6 +301,7 @@ fn sr_collect_handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out:
   }
   tail = bare;
   climbing = true;
+  #ends "inherited"
   while climbing && (tail is NdBlock) {
     match tail {
       NdBlock { block } => {
@@ -363,6 +364,7 @@ fn sr_yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<i
   out = sr_collect_handed_temps(b, f, value, []);
   queue = out;
   qi = 0;
+  #ends "inherited"
   while qi < len(queue) {
     cur = queue[qi]!;
     qi += 1;
@@ -1025,7 +1027,7 @@ fn stashed_free(r: Run, s: State, x: integer, old: vector<Pt>, bound: Val) {
   next_s: vector<SInfo> = [];
   for info in s.stores {
     ni = info;
-    forget_holder(ni, tmp);
+    _ = forget_holder(ni, tmp);
     ni.ended = iset_rem(ni.ended, tmp);
     next_s += [ni];
   }
@@ -1697,6 +1699,7 @@ fn shapes_shadow(r: Run, body: ir::Node, body_nid: integer, st: State) -> Shapes
   for at in 0..len(sub.site_of) {
     site = sub.site_of[at]!;
     if site >= 0 && r.site_of[at]! < 0 && site >= len(r.sites) {
+      #ends "inherited"
       while len(r.sites) < site {
         r.sites += [SiteRec {
           origin_kind: OR_NONE,
@@ -2409,7 +2412,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
           next_s: vector<SInfo> = [];
           for info in s.stores {
             ni = info;
-            forget_holder(ni, w);
+            _ = forget_holder(ni, w);
             ni.ended = iset_rem(ni.ended, w);
             next_s += [ni];
           }

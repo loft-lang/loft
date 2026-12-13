@@ -3,4 +3,4 @@
 // @PLN236 P17 probe — closures and function values (p17-closures.md).
 // (L-CapWrite) on a text: a closure that appends to an outer log.
 // EXPECT: ab 2
-fn main() { log = ""; add = fn(s: text) -> integer { log += s; len(log) }; add("a"); n = add("b"); println("{log} {n}"); }
+fn main() { log = ""; add = fn(s: text) -> integer { log += s; len(log) }; _ = add("a"); n = add("b"); println("{log} {n}"); }

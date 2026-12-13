@@ -24,7 +24,7 @@
 
 fn main() {
   name = "test_loft_buffered_read.bin";
-  delete(name);
+  _ = delete(name);
   {
     f = file(name);
     f#format = LittleEndian;
@@ -53,5 +53,5 @@ fn main() {
     last = f#read as u8;
     assert(last == 221 && f#after == 70000, "the last byte: {last} at {f#after}");
   }
-  delete(name);
+  _ = delete(name);
 }

@@ -54,6 +54,7 @@ fn main() {
   idle = 0;
   done = false;
 
+  #ends "inherited"
   while!done {
     raw = h.try_recv();
     if raw == null {

@@ -8,5 +8,5 @@
 fn show<T>(v: T) -> text { "{v}" }             // refused, and says why
 
 fn refused() {
-  show(42);
+  _ = show(42);
 }

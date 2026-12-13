@@ -78,7 +78,9 @@ The runner:
    `LOFT_TEST_RECOMPILE=1` recompiles per test instead (an A/B switch); a `LOFT_LOG` dump
    always does.
 5. Reports per-file and per-directory summaries.
-6. Exits with code 0 if all tests pass, 1 if any fail.
+6. Exits 0 when every test passes; otherwise with the highest-ranked outcome of the run
+   (@C200): 3 when a file was refused (an error in it), 4 when one was refused only by
+   denied warnings, 1 when tests ran and failed.  `loft --help` lists the codes.
 
 ### Native mode (`--tests --native`)
 

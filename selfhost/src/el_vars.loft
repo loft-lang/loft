@@ -31,6 +31,14 @@ pub struct LoopCount {
   pub n: integer
 }
 
+// `@FR-F-Bound` — a `#bound` loop's round check, waiting for the body block `body` (a syntax
+// node) to open (`el_ex_assign::parse_block`); keyed by the node, so a marked loop inside
+// another's header keeps its own.
+pub struct LoopRound {
+  pub body: integer,
+  pub code: ir::Node,
+}
+
 // One `create_unique` name's count, its own element type for the same reason as `LoopCount`.
 pub struct UniqueCount {
   pub name: text,
@@ -198,6 +206,10 @@ pub struct Vars {
   pub slice_node: integer = -1,
   // Destructured loop binders (`for (a, b) in …`) waiting for the loop body's block to open.
   pub pending_loop_binders: vector<integer> = [],
+  // `@FR-F-Bound` — the round checks of `#bound` loops whose body has not opened yet, and the
+  // statements the last one reads before its loop.
+  pub rounds: vector<LoopRound> = [],
+  pub bound_before: vector<ir::Node> = [],
   // `Function::unique`: the counters `create_unique` names `_<name>_<n>` locals by, one per
   // name, per pass
   pub unique: hash<UniqueCount[name]>,
@@ -363,6 +375,13 @@ pub struct Vars {
   // `Function::set_annotated`: the locals declared with a written `: τ` — this pass's
   // declarations, which precede any assignment the mark is read at
   pub annotated: vector<integer>,
+  // Set by `tuple_get` when the tuple it reads a member of is an element that may be absent
+  // (`v[i]` by an index loft cannot prove), so the member is answered `τ?` (`@FR-T-Absent`).
+  pub absent_member: boolean,
+  // `Variable::nullable_line`: the line of the bind that first gave a local a `τ?` type, kept
+  // as pairs (local, line) — what `local_cure` names as the place to make the value non-null.
+  pub null_line_vars: vector<integer>,
+  pub null_line_at: vector<integer>,
   // `Function::rebind_orig`: each rebound heap parameter, by number, and the entry witness
   // that holds the caller's store (`ensure_rebind_witness`), pairwise
   pub rebind_params: vector<integer>,
@@ -809,6 +828,24 @@ fn made_kind(name: text, kind: NameKind, user_named: boolean) -> boolean {
   }
 }
 
+// `spelled` for a table carried from the pass before (`take_over`, `load`): a variable made then,
+// or bound by a made name, is one whose `made` follows `user_named` — Rust's `made_var` asks
+// it of the kind, which every pass keeps, so pass 2 marking a pass-1 `_` slot as the program's
+// clears its `made` here as it does there.
+fn respell(v: Vars, names: vector<ir::NameNr>) {
+  v.spelled = [];
+  for x in v.vars {
+    if x.made {
+      v.spelled += [x#index];
+    }
+  }
+  for n in names {
+    if n.made && !v.spelled.contains(n.nr) {
+      v.spelled += [n.nr];
+    }
+  }
+}
+
 // A made variable's `made` asked again after its `user_named` changed.
 fn sync_made(v: Vars, nr: integer) {
   if v.spelled.contains(nr) {
@@ -1116,6 +1153,9 @@ pub fn is_compiler_generated(v: Vars, nr: integer) -> boolean {
 // that names it.
 pub fn change_var_type(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean {
   was = tp(v, nr);
+  if nr >= 0 && nr < len(v.vars) && (t is TyOptional) {
+    note_nullable_line(v, nr, el::pos_at(e, if e.at >= 0 { e.at } else { 0 }).line);
+  }
   ok = change_var_type_core(e, v, nr, t);
   if !ok {
     v.retype_var = nr;
@@ -1123,6 +1163,24 @@ pub fn change_var_type(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean
     v.retype_to = [t];
   }
   ok
+}
+
+// `Function::note_nullable_line`: the first such line is kept.
+pub fn note_nullable_line(v: Vars, nr: integer, line: integer) {
+  if !v.null_line_vars.contains(nr) {
+    v.null_line_vars += [nr];
+    v.null_line_at += [line];
+  }
+}
+
+// `Function::nullable_line`: 0 when no bind gave the local a nullable value.
+pub fn nullable_line(v: Vars, nr: integer) -> integer {
+  for x in v.null_line_vars {
+    if x == nr {
+      return v.null_line_at[x#index] ?? 0;
+    }
+  }
+  0
 }
 
 #long "inherited"
@@ -1373,6 +1431,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   for n in kept.names {
     bind(v, n.name, kind_of(n.made), n.nr);
   }
+  respell(v, kept.names);
   v.work_text = 0;
   v.work_texts = [];
   v.built = [];
@@ -1882,6 +1941,7 @@ pub fn load(f: ir::Function) -> Vars {
     }
   }
   v.inline_refs = f.inline_refs;
+  respell(v, f.names);
   v
 }
 

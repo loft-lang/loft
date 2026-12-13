@@ -919,7 +919,9 @@ passes too, and leaves the list (`--write`).  Suite chapters run directly throug
 self-hosted CLI wrapper (`selfhost/bench/lil_loft.py`):
 `loft-suite run --loft selfhost/bench/lil_loft.py --mode both-c`.  The holdouts that predate
 the rule live in `selfhost/bench/loft_in_loft.fails.tsv`, enforced as a shrink-only ceiling by
-`tests/doc_hygiene.rs`.
+`tests/doc_hygiene.rs`.  The Rust ORACLE both halves are compared with is `target/release/loft`
+unless `--loft <binary>` names another: after a front-end change, pass the binary that has it
+(`--loft target/debug/loft`), or a new diagnostic or check reads as a self-host defect.
 
 **What the port cites is held against the Rust it answers for** (@PLN246):
 `scripts/port_citations.py check` (the same hygiene test runs it) reads one register per Rust

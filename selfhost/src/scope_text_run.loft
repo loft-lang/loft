@@ -202,6 +202,7 @@ fn parse_run(v: ir::Node, cx: Cx) -> Run? {
 fn declaration(ops: vector<ir::Node>, j: integer, t: integer, cx: Cx) -> Decl? {
   before: vector<integer> = [];
   k = j - 1;
+  #ends "inherited"
   while k >= 0 && len(before) < 3 {
     if is_sig(ops[k]!) {
       before += [k];
@@ -310,6 +311,7 @@ fn read_after(ops: vector<ir::Node>, j: integer, run: Run, vdb: integer, cx: Cx)
   protected: vector<integer> = [run.t, run.v, vdb];
   collect_guard_vars(run.guard, protected);
   k = j + 1;
+  #ends "inherited"
   while k < len(ops) {
     op = ops[k]!;
     if holds_read(op, run.t, cx) {

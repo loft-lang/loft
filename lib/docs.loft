@@ -16,7 +16,7 @@ pub fn convert(dir: text, into: text) {
   l.set_keywords(["for", "in", "if", "else", "fn", "pub", "use", "struct", "enum", "match", "and", "or"]);
   // `write` does not create a missing directory — it reports and skips — so the output
   // directory is made first.
-  mkdir_all(into);
+  assert(mkdir_all(into).ok(), "cannot make {into}");
   for f in file(dir).files() {
     // `files()` returns DIRECTORIES as well, and `.loft/` — the build cache loft writes
     // beside whatever it runs — ends with the very suffix being matched, so the name
@@ -27,9 +27,9 @@ pub fn convert(dir: text, into: text) {
       i = into + f.path[slash..- 5] + ".html";
       l.parse_string(n, f.content() ?? "");
       to = file(i);
-      to.write("<html><body>\n");
-      to.write("<h1>{n}</h1>\n");
-      to.write("</body></html>\n");
+      assert(to.write("<html><body>\n").ok(), "cannot write {i}");
+      _ = to.write("<h1>{n}</h1>\n");
+      _ = to.write("</body></html>\n");
     }
   }
 }

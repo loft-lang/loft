@@ -7,7 +7,7 @@
 use graphics;
 
 fn main() {
-  graphics::gl_create_window(320, 480, "loft text");
+  _ = graphics::gl_create_window(320, 480, "loft text");
   font = graphics::gl_load_font("/data/local/tmp/font.ttf");
   painter = graphics::create_painter_2d(320.0, 480.0);
   tex = graphics::create_text_texture(font, "LOFT", 72.0, graphics::rgb(255, 255, 255));

@@ -48,6 +48,7 @@ fn variants(g: text) -> sorted<Word[key]> {
   names = set([]);
   n = g.size();
   i = 0;
+  #ends "i reaches n"
   while i < n {
     at = g[i..n].find("::");
     if at == null { break; }
@@ -60,6 +61,7 @@ fn variants(g: text) -> sorted<Word[key]> {
     b = g.byte_at(start);
     if b >= 48 && b <= 57 { continue; }
     e = start;
+    #ends "the word or the text runs out"
     while e < n && is_word(g.byte_at(e)) { e += 1; }
     if e > start { names.put(g[start..e]); i = e; }
   }
@@ -73,11 +75,13 @@ fn scan_group(src: text, from: integer) -> vector<integer> {
   n = src.size();
   i = from;
   chars = 0;
+  #ends "i reaches n"
   while i < n {
     b = src.byte_at(i);
     if b == 59 { return [-1, -1]; }
     if b == 41 {
       j = i + 1;
+      #ends "the blanks or the text run out"
       while j < n && is_space(src.byte_at(j)) { j += 1; }
       if j >= n { return [i, n]; }
       d = src.byte_at(j);
@@ -105,12 +109,14 @@ fn collect(root: text, min_len: integer, sites: Sites) {
     n = src.size();
     pos = 0;
     line = 1;
+    #ends "pos reaches n"
     while pos < n {
       at = src[pos..n].find("matches!");
       if at == null { break; }
       start = pos + (at ?? 0);
       line += newlines(src[pos..start]);
       i = start + 8;
+      #ends "the blanks or the text run out"
       while i < n && is_space(src.byte_at(i)) { i += 1; }
       if i >= n || src.byte_at(i) != 40 { pos = start + 1; continue; }
       r = scan_group(src, i + 1);

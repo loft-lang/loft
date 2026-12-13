@@ -50,7 +50,7 @@ impl Parser {
         let addr_taken = address_taken_defs(&self.data);
         let n_defs = self.data.definitions.len() as u32;
         for d in 0..n_defs {
-            crate::data::checkpoint_def("parse/work-buffers", &self.data, d);
+            crate::data::checkpoint_def("parse/work-buffers/promote", &self.data, d);
             if self.work_buffer_def_decline(d, &addr_taken).is_some() {
                 continue;
             }
@@ -67,7 +67,7 @@ impl Parser {
             let graph = static_calls(&self.data);
             let again = super::result_buffer::runs_again(&self.data, &graph);
             for d in 0..n_defs {
-                crate::data::checkpoint_def("parse/work-buffers", &self.data, d);
+                crate::data::checkpoint_def("parse/work-buffers/result-refs", &self.data, d);
                 if self.work_buffer_def_decline(d, &addr_taken).is_some() {
                     continue;
                 }
@@ -88,12 +88,23 @@ impl Parser {
         // going — every promotion there gains the callee a parameter and the caller a fresh
         // ref for it — so that is declined; the round cap bounds anything the cycle test
         // misses, and stopping after any patch leaves every buffer minted by its caller.
+        //
+        // The first round reads every definition: a ref an earlier entry's patch minted in
+        // this data is a candidate too.  A later round reads only the definitions the last
+        // patch changed.  Only a patch mints a work-ref, and whether one is admitted
+        // (`admit_work_ref`) reads its own definition's code and variables, the callee's
+        // attribute at the argument's position and the static call graph: none of these
+        // changes for a definition no patch touched, so it would answer as it did the round
+        // before.  Each round goes in definition order.
         const MAX_ROUNDS: usize = 16;
         let calls = calls.unwrap_or_else(|| static_calls(&self.data));
-        for _ in 0..MAX_ROUNDS {
+        let mut patched: HashSet<u32> = (0..n_defs).collect();
+        for round in 0..MAX_ROUNDS {
+            let mut worklist: Vec<u32> = patched.into_iter().collect();
+            worklist.sort_unstable();
             let mut next = HashSet::new();
-            for d in 0..n_defs {
-                crate::data::checkpoint_def("parse/work-buffers", &self.data, d);
+            for &d in &worklist {
+                crate::data::checkpoint_def("parse/work-buffers/onward", &self.data, d);
                 if self.work_buffer_def_decline(d, &addr_taken).is_some() {
                     continue;
                 }
@@ -101,11 +112,18 @@ impl Parser {
                     next.insert(d);
                 }
             }
+            if crate::keys::trace_work_buffer() {
+                eprintln!(
+                    "[work-buffer] transitive round {round}: {} definition(s) read, {} promoted onward",
+                    worklist.len(),
+                    next.len()
+                );
+            }
             if next.is_empty() {
                 return;
             }
             self.work_buffer_promoted.extend(next);
-            self.patch_work_buffer_callers();
+            patched = self.patch_work_buffer_callers();
         }
         if crate::keys::trace_work_buffer() {
             eprintln!(
@@ -522,8 +540,10 @@ impl Parser {
     /// declares — `add_defaults`' vector arm mints the per-site work-ref, exactly as it does
     /// for a return buffer — and each buffer minted here gets the top-level null-init the
     /// parser's preamble would have given it.
-    fn patch_work_buffer_callers(&mut self) {
+    /// Answers the definitions it patched.
+    fn patch_work_buffer_callers(&mut self) -> HashSet<u32> {
         let promoted = self.work_buffer_promoted.clone();
+        let mut patched = HashSet::new();
         // The pool persists across rounds: a later round's new call sites in a frame take the
         // buffers its earlier rounds minted (or forwarded, once promoted onward).
         let mut pool = std::mem::take(&mut self.work_buffer_pool_kept);
@@ -531,13 +551,14 @@ impl Parser {
             pool.clear();
         }
         for c in 0..self.data.definitions.len() as u32 {
-            crate::data::checkpoint_def("parse/work-buffers", &self.data, c);
+            crate::data::checkpoint_def("parse/work-buffers/patch-callers", &self.data, c);
             let calls_promoted = self.data.def(c).code.any_node(&mut |v| {
                 matches!(v, Value::Call(d, args) if promoted.contains(d) && args.len() < self.data.attributes(*d))
             });
             if !calls_promoted {
                 continue;
             }
+            patched.insert(c);
             let saved_ctx = self.context;
             std::mem::swap(
                 &mut self.vars,
@@ -573,6 +594,7 @@ impl Parser {
             self.context = saved_ctx;
         }
         self.work_buffer_pool_kept = pool;
+        patched
     }
 }
 

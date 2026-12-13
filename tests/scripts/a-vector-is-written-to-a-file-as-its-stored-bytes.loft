@@ -23,7 +23,7 @@ struct P { a: i32, b: u16 }
 
 fn main() {
   name = "test_loft_vector_slice.bin";
-  delete(name);
+  _ = delete(name);
   sv: vector<single> = [1.5f, -2.25f, 1024.0f];
   iv: vector<i32> = [0x01020304 as i32, -2 as i32, 7 as i32];
   fv: vector<float> = [3.5, -0.125];
@@ -56,7 +56,7 @@ fn main() {
     assert(n0 == 7 && n1 == -1, "integers: {n0} {n1}");
     assert(f#size == 60, "file length: {f#size}");
   }
-  delete(name);
+  _ = delete(name);
 
   // Big-endian: the walk, byte order swapped per element.
   {
@@ -71,7 +71,7 @@ fn main() {
     assert(c0 == 1 && c1 == 2 && c2 == 3 && c3 == 4, "big-endian i32 bytes: {c0} {c1} {c2} {c3}");
     assert(f#size == 12, "big-endian file length: {f#size}");
   }
-  delete(name);
+  _ = delete(name);
 
   // Types the copy must not take: an offset-stored u16 and a record.
   uv: vector<u16> = [1 as u16, 65535 as u16];
@@ -95,5 +95,5 @@ fn main() {
     assert(o0 == 0.5f, "one single: {o0}");
     assert(f#size == 4 + 6 + 4, "mixed file length: {f#size}");
   }
-  delete(name);
+  _ = delete(name);
 }

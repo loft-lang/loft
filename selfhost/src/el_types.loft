@@ -967,7 +967,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         ts += [mt!];
       }
       // A member not resolved yet defers the registration to the second pass (-1).
-      tuple_def(e, ts, el::pos_at(e, closing_paren(e, at) + 1));
+      _ = tuple_def(e, ts, el::pos_at(e, closing_paren(e, at) + 1));
       ir::TyTuple { elems: ts }
     },
     // `fn(T, …) -> R`: the argument types, a `const` one's bit in `consts` (`ConstParams`), and
@@ -2070,7 +2070,7 @@ fn copy_instance_field(e: el::El, d: integer, field: ir::Attribute, bindings: ve
   f = ir::Attribute { ..field };
   tp = close_open(e, f.typedef[0] ?? ir::TyVoid, bindings);
   for s in tuples_in(tp) {
-    tuple_def(e, s, el::def(e, d).position);
+    _ = tuple_def(e, s, el::def(e, d).position);
   }
   a = el::attribute(f.name, tp);
   a.mutable = f.mutable;

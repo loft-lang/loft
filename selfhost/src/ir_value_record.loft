@@ -51,6 +51,7 @@ fn add_copy(b: ir::Bundle, d: integer, suffix: text, why: text) -> integer {
   base = b.data.definitions[d]!.name;
   name = "{base}_{suffix}";
   n = 1;
+  #ends "inherited"
   while def_named(b, name) {
     n += 1;
     name = "{base}_{suffix}{n}";
@@ -302,10 +303,12 @@ fn lendable_params(b: ir::Bundle) -> vector<integer> {
       }
     }
   }
+  #ends "inherited"
   while true {
     before = len(out);
     kept: vector<integer> = [];
     i = 0;
+    #ends "inherited"
     while i + 2 < len(out) {
       d = out[i]!;
       def = b.data.definitions[d]!;
@@ -404,10 +407,11 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     }
   }
   // ADMISSION, a fixpoint that only removes.
+  #ends "inherited"
   while true {
     v = ir_vr_plan::Verdict { bad_fns: [], bad_params: [], called: [], owed: [] };
     for f in functions {
-      ir_vr_plan::plan_into(b, w, vr, f, has_cand(w, f), v);
+      _ = ir_vr_plan::plan_into(b, w, vr, f, has_cand(w, f), v);
     }
     for c in w.cands {
       if !scope_fn::has(v.called, c.d) {
@@ -415,6 +419,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
       }
     }
     i = 0;
+    #ends "inherited"
     while i + 2 < len(w.params) {
       if !scope_fn::has(v.called, w.params[i]!) {
         v.bad_params += [w.params[i]!, w.params[i + 1]!];
@@ -427,6 +432,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     w.cands = [for c in w.cands if !scope_fn::has(v.bad_fns, c.d) { c }];
     kept: vector<integer> = [];
     i = 0;
+    #ends "inherited"
     while i + 2 < len(w.params) {
       if !pair_in(v.bad_params, w.params[i]!, w.params[i + 1]!) {
         kept += [w.params[i]!, w.params[i + 1]!, w.params[i + 2]!];
@@ -442,6 +448,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   twinned: vector<integer> = [];
   plans: vector<Planned> = [];
   twin_plans: vector<Planned> = [];
+  #ends "inherited"
   while true {
     plans = [];
     twin_plans = [];
@@ -470,6 +477,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     twins += [d, t];
     ps = [for x in w.params { x }];
     i = 0;
+    #ends "inherited"
     while i + 2 < len(ps) {
       if ps[i]! == d {
         w.params += [t, ps[i + 1]!, ps[i + 2]!];
@@ -478,6 +486,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     }
     ls = [for x in w.lendable { x }];
     i = 0;
+    #ends "inherited"
     while i + 2 < len(ls) {
       if ls[i]! == d {
         w.lendable += [t, ls[i + 1]!, ls[i + 2]!];
@@ -517,6 +526,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
 
 fn pair_in(v: vector<integer>, a: integer, b2: integer) -> boolean {
   i = 0;
+  #ends "inherited"
   while i + 1 < len(v) {
     if v[i]! == a && v[i + 1]! == b2 {
       return true;

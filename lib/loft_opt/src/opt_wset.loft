@@ -255,7 +255,7 @@ fn is_mint(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir::Node>)
   path = "";
   root = -1;
   vtp = 0;
-  opt_push::mint_target(b, d, name, args, path, root, vtp);
+  _ = opt_push::mint_target(b, d, name, args, path, root, vtp);
   path != ""
 }
 

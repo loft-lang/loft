@@ -55,6 +55,7 @@ make ci                                  # the full local gate; on a loaded box 
 make after-join / make after-fix         # only the steps a join / a fix calls for (--dry-run = the plan)
 make suite ARGS="@FR-B-Copy --mode both-c"  # the language suite: a new .loft test is a CELL there (TESTING.md)
 make falsify GUARD=<guard.loft>          # does the guard FAIL on the build it catches? (GUARDS.md)
+make lil-diff P=prog.loft                # loft in loft against Rust: every debug output, earliest difference first
 make work                                # the open issues to pick up;  ./scripts/idx tag:@P259 to look a ref up
 scripts/join.py run [SRC …]              # join sibling branches (JOINING.md)
 ```
@@ -275,6 +276,14 @@ signal you haven't earned it:**
    case three decay while you work case one.
 8. **A new case found = a new probe, always** — the suite is the only thing that remembers.
 
+**A loft-in-loft failure is debugged layer by layer against Rust (owner):** `make lil-diff
+P=prog.loft` runs every debug output both implementations give for the program and lists them in
+pipeline order; start at the EARLIEST layer that differs, never at the symptom (the bytecode
+writer's `stopped: …` is usually layers after the cause), and first check the `loft` binary is
+this tree's current build — a stale one fails every program alike
+([DEBUG_LOFT_IN_LOFT.md](doc/claude/DEBUG_LOFT_IN_LOFT.md)).  Driving its score down is the
+parity work: every Rust debug output wants a loft-in-loft twin with the same text.
+
 Full flow: [DEBUG.md](doc/claude/DEBUG.md), [plans/_INVESTIGATION_TEMPLATE.md](doc/claude/plans/_INVESTIGATION_TEMPLATE.md),
 the rules: [formal/README.md](doc/claude/formal/README.md) § When to reach for this doc.
 
@@ -360,7 +369,7 @@ either states is a claim: run the guard or repro it cites before repeating it ·
 [INTERFACES.md](doc/claude/INTERFACES.md) traits/generics · [TUPLES.md](doc/claude/TUPLES.md) ·
 [COROUTINE.md](doc/claude/COROUTINE.md) · [INCONSISTENCIES.md](doc/claude/INCONSISTENCIES.md) ·
 [SUBJECTS.md](doc/claude/SUBJECTS.md) the axes loft chose on, each rationale and how it is verified ·
-`tests/comparisons/*.loft` the comparison pages as programs · [VS_RUST.md](doc/claude/VS_RUST.md) where loft stands against Rust, each claim with its check · [bars/](doc/claude/bars/README.md):
+`tests/comparisons/*.loft` the comparison pages as programs · [VS_RUST.md](doc/claude/VS_RUST.md) where loft stands against Rust, each claim with its check · [CERT_C.md](doc/claude/CERT_C.md) the CERT C rules that still bind loft code, and what checks each · [bars/](doc/claude/bars/README.md):
 [OCAML_BAR.md](doc/claude/bars/OCAML_BAR.md) / [LUA_BAR.md](doc/claude/bars/LUA_BAR.md) expressiveness probes (reports).
 
 **Compiler / internals:** [COMPILER.md](doc/claude/COMPILER.md) · [INTERMEDIATE.md](doc/claude/INTERMEDIATE.md) IR/opcodes ·
@@ -386,7 +395,8 @@ Networked runs: `LOFT_NET_PROFILE` (PERFORMANCE.md § LOFT_NET_PROFILE).
 [RUNNING_TESTS.md](doc/claude/RUNNING_TESTS.md) · [GUARDS.md](doc/claude/GUARDS.md) `make falsify` ·
 [SLOT_MATRIX.md](doc/claude/SLOT_MATRIX.md) every operand position with every form of expression, generated ·
 [RUN_BOUNDS.md](doc/claude/RUN_BOUNDS.md) · [TEST_ENVIRONMENTS.md](doc/claude/TEST_ENVIRONMENTS.md) ·
-[LOFT_TEST.md](doc/claude/LOFT_TEST.md) · [DEBUG.md](doc/claude/DEBUG.md) · [CAVEATS.md](doc/claude/CAVEATS.md) · bisect switches:
+[LOFT_TEST.md](doc/claude/LOFT_TEST.md) · [DEBUG.md](doc/claude/DEBUG.md) ·
+[DEBUG_LOFT_IN_LOFT.md](doc/claude/DEBUG_LOFT_IN_LOFT.md) loft in loft against Rust · [CAVEATS.md](doc/claude/CAVEATS.md) · bisect switches:
 [NATIVE_SWITCHES.md](doc/claude/NATIVE_SWITCHES.md) / [BOTH_BACKEND_SWITCHES.md](doc/claude/BOTH_BACKEND_SWITCHES.md) ·
 [PROFILING.md](doc/claude/PROFILING.md) · [PERFORMANCE.md](doc/claude/PERFORMANCE.md) / [PROFILE_ORACLE.md](doc/claude/PROFILE_ORACLE.md) ·
 [REWRITE_REASONS.md](doc/claude/REWRITE_REASONS.md) which rewrites say why, and what is owed ·

@@ -75,6 +75,7 @@ fn every_selfhost_test_file_has_its_test() {
 /// program with `fn twice` and `fn main`, and a file that is no image) and every kernel of
 /// `selfhost/kernels/`.
 fn selfhost_file_passes(file: &str) {
+    warm_libraries();
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
     let _ = fa::remove_dir_all(&tmp);
     fa::create_dir_all(&tmp).expect("scratch");
@@ -101,34 +102,15 @@ fn selfhost_file_passes(file: &str) {
         String::from_utf8_lossy(&emitted.stderr)
     );
 
-    let kernels = tmp.join("kernels");
-    fa::create_dir_all(&kernels).expect("kernel images");
-    // Only the kernels: a run beside them leaves a `.loft/` cache directory there.
-    let sources: Vec<(PathBuf, String)> = fa::read_dir(root().join("selfhost/kernels"))
-        .expect("selfhost/kernels")
-        .into_iter()
-        .map(|entry| entry.os_spelling())
-        .filter(|source| fa::extension(source).as_deref() == Some("loft"))
-        .filter_map(|source| fa::file_stem(&source).map(|stem| (source, stem)))
-        .collect();
-    // Four `loft` runs a kernel, each independent of every other kernel's: run the kernels side
-    // by side.  In a row they were the test's whole time (309 s on the Windows runner, past the
-    // duration gate's 300 s).
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 8));
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some((source, stem)) = sources.get(i) else {
-                        break;
-                    };
-                    emit_kernel(source, stem, &kernels);
-                }
-            });
-        }
-    });
+    // The kernel images, only for a file that reads them: emitting them is most of the cost.
+    let reads_kernels = fa::read_to_string(root().join("selfhost/tests").join(file))
+        .expect("the test file")
+        .contains("LOFT_SELFHOST_KERNELS");
+    let kernels = if reads_kernels {
+        kernel_images()
+    } else {
+        tmp.join("no-kernels")
+    };
 
     let tested = loft::platform::process::harness_command(loft())
         .arg("test")
@@ -152,6 +134,124 @@ fn selfhost_file_passes(file: &str) {
 
 /// One kernel's artefacts in `kernels`: its image, the Rust compiler's bytecode, the Rust
 /// interpreter's frame, and the C generator's type table and default images.
+/// The `loft` binary's identity, for keying what it builds: its path, length and time.
+fn binary_key(h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    let bin = loft();
+    bin.hash(h);
+    fa::metadata(&bin).map(|m| m.len()).ok().hash(h);
+    fa::modified(&bin).ok().hash(h);
+}
+
+/// `dir`, built by `build` once for every test of this file that asks: a cross-process lock lets
+/// one test build it while the others wait, and a `READY` mark says it is whole.
+fn built_once(dir: PathBuf, build: impl FnOnce(&std::path::Path)) -> PathBuf {
+    let lock = fa::open_with(
+        fa::with_extension(&dir, "lock"),
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false),
+    )
+    .expect("a shared directory's lock");
+    lock.lock().expect("take a shared directory's lock");
+    if !fa::exists(dir.join("READY")) {
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(&dir).expect("a shared directory");
+        build(&dir);
+        fa::write(dir.join("READY"), b"").expect("a shared directory's mark");
+    }
+    let _ = lock.unlock();
+    dir
+}
+
+/// The libraries the selfhost tests use, compiled once before any test's `loft test` starts its
+/// 120 s bound.  The first compile after a new `loft` binary pays for what later runs reuse (the
+/// package's native shim, the caches keyed by the binary): about 18 s here, several times that on
+/// a slower runner, and paid inside whichever test came first, or waited for inside the others.
+fn warm_libraries() {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    binary_key(&mut h);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("selfhost-warm-{:016x}", h.finish()));
+    built_once(dir, |dir| {
+        let warm = dir.join("warm.loft");
+        fa::write(
+            &warm,
+            "use loft_ir;\nuse loft_opt;\nuse loft_bgen;\nuse loft_vm;\nuse loft_cgen;\nuse crt;\n\nfn main() {}\n",
+        )
+        .expect("the warm-up program");
+        let checked = loft::platform::process::harness_command(loft())
+            .arg("--lib")
+            .arg(root().join("lib"))
+            .arg("--lib")
+            .arg(root().join("selfhost"))
+            .arg("--check")
+            .arg(&warm)
+            .current_dir(root().join("selfhost"))
+            .output()
+            .expect("run loft --check");
+        assert!(
+            checked.status.success(),
+            "the selfhost libraries: {}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+    });
+}
+
+/// The images of every kernel of `selfhost/kernels/` (`emit_kernel`), emitted once for all the
+/// tests of this file that read them (`built_once`), in a directory keyed by the `loft` binary
+/// and by the sources an image is made from (the kernels and the standard library).  Each test
+/// emitting its own set ran the same 35 kernels five ways ten times over, side by side, which
+/// is what put the slower files past their deadline on a four-core runner.
+fn kernel_images() -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    binary_key(&mut h);
+    for dir in ["selfhost/kernels", "default"] {
+        let mut files: Vec<PathBuf> = fa::read_dir(root().join(dir))
+            .expect(dir)
+            .into_iter()
+            .map(|entry| entry.os_spelling())
+            .filter(|f| fa::extension(f).as_deref() == Some("loft"))
+            .collect();
+        files.sort();
+        for f in files {
+            f.hash(&mut h);
+            fa::read(&f).ok().hash(&mut h);
+        }
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("selfhost-kernels-{:016x}", h.finish()));
+    built_once(dir, |dir| {
+        // Only the kernels: a run beside them leaves a `.loft/` cache directory there.
+        let sources: Vec<(PathBuf, String)> = fa::read_dir(root().join("selfhost/kernels"))
+            .expect("selfhost/kernels")
+            .into_iter()
+            .map(|entry| entry.os_spelling())
+            .filter(|source| fa::extension(source).as_deref() == Some("loft"))
+            .filter_map(|source| fa::file_stem(&source).map(|stem| (source, stem)))
+            .collect();
+        // Five `loft` runs a kernel, each independent of every other kernel's: side by side.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 8));
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((source, stem)) = sources.get(i) else {
+                            break;
+                        };
+                        emit_kernel(source, stem, dir);
+                    }
+                });
+            }
+        });
+    })
+}
+
 fn emit_kernel(source: &std::path::Path, stem: &str, kernels: &std::path::Path) {
     let emitted = loft::platform::process::harness_command(loft())
         .arg("--emit-image")

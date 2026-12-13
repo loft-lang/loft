@@ -28,6 +28,7 @@ fn keys_wanted() -> vector<text> {
   i = 0;
   // Spread across the key space: adjacent keys share a page, so a clustered
   // selection would fit one page and measure nothing.
+  #ends "inherited"
   while i < 24 { ks += ["asset/{i * 97}/blob"]; i += 1 }
   // One key the pack does not hold — an absent key must be SKIPPED, not counted
   // and not an error.
@@ -49,6 +50,7 @@ fn main() {
   if mode == "write" {
     src: hash<Blob1064[bkey]> = [];
     i = 0;
+    #ends "inherited"
     while i < 4000 {
       src += [Blob1064 { bkey: "asset/{i}/blob", payload: "payload-{i}-padded-padded-padded-to-give-it-real-size" }];
       i += 1;

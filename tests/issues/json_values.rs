@@ -922,7 +922,7 @@ fn run() -> integer {
     inbox.users[0].age
 }"
     )
-    .expr("run()")
+    .expr("_ = run()")
     .result(Value::Null);
 }
 

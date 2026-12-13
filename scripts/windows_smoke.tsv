@@ -90,11 +90,16 @@ doc/claude/plans/238-dense-inline-hash/probes/tagvar.py	--help
 doc/claude/plans/239-runtime-lifetime-removal/probes/p5_gate_baseline.py	--help
 doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_run.sh	--help
 doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_table.py	--help
+doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/loop_mark_sweep.py	--help
 doc/claude/plans/246-port-rule-citations/probes/port_cites.py	--help
+doc/claude/plans/249-per-file-compile/probes/gen_program.py	--help
+doc/claude/plans/249-per-file-compile/probes/splitdiff.py	--help
+doc/claude/plans/249-per-file-compile/probes/table_once.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help
 scripts/after.py	--help
+scripts/analyze_listing.py	--help
 scripts/android_guards.py	--help
 scripts/audit-stale-plans.sh	--help
 scripts/bind_census.py	--help
@@ -232,6 +237,7 @@ selfhost/bench/cgen_survey.py	--help
 selfhost/bench/fill_speed.sh	--help
 selfhost/bench/holdout_worklist.py	--help
 selfhost/bench/lil_check.py	--help
+selfhost/bench/lil_diff.py	--help
 selfhost/bench/lil_front_driver.py	--help
 selfhost/bench/lil_loft.py	--help
 selfhost/bench/measure.py	--help

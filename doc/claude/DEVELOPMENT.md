@@ -190,15 +190,10 @@ waits on them, and none touches their trees):
    Windows step), not with a full gate.  A probe that cannot fail proves nothing: check that
    its filter selects the test.
 6. **Open the PR** on the joined branch, current on `origin/main` (CLAUDE.md § Branch policy
-   rule 6), and arm `gh pr merge --auto --squash`.  **The PR text is written for someone reading
-   it a year later with nothing else** (owner): what a program does differently after the PR —
-   a wrong answer it fixes, a feature it adds, a refusal it widens, a contract it breaks — each
-   in one plain sentence with its durable link (`#N`, `@C<n>`), then the `Fixes #N` lines.
-   The text may elaborate on the benefit, as long as it is what a loft programmer gains (what
-   now works, what is faster, which mistake is now caught), not the way we got there.
-   How the PR came to be — agents and branches, plan phase ids, the
-   joining, the checks run, open questions, what was left for later — generally stays out.  A check's output the process
-   asks for, such as step 4's census, goes in a comment.  Then dispatch the PR-head nightly
+   rule 6), and arm `gh pr merge --auto --squash`.  Its title and text follow
+   [§ Writing the PR text](#writing-the-pr-text): what is IN the change, for a reader who
+   inspects it later, never the state of our work on it.  A check's output the process asks
+   for, such as step 4's census, goes in a comment.  Then dispatch the PR-head nightly
    (§ The PR-head nightly below), so its reds join run 1's.  **Then clear the runner queue for
    it** (owner): list the repository's queued and running runs (`gh run list -s queued` and
    `-s in_progress`) and cancel each one that only competes with the PR — a second run of one
@@ -269,6 +264,68 @@ auto-merge from landing the PR: its fix stays on the next branch and goes with t
 as does any fix left there at the merge: fixed, just not on `main` yet.  The same holds when
 the FIRST run already has every required check green, which is rare: auto-merge lands it
 then, and the discovery fixes wait on the next branch the same way, at most a day.
+
+### Writing the PR text
+
+A PR's title and text are read later by someone inspecting the change — from `git blame`, from
+a release's notes, from an issue that links it — who has the code and nothing of the session
+that made it (owner).  A squash merge makes the **title** the subject of the commit on `main`
+(`… (#N)`); the commit's body is the branch's commit messages, and the PR's text is reached
+through that number.  So both describe **what is in the change**, never the state of our work
+on it.
+
+**In:**
+
+- **What a program does differently after it**, one area per paragraph, each led by a bold
+  phrase: a wrong answer fixed, a feature added, a refusal widened or narrowed, a diagnostic
+  added, something faster.  Plain sentences from the loft programmer's side; the benefit may be
+  spelled out as what the programmer gains.
+- **A contract it changes on purpose**, said as such, with what a program written before it
+  now meets (`freeze:broken`, `.github/LABELS.md`).
+- **Where a reader inspects it:** the rule or decision it implements (`@FR-…`, `@C<n>`), the doc
+  that states the behaviour, the guard in the change that holds it (a suite cell, a test), and
+  the switch that turns a new rewrite off.  These are part of the change.
+- **The links:** `#N` for an issue, then the `Fixes #N` lines.
+
+**Out — our state, which is stale the day the PR merges:**
+
+- what we ran to check it: the gates, the CI runs, the probe matrices, the counts they gave;
+- what is not included, left for later, still open or still red;
+- how it came to be: the agents, branches, joins and cuts, the order of the work, what was
+  tried first, which run found a defect;
+- a plan's phase ids or a tag that means nothing outside the project, unless the sentence
+  says what it is.
+
+That material goes where it is current: a check's output in a PR comment, an open question in
+its issue or plan, what is in flight in the session handoff.
+
+**The test** is the doc contract's deletion test ([DOC_QUALITY.md](DOC_QUALITY.md)): delete
+every sentence about our work; what remains must still tell the reader what the change does
+and where to look.  A guideline, not a mechanical strip: a line of context that helps the
+later reader stays.
+
+The shapes that slip in, each OUT:
+
+- an opening that names the work instead of the change: *"A join of the active branches onto
+  main: this stream's fixes, the tester's, loft2's port…"*;
+- a stand-in for a description: *"The other sources' own changes, each described in their
+  commits"* — describe them, or leave them to the commit log;
+- a `## Checked` section: *"own_sweep reads CLEAN; clippy and the ratchet pass; the suite pin
+  is moved"*;
+- a `## Still red` or `## Not included` section: *"Windows selfhost tests reach their
+  deadline, for the next run"*;
+- an agent's name or a phase id in a change's line: *"(loft2)"*, *"@PLN239 P3 S5"*.
+
+```text
+OUT: "Exit codes reworked (@C200); ran the exit-code tests on both backends, all green."
+IN:  "A refusal and a failed run no longer share exit code 1: `loft`, `--check` and `--tests`
+      answer 0 held, 1 failed, 2 nothing to run, 3 refused before running, 4 refused only by
+      denied warnings (@C200, `tests/exit_codes.rs::the_exit_code_names_the_phase_that_stopped_the_run`)."
+```
+
+**The title** is one sentence saying what is now true, like a commit subject (§ Commit message
+style), covering the largest change; not the branch, the join, a list of tags or a state of
+ours (*"…, main's attic reds cleared"*).
 
 ### The PR-head nightly
 

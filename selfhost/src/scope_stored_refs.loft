@@ -137,6 +137,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
   if stmts != null {
     operators = [for o in stmts! { o }];
     i = 0;
+    #ends "inherited"
     while i < len(operators) {
       operators[i] = visit_evacuations(operators[i]!, evs, ops);
       owner = match scope_fn::unspan(operators[i]!) {
@@ -151,6 +152,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
       if owner >= 0 {
         mine: vector<integer> = [];
         k = 0;
+        #ends "inherited"
         while k + 3 < len(evs) {
           if evs[k + 2]! == owner {
             mine += [evs[k]!, evs[k + 1]!, evs[k + 2]!, evs[k + 3]!];
@@ -158,6 +160,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
           k += 4;
         }
         m = 0;
+        #ends "inherited"
         while m + 3 < len(mine) {
           before += [ir::NdCall { def_nr: ops.evacuate, args: [ir::NdVar { n: mine[m]! }, ir::NdInt { n: mine[m + 1]! }, ir::NdVar { n: mine[m + 2]! }, ir::NdInt { n: mine[m + 3]! }] }];
           m += 4;
@@ -167,6 +170,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
         if len(mine) > 0 && i > 0 && drops_var(operators[i - 1]!, owner, ops.drops) {
           stmt = operators[i - 1]!;
           m = 0;
+          #ends "inherited"
           while m + 3 < len(mine) {
             stmt = not_evacuated(stmt, mine[m]!, mine[m + 1]!, mine[m + 2]!, ops);
             m += 4;

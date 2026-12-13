@@ -222,6 +222,7 @@ fn doubled_present(n: integer) -> iterator<integer> {
 
 fn t10() {
   s = 0;
+  #ends "inherited"
   for x in doubled_present(6) { s += x; }
   assert(s == 30, "t10 {s}");
   println("t10 {s}");

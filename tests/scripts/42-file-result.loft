@@ -8,8 +8,8 @@
 
 fn main() {
   // Cleanup from any previous failed run
-  delete("test_loft_fr.txt");
-  delete("test_loft_fr2.txt");
+  _ = delete("test_loft_fr.txt");
+  _ = delete("test_loft_fr2.txt");
 
   // --- delete() returns FileResult ---
   // Delete a non-existent file returns NotFound
@@ -78,5 +78,5 @@ fn main() {
   assert(FileResult.PermissionDenied.ok() == false, "PermissionDenied.ok() is false");
 
   // Cleanup
-  delete("test_loft_fr2.txt");
+  _ = delete("test_loft_fr2.txt");
 }

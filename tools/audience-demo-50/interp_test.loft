@@ -85,6 +85,7 @@ fn sample_traj(traj: integer, hz: float, duration: float) -> vector<Pose> {
   out: vector<Pose> = [];
   step = 1.0 / hz;
   t = 0.0;
+  #ends "inherited"
   while t <= duration + 0.0001 {
     out += [ground_truth(traj, t)];
     t = t + step;
@@ -103,6 +104,7 @@ fn sample_traj_with_bounce_kf(traj: integer, hz: float, duration: float) -> vect
   step = 1.0 / hz;
   t = 0.0;
   bounce_inserted = false;
+  #ends "inherited"
   while t <= duration + 0.0001 {
     // If we crossed the bounce instant since the last sample and haven't
     // yet inserted the keyframe, splice it in BEFORE the post-bounce
@@ -175,6 +177,7 @@ fn reconstruct(samples: vector<Pose>, method: integer, dense_hz: float, duration
   out: vector<Pose> = [];
   step = 1.0 / dense_hz;
   t = 0.0;
+  #ends "inherited"
   while t <= duration + 0.0001 {
     idx = locate_segment(samples, t);
     if idx < 0 || idx + 1 >= samples.len() {

@@ -1,0 +1,12 @@
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -3280,7 +3280,7 @@
+                 let tp = self.expression(&mut v);
+                 // `@FR-F-Bound` — an `integer?` is refused too: a null bound bounds nothing.
+                 let nullable = matches!(tp, Type::Optional(_));
+-                if !self.first_pass && (nullable || !matches!(tp.base(), Type::Integer(_))) {
++                if false && (nullable || !matches!(tp.base(), Type::Integer(_))) {
+                     diagnostic_at!(
+                         self.lexer,
+                         &pos,

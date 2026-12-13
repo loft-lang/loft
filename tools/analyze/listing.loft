@@ -1,0 +1,300 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@PLN248` — the listing: every UNGUARDED null-producing site of a compiled program, one line
+// each, `file:line:column kind` — `file:line kind` for a compound assignment, which has no
+// column of its own.
+//
+// `@FR-E-Report` is what makes a site guarded: the operand of `??`, or a value a null test
+// follows, compiles to the operator's `Nullable` twin, which reports nothing when it answers
+// null.  Every other site compiles to the plain operator, whose null nothing reads.  So the
+// listing asks the compiled program, not the source: a call of an operator that HAS a
+// `Nullable` twin is an unguarded site.  No operator is named here — a twin the standard
+// library gains is listed from then on — and only the kind shown for one is chosen by its name.
+//
+//   loft --emit-image prog.store prog.loft
+//   loft --lib lib/loft_ir/src tools/analyze/listing.loft [--count] prog.store ... [path ...]
+//
+// An argument ending in `.store` is an image; a site several images hold is listed once.  A
+// site is listed when its file ends with one of the paths given; with none, when the file is
+// not the standard library's.  `--count` prints one line per kind instead, `kind count`, and
+// `--files` the listed files the images define anything in, which is what was read.
+//
+// The image is the program AFTER the compiler's rewrites: a loop folded into a library call
+// (`for e in v { t += e }`) holds no add of its own any more.  What the compiler made is not
+// listed: it stands under no span, where the only operators read are the two shapes of a
+// compound assignment (`x += e` on a variable of the program's, `p.x += e` on a field or an
+// element).
+use loft_ir;
+use ir;
+use load;
+
+struct Site {
+  file: text,
+  line: integer,
+  col: integer,
+  kind: text,
+}
+
+struct Listing {
+  // per definition: the kind a call of it is listed as, "" when it is no site
+  kinds: vector<text> = [],
+  paths: vector<text> = [],
+  sites: sorted<Site[file, line, col, kind]> = [],
+  // the listed files the images define anything in
+  files: vector<text> = [],
+  // per definition: a field or element write (`OpSet…`), a field read (`OpGet…`)
+  sets: vector<boolean> = [],
+  gets: vector<boolean> = [],
+  // per variable of the definition being read: the compiler made it
+  made: vector<boolean> = [],
+  // sites of that definition with a line and no column, counted so two on a line stay two
+  bare: integer = 0,
+}
+
+// What a reader calls the hazard, by the operator's family.
+fn kind_of(name: text) -> text {
+  if name.starts_with("OpDiv") {
+    "divide"
+  } else if name.starts_with("OpRem") {
+    "remainder"
+  } else if name.starts_with("OpAdd") || name.starts_with("OpMin") || name.starts_with("OpMul") {
+    "overflow"
+  } else if name.starts_with("OpSet") {
+    "index-write"
+  } else {
+    "index"
+  }
+}
+
+fn listed(l: Listing, file: text) -> boolean {
+  if len(l.paths) == 0 {
+    return !file.contains("default/0");
+  }
+  for p in l.paths {
+    if file.ends_with(p) {
+      return true;
+    }
+  }
+  false
+}
+
+// A sequence of nodes.  A line marker gives the statements after it their line and no column
+// (-1); a span inside one gives the column.
+fn each(l: Listing, nodes: vector<ir::Node>, file: text, line: integer, col: integer) {
+  at = line;
+  c = col;
+  for node in nodes {
+    match node {
+      NdLine { n } => {
+        at = n;
+        c = -1;
+      }
+      _ => { walk(l, node, file, at, c); }
+    }
+  }
+}
+
+// The operator of a compound assignment, `x += e`: it stands under no span, and is told from
+// what the compiler made by its shape alone — its first operand is the place assigned.
+fn compound(l: Listing, value: ir::Node, file: text, line: integer) {
+  match value {
+    NdCall { def_nr, args } => {
+      kind = l.kinds[def_nr] ?? "";
+      if kind != "" && line > 0 && listed(l, file) {
+        l.bare += 1;
+        l.sites += [Site { file: file, line: line, col: -l.bare, kind: kind }];
+      }
+    }
+    _ => {}
+  }
+}
+
+// `n` reads variable `var`.
+fn is_var(n: ir::Node, var: integer) -> boolean {
+  match n {
+    NdVar { n } => n == var,
+    _ => false
+  }
+}
+
+// `n` is a field read, the first operand of a compound assignment to a field or an element.
+fn is_get(l: Listing, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => l.gets[def_nr] ?? false,
+    _ => false
+  }
+}
+
+// The first operand of an operator call, null for anything else.
+fn first_operand(n: ir::Node) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => args[0] ?? NdNull,
+    _ => NdNull
+  }
+}
+
+fn blocks(l: Listing, bs: vector<ir::Block>, file: text, line: integer, col: integer) {
+  for b in bs {
+    each(l, b.operators, file, line, col);
+  }
+}
+
+// A node under the position its span gives it.
+fn spanned(l: Listing, n: ir::Node, pos: ir::Position) {
+  walk(l, n, pos.file, pos.line, pos.pos);
+}
+
+fn walk(l: Listing, n: ir::Node, file: text, line: integer, col: integer) {
+  match n {
+    NdSpan { pos, inner } => { spanned(l, inner, pos); }
+    NdCall { def_nr, args } => {
+      kind = l.kinds[def_nr] ?? "";
+      // Under no span (`col < 0`) a call is the compiler's own, but for the two shapes below.
+      if kind != "" && line > 0 && col >= 0 && listed(l, file) {
+        l.sites += [Site { file: file, line: line, col: col, kind: kind }];
+      }
+      // `p.x += e`, `v[i] += e`: a write whose value applies an operator to a read.
+      if col < 0 && (l.sets[def_nr] ?? false) && len(args) > 0 {
+        value = args[len(args) - 1] ?? NdNull;
+        if is_get(l, first_operand(value)) {
+          compound(l, value, file, line);
+        }
+      }
+      each(l, args, file, line, col);
+    }
+    NdCallRef { var, args } => { each(l, args, file, line, col); }
+    NdBlock { block } => { blocks(l, block, file, line, col); }
+    NdLoop { block } => { blocks(l, block, file, line, col); }
+    NdInsert { items } => { each(l, items, file, line, col); }
+    NdTuple { items } => { each(l, items, file, line, col); }
+    NdParallel { arms } => { each(l, arms, file, line, col); }
+    NdSet { var, inner } => {
+      // `x += e`: a variable of the program's own, assigned an operator applied to itself.
+      if col < 0 && !(l.made[var] ?? true) && is_var(first_operand(inner), var) {
+        compound(l, inner, file, line);
+      }
+      walk(l, inner, file, line, col);
+    }
+    NdReturn { inner } => { walk(l, inner, file, line, col); }
+    NdDrop { inner } => { walk(l, inner, file, line, col); }
+    NdYield { inner } => { walk(l, inner, file, line, col); }
+    NdTuplePut { var, idx, inner } => { walk(l, inner, file, line, col); }
+    NdIf { cond, t, f } => {
+      walk(l, cond, file, line, col);
+      walk(l, t, file, line, col);
+      walk(l, f, file, line, col);
+    }
+    NdIter { var, create, next, init } => {
+      walk(l, create, file, line, col);
+      walk(l, next, file, line, col);
+      walk(l, init, file, line, col);
+    }
+    _ => {}
+  }
+}
+
+// One image's sites, added to the listing: the kinds are the image's own, as its definitions
+// are numbered.
+fn add_image(l: Listing, image: text) -> boolean {
+  loaded = load::load(image);
+  if loaded == null {
+    return false;
+  }
+  b = loaded!;
+  twins: vector<text> = [];
+  for d in b.data.definitions {
+    if d.name.ends_with("Nullable") {
+      twins += [d.name];
+    }
+  }
+  l.kinds = [];
+  l.sets = [];
+  l.gets = [];
+  for d in b.data.definitions {
+    l.sets += [d.name.starts_with("OpSet")];
+    l.gets += [d.name.starts_with("OpGet")];
+    kind = "";
+    for t in twins {
+      if t == "{d.name}Nullable" {
+        kind = kind_of(d.name);
+      }
+    }
+    l.kinds += [kind];
+  }
+  for d in b.data.definitions {
+    if d.position.file != "" && listed(l, d.position.file) && !l.files.contains(d.position.file) {
+      l.files += [d.position.file];
+    }
+    l.made = [];
+    for v in d.variables.variables {
+      l.made += [v.name.contains("#") || (v.name.starts_with("_") && !v.user_named)];
+    }
+    l.bare = 0;
+    // Line 0: what stands before the first line marker is the compiler's own (the prelude that
+    // hands `main` its arguments), which is no place in the source.
+    each(l, d.code, d.position.file, 0, -1);
+  }
+  true
+}
+
+fn main() {
+  count = false;
+  files = false;
+  images: vector<text> = [];
+  l = Listing { };
+  for a in arguments() {
+    if a == "--count" {
+      count = true;
+    } else if a == "--files" {
+      files = true;
+    } else if a.ends_with(".store") {
+      images += [a];
+    } else {
+      l.paths += [a];
+    }
+  }
+  if len(images) == 0 {
+    eprintln("usage: listing.loft [--count|--files] <image.store> ... [path ...]");
+    exit(2);
+  }
+  for image in images {
+    if !add_image(l, image) {
+      eprintln("loft analyze: no program image at `{image}`");
+      exit(2);
+    }
+  }
+  if files {
+    for f in l.files {
+      println(f);
+    }
+  } else if count {
+    kinds: vector<text> = [];
+    totals: vector<integer> = [];
+    for s in l.sites {
+      at = -1;
+      for i in 0..len(kinds) {
+        if kinds[i] == s.kind {
+          at = i;
+        }
+      }
+      if at < 0 {
+        kinds += [s.kind];
+        totals += [1];
+      } else {
+        totals[at] = (totals[at] ?? 0) + 1;
+      }
+    }
+    for i in 0..len(kinds) {
+      println("{kinds[i]} {totals[i]}");
+    }
+  } else {
+    for s in l.sites {
+      if s.col < 0 {
+        println("{s.file}:{s.line} {s.kind}");
+      } else {
+        println("{s.file}:{s.line}:{s.col} {s.kind}");
+      }
+    }
+  }
+}
