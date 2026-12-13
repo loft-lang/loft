@@ -152,7 +152,10 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         // `unique_elm_var`, borrowing what the place borrows, the outer vector's root — and
         // `is_field` suppresses its free: it is a reference into the element's store.)
         evr = place_root(e, el_ir::unspan(eva[0]!));
-        evelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: if evr >= 0 { [evr] } else { [] } });
+        // (Typed by `unique_elm_var`'s `was`: the def of the outer vector's content, the element
+        // itself — `ref(vector)`.)
+        evwas = el_ex_base::type_def_nr(e, el_types::without_deps(p.tp));
+        evelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: if evwas > 0 { evwas } else { 0 }, dep: if evr >= 0 { [evr] } else { [] } });
         el_vars::set_skip_free(vars, evelm, "parse_vector_inner");
         evals: vector<Ex> = [for evx2 in ev_items { el_ex_assign::expression(e, vars, evx2) }];
         if e.first_pass {

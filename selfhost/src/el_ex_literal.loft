@@ -268,7 +268,11 @@ fn mint_nested_elms(e: el::El, vars: el_vars::Vars, outer: integer, n: integer, 
   // (The expected element where it is known: reading the items evaluates them — a call among
   // them would mint its work ref a second time.)
   et = if !first_vec { ir::TyUnknown { n: 0 } } else if inner_want is TyVector { el_types::without_deps(inner_want) } else { el_types::without_deps(nested_item_type(e, vars, items[0]!, inner_want)) };
-  inner = el_vars::create_unique(vars, "elm", if et is TyVector { el_types::with_deps(et, [outer]) } else { ir::TyReference { n: 0, dep: [outer] } });
+  // (Items that are struct literals, or a declared element: `unique_elm_var` types the temp by
+  // that element — `ref(S)["_elm_1"]` for `[[S { … }], …]`.)
+  first_sd = if len(items) > 0 && !first_vec { struct_literal_def(e, items[0]!) } else { -1 };
+  assign = if first_vec { et } else if first_sd >= 0 { ir::TyReference { n: first_sd, dep: [] } } else { el_types::without_deps(inner_want) };
+  inner = el_vars::create_unique(vars, "elm", el_ex_object::unique_elm_type(e, assign, 0, [outer]));
   for it in items {
     if e.p.nodes[it] is SVecLit {
       mint_nested_elms(e, vars, inner, it, inner_want);
@@ -1949,7 +1953,8 @@ fn empty_elm_type(e: el::El, t: ir::TypeT, v: integer) -> ir::TypeT {
       TyEnum { n: en, is_ref } => if is_ref { ir::TyEnum { n: en, is_ref: true, dep: [v] } } else { ir::TyReference { n: 0, dep: [v] } },
       _ => ir::TyReference { n: 0, dep: [v] }
     },
-    _ => ir::TyReference { n: 0, dep: [v] }
+    // (A keyed collection's content is a reference to its record: `ref(H)`.)
+    _ => if el_types::keyed_elem(el_types::base(t)) > 0 { ir::TyReference { n: el_types::keyed_elem(el_types::base(t)), dep: [v] } } else { ir::TyReference { n: 0, dep: [v] } }
   }
 }
 
