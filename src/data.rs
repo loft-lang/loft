@@ -15356,7 +15356,13 @@ impl Data {
     /// `@FR-F-Package` — the file `into_source` was parsed from, when one is recorded: the
     /// importer a `#package` file's sharing is judged against.
     fn importer_file(&self, into_source: u16) -> Option<&str> {
-        self.source_files.get(&into_source).map(|f| f.as_str())
+        self.source_file(into_source)
+    }
+
+    /// The file `source` was parsed from, when one is recorded.
+    #[must_use]
+    pub fn source_file(&self, source: u16) -> Option<&str> {
+        self.source_files.get(&source).map(|f| f.as_str())
     }
 
     /// `@FR-F-Package` — is `d_nr`, declared in `lib_source`, reached by `into_source` only

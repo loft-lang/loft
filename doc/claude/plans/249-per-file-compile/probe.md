@@ -152,6 +152,12 @@ So B1 is needed for a lil stage, though the `probes/ids/` programs never showed 
 type is keyed by its spelling and held by no file; and a hidden parameter is a fact of the
 whole program today, which the header's rule does not allow (`Q11`).
 
+With B1's file keys, a definition the program makes for its own calls held by no file (a
+spelled type, a generic's instance, a function's `@cp` copy, and what such a definition
+holds), a key two definitions share refused, and declarations matched by key rather than by
+position (two programs order one file's definitions differently): 86 of the 90 files
+`lil_middle` and `lil_elab` share read back equal.  The four left are `Q11`'s.
+
 ## Is a file current?
 
 For one 8.8 KB source file: a `stat` is 1.2 µs, reading it and taking its SHA-256 is 10.4 µs.

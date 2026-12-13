@@ -239,13 +239,17 @@ bodies are 95 % of a used file — so the plan does not count on it.
     each outside name a header holds.
 
 11. **`Q11` — a hidden parameter is a fact of the whole program.**  The work buffers a
-    function takes (`__ref_<n>`) differ between two lil stages compiling the same file: their
-    number, their names, and whether one is there at all
-    ([probe.md](probe.md#a-header-read-by-another-stage)).  A caller passes them, so they are
-    in the header, and the header's rule needs them decided by the file and the headers it
-    uses.  First find which decision reads the rest of the program (a caller's use of the
-    result, a callee settled later); then either move it to the callee's own body or name it
-    a fact the header carries with what it depends on.
+    function takes (`__ref_<n>`) differ between two lil stages compiling the same file
+    ([probe.md](probe.md#a-header-read-by-another-stage)).  The cause is one rule: a result
+    buffer becomes a parameter only when `runs_again` (`src/parser/result_buffer.rs`) finds a
+    call of the function inside a loop, anywhere in the program (`LOFT_TRACE_WORK_BUFFER=1`:
+    "keeps its mint: no call of this function stands in a loop" in one stage, promoted in the
+    other).  The other differences follow from it: a caller's body numbers its locals by its
+    callees' signatures, so `__ref_76` in one stage is `__ref_38` in the other.
+    **Answer:** in a per-file build `runs_again` reads the calls of the file itself, so the
+    decision is the file's.  A function called in a loop only from another file keeps its
+    mint there: the development build pays one allocation per call, the shipped build,
+    compiled whole, is unchanged.
 
 ## Cross-arc dependencies
 

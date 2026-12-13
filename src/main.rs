@@ -10004,6 +10004,7 @@ fn main() {
     loft::use_analysis::dump_link_safety(&p.data);
     loft::use_analysis::dump_link_observability(&p.data);
     // @PLN249 B2 — each used file's header written, or read back against this program.
+    #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some()
         || std::env::var_os("LOFT_WRITE_HEADERS").is_some()
     {

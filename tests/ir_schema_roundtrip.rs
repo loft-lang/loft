@@ -448,6 +448,8 @@ fn a_const_parameter_survives_both_codecs() {
 /// The self-hosted loader (`probes/ids/header.loft`) reads the same definitions from it.
 ///
 /// @falsified-at: 6ff4a69050 — `known_type` left out of the walk: `x::Box differs`.
+// The header is an image, written and opened through the `mmap` store.
+#[cfg(feature = "mmap")]
 #[test]
 fn a_used_files_header_reads_back_as_its_declarations() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
