@@ -181,7 +181,9 @@ wrong; every other join keeps the guarded leg.  The conditions:
   `OpFreeRefOrHandUp` return.
 
 `LOFT_NO_ARM_RELEASE=1` keeps the guarded leg everywhere.  In j1 and j7 the deciders that remain
-are the entry witness alone.
+are the entry witness alone.  The port is `scope_free_vars::join_released_per_arm`: of the 55 suite cells
+the switch changes, the final IR agrees with Rust's on 22, and on the rest the difference is
+the same with the switch on and off on both sides (other rewrites the port lacks).
 
 - Falsified: a build that releases the delivered source instead of the others fails j1 with a
   double release and j7 with six stores never freed.
