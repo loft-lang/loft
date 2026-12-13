@@ -10003,8 +10003,10 @@ fn main() {
     // @PLN102 build step 2/3 — report-only link oracles (no-op unless LOFT_DUMP_LINK_SAFE/OBS).
     loft::use_analysis::dump_link_safety(&p.data);
     loft::use_analysis::dump_link_observability(&p.data);
-    // @PLN249 B2 — each used file's header written and read back against the program.
-    if std::env::var_os("LOFT_CHECK_HEADERS").is_some() {
+    // @PLN249 B2 — each used file's header written, or read back against this program.
+    if std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        || std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+    {
         for line in loft::headers::check_all(&p.data, &p.database) {
             eprintln!("{line}");
         }

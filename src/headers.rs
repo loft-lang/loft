@@ -12,8 +12,9 @@
 //!
 //! Every number a declaration holds is reached by ONE walk ([`map_definition`]), given one
 //! function per kind of number: the writer and the reader are that walk with different
-//! functions, so a field the walk misses is missed on both sides and the round trip
-//! ([`check_file`]) names it.
+//! functions.  A field the walk misses keeps the WRITING program's number, so only a header
+//! read by a program that numbers differently can show it: [`check_all`] writes headers in
+//! one run (`LOFT_WRITE_HEADERS=<dir>`) and compares them in another (`LOFT_CHECK_HEADERS`).
 
 use crate::data::{Data, Definition, Type, Value};
 use crate::database::{BASE_TYPES, Stores};
@@ -304,21 +305,59 @@ pub fn read(
     }
 }
 
-/// The round trip of file `source`'s header: written, materialised into a store and read
-/// from it as an image, then mapped back into `data`'s numbering, each declaration must equal
-/// the program's own.  Answers how many declarations were compared.
+/// Save `header` as `path` (an image) and `path.keys` (its own count, then its type keys,
+/// one per line).
 ///
 /// # Errors
-/// The first declaration that differs, or a key the program cannot answer.
-pub fn check_file(data: &Data, stores: &Stores, source: u16) -> Result<u32, String> {
+/// The file system's.
+pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
+    crate::ir_store::save_data(&header.data, path)?;
+    let mut keys = format!("{}\n", header.own);
+    for k in &header.type_keys {
+        keys.push_str(k);
+        keys.push('\n');
+    }
+    crate::file_access::write(format!("{path}.keys"), keys)
+}
+
+/// The header [`save`] wrote as `path`.
+///
+/// # Errors
+/// The file system's, or a keys file that does not start with the own count.
+#[cfg(feature = "mmap")]
+pub fn load(path: &str) -> std::io::Result<Header> {
+    let data = crate::ir_read::open_data(path)?;
+    let keys = crate::file_access::read_to_string(format!("{path}.keys"))?;
+    let mut lines = keys.lines();
+    let own = lines
+        .next()
+        .and_then(|l| l.parse().ok())
+        .ok_or_else(|| std::io::Error::other(format!("{path}.keys: no own count")))?;
+    Ok(Header {
+        data,
+        own,
+        type_keys: lines.map(str::to_string).collect(),
+    })
+}
+
+/// `header`, read into program `data` as file `source`, against the program's own
+/// declarations of that file.  Answers how many declarations were compared.
+///
+/// # Errors
+/// A different count of declarations, the first declaration that differs, or a key the
+/// program cannot answer.
+pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Result<u32, String> {
     let placed: Vec<u32> = (0..data.definitions())
         .filter(|&d| data.def(d).source == source)
         .collect();
-    let mut header = write(data, stores, source);
-    let mut image = Stores::new();
-    let root = crate::ir_store::materialize_data(&mut image, &header.data);
-    header.data = crate::ir_read::read_data(&image, root);
-    let back = read(&header, data, stores, source, &placed)?;
+    if placed.len() != header.own as usize {
+        return Err(format!(
+            "{} declarations in the header, {} in the program",
+            header.own,
+            placed.len()
+        ));
+    }
+    let back = read(header, data, stores, source, &placed)?;
     for (i, decl) in back.iter().enumerate() {
         let want = crate::ir_schema::definition_to_json(&declaration(data.def(placed[i])));
         let got = crate::ir_schema::definition_to_json(decl);
@@ -344,15 +383,36 @@ pub fn check_file(data: &Data, stores: &Stores, source: u16) -> Result<u32, Stri
     Ok(back.len() as u32)
 }
 
-/// [`check_file`] for every used file of the program: one line per file, `ok <n>` or what
-/// differs.  The program's own file and the standard library are not used files.
+/// The header switches, for every used file of the program (not the program's own file nor
+/// the standard library): `LOFT_WRITE_HEADERS=<dir>` writes `<dir>/<label>.hdr`, and
+/// `LOFT_CHECK_HEADERS=<dir>` compares each header found there with this program ([`compare`]),
+/// one line per file.
+#[cfg(feature = "mmap")]
 #[must_use]
 pub fn check_all(data: &Data, stores: &Stores) -> Vec<String> {
-    data.source_label_pairs()
-        .into_iter()
-        .map(|(source, label)| match check_file(data, stores, source) {
-            Ok(n) => format!("header {label}: ok {n}"),
-            Err(e) => format!("header {label}: {e}"),
-        })
-        .collect()
+    let write_dir = std::env::var("LOFT_WRITE_HEADERS").ok();
+    let check_dir = std::env::var("LOFT_CHECK_HEADERS").ok();
+    let mut out = Vec::new();
+    for (source, label) in data.source_label_pairs() {
+        if let Some(dir) = &write_dir {
+            let path = format!("{dir}/{label}.hdr");
+            if let Err(e) = save(&write(data, stores, source), &path) {
+                out.push(format!("header {label}: not written: {e}"));
+            }
+        }
+        if let Some(dir) = &check_dir {
+            let path = format!("{dir}/{label}.hdr");
+            if !crate::file_access::exists(&path) {
+                continue;
+            }
+            out.push(match load(&path) {
+                Err(e) => format!("header {label}: not read: {e}"),
+                Ok(h) => match compare(&h, data, stores, source) {
+                    Ok(n) => format!("header {label}: ok {n}"),
+                    Err(e) => format!("header {label}: {e}"),
+                },
+            });
+        }
+    }
+    out
 }
