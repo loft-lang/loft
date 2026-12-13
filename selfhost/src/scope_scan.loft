@@ -677,7 +677,7 @@ pub fn get(m: vector<integer>, v: integer) -> integer {
 }
 
 pub fn put(m: vector<integer>, v: integer, x: integer) {
-  #ends "inherited"
+  #decreases v - len(m)
   while len(m) <= v {
     m += [-1];
   }
@@ -824,7 +824,7 @@ pub fn variables(s: Scopes, to_scope: integer) -> vector<integer> {
   scopes: vector<integer> = [];
   sc = s.scope;
   scope_pos = len(s.stack);
-  #ends "inherited"
+  #ends "scope_pos steps down by one each round; the loop breaks at 0, at scope 0 or at to_scope"
   while true {
     if sc == 0 {
       break;
@@ -1051,7 +1051,7 @@ fn tuple_leaf_at(tp: ir::TypeT, path: vector<integer>, pos: integer) -> LeafAt? 
 fn tuple_member_backing(s: Scopes, base: integer, i: integer, f: ir::Function) -> integer {
   rev_path: vector<integer> = [i];
   cur = base;
-  #ends "inherited"
+  #decreases cur
   while cur >= 0 && cur < len(s.tuphold_parent) && s.tuphold_parent[cur]! >= 0 {
     parent = s.tuphold_parent[cur]!;
     if parent >= cur {
@@ -1201,7 +1201,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       mv = mapped(s, ov);
       kept: vector<integer> = [];
       k = 0;
-      #ends "inherited"
+      #decreases len(s.moved_temps) - (k + 1)
       while k + 1 < len(s.moved_temps) {
         local = s.moved_temps[k]!;
         if local == ov || local == mv {
@@ -2530,7 +2530,7 @@ pub fn vp_census_copy(s: Scopes, ov: integer, nv: integer) {
   if row == "" || nv < 0 {
     return;
   }
-  #ends "inherited"
+  #decreases nv - len(s.vp_views)
   while len(s.vp_views) <= nv {
     s.vp_views += [""];
   }

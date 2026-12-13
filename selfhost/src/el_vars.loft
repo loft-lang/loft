@@ -1024,6 +1024,7 @@ pub fn work_text_p2(v: Vars) -> integer {
 // `work_texts.insert`: kept in variable order.
 fn add_work_text(v: Vars, nr: integer) {
   at = 0;
+  #decreases len(v.work_texts) - at
   while at < len(v.work_texts) && v.work_texts[at] < nr {
     at += 1;
   }
@@ -1725,6 +1726,7 @@ pub fn sorted_in(l: vector<integer>, nr: integer) -> vector<integer> {
 // A name that now denotes another site's return buffer is stepped over, not reused (loft#848).
 pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
   v.work_ref += 1;
+  #ends "v.work_ref climbs one per round past the finitely many `__ref_N` arguments that can stop it"
   while another_sites_parameter(v, "__ref_{v.work_ref}", t) {
     v.work_ref += 1;
   }
@@ -1828,6 +1830,7 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
   // first-pass mint under it is reused, its marks kept — unless it is an argument of another
   // type (`retypes_argument`), which takes the next name.
   nr = -1;
+  #ends "v.work_ref_p2 climbs one per round until a `__ref_p2_N` name is free or reusable; finitely many names are taken"
   while nr < 0 {
     v.work_ref_p2 += 1;
     n = "__ref_p2_{v.work_ref_p2}";

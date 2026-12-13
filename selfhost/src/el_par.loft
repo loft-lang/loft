@@ -750,6 +750,7 @@ fn par_comma_tok(e: el::El, par: integer) -> integer {
   at = match e.p.nodes[par] { SPar { at: pa } => pa, _ => 0 };
   i = at;
   depth = 0;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     match e.p.src[i] {
       LParen => { depth += 1; },

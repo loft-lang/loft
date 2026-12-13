@@ -379,6 +379,7 @@ pub fn join_method_twin(e: el::El, name: text, d: integer) {
 // The receiver spelling a method key `t_<LEN><spelling>_<name>` carries.
 fn receiver_spelling(key: text) -> text {
   digits = 0;
+  #decreases len(key) - (digits + 2)
   while digits + 2 < len(key) && key[digits + 2] >= '0' && key[digits + 2] <= '9' {
     digits += 1;
   }
@@ -817,6 +818,7 @@ pub fn original_name(key: text) -> text {
     }
     body = k[2..];
     digits = 0;
+    #decreases len(body) - digits
     while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
       digits += 1;
     }

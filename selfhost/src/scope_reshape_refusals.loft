@@ -493,6 +493,7 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
   // The places in a fixed order, a removal first where one place is both.
   for i in 1..len(places) {
     j = i;
+    #decreases j
     while j > 0 && cplace_before(places[j]!, places[j - 1]!) {
       tmp = places[j]!;
       places[j] = places[j - 1]!;
@@ -793,6 +794,7 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::Handof
   // In line order, then by view.
   for i in 1..len(ends) {
     j = i;
+    #decreases j
     while j > 0 && (ends[j]!.d.line < ends[j - 1]!.d.line || (ends[j]!.d.line == ends[j - 1]!.d.line && ends[j]!.view < ends[j - 1]!.view)) {
       tmp = ends[j]!;
       ends[j] = ends[j - 1]!;
@@ -891,6 +893,7 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_hand
     // Sorted by line, then message; a repeat dropped.
     for i in 1..len(mine) {
       j = i;
+      #decreases j
       while j > 0 && (mine[j]!.line < mine[j - 1]!.line || (mine[j]!.line == mine[j - 1]!.line && mine[j]!.message < mine[j - 1]!.message)) {
         tmp = mine[j]!;
         mine[j] = mine[j - 1]!;

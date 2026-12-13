@@ -35,7 +35,7 @@ fn get(m: vector<integer>, v: integer) -> integer {
 }
 
 fn put(m: vector<integer>, v: integer, x: integer) {
-  #ends "inherited"
+  #decreases v - len(m)
   while len(m) <= v {
     m += [-1];
   }
@@ -269,7 +269,7 @@ fn transitive_depers(f: ir::Function, st: integer) -> vector<integer> {
   n = scope_fn::count(f);
   reaches: vector<boolean> = [for _ in 0..n { false }];
   added = true;
-  #ends "inherited"
+  #ends "a fixpoint: reaches only gains entries below n, and a round that adds none ends it"
   while added {
     added = false;
     for v in 0..n {

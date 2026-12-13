@@ -1326,7 +1326,7 @@ fn step_down_by_trips(b: ir::Bundle, rv: Ranges, ops: vector<ir::Node>, k: integ
   // The statements between the seed and the loop write neither `n` nor `x`.
   at = k + 1;
   found = -1;
-  #ends "inherited"
+  #decreases len(ops) - at
   while at < len(ops) && found < 0 {
     if writes_of(ops[at]!, n, false) > 0 {
       found = at;

@@ -611,6 +611,7 @@ pub fn collect_fnref_targets(code: ir::Node) -> vector<FnRefEntry> {
   unknown: vector<integer> = [];
   walk_fnref_sets(code, called, direct, copies, unknown);
   changed = true;
+  #ends "a fixpoint: a round goes on only when unknown or a fnref target list gains an entry, and both draw from finite sets"
   while changed {
     changed = false;
     for cp in copies {
@@ -713,6 +714,7 @@ pub fn store_sharing_params(e: el::El, d_nr: integer, p: integer) -> vector<inte
 pub fn type_holds_stored_ref(e: el::El, from: ir::TypeT) -> boolean {
   seen: vector<integer> = [];
   work: vector<ir::TypeT> = [from];
+  #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
   while len(work) > 0 {
     t = work[-1]!;
     work = work[..len(work) - 1];

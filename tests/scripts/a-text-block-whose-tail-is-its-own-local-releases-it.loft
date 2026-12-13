@@ -52,7 +52,7 @@ fn until_null(n: integer) -> text { out = ""; for k in 0..n { t = name(k) ?? bre
 fn skip_in_while() -> integer {
   s = 0;
   k = 0;
-  #ends "inherited"
+  #decreases 9 - k
   while k < 9 { k += 1; x = name(k) ?? continue; s += x.len() }
   s
 }
@@ -106,20 +106,20 @@ fn main() {
   assert(nullable_tail(2) == 2 && nullable_tail(3) == 3, "nullable tail: {nullable_tail(2)} {nullable_tail(3)}");
   assert(via_lambda() == "n0n2n4", "in a lambda: {via_lambda()}");
   gen = "";
-  #ends "inherited"
+  #ends "names(6) yields at most once per k in 0..6"
   for s in names(6) { gen += s }
   assert(gen == "n0n2n4", "in a generator: {gen}");
   // `?? break` stops at k = 1; the formatted yield keeps 0, 2, 4; their lengths sum to 6.
   until = "";
-  #ends "inherited"
+  #ends "names_until(5) yields at most once per k in 0..5"
   for s in names_until(5) { until += s }
   assert(until == "n0", "?? break in a generator: {until}");
   formatted = "";
-  #ends "inherited"
+  #ends "names_formatted(5) yields at most once per k in 0..5"
   for s in names_formatted(5) { formatted += s }
   assert(formatted == "n0!n2!n4!", "a formatted yield: {formatted}");
   lengths = 0;
-  #ends "inherited"
+  #ends "name_lengths(5) yields at most once per k in 0..5"
   for v in name_lengths(5) { lengths += v }
   assert(lengths == 6, "?? continue as a yield's argument: {lengths}");
   assert(coalesce_default(2) == "n2!" && coalesce_default(3) == "dflt!", "control ??: {coalesce_default(3)}");

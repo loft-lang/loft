@@ -262,7 +262,7 @@ fn safe_params(b: ir::Bundle, fresh: vector<integer>, settled: vector<boolean>, 
     }
   }
   loop_on = true;
-  #ends "inherited"
+  #decreases len(safe)
   while loop_on {
     struck: vector<integer> = [];
     for k in safe {

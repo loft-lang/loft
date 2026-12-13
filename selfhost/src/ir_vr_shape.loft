@@ -333,7 +333,7 @@ pub fn flat_layout(b: ir::Bundle, record: integer, key: integer, views: vector<i
   n = len(l.offs);
   for i in 1..n {
     j = i;
-    #ends "inherited"
+    #decreases j
     while j > 0 && l.offs[j - 1]! > l.offs[j]! {
       o = l.offs[j]!;
       k = l.kinds[j]!;

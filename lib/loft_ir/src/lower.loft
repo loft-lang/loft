@@ -1029,7 +1029,7 @@ fn bind_row(l: Lowering, b: ir::Bundle, var: integer, first: boolean, at: intege
   for i in at..len(l.notes) {
     joined += if i > at { " {l.notes[i] ?? ""}" } else { l.notes[i] ?? "" };
   }
-  #ends "inherited"
+  #decreases len(l.notes) - at
   while len(l.notes) > at {
     l.notes.remove(len(l.notes) - 1);
   }
@@ -1302,7 +1302,7 @@ fn expr(l: Lowering, b: ir::Bundle, n: ir::Node) {
 // it lowers to is read through them, as the generators read it.
 pub fn unspan(n: ir::Node) -> ir::Node {
   at = n;
-  #ends "inherited"
+  #ends "each round strips one NdSpan wrapper; the IR is a finite tree"
   while at is NdSpan {
     match at {
       NdSpan { inner } => { at = inner; }
@@ -2555,7 +2555,7 @@ fn deps_of(ts: vector<ir::TypeT>) -> vector<integer> {
 // variable, as `projection_container_var` finds one for the field reads this slice carries?
 fn projects_a_variable(b: ir::Bundle, n: ir::Node) -> boolean {
   at = unspan(n);
-  #ends "inherited"
+  #ends "each round steps into a projection's first argument; the IR is a finite tree, and a variable or any other node returns"
   while true {
     match at {
       NdVar { n: _ } => { return true; }
@@ -3726,7 +3726,7 @@ pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
   at = unspan(n);
   // The guarded release's arm, followed as a loop: a tail call on a part of `unspan(n)` stays a
   // call.
-  #ends "inherited"
+  #ends "each round steps into the if's then-branch; the IR is a finite tree, and any other node breaks"
   while true {
     match at {
       NdIf { cond: _, t, f } => {
@@ -3767,7 +3767,7 @@ pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
 // The position of the last operator of `ops` that is not a line, or -1.
 fn last_non_line(ops: vector<ir::Node>) -> integer {
   at = len(ops) - 1;
-  #ends "inherited"
+  #decreases at
   while at >= 0 && unspan(ops[at]!) is NdLine {
     at -= 1;
   }
@@ -3795,7 +3795,7 @@ fn tail_capture(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>) -> integer? {
     _ => { return null; }
   }
   at = ret - 1;
-  #ends "inherited"
+  #decreases at
   while at >= 0 && (unspan(ops[at]!) is NdLine || is_free(b, ops[at]!)) {
     at -= 1;
   }

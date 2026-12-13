@@ -360,6 +360,7 @@ pub fn defend_faults(e: el::El, ops: vector<ir::Node>) -> vector<ir::Node> {
     match el_ir::unspan(op) {
       NdSet { var, inner } => {
         j = op#index + 1;
+        #decreases n - j
         while j < n && (el_ir::is_line(ops[j] ?? ir::NdNull) || !el_ir::reads_var(ops[j] ?? ir::NdNull, var)) {
           j += 1;
         }
@@ -607,6 +608,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
         // registers no store type of its own, a narrow element's either.)
         ci = at;
         depth = 0;
+        #decreases len(e.p.src) - ci
         while ci < len(e.p.src) {
           if e.p.src[ci]! is Lt {
             depth += 1;
@@ -791,6 +793,7 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     if attr == "break" && k < 0 && el_ex_iter_attr::named_cursor(vars, var) >= 0 {
       cv = el_ex_iter_attr::named_cursor(vars, var);
       k = len(vars.active_values) - 1;
+      #decreases k
       while k >= 0 && !(el_ir::unspan(vars.active_values[k]!) == ir::NdVar { n: cv }) {
         k -= 1;
       }
@@ -898,6 +901,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     // `@FR-B-Ref-Uniform`: a `&τ?` link's `?` is its referent's — the link read as `τ?`.
+    #ends "x.tp loses one TyRefVar wrapper per round, and a type is a finite tree"
     while x.tp is TyRefVar {
       x = ex(x.code, match x.tp { TyRefVar { inner } => inner, _ => x.tp });
     }
@@ -1572,6 +1576,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
     v = if a.tp is TyNull { b } else { a };
     // @FR-B-Ref-Uniform — a `&τ?` asks the null question its `τ?` asks (`null_test` peels the
     // link): the link is the route, never the shape.
+    #ends "v.tp loses one TyRefVar wrapper per round, and a type is a finite tree"
     while v.tp is TyRefVar {
       v = ex(v.code, match v.tp { TyRefVar { inner } => inner, _ => v.tp });
     }
@@ -2874,6 +2879,7 @@ pub fn retail(code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
 // `ends_in_halt`: the halt call itself (`exit`, `panic`), or a block whose last operator does.
 pub fn ends_in_halt(e: el::El, n: ir::Node) -> boolean {
   cur = el_ir::unspan(n);
+  #ends "cur descends to the last operator of a nested block each round; the IR is a finite tree and any other node returns"
   while true {
     match cur {
       NdBlock { block } => {
@@ -3806,6 +3812,7 @@ pub fn arm_projects_call(e: el::El, n: ir::Node) -> boolean {
       nm = el::def(e, def_nr).name;
       if (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef") && len(args) > 0 {
         r = el_ir::unspan(args[0]!);
+        #ends "r descends into its first argument each round; the IR is a finite tree"
         while r is NdCall && match r { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet") || el::def(e, rd).name == "OpVectorRef", _ => false } {
           r = match r { NdCall { args: ra } => el_ir::unspan(ra[0] ?? ir::NdNull), _ => ir::NdNull };
         }

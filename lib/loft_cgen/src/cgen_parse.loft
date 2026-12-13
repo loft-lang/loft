@@ -86,7 +86,7 @@ fn parse_record(x: Cx, w: W, tp: integer, fields: vector<ir::DbField>) {
     }
     siblings = cgen_ref::group_siblings(x, tp, f#index);
     k = 0;
-    #ends "inherited"
+    #decreases len(siblings) - (k + 1)
     while k + 1 < len(siblings) {
       _ = cgen_ref::member_row(x, w, siblings[k]!, siblings[k + 1]!);
       if w.why != "" {
@@ -144,7 +144,7 @@ fn parse_group(x: Cx, out: &text, tp: integer, f: ir::DbField, i: integer) -> te
   }
   rows: vector<text> = [];
   k = 0;
-  #ends "inherited"
+  #decreases len(members) - (k + 1)
   while k + 1 < len(members) {
     row = cgen_ref::member_text(x, members[k]!, members[k + 1]!);
     if row == "" {

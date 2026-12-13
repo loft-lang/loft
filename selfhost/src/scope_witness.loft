@@ -477,7 +477,7 @@ fn value_tails(n: ir::Node, out: vector<ir::Node>) {
 // The variable a chain of projections is rooted at, -1 for none.
 fn projection_root(n: ir::Node, projections: vector<integer>) -> integer {
   cur = scope_fn::unspan(n);
-  #ends "inherited"
+  #ends "cur steps into the first argument of a projection each round; the IR is a finite tree"
   while true {
     match cur {
       NdVar { n: x } => { return x; },
@@ -756,7 +756,7 @@ fn choice_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
 fn choice_delivering_temps(b: ir::Bundle, value: ir::Node, f: ir::Function, out: vector<integer>) -> boolean {
   choice = false;
   at = scope_fn::unspan(value);
-  #ends "inherited"
+  #ends "at steps into its block's choice tail each round; the IR is a finite tree"
   while true {
     match at {
       NdIf => {

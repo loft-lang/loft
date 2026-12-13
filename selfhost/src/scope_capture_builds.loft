@@ -497,7 +497,7 @@ fn capture_join_candidates(f: ir::Function, c: integer) -> vector<integer> {
   work: vector<integer> = [for d in scope_fn::deps(f, c) { d }];
   work += scope_fn::join_owners(f, c);
   seen: vector<integer> = [];
-  #ends "inherited"
+  #ends "each variable is expanded once: seen holds it, and f has finitely many variables"
   while len(work) > 0 {
     v = work[len(work) - 1]!;
     work.remove(len(work) - 1);
@@ -649,7 +649,7 @@ pub fn insert_lift_let_go(b: ir::Bundle, code: ir::Node, f: ir::Function, pairs:
   null_op = scope_fn::def_nr(b, "OpNullRefSentinel");
   out = code;
   i = 0;
-  #ends "inherited"
+  #decreases len(pairs) - (i + 1)
   while i + 1 < len(pairs) {
     v = pairs[i]!;
     c = pairs[i + 1]!;
@@ -894,7 +894,7 @@ pub fn free_unless_record_built(s: scope_scan::Scopes, v: integer, records: vect
 pub fn free_unless_leaver_holds(s: scope_scan::Scopes, v: integer, owners: vector<integer>, rets: vector<integer>, hook: ir::Node?) -> ir::Node {
   out: vector<ir::Node> = [];
   k = 0;
-  #ends "inherited"
+  #decreases len(owners) - k
   while k < len(owners) {
     r = owners[k]!;
     off = owners[k + 1]!;
@@ -1168,7 +1168,7 @@ pub fn exit_handover(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: i
   // (Sorted by record local, as the Rust walk takes them.)
   for i in 1..len(order) {
     j = i;
-    #ends "inherited"
+    #decreases j
     while j > 0 && builds.exit_hands[order[j - 1]!]!.w > builds.exit_hands[order[j]!]!.w {
       t = order[j]!;
       order[j] = order[j - 1]!;
@@ -1426,7 +1426,7 @@ fn join_owner_walk(n: ir::Node, f: ir::Function, out: vector<integer>) {
     NdSet { var: t } => if len(scope_fn::join_owners(f, t)) > 0 {
       work = [for o in scope_fn::join_owners(f, t) { o }];
       work += scope_fn::deps(f, t);
-      #ends "inherited"
+      #ends "each variable is expanded once: out holds it, and f has finitely many variables"
       while len(work) > 0 {
         a = work[len(work) - 1]!;
         work = work[0..len(work) - 1];
@@ -1794,7 +1794,7 @@ fn captures_of_displaced_records(f: ir::Function, code: ir::Node, set_dbref: int
   displaced: vector<integer> = [];
   for t in 0..scope_fn::count(f) {
     nm = scope_fn::name(f, t);
-    #ends "inherited"
+    #decreases len(nm)
     while nm.starts_with("_") {
       nm = nm[1..len(nm)];
     }

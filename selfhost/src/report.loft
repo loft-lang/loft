@@ -70,7 +70,7 @@ fn link(out: vector<vector<integer>>, n: integer, child: integer, parent: intege
   }
   ps = out[child]!;
   at = 0;
-  #ends "inherited"
+  #decreases len(ps) - at
   while at < len(ps) && (ps[at] ?? 0) < parent {
     at += 1;
   }
@@ -241,7 +241,7 @@ fn dep_var(f: ir::Function, dep: vector<integer>) -> text {
   for d in dep {
     n = var_name(f, d);
     at = 0;
-    #ends "inherited"
+    #decreases len(names) - at
     while at < len(names) && (names[at] ?? "") < n {
       at += 1;
     }
@@ -407,7 +407,7 @@ fn dep_att(d: ir::Definition, dep: vector<integer>) -> vector<text> {
     a = d.attributes[x];
     n = if a == null { "#{x}" } else { a.name };
     at = 0;
-    #ends "inherited"
+    #decreases len(names) - at
     while at < len(names) && (names[at] ?? "") < n {
       at += 1;
     }

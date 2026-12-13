@@ -156,7 +156,7 @@ fn guard_note(stack: vector<integer>, lca: Lca) {
     return;
   }
   k = 0;
-  #ends "inherited"
+  #decreases len(lca.path) - k
   while k < len(lca.path) && k < len(stack) && lca.path[k] == stack[k] {
     k += 1;
   }

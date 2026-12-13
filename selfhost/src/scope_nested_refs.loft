@@ -243,6 +243,7 @@ fn whole_written_ref_params(b: ir::Bundle) -> hash<WholeEntry[key]> {
     collect_whole_in_node(b, def#index, def.variables, def.code[0]!, rows, edges);
   }
   changed = true;
+  #ends "a fixpoint: a round goes on only when whole_note raises a row to a larger value taken from another row; keys and values are finite"
   while changed {
     changed = false;
     for ed in edges {

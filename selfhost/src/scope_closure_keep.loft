@@ -97,7 +97,7 @@ fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
 
 fn settle_cwalk(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
   loop_out: vector<integer> = [];
-  #ends "inherited"
+  #ends "a fixpoint: w.read_as_value only grows, by held closures not in it yet, and a round that adds none breaks"
   while true {
     out = confined(b, w, f);
     grew = false;
@@ -1145,7 +1145,7 @@ fn named_in_keep(n: ir::Node) -> integer {
 fn mentions_into_keep(n: ir::Node, out: vector<integer>) {
   v = named_in_keep(scope_fn::unspan(n));
   if v >= 0 {
-    #ends "inherited"
+    #decreases v - len(out)
     while len(out) <= v {
       out += [0];
     }
@@ -1636,7 +1636,7 @@ fn owner_holds(code: ir::Node, f: ir::Function, set_dbref: integer) -> vector<Ho
     // Sort by `h.record` ascending (`hs.sort_unstable_by_key(|h| h.record)`).
     for a in 0..len(hs) {
       b_idx = a + 1;
-      #ends "inherited"
+      #decreases len(hs) - b_idx
       while b_idx < len(hs) {
         if hs[b_idx]!.record < hs[a]!.record {
           tmp = hs[a]!;

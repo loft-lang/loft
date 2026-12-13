@@ -76,7 +76,7 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
   // parameter, or return type (`-> &T`).  Scan tokens on the failing line `ln` because PEG
   // fallback to expression parsing (`vector < &T >`) can advance `p.farthest` past `&`.
   ti = 0;
-  #ends "inherited"
+  #decreases len(p.src) - ti
   while ti < len(p.src) {
     if (p.line[ti] ?? 0) == ln && (p.src[ti]! is Amp) {
       p1 = tok_at(p, ti - 1);
@@ -126,14 +126,14 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
 
   // `S { ..base, field: val }` — `..base` followed by a comma and another entry inside `{ … }`.
   di = 0;
-  #ends "inherited"
+  #decreases len(p.src) - di
   while di < len(p.src) {
     if (p.line[di] ?? 0) == ln && (p.src[di]! is DotDot) && (di == 0 || (tok_at(p, di - 1) is LBrace || tok_at(p, di - 1) is Comma)) {
       bdepth = 0;
       pdepth = 0;
       kdepth = 0;
       dj = di + 1;
-      #ends "inherited"
+      #decreases len(p.src) - dj
       while dj < len(p.src) {
         tk = p.src[dj]!;
         if tk is LBrace { bdepth += 1; }

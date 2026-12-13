@@ -90,7 +90,7 @@ pub struct Uses {
 }
 
 fn grow(u: Uses, v: integer) {
-  #ends "inherited"
+  #decreases v - len(u.last_use_pos)
   while len(u.last_use_pos) <= v {
     u.last_use_pos += [-1];
     u.other_max_pos += [-1];
@@ -377,7 +377,7 @@ fn caller_stores_stable(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Fun
 fn reaches_argument(f: ir::Function, v: integer, hidden: vector<integer>) -> boolean {
   seen: vector<integer> = [];
   todo: vector<integer> = [for x in scope_fn::deps(f, v) { x }];
-  #ends "inherited"
+  #ends "each variable is expanded once: seen holds it, and those at or past count(f) are skipped"
   while len(todo) > 0 {
     d = todo[len(todo) - 1];
     todo.remove(len(todo) - 1);
@@ -451,7 +451,7 @@ pub fn elision_plans(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir
     }
     reach: vector<integer> = [for x in borrowers { x }];
     i = 0;
-    #ends "inherited"
+    #ends "a breadth-first walk: reach gains each e below n once, and i steps through reach"
     while i < len(reach) {
       bw = reach[i];
       for e in 0..n {

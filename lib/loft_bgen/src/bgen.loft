@@ -3594,7 +3594,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     for s in g.text_strs {
       nb = s.size();
       at = r * 8;
-      #ends "inherited"
+      #decreases at + 4 - len(texts.bytes)
       while len(texts.bytes) < at + 4 {
         texts.bytes += [0 as u8];
       }

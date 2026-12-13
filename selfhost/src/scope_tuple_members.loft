@@ -107,7 +107,7 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
   owned = owned_elements(elems);
   free_ref = scope_fn::def_nr(b, "OpFreeRef");
   k = len(owned) - 1;
-  #ends "inherited"
+  #decreases k
   while k >= 0 {
     idx = owned[k]!;
     k -= 1;
@@ -482,7 +482,7 @@ pub fn written_tuple_members_in(code: ir::Node) -> vector<integer> {
 // port: backings.rs fn tuple_projection_of — `(var * 65536 + idx)` or -1.
 fn tuple_projection_of(v: ir::Node) -> integer {
   cur = scope_fn::unspan(v);
-  #ends "inherited"
+  #ends "cur steps into the last operator of its block or insert each round; the IR is a finite tree"
   while true {
     match cur {
       NdTupleGet { var, idx } => return var * 65536 + idx,
@@ -546,7 +546,7 @@ pub fn tuphold_origins_in(code: ir::Node, f: ir::Function, parent: vector<intege
 
 fn field_arg_root(n: ir::Node, get_field: integer) -> integer {
   cur = scope_fn::unspan(n);
-  #ends "inherited"
+  #ends "cur steps into the first argument of a field read each round; the IR is a finite tree"
   while true {
     match cur {
       NdVar { n: v } => return v,
@@ -563,7 +563,7 @@ fn field_arg_root(n: ir::Node, get_field: integer) -> integer {
 
 fn peel_tuple_node(n: ir::Node) -> ir::Node {
   cur = scope_fn::unspan(n);
-  #ends "inherited"
+  #ends "cur steps into the last operator of its block or insert each round; the IR is a finite tree"
   while true {
     match cur {
       NdBlock { block } => {

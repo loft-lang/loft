@@ -539,6 +539,7 @@ struct WidthParse { at: integer, end: integer, ok: boolean }
 
 fn width_sum(e: el::El, vars: el_vars::Vars, w: WidthParse) -> ir::Node? {
   l: ir::Node? = width_product(e, vars, w);
+  #decreases w.end - w.at
   while l != null && w.ok && w.at < w.end {
     op = lex::spell(e.p.src[w.at]!);
     if op != "+" && op != "-" {
@@ -560,6 +561,7 @@ fn width_sum(e: el::El, vars: el_vars::Vars, w: WidthParse) -> ir::Node? {
 
 fn width_product(e: el::El, vars: el_vars::Vars, w: WidthParse) -> ir::Node? {
   l: ir::Node? = width_atom(e, vars, w);
+  #decreases w.end - w.at
   while l != null && w.ok && w.at < w.end {
     op = lex::spell(e.p.src[w.at]!);
     if op != "*" && op != "/" && op != "%" {
@@ -1152,6 +1154,7 @@ fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt
   }
   wd = 0;
   if at < len(cs) && cs[at] != '0' {
+    #decreases len(cs) - at
     while at < len(cs) && cs[at] >= '0' && cs[at] <= '9' {
       wd = wd * 10 + (cs[at] as integer - 48);
       at += 1;

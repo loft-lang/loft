@@ -54,6 +54,7 @@ pub fn synth_copy_cascades(e: el::El) {
   // `OpCopyTail`: a vector of leasing elements takes a walk the copy of its tail calls — every
   // element from `min(len, n)` on, through its element's cascade.
   h = copy_hook();
+  #ends "one pass over the definitions: only a vector definition adds a function (once, by the source_nr check), and the walk passes over an added function"
   for d in e.b.data.definitions {
     t = d#index;
     nm = "t_{len(d.name)}{d.name}_OpCopyTail";
@@ -160,6 +161,7 @@ fn synth_cascades(e: el::El, h: Hook) {
   keyed_tps: vector<ir::TypeT> = [];
   if generators && !h.forward {
     seen: vector<text> = [];
+    #ends "one pass over the definitions: a `__frames_` walk is added once per keyed type (`seen`), and reaching one adds nothing new"
     for d in e.b.data.definitions {
       kts: vector<ir::TypeT> = [for a in d.attributes { a.typedef[0] ?? ir::TyVoid }];
       if d.def_type == el::DT_FUNCTION {

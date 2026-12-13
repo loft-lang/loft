@@ -541,7 +541,7 @@ pub fn site(b: ir::Bundle, ops: vector<ir::Node>, at: integer) -> Site {
   }
   between: vector<ir::Node> = [];
   next = at + 3;
-  #ends "inherited"
+  #decreases len(ops) - next
   while next < len(ops) {
     st = ops[next]!;
     match loop_shape::unspan(st) {

@@ -255,7 +255,7 @@ fn p1(sc: Sc, n: integer, c: boolean) -> Mark {
 /// p2 — the append and its return inside a `while`, after a `continue`.  ADMIT.
 fn p2(sc: Sc, n: integer) -> Mark {
   p2_k = 0;
-  #ends "inherited"
+  #decreases 3 - p2_k
   while true {
     p2_k += 1;
     if p2_k < 3 { continue }
@@ -322,7 +322,7 @@ fn p7d(sc: Sc, n: integer) -> Mark {
 /// p8 — earlier iterations append and continue; the last one returns.  ADMIT.
 fn p8(sc: Sc) -> Mark {
   p8_k = 0;
-  #ends "inherited"
+  #decreases 3 - p8_k
   while true {
     p8_k += 1;
     p8_p = mkpts(p8_k);
@@ -349,7 +349,7 @@ fn p10(sc: Sa, n: integer, c: boolean) -> Mark {
 /// p11 — `parse_circle`: a scanning loop, two arms, the return in the loop.  ADMIT.
 fn p11(sc: Sc, n: integer, c: boolean) -> Mark {
   p11_from = 0;
-  #ends "inherited"
+  #decreases 5 - p11_from
   while true {
     p11_from += 1;
     if p11_from > 5 { return no_mark_p() }
@@ -403,7 +403,7 @@ fn p15(sc: Sc, n: integer, c: boolean) -> Mark {
 /// goes round.  The return's element is the one this iteration appended.  ADMIT.
 fn p16(sc: Sc) -> Mark {
   p16_k = 0;
-  #ends "inherited"
+  #decreases 3 - p16_k
   while true {
     p16_k += 1;
     p16_p = mkpts(p16_k);

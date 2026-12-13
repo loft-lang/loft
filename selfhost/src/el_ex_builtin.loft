@@ -268,6 +268,7 @@ pub fn assert_text(pos: ir::Position) -> text {
   depth = 1;
   end = 0;
   // `ch`, not `c`: a later `c` lends the comprehension's `c` its `character?` (loft#2330).
+  #decreases len(cs) - end
   while end < len(cs) && depth > 0 {
     ch = cs[end];
     if ch == '(' {
@@ -276,6 +277,7 @@ pub fn assert_text(pos: ir::Position) -> text {
       depth -= 1;
     } else if ch == '"' {
       end += 1;
+      #decreases len(cs) - end
       while end < len(cs) && cs[end] != '"' {
         if cs[end] == '\\' {
           end += 1;

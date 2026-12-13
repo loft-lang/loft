@@ -201,7 +201,7 @@ struct Site { lift: integer, host: integer, buf_at: integer }
 fn literal_clause(b: ir::Bundle, ops: vector<ir::Node>, ids: Ids, me: Me) -> boolean {
   admitted = 0;
   next = 0;
-  #ends "inherited"
+  #ends "next steps by one each round; ops grows by one free only when a literal site is admitted, and the admitted call is rewritten so it is no site again"
   while next + 1 < len(ops) {
     i = next;
     next += 1;

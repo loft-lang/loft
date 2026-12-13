@@ -384,7 +384,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // it needs a flag of its own.  A fixpoint, in the order of the pairs.
   copy_pairs = scope_handoff::local_copy_pairs(b, orig_code, function);
   minted = true;
-  #ends "inherited"
+  #ends "a fixpoint: each round that goes on mints a flag for a dst that had none, which mint_handoff_flag records in s.handed_off; copy_pairs is finite"
   while minted {
     minted = false;
     for p in copy_pairs {
@@ -1034,7 +1034,7 @@ fn null_led_node(b: ir::Bundle, w: NullLed, n: ir::Node) {
 // `nulls.iter().any(|n| here.starts_with(n) && here[n.len()..].iter().all(|(_, lp)| !lp))`
 fn led_by(nulls: vector<integer>, here: vector<integer>) -> boolean {
   at = 0;
-  #ends "inherited"
+  #decreases len(nulls) - at
   while at < len(nulls) {
     k = nulls[at]!;
     ok = k <= len(here);
@@ -1106,7 +1106,7 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: v, inner } => if literal_candidate(f, v) {
-      #ends "inherited"
+      #decreases v - len(w.counts)
       while len(w.counts) <= v {
         w.counts += [0];
         w.owning += [true];
@@ -1263,7 +1263,7 @@ pub fn multi_assigned_in(n: ir::Node) -> vector<integer> {
 fn count_sets(n: ir::Node, counts: vector<integer>) {
   match scope_fn::unspan(n) {
     NdSet { var } => {
-      #ends "inherited"
+      #decreases var - len(counts)
       while len(counts) <= var {
         counts += [0];
       }
@@ -1301,7 +1301,7 @@ pub fn null_led_in(b: ir::Bundle, n: ir::Node) -> vector<integer> {
 fn null_led_count(b: ir::Bundle, n: ir::Node, nulls: vector<integer>, reals: vector<integer>) {
   match scope_fn::unspan(n) {
     NdSet { var, inner } => {
-      #ends "inherited"
+      #decreases var - len(nulls)
       while len(nulls) <= var {
         nulls += [0];
         reals += [0];
@@ -1348,7 +1348,7 @@ fn named(n: ir::Node) -> integer {
 fn mentions_into(n: ir::Node, out: vector<integer>) {
   v = named(scope_fn::unspan(n));
   if v >= 0 {
-    #ends "inherited"
+    #decreases v - len(out)
     while len(out) <= v {
       out += [0];
     }

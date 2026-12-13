@@ -51,6 +51,7 @@ use el_loop_walk;
 // The `in` token of the `for` at token `at`.
 pub fn in_token(e: el::El, at: integer) -> integer {
   i = at;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) && !(e.p.src[i] is KwIn) {
     i += 1;
   }
@@ -1051,6 +1052,7 @@ pub fn yield_is_fresh(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT
     }
   }
   tail = el_ir::unspan(v);
+  #ends "each round steps into the last operator of a block: the IR is a finite tree, so another node ends it"
   while tail is NdBlock {
     ops = match tail { NdBlock { block } => block[0].operators, _ => [] };
     if len(ops) == 0 {
@@ -3870,6 +3872,7 @@ pub fn settle_parametric_yield_copies(e: el::El, d: integer, code: ir::Node) -> 
   if len(vars.vars) > first {
     heads: vector<ir::Node> = [];
     vi = first;
+    #decreases len(vars.vars) - vi
     while vi < len(vars.vars) {
       if starts_with(el_vars::label(vars, vi), "__ref_p2_") {
         vars.vars[vi].scope = 1;

@@ -891,7 +891,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     vpos = -1;
     keyed: vector<integer> = [];
     k = 0;
-    #ends "inherited"
+    #decreases len(members) - (k + 1)
     while k + 1 < len(members) {
       if vpos < 0 && members[k + 1]! == tp {
         vpos = members[k]!;
@@ -2782,7 +2782,7 @@ pub fn member_text(x: Cx, pos: integer, tp: integer) -> text {
 fn member_rows(x: Cx, w: W, members: vector<integer>) -> text {
   rows: vector<text> = [];
   k = 0;
-  #ends "inherited"
+  #decreases len(members) - (k + 1)
   while k + 1 < len(members) {
     row = member_row(x, w, members[k]!, members[k + 1]!);
     if w.why != "" {
@@ -2847,7 +2847,7 @@ pub fn group_release(x: Cx, members: vector<integer>) -> vector<integer> {
   nullable = 0;
   elem = 65535;
   k = 0;
-  #ends "inherited"
+  #decreases len(members) - (k + 1)
   while k + 1 < len(members) {
     tp = members[k + 1]!;
     elem = content_of(x.b, tp);

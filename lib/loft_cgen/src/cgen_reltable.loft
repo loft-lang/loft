@@ -122,7 +122,7 @@ fn release(line: text) -> Release? {
 fn find_runs(lines: vector<text>) -> vector<Run> {
   runs: vector<Run> = [];
   i = 0;
-  #ends "inherited"
+  #decreases len(lines) - i
   while i < len(lines) {
     start = i;
     run: vector<Release> = [];
@@ -300,7 +300,7 @@ pub fn tables(fr: text, parts: text) -> text {
   out = "";
   next = 0;
   i = 0;
-  #ends "inherited"
+  #decreases len(lines) - i
   while i < len(lines) {
     if next < len(runs) && runs[next].start == i {
       line = lines[i]!;

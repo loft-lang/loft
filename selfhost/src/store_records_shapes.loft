@@ -178,7 +178,7 @@ pub fn graph_canon(g: Graph) -> Graph {
     }
   }
   qi = 0;
-  #ends "inherited"
+  #ends "each node enters ord_n once (map marks it), and qi steps through ord_n"
   while qi < len(ord_n) {
     n = ord_n[qi]!;
     depth = ord_d[qi]!;
@@ -335,17 +335,17 @@ fn sort_graph_idx(gs: vector<Graph>) -> vector<integer> {
   }
   tmp: vector<integer> = [for _ in 0..n { 0 }];
   width = 1;
-  #ends "inherited"
+  #decreases n - width
   while width < n {
     lo = 0;
-    #ends "inherited"
+    #decreases n - lo
     while lo < n {
       mid = if lo + width < n { lo + width } else { n };
       hi = if lo + 2 * width < n { lo + 2 * width } else { n };
       ia = lo;
       ib = mid;
       k = lo;
-      #ends "inherited"
+      #decreases mid - ia + hi - ib
       while ia < mid && ib < hi {
         va = idx[ia]!;
         vb = idx[ib]!;
@@ -497,12 +497,12 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
   kidx = sort_graph_idx(keys);
   merged: vector<Graph> = [];
   i = 0;
-  #ends "inherited"
+  #decreases n_in - i
   while i < n_in {
     first_gi = kidx[i]!;
     mg = clone_graph(gs[first_gi]!);
     j = i + 1;
-    #ends "inherited"
+    #decreases n_in - j
     while j < n_in && graph_eq(keys[first_gi]!, keys[kidx[j]!]!) {
       gb_g = gs[kidx[j]!]!;
       for ni in 0..len(mg.nodes) {
@@ -521,7 +521,7 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
   if env_on("LOFT_RECORDS_SHAPES_NO_FORGET") {
     return out;
   }
-  #ends "inherited"
+  #decreases len(out) - SHAPE_CAP
   while len(out) > SHAPE_CAP {
     vkeys: vector<integer> = [];
     for g in out {
@@ -674,7 +674,7 @@ pub fn join_shapes(a: Shapes, b: Shapes, forgot_flag: vector<boolean>) -> Shapes
   ib = 0;
   na = len(a.gs);
   nb = len(b.gs);
-  #ends "inherited"
+  #decreases na - ia + nb - ib
   while ia < na && ib < nb {
     ga = a.gs[ia]!;
     gb = b.gs[ib]!;
@@ -1077,7 +1077,7 @@ fn minted_at_nid(r: Run, st: State, x: integer, nid: integer, before: vector<Min
 fn tail_nid_of(r: Run, val: ir::Node, val_nid: integer) -> integer {
   cur = binds::unspan_node(val);
   id = unspan_nid(val, val_nid);
-  #ends "inherited"
+  #ends "cur steps into the last operator of its block each round; the IR is a finite tree"
   while cur is NdBlock {
     match cur {
       NdBlock { block } => {
@@ -1750,7 +1750,7 @@ fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
   f = r.b.data.definitions[r.d_nr]!.variables;
   todo_v: vector<integer> = [c];
   todo_d: vector<integer> = [0];
-  #ends "inherited"
+  #ends "a depth-bounded walk: each push is one level deeper and nothing is pushed past depth 3"
   while len(todo_v) > 0 {
     n = len(todo_v) - 1;
     v = todo_v[n]!;
@@ -2329,7 +2329,7 @@ pub fn shapes_return(r: Run, st: State) {
     }
     seen: vector<integer> = [];
     todo: vector<integer> = [t];
-    #ends "inherited"
+    #ends "each node is expanded once: seen marks it, and targets past len(g.nodes) are skipped"
     while len(todo) > 0 {
       nxt = todo[len(todo) - 1]!;
       todo = todo[0..len(todo) - 1];

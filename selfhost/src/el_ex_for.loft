@@ -402,6 +402,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
 // no range rule names are refused here; the rest are left to the lowering.
 pub fn range_start_refusal(e: el::El, tp: ir::TypeT) -> text? {
   t = tp;
+  #ends "each round strips one wrapper off a finite type"
   while true {
     match t {
       TyRefVar { inner } => { t = inner; },
@@ -764,6 +765,7 @@ pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node
 pub fn statement_end(e: el::El, from: integer) -> integer {
   at = from;
   depth = 0;
+  #decreases len(e.p.src) - at
   while at < len(e.p.src) {
     t = e.p.src[at];
     // (A format string's hole opens inside its `StrHole` token and closes on a `}` token.)

@@ -2826,6 +2826,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // postfix then sends it back to be built apart (loft#1304), and the abandoned attempt's
   // work refs stay declared — not carried.
   rcv = rhs!;
+  #ends "each round steps to a member's receiver, a syntax child: the walk reaches a node that is no member, or -1"
   while e.p.nodes[rcv] is SMember {
     match e.p.nodes[rcv] {
       SMember { e: me } => { rcv = me ?? -1; },
@@ -2933,6 +2934,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.slice_node = el_ex_vector::slice_target(e, rhs!);
   // A `+` chain of vectors bound to a plain local is built into it (`parse_append_vector`).
   urhs = rhs!;
+  #ends "each round steps into a paren's inner expression, a syntax child: the walk reaches a node that is no paren"
   while e.p.nodes[urhs] is SParen {
     match e.p.nodes[urhs] { SParen { e: upe } => if upe != null { urhs = upe!; } else { break; }, _ => {} }
   }
@@ -3721,6 +3723,7 @@ pub fn receiver_literal(e: el::El, vars: el_vars::Vars, rhs: integer) {
   root = rhs;
   parent = -1;
   more = true;
+  #ends "each round steps to a member's or index's base, a syntax child: a node that is neither clears `more`"
   while more {
     more = false;
     match e.p.nodes[root] {
@@ -3820,6 +3823,7 @@ fn group_respell(e: el::El, n: ir::Node, b: integer, subj: ir::Node, kt: integer
 // `OpGetVectorNullable`), bare or inside an `"ncr"` `!` block.
 fn amp_rhs_is_place(e: el::El, view: ir::Node) -> boolean {
   cur = el_ir::unspan(view);
+  #ends "each round steps into the first operator of an `ncr` block: the IR is a finite tree, so another node breaks or returns"
   while true {
     match cur {
       NdBlock { block } => {

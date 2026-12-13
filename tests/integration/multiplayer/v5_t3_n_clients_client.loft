@@ -43,7 +43,7 @@ fn main() {
   ready = false;
   hello_sent = false;
   idle = 0;
-  #ends "inherited"
+  #ends "hellos reaches expected as the peers' hello frames arrive, or the return after 4000 idle polls in a row"
   while hellos < expected {
     raw = h.try_recv();
     if raw == null {

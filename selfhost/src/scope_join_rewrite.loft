@@ -159,7 +159,7 @@ fn arm_block(arm: ir::Node) -> ir::Node {
 // port: handoff.rs fn copy_hands_off
 fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   cur = dest;
-  #ends "inherited"
+  #ends "cur steps into the first argument of a field or element read each round; the IR is a finite tree"
   while true {
     match scope_fn::unspan(cur) {
       NdCall { def_nr, args } => {

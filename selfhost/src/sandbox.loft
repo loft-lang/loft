@@ -485,6 +485,7 @@ fn display_def_name(nm: text) -> text {
   if nm.starts_with("t_") {
     i = 2;
     digits = "";
+    #decreases nm.size() - i
     while i < nm.size() && nm.byte_at(i) >= 48 && nm.byte_at(i) <= 57 {
       digits += "{nm[i..i + 1]}";
       i += 1;
@@ -682,6 +683,7 @@ fn check_sandboxed_syn_body(
   }
   work: vector<integer> = [body_idx!];
   wi = 0;
+  #ends "a walk of the body's syntax tree: each node is queued once, by its parent, and wi advances one per round"
   while wi < len(work) {
     cur_idx = work[wi]!;
     wi += 1;
@@ -737,6 +739,7 @@ fn check_sandboxed_syn_body(
   // Walk syntax nodes of the body for `par`/`parallel`, fn-refs, locked param overrides, reads & writes.
   work2: vector<integer> = [body_idx!];
   w2 = 0;
+  #ends "a walk of the body's syntax tree: each node is queued once, by its parent, and w2 advances one per round"
   while w2 < len(work2) {
     cur_idx = work2[w2]!;
     w2 += 1;
@@ -875,6 +878,7 @@ fn check_sandboxed_syn_body(
 
 fn root_ident_of(p: syntax::Syntax, idx: integer?) -> text {
   cur = idx;
+  #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
   while cur != null {
     ci = cur!;
     if ci < 0 || ci >= len(p.nodes) {
@@ -1126,6 +1130,7 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
     visited: vector<integer> = [dfn.def_nr];
     queue: vector<integer> = [dfn.def_nr];
     qi = 0;
+    #ends "qi advances one per round, and a def enters queue at most once (visited guards the push)"
     while qi < len(queue) {
       cur_d = queue[qi]!;
       qi += 1;

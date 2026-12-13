@@ -161,7 +161,7 @@ STACK_START = 4096;
 // Element type `tp`'s default image (`types::default_image`), derived once a run and kept in
 // `images`; the cache grows to the type on first use.
 fn image_of(b: ir::Bundle, images: vector<vector<u8>>, imaged: vector<boolean>, tp: integer) -> vector<u8> {
-  #ends "inherited"
+  #decreases tp - len(imaged)
   while len(imaged) <= tp {
     images += [[]];
     imaged += [false];
@@ -353,7 +353,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
   pc = 0;
   base = 0;
   prog = progs[entry]!;
-  #ends "inherited"
+  #ends "the interpreted program ends: a return from the entry frame (fp == 0) or a refused callee returns the outcome"
   while true {
     op = prog.ops[pc]!;
     pc += 1;

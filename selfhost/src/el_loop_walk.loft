@@ -478,6 +478,7 @@ fn ends_walk(n: ir::Node, depth: integer) -> boolean {
     _ => { return false; }
   };
   i = len(ops) - 1;
+  #decreases i
   while i >= 0 && (loop_shape::unspan(ops[i]!) is NdLine || loop_shape::unspan(ops[i]!) is NdNull) {
     i -= 1;
   }

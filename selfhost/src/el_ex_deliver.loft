@@ -1087,6 +1087,7 @@ fn count_syn_assigns(e: el::El, n: integer, name: text) -> integer {
 fn all_arms_var(n: ir::Node, v: integer) -> boolean {
   work = [n];
   wi = 0;
+  #ends "each round pushes only children of the IR node it reads: the IR is a finite tree, so wi catches up with len(work)"
   while wi < len(work) {
     match el_ir::unspan(work[wi]!) {
       NdIf { t, f } => { work += [t, f]; },

@@ -33,7 +33,7 @@ fn main() {
   // Send the prompt.  Auto-reconnect retries while the server warms
   // up, so we tolerate `false` here and pump while waiting.
   attempts = 0;
-  #ends "inherited"
+  #decreases 200 - attempts
   while !ws.send("hello world") {
     _ = ws.pump(fn(m: text) {});  // drain stragglers while reconnect is in backoff
     attempts = attempts + 1;
@@ -48,7 +48,7 @@ fn main() {
   // prints the reply; we count messages via pump's return value (no
   // capture mutation needed for the round-trip demo).
   count = 0;
-  #ends "inherited"
+  #ends "the server answers each message: the first pump that delivers its reply sets count above 0"
   while count == 0 {
     count = ws.pump(fn(msg: text) { println("got reply: " + msg) });
   }

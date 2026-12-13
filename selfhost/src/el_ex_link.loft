@@ -1000,6 +1000,7 @@ pub fn link_slot_kt(e: el::El, returned: ir::TypeT, ret_ref: boolean, ret_const:
 pub fn declare_tagged_place_returns(e: el::El) {
   d = 0;
   nd = len(e.b.data.definitions);
+  #decreases nd - d
   while d < nd {
     def = el::def(e, d);
     if def.def_type == el::DT_FUNCTION {
@@ -1617,6 +1618,7 @@ fn lower_place_calls_in(e: el::El, node: ir::Node, f: ir::Function, in_place_slo
     NdBlock { block } => {
       bl = block[0];
       tail_idx = len(bl.operators) - 1;
+      #decreases tail_idx
       while tail_idx >= 0 && (el_ir::unspan(bl.operators[tail_idx]!) is NdLine) {
         tail_idx -= 1;
       }
@@ -1632,6 +1634,7 @@ fn lower_place_calls_in(e: el::El, node: ir::Node, f: ir::Function, in_place_slo
     },
     NdInsert { items } => {
       tail_idx = len(items) - 1;
+      #decreases tail_idx
       while tail_idx >= 0 && (el_ir::unspan(items[tail_idx]!) is NdLine) {
         tail_idx -= 1;
       }

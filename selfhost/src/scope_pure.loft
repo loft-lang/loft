@@ -20,7 +20,7 @@ fn candidate(d: ir::Definition) -> boolean {
 pub fn effect_free(b: ir::Bundle) -> vector<boolean> {
   free: vector<boolean> = [for d in b.data.definitions { candidate(d) }];
   changed = true;
-  #ends "inherited"
+  #ends "a fixpoint: each round that goes on turns one more free entry false, and none turns back"
   while changed {
     changed = false;
     for d in b.data.definitions {

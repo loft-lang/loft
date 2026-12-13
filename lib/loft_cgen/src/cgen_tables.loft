@@ -290,7 +290,7 @@ pub fn typedefs(x: Cx, names: text) -> text {
   // The tuple structs, in the order the unit first named them; a member that is a tuple is
   // numbered by its holder's typedef if nothing named it before.
   done = 0;
-  #ends "inherited"
+  #ends "done advances once per round; tuple_id adds a shape to x.tuples only when it is not there yet, and shapes nest finitely"
   while done < len(x.tuples) {
     shape = x.tuples[done]!;
     fields: vector<text> = [];

@@ -3824,7 +3824,7 @@ fn store_links_of(b: ir::Bundle, w: W, d: ir::Definition, seed: vector<integer>)
     store[a] = true;
   }
   changed = true;
-  #ends "inherited"
+  #ends "a fixpoint: store[v] only turns true, at most n times, and a round that marks none leaves changed false"
   while changed {
     changed = false;
     for v in 0..n {

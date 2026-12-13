@@ -126,7 +126,7 @@ pub fn is_node_tgt(t: integer) -> boolean {
 pub fn iset_pos(s: vector<integer>, x: integer) -> integer {
   lo = 0;
   hi = len(s);
-  #ends "inherited"
+  #decreases hi - lo
   while lo < hi {
     mid = (lo + hi) >> 1;
     v = s[mid]!;
@@ -178,7 +178,7 @@ pub fn iset_union(a: vector<integer>, b: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   ia = 0;
   ib = 0;
-  #ends "inherited"
+  #decreases len(a) - ia + len(b) - ib
   while ia < len(a) && ib < len(b) {
     va = a[ia]!;
     vb = b[ib]!;
@@ -194,12 +194,12 @@ pub fn iset_union(a: vector<integer>, b: vector<integer>) -> vector<integer> {
       ib += 1;
     }
   }
-  #ends "inherited"
+  #decreases len(a) - ia
   while ia < len(a) {
     out += [a[ia]!];
     ia += 1;
   }
-  #ends "inherited"
+  #decreases len(b) - ib
   while ib < len(b) {
     out += [b[ib]!];
     ib += 1;
@@ -211,7 +211,7 @@ pub fn iset_inter(a: vector<integer>, b: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   ia = 0;
   ib = 0;
-  #ends "inherited"
+  #decreases len(a) - ia + len(b) - ib
   while ia < len(a) && ib < len(b) {
     va = a[ia]!;
     vb = b[ib]!;
@@ -954,7 +954,7 @@ pub fn child_nids(sub_size: vector<integer>, nid: integer, count: integer) -> ve
 pub fn unspan_nid(n: ir::Node, nid: integer) -> integer {
   cur = n;
   id = nid;
-  #ends "inherited"
+  #ends "cur unwraps one NdSpan layer each round; the IR is a finite tree"
   while cur is NdSpan {
     match cur {
       NdSpan { pos: _, inner } => {

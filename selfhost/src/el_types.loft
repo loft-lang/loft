@@ -39,6 +39,7 @@ pub fn unlink(t: ir::TypeT) -> ir::TypeT {
 // `Type::peel_link`: the type behind `?`, `&`, and built-in-place wrappers.
 pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur = t;
+  #ends "cur loses one TyRefVar or TyRewritten wrapper per round, and a type is a finite tree"
   while true {
     b = base(cur);
     match b {
@@ -666,6 +667,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               } else {
                 close = args[0];
                 match e.p.nodes[args[0]] { STy { at: ia } => { close = ia; }, _ => {} }
+                #decreases len(e.p.src) - close
                 while close < len(e.p.src) && !(e.p.src[close] is Gt || e.p.src[close] is GtGlued) {
                   close += 1;
                 }
@@ -1520,6 +1522,7 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
 pub fn closing_paren(e: el::El, open: integer) -> integer {
   depth = 0;
   i = open;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     if e.p.src[i] is LParen {
       depth += 1;
@@ -1943,6 +1946,7 @@ fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
   types += [el::def(e, g).returned[0] ?? ir::TyVoid];
   types += [for v in el::def(e, g).variables.variables { v.type_def[0] ?? ir::TyVoid }];
   walked = 0;
+  #ends "a round goes on only when out gained a def, and out holds distinct definitions"
   while true {
     for tp in types {
       for d in named_defs(e, tp) {
@@ -1956,6 +1960,7 @@ fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
     }
     types = [];
     wi = walked;
+    #decreases len(out) - wi
     while wi < len(out) {
       d = out[wi] ?? -1;
       types += el::def(e, d).instance_args;
@@ -1988,6 +1993,7 @@ fn is_foreign_self_reference(e: el::El, d: integer, g: integer) -> boolean {
     }
   }
   c = 0;
+  #decreases len(e.b.data.definitions) - c
   while c < len(e.b.data.definitions) {
     if el::def(e, c).parent == x {
       for a in el::def(e, c).attributes {
@@ -2144,6 +2150,7 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
     return d;
   }
   fi = 0;
+  #decreases len(el::def(e, template).attributes) - fi
   while fi < len(el::def(e, template).attributes) {
     ft = el::def(e, template).attributes[fi]!.typedef[0] ?? ir::TyVoid;
     if !(ft is TyRoutine) {
@@ -2184,6 +2191,7 @@ fn fill_enum_instance(e: el::El, template: integer, d: integer, bindings: vector
       e.b.data.definitions[vd].parent = d;
       e.b.data.definitions[vd].returned = [ir::TyEnum { n: d, is_ref: mixed, dep: [] }];
       fi = 0;
+      #decreases len(el::def(e, v).attributes) - fi
       while fi < len(el::def(e, v).attributes) {
         copy_instance_field(e, vd, el::def(e, v).attributes[fi]!, bindings);
         fi += 1;
@@ -2255,6 +2263,7 @@ pub fn catch_up_open_instance(e: el::El, template: integer, d: integer, bindings
           e.b.data.definitions[vd].returned = [ir::TyEnum { n: d, is_ref: mixed, dep: [] }];
         }
         fi = 0;
+        #decreases len(el::def(e, v).attributes) - fi
         while fi < len(el::def(e, v).attributes) {
           vf = ir::Attribute { ..el::def(e, v).attributes[fi]! };
           va_ix = instance_has_attr(e, vd, vf.name);
@@ -2271,6 +2280,7 @@ pub fn catch_up_open_instance(e: el::El, template: integer, d: integer, bindings
     return;
   }
   fi = 0;
+  #decreases len(el::def(e, template).attributes) - fi
   while fi < len(el::def(e, template).attributes) {
     tf = ir::Attribute { ..el::def(e, template).attributes[fi]! };
     ft = tf.typedef[0] ?? ir::TyVoid;

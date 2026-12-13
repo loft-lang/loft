@@ -33,6 +33,7 @@ fn insert(t: Tree, k: integer) -> boolean {
   if k == t.k { return false; }
   cur = &t.right;
   if k < t.k { cur = &t.left; }
+  #ends "each round steps one level down the tree to an empty link"
   while cur != null {
     if k == cur.k { return false; }
     if k < cur.k { cur = &cur.left; } else { cur = &cur.right; }
@@ -43,6 +44,7 @@ fn insert(t: Tree, k: integer) -> boolean {
 
 fn find(t: Tree, k: integer) -> boolean {
   cur = &t;
+  #ends "each round steps one level down the tree, and a missing child returns"
   while true {
     if k == cur.k { return true; }
     if k < cur.k {
@@ -82,6 +84,7 @@ fn build(total: integer, salt: integer) -> Tree {
 /// Remove the leftmost node below a non-empty slot and answer its key.  The slot is a field
 /// of the caller's tree; `slot = &slot.left` walks it, a whole write unlinks the node.
 fn take_min(slot: &Tree?) -> integer {
+  #ends "each round steps one level down the left spine"
   while slot.left != null { slot = &slot.left; }
   k = slot.k!;
   slot = slot.right;
@@ -94,6 +97,7 @@ fn take_min(slot: &Tree?) -> integer {
 fn remove_key(t: Tree, k: integer) -> boolean {
   cur = &t.right;
   if k < t.k { cur = &t.left; }
+  #ends "each round steps one level down the tree"
   while cur != null && cur.k != k {
     if k < cur.k { cur = &cur.left; } else { cur = &cur.right; }
   }
@@ -137,12 +141,15 @@ fn list_ops(total: integer, salt: integer) -> integer {
   r: Node? = null;
   cur: Node? = h;
   sum = 0;
+  #ends "cur walks the list to its end: a list built by prepending has no cycle"
   while cur != null { sum = (sum * 31 + cur.v) % 1000000007; r = Node { v: cur.v, next: r }; cur = cur.next; }
   back = 0;
   cur = r;
+  #ends "cur walks the list to its end: a list built by prepending has no cycle"
   while cur != null { back = (back * 17 + cur.v) % 1000000007; cur = cur.next; }
   p: Node? = h;
   n = 0;
+  #ends "p walks the list to its end: a list built by prepending has no cycle"
   while p != null { n += 1; p = p.next; }
   (sum + back) % 1000000007 + n
 }
@@ -172,6 +179,7 @@ fn enum_list(total: integer, salt: integer) -> integer {
   r = Nil;
   cur = l;
   more = true;
+  #ends "cur walks the list to its `Nil`, which clears `more`"
   while more {
     match cur {
       Cons { v, next } => {
@@ -186,6 +194,7 @@ fn enum_list(total: integer, salt: integer) -> integer {
   n = 0;
   cur = r;
   more = true;
+  #ends "cur walks the list to its `Nil`, which clears `more`"
   while more {
     match cur {
       Cons { v, next } => {
@@ -202,6 +211,7 @@ fn enum_list(total: integer, salt: integer) -> integer {
 /// `find` by the cursor most programs write first: a plain local the walk rebinds.
 fn find_copy(t: Tree, k: integer) -> boolean {
   cur: Tree? = t;
+  #ends "each round steps one level down the tree"
   while cur != null {
     if k == cur.k { return true; }
     if k < cur.k { cur = cur.left; } else { cur = cur.right; }
@@ -222,6 +232,7 @@ fn arg_n(dflt: integer) -> integer {
   an_args = arguments();
   an_n = dflt;
   an_i = 0;
+  #decreases len(an_args) - an_i
   while an_i < len(an_args) {
     if an_args[an_i]? == "--n" && an_i + 1 < len(an_args) {
       an_n = (an_args[an_i + 1]? as integer?)?;

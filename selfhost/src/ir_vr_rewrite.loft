@@ -144,7 +144,7 @@ struct Rw {
 
 fn pair_get(v: vector<integer>, k: integer) -> integer {
   i = 0;
-  #ends "inherited"
+  #decreases len(v) - (i + 1)
   while i + 1 < len(v) {
     if v[i]! == k {
       return v[i + 1]!;
@@ -442,13 +442,13 @@ pub fn rewrite_function(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integ
   }
   b.data.definitions[f].code = [code];
   i = 0;
-  #ends "inherited"
+  #decreases len(plan.carriers) - (i + 1)
   while i + 1 < len(plan.carriers) {
     vars.variables[plan.carriers[i]!].type_def = [ir_vr_shape::tuple_type(ir_vr_plan::layout(w, plan.carriers[i + 1]!))];
     i += 2;
   }
   i = 0;
-  #ends "inherited"
+  #decreases len(w.params) - (i + 2)
   while i + 2 < len(w.params) {
     if w.params[i]! == f {
       b.data.definitions[f].attributes[w.params[i + 1]!].typedef = [ir_vr_shape::tuple_type(ir_vr_plan::layout(w, w.params[i + 2]!))];

@@ -190,6 +190,7 @@ fn pair_at(tbl: vector<u32>, pc: integer) -> integer {
   lo = 0;
   hi = n - 1;
   target = pc as u32;
+  #decreases hi - lo
   while lo <= hi {
     mid = (lo + hi) / 2;
     k = tbl[2 * mid] ?? 0;
@@ -210,6 +211,7 @@ fn build_op_defs(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for d in b.data.definitions {
     if report::is_op_name(d.name) && d.op_code != 65535 {
+      #decreases d.op_code - len(out)
       while len(out) <= d.op_code {
         out += [-1];
       }
@@ -258,6 +260,7 @@ fn escape_code_text(code: vector<u8>, at: integer, n: integer) -> text {
   }
   out = "\"";
   i = 0;
+  #decreases n - i
   while i < n {
     b0 = read_u8(code, at + i);
     cp = b0;
@@ -361,6 +364,7 @@ fn instruction_len(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, pc
 fn collect_jump_targets(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, start: integer, end_pos: integer) -> vector<integer> {
   targets: vector<integer> = [];
   pc = start;
+  #decreases end_pos - pc
   while pc < end_pos && pc < len(code) {
     first = read_u8(code, pc);
     op = if first == 255 { 255 + read_u8(code, pc + 1) } else { first };
@@ -543,6 +547,7 @@ pub fn dump_fn_bytecode(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream
   r += "{0:4}[{sig_sp}]: return-address  @abs={abs_pos}\n";
 
   cur: vector<integer> = [start_pos];
+  #decreases end_pos - (cur[0] ?? 0)
   while (cur[0] ?? 0) < end_pos {
     p = cur[0] ?? 0;
     rel = p - start_pos;
@@ -1294,6 +1299,7 @@ pub fn run_def_logged(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, 
   buf: vector<u8> = [for _ in 0..256 { 0 as u8 }];
   steps = 0;
 
+  #ends "runs the interpreted function: ends at ef.end_pc, at the op that reports its return (arm_done), or when the state stops (a fault, or 10000000 traced steps)"
   while s.code_pos != ef.end_pc && !s.stopped {
     code = s.code_pos;
     op = s.code_u8();

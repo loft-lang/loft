@@ -230,7 +230,7 @@ fn admit(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, sha
 fn roots_are_parameters(f: ir::Function, a: integer) -> boolean {
   seen: vector<integer> = [];
   stack: vector<integer> = [a];
-  #ends "inherited"
+  #ends "each variable is expanded once: seen holds it, and only variables below count(f) are pushed"
   while len(stack) > 0 {
     v = stack[len(stack) - 1];
     stack.remove(len(stack) - 1);

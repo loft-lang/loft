@@ -448,6 +448,7 @@ fn sorted_unique(xs: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   for x in xs {
     at = 0;
+    #decreases len(out) - at
     while at < len(out) && out[at]! < x {
       at += 1;
     }
@@ -523,6 +524,7 @@ fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
   }
   changed = len(out) > 0;
   rounds = 0;
+  #decreases 64 - rounds
   while changed && rounds < 64 {
     changed = false;
     rounds += 1;
@@ -1966,11 +1968,13 @@ pub fn park_switched_writes(n: ir::Node, view: integer, parked: &vector<ParkedPa
   ops = st!;
   out: vector<ir::Node> = [];
   i = 0;
+  #decreases len(ops) - i
   while i < len(ops) {
     s = ops[i]!;
     end = -1;
     if is_block_named(s, "walk replace") {
       j = i + 1;
+      #decreases len(ops) - j
       while end < 0 && j < len(ops) {
         if is_mark_end(ops[j]!) {
           end = j;

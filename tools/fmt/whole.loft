@@ -23,7 +23,7 @@ fn slice(chars: vector<character>, a: integer, b: integer) -> text {
 
 fn scan_string(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
-  #ends "inherited"
+  #decreases n - j
   while j < n {
     c = chars[j] ?? '"';
     if c == '\\' { j += 2; }
@@ -40,7 +40,7 @@ fn scan_string(chars: vector<character>, i: integer, n: integer) -> integer {
 fn scan_slot(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i;
   depth = 1;
-  #ends "inherited"
+  #decreases n - j
   while j < n {
     c = chars[j] ?? '}';
     if c == '{' { depth += 1; j += 1; }
@@ -56,7 +56,7 @@ fn scan_slot(chars: vector<character>, i: integer, n: integer) -> integer {
 
 fn scan_char(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
-  #ends "inherited"
+  #decreases n - j
   while j < n {
     c = chars[j] ?? '\'';
     if c == '\\' { j += 2; }
@@ -73,7 +73,7 @@ fn scan_char(chars: vector<character>, i: integer, n: integer) -> integer {
 // literal).  Mirrors src/lexer.rs `backtick_string`.
 fn scan_backtick(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
-  #ends "inherited"
+  #decreases n - j
   while j < n {
     c = chars[j] ?? '`';
     if c == '\\' { j += 2; }
@@ -103,22 +103,22 @@ fn lex(src: text) -> vector<text> {
   n = len(chars);
   toks: vector<text> = [];
   i = 0;
-  #ends "inherited"
+  #decreases n - i
   while i < n {
     c = chars[i] ?? ' ';
     start = i;
     if c == '\n' { i += 1; }
-    else if is_ws(c) { #ends "inherited" while i < n && is_ws(chars[i] ?? '\n') { i += 1; } }
+    else if is_ws(c) { #decreases n - i while i < n && is_ws(chars[i] ?? '\n') { i += 1; } }
     else if c == '/' && i + 1 < n && (chars[i + 1] ?? ' ') == '/' {
-      #ends "inherited"
+      #decreases n - i
       while i < n && (chars[i] ?? '\n') != '\n' { i += 1; }
     } else if c == '"' { i = scan_string(chars, i, n); }
     else if c == '`' { i = scan_backtick(chars, i, n); }
     else if c == '\'' { i = scan_char(chars, i, n); }
-    else if is_word(c) { #ends "inherited" while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
+    else if is_word(c) { #decreases n - i while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
     // `#directive` (e.g. `#rust`, `#lexeme`, `#impure`) is ONE token — so a following
     // string can be recognised as the directive's payload (`#rust"…"` stays tight).
-    else if c == '#' { i += 1; #ends "inherited" while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
+    else if c == '#' { i += 1; #decreases n - i while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
     else if i + 2 < n && c == '.' && (chars[i + 1] ?? ' ') == '.' && (chars[i + 2] ?? ' ') == '=' { i += 3; }
     // `<=>`, the three-way comparison (`@FR-Op-Order`), is one token: split, it reads `<= >`.
     else if i + 2 < n && c == '<' && (chars[i + 1] ?? ' ') == '=' && (chars[i + 2] ?? ' ') == '>' { i += 3; }
@@ -145,7 +145,7 @@ fn parse_seq(toks: vector<text>, start: integer, expect: text) -> Seq {
   kids: vector<Node> = [];
   j = start;
   n = len(toks);
-  #ends "inherited"
+  #decreases n - j
   while j < n {
     t = toks[j] ?? "";
     if is_close(t) {
@@ -497,7 +497,7 @@ fn pack_scalars(open: text, kids: vector<Node>, close: text, indent: integer) ->
   line = spaces(indent + 2);
   line_has = false;
   start = 0;
-  #ends "inherited"
+  #decreases n - start
   while start < n {
     comma = 0 - 1;
     k = start;
@@ -610,7 +610,7 @@ fn render_container(open: text, kids: vector<Node>, close: text, col: integer, i
   s = open;
   s += "\n";
   start = 0;
-  #ends "inherited"
+  #decreases n - start
   while start < n {
     // find this element's comma (top-level)
     comma = 0 - 1;

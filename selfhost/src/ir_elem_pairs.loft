@@ -251,7 +251,7 @@ fn closure(f: ir::Function, start: integer) -> vector<boolean> {
   n = len(f.variables);
   seen: vector<boolean> = [for _ in 0..n { false }];
   stack = [start];
-  #ends "inherited"
+  #ends "each d is pushed once: seen marks it, and only d below n are pushed"
   while len(stack) > 0 {
     v = stack[len(stack) - 1]!;
     stack = stack[0..len(stack) - 1];
@@ -381,7 +381,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
 
 fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   k = len(ops) - 1;
-  #ends "inherited"
+  #decreases k
   while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
     k -= 1;
   }
@@ -905,7 +905,7 @@ fn sorted_appends(g: AppendGroup) -> vector<text> {
   keys = [for t in g.app_tmp { "{t:>8}:{g.app_off[t#index]!:>8}" }];
   for i in 1..len(keys) {
     j = i;
-    #ends "inherited"
+    #decreases j
     while j > 0 && keys[j - 1]! > keys[j]! {
       t = keys[j - 1]!;
       keys[j - 1] = keys[j]!;
@@ -1100,7 +1100,7 @@ fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap)
     order = [for x in bind_k { x#index }];
     for i in 1..len(order) {
       y = i;
-      #ends "inherited"
+      #decreases y
       while y > 0 && bind_k[order[y - 1]!]! > bind_k[order[y]!]! {
         t = order[y - 1]!;
         order[y - 1] = order[y]!;

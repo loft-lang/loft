@@ -579,6 +579,7 @@ fn has_package_directive(p: syntax::Syntax, items: vector<integer>) -> boolean {
 fn name_only_types(e: el::El, lib: integer) {
   work: vector<integer> = [for d in e.b.data.definitions if d.source == lib && d.pub_visible && surface_kind(d) { d#index }];
   seen = work;
+  #ends "each round pops one; a definition is pushed only when it first enters `seen`"
   while len(work) > 0 {
     d = work[-1]!;
     work = work[0..len(work) - 1];
@@ -1061,6 +1062,7 @@ fn pinned_version(e: el::El, id: text) -> text {
     return "";
   }
   b = 0;
+  #ends "b counts the lock's [[package]] blocks: past the last one the name reads empty and the loop returns"
   while true {
     name = toml_raw(lock, "[[package]]", b, "name");
     if name == "" {
@@ -1122,6 +1124,7 @@ fn semver_parts(v: text) -> vector<integer> {
     }
     i += 1;
   }
+  #decreases 3 - len(out)
   while len(out) < 3 {
     out += [0];
   }
@@ -1195,6 +1198,7 @@ fn satisfies(version: text, constraint: text) -> boolean {
 // The directory holding a `loft.toml` at or above `f`'s, or "".
 pub fn package_root(f: text) -> text {
   d = script_dir(f);
+  #decreases len(d)
   while d != "" {
     if exists("{d}/loft.toml") {
       return d;
@@ -1299,6 +1303,7 @@ fn item_public(e: el::El, it: integer) -> boolean {
 // it added that is no unresolved stub, and the stub of its name it adopted — is `pub`.
 fn publish(e: el::El, it: integer, before: integer) {
   d = before;
+  #decreases len(e.b.data.definitions) - d
   while d < len(e.b.data.definitions) {
     if el::def(e, d).def_type != el::DT_UNKNOWN {
       e.b.data.definitions[d].pub_visible = true;
@@ -1360,6 +1365,7 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
       tnt = el::name_tok(e, at, name);
       hd = tnt + 1;
       depth = 0;
+      #decreases len(e.p.src) - hd
       while hd < len(e.p.src) {
         if e.p.src[hd] is Lt {
           depth += 1;
@@ -2190,6 +2196,7 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     cnm = el_types::elem_name(e, cst);
     if cnm != "" && el_schema::wants_vector_def(e, cnm) {
       csemi = at;
+      #decreases len(e.p.src) - csemi
       while csemi < len(e.p.src) && !(e.p.src[csemi] is Semi) {
         csemi += 1;
       }
@@ -2330,6 +2337,7 @@ fn struct_constant_as_vector(e: el::El, code: ir::Node, st: ir::TypeT, rows: el_
 
 fn constant_def(e: el::El, at: integer, name: text) -> integer {
   semi = at;
+  #decreases len(e.p.src) - semi
   while semi < len(e.p.src) && !(e.p.src[semi] is Semi) {
     semi += 1;
   }
@@ -2602,6 +2610,7 @@ fn template_is_regular(e: el::El, d_nr: integer, fields: vector<integer>, varian
 fn header_end(e: el::El, nt: integer) -> integer {
   hd = nt + 1;
   depth = 0;
+  #decreases len(e.p.src) - hd
   while hd < len(e.p.src) {
     if e.p.src[hd] is Lt {
       depth += 1;
@@ -3482,6 +3491,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   } else {
     // A declaration with no result and no body (`fn kernel_stop();`): the lexer stands on its `;`.
     si = at;
+    #decreases len(e.p.src) - si
     while si < len(e.p.src) && !(e.p.src[si] is Semi) && !(e.p.src[si] is LBrace) {
       si += 1;
     }
@@ -4137,6 +4147,7 @@ fn bounds_key(names: vector<text>) -> text {
   sorted: vector<text> = [];
   for n in names {
     i = 0;
+    #decreases len(sorted) - i
     while i < len(sorted) && (sorted[i] ?? "") < n {
       i += 1;
     }
@@ -4180,6 +4191,7 @@ fn header_var(e: el::El, spelling: text, bounds: vector<text>, pos: ir::Position
   // (The first `n` NO source holds — a library's placeholders included, `A#1` of an imported
   // header beside this one.)
   n = 1;
+  #ends "n climbs past the finitely many placeholder names `spelling#n` already taken"
   while placeholder_taken(e, "{spelling}#{n}") {
     n += 1;
   }
@@ -4232,6 +4244,7 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
     if iface < 0 || el::def(e, iface).def_type != el::DT_INTERFACE {
       continue;
     }
+    #ends "one pass over the definitions: a stub it adds has no parent, so the walk passes over it"
     for c in e.b.data.definitions {
       if c.parent != iface || c.def_type != el::DT_FUNCTION {
         continue;

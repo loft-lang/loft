@@ -237,6 +237,7 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
       cur_ev = el::def(e, d_nr).ref_evacuations;
       dup = false;
       ei = 0;
+      #decreases len(cur_ev) - (ei + 3)
       while ei + 3 < len(cur_ev) {
         if cur_ev[ei] == ev.holder && cur_ev[ei + 1] == ev.fld && cur_ev[ei + 2] == ow && cur_ev[ei + 3] == ev.tp {
           dup = true;
@@ -595,6 +596,7 @@ fn ref_hidden(f: ir::Function, v: integer) -> boolean {
 fn ref_chain(f: ir::Function, v: integer, out: vector<integer>) -> integer {
   out += [v];
   i = 0;
+  #ends "i advances one per round, and a var enters out at most once (out.contains guards the push)"
   while i < len(out) {
     cur = out[i]!;
     if f.variables[cur]!.argument {
@@ -637,6 +639,7 @@ fn home_life(w: RefWalk, f: ir::Function, home: integer) -> vector<integer>? {
   }
   assigned = w.last_set[home]!;
   i = len(assigned) - 1;
+  #decreases i - len(declared)
   while i >= len(declared) {
     if w.loops.contains(assigned[i]!) {
       return assigned[0..i + 1];
@@ -819,6 +822,7 @@ fn value_home(e: el::El, f: ir::Function, val: ir::Node) -> integer {
 
 fn walk_root(e: el::El, place: ir::Node) -> integer {
   cur = el_ir::unspan(place);
+  #ends "cur descends to a last operator, last item or first argument each round; the IR is a finite tree and any other node returns"
   while true {
     match cur {
       NdVar { n: v } => { return v; },
@@ -1281,6 +1285,7 @@ fn stores_param(e: el::El, n: ir::Node, p: integer, depth: integer) -> boolean {
 // The local a place or a record read is rooted at, or -1.
 fn root(e: el::El, n: ir::Node) -> integer {
   cur = el_ir::unspan(n);
+  #ends "cur descends into its first argument each round; the IR is a finite tree and any other node returns"
   while true {
     match cur {
       NdVar { n: v } => { return v; },
@@ -1458,6 +1463,7 @@ fn self_feeding_call(e: el::El, vars: el_vars::Vars, stmt: ir::Node) -> vector<i
 pub fn tuple_only_read(e: el::El, vars: el_vars::Vars, code: ir::Node, p: integer, ret_holds_ref: boolean) -> boolean {
   aliases: vector<integer> = [];
   grew = true;
+  #ends "a fixpoint: a round goes on only when collect_member_aliases adds a var not yet in aliases, and the code names finitely many vars"
   while grew {
     before = len(aliases);
     collect_member_aliases(code, p, aliases);

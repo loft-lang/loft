@@ -229,7 +229,7 @@ fn mine_of(recs: vector<Rec>, ls: integer) -> vector<integer> {
   }
   for i in 1..len(mine) {
     j = i;
-    #ends "inherited"
+    #decreases j
     while j > 0 && mine[j - 1]! > mine[j]! {
       t = mine[j - 1]!;
       mine[j - 1] = mine[j]!;
@@ -361,7 +361,7 @@ fn statements(bl: ir::Block, recs: vector<Rec>, ops: Ops, hv: vector<integer>, h
       // `sort_unstable`.
       for i in 1..len(mine) {
         j = i;
-        #ends "inherited"
+        #decreases j
         while j > 0 && mine[j - 1]! > mine[j]! {
           t = mine[j - 1]!;
           mine[j - 1] = mine[j]!;
@@ -455,7 +455,7 @@ fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: 
 // through one-statement blocks; -1 none.
 fn literal_of(n: ir::Node, ops: Ops) -> integer {
   bl = match scope_fn::unspan(n) { NdBlock { block } => block[0]!, _ => { return -1; } };
-  #ends "inherited"
+  #ends "bl steps into its only nested block each round, one level deeper; the IR is a finite tree"
   while len(bl.operators) == 1 {
     bl = match scope_fn::unspan(bl.operators[0]!) { NdBlock { block } => block[0]!, _ => { return -1; } };
   }

@@ -129,7 +129,7 @@ fn is_zero(n: ir::Node) -> boolean {
 fn rewrite_ops(old: vector<ir::Node>, buffers: vector<integer>, ops: Ops, done: Done) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   i = 0;
-  #ends "inherited"
+  #decreases len(old) - i
   while i < len(old) {
     i += declaration(old, i, buffers, ops, done, out);
   }

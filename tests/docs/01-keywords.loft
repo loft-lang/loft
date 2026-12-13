@@ -69,7 +69,7 @@ fn main() {
   // A range with no upper bound, 'a..', counts up until the body leaves it with
   // 'break' or 'return' — the first square above 50 is 64, found at i = 8.
   first = 0;
-  #ends "inherited"
+  #ends "the break once i * i passes 50, at i = 8"
   for i in 1.. {
     if i * i > 50 {
       first = i;

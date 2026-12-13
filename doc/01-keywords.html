@@ -63,7 +63,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t == <span class="nm">54321</span>, <span class="st">"Result was {t} instead of 54321"</span>);</code></pre>
 <p>A range with no upper bound, <code>a..</code>, counts up until the body leaves it with <code>break</code> or <code>return</code> — the first square above 50 is 64, found at i = 8.</p>
 <pre><code>  first = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"the break once i * i passes 50, at i = 8"</span>
   <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">1..</span> {
     <span class="kw">if</span> i * i &gt; <span class="nm">50</span> {
       first = i;
@@ -205,7 +205,7 @@ fn main() {
   // A range with no upper bound, 'a..', counts up until the body leaves it with
   // 'break' or 'return' — the first square above 50 is 64, found at i = 8.
   first = 0;
-  #ends "inherited"
+  #ends "the break once i * i passes 50, at i = 8"
   for i in 1.. {
     if i * i &gt; 50 {
       first = i;

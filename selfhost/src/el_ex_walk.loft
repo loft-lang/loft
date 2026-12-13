@@ -48,6 +48,7 @@ pub fn after_call_paren(e: el::El, from: integer) -> ir::Position {
   i = from;
   depth = 0;
   started = false;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     if e.p.src[i] is LParen {
       depth += 1;
@@ -195,6 +196,7 @@ fn scalar_data_type(t: ir::TypeT) -> boolean {
 pub fn type_may_hold(e: el::El, from: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
   seen: vector<integer> = [];
   work: vector<ir::TypeT> = [from];
+  #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
   while len(work) > 0 {
     cur = work[len(work) - 1]!;
     work = work[..-1];
@@ -625,6 +627,7 @@ pub fn prepend_to_filter(fc: ir::Node, reads: vector<ir::Node>) -> ir::Node {
 // `Parser::item_absent`: the loop-end absence test for variable `lv` of type `tp`.
 pub fn item_absent_node(e: el::El, lv: integer, tp: ir::TypeT) -> ir::Node {
   cur = tp;
+  #ends "cur loses one TyRefVar wrapper per round, and a type is a finite tree"
   while cur is TyRefVar {
     cur = match cur { TyRefVar { inner } => inner, _ => ir::TyVoid };
   }

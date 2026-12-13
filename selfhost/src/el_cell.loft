@@ -140,6 +140,7 @@ pub fn seed_cells(code: ir::Node, seeds: vector<ir::Node>) -> ir::Node {
     NdBlock { block } => {
       b = block[0];
       at = 0;
+      #decreases len(b.operators) - at
       while at < len(b.operators) && match el_ir::unspan(b.operators[at]!) { NdSet { var: _, inner } => inner is NdNull, _ => false } {
         at += 1;
       }

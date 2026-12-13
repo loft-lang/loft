@@ -1602,7 +1602,7 @@ fn visit_list(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntr
       _ => {}
     }
   }
-  #ends "inherited"
+  #decreases len(held) - mark
   while len(held) > mark {
     held.remove(len(held) - 1);
   }
@@ -1629,12 +1629,12 @@ fn visit_in(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>
       nc = visit_in(b, ops, f, owners, cond, held, in_loop);
       mark = len(held);
       nt = visit_in(b, ops, f, owners, t, held, in_loop);
-      #ends "inherited"
+      #decreases len(held) - mark
       while len(held) > mark {
         held.remove(len(held) - 1);
       }
       ne = visit_in(b, ops, f, owners, e, held, in_loop);
-      #ends "inherited"
+      #decreases len(held) - mark
       while len(held) > mark {
         held.remove(len(held) - 1);
       }

@@ -47,6 +47,7 @@ pub fn promote_work_buffers(e: el::El) {
   }
   if any_ref {
     again = runs_again(e);
+    #ends "one pass over the definitions: promoting rewrites a definition's own code and variables, and a definition added past `again` reads false and promotes nothing"
     for d in e.b.data.definitions {
       if def_decline(e, d#index, taken) {
         continue;
@@ -70,6 +71,7 @@ pub fn promote_work_buffers(e: el::El) {
     patched += [d#index];
   }
   round = 0;
+  #decreases 16 - round
   while round < 16 {
     round += 1;
     next: vector<integer> = [];
@@ -226,6 +228,7 @@ fn promote_in(e: el::El, d: integer) -> integer {
   // so `loft_callee_admits` declines a direct self-call: recursion needs a buffer per frame.)
   e.b.data.definitions[d].code = [ir::NdNull];
   promoted = 0;
+  #ends "one pass over vars.vars: promote_one turns a local into an argument in place and adds no variable"
   for x in vars.vars {
     v = x#index;
     db = candidate(vars, v);
@@ -303,6 +306,7 @@ fn admit(e: el::El, code: ir::Node, vars: el_vars::Vars, v: integer, db: integer
   }
   w = Walk { v: v, db: db, tracked: [v], aliases: [], copy_bound: el_expressions::copy_bound(e, code, v) };
   more = true;
+  #ends "a fixpoint: a round that finds no new alias clears `more`; each other round adds a variable to w.tracked, and a function has finitely many"
   while more {
     w.aliases = [];
     if !walk(e, vars, code, w, code, -1, -1) {
@@ -689,6 +693,7 @@ fn replace_trio(e: el::El, n: ir::Node, v: integer, db: integer, is_null: ir::No
 fn replace_in(e: el::El, ops: vector<ir::Node>, v: integer, db: integer, is_null: ir::Node, free: ir::Node, clear: ir::Node) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   i = 0;
+  #decreases len(ops) - i
   while i < len(ops) {
     if is_trio(e, ops, i, v, db) {
       trio: vector<ir::Node> = [free, ops[i] ?? ir::NdNull, ops[i + 1] ?? ir::NdNull, ops[i + 2] ?? ir::NdNull];
@@ -1021,6 +1026,7 @@ fn runs_again(e: el::El) -> vector<boolean> {
     graph += [callees(e, d.code[0] ?? ir::NdNull)];
   }
   grew = true;
+  #ends "a fixpoint: a round that turns no `again` entry from false to true leaves `grew` false, and there are finitely many entries"
   while grew {
     grew = false;
     for cs in graph {
@@ -1100,6 +1106,7 @@ fn admit_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, 
     return null;
   }
   w = ReadWalk { r: r, vecs: [x], elems: [], grew: false };
+  #ends "a fixpoint: a round that adds no variable to w.vecs or w.elems returns; each other round adds one, and a function has finitely many"
   while true {
     w.grew = false;
     verdict = rw_node(e, vars, w, code, CTX_OTHER);

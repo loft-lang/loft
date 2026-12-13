@@ -450,7 +450,7 @@ fn length_local_aliases(stmt: ir::Node, own: vector<integer>) -> vector<LenBind>
   }
   out: vector<LenBind> = [];
   k = 0;
-  #ends "inherited"
+  #decreases len(own) - (k + 1)
   while k + 1 < len(own) {
     if own[k]! == n {
       out += [LenBind { n: n, s: Src { ok: true, v: own[k + 1]!, root: -1, off: 0 } }];

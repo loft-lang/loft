@@ -112,7 +112,7 @@ fn body_total(b: ir::Bundle, n: ir::Node, total: vector<boolean>) -> boolean {
 fn total(b: ir::Bundle, free: vector<boolean>) -> vector<boolean> {
   t: vector<boolean> = [for _ in b.data.definitions { false }];
   changed = true;
-  #ends "inherited"
+  #ends "a fixpoint: each round that goes on turns one more t entry true, and none turns back"
   while changed {
     changed = false;
     for d in b.data.definitions {
@@ -705,7 +705,7 @@ fn leaves(arm: ir::Node) -> boolean {
     NdBlock { block } => {
       ops = block[0].operators;
       k = len(ops) - 1;
-      #ends "inherited"
+      #decreases k
       while k >= 0 && scope_fn::unspan(ops[k]!) is NdLine {
         k -= 1;
       }
@@ -862,7 +862,7 @@ fn fresh_locals(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function) -> vec
     }
   }
   changed = true;
-  #ends "inherited"
+  #decreases len(fresh)
   while changed {
     changed = false;
     out: vector<integer> = [];
@@ -1585,7 +1585,7 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, f: integer, r: Rules, va
       later: vector<integer> = [];
       any_always = si.alw;
       j = i + 1;
-      #ends "inherited"
+      #decreases len(ops) - j
       while j < len(ops) {
         sj = sites_in(b, ops[j]!, key, r);
         if !sj.has {
@@ -1706,7 +1706,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
     done: vector<Key> = [];
     why: vector<text> = [];
     changed = false;
-    #ends "inherited"
+    #ends "each rewrite adds its key to done, and collect_keys skips the keys in done, so the keys a rewrite can take run out"
     while reuse_in_block(b, ops, f, r, variants, done, why) {
       changed = true;
     }
@@ -1717,7 +1717,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
       b.data.definitions[f].code = [ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] }];
     }
   }
-  #ends "inherited"
+  #decreases len(b.data.definitions) - len(refused)
   while len(refused) < len(b.data.definitions) {
     refused += [""];
   }

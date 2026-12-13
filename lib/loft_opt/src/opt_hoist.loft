@@ -1139,7 +1139,7 @@ fn body_nodes(lp: ir::Block) -> vector<ir::Node> {
 fn apart_fresh(b: ir::Bundle, d: ir::Definition, nodes: vector<ir::Node>, path: text) -> vector<boolean> {
   fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
   grew = true;
-  #ends "inherited"
+  #ends "a fixpoint: fresh[v] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
     for n in nodes {

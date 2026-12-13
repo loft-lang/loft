@@ -1124,7 +1124,7 @@ A range with no upper bound, 'a..', counts up until the body leaves it with 'bre
 
 ```rust
   first = 0;
-  #ends "inherited"
+  #ends "the break once i * i passes 50, at i = 8"
   for i in 1.. {
     if i * i > 50 {
       first = i;
@@ -6134,7 +6134,7 @@ fn scaled_by(factor: integer) -> iterator<integer> {
 
 ```rust
 fn forwards_with_argument() -> iterator<integer> {
-  #ends "inherited"
+  #ends "scaled_by(4) yields exactly two values"
   for v in scaled_by(4) {
     yield v;
   }
@@ -6168,7 +6168,7 @@ fn main() {
 
 ```rust
   total = 0;
-  #ends "inherited"
+  #ends "count_up(1, 6) yields once per i in 1..6: five values"
   for n in count_up(1, 6) {
     total += n;
   }
@@ -6179,7 +6179,7 @@ Squares via for loop with index tracking.
 
 ```rust
   idx = 0;
-  #ends "inherited"
+  #ends "squares(4) yields once per i in 1..=4: four values"
   for s in squares(4) {
     idx += 1;
     if idx == 1 { assert(s == 1, "sq1: {s}"); }
@@ -6197,7 +6197,7 @@ Squares via for loop with index tracking.
 ```rust
   trace = Trace { steps: 0 };
   seen = 0;
-  #ends "inherited"
+  #ends "the break once seen passes 5; counted(1000, trace) stops after 1000 values anyway"
   for _ in counted(1000, trace) {
     seen += 1;
     if seen > 5 { break; }
@@ -6229,7 +6229,7 @@ So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 
 
 ```rust
   lt_total = 0;
-  #ends "inherited"
+  #ends "len_twice yields exactly two values"
   for n in len_twice("hello") {
     lt_total += n;
   }
@@ -6240,7 +6240,7 @@ So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 
 
 ```rust
   yf_total = 0;
-  #ends "inherited"
+  #ends "outer_combined yields four values: 1, inner_vals' two, 2"
   for n in outer_combined() {
     yf_total += n;
   }
@@ -6251,7 +6251,7 @@ A forwarding loop — 'for v in sub(arg) { yield v; }' — means the same thing 
 
 ```rust
   fwd_total = 0;
-  #ends "inherited"
+  #ends "forwards_with_argument passes on scaled_by(4)'s two values"
   for n in forwards_with_argument() {
     fwd_total += n;
   }
@@ -6264,7 +6264,7 @@ Stop after the first 5 values from a 1000-element generator.
 
 ```rust
   limit_total = 0;
-  #ends "inherited"
+  #ends "the break once n passes 5; large_range(1000) stops after 1000 values anyway"
   for n in large_range(1000) {
     if n > 5 { break; }
     limit_total += n;
@@ -6290,7 +6290,7 @@ And a generator has no 'return': values leave it only through 'yield', so 'retur
 
 ```rust
   fp_seq = 0;
-  #ends "inherited"
+  #ends "first_positive yields at most one value: it breaks after its first yield"
   for n in first_positive([-1, 5, 9]) { fp_seq = fp_seq * 10 + n; }
   assert(fp_seq == 5, "first_positive stops after its one value: {fp_seq}");
 }
@@ -7995,7 +7995,7 @@ fn is_prime(n: integer) -> boolean {
     return false;
   }
   d = 2;
-  #ends "inherited"
+  #decreases n - d * d
   while d * d <= n {
     if n % d == 0 {
       return false;
@@ -8010,7 +8010,7 @@ fn is_prime(n: integer) -> boolean {
 fn nth_prime(n: integer) -> integer {
   found = 0;
   candidate = 1;
-  #ends "inherited"
+  #ends "found reaches n: the primes never run out, so a later candidate is always prime"
   while found < n {
     candidate += 1;
     if is_prime(candidate) {

@@ -275,7 +275,7 @@ pub fn program_dir(main_file: text) -> text {
 // `file` below directory `dir`: the rest after `dir/`, null when it is not below it.
 fn beneath(file: text, dir: text) -> text? {
   d = dir;
-  #ends "inherited"
+  #decreases d.size()
   while d.ends_with("/") {
     d = d[0..d.size() - 1];
   }
@@ -299,7 +299,7 @@ pub fn name_from(file: text, main_dir: text, std_dir: text) -> text {
     return main_rest;
   }
   cur = parent_of(file);
-  #ends "inherited"
+  #ends "cur climbs one directory per round (parent_of) until it is empty or the root; a loft.toml returns or breaks"
   while cur != "" && cur != "/" {
     if exists("{cur}/loft.toml") {
       holder = parent_of(cur);

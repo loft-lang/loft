@@ -929,7 +929,7 @@ fn fnref_captures_set(b: ir::Bundle, defs: Defs, var: integer, rhs: ir::Node, op
   vs: vector<integer> = [];
   for o in ws.a {
     at = len(offs);
-    #ends "inherited"
+    #decreases at
     while at > 0 && (offs[at - 1] ?? 0) > o {
       at -= 1;
     }
@@ -938,7 +938,7 @@ fn fnref_captures_set(b: ir::Bundle, defs: Defs, var: integer, rhs: ir::Node, op
   }
   // `out.insert(var, slots)`: drop what an earlier `Set` recorded.
   k = 0;
-  #ends "inherited"
+  #decreases len(defs.cap_fn) - k
   while k < len(defs.cap_fn) {
     if defs.cap_fn[k] == var {
       defs.cap_fn.remove(k);
@@ -1013,7 +1013,7 @@ fn collect_yielded(n: ir::Node, refs: vector<integer>, ints: vector<integer>) {
 // The last operator that is not a `Line`.
 fn yield_tail(ops: vector<ir::Node>, refs: vector<integer>, ints: vector<integer>) {
   at = len(ops) - 1;
-  #ends "inherited"
+  #decreases at
   while at >= 0 && is_line_node(ops[at]!) {
     at -= 1;
   }
@@ -1902,7 +1902,7 @@ pub fn discharged_variable(n: ir::Node) -> integer? {
 // A node without its source-position wrappers (`Value::unspan`).
 fn bare(n: ir::Node) -> ir::Node {
   at = n;
-  #ends "inherited"
+  #ends "each round strips one NdSpan wrapper; the IR is a finite tree"
   while true {
     match at {
       NdSpan { pos: _, inner } => { at = inner; },
@@ -2233,7 +2233,7 @@ pub fn enum_place_reset(b: ir::Bundle, place: ir::Node, kt: integer) -> vector<i
   set1_d = def_nr(b, "OpSetByte");
   ops: vector<ir::Node> = [ir::NdCall { def_nr: clear_d, args: [place, ir::NdInt { n: kt }] }];
   at = 0;
-  #ends "inherited"
+  #decreases size - (at + 4)
   while at + 4 <= size {
     ops += [ir::NdCall { def_nr: set4_d, args: [place, ir::NdInt { n: at }, ir::NdInt { n: 0 }] }];
     at += 4;

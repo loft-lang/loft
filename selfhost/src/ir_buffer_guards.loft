@@ -724,15 +724,15 @@ fn collect_call_buffers(n: ir::Node, out: &vector<integer>) {
 }
 
 fn pop_frame(fs: FrameStack, f_mark: integer, n_mark: integer, lw_mark: integer) {
-  #ends "inherited"
+  #decreases len(fs.frames) - f_mark
   while len(fs.frames) > f_mark {
     fs.frames.remove(len(fs.frames) - 1);
   }
-  #ends "inherited"
+  #decreases len(fs.nodes) - n_mark
   while len(fs.nodes) > n_mark {
     fs.nodes.remove(len(fs.nodes) - 1);
   }
-  #ends "inherited"
+  #decreases len(fs.lws) - lw_mark
   while len(fs.lws) > lw_mark {
     fs.lws.remove(len(fs.lws) - 1);
   }

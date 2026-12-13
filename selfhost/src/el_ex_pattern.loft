@@ -52,6 +52,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   sed = el_types::struct_enum_def(elm);
   es = element_stride(e, elm);
   gi = 0;
+  #decreases len(elems) - gi
   while gi < len(elems) && el_ex_match::alt_group(e, elems[gi] ?? -1) < 0 {
     gi += 1;
   }
@@ -581,6 +582,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   // The fixed head before the run: its elements at their own positions, their tests ANDed
   // after the run's (`elem_conds`), their bindings ahead of the run's captures.
   gi = 0;
+  #decreases len(elems) - gi
   while gi < len(elems) && rep_group(e, elems[gi] ?? -1) < 0 {
     gi += 1;
   }
@@ -888,6 +890,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
       if pnm != "" && el_schema::wants_vector_def(e, pnm) {
         // (At the arm's `=>`, where Rust's lexer stands once the pattern is read.)
         fa = if e.at >= 0 { e.at } else { 0 };
+        #decreases len(e.p.src) - fa
         while fa < len(e.p.src) && !(e.p.src[fa] is FatArrow) {
           fa += 1;
         }

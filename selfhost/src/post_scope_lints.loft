@@ -83,6 +83,7 @@ fn is_temp_call_proj(b: ir::Bundle, p: syntax::Syntax, idx: integer) -> boolean 
   if cur < 0 {
     return false;
   }
+  #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
   while cur >= 0 && cur < len(p.nodes) {
     nd = p.nodes[cur]!;
     match nd {
@@ -424,6 +425,7 @@ fn classify_syn_copy_source(
 
 fn syn_root_var(p: syntax::Syntax, idx: integer) -> text {
   cur = idx;
+  #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
   while cur >= 0 && cur < len(p.nodes) {
     nd = p.nodes[cur]!;
     if nd is SName { name, member } {
@@ -1026,9 +1028,11 @@ fn walk_fn_lints(
       if body != null {
         walk_fn_lints(cx, b, def, body!, true, false, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       }
+      #decreases len(loop_vars) - saved_len
       while len(loop_vars) > saved_len {
         loop_vars.remove(len(loop_vars) - 1);
       }
+      #decreases len(loop_defined) - saved_def_len
       while len(loop_defined) > saved_def_len {
         loop_defined.remove(len(loop_defined) - 1);
       }
@@ -1041,6 +1045,7 @@ fn walk_fn_lints(
       if body != null {
         walk_fn_lints(cx, b, def, body!, true, false, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       }
+      #decreases len(loop_defined) - saved_def_len
       while len(loop_defined) > saved_def_len {
         loop_defined.remove(len(loop_defined) - 1);
       }

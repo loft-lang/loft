@@ -152,7 +152,7 @@ fn extract_fn_ident(trimmed: text) -> text {
     ""
   };
   i = 0;
-  #ends "inherited"
+  #decreases rest.size() - i
   while i < rest.size() && is_ident_byte(rest.byte_at(i)) {
     i += 1;
   }
@@ -166,7 +166,7 @@ pub fn top_level_fn_spans_full(src: text) -> PeelSpans {
   spans: vector<FullFnSpan> = [];
   start_idx = 0;
   nlines = len(lines);
-  #ends "inherited"
+  #decreases nlines - start_idx
   while start_idx < nlines {
     raw_head = lines[start_idx]!;
     trimmed = raw_head.trim();
@@ -183,14 +183,14 @@ pub fn top_level_fn_spans_full(src: text) -> PeelSpans {
     opened = false;
     end_idx = start_idx;
     closed_ok = false;
-    #ends "inherited"
+    #decreases nlines - end_idx
     while end_idx < nlines {
       ln_str = lines[end_idx]!;
       in_str = false;
       prev_bs = false;
       col_idx = 0;
       llen = ln_str.size();
-      #ends "inherited"
+      #decreases llen - col_idx
       while col_idx < llen {
         b = ln_str.byte_at(col_idx);
         if in_str {
@@ -421,7 +421,7 @@ pub fn unanswered_claims(claims: vector<Claim>, diags: vector<text>, spans: vect
     cur = order[i]!;
     cur_len = claims[cur]!.sub.size();
     j = i;
-    #ends "inherited"
+    #decreases j
     while j > 0 && claims[order[j - 1]!]!.sub.size() < cur_len {
       order[j] = order[j - 1]!;
       j -= 1;
@@ -475,7 +475,7 @@ pub fn unanswered_claims(claims: vector<Claim>, diags: vector<text>, spans: vect
   while mi < m_len {
     cur = missing_idx[mi]!;
     mj = mi;
-    #ends "inherited"
+    #decreases mj
     while mj > 0 && missing_idx[mj - 1]! > cur {
       missing_idx[mj] = missing_idx[mj - 1]!;
       mj -= 1;

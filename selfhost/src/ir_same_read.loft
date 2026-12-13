@@ -289,7 +289,7 @@ fn leaves(v: ir::Node) -> boolean {
     NdBlock { block } => {
       ops = block[0]!.operators;
       k = len(ops) - 1;
-      #ends "inherited"
+      #decreases k
       while k >= 0 && (ops[k]! is NdLine) {
         k -= 1;
       }
@@ -422,7 +422,7 @@ fn bind_guards(b: ir::Bundle, f: ir::Function, scope: integer, ops: vector<ir::N
   out: vector<ir::Node> = [];
   bound = 0;
   at = 0;
-  #ends "inherited"
+  #decreases len(ops) - at
   while at < len(ops) {
     nx = next_code(ops, at);
     shared: vector<ir::Node> = [];
@@ -590,7 +590,7 @@ fn bind_get_or_insert(b: ir::Bundle, ops: vector<ir::Node>) -> Rewritten {
   out: vector<ir::Node> = [];
   bound = 0;
   at = 0;
-  #ends "inherited"
+  #decreases len(ops) - at
   while at < len(ops) {
     nx = next_code(ops, at);
     read = absent_read(b, ops[at]!);
@@ -931,7 +931,7 @@ fn bind_sequences(b: ir::Bundle, f: ir::Function, scope: integer, ops_in: vector
   out: vector<ir::Node> = [];
   k = 0;
   for s in ops {
-    #ends "inherited"
+    #decreases len(bind_at) - k
     while k < len(bind_at) && bind_at[k]! == s#index {
       out += [bind_set[k]!];
       k += 1;
@@ -1131,7 +1131,7 @@ fn visit(b: ir::Bundle, node: ir::Node, subject: integer, facts: vector<Proved>,
       at = len(facts);
       proves(b, cond, subject, facts);
       nt = visit(b, t, subject, facts, g, replace);
-      #ends "inherited"
+      #decreases len(facts) - at
       while len(facts) > at {
         facts.remove(len(facts) - 1);
       }

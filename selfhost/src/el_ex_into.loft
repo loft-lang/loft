@@ -136,6 +136,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             }
             // Fall back to `update_value` (mints a fresh copy from any base expression).
             rw_u = ref_mark_u;
+            #decreases vars.work_ref - rw_u
             while rw_u < vars.work_ref {
               rwv_u = el_vars::var(vars, "__ref_{rw_u + 1}", el_vars::Made);
               if rwv_u >= 0 && !vars.vars[rwv_u].argument {
@@ -144,6 +145,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               rw_u += 1;
             }
             rp_u = p2_mark_u;
+            #decreases vars.work_ref_p2 - rp_u
             while rp_u < vars.work_ref_p2 {
               rpv_u = el_vars::var(vars, "__ref_p2_{rp_u + 1}", el_vars::Made);
               if rpv_u >= 0 && !vars.vars[rpv_u].argument {
@@ -846,6 +848,7 @@ pub fn any_user_call(e: el::El, ops: vector<ir::Node>) -> boolean {
 // arms (a block's last operator, nested `if`s) answer as bare variables.
 pub fn branch_params(vars: el_vars::Vars, v: ir::Node, out: vector<integer>) -> boolean {
   x = el_ir::unspan(v);
+  #ends "each round steps into the last operator of a block: the IR is a finite tree, so another node ends it"
   while x is NdBlock {
     match x {
       NdBlock { block } => {

@@ -622,7 +622,7 @@ fn arm_returns(branch: ir::Node) -> boolean {
     _ => return scope_fn::unspan(branch) is NdReturn
   };
   k = len(ops) - 1;
-  #ends "inherited"
+  #decreases k
   while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
     k -= 1;
   }
@@ -1911,7 +1911,7 @@ fn collect_callee_param_vplaces(b: ir::Bundle, code: ir::Node, param_var: intege
         }
       }
       k = len(ops) - 1;
-      #ends "inherited"
+      #decreases k
       while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
         k -= 1;
       }
@@ -1956,7 +1956,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
         }
       }
       k = len(ops) - 1;
-      #ends "inherited"
+      #decreases k
       while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
         k -= 1;
       }
@@ -1973,7 +1973,7 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
         }
       }
       k = len(items) - 1;
-      #ends "inherited"
+      #decreases k
       while k >= 0 && (scope_fn::unspan(items[k]!) is NdLine) {
         k -= 1;
       }
@@ -2249,7 +2249,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
 
 fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   k = len(ops) - 1;
-  #ends "inherited"
+  #decreases k
   while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
     k -= 1;
   }
@@ -2431,7 +2431,7 @@ fn is_null_node(b: ir::Bundle, x: ir::Node) -> boolean {
 fn links_reach_their_places(f: ir::Function, written: vector<integer>) {
   n = scope_fn::count(f);
   more = true;
-  #ends "inherited"
+  #ends "a fixpoint: written gains variables below n not in it yet, and a round that adds none ends it"
   while more {
     more = false;
     added: vector<integer> = [];
@@ -2558,7 +2558,7 @@ fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>,
   onward: vector<integer> = [];
   collect_onward_calls(b, func, def.code[0]!, onward);
   k = 0;
-  #ends "inherited"
+  #decreases len(onward) - (k + 2)
   while k + 2 < len(onward) {
     c = onward[k]!;
     i = onward[k + 1]!;

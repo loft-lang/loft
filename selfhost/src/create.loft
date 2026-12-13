@@ -719,6 +719,7 @@ fn run_fn(arms: text, wide_arms: text) -> text {
   out += "  stk = s.stk;\n  ip = s.code_pos;\n  sp = s.stack_pos;\n  cap = s.stack_cap;\n";
   out += "  base = crt::stack_base(stk);\n  cbase = s.code_held;\n  fbase = s.fbase;\n  fd = s.depth;\n  rp = -1;\n";
   out += "  top = cap - 8;\n  safe = len(s.code) - {OPERAND_SPAN};\n";
+  out += "  #ends \"the interpreted code reaches end when its entry frame returns; a stop or a native call returns from the loop\"\n";
   out += "  while ip != end {{\n    if ip >= 0 && ip <= safe && sp >= 0 && sp <= top {{\n";
   out += "      match crt::peek_u8(cbase, ip) {{\n{arms}";
   out += "    255 => {{\n      match crt::peek_u8(cbase, ip + 1) {{\n{wide_arms}      _ => {{}}\n      }}\n    }}\n";

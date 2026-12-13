@@ -28,7 +28,7 @@ fn pass_text(src: text, i: integer) -> integer {
 fn count_a(p: text) -> integer {
   n = 0;
   i = 0;
-  #ends "inherited"
+  #decreases len(p) - i
   while i < len(p) { if p[i] == 'a' { n += 1; } i += 1; }
   n
 }
@@ -46,14 +46,14 @@ fn main() {
   while b < 2000 { blanks += " "; b += 1; }
   blanks += "x";
   i = 0;
-  #ends "inherited"
+  #decreases len(blanks) - i
   while i < len(blanks) && blanks[i] == ' ' { i += 1; }
   assert(i == 2000, "1 unchanged: {i}");
 
   // 2. The loop's own test reads the length the body grows: 0, 2, 4, 6, 8, 10.
   t2 = "";
   n2 = 0;
-  #ends "inherited"
+  #decreases 10 - len(t2)
   while len(t2) < 10 { t2 += "ab"; n2 += 1; }
   assert(n2 == 5 && len(t2) == 10, "2 grown in the test: {n2} {len(t2)}");
 
@@ -89,7 +89,7 @@ fn main() {
   t7 = "héllo wörld";
   c7 = 0;
   j7 = 0;
-  #ends "inherited"
+  #decreases len(t7) - j7
   while j7 < len(t7) { j7 += 1; c7 += 1; }
   assert(c7 == 11 && size(t7) == 13, "7 characters: {c7} {size(t7)}");
 
@@ -112,7 +112,7 @@ fn main() {
   t11 = "abcdef";
   s11 = 0;
   i11 = 0;
-  #ends "inherited"
+  #decreases len(t11) - i11
   while true {
     i11 += 1;
     if i11 > len(t11) { break; }
