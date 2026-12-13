@@ -680,16 +680,25 @@ pub(super) fn static_calls(data: &Data) -> CallGraph {
     CallGraph { starts, callees }
 }
 
-/// Can `from` reach `to` through direct calls (`from == to` included)?
+/// Can `from` reach `to` through direct calls (`from == to` included)?  Asked once per call
+/// handing a work buffer on, so the walk marks definitions in a vector indexed by number
+/// rather than a hashed set: a call graph holds every definition of the program.
 pub(super) fn reaches(calls: &CallGraph, from: u32, to: u32) -> bool {
-    let mut seen = HashSet::from([from]);
+    // A number past the graph (a definition made after it was built) calls nothing.
+    let mut seen = vec![false; calls.len().max(from as usize + 1)];
+    seen[from as usize] = true;
     let mut stack = vec![from];
     while let Some(d) = stack.pop() {
         if d == to {
             return true;
         }
         for &c in calls.of(d) {
-            if seen.insert(c) {
+            let at = c as usize;
+            if at >= seen.len() {
+                seen.resize(at + 1, false);
+            }
+            if !seen[at] {
+                seen[at] = true;
                 stack.push(c);
             }
         }
