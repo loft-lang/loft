@@ -328,6 +328,14 @@ const CODES: &[(&str, &str)] = &[
     ),
     ("stale-long-mark", "#long \"once a table\"\nfn main() { }"),
     (
+        "loop-without-end",
+        "fn main() { i = 0; while i < 3 { i += 1; } }",
+    ),
+    (
+        "dropped-result",
+        "fn f() -> integer { 3 }\nfn main() { f(); }",
+    ),
+    (
         "too-many-parameters",
         "fn f(a: integer, b: integer, c: integer, d: integer, e: integer, g: integer, h: integer, i: integer) -> integer { a+b+c+d+e+g+h+i }\n\
          fn main() { print(\"{f(1,2,3,4,5,6,7,8)}\"); }",

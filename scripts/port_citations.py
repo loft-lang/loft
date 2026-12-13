@@ -115,14 +115,20 @@ def citations(text, rules):
     return out
 
 
+def slashed(path):
+    """A repository path as the registers spell it: `/` between parts on every platform."""
+    return path.replace(os.sep, "/")
+
+
 def walk(root, sub, ext, skip_tests):
     for dp, dirs, names in os.walk(os.path.join(root, sub)):
         dirs.sort()
-        if skip_tests and ("/tests" in dp[len(root):] or dp.endswith("/tests")):
+        rel_dp = slashed(dp[len(root):])
+        if skip_tests and ("/tests/" in rel_dp + "/"):
             continue
         for name in sorted(names):
             if name.endswith(ext):
-                yield os.path.relpath(os.path.join(dp, name), root)
+                yield slashed(os.path.relpath(os.path.join(dp, name), root))
 
 
 def read(path):
@@ -145,7 +151,7 @@ class Tree:
         for dp, _, names in os.walk(base):
             for name in names:
                 full = os.path.join(dp, name)
-                rel = os.path.relpath(full, base)
+                rel = slashed(os.path.relpath(full, base))
                 if rel != "NONE.tsv" and rel.endswith(".tsv"):
                     self.regs[rel[:-4]] = read(full)
         none = os.path.join(root, NONE)

@@ -563,8 +563,8 @@ fn wrong_assign() {
 
 #[test]
 fn mixed_enums() {
-    code!("enum E1 { V1 }\nenum E2 { V2 }\nfn a(v: E2) -> E2 { v }\nfn test() { a(E1.V1) }")
-        .error("expected E2, got E1 on argument 1 of call to a at mixed_enums:4:15");
+    code!("enum E1 { V1 }\nenum E2 { V2 }\nfn a(v: E2) -> E2 { v }\nfn test() { _ = a(E1.V1) }")
+        .error("expected E2, got E1 on argument 1 of call to a at mixed_enums:4:19");
 }
 
 #[test]
@@ -688,7 +688,7 @@ fn a_method_one_variant_has_says_nothing_until_called_through_the_enum() {
     // harness fails on any diagnostic the fixture does not assert, so the old warning coming
     // back goes red here.
     code!(
-        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { c = Circle { r: 2.0 }; c.area(); }"
+        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { c = Circle { r: 2.0 }; _ = c.area(); }"
     );
 }
 
@@ -699,10 +699,10 @@ fn a_call_through_the_enum_missing_a_variant_is_refused() {
     // `M-Exhaust`'s shape, on both spellings.  It compiled with a warning and answered the
     // return type's empty value at run time.
     code!(
-        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { s: Shape = Circle { r: 1.0 }; s.area(); area(s); }"
+        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { s: Shape = Circle { r: 1.0 }; _ = s.area(); _ = area(s); }"
     )
-    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:52")
-    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:61");
+    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:56")
+    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:69");
 }
 
 #[test]
@@ -717,9 +717,9 @@ fn nullable_receiver_implements_its_variant() {
     // STDLIB source, so a feature gated on `source != STD_SOURCE` is inert inside one
     // (TESTING.md § The `Test` struct).  The dispatcher scan is not one of those.
     code!(
-        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer },\n    Tr { t: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq?) -> integer { if self == null { 0 } else { self.s } }\nfn test() { s: Sh = Ci { r: 1 }; s.ar(); }"
+        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer },\n    Tr { t: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq?) -> integer { if self == null { 0 } else { self.s } }\nfn test() { s: Sh = Ci { r: 1 }; _ = s.ar(); }"
     )
-    .error("call of `ar` on `Sh` is not exhaustive — missing: Tr; add `fn ar(self: …)` for each missing variant, or a fallback `fn ar(self: Sh)` that every variant without one reaches at nullable_receiver_implements_its_variant:8:41");
+    .error("call of `ar` on `Sh` is not exhaustive — missing: Tr; add `fn ar(self: …)` for each missing variant, or a fallback `fn ar(self: Sh)` that every variant without one reaches at nullable_receiver_implements_its_variant:8:45");
 }
 
 #[test]
@@ -801,9 +801,9 @@ fn a_second_method_gets_its_own_missing_variant_refusal() {
     // Measured against e9f45817 (as the warning it was then): FAILS there with *"Found ''
     // Expected 'Warning: no implementation of 'per' for variant 'Sq''"*.
     code!(
-        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq) -> integer { self.s }\nfn per(self: Ci) -> integer { self.r * 2 }\nfn test() { s: Sh = Ci { r: 1 }; s.ar(); s.per(); }"
+        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq) -> integer { self.s }\nfn per(self: Ci) -> integer { self.r * 2 }\nfn test() { s: Sh = Ci { r: 1 }; _ = s.ar(); _ = s.per(); }"
     )
-    .error("call of `per` on `Sh` is not exhaustive — missing: Sq; add `fn per(self: …)` for each missing variant, or a fallback `fn per(self: Sh)` that every variant without one reaches at a_second_method_gets_its_own_missing_variant_refusal:8:50");
+    .error("call of `per` on `Sh` is not exhaustive — missing: Sq; add `fn per(self: …)` for each missing variant, or a fallback `fn per(self: Sh)` that every variant without one reaches at a_second_method_gets_its_own_missing_variant_refusal:8:58");
 }
 
 #[test]
@@ -826,9 +826,9 @@ fn a_dispatch_whose_definitions_return_different_types_is_refused() {
     // `val(En) -> text` read the text through the integer's frame on the interpreter and did not
     // compile on `--native`.
     code!(
-        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(f: Fi) -> integer { f.n }\nfn val(e: En) -> text { \"e{e.n}\" }\nfn test() { e: En = Fi { n: 1 }; val(e); }"
+        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(f: Fi) -> integer { f.n }\nfn val(e: En) -> text { \"e{e.n}\" }\nfn test() { e: En = Fi { n: 1 }; _ = val(e); }"
     )
-    .error("`val(En)` is decided by the runtime variant, but its definitions return different types — val(Fi) -> integer and val(En) -> text; give them one return type, or call with a value held at the variant at a_dispatch_whose_definitions_return_different_types_is_refused:7:41");
+    .error("`val(En)` is decided by the runtime variant, but its definitions return different types — val(Fi) -> integer and val(En) -> text; give them one return type, or call with a value held at the variant at a_dispatch_whose_definitions_return_different_types_is_refused:7:45");
 }
 
 #[test]
@@ -836,9 +836,9 @@ fn a_variant_dispatch_whose_implementations_return_different_types_is_refused() 
     // The same question for @F20's synthesised dispatcher, which chose between `val(self: Fi)
     // -> integer` and `val(self: Cr) -> text` under the first implementation's return type.
     code!(
-        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(self: Fi) -> integer { self.n }\nfn val(self: Cr) -> text { \"c{self.n}\" }\nfn test() { e: En = Fi { n: 1 }; e.val(); }"
+        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(self: Fi) -> integer { self.n }\nfn val(self: Cr) -> text { \"c{self.n}\" }\nfn test() { e: En = Fi { n: 1 }; _ = e.val(); }"
     )
-    .error("call of `val` on `En` is decided by the runtime variant, but its implementations return different types — val(Fi) -> integer and val(Cr) -> text; give them one return type, or call it on a value held at the variant at a_variant_dispatch_whose_implementations_return_different_types_is_refused:7:42");
+    .error("call of `val` on `En` is decided by the runtime variant, but its implementations return different types — val(Fi) -> integer and val(Cr) -> text; give them one return type, or call it on a value held at the variant at a_variant_dispatch_whose_implementations_return_different_types_is_refused:7:46");
 }
 
 #[test]
@@ -846,7 +846,7 @@ fn static_overloads_may_return_different_types() {
     // The control: a static call reaches ONE definition, so overloads of a name that disagree on
     // their return type are not the dispatch question and compile without a report.
     code!(
-        "fn width(a: integer) -> integer { a }\nfn width(a: text) -> text { a }\nfn test() { width(3); width(\"x\"); }"
+        "fn width(a: integer) -> integer { a }\nfn width(a: text) -> text { a }\nfn test() { _ = width(3); _ = width(\"x\"); }"
     );
 }
 
@@ -856,9 +856,9 @@ fn index_on_a_programs_iterator_is_refused() {
     // without one.  The loop's `#index` companion exists for every loop, so reading it compiled
     // to an unset slot and the code generator panicked (*"Incorrect var x#index"*).
     code!(
-        "struct Ct { at: integer }\noperator next(self: Ct) -> integer? { if self.at > 2 { return null; } self.at += 1; self.at }\nfn test() { c = Ct { at: 0 }; for x in c { assert(x#index > 0, \"i\"); } }"
+        "struct Ct { at: integer }\noperator next(self: Ct) -> integer? { if self.at > 2 { return null; } self.at += 1; self.at }\nfn test() { c = Ct { at: 0 }; #bound 3 for x in c { assert(x#index > 0, \"i\"); } }"
     )
-    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_programs_iterator_is_refused:3:60");
+    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_programs_iterator_is_refused:3:69");
 }
 
 #[test]
@@ -866,9 +866,9 @@ fn index_on_a_generator_is_refused() {
     // The same question for a generator, whose loop panicked the code generator the same way —
     // COROUTINE.md claimed `#index` worked there.
     code!(
-        "fn gen() -> iterator<integer> { for i in 0..2 { yield i; } }\nfn test() { for x in gen() { assert(x#index > 0, \"i\"); } }"
+        "fn gen() -> iterator<integer> { for i in 0..2 { yield i; } }\nfn test() { #bound 2 for x in gen() { assert(x#index > 0, \"i\"); } }"
     )
-    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_generator_is_refused:2:46");
+    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_generator_is_refused:2:55");
 }
 
 #[test]
@@ -913,7 +913,7 @@ fn direct_call_to_stub() {
         "enum Shape { Circle { r: float }, Rect { w: float, h: float } }
 fn area(self: Circle) -> float { self.r * self.r }
 fn area(self: Rect) -> float { }
-fn test() { r = Rect { w: 3.0, h: 4.0 }; r.area(); }"
+fn test() { r = Rect { w: 3.0, h: 4.0 }; _ = r.area(); }"
     )
     .warning(
         "empty body on `area` implicitly returns the default `float` at direct_call_to_stub:3:23",
@@ -1274,7 +1274,7 @@ fn missing_return_not_null() {
         "fn classify(n: integer) -> text not null {
     if n > 0 { return \"pos\" };
 }
-fn test() { classify(1); }"
+fn test() { _ = classify(1); }"
     )
     .advice(
         "`not null` is deprecated and has no effect — a type is non-null by default now at missing_return_not_null:1:43",
@@ -1722,9 +1722,9 @@ fn closure_record_multi_capture() {
 fn generator_remove_rejected() {
     code!(
         "fn gen() -> iterator<integer> { yield 1; yield 2; }
-         fn test() { for n in gen() { n#remove; } }"
+         fn test() { #bound 2 for n in gen() { n#remove; } }"
     )
-    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:48");
+    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:57");
 }
 
 // ── Fix #91 — Circular init detection ────────────────────────────────────────
@@ -1771,8 +1771,8 @@ fn a_non_loop_variable_in_break_says_so() {
 /// is the plain form. A cell that only ever saw `for` would not have found that.
 #[test]
 fn a_non_loop_variable_in_continue_says_so() {
-    code!("fn test() { k = 0; while k < 3 { k#continue } }").error(
-        "`k` is not a loop variable — `k#continue` names the loop to continue by the variable that loop binds, and no enclosing loop binds `k`; write a plain `continue` at a_non_loop_variable_in_continue_says_so:1:46",
+    code!("fn test() { k = 0; #ends \"k < 3 stops holding\" while k < 3 { k#continue } }").error(
+        "`k` is not a loop variable — `k#continue` names the loop to continue by the variable that loop binds, and no enclosing loop binds `k`; write a plain `continue` at a_non_loop_variable_in_continue_says_so:1:74",
     );
 }
 
@@ -1973,9 +1973,9 @@ fn satisfaction_check_fails_missing_method() {
     code!(
         "struct Thing { x: integer }
          fn pick_first<T: Ordered>(a: T, _b: T) -> T { a }
-         fn test() { pick_first(Thing{x:1}, Thing{x:2}) }"
+         fn test() { _ = pick_first(Thing{x:1}, Thing{x:2}) }"
     )
-    .error("'Thing' does not satisfy interface 'Ordered': missing `operator compare(self: Thing, other: Thing) -> Ordering` at satisfaction_check_fails_missing_method:3:57");
+    .error("'Thing' does not satisfy interface 'Ordered': missing `operator compare(self: Thing, other: Thing) -> Ordering` at satisfaction_check_fails_missing_method:3:61");
 }
 
 /// @PLN125 A2a: an implementor whose method returns a DIFFERENT named type than
@@ -1997,11 +1997,11 @@ fn satisfaction_check_fails_on_a_different_return_type() {
          struct Conn { k: integer }
          fn sel(self: Conn) -> ConnRows { ConnRows { pad: \"p\", n: self.k } }
          fn go<D: Db>(d: D) -> integer { r = d.sel(); r.n }
-         fn test() { go(Conn{k:1}) }"
+         fn test() { _ = go(Conn{k:1}) }"
     )
     .error(
         "'Conn' does not satisfy interface 'Db': 'sel' returns 'ConnRows' but the \
-         interface declares 'Rows' at satisfaction_check_fails_on_a_different_return_type:7:36",
+         interface declares 'Rows' at satisfaction_check_fails_on_a_different_return_type:7:40",
     );
 }
 
@@ -2037,11 +2037,11 @@ fn associated_type_companion_must_satisfy_its_bound() {
          struct S1 { t: text }
          fn open(self: S1) -> Bad { Bad { z: len(self.t) } }
          fn use_it<S: Source>(s: S) -> integer { r = s.open(); r.width() }
-         fn test() { use_it(S1{t:\"x\"}) }"
+         fn test() { _ = use_it(S1{t:\"x\"}) }"
     )
     .error(
         "'S1' binds 'Source.Rows' to 'Bad', which does not satisfy the declared bound \
-         'Cursor': missing width at associated_type_companion_must_satisfy_its_bound:8:40",
+         'Cursor': missing width at associated_type_companion_must_satisfy_its_bound:8:44",
     );
 }
 
@@ -2067,11 +2067,11 @@ fn associated_type_companion_must_be_one_type() {
          fn open(self: S2) -> RowsA { RowsA { a: len(self.t) } }
          fn feed(self: S2, r: RowsB) -> integer { r.b + len(self.t) }
          fn use_it<S: Source>(s: S) -> integer { r = s.open(); r.width() }
-         fn test() { use_it(S2{t:\"x\"}) }"
+         fn test() { _ = use_it(S2{t:\"x\"}) }"
     )
     .error(
         "'S2' does not agree with itself about 'Source.Rows': 'open' and 'feed' name \
-         different types for it at associated_type_companion_must_be_one_type:13:40",
+         different types for it at associated_type_companion_must_be_one_type:13:44",
     );
 }
 
@@ -2760,7 +2760,7 @@ fn a_generator_tail_value_names_the_tail() {
 fn gtail() -> iterator<integer> {
   gsrc(1)
 }
-fn test() { for v in gtail() { assert(v == 1, \"\"); } }"
+fn test() { #ends \"gtail() runs out\" for v in gtail() { assert(v == 1, \"\"); } }"
     )
     .error(
         "a generator's body produces values only through `yield`, so this tail value is \
@@ -3286,7 +3286,7 @@ fn keyed_partial_key_removal_through_a_nullable_collection_is_error() {
 // a slice-only match with no such arm must be a static error, not a silent typed-null.
 #[test]
 fn vector_match_not_exhaustive() {
-    code!("fn f(v: vector<integer>) -> integer { match v { [a] => a, [a, b] => a + b } }\nfn test() { f([1]); }")
+    code!("fn f(v: vector<integer>) -> integer { match v { [a] => a, [a, b] => a + b } }\nfn test() { _ = f([1]); }")
         .error("match on vector is not exhaustive — a slice pattern can fail (a length no arm matches); add a '_ =>' or a bare-binding final arm, or arms that together cover every length (`[]` and `[x, ..rest]`) at vector_match_not_exhaustive:1:78");
 }
 
@@ -6549,10 +6549,10 @@ fn interface_satisfaction_distinguishes_amp_self_from_plain_self() {
 fn show_r(self: &float) -> text { self = 0.0; \"{self}\" }
 fn read_it<T: Reader>(x: T) -> text { x.show_r() }"
     )
-    .expr("read_it(1.5)")
+    .expr("_ = read_it(1.5)")
     .error(
         "'float' does not satisfy interface 'Reader': 'show_r' takes '&float' where the interface \
-         declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self:6:17",
+         declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self:6:21",
     );
 
     code!(

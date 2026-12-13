@@ -328,7 +328,7 @@ fn copy(x: Cx, w: W, args: vector<ir::Node>, ind: integer, done: &boolean) -> E 
       root = r;
       off = 0;
       match loop_shape::unspan(src) {
-        NdCall { def_nr: _, args: sargs } => { opt_view::view_field(x.b, sargs[0]!, sargs[1]!, off); },
+        NdCall { def_nr: _, args: sargs } => { _ = opt_view::view_field(x.b, sargs[0]!, sargs[1]!, off); },
         _ => {},
       }
       base = off;
@@ -397,7 +397,7 @@ fn held_ptr(x: Cx, w: W, dst: ir::Node) -> text {
   }
   off = 0;
   match loop_shape::unspan(dst) {
-    NdCall { def_nr: _, args } => { opt_view::view_field(x.b, args[0]!, args[1]!, off); },
+    NdCall { def_nr: _, args } => { _ = opt_view::view_field(x.b, args[0]!, args[1]!, off); },
     _ => {},
   }
   for i in rev(0..len(w.rec_ptrs)) {

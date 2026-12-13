@@ -4872,8 +4872,8 @@ pub enum RoutineMark {
 pub enum LoopMarkKind {
     /// `#ends "<what ends it>"`.
     Ends(String),
-    /// `#bound <expression>`: at most that many rounds.  Parsed and kept; its check is a
-    /// later step of the standard.
+    /// `#bound <expression>`: at most that many rounds, checked outside a shipped build
+    /// (`@FR-F-Bound`, `Parser::loop_bound_check`).
     Bound(Value),
     /// `#endless "<why>"`: it runs until something outside stops it.
     Endless(String),

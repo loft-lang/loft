@@ -2066,6 +2066,18 @@ static void loft_double_free_report(loft_cx *cx) {
 }
 #endif
 
+/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed, or made again
+ * in place, returns the leases its records hold.  A tentative definition, so a unit without the
+ * file layer — the allocator and keyed harnesses — leaves it null. */
+LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
+
+/* The descriptors `File` records hold: up where a record keeps one it opened
+ * (`loft_file_get`), down where a record lets one go (`loft_file_close`) — from any worker, so
+ * always through `LOFT_PUB_ADD`.  One still held at
+ * exit is a death that did not release it — `open File handles×N` in the leak report, as
+ * `Stores::open_file_handles_entry` reports the interpreter's (`@FR-H-Handle`, `@FR-H-FreeAll`). */
+LOFT_STATE loft_word loft_fh_live LOFT_INIT(0);
+
 static void loft_database(loft_cx *cx, loft_ref *var, uint32_t bytes) {
     uint32_t nr;
     uint32_t *kept = 0, nkept = 0;
@@ -2088,6 +2100,10 @@ static void loft_database(loft_cx *cx, loft_ref *var, uint32_t bytes) {
         if (!s->pinned) loft_st_release_foreign(cx, s);
 #endif
         if (s->live) kept = loft_st_kept_positions(cx, s, &nkept);
+        /* `@FR-H-Handle` — a LIVE store made again in place loses every record it held, so
+         * the `File`s among them close their descriptors first (a `File` re-made by each pass
+         * of a loop kept one per pass); a freed store released them at its free. */
+        if (s->live && loft_release_file_leases_hook) loft_release_file_leases_hook(cx, nr);
         loft_st_init(cx, s);
         s->live = 1;
     } else {
@@ -2186,11 +2202,6 @@ typedef struct loft_evac { loft_ref old; uint16_t holder; loft_ref copy; } loft_
 
 /* OpFreeRef: the whole store goes, everything the root owned with it. */
 static void loft_gen_free(loft_cx *cx, loft_ref g);
-
-/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed returns the
- * leases its records hold.  A tentative definition, so a unit without the file layer — the
- * allocator and keyed harnesses — leaves it null. */
-LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
 
 /* `@FR-R-Transient`: the arena a transient value lives in — a value built, read and dropped
  * without being stored, held outside every store.  One block per thread, then a chain of
@@ -6009,6 +6020,9 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
         if (elem != 0xFFFF && (by_ref || T[elem].owns_heap)) {
             uint32_t size = by_ref ? 4 : T[elem].size;
             if (one_field && s->nplaced == 0) {
+                /* `@FR-H-Handle` — the `File`s the elements hold die with the reset: their
+                 * descriptors close first, as `Stores::clear_vector_release` releases them. */
+                if (loft_release_file_leases_hook) loft_release_file_leases_hook(cx, v.store_nr);
                 uint32_t reached = loft_vec_reached(cx, v, size);
                 loft_walk_cleared(cx, v, 1);
                 /* `@FR-H-Removed`: a record a stored reference named is removed with the rest,
@@ -8250,6 +8264,7 @@ static unsigned __stdcall loft_timeout_watch(void *arg) {
 #if defined(_WIN32)
 #include <wchar.h>
 __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t *from, const wchar_t *to, unsigned long flags);
+__declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t *name, unsigned long len, wchar_t *buf, wchar_t **file);
 __declspec(dllimport) unsigned long __stdcall GetLastError(void);
 /* `@FR-Path-Utf8` on Windows — a path is UTF-8 in loft and UTF-16 to the OS, as Rust's `OsStr`
  * hands it to the interpreter's calls: every call here that names a path takes the WIDE form
@@ -8278,6 +8293,29 @@ static wchar_t *loft_wpath(const char *s) {
         }
     }
     w[o] = 0;
+    /* A path past the 248 units a directory may take (`MAX_PATH` less a file name) reaches the
+     * OS only as `\\?\` and its full form, the spelling that lifts the limit — what Rust's std
+     * does for the interpreter, so a long path names the same file on both backends.  The full
+     * form resolves `.`, `..` and `/` as the OS would; a `\\server\share` path takes `\\?\UNC\`. */
+    if (o >= 248 && !(w[0] == L'\\' && w[1] == L'\\' && w[2] == L'?' && w[3] == L'\\')) {
+        unsigned long need = GetFullPathNameW(w, 0, 0, 0);
+        wchar_t *full = need ? (wchar_t *) malloc((size_t) need * sizeof(wchar_t)) : 0;
+        unsigned long got = full ? GetFullPathNameW(w, need, full, 0) : 0;
+        if (got > 0 && got < need) {
+            int unc = full[0] == L'\\' && full[1] == L'\\';
+            const wchar_t *head = unc ? L"\\\\?\\UNC\\" : L"\\\\?\\";
+            const wchar_t *rest = unc ? full + 2 : full;
+            size_t hn = wcslen(head), rn = wcslen(rest);
+            wchar_t *lp = (wchar_t *) malloc((hn + rn + 1) * sizeof(wchar_t));
+            if (!lp) { fputs("loft: out of memory\n", stderr); abort(); }
+            memcpy(lp, head, hn * sizeof(wchar_t));
+            memcpy(lp + hn, rest, (rn + 1) * sizeof(wchar_t));
+            free(full);
+            free(w);
+            return lp;
+        }
+        free(full);
+    }
     return w;
 }
 static int loft_rename(loft_cx *cx, const char *from, const char *to) {

@@ -54,6 +54,7 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
     cleared: vector<integer> = [];
     w = Walk { why: "" };
     code = vs_copy_walk(b, body, d_nr, ops, tainted, cleared, body, defs, w);
+    #ends "inherited"
     while len(out) <= d_nr {
       out += [""];
     }
@@ -190,6 +191,7 @@ fn vs_base_vars(b: ir::Bundle, rhs: ir::Node, code: ir::Node, out: vector<intege
     work += [r];
   }
   hops = 0;
+  #ends "inherited"
   while len(work) > 0 {
     v = work[len(work) - 1]!;
     work = work[0..len(work) - 1];
@@ -345,10 +347,12 @@ fn vs_scope_taint(b: ir::Bundle, ops: vector<ir::Node>) -> vector<integer> {
     vs_collect_taint(b, op, tainted, edges);
   }
   work: vector<integer> = [for t in tainted { t }];
+  #ends "inherited"
   while len(work) > 0 {
     v = work[len(work) - 1]!;
     work = work[0..len(work) - 1];
     i = 0;
+    #ends "inherited"
     while i + 1 < len(edges) {
       a = edges[i]!;
       c = edges[i + 1]!;
@@ -371,6 +375,7 @@ fn reaches_blocked(b: ir::Bundle, n: ir::Node, blocked: vector<integer>) -> bool
   todo: vector<integer> = [];
   callees(n, todo);
   seen: vector<integer> = [];
+  #ends "inherited"
   while len(todo) > 0 {
     x = todo[len(todo) - 1]!;
     todo = todo[0..len(todo) - 1];

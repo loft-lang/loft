@@ -17,8 +17,8 @@
 // inside the project directory so valid_path / resolve_path accept it.
 #cwd
 fn cleanup() {
-  delete("p430_dir/blob.bin");
-  delete("p430_dir");
+  _ = delete("p430_dir/blob.bin");
+  _ = delete("p430_dir");
 }
 
 fn main() {

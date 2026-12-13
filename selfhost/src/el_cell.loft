@@ -244,7 +244,7 @@ pub fn declared_assign(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer)
   // the write itself still folds the constant.  Measured on `a: u8? = 1` boxed.)
   dvt = value_of(e, cd);
   if dvt is TyOptional && match el_types::base(dvt) { TyInteger { spec: dsp } => el_types::narrow_width(dsp) > 0 || dsp.forced_size != 0, _ => false } {
-    el_vars::create_unique(vars, "_dn4", ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
+    _ = el_vars::create_unique(vars, "_dn4", ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
   }
   out
 }
@@ -269,7 +269,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       if c.v >= 0 {
         // (`assign_var_nr`'s text arm mints its `_field_N` here too, unused — the cell's text is
         // built in a work text — and `parse_assign_inner` marks the local appended.)
-        el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
+        _ = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
         el_vars::mark_user_appended(vars, c.v, "parse_assign_inner");
         w = el_vars::work_text(vars);
         return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);

@@ -38,7 +38,7 @@
 #cwd
 
 fn the_append_widths_are_the_ones_the_chapter_lists() {
-  delete("widths_ref_probe.bin");
+  _ = delete("widths_ref_probe.bin");
   {f = file("widths_ref_probe.bin");
    f#format = LittleEndian;
    // Each cell asserts the TOTAL after its append, so a width that moves is reported at the

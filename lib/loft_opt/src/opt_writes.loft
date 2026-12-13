@@ -751,7 +751,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
           mpath = "";
           mroot = -1;
           mtp = 0;
-          opt_push::mint_target(b, def, name, args, mpath, mroot, mtp);
+          _ = opt_push::mint_target(b, def, name, args, mpath, mroot, mtp);
           // A record mint; its finish closes the element's fresh window.
           if mpath != "" {
             admitted = true;
@@ -800,7 +800,7 @@ fn blocks_tier(b: ir::Bundle, w: Writes, vd: integer, node: ir::Node, in_place: 
               mpath = "";
               mroot = -1;
               mtp = 0;
-              opt_push::mint_target(b, b.data.definitions[vd]!, "OpNewRecord", margs, mpath, mroot, mtp);
+              _ = opt_push::mint_target(b, b.data.definitions[vd]!, "OpNewRecord", margs, mpath, mroot, mtp);
               minted = mpath != "";
             }
           },

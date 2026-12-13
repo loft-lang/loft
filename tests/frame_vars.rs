@@ -484,7 +484,7 @@ fn pick(x: integer, bag: Fbag1335) -> {ret} {{
     h = fn(q: Fbag1335) -> {ret} {{ {body} }};
     h(bag)
 }}
-fn test() {{ bag = Fbag1335 {{ m: [Fk1335 {{ k: 3, v: 41 }}], vs: [5, 6] }}; pick(1, bag); assert(len(bag.m) == 1); }}"
+fn test() {{ bag = Fbag1335 {{ m: [Fk1335 {{ k: 3, v: 41 }}], vs: [5, 6] }}; _ = pick(1, bag); assert(len(bag.m) == 1); }}"
         );
         let (_state, data) = build(&script);
         let pick = data.def_nr("n_pick");

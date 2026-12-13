@@ -522,7 +522,9 @@ static int loft_eh_read_frame(loft_cx *cx, int fd, loft_text *out, int from_clie
     long peeked = loft_sock_peek(cx, fd, hdr, 2);
     if (peeked == 0 || peeked == -2) return 2;
     if (peeked < 0) return 0;
-    if (peeked < 2) return 0;
+    /* One byte is enough to start: the frame is then read within its budget.  Waiting for a
+     * second byte by peeking can wait for ever, because a peek consumes nothing: when that byte
+     * is the last the receive window allowed, the window opens again only once it is read. */
     cx->eh_by = loft_now_us(cx) + LOFT_EH_MESSAGE_US;
     int answer = loft_eh_read_frame_in(cx, fd, out, from_client);
     cx->eh_by = 0;

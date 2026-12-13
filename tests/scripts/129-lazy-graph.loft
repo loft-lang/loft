@@ -45,8 +45,8 @@ fn main() {
 
   persons:   hash<GPerson[id]>  = [];
   companies: hash<GCompany[id]> = [];
-  store_bind_lazy(persons, pp);
-  store_bind_lazy(companies, cp);
+  _ = store_bind_lazy(persons, pp);
+  _ = store_bind_lazy(companies, cp);
   println("start p={persons.len()} c={companies.len()}");
 
   ada = persons[1];

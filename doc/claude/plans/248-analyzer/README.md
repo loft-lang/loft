@@ -62,7 +62,7 @@ gating `warning` (a diagnostic gates if and only if ignoring it can produce a wr
 
 ## The assertions of the NASA standard are the markers
 
-[@PLN244](../244-steady-state-allocation-reuse.md) holds JPL's ten rules against loft as
+[@PLN244](../244-steady-state-allocation-reuse/coding-standard.md) holds JPL's ten rules against loft as
 annotated deviations and asks for a validation that points out where an annotation is
 missing.  It evaluates Rule 3 by measurement and leaves the static rules open.  This plan is
 that validation for three of them:
@@ -145,7 +145,7 @@ known; the phase opens with that count.
 
 ## Cross-arc dependencies
 
-- [@PLN244](../244-steady-state-allocation-reuse.md) — the JPL rules as annotated deviations;
+- [@PLN244](../244-steady-state-allocation-reuse/coding-standard.md) — the JPL rules as annotated deviations;
   this plan is the validation for rules 2, 5 and 7.
 - [@PLN245](../245-reader-robustness.md) — the cleaners' robustness and their memory bound.
 - [@PLN91](../91-self-host/README.md) — `lib/loft_ir` and the image the analyzer reads.
@@ -158,7 +158,7 @@ known; the phase opens with that count.
 - [DIAGNOSTICS.md](../../DIAGNOSTICS.md) and [WARNING_FIXES.md](../../WARNING_FIXES.md) — each
   check that becomes a diagnostic (`P6`).
 - [formal/operational.md](../../formal/operational.md) — `(E-Report)`, if `Q3` extends it.
-- [@PLN244](../244-steady-state-allocation-reuse.md)'s rule table — rules 2, 5 and 7 point
+- [@PLN244](../244-steady-state-allocation-reuse/coding-standard.md)'s rule table — rules 2, 5 and 7 point
   here.
 - [TESTING.md](../../TESTING.md) — where a fixture of the analyzer goes.
 - `CHANGELOG.md` — the command, when it ships.

@@ -253,25 +253,96 @@ fn a_write_to_a_user_locked_store_is_a_loft_fault_on_both_backends() {
     }
 }
 
+/// An `assert` that fails halts — and so does a loop past its `#bound`, which fails as one
+/// does (`@FR-F-Bound`): the suite's cell for it runs its halts on the interpreter only.
 #[test]
 fn assert_still_halts_on_both_backends() {
     let src = "fn main() {\n  println(\"before\");\n  assert(1 == 2, \"assert-marker\");\n  \
                println(\"AFTER-ASSERT\");\n}\n";
-    let mut legs = vec![("--interpret", run("--interpret", src, "ai"))];
+    let bound = "fn main() {\n  n = 0;\n  #bound 3\n  while n < 4 { n += 1; }\n  \
+                 println(\"AFTER-ASSERT\");\n}\n";
+    let mut legs = vec![
+        (
+            "--interpret",
+            "assert-marker",
+            run("--interpret", src, "ai"),
+        ),
+        (
+            "--interpret",
+            "ran past its `#bound`",
+            run("--interpret", bound, "bi"),
+        ),
+    ];
     if have_rustc() {
-        legs.push(("--native", run("--native", src, "an")));
+        legs.push(("--native", "assert-marker", run("--native", src, "an")));
+        legs.push((
+            "--native",
+            "ran past its `#bound`",
+            run("--native", bound, "bn"),
+        ));
     }
-    for (backend, (code, stdout, stderr)) in &legs {
+    for (backend, marker, (code, stdout, stderr)) in &legs {
         assert!(
             !stdout.contains("AFTER-ASSERT"),
             "[{backend}] execution continued past a failed assert\nstdout: {stdout:?}"
         );
         assert_ne!(*code, 0, "[{backend}] failed assert exited 0");
         assert!(
-            stderr.contains("assert-marker"),
+            stderr.contains(marker),
             "[{backend}] the assert message never reached stderr.\nstderr: {stderr}"
         );
     }
+}
+
+/// `@FR-F-Bound` — a shipped build carries no `#bound` check: the C a `--ship` unit gets for a
+/// marked loop is byte for byte the unmarked loop's (the marker's line left blank, so no line
+/// number moves).  The development tier is the control: there the check is emitted, so the two
+/// differ — without it, an emitter that ignored the marker everywhere would pass.
+#[test]
+fn a_bound_leaves_a_shipped_build_as_the_unmarked_loop() {
+    let marked =
+        "fn main() {\n  n = 0;\n  #bound 3\n  while n < 4 { n += 1; }\n  println(\"{n}\");\n}\n";
+    let plain = marked.replace("#bound 3", "");
+    let dir = std::env::temp_dir().join(format!("loft_bound_ship_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    let emit = |src: &str, tag: &str, ship: bool| -> String {
+        // One file name for both, so the unit's names agree.
+        let sub = dir.join(tag);
+        fa::create_dir_all(&sub).expect("mkdir");
+        let prog = sub.join("p.loft");
+        fa::write(&prog, src).expect("write prog");
+        let out_c = sub.join("p.c");
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.args([
+            "--native-emit",
+            out_c.to_str().unwrap(),
+            prog.to_str().unwrap(),
+        ])
+        .env("LOFT_NO_CACHE", "1")
+        .env_remove("LOFT_RELEASE_PASS_PROBE");
+        if ship {
+            cmd.env("LOFT_RELEASE_PASS_PROBE", "1");
+        }
+        let out = cmd.output().expect("spawn loft");
+        assert!(
+            out.status.success(),
+            "[{tag}] --native-emit failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        fa::read_to_string(&out_c).expect("read the emitted C")
+    };
+    assert_eq!(
+        emit(marked, "ship-marked", true),
+        emit(&plain, "ship-plain", true),
+        "a shipped build carries a `#bound` check"
+    );
+    assert_ne!(
+        emit(marked, "dev-marked", false),
+        emit(&plain, "dev-plain", false),
+        "the control: a development build emitted no `#bound` check"
+    );
+    let _ = fa::remove_dir_all(&dir);
 }
 
 /// `log_info` / `log_warn` / `log_error` / `log_fatal` must reach the log file on BOTH
@@ -401,6 +472,13 @@ fn production_mode_logs_and_continues_on_both_backends() {
              fn main() {\n  println(greet(null));\n  println(\"AFTER\");\n}\n",
             "[assertion_failed]",
             "absent\nAFTER",
+        ),
+        (
+            "bound",
+            "fn main() {\n  n = 0;\n  #bound 2\n  while n < 4 { n += 1; }\n  \
+             println(\"AFTER {n}\");\n}\n",
+            "[assertion_failed]",
+            "AFTER 4",
         ),
         (
             "present",

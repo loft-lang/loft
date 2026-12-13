@@ -131,7 +131,7 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
   }
   if live_txt != "" {
     lf = file("{out_closed}.live");
-    lf.write(live_txt);
+    assert(lf.write(live_txt).ok(), "cannot write {out_closed}.live");
   }
 }
 

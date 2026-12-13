@@ -40,9 +40,11 @@ fn connect(host: text, port: integer = 8080, tls: boolean = true) -> text {
 // A function with no '-> type' is called for its side effects, not its result.
 // Adding '&' before a parameter type makes it a reference: the function receives a
 // direct link to the caller's variable and can read or write it.
-// Without '&', a number, boolean or text is copied in, so reassigning it inside the
-// function stays local. A struct or vector parameter still shares its contents with
+// Without '&', a number, boolean or text is copied in, so a change inside the function
+// ('n += 1') stays local. A struct or vector parameter still shares its contents with
 // the caller: a field or element write inside the function reaches the caller too.
+// No parameter is the target of '=': a new value gets a name of its own ('next = …'),
+// or the parameter is declared '&' to replace the caller's value.
 // Default values (written '= value' after the type) are substituted when the caller
 // omits that argument.
 
@@ -71,11 +73,9 @@ fn classify(n: integer) -> text {
 // ## Const and Reference Parameters
 // Write 'const' with the TYPE, not before the name — 'fn f(s: const text)', not
 // 'fn f(const s: text)', which does not parse. 'p: const T' freezes the VALUE so
-// mutating its contents ('v += [1]', 'v[0] = 9', 'c.field = 1', 's += "!"') or
-// assigning a scalar ('n = 2') is a compile error ("Cannot modify const parameter").
-// Re-pointing the local parameter name ('s = "other"', 'v = [7, 8]') only rebinds
-// the callee's local slot without changing the frozen value or reaching the caller
-// (a plain 'text' parameter never writes through to the caller anyway).
+// mutating its contents ('v += [1]', 'v[0] = 9', 'c.field = 1', 's += "!"', 'n += 1')
+// is a compile error ("Cannot modify const parameter"). Assigning it ('s = "other"')
+// is refused as for every parameter ("is a `const` parameter and is not assigned").
 // '&' is the opposite promise: "this function will modify the caller's variable."
 // Declaring '&' without actually writing to the parameter is also a compile error
 // ("Parameter 'a' has & but is never modified; remove the &").

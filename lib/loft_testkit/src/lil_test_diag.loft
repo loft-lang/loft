@@ -47,6 +47,9 @@ pub struct DiagVerdict {
   pub print_lines: vector<text>,
   pub summary_line: text,
   pub credited_fns: vector<text>,
+  // The exit code a failing verdict gives the run (@C200, `loft::exit_code`): 3 for a file
+  // refused, 4 for one refused only by denied warnings, 1 for every other failure.
+  pub exit: integer = 1,
 }
 
 pub fn new_buckets() -> DiagBuckets {
@@ -92,6 +95,7 @@ fn rfind_sub(hay: text, needle: text) -> integer {
     return -1;
   }
   pos = hlen - nlen;
+  #ends "inherited"
   while pos >= 0 {
     if hay[pos..pos + nlen] == needle {
       return pos;
@@ -103,6 +107,7 @@ fn rfind_sub(hay: text, needle: text) -> integer {
 
 fn rfind_byte(s: text, upto: integer, b: integer) -> integer {
   i = upto - 1;
+  #ends "inherited"
   while i >= 0 {
     if s.byte_at(i) == b {
       return i;
@@ -149,6 +154,7 @@ fn extract_fn_ident(trimmed: text) -> text {
     ""
   };
   i = 0;
+  #ends "inherited"
   while i < rest.size() && is_ident_byte(rest.byte_at(i)) {
     i += 1;
   }
@@ -162,6 +168,7 @@ pub fn top_level_fn_spans_full(src: text) -> PeelSpans {
   spans: vector<FullFnSpan> = [];
   start_idx = 0;
   nlines = len(lines);
+  #ends "inherited"
   while start_idx < nlines {
     raw_head = lines[start_idx]!;
     trimmed = raw_head.trim();
@@ -178,12 +185,14 @@ pub fn top_level_fn_spans_full(src: text) -> PeelSpans {
     opened = false;
     end_idx = start_idx;
     closed_ok = false;
+    #ends "inherited"
     while end_idx < nlines {
       ln_str = lines[end_idx]!;
       in_str = false;
       prev_bs = false;
       col_idx = 0;
       llen = ln_str.size();
+      #ends "inherited"
       while col_idx < llen {
         b = ln_str.byte_at(col_idx);
         if in_str {
@@ -355,8 +364,10 @@ pub fn sorted_fn_keys(list: vector<lil_test_ann::FnSubs>) -> vector<text> {
   keys: vector<text> = [for e in list { e.fn_name }];
   n = len(keys);
   i = 0;
+  #ends "inherited"
   while i < n {
     j = i + 1;
+    #ends "inherited"
     while j < n {
       if keys[j]! < keys[i]! {
         tmp = keys[i]!;
@@ -410,10 +421,12 @@ pub fn unanswered_claims(claims: vector<Claim>, diags: vector<text>, spans: vect
   order: vector<integer> = [for i in 0..nc { i }];
   // Stable sort by descending `claims[i].sub.size()`.
   i = 1;
+  #ends "inherited"
   while i < nc {
     cur = order[i]!;
     cur_len = claims[cur]!.sub.size();
     j = i;
+    #ends "inherited"
     while j > 0 && claims[order[j - 1]!]!.sub.size() < cur_len {
       order[j] = order[j - 1]!;
       j -= 1;
@@ -464,9 +477,11 @@ pub fn unanswered_claims(claims: vector<Claim>, diags: vector<text>, spans: vect
   // Sort `missing_idx` ascending to return unanswered claims in original order.
   m_len = len(missing_idx);
   mi = 1;
+  #ends "inherited"
   while mi < m_len {
     cur = missing_idx[mi]!;
     mj = mi;
+    #ends "inherited"
     while mj > 0 && missing_idx[mj - 1]! > cur {
       missing_idx[mj] = missing_idx[mj - 1]!;
       mj -= 1;
@@ -596,7 +611,7 @@ pub fn evaluate_file_diagnostics(
       }
     }
     sum = "  FAIL  {display_name}  (parse errors)";
-    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [] };
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [], exit: 3 };
   }
 
   if has_expect_error && len(buckets.errors) == 0 {
@@ -663,7 +678,7 @@ pub fn evaluate_file_diagnostics(
   }
   if deny_warnings && len(unexpected_warnings) > 0 {
     sum = "  FAIL  {display_name}  (--deny-warnings: {len(unexpected_warnings)} unexpected warning(s))";
-    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [] };
+    return DiagVerdict { ok: false, skip_exec: true, print_lines: prints, summary_line: sum, credited_fns: [], exit: 4 };
   }
 
   if len(buckets.errors) > 0 && !final_round_clean {

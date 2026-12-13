@@ -46,6 +46,7 @@ fn test_s15_same_named_field_offset() {
 fn test_c11_while() {
   i = 0;
   found = false;
+  #ends "inherited"
   while !found {
     i += 1; found = i * i > 100;
   }
@@ -55,6 +56,7 @@ fn test_c11_while() {
 // C11b — while loop with break value.
 fn c11_first_square_above(limit: integer) -> integer {
   i = 0;
+  #ends "inherited"
   while i < 1000 {
     i += 1;
     if i * i > limit { break i; }

@@ -7,7 +7,7 @@
 #test
 fn test_a_text_file_round_trip() {
   out = file("{temp_dir()}/loft-reference-output.txt");
-  out.write("one\ntwo\n");
+  _ = out.write("one\ntwo\n");
   f = file("{temp_dir()}/loft-reference-output.txt");
   content = f.content();         // full text content (UTF-8)
   lines = f.lines();             // vector<text> of lines
@@ -29,7 +29,7 @@ fn test_a_binary_file_written_then_read() {
   my_float_vector: vector<single> = [1.0f, 2.0f];
   // `file()` opens WITHOUT truncating — `f += …` appends to what is there, so a rerun would
   // double the file; start from nothing.
-  delete("{temp_dir()}/loft-reference-model.glb");
+  _ = delete("{temp_dir()}/loft-reference-model.glb");
   // --- Write a binary chunk-structured file ---
   {
     f = file("{temp_dir()}/loft-reference-model.glb");

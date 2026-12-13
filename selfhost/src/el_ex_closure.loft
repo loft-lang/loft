@@ -1627,25 +1627,6 @@ pub fn reads_view_of(vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean
   false
 }
 
-// The same asked of the syntax at `n`, before it is read: a bare name of a local viewing `v`.
-pub fn syntax_reads_view_of(e: el::El, vars: el_vars::Vars, n: integer, v: integer) -> boolean {
-  match e.p.nodes[n] {
-    SName { name, member } => {
-      w = if member == "" { el_vars::var(vars, name) } else { -1 };
-      if w >= 0 && w != v && el_ex_copy::dep_closure(vars, w).contains(v) {
-        return true;
-      }
-    },
-    _ => {}
-  }
-  for c in el_length::children(e, n) {
-    if syntax_reads_view_of(e, vars, c, v) {
-      return true;
-    }
-  }
-  false
-}
-
 fn outer_capture(e: el::El, name: text) -> el::Capture? {
   for c in e.captures {
     if c.name == name {

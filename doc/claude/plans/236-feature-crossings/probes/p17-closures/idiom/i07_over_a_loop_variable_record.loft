@@ -4,4 +4,4 @@
 // (L-CapHeap): a closure over a loop variable that is a record writes the element.
 // EXPECT: 2 6
 struct S { a: integer }
-fn main() { v = [S { a: 1 }, S { a: 5 }]; for e in v { f = fn() -> integer { e.a += 1; e.a }; f(); } println("{v[0].a} {v[1].a}"); }
+fn main() { v = [S { a: 1 }, S { a: 5 }]; for e in v { f = fn() -> integer { e.a += 1; e.a }; _ = f(); } println("{v[0].a} {v[1].a}"); }

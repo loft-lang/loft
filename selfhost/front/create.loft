@@ -44,7 +44,10 @@ fn main() {
     el_definitions::elab_file(e, tree ?? 0);
   }
   out = file(args[2]);
-  out.write(create::generate(e, state_src));
+  if !out.write(create::generate(e, state_src)).ok() {
+    eprintln("cannot write {args[2]}");
+    exit(2);
+  }
   gone = create::missing(e, state_src);
   total = len(create::slots(e));
   println("{total - len(gone)} of {total} operators carried");

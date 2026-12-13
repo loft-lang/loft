@@ -10,7 +10,7 @@ fn deep(n: integer) -> integer {
 }
 
 fn main() {
-  graphics::gl_create_window(320, 480, "loft stack");
+  _ = graphics::gl_create_window(320, 480, "loft stack");
   r = deep(9000);
   print("deep(9000)={r}\n");
   i = 0;

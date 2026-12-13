@@ -9,6 +9,6 @@
 
 fn main() {
   p = "zz_probe_assert_enum.txt";
-  f = file(p); f.write("x");
+  f = file(p); _ = f.write("x");
   assert(delete(p), "cleanup");
 }

@@ -208,6 +208,7 @@ fn is_reference(t: ir::TypeT) -> boolean {
 // `Type::peel_link`: `base()`, then every `&` and `Rewritten` marker peeled, each with its `base()`.
 fn peel_link(t: ir::TypeT) -> ir::TypeT {
   u = scope_fn::base(t);
+  #ends "inherited"
   while true {
     match u {
       TyRefVar { inner } => { u = scope_fn::base(inner); },
@@ -628,6 +629,7 @@ fn exits_check(b: ir::Bundle, bs: Bodies, cx: Exits, node: ir::Node) {
 // port: parser/control.rs fn tail_fresh_object_workref — the literal's destination, -1 for none.
 fn tail_fresh_object_workref(tail: ir::Node) -> integer {
   node = scope_fn::unspan(tail);
+  #ends "inherited"
   while true {
     match node {
       NdReturn { inner } => { node = scope_fn::unspan(inner); },

@@ -245,6 +245,7 @@ impl Parser {
                 Vec::new()
             };
             self.reparse_main(filename, content, default);
+            crate::timeout::checkpoint_phase("parse/settle-returns");
             // `@FR-O-Borrow-Final`: a caller typed against a return pass 2 then changed.  The
             // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
             self.settle_returns(
@@ -254,6 +255,7 @@ impl Parser {
                 diagnostics_at_pass2,
                 returns_read,
             );
+            crate::timeout::checkpoint_phase("parse/close-pass2");
             self.close_pass2(&pass1_attr_counts);
         }
         self.backfill_native_symbol_crates();
@@ -1034,6 +1036,7 @@ impl Parser {
     }
 
     pub(super) fn between_passes(&mut self) {
+        crate::timeout::checkpoint_phase("parse/between-passes");
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
         self.record_deferred_lambda_fields();
@@ -1914,6 +1917,7 @@ impl Parser {
     /// Stubs that remain unresolved after this reconciliation surface as
     /// the original "Undefined type" error at the stored `Position`.
     pub(super) fn resolve_deferred_unknowns(&mut self) {
+        crate::timeout::checkpoint_phase("parse/deferred-unknowns");
         // loft#1023 — every template body now exists for this pass, so any monomorph
         // derived from a PASS-1 body can be derived again from the real one.  Empty (and
         // so a no-op) on the first pass, which records nothing.

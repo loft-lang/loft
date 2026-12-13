@@ -129,6 +129,7 @@ fn rewrite_in(ops: Ops, code: ir::Node, node: ir::Node, c: Count) -> ir::Node {
   st: vector<ir::Node> = [for o in bl.operators { o }];
   at = 0;
   changed = false;
+  #ends "inherited"
   while at < len(st) {
     fm = discharge_into(ops, st[at]!);
     if fm == null {

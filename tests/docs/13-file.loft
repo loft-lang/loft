@@ -27,9 +27,9 @@
 // portable-bundle default).
 #cwd
 fn cleanup() {
-  delete("test.bin");
-  delete("test2.bin");
-  delete("buffer.bin");
+  _ = delete("test.bin");
+  _ = delete("test2.bin");
+  _ = delete("buffer.bin");
 }
 
 struct Buffer {

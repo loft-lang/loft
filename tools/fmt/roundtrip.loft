@@ -18,6 +18,7 @@ fn is_word(c: character) -> boolean { c.is_alphanumeric() || c == '_' }
 fn slice(chars: vector<character>, a: integer, b: integer) -> text {
   s = "";
   k = a;
+  #ends "inherited"
   while k < b {
     s += (chars[k] ?? ' ');
     k += 1;
@@ -29,6 +30,7 @@ fn slice(chars: vector<character>, a: integer, b: integer) -> text {
 // mode-switch in src/lexer.rs: `\`-escape, `{{`/`}}` literals, `{expr}` format slots.
 fn scan_string(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
+  #ends "inherited"
   while j < n {
     c = chars[j] ?? '"';
     if c == '\\' {
@@ -55,6 +57,7 @@ fn scan_string(chars: vector<character>, i: integer, n: integer) -> integer {
 fn scan_slot(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i;
   depth = 1;
+  #ends "inherited"
   while j < n {
     c = chars[j] ?? '}';
     if c == '{' {
@@ -80,6 +83,7 @@ fn scan_slot(chars: vector<character>, i: integer, n: integer) -> integer {
 // `i` at the opening `'`; returns the index past the closing `'`.
 fn scan_char(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
+  #ends "inherited"
   while j < n {
     c = chars[j] ?? '\'';
     if c == '\\' {
@@ -100,16 +104,19 @@ fn lex(src: text) -> vector<text> {
   n = len(chars);
   toks: vector<text> = [];
   i = 0;
+  #ends "inherited"
   while i < n {
     c = chars[i] ?? ' ';
     start = i;
     if c == '\n' {
       i += 1;
     } else if is_ws(c) {
+      #ends "inherited"
       while i < n && is_ws(chars[i] ?? '\n') {
         i += 1;
       }
     } else if c == '/' && i + 1 < n && (chars[i + 1] ?? ' ') == '/' {
+      #ends "inherited"
       while i < n && (chars[i] ?? '\n') != '\n' {
         i += 1;
       }
@@ -118,6 +125,7 @@ fn lex(src: text) -> vector<text> {
     } else if c == '\'' {
       i = scan_char(chars, i, n);
     } else if is_word(c) {
+      #ends "inherited"
       while i < n && is_word(chars[i] ?? ' ') {
         i += 1;
       }
@@ -146,6 +154,7 @@ fn main() {
     for c in rebuilt { rc += [c]; }
     m = if len(sc) < len(rc) { len(sc) } else { len(rc) };
     at = 0;
+    #ends "inherited"
     while at < m && (sc[at] ?? ' ') == (rc[at] ?? ' ') { at += 1; }
     print("DIFF {size(src)}b -> {size(rebuilt)}b  first@{at}  {path}\n");
   }

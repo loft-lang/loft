@@ -618,7 +618,7 @@ fn walk(fw: FW, v: ir::Node, num: integer, st: Fresh) -> Fresh {
       return dead();
     },
     NdReturn { inner } => {
-      walk(fw, inner, num + 1, st);
+      _ = walk(fw, inner, num + 1, st);
       return dead();
     },
     NdBreak { n: depth } => return jump(fw, depth, true, st),
@@ -814,7 +814,7 @@ pub fn fresh_leaf(b: ir::Bundle, ops: own::Ops, dmap: vector<opt_vr_disturb::DPl
       _ => {},
     }
   }
-  walk(fw, body, 0, Fresh { live: true, has_last: false, last: [], copied: [] });
+  _ = walk(fw, body, 0, Fresh { live: true, has_last: false, last: [], copied: [] });
   if !fw.has_exit || !fw.ok || !fw.at_exit.live || !fw.at_exit.has_last {
     return no_leaf();
   }

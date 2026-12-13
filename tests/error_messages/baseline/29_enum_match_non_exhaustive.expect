@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: match on Color is not exhaustive — missing: Blue; add the missing variants or a '_ =>' wildcard

@@ -69,6 +69,7 @@ fn main() {
   // A range with no upper bound, 'a..', counts up until the body leaves it with
   // 'break' or 'return' — the first square above 50 is 64, found at i = 8.
   first = 0;
+  #ends "inherited"
   for i in 1.. {
     if i * i > 50 {
       first = i;
@@ -85,6 +86,7 @@ fn main() {
   // ends the loop. This is the same sum as the 'for' above, written the other way.
   n = 1;
   t = 0;
+  #ends "inherited"
   while n <= 5 {
     t += n;
     n += 1;

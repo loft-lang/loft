@@ -74,7 +74,7 @@ nullable-store warning: [WARNING_FIXES.md](WARNING_FIXES.md).
 | `local-out-of-scope` | error | A local bound by a statement inside a block — an `if` / `else` arm, a loop body, a `match` arm, a bare `{ }` — is read after the block's `}`, where it no longer exists (`formal/binding.md` `(B-Scope)`, rustc's rule, loft#1600). Also when every arm binds it. A loop variable ends with its loop the same way; parameters live for the whole function. | Bind it before the block and assign it inside, or make the block's value the binding: `x = if c { a } else { b }` (a tuple for several). | C C · `@F27` |
 | `read-in-own-binding` | error | A local is read on the right-hand side of the statement that binds it for the first time (`p = P { a: 1, z: p.a }`, `x: integer = x + 1`), where it holds no value yet: a binding starts when its statement completes (`formal/binding.md` `(B-Scope)`). A rebind of a local that already holds a value reads that value and is legal; a bind after the local's block ended is `local-out-of-scope`. | Compute the value from the variables it is built from, or bind the local first and assign the part that reads it after. | C C · `@F16` |
 | `loop-source-written` | warning | A loop body writes a place its `for` read to decide what to walk — a range bound (`for i in 0..m { m = 10 }`, `for i in 0..len(q) { q += [x] }`) or a text source (`for c in s { s = "zz" }`). The loop took its bounds and its source ONCE, before the first round (`formal/iteration.md` `(I-For)`), so the write changes neither how many rounds run nor what text is walked. A warning because a loop written to follow a moving end now computes something else. A write INTO the place (`w[0] = …` under `len(w)`), a sibling field, a write through a callee, and a write the loop leaves right after (the next statement a `return`, or a `break` of the loop that read the place) are not reported. | Take the value into a local before the loop if the fixed end is what you meant; use `while` for a loop whose end moves. | C C · `@F28` |
-| `never-read` | warning | A local or parameter is never read.  For a plain parameter also the value it RECEIVES, when an assignment replaces it before anything reads it — the caller's value is neither read nor changed (`formal/calls.md` F-ParamRebind).  Silent on a `&` parameter, a `const` one and a `_`-prefixed name (`(B-Name)`: the one meaning a leading `_` has). | Delete it — for a parameter, that changes the signature; for a replaced parameter, `p: &T` if the caller is meant to see the new value, or a local. | C · `@F100`; a replaced parameter C C · `@F21` `@F100` |
+| `never-read` | warning | A local or parameter is never read.  Silent on a `&` parameter, a `const` one and a `_`-prefixed name (`(B-Name)`: the one meaning a leading `_` has). | Delete it — for a parameter, that changes the signature. | C · `@F100` |
 | `shadowed-by-method` | warning | A library's free function is unreachable by its bare name: a same-named METHOD on its first argument's type takes the call (`find_fn` resolves `t_<τ>_f` before `n_f`), from the declaring file, the library's other modules, and any consumer that imported it. The definition stays legal — @PLN102 @C97 module-scopes it — so `lib::f` still reaches it (loft#940). | Rename it, or call it qualified as `<package>::f(…)`. | C C · `@F16` |
 | `both-receiver-deprecated` | warning | A function whose first parameter is named `both`. `self` already gives a function both call spellings, `x.f(…)` and `f(x, …)` (`formal/calls.md` (F-Recv), (F-OneBody)), so `both` names nothing `self` does not; the declaration still compiles and means exactly `self` (@C123). A WARNING rather than advice by owner decision (2026-09-15), so a library's CI goes red on it and every published use is renamed — the call surface is unchanged by the rename. | Rename the parameter to `self`, and its uses in the body. | C · `@F16` |
 | `upper-case-local` | advice | An UPPER_CASE local — that style is reserved for constants. | Declare it `const`, or rename to lower_case. | C M · `@F18` |
@@ -87,6 +87,8 @@ nullable-store warning: [WARNING_FIXES.md](WARNING_FIXES.md).
 | `index-bounds-other-vector` | warning | A loop bounded by `len()` of one vector indexes a different one — typed non-null, reads null on overrun. Opt-in (`LOFT_LINT_STRICT_INDEX`). | Bound the loop by the vector it indexes. | C · `@F6` |
 | `function-complexity` | advice | A function's control-flow complexity passed the nudge, naming its deepest nesting line. | Lift the innermost part into its own function. | C · `@F16` |
 | `long-routine` | warning | A function runs past 100 lines, from its `fn` line to the line of the `}` that ends its body, and does not say why it is one (`formal/calls.md` (F-Long), @C199).  The standard library is not measured. | Split it, or write `#long "<why it is one routine>"` on the line above it. | C · `@F16` |
+| `dropped-result` | warning | A statement calls a routine that answers a value, or calls through a function value, and reads nothing of it (`formal/calls.md` (F-Unread), @C201) — a failed `delete`, a `FileResult` whose `ok` is false, an absent optional all pass unseen.  The standard library is not measured. | Read the result, or write `_ = ` before the call to drop it on purpose. | M · `@F16` |
+| `loop-without-end` | warning | A `while`, or a `for` over an open range or over the program's own iterator or generator, has no end of its own and does not say what ends it (`formal/calls.md` (F-Ends), @C199).  The standard library is not measured. | Write on the line above it `#ends "<what ends it>"`, `#bound <most rounds>` (checked) or `#endless "<why it runs on>"`. | C · `@F16` |
 | `stale-long-mark` | warning | A function of 100 lines or fewer still says `#long`: the marker claims a length the function does not have (`formal/calls.md` (F-Long)). | Remove the `#long` line. | M · `@F16` |
 | `tail-call-not-jumped` | warning | A function calls itself in tail position, but its frame cannot be reused by a jump (`(R-TailSelf)`, @C155) — an argument for a store-held parameter that makes a value or names a local the jump releases, a text or `&` parameter handed anything but itself, a parameter the body rebinds, a `&` local, a closure result, a generator, a `parallel` block or a closure in the body — so the call stays an ordinary call, which stops at 10 000 frames. It gates under the tier rule's second clause: a slow construct with a cure, which no published library could hold (every shape was a compile error before). Quiet where the call jumps and where it is not in tail position. | Write the recursion as a loop (`while`), or pass a part of a parameter; to keep a call on purpose, bind its value first (`r = f(…); r`). | C · `@F16` |
 | `too-many-parameters` | advice | A function takes many required parameters — every caller has to get them all right, in order. Silent on a `#c` binding, whose parameter list is the C function's: a struct cannot cross that boundary and a default does not change the declared C arity, so both cures are impossible there. | Group the ones that travel together into a struct, or give the optional ones defaults. | C C · `@F12` `@F17` |
@@ -788,6 +790,10 @@ access is @PLN25's null model rather than a variant question) ·
 `LOFT_NO_LONG_ROUTINE` (`long-routine` and `stale-long-mark`, WARNINGS by @C199: a function
 over 100 lines from its `fn` line to its `}` without `#long "<why>"`, and a `#long` on one
 within the bar) ·
+`LOFT_NO_DROPPED_RESULT` (`dropped-result`, a WARNING by @C201: a statement that calls a
+routine answering a value and reads nothing of it; `_ = f()` is the cure) ·
+`LOFT_NO_LOOP_WITHOUT_END` (`loop-without-end`, a WARNING by @C199: a loop with no end of its
+own that carries none of `#ends`, `#bound`, `#endless`) ·
 `LOFT_NO_COMPLEXITY` (function-complexity ADVICE: cognitive complexity ≥ 40 — a
 construct costs `1 + nesting`, so 8 sequential `if`s cost 8, 3 nested cost 6, a flat
 `match` costs 1 whatever its arm count; counted at PARSE time because the IR is
@@ -836,14 +842,17 @@ it did not touch.  `tail-call-not-jumped` is the case: each shape it reports was
 error before.  `avoidable-copy` does not qualify — its shapes were always legal — so it
 advises.
 
-**A third ground, by decision: the coding standard's markers (@C199).**  A function past the
-standard's bar that does not say why (`long-routine`), and a marker that claims a length the
-function does not have (`stale-long-mark`), gate.  Not for a wrong result: a marker is how code says where
+**A third ground, by decision: the coding standard (@C199, @C201).**  A function past the
+standard's bar that does not say why (`long-routine`), a marker that claims a length the
+function does not have (`stale-long-mark`), a call whose result nothing reads
+(`dropped-result`), and a loop with no end of its own that does not say what ends it
+(`loop-without-end`), gate.  Not for a wrong result: a marker is how code says where
 it departs from the standard, and a departure nobody wrote down is what the standard exists to
 report.  They reach only the code's author (§ Who a diagnostic is addressed to), so a program
 is never warned about a library's routines, but a library's own CI is, once its declared `loft`
-floor reads the marker: before that, its author could not write `#long` without breaking every
-user of that floor (`formal/calls.md` (F-Long)).
+floor is the loft that states the standard: before that, its author could not write `#long`
+without breaking every user of that floor, and a new gate does not fail a library over code it
+did not touch (`formal/calls.md` (F-Long), (F-Unread)).
 
 The split is not a convenience. With one tier the compatibility doctrine contradicted
 itself: `revalidate-libs.yml` states that a new deprecation must not fail an

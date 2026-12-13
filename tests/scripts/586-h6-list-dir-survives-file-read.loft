@@ -28,10 +28,10 @@
 // @FR-O-Owner: each store has one owner, so the second listing keeps all its entries.
 
 fn test() {
-    mkdir_all("h6_d0");
-    mkdir_all("h6_d1");
-    for i in 0..3 { file("h6_d0/f{i}.t").write("d0f{i}"); }
-    for i in 0..5 { file("h6_d1/f{i}.t").write("d1f{i}"); }
+    _ = mkdir_all("h6_d0");
+    _ = mkdir_all("h6_d1");
+    for i in 0..3 { _ = file("h6_d0/f{i}.t").write("d0f{i}"); }
+    for i in 0..5 { _ = file("h6_d1/f{i}.t").write("d1f{i}"); }
 
     counts = [3, 5];
     for k in 0..2 {
@@ -54,8 +54,8 @@ fn test() {
         assert(good == want, "every entry of {d} reads back its own content");
     }
 
-    for i in 0..3 { delete("h6_d0/f{i}.t"); }
-    for i in 0..5 { delete("h6_d1/f{i}.t"); }
-    delete("h6_d0");
-    delete("h6_d1");
+    for i in 0..3 { _ = delete("h6_d0/f{i}.t"); }
+    for i in 0..5 { _ = delete("h6_d1/f{i}.t"); }
+    _ = delete("h6_d0");
+    _ = delete("h6_d1");
 }

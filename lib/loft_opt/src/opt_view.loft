@@ -483,7 +483,7 @@ pub fn mover_roots(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, fr
           if !(name == "OpPreAllocVector" && len(args) == 3 && opt_push::vector_path(b, args[0], root) != "") {
             root = -1;
             vtp = 0;
-            opt_push::mint_target(b, d, name, args, path, root, vtp);
+            _ = opt_push::mint_target(b, d, name, args, path, root, vtp);
             if path == "" {
               root = -1;
             }

@@ -111,6 +111,31 @@ COMPILER_LIB_PKGS = (
 )
 
 
+def loft_not_of_tree(root, loft):
+    """Why `loft` may not be the compiler of the tree at `root`, or None.  A binary in this tree's
+    `target/` is checked by time: a compiler source (`src/`, `default/`) newer than it means it was
+    built before that edit.  A binary anywhere else — a copy, another checkout's — cannot be
+    checked that way (a copy takes the time it was copied), so it is named as unverified.  Every
+    loft-in-loft comparison reads the Rust side through this binary; a stale one makes the whole
+    tree look broken (DEBUG_LOFT_IN_LOFT.md § First, the binary)."""
+    root = os.path.abspath(root)
+    loft = os.path.realpath(loft)
+    if not os.path.isfile(loft):
+        return f"no loft binary at {loft}"
+    if not loft.startswith(os.path.join(root, "target") + os.sep):
+        return f"{loft} is not a build in this tree's target/, so its sources cannot be checked"
+    built = os.path.getmtime(loft)
+    for top in ("src", "default"):
+        for dp, dns, fns in os.walk(os.path.join(root, top)):
+            dns.sort()
+            for fn in sorted(fns):
+                if fn.endswith((".rs", ".loft", ".h", ".c")):
+                    full = os.path.join(dp, fn)
+                    if os.path.getmtime(full) > built:
+                        return f"{os.path.relpath(full, root)} is newer than {os.path.relpath(loft, root)}: rebuild it"
+    return None
+
+
 def selfhost_lib_dirs(root):
     """All `.loft` module directories belonging to `selfhost` and extracted `@PLN242` compiler libraries."""
     root = os.path.abspath(root)

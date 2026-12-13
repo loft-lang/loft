@@ -26,7 +26,6 @@ use scope_handoff;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_view_walk;
-use scope_param_handoff;
 use scope_const_fn;
 use opt_names;
 use ir_pass_tree;
@@ -198,7 +197,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
-  s.vp_views = scope_view_walk::vp_census_table(b, orig_code, orig_vars, ops.disturbed, scope_param_handoff::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position);
+  s.vp_views = scope_view_walk::vp_census_table(b, orig_code, orig_vars, ops.disturbed, ir::source_name_of_key(b.data.definitions[d_nr]!.name), b.data.definitions[d_nr]!.position);
   function = scope_fn::copy_function(orig_vars);
   for mv in 0..scope_fn::count(function) {
     if scope_scan::get(s.views_to_materialise, mv) >= 0 {
@@ -354,19 +353,19 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     }
   }
   for var in scope_handles::sorted(stopped) {
-    scope_handoff::mint_handoff_flag(s, function, var);
+    _ = scope_handoff::mint_handoff_flag(s, function, var);
   }
   // D-heap-14 — the same per-path fact for a copy that hands a droppable to a CONTAINER inside a
   // branch arm, recorded as the pair `(u16::MAX, source)`.
   for src in scope_handoff::arm_container_handoffs(s, b, orig_code, function) {
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, src));
-    scope_handoff::mint_handoff_flag(s, function, src);
+    _ = scope_handoff::mint_handoff_flag(s, function, src);
   }
   // D-heap-23 — the store behind a collection the function owns, whose elements a
   // whole-collection copy moved elsewhere, stops releasing them on the path the copy ran.
   for backing in scope_handoff::collection_handoffs(s, b, orig_code, function) {
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, backing));
-    scope_handoff::mint_handoff_flag(s, function, backing);
+    _ = scope_handoff::mint_handoff_flag(s, function, backing);
   }
   // loft#1336 / `@FR-H-Drop` — a witnessed local assigned a copy off a PARAMETER anywhere in the
   // body gets the same flag; in the order of the locals.
@@ -378,20 +377,21 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   for v in witnessed {
     if scope_handoff::assigns_a_self_stopping_copy(s, b, orig_code, function, v) {
-      scope_handoff::mint_handoff_flag(s, function, v);
+      _ = scope_handoff::mint_handoff_flag(s, function, v);
     }
   }
   // `@FR-H-Drop` — a local assigned a copy off a FLAGGED local inherits that flag at the copy, so
   // it needs a flag of its own.  A fixpoint, in the order of the pairs.
   copy_pairs = scope_handoff::local_copy_pairs(b, orig_code, function);
   minted = true;
+  #ends "inherited"
   while minted {
     minted = false;
     for p in copy_pairs {
       dst = p / 65536;
       src = p % 65536;
       if scope_scan::get(s.handed_off, src) >= 0 && scope_scan::get(s.handed_off, dst) < 0 {
-        scope_handoff::mint_handoff_flag(s, function, dst);
+        _ = scope_handoff::mint_handoff_flag(s, function, dst);
         minted = true;
       }
     }
@@ -1034,6 +1034,7 @@ fn null_led_node(b: ir::Bundle, w: NullLed, n: ir::Node) {
 // `nulls.iter().any(|n| here.starts_with(n) && here[n.len()..].iter().all(|(_, lp)| !lp))`
 fn led_by(nulls: vector<integer>, here: vector<integer>) -> boolean {
   at = 0;
+  #ends "inherited"
   while at < len(nulls) {
     k = nulls[at]!;
     ok = k <= len(here);
@@ -1105,6 +1106,7 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: v, inner } => if literal_candidate(f, v) {
+      #ends "inherited"
       while len(w.counts) <= v {
         w.counts += [0];
         w.owning += [true];
@@ -1261,6 +1263,7 @@ pub fn multi_assigned_in(n: ir::Node) -> vector<integer> {
 fn count_sets(n: ir::Node, counts: vector<integer>) {
   match scope_fn::unspan(n) {
     NdSet { var } => {
+      #ends "inherited"
       while len(counts) <= var {
         counts += [0];
       }
@@ -1298,6 +1301,7 @@ pub fn null_led_in(b: ir::Bundle, n: ir::Node) -> vector<integer> {
 fn null_led_count(b: ir::Bundle, n: ir::Node, nulls: vector<integer>, reals: vector<integer>) {
   match scope_fn::unspan(n) {
     NdSet { var, inner } => {
+      #ends "inherited"
       while len(nulls) <= var {
         nulls += [0];
         reals += [0];
@@ -1344,6 +1348,7 @@ fn named(n: ir::Node) -> integer {
 fn mentions_into(n: ir::Node, out: vector<integer>) {
   v = named(scope_fn::unspan(n));
   if v >= 0 {
+    #ends "inherited"
     while len(out) <= v {
       out += [0];
     }

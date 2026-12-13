@@ -10,8 +10,10 @@
 fn done() -> boolean { true }
 fn step() { }
 fn should_exit() -> boolean { true }
+#ends "done() says so"
 while !done() { step(); }  // while works
 
+#ends "should_exit() breaks out"
 while true {           // infinite until a break
     if should_exit() { break; }
     step();
@@ -22,14 +24,17 @@ assert(done(), "both loops ended at once: `done()` and `should_exit()` say so");
 fn ready() -> boolean { true }
 fn process(v: integer) { }
 queue = [1, 2, 3];
+#ends "ready() says so"
 while !ready() { step(); }  // works
 
+#bound len(queue)
 while len(queue) > 0 {
     process(queue[0]);
     queue.remove(0);   // `#remove` is for a loop variable
 }
 
 // An infinite loop, left by a break:
+#ends "should_exit() breaks out"
 while true {
     if should_exit() { break; }
     step();

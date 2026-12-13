@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: `Slot.Empty` is a variant of a generic enum, whose type arguments come from the target — bind it to a typed local (`x: Slot<…> = Empty`) or pass it where a `Slot<…>` is expected

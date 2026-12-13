@@ -215,6 +215,7 @@ fn plan(b: ir::Bundle, d: integer) -> Plan? {
   order = [for r in ranges { r#index }];
   for i in 1..len(order) {
     j = i;
+    #ends "inherited"
     while j > 0 && after(ranges[order[j - 1]!]!, ranges[order[j]!]!) {
       t = order[j - 1]!;
       order[j - 1] = order[j]!;

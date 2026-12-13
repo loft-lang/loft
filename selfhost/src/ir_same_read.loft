@@ -289,6 +289,7 @@ fn leaves(v: ir::Node) -> boolean {
     NdBlock { block } => {
       ops = block[0]!.operators;
       k = len(ops) - 1;
+      #ends "inherited"
       while k >= 0 && (ops[k]! is NdLine) {
         k -= 1;
       }
@@ -421,6 +422,7 @@ fn bind_guards(b: ir::Bundle, f: ir::Function, scope: integer, ops: vector<ir::N
   out: vector<ir::Node> = [];
   bound = 0;
   at = 0;
+  #ends "inherited"
   while at < len(ops) {
     nx = next_code(ops, at);
     shared: vector<ir::Node> = [];
@@ -588,6 +590,7 @@ fn bind_get_or_insert(b: ir::Bundle, ops: vector<ir::Node>) -> Rewritten {
   out: vector<ir::Node> = [];
   bound = 0;
   at = 0;
+  #ends "inherited"
   while at < len(ops) {
     nx = next_code(ops, at);
     read = absent_read(b, ops[at]!);
@@ -928,6 +931,7 @@ fn bind_sequences(b: ir::Bundle, f: ir::Function, scope: integer, ops_in: vector
   out: vector<ir::Node> = [];
   k = 0;
   for s in ops {
+    #ends "inherited"
     while k < len(bind_at) && bind_at[k]! == s#index {
       out += [bind_set[k]!];
       k += 1;
@@ -1127,6 +1131,7 @@ fn visit(b: ir::Bundle, node: ir::Node, subject: integer, facts: vector<Proved>,
       at = len(facts);
       proves(b, cond, subject, facts);
       nt = visit(b, t, subject, facts, g, replace);
+      #ends "inherited"
       while len(facts) > at {
         facts.remove(len(facts) - 1);
       }
@@ -1253,7 +1258,7 @@ fn bind_match_reads(b: ir::Bundle, f: ir::Function, block: ir::Block) -> Rewritt
   // Count each computation where its element is proved in range.
   g = Groups { exprs: [], at: [], n: [], temps: [] };
   for t in tests {
-    visit(b, t, subject, [], g, false);
+    _ = visit(b, t, subject, [], g, false);
   }
   kept = Groups { exprs: [], at: [], n: [], temps: [] };
   for x in g.exprs {

@@ -30,7 +30,7 @@ fn has_store(recs: integer, words: integer) -> boolean {
 fn read_back(p: text, n: integer) -> boolean {
   data: vector<u8> = [];
   for i in 0..n { data += [((i * 7 + 3) & 255) as u8]; }
-  write_bytes(p, data);
+  _ = write_bytes(p, data);
   b = read_bytes(p) ?? [];
   sum = 0;
   for x in b { sum += x as integer; }
@@ -44,6 +44,6 @@ fn main() {
   p = "read_whole_exact.bin";
   assert(read_back(p, 40), "40 bytes: no store left 89 words free (the growth step leaves 83)");
   assert(read_back(p, 0), "an empty file: no store left 94 words free (no claim leaves 95)");
-  delete(p);
+  _ = delete(p);
   println("ok");
 }

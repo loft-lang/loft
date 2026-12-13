@@ -19,7 +19,7 @@ fn add_v(m: Sink, v: V1) -> integer { m.sk_vs += [v]; len(m.sk_vs) }
 // body that only appends to a local field does not reproduce.
 fn emit(m: Sink, h: Holder) -> integer {
   n = 0;
-  for it in h.hd_items { add_v(m, v1(it.it_x)); n += 1; }
+  for it in h.hd_items { _ = add_v(m, v1(it.it_x)); n += 1; }
   n
 }
 

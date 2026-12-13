@@ -117,6 +117,6 @@ fn main() {
   assert(delete(copy) && delete(empty) && delete(ff), "cleanup");
   println("foreign file ok");
   // The run writes into the script's own directory, so it leaves nothing behind there.
-  delete(ff);
-  delete(empty);
+  _ = delete(ff);
+  _ = delete(empty);
 }

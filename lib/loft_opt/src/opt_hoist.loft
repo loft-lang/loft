@@ -614,7 +614,7 @@ pub fn mint_size(b: ir::Bundle, vd: integer, lp: ir::Block, path: text) -> integ
           at = "";
           root = -1;
           vtp = 0;
-          opt_push::mint_target(b, d, "OpNewRecord", args, at, root, vtp);
+          _ = opt_push::mint_target(b, d, "OpNewRecord", args, at, root, vtp);
           if at == path && vtp >= 0 && vtp < len(b.types) {
             match b.types[vtp].parts[0] {
               PtVector { content } => { if content >= 0 && content < len(b.types) { size[0] = b.types[content].size; } },
@@ -1139,6 +1139,7 @@ fn body_nodes(lp: ir::Block) -> vector<ir::Node> {
 fn apart_fresh(b: ir::Bundle, d: ir::Definition, nodes: vector<ir::Node>, path: text) -> vector<boolean> {
   fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
   grew = true;
+  #ends "inherited"
   while grew {
     grew = false;
     for n in nodes {
@@ -1151,7 +1152,7 @@ fn apart_fresh(b: ir::Bundle, d: ir::Definition, nodes: vector<ir::Node>, path: 
                 name = def_name(b, def_nr);
                 at = ""; r = -1; vtp = -1;
                 if name == "OpNewRecord" {
-                  opt_push::mint_target(b, d, name, args, at, r, vtp);
+                  _ = opt_push::mint_target(b, d, name, args, at, r, vtp);
                 }
                 first = if len(args) > 0 { loop_shape::var_of(loop_shape::unspan(args[0])) } else { -1 };
                 ret = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!);

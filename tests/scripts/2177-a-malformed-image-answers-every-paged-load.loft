@@ -45,6 +45,7 @@ fn variants(p: text) -> integer {
   words = len(img) / 8;
   rec = 1;
   n = 0;
+  #ends "inherited"
   while rec < words {
     size = i32_at(img, rec * 8);
     if size == 0 { break }

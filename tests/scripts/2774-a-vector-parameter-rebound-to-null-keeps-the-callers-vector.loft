@@ -2,14 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // `@FR-F-ParamNoAssign`, `@FR-B-Copy`: each function below binds a local to its parameter and
 // gives the local the new values, `null` among them; the caller's vector stays the caller's.
-// The parameter form it was written for, with its receipts, is
-// `tests/fixtures/2774-a-vector-parameter-rebound-to-null-keeps-the-callers-vector.loft`.
-// @falsified-at: none — the receipts measured the parameter form; they stay with it in the
-//   fixture, which runs under `LOFT_NO_VP_PARAM_ASSIGN=1`.
-// The parameter form (loft#2774): a vector parameter rebound to `null` rebinds the callee's
-// name only.  The caller's vector stays the caller's, and nothing frees it in the callee
-// (`Parser::rebind_local_heap_param` detaches the bind and witnesses it, as for every heap
-// parameter).  n1 a nullable vector nulled on one path, n2 nulled on every call, n3 nulled
+// @falsified-at: none — the receipts measured the parameter form it was written for
+//   (loft#2774), which `@FR-F-ParamNoAssign` refuses.
+// n1 a nullable vector nulled on one path, n2 nulled on every call, n3 nulled
 // and never read again, n4 nulled after a rebind to a literal, n5 a nullable hash, as a
 // control.  Every value is hand-computed; `LOFT_STRICT_STORES=1`, `LOFT_POISON=1` and both
 // leak checks answer the same.

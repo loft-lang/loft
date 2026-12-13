@@ -4789,6 +4789,56 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
     direct && answers_a_parameter(data, def, &def.code)
 }
 
+/// Does `fn_nr` answer its hidden return buffer on every exit, writing that slot only by
+/// `OpDatabase(buffer, …)`?  Then a caller that hands a local as that buffer (the S1 shape,
+/// `nrvo_collapse_tail_set`) gets back the store the local held, re-initialised in place, or
+/// the one minted into it when it was null — never another store.  Every exit, the `return`s
+/// and the body's tail through `if` arms and block tails, is the buffer variable itself; any
+/// other write of its slot (a `Set`, a free, a `&` argument, an unknown write through a function
+/// value) answers no, as does a body that is not loft code (@PLN239 P3 S5).
+/// `LOFT_NO_S1_STASH=1` answers no.
+#[must_use]
+pub fn answers_its_buffer(data: &Data, fn_nr: u32) -> bool {
+    if crate::keys::env_set("LOFT_NO_S1_STASH") {
+        return false;
+    }
+    let def = data.def(fn_nr);
+    let Some(b) = def.hidden_return_buffer_attr() else {
+        return false;
+    };
+    if !def.is_loft_defined() || matches!(def.code, Value::Null) {
+        return false;
+    }
+    let b = b as u16;
+    let database = data.def_nr("OpDatabase");
+    let mut holds = ends_in_var(&def.code, b);
+    def.code.walk(&mut |n| {
+        if let Value::Return(x) = n {
+            holds = holds && ends_in_var(x, b);
+        }
+        let mints_it = matches!(n, Value::Call(d, a) if *d == database
+            && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == b));
+        if !mints_it {
+            slots_written_here(n, data, false, &mut |w| {
+                holds = holds && w.is_some_and(|x| x != b)
+            });
+        }
+    });
+    holds
+}
+
+/// Is every value `x` can answer the variable `b` — through a `return`, the arms of an `if` and
+/// the tail of a block?  Any other shape answers no: it may be another store.
+fn ends_in_var(x: &Value, b: u16) -> bool {
+    match x.unspan() {
+        Value::Var(v) => *v == b,
+        Value::Return(r) => ends_in_var(r, b),
+        Value::Block(bl) => bl.operators.last().is_some_and(|l| ends_in_var(l, b)),
+        Value::If(_, t, f) => ends_in_var(t, b) && ends_in_var(f, b),
+        _ => false,
+    }
+}
+
 /// Is `x`, an exit's value, a visible parameter the body never writes, a projection of one, or
 /// null — through the arms of an `if` and the tail of a block?  The exit shape [`never_mints`]
 /// trusts: a parameter whose slot the body writes (`p = S { … }; p`) names a store it made.
@@ -5594,9 +5644,8 @@ pub fn view_elision_bind(
     // An ARGUMENT outlives every local of the frame, so it can stand witness at the
     // local's scope exit; a value-const one is never written through in this frame
     // (`Const-Value`), so the view reads what the copy would have.  One that is
-    // ASSIGNED at all is rebound after entry — its only bind is the call — and would
-    // name a different store at the free (`v = other` copies into a fresh buffer), so
-    // it is declined outright rather than snapshotted.
+    // ASSIGNED at all would name a different store at the free, so it is declined
+    // outright rather than snapshotted (none is by `=`, which a parameter never takes).
     if base == u16::MAX
         || !function.is_argument(base)
         || !function.is_value_const(base)
@@ -6136,7 +6185,12 @@ pub(crate) type DefsMemo = (
     Option<std::sync::Arc<Vec<(u16, u16)>>>,
     Option<std::sync::Arc<std::collections::HashSet<u16>>>,
     Option<std::sync::Arc<std::collections::HashMap<u16, SoleUse>>>,
+    Option<std::sync::Arc<ReleasedBinds>>,
 );
+
+/// Per local, each bind with whether its slot holds no live store there
+/// (`bind_lowering::released_binds`).
+pub(crate) type ReleasedBinds = std::collections::HashMap<u16, Vec<(Value, bool)>>;
 
 /// Where a local's store leaves its slot (`bind_lowering::sole_uses`): how many places, and for
 /// the first, the `Set` that holds it, that `Set`'s value and whether a loop encloses it.
@@ -6162,7 +6216,7 @@ pub(crate) type DefsMemoScope = crate::data::ScopedSpan;
 
 pub(crate) fn defs_memo_scope(data: &Data, d_nr: u32) -> DefsMemoScope {
     data.defs_memo
-        .open::<DefsMemo>((d_nr, None, None, None, None))
+        .open::<DefsMemo>((d_nr, None, None, None, None, None))
 }
 
 /// The callee facts every ownership question in one span shares: per function, the round's
@@ -6230,7 +6284,7 @@ fn span_round_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
 /// `Data` and this function is open; `None` otherwise.
 fn memoised_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
     let open = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, got, _, _, _)) if *n == d_nr => Some(got.clone()),
+        Some((n, got, _, _, _, _)) if *n == d_nr => Some(got.clone()),
         _ => None,
     })?;
     if let Some(defs) = open {
@@ -6238,13 +6292,41 @@ fn memoised_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
     }
     let defs = std::sync::Arc::new(function_defs(data, d_nr));
     data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-        if let Some((n, got, _, _, _)) = m
+        if let Some((n, got, _, _, _, _)) = m
             && *n == d_nr
         {
             *got = Some(defs.clone());
         }
     });
     Some(defs)
+}
+
+/// Each local's binds with whether its slot is released there (`bind_lowering::released_binds`),
+/// memoised as [`view_binds`] is.
+pub(crate) fn released_binds(
+    data: &Data,
+    d_nr: u32,
+    collect: impl FnOnce() -> ReleasedBinds,
+) -> std::sync::Arc<ReleasedBinds> {
+    let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
+        Some((n, _, _, _, _, rel)) if *n == d_nr => Some(rel.clone()),
+        _ => None,
+    });
+    match held {
+        Some(Some(rel)) => rel,
+        Some(None) => {
+            let rel = std::sync::Arc::new(collect());
+            data.defs_memo.with(|m: Option<&mut DefsMemo>| {
+                if let Some((n, _, _, _, _, held)) = m
+                    && *n == d_nr
+                {
+                    *held = Some(rel.clone());
+                }
+            });
+            rel
+        }
+        None => std::sync::Arc::new(collect()),
+    }
 }
 
 /// Where each local of `d_nr`'s store leaves its slot (`bind_lowering::sole_uses`), memoised as
@@ -6255,7 +6337,7 @@ pub(crate) fn sole_uses(
     collect: impl FnOnce() -> std::collections::HashMap<u16, SoleUse>,
 ) -> std::sync::Arc<std::collections::HashMap<u16, SoleUse>> {
     let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, _, _, _, uses)) if *n == d_nr => Some(uses.clone()),
+        Some((n, _, _, _, uses, _)) if *n == d_nr => Some(uses.clone()),
         _ => None,
     });
     match held {
@@ -6263,7 +6345,7 @@ pub(crate) fn sole_uses(
         Some(None) => {
             let uses = std::sync::Arc::new(collect());
             data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-                if let Some((n, _, _, _, held)) = m
+                if let Some((n, _, _, _, held, _)) = m
                     && *n == d_nr
                 {
                     *held = Some(uses.clone());
@@ -6284,7 +6366,7 @@ pub(crate) fn bound_once(
     collect: impl FnOnce() -> std::collections::HashSet<u16>,
 ) -> std::sync::Arc<std::collections::HashSet<u16>> {
     let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, _, _, once, _)) if *n == d_nr => Some(once.clone()),
+        Some((n, _, _, once, _, _)) if *n == d_nr => Some(once.clone()),
         _ => None,
     });
     match held {
@@ -6292,7 +6374,7 @@ pub(crate) fn bound_once(
         Some(None) => {
             let once = std::sync::Arc::new(collect());
             data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-                if let Some((n, _, _, held, _)) = m
+                if let Some((n, _, _, held, _, _)) = m
                     && *n == d_nr
                 {
                     *held = Some(once.clone());
@@ -6315,7 +6397,7 @@ pub(crate) fn view_binds(
     collect: impl FnOnce() -> Vec<(u16, u16)>,
 ) -> std::sync::Arc<Vec<(u16, u16)>> {
     let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, _, binds, _, _)) if *n == d_nr => Some(binds.clone()),
+        Some((n, _, binds, _, _, _)) if *n == d_nr => Some(binds.clone()),
         _ => None,
     });
     match held {
@@ -6323,7 +6405,7 @@ pub(crate) fn view_binds(
         Some(None) => {
             let binds = std::sync::Arc::new(collect());
             data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-                if let Some((n, _, held, _, _)) = m
+                if let Some((n, _, held, _, _, _)) = m
                     && *n == d_nr
                 {
                     *held = Some(binds.clone());

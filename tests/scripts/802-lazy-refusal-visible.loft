@@ -157,7 +157,7 @@ fn main() {
   poison: hash<RfBig[id]> = [];
   println("direct_refused={store_load_key(poison, big_img, 7)}");
   clean: hash<RfRow[id]> = [];
-  store_bind_lazy(clean, hash_img);
+  _ = store_bind_lazy(clean, hash_img);
   c = clean[42];
   println("clean_hit={c.v} clean_quiet={store_lazy_error(clean) == ""}");
 

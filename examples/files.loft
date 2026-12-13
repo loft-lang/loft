@@ -13,7 +13,9 @@ fn main() {
   // `file(path)` returns a File handle even if the path doesn't
   // exist yet; the first `write` creates it.
   out = file(path);
-  out.write("first line\nsecond line\nthird line\n");
+  // `write` answers whether it worked: a missing directory or a refused permission is a
+  // `FileResult` other than `Ok`, so the example checks it.
+  assert(out.write("first line\nsecond line\nthird line\n").ok(), "cannot write {path}");
   // Re-open to read the contents.
   contents = file(path).content() ?? "";
   // Count newlines for the line count.

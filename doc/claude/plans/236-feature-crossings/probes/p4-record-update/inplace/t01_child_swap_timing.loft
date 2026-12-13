@@ -21,4 +21,4 @@ fn run(n: integer) -> text {
   println("n {n}: update {(t1 - t0) / 1000}  temporary {(t2 - t1) / 1000}");
   "{count(a)} {count(b)} {first(a)} {first(b)}"
 }
-fn main() { run(1000); run(4000); run(16000); println(run(64000)); }
+fn main() { _ = run(1000); _ = run(4000); _ = run(16000); println(run(64000)); }

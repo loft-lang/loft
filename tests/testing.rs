@@ -221,8 +221,14 @@ impl Test {
             Value::Null if matches!(self.tp, Type::Text(_) | Type::Integer(_)) => {
                 "null".to_string()
             }
-            Value::Null if !matches!(self.tp, Type::Text(_)) => {
+            // An expression the test typed has a value, which nothing reads here: it is
+            // dropped with `_ =` (`@FR-F-Unread`).  An untyped one may be void, and
+            // `_ =` of a void call binds nothing, so it stays a bare statement.
+            Value::Null if matches!(self.tp, Type::Unknown(_) | Type::Void) => {
                 return format!("pub fn test() {{\n    {};\n}}", self.expr);
+            }
+            Value::Null if !matches!(self.tp, Type::Text(_)) => {
+                return format!("pub fn test() {{\n    _ = {};\n}}", self.expr);
             }
             _ => panic!("test {:?}", self.result),
         };

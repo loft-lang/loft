@@ -28,7 +28,7 @@ fn path(tag: text) -> text { "{temp_dir() ?? "/tmp"}/loft_158_scalar_read_{tag}.
 /// `N` values `3 * i - 50` as little-endian i16: sum 2848, [10] = -20, [63] = 139.
 fn write_i16(p: text) {
   w = file(p);
-  w.set_file_size(0);
+  _ = w.set_file_size(0);
   w#format = LittleEndian;
   for i in 0..N { w += ((3 * i - 50) as i16?) ?? (0 as i16); }
 }
@@ -44,6 +44,7 @@ fn read_one(bf: File) -> integer { bf#read(2) as i16 as integer }
 fn read_all(bf: File, n: integer) -> vector<integer> {
   out: vector<integer> = [];
   i = 0;
+  #ends "inherited"
   while i < n { out += [read_one(bf)]; i = i + 1; }
   out
 }
@@ -93,7 +94,7 @@ fn r3() {
 fn r4() {
   p = path("r4");
   w = file(p);
-  w.set_file_size(0);
+  _ = w.set_file_size(0);
   w += "abcdefghi";
   f = file(p);
   parts: vector<text> = [];

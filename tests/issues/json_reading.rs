@@ -115,7 +115,7 @@ fn p54_as_long_on_jstring_returns_null_sentinel() {
     json_string(\"hi\").as_long()
 }"
     )
-    .expr("run_alos()")
+    .expr("_ = run_alos()")
     .result(Value::Null);
 }
 
@@ -1062,7 +1062,7 @@ fn p54_step4_len_on_jnull_is_null_sentinel() {
     v.len()
 }"
     )
-    .expr("run_lnn()")
+    .expr("_ = run_lnn()")
     .result(Value::Null);
 }
 
@@ -1074,7 +1074,7 @@ fn p54_step4_len_on_jbool_is_null_sentinel() {
     v.len()
 }"
     )
-    .expr("run_lnb()")
+    .expr("_ = run_lnb()")
     .result(Value::Null);
 }
 
@@ -1086,7 +1086,7 @@ fn p54_step4_len_on_jnumber_is_null_sentinel() {
     v.len()
 }"
     )
-    .expr("run_lnnum()")
+    .expr("_ = run_lnnum()")
     .result(Value::Null);
 }
 
@@ -1098,7 +1098,7 @@ fn p54_step4_len_on_jstring_is_null_sentinel() {
     v.len()
 }"
     )
-    .expr("run_lnstr()")
+    .expr("_ = run_lnstr()")
     .result(Value::Null);
 }
 

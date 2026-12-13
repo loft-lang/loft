@@ -264,6 +264,7 @@ fn resolve_view(fr: Frame, var: integer) -> ViewRes {
   current = var;
   through_member = false;
   seen: vector<integer> = [];
+  #ends "inherited"
   while scope_fn::is_compiler_generated(fr.f, current) && !scope_fn::is_argument(fr.f, current) && !scope_fn::has(seen, current) {
     seen += [current];
     values = assigned(fr, current);

@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: cannot iterate over hash<Row58[id]>? because it is NULLABLE — a `hash<Row58[id]>` is iterable, but there is no implicit unwrap.  Discharge it first: add `?` (the type's default, an empty collection) or `?? []`; either spelling gives an absent collection zero iterations

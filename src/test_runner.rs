@@ -1105,7 +1105,7 @@ pub(crate) fn run_tests(
     } else {
         std::panic::set_hook(prev_hook);
         println!("loft: --tests path '{path_part}' does not exist");
-        return 1;
+        return loft::exit_code::USAGE;
     }
 
     if dirs.is_empty() {
@@ -1141,6 +1141,9 @@ pub(crate) fn run_tests(
 
     let mut total_pass = 0u32;
     let mut total_fail = 0u32;
+    // @C200 — the highest-ranked outcome a file reached: a refusal or denied warnings; a
+    // failed run is the floor every other failure takes.
+    let mut worst = loft::exit_code::OK;
     let mut total_files = 0u32;
     // Tests counted as PASSED on the reported backend that never actually ran on
     // it (`@EXPECT_FAIL` / `@IGNORE` under `--native`, or a file with no
@@ -1567,6 +1570,7 @@ pub(crate) fn run_tests(
                     }
                 }
                 println!("  FAIL  {display_name}  (parse errors)");
+                worst = loft::exit_code::worst(worst, loft::exit_code::REFUSED);
                 dir_fail += 1;
                 total_files += 1;
                 continue;
@@ -1680,6 +1684,7 @@ pub(crate) fn run_tests(
                     "  FAIL  {display_name}  (--deny-warnings: {} unexpected warning(s))",
                     unexpected_warnings.len()
                 );
+                worst = loft::exit_code::worst(worst, loft::exit_code::WARNINGS_DENIED);
                 dir_fail += 1;
                 total_files += 1;
                 continue;
@@ -2462,6 +2467,8 @@ pub(crate) fn run_tests(
             "test result: FAILED. {total_fail} failed; {total_pass} passed; {total} total; {total_files} file{}  {scope}",
             if total_files == 1 { "" } else { "s" }
         );
-        1
+        // @C200 — a refused file outranks one that ran and failed: the code names the
+        // highest-ranked outcome of the run.
+        loft::exit_code::worst(worst, loft::exit_code::RAN_AND_FAILED)
     }
 }
