@@ -402,6 +402,16 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
               for it in items {
                 if struct_literal_def(e, it) >= 0 {
                   literal_field_exprs(e, vars, it, holder: fpe);
+                } else if variant_literal_def(e, it) >= 0 {
+                  // (A variant item is built into the element as a record item is: its own field
+                  // literals borrow the element, `["_elm_1"]`.)
+                  match e.p.nodes[it] {
+                    SStructLit { fields: vfs } => {
+                      name_fields(e, variant_literal_def(e, it), vfs);
+                      first_pass_fields(e, vars, variant_literal_def(e, it), vfs, holder: fpe);
+                    },
+                    _ => {}
+                  }
                 } else if fvi2 is TyVector && e.p.nodes[it] is SVecLit && fpe >= 0 {
                   mint_nested_elms(e, vars, fpe, it, fvi2);
                   nit = nested_item_type(e, vars, it, fvi2);
