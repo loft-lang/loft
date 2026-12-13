@@ -438,32 +438,45 @@ fn a_const_parameter_survives_both_codecs() {
     assert_eq!(flags(&json), (true, false), "the JSON codec keeps `const`");
 }
 
-/// @PLN249 B2 — a used file's header, written as an image and read back into the program's
-/// numbering, equals the file's declarations in the whole program.  `p2` uses `y` and then
-/// `x`, which declares two enums with a data variant `Dot` each: their types are one key
-/// apart only when a variant's key names its enum (`lib_ids::TypeNames::key`).
+/// @PLN249 B2 — a used file's header, written by one program and read by another that numbers
+/// its definitions and types differently, equals the file's declarations there.  `p1` uses
+/// `x` alone; `p2` uses `y` first, which moves every number of `x`.  A field the header's walk
+/// does not map keeps `p1`'s number and differs (`headers::map_definition`).  `x` declares two
+/// enums with a data variant `Dot` each: their types are one key apart only when a variant's
+/// key names its enum (`lib_ids::TypeNames::key`).
+///
+/// @falsified-at: 6ff4a69050 — `known_type` left out of the walk: `x::Box differs`.
 #[test]
 fn a_used_files_header_reads_back_as_its_declarations() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join("doc/claude/plans/249-per-file-compile/probes/ids");
-    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
-        .current_dir(&dir)
-        .args(["--lib", "lib", "--check", "p2.loft"])
-        .env("LOFT_CHECK_HEADERS", "1")
-        .env("LOFT_NO_CACHE", "1")
-        .output()
-        .expect("run loft");
-    let err = String::from_utf8_lossy(&out.stderr);
-    let lines: Vec<&str> = err.lines().filter(|l| l.starts_with("header ")).collect();
-    for file in ["x", "y"] {
-        let line = lines
-            .iter()
-            .find(|l| l.starts_with(&format!("header {file}: ")))
-            .unwrap_or_else(|| panic!("no header line for {file}:\n{err}"));
-        let n: u32 = line
-            .strip_prefix(&format!("header {file}: ok "))
-            .and_then(|n| n.parse().ok())
-            .unwrap_or_else(|| panic!("{line}\n{err}"));
-        assert!(n > 10, "{file}: {n} declarations compared");
-    }
+    let headers = std::env::temp_dir().join(format!("loft-headers-{}", std::process::id()));
+    let _ = fa::remove_dir_all(&headers);
+    fa::create_dir_all(&headers).expect("header dir");
+    let run = |program: &str, switch: &str| {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .current_dir(&dir)
+            .args(["--lib", "lib", "--check", program])
+            .env(switch, &headers)
+            .env("LOFT_NO_CACHE", "1")
+            .output()
+            .expect("run loft");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let written = run("p1.loft", "LOFT_WRITE_HEADERS");
+    assert!(
+        fa::exists(headers.join("x.hdr")),
+        "p1 wrote no header of x:\n{written}"
+    );
+    let err = run("p2.loft", "LOFT_CHECK_HEADERS");
+    let _ = fa::remove_dir_all(&headers);
+    let line = err
+        .lines()
+        .find(|l| l.starts_with("header x: "))
+        .unwrap_or_else(|| panic!("no header line for x:\n{err}"));
+    let n: u32 = line
+        .strip_prefix("header x: ok ")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{err}"));
+    assert!(n > 10, "x: {n} declarations compared");
 }
