@@ -123,3 +123,17 @@ count on a fresh unit is 13: the two findings above are gone and the other 13 st
 `fwrite` or `strncmp` on 74 lines.  Those not changed were read only as far as whether a
 length test or an invariant stands before them; the sanitizer run is what cleared the ones a
 program reaches through the standard library.
+
+## Two open items closed, 2026-12-13
+
+- `ERR33-C` and `POS54-C` moved from open to held: `dropped-result` (`@FR-F-Unread`, @C201)
+  warns a statement that drops a file call's answer, and gates under
+  `LOFT_DENY_WARNINGS=1`.  The pattern search that counted the discarded answers in loft's
+  own source read 33; it is superseded by the warning, which sees every call and not only a
+  file call's.
+- `FIO42-C`'s descriptor kept per write inside a loop on the C backend
+  ([loft#2897](https://github.com/loft-lang/loft/issues/2897)) is fixed: the descriptor is
+  released on each pass, guarded by the `H-Handle` cell
+  `2897-a-file-made-by-each-pass-of-a-loop-releases-its-handle-each-pass`.
+- `FLP30-C` stays open, half checked: `loop-without-end` (`@FR-F-Ends`) asks every `while` to
+  say what ends it.

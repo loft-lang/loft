@@ -132,12 +132,19 @@ message when they differ.
 The rulings are in [validation.md § Rulings](validation.md#rulings-the-owner-makes) (`Q1`–`Q5`, `Q10`, `Q11`)
 and [comments.md § Rulings](comments.md#rulings-the-owner-makes) (`Q6`–`Q9`), all ruled.  The
 rulings stage 5 needs are named in [design.md](design.md#stage-5--expressions-join-and-break-by-rule).
-One is structural and belongs here:
+Two are open and belong here:
 
 - **Q0 — which trees are held to the format?**  The CI check reads `selfhost/` and `lib/` and
   the libraries.  The test corpus (`tests/scripts`, `tests/docs`, the language suite) is
   deliberately written in many layouts, and a cell's layout is sometimes what it tests.
   Recommended: `default/` and `tools/` join the check at cutover; the test corpus never does.
+- **Q12 — where a deviation marker stands.**  @PLN244's markers (`#long`, `#recursive`,
+  `#allocates`, `#unmeasured` above a routine; `#ends`, `#bound`, `#endless` above a loop) came
+  after the census, and no ruling names them.  `loft fmt` changes no line that holds one (40 of
+  40 files in `selfhost/` and `lib/` tried), but leaves the 102 its first sweep wrote on the
+  line of the statement before the loop (`v = mk(); #ends "…" for e in v {`).  Recommended: a
+  marker stands on its own line directly above what it marks, as a doc comment does, with no
+  blank line between them; the sweep moves the 102 there first (@PLN244).
 
 ## Cross-arc dependencies
 

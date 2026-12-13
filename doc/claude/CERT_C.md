@@ -14,7 +14,7 @@ loft's own software is written in three languages, and the rules meet each diffe
 
 | Surface | How much of CERT C applies | Checked today by |
 |---|---|---|
-| loft source (programs, libraries, loft in loft) | 41 of 120 rules have something to apply to; 12 of those are left to the programmer | the compiler, and nothing for the 12 |
+| loft source (programs, libraries, loft in loft) | 41 of 120 rules have something to apply to; 10 of those are left to the programmer | the compiler, and nothing for the 10 |
 | the C runtime (`src/c/*.h`) and the C that `--native` writes | all of it — this is C | warnings held at zero, sanitizer sweeps; no CERT checker |
 | the Rust compiler | none — it is not C | clippy and the Rust compiler |
 
@@ -23,9 +23,9 @@ loft's own software is written in three languages, and the rules meet each diffe
 | Verdict | Rules | Meaning |
 |---|---:|---|
 | **gone** | 79 | loft has nothing the rule can apply to |
-| **held** | 20 | the hazard exists and the compiler, the runtime or a library refuses it |
+| **held** | 22 | the hazard exists and the compiler, the runtime or a library refuses it |
 | **defined** | 9 | the hazard exists; where C leaves the result undefined, loft gives one answer, the same on every backend |
-| **open** | 12 | the rule binds a loft programmer as it binds a C programmer, and nothing checks it |
+| **open** | 10 | the rule binds a loft programmer as it binds a C programmer, and nothing checks it |
 
 A verdict of "held" or "defined" is a claim with a check behind it, named in its row.  The
 probe programs that gave the answers below are in
@@ -35,8 +35,7 @@ probe programs that gave the answers below are in
 
 | Rule | What it asks | In loft |
 |---|---|---|
-| `ERR33-C`, `POS54-C` | detect and handle a library call's failure | A file call answers a `FileResult` or a `boolean`, and a statement that discards it compiles without a word: `delete(p);`, `f.write(t);`.  A failed write prints a line and the program continues. |
-| `FLP30-C` | no floating-point loop counter | `while x != 1.0 { x += 0.1; }` compiles and never ends; `while y < 1.0 { y += 0.1; }` runs 11 times, not 10. |
+| `FLP30-C` | no floating-point loop counter | `while y < 1.0 { y += 0.1; }` runs 11 times, not 10, with nothing said.  Half of it is checked: a `while` has no end of its own, so it is warned until it says what ends it (`loop-without-end`), and `#bound` stops one that never ends (`while x != 1.0 { x += 0.1; }`). |
 | `FLP36-C` | keep precision converting an integer to floating point | `9007199254740993 as float` gives `9007199254740992`, silently. <!-- doc-lint: ok --> |
 | `FIO45-C`, `POS35-C` | no check-then-use race on a file | `if exists(p) { … file(p) … }` is the same race as in C. |
 | `FIO32-C` | no file operation on a device | A path from outside may name a device; `file(path)` opens what it is given. |
@@ -70,7 +69,7 @@ each one with its position during development (`@FR-E-Report`).
 | `DCL30-C` | a reference that outlives what it names | a `-> &T` answer must root in a parameter; a function value keeps the locals it captured |
 | `MEM30-C` | use after free | removing, overwriting or growing a collection while a link into it is live is an error, and so is adding to a collection inside its own walk |
 | `MEM31-C` | memory never released | the compiler decides every release ([RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md)); a leak is a compiler defect, found by [STORE_RECORDS.md](STORE_RECORDS.md)'s checker |
-| `FIO42-C` | a file never closed | the programmer has no close to forget: the runtime closes with the `File` value.  The C backend keeps the descriptor of a write inside a loop until the function returns ([loft#2897](https://github.com/loft-lang/loft/issues/2897)) |
+| `FIO42-C` | a file never closed | the programmer has no close to forget: the runtime closes with the `File` value, on each pass of a loop that makes one (`@FR-H-Handle`) |
 | `INT31-C` | a conversion that loses data | a narrowing cast or store that may not fit is an error; the checked forms are `as u8?`, `?? d` and a mask |
 | `ERR34-C` | text to number without an error check | a bare `s as integer` is `text-parse-may-fail` |
 | `MSC37-C` | control reaches the end of a function that answers | an error; a `match` that misses a variant is an error as well |
@@ -82,6 +81,7 @@ each one with its position during development (`@FR-E-Report`).
 | `DCL37-C` | a name the implementation keeps for itself | the parser's naming rules; `fn OpAdd` is `retired-operator-function` |
 | `FIO47-C` | an invalid format | a format is checked when the program compiles |
 | `CON34-C`, `CON43-C` | a data race | a `par` worker's inputs are read-only: a `&` parameter or a capturing function is an error ([THREADING_SAFETY.md](THREADING_SAFETY.md)) |
+| `ERR33-C`, `POS54-C` | a library call's failure not detected | a statement that drops an answer is `dropped-result`, a warning that gates (`@FR-F-Unread`): `delete(p);` and `f.write(t);` are warned, `_ = delete(p);` drops it on purpose; a local bound to it and never read is `never-read` |
 | `ENV33-C` | a command line built from text | `lib/process` runs a program from words, with no shell; a hole in a command can never become syntax |
 
 ### Gone — nothing to apply the rule to
@@ -114,13 +114,7 @@ A "held" rule is an error, or a warning that fails a build under `LOFT_DENY_WARN
 ([DIAGNOSTICS.md](DIAGNOSTICS.md) § Diagnostic tiers).  A "defined" rule has two aids at run
 time: the log line at an unguarded site, and `--dev-soft-halt`.
 
-Nothing reads the 12 open rules.  One of them is mechanical, and this counts its sites in
-loft's own source:
-
-```bash
-grep -rnE '^\s*([A-Za-z_][A-Za-z0-9_.]*\.)?(delete|move|mkdir|mkdir_all|rmdir|write_bytes|set_file_size|seek|sync|write)\(.*\);\s*$' \
-  --include=*.loft selfhost lib default tools | wc -l      # ERR33-C: a file call's answer discarded
-```
+Nothing reads the 10 open rules.
 
 The sites the "defined" rules leave to the programmer are listed before a run: a divide,
 remainder, add, subtract, multiply or index read whose null nothing reads
@@ -158,14 +152,13 @@ question, built with `-fsanitize=undefined`, names every site it reaches.
 
 ## Open
 
-1. **No diagnostic for a discarded failure answer** (`ERR33-C`).  The count above is 33.
-2. **The C runtime's CERT findings are unread.**  On one emitted unit the CERT run reports 375
+1. **The C runtime's CERT findings are unread.**  On one emitted unit the CERT run reports 375
    findings, every one in the runtime and none in the C written for the program; 366 are a
    stream call whose answer is discarded (`ERR33-C`).  The analyzer's findings are read: 13
    stand, each held by an invariant the analyzer cannot see, named in
    [CERT_C-history.md](CERT_C-history.md).
-3. **The C backend keeps a descriptor per write inside a loop** (`FIO42-C`,
-   [loft#2897](https://github.com/loft-lang/loft/issues/2897)).
-4. **No check for a float-bounded loop** (`FLP30-C`).  A pattern search finds 5 loops in
-   loft's own source, each a normalising loop and none a counter, so a check must tell the two
-   apart before it is worth a diagnostic.
+2. **No check for a float-bounded loop** (`FLP30-C`).  Every `while` must say what ends it, so
+   one that never ends is warned or stopped by its `#bound`; a float counter that runs one round
+   too many is not seen.  A pattern search finds 5 loops in loft's own source, each a
+   normalising loop and none a counter, so a check must tell the two apart before it is worth
+   a diagnostic.
