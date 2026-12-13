@@ -756,23 +756,30 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // @PLN239 P4 S4 — a local stored back, `t = f(t)`, names `f`'s MOVED variant where the
     // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,
     // and the variants are checked with the rest.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     fresh.extend(crate::variants::rewrite_program(data, &fresh));
     // `@C188` — a plain heap parameter handed to a `&` parameter its callee writes whole is
     // rebound to a copy of its own first, on the parser's bodies before any fact is read.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/param-handoff");
     param_handoff::rewrite_program(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);
     // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/bound-append");
     crate::bound_append::rewrite_program(data);
     // The parameter-write facts every rewrite below asks of a callee, once for the whole
     // program from these bodies (loft#2620): one answer per function for the whole pass.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/param-writes");
     let _param_writes = crate::parser::param_writes_summary(data);
     let _written_params = crate::use_analysis::written_params_summary(data);
     // `(H-Spent)` — the reads of a moved name, found while every body is still the parser's:
     // the scan below adds reads of its own (releases, hooks, snapshots) that are not the author's.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/spent");
     crate::spent::record_all(data);
     // @PLN94 — the CFG/dataflow completeness oracle, an OBSERVER reached only via
     // LOFT_OWN_ORACLE (SI-1: shipped codegen byte-identical; a no-op when unset).
+    crate::timeout::checkpoint_phase("scopes/pre-passes/observers");
     crate::ownership_cfg::oracle(data);
     // @PLN153 phase 0 — the `τ??` census, an OBSERVER gated on LOFT_NULL_CENSUS.
     crate::null_census::report(data);
@@ -791,6 +798,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // refuses to elide a `v` that another var borrows (its `deps` point at `v`),
     // which is the dogfood-found dangling-dep hazard. The copy mechanism stays the
     // substrate; the opt-out forces the always-correct copy (the A-B lever).
+    crate::timeout::checkpoint_phase("scopes/pre-passes/borrow-elide");
     if crate::env_once!(std::env::var_os("LOFT_NO_BORROW_ELIDE").is_none()) {
         elide_borrows(data, &fresh);
     }
@@ -798,9 +806,11 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // into its destination slot instead of copy-then-free. Gated on `LOFT_MOVE_ELIDE`; a no-op
     // off (byte-identical). Runs AFTER borrow elision — the two cover disjoint verdicts (borrow
     // vs owned copy), so ordering is safe, but move-elision assumes the copy still stands.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/move-elide");
     move_elide(data, database, &fresh);
     // @PLN101 — insert value-struct copies (BEFORE the ownership scan, so the emitted
     // OpDatabase makes each copied local classify Owned on its own).
+    crate::timeout::checkpoint_phase("scopes/pre-passes/value-struct-copy");
     value_struct_copy(data, &fresh);
     // Plan-57 store-identity gate (Phase 2.5): emit the verifying store ops only
     // when LOFT_STORE_TAG is set.  Counter is global so ids are unique across
@@ -825,6 +835,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // than re-derived at each call site: the question is asked once per CALL, and a callee body
     // would otherwise be re-walked once per call to it.  Built BEFORE the loop, so every
     // definition is read in the same pre-scope form the inline producers read `orig_code` in.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/disturbed-params");
     let disturbed =
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let disturbed = disturbed.as_ref();
