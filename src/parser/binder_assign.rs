@@ -190,6 +190,14 @@ impl Parser {
             Some("param") => "a parameter",
             Some("loopvar") => "a loop variable",
             Some("capture") => "a pattern capture",
+            // A `-> &τ` body's exits are checked once the body is parsed, its loops closed:
+            // a `return x` inside `for x in …` names a variable that served as the loop's.
+            None if matches!(how, LinkOf::Return)
+                && !self.vars.is_compiler_generated(self.vp_declared(v))
+                && self.vars.was_loop_var(self.vp_declared(v)) =>
+            {
+                "a loop variable"
+            }
             _ => return false,
         };
         let d = self.vp_declared(v);

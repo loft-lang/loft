@@ -1235,6 +1235,10 @@ pub fn refuse_binder_link(e: el::El, vars: el_vars::Vars, v: integer, how: text,
   }
   b = el_vp_census::binder(e, vars, v);
   kind = if b == "param" { "a parameter" } else if b == "loopvar" { "a loop variable" } else if b == "capture" { "a pattern capture" } else { "" };
+  // A `-> &τ` body's exits are checked once its loops closed: a `return x` inside `for x in …`.
+  if kind == "" && how == "return" && v >= 0 && !el_vars::is_compiler_generated(vars, el_vp_census::declared(vars, v)) && el_vars::was_loop_var(vars, el_vp_census::declared(vars, v)) {
+    kind = "a loop variable";
+  }
   if kind == "" {
     return false;
   }
@@ -1254,7 +1258,7 @@ pub fn refuse_binder_link(e: el::El, vars: el_vars::Vars, v: integer, how: text,
   if b == "param" && !starts_with(el::def(e, e.context).name, "n___lambda") && !generator {
     cures += ["declare `{name}: &{shown}` to reach the caller's value"];
   }
-  place = if b == "loopvar" { el_vars::loop_element_place(vars, v) } else { "" };
+  place = if kind == "a loop variable" { el_vars::loop_element_place(vars, v) } else { "" };
   // (A keyed element is handed to no `&` parameter, @C186: only a vector's is named.)
   if place != "" && (how == "bind" || how == "return" || place.ends_with("#index]")) {
     cures += [if how == "bind" { "link the element, `&{place}`" } else if how == "return" { "return the element, `{place}`" } else { "hand on the element, `{place}`" }];

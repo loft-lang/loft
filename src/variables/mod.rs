@@ -2177,7 +2177,13 @@ impl Function {
             }
             c = self.loops[c as usize].inside;
         }
-        None
+        // A loop already closed — a `-> &τ` exit is checked after the body: the last loop that
+        // had this variable, as the self-host's `loop_places` list answers.
+        self.loops
+            .iter()
+            .rev()
+            .find(|l| l.variable == var_nr)
+            .and_then(|l| l.element_place.as_deref())
     }
 
     pub fn loop_on(&self, var_nr: u16) -> u8 {
