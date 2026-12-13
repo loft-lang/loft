@@ -47,7 +47,7 @@ def scan(files):
 def stale(tsv):
     """Remove the marker line above each loop the compiler warned stale; report any it cannot."""
     by_file = {}
-    for row in Path(tsv).read_text().splitlines():
+    for row in Path(tsv).read_text(encoding="utf-8").splitlines():
         code, _, at = row.partition("\t")
         if code != "stale-loop-mark":
             continue
@@ -55,7 +55,7 @@ def stale(tsv):
         by_file.setdefault(path, set()).add((int(line), int(col)))
     removed = 0
     for path, loops in sorted(by_file.items()):
-        text = Path(path).read_text().split("\n")
+        text = Path(path).read_text(encoding="utf-8").split("\n")
         drop = set()
         for line, col in sorted(loops, reverse=True):
             above = line - 2
@@ -71,7 +71,7 @@ def stale(tsv):
                 removed += 1
             else:
                 print(f"{path}:{line}: no marker before the loop", file=sys.stderr)
-        Path(path).write_text("\n".join(l for i, l in enumerate(text) if i not in drop))
+        Path(path).write_text("\n".join(l for i, l in enumerate(text) if i not in drop), encoding="utf-8")
         removed += len(drop)
     print(f"{removed} stale marker(s) removed in {len(by_file)} file(s)")
 
@@ -119,7 +119,7 @@ def measure_of(cond):
 def measure(files):
     done = 0
     for f in files:
-        text = Path(f).read_text().split("\n")
+        text = Path(f).read_text(encoding="utf-8").split("\n")
         for i in range(len(text) - 1):
             m = re.match(r'^(\s*)#ends "inherited"\s*$', text[i])
             loop = re.match(r"^\s*while (.*) \{\s*$", text[i + 1])
@@ -129,12 +129,12 @@ def measure(files):
             if got:
                 text[i] = f"{m.group(1)}#decreases {got}"
                 done += 1
-        Path(f).write_text("\n".join(text))
+        Path(f).write_text("\n".join(text), encoding="utf-8")
     print(f"{done} measure(s) written")
 
 
 def count(files):
-    n = sum(Path(f).read_text().count('#ends "inherited"') for f in files)
+    n = sum(Path(f).read_text(encoding="utf-8").count('#ends "inherited"') for f in files)
     print(n)
 
 
