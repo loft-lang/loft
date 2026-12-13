@@ -415,7 +415,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     return ex(fw!, ir::TyVoid);
   }
-  if el_types::is_unknown(p.tp) {
+  // (A literal appended to a field whose element is named by a forward reference — `items:
+  // vector<Late>` above `struct Late` — is built into the field on the first pass, as
+  // `parse_vector` builds it: `field_append` reads the stub as the type it became.)
+  stub_field_append = e.first_pass && op == "+=" && e.p.nodes[rhs] is SVecLit && match el_types::base(p.tp) { TyVector { inner: sti } => match sti { TyUnknown { n: stn } => stn > 0, _ => false }, _ => false };
+  if el_types::is_unknown(p.tp) && !stub_field_append {
     if e.first_pass {
       _ = el_ex_assign::expression(e, vars, rhs);
     }

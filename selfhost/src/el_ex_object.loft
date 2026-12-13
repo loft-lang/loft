@@ -4283,7 +4283,9 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   free = look(e, source, "n_{name}");
   // A method dispatches on the REFERENT of a `&τ`, not on the link (`Data::candidates`, loft#824).
   first = match receiver { TyRefVar { inner } => inner, _ => receiver };
-  if el_types::is_unknown(first) || first is TyNull {
+  // (Only a bare stub answers the free function alone, as `Data::candidates` asks: a vector of an
+  // element declared below still reaches the vector's methods, `len(h.items)`.)
+  if first is TyUnknown || first is TyNull {
     return free;
   }
   // A generator's handle has no definition to dispatch on: only `next` and `exhausted` take it

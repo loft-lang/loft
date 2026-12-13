@@ -874,7 +874,9 @@ pub fn method_hint(e: el::El, name: text, receiver: ir::TypeT, fallback: integer
 pub fn candidates(e: el::El, name: text, tp0: ir::TypeT) -> vector<integer> {
   fd = el::def_nr(e, "n_{name}");
   free: vector<integer> = if fd >= 0 { [fd] } else { [] };
-  if el_types::is_unknown(tp0) {
+  // (Only a bare stub answers nothing but the free function: a vector of one — a field whose
+  // element is declared below — still reaches the vector's methods, `len(h.items)`.)
+  if tp0 is TyUnknown {
     return free;
   }
   tp = match tp0 { TyRefVar { inner } => inner, _ => tp0 };
@@ -1944,6 +1946,12 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
   args = routed(types);
   for t in args {
     if !(el_types::base(t) is TyNull) && identity(e, t) == "" {
+      // `Selection::NotDecidable` takes the name's ladder (`select_fn`): a vector of an element
+      // declared below reaches the vector's method.
+      ld = ladder(e, name, types);
+      if ld >= 0 {
+        return ld;
+      }
       // An argument typed `Unknown` is one already refused where it was read.
       if !e.first_pass && !el_types::is_unknown(t) {
         el::refuse(e, "a call of an overload set with an argument of this type: {el_ex_base::type_kind(t)}");
@@ -1973,6 +1981,15 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
     report_selection(e, set, name, types, minimal, only);
   }
   if one < 0 { -1 } else { one }
+}
+
+// port: data.rs select (`select_fn`) — the name's ladder, where the overload set cannot decide:
+// the one candidate of the routed first argument (a `null` first asks for the free function), or -1.
+pub fn ladder(e: el::El, name: text, types: vector<ir::TypeT>) -> integer {
+  r = routed(types);
+  t0 = if r[0]! is TyNull { ir::TyUnknown { n: 0 } } else { r[0]! };
+  cs = candidates(e, name, t0);
+  if len(cs) == 1 { cs[0]! } else { -1 }
 }
 
 // `select_overload_from`: the unique minimal member taking `args`; -1 for none, -2 for two.

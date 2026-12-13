@@ -288,7 +288,12 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   if len(items) > 0 {
     // (A record element's temp is typed by its record on both passes — `ref(S)["h"]` — a
     // scalar's by the placeholder.)
-    elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: if heap_def(inner) >= 0 { heap_def(inner) } else { 0 }, dep: [rec] });
+    // (…an element named by a forward reference by the record it became, once declared.)
+    elm_inner = el_types::adopted(e, inner);
+    // (It borrows the place's root; a first-pass place with no code yet, what its type borrows —
+    // `parent_tp.depend()`.)
+    elm_dep: vector<integer> = if rec >= 0 { [rec] } else { el_types::deps(p.tp) };
+    elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: if heap_def(elm_inner) >= 0 { heap_def(elm_inner) } else { 0 }, dep: elm_dep });
     // (`parse_vector`'s `is_field` — the place is a field read (`OpGetField`): the element is a
     // reference INTO the field's store, which the owning record frees, its own free suppressed.
     // Another place — an element, a local viewing a vector — keeps the element's free.)
