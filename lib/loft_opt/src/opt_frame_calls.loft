@@ -137,6 +137,7 @@ fn direct_callees(b: ir::Bundle, d: integer) -> vector<integer> {
 pub fn reaches_itself(b: ir::Bundle, d: integer) -> boolean {
   seen: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
   todo = direct_callees(b, d);
+  #ends "inherited"
   while len(todo) > 0 {
     f = todo[len(todo) - 1];
     todo = todo[0..len(todo) - 1];
@@ -162,6 +163,7 @@ pub fn is_guard_free(b: ir::Bundle, g: GuardFree, d: integer) -> boolean {
   seen: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
   todo = [d];
   free = true;
+  #ends "inherited"
   while len(todo) > 0 && free {
     f = todo[len(todo) - 1];
     todo = todo[0..len(todo) - 1];

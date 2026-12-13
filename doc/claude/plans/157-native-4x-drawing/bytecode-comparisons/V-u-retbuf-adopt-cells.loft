@@ -80,7 +80,7 @@ fn u4() { r = deep(2, 1); println("u4 {len(r)} {sum_r2(r)}"); }
 // u5 — the result DISCARDED at a statement call, and the same fn re-called in a loop
 // (the caller's one buffer reused; each call's answer replaces the last).
 fn u5() {
-  mid(2);
+  _ = mid(2);
   t = 0.0;
   for i in 0..3 {
     r = mid(i + 1);

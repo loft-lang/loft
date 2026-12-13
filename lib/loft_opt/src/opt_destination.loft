@@ -285,6 +285,7 @@ fn no_site() -> Site {
 
 fn skip_lines(ops: vector<ir::Node>, i: integer) -> integer {
   j = i;
+  #ends "inherited"
   while j < len(ops) && (ops[j]! is NdLine) {
     j += 1;
   }

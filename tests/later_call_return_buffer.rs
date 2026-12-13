@@ -112,14 +112,6 @@ fn f_opt(k: integer, c: boolean) -> integer {
   if x { x.v } else { -1 }
 }
 
-fn f_param(p: P, k: integer, c: boolean) -> integer {
-  for i in 0..3 {
-    if i == k { return 0; }
-    p = if c { P { v: i + 20 } } else { P { v: i + 30 } };
-  }
-  p.v
-}
-
 fn f_view_outer(q: P, k: integer, c: boolean) -> integer {
   x: P? = q;
   for i in 0..3 {
@@ -184,10 +176,6 @@ fn main() {
   for k in 0..4 { t4 += f_opt(k, true) + f_opt(k, false); }
   assert(t4 == 22 + (-1), \"t4: {t4}\");
 
-  t5 = 0;
-  for k in 0..4 { t5 += f_param(q, k, true); }
-  assert(t5 == 22, \"t5: {t5}\");
-
   t6 = 0;
   for k in 0..4 { t6 += f_view_outer(q, k, true); }
   assert(t6 == 22, \"t6: {t6}\");
@@ -245,9 +233,6 @@ fn f_mat_copy(k: integer) -> integer {
                 .env("LOFT_POISON", "1")
                 .env("LOFT_POISON_CLAIM", "1")
                 .env("LOFT_NATIVE_LEAK_CHECK", "1")
-                // `f_param` rebinds its parameter, which `@FR-F-ParamNoAssign` refuses; the
-                // switch admits it until the rebind lowering is removed, with that function.
-                .env("LOFT_NO_VP_PARAM_ASSIGN", "1")
                 .output()
                 .expect("spawn loft");
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -269,7 +254,6 @@ fn f_mat_copy(k: integer) -> integer {
                 .env("LOFT_NO_CACHE", "1")
                 .env("LOFT_NO_LITERAL_BUFFER_PAIR", "1")
                 .env("LOFT_STRICT_STORES", "1")
-                .env("LOFT_NO_VP_PARAM_ASSIGN", "1")
                 .output()
                 .expect("spawn loft control");
         let stderr = String::from_utf8_lossy(&out.stderr);

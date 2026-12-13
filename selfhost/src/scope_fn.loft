@@ -157,6 +157,7 @@ pub fn viewers_of(f: ir::Function, root: integer, earlier_binds: boolean) -> vec
 pub fn viewer_closure(f: ir::Function, start: integer, earlier_binds: boolean) -> vector<integer> {
   seen: vector<integer> = [];
   stack: vector<integer> = [start];
+  #ends "inherited"
   while len(stack) > 0 {
     v = stack[len(stack) - 1]!;
     stack.remove(len(stack) - 1);
@@ -580,6 +581,7 @@ pub fn def_nr(b: ir::Bundle, nm: text) -> integer {
 // `Value::unspan`
 pub fn unspan(n: ir::Node) -> ir::Node {
   at = n;
+  #ends "inherited"
   while at is NdSpan {
     match at {
       NdSpan { inner } => { at = inner; },

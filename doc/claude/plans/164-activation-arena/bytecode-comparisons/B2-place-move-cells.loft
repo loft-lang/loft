@@ -98,7 +98,7 @@ fn b3() {
 // b4 — sixty activations in a loop: the steady state, and the leak gate.
 fn b4() {
   sc = Sketch { ops: [], tag: "b4" };
-  for i in 0..60 { add_poly(sc, if i % 2 == 0 { "radial" } else { "grad" }, i + 2); }
+  for i in 0..60 { _ = add_poly(sc, if i % 2 == 0 { "radial" } else { "grad" }, i + 2); }
   s = 0.0; n = 0;
   for o in sc.ops { s += sum_spec(o.paint); n += o.paint.c1; }
   assert(len(sc.ops) == 60 && s == 127.5 && n == 1200, "b4 {len(sc.ops)} {s} {n}");

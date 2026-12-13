@@ -3824,6 +3824,7 @@ fn store_links_of(b: ir::Bundle, w: W, d: ir::Definition, seed: vector<integer>)
     store[a] = true;
   }
   changed = true;
+  #ends "inherited"
   while changed {
     changed = false;
     for v in 0..n {
@@ -4735,7 +4736,7 @@ fn direct_place(x: Cx, w: W, var: integer, inner: ir::Node, ind: integer) -> tex
 fn number_tuples(x: Cx, shapes: vector<text>) {
   for sh in shapes {
     if is_tuple(sh) {
-      tuple_id(x, sh);
+      _ = tuple_id(x, sh);
     }
   }
 }

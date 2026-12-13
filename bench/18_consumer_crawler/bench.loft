@@ -554,7 +554,7 @@ fn c_quadratic_out(vs: const vector<float>) -> integer {
 // ── crawler `read_i16_vec`: `bf#read(2) as i16`, one element at a time ─────────────────
 fn write_region_bin(path: text, salt: integer, n: integer) {
   f = file(path);
-  f.set_file_size(0);
+  _ = f.set_file_size(0);
   f#format = LittleEndian;
   for i in 0..n {
     v = ((i * 7919 + salt * 131) & 65535) - 32768;

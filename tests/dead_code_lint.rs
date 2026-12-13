@@ -923,10 +923,6 @@ fn run_body_env(body: &str, backend: &str, tag: &str, env: &[(&str, &str)]) -> (
     (out, diag)
 }
 
-/// `=` on a parameter is refused (`@FR-F-ParamNoAssign`); the lints a rebound parameter draws are
-/// pinned under the switch that admits it, until they go with the rebind lowering.
-const PARAM_ASSIGN: &[(&str, &str)] = &[("LOFT_NO_VP_PARAM_ASSIGN", "1")];
-
 #[test]
 fn a_mutated_copy_of_a_parameter_is_a_lost_write() {
     for backend in ["--interpret", "--native"] {
@@ -989,46 +985,6 @@ fn a_whole_write_through_a_keyed_link_is_not_a_dead_store() {
     assert!(
         diag.contains("Dead assignment — 'd' is overwritten before being read"),
         "the copy `d` is still a dead store\n{diag}"
-    );
-}
-
-/// loft#1837 — a `text` parameter replaced before it is read is the same lost value whether or
-/// not the function returns it.  Returned, its shadow IS the return buffer (a hidden `&text`),
-/// and three gates read that buffer's `&` as the author's: the incoming seed, the write-through
-/// test and the extra use a `&` left side counts.  The other cells must stay silent — each reads
-/// the incoming value, or writes it only on one branch, or is a `&` parameter (its write is the
-/// caller's).
-const RETURNED_TEXT_PARAM: &str = "fn read_after(t: text) -> text { t = \"x\"; t }\n\
-fn read_before(t: text) -> text { y = t; t = \"x\"; \"{t}{y}\" }\n\
-fn self_read(t: text) -> text { t = t + \"x\"; t }\n\
-fn appended(t: text) -> text { t += \"x\"; t }\n\
-fn linked(t: &text) -> text { t = \"x\"; t }\n\
-fn branch(t: text, b: boolean) -> text { if b { t = \"x\"; } t }\n\
-fn main() { s = \"q\"; print(\"r={read_after(\"a\")},{read_before(\"a\")},{self_read(\"a\")},{appended(\"a\")},{linked(s)},{s},{branch(\"a\", true)}\"); }\n";
-
-#[test]
-fn a_returned_text_parameter_replaced_unread_is_reported() {
-    // The lints run in the front end, which both backends share: one backend measures them.
-    let (out, diag) = run_body_env(
-        RETURNED_TEXT_PARAM,
-        "--interpret",
-        "ret_text_param",
-        PARAM_ASSIGN,
-    );
-    assert!(
-        out.contains("r=x,xa,ax,ax,x,x,x"),
-        "values: {out:?}\n{diag}"
-    );
-    let reported = diag
-        .matches("The value parameter 't' receives is never read")
-        .count();
-    assert_eq!(
-        reported, 1,
-        "only `read_after` loses its incoming value\n{diag}"
-    );
-    assert!(
-        diag.contains("fn read_after"),
-        "the warning names `read_after`\n{diag}"
     );
 }
 
@@ -1298,57 +1254,6 @@ fn a_forgotten_amp_in_a_walk_warns_interpret() {
 #[test]
 fn a_forgotten_amp_in_a_walk_warns_native_c() {
     assert_walk_or_write("--native-c");
-}
-
-/// loft#1871 — a parameter the callee REBINDS before writing a field writes the callee's own
-/// store (`@FR-F-ParamRebind`), so a call result handed to it loses nothing.  The literal rebind
-/// `p = S { x: … }` is itself lowered as field writes into the fresh store, and those were read
-/// as writes through `p`: `bump(bump(a))` was reported as a lost write.  A rebind counts only
-/// where EVERY path rebinds first, so the callees that write through on some path stay reported.
-const REBIND_THEN_WRITE: &str = "struct S { x: integer }\n\
-struct H { s: S }\n\
-fn first(h: H) -> S { h.s }\n\
-fn rebind_only(p: S) -> S { p = S { x: p.x + 10 }; p }\n\
-fn both_arms(p: S) -> S { if p.x > 5 { p = S { x: 2 }; } else { p = S { x: 3 }; } p.x = 7; p }\n\
-fn in_pass(p: S) -> S { for i in 0..2 { p = S { x: 3 }; p.x = i; } p }\n\
-fn from_local(p: S) -> S { q = S { x: 4 }; p = q; p.x = 5; p }\n\
-fn write_first(p: S) -> S { p.x = 9; p = S { x: 2 }; p }\n\
-fn one_arm(p: S) -> S { if p.x > 5 { p = S { x: 2 }; } p.x = 7; p }\n\
-fn after_loop(p: S) -> S { for i in 0..2 { p = S { x: 3 }; } p.x = 7; p }\n\
-fn main() {\n\
-  h = H { s: S { x: 1 } };\n\
-  t = rebind_only(first(h)).x + both_arms(first(h)).x + in_pass(first(h)).x;\n\
-  t += from_local(first(h)).x + write_first(first(h)).x + one_arm(first(h)).x;\n\
-  t += after_loop(first(h)).x;\n\
-  print(\"r={h.s.x},{t}\");\n\
-}\n";
-
-#[test]
-fn a_rebound_parameter_written_after_the_rebind_is_not_a_lost_write() {
-    let (out, diag) = run_body_env(
-        REBIND_THEN_WRITE,
-        "--interpret",
-        "rebind_write",
-        PARAM_ASSIGN,
-    );
-    // 11 + 7 + 1 + 5 + 2 + 7 + 7: the caller's `h` is untouched.
-    assert!(out.contains("r=1,40"), "values: {out:?}\n{diag}");
-    for (callee, reported) in [
-        ("rebind_only", false),
-        ("both_arms", false),
-        ("in_pass", false),
-        ("from_local", false),
-        ("write_first", true),
-        ("one_arm", true),
-        ("after_loop", true),
-    ] {
-        let found = diag.contains(&format!("`{callee}` writes to `p`"));
-        assert_eq!(
-            found, reported,
-            "`{callee}`: a lost write is reported exactly where some path writes through `p` \
-             before rebinding it\n{diag}"
-        );
-    }
 }
 
 /// loft#2026 — a field write through a local bound only to `null` is dropped at run time

@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: Library 'nonexistent_module' not found — searched lib/, lib_dirs, and sibling packages

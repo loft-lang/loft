@@ -641,6 +641,7 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
       }
       // The twins the bodies asked for; a twin's body can ask for more (`write_twins`).
       written = 0;
+      #ends "inherited"
       while written < len(cx.twins) {
         asked = cgen_names::copy_twin(cx.twins[written]!);
         out += body_line(cx, asked);

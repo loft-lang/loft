@@ -28,13 +28,13 @@ fn main() {
   // Delete FIRST, not only at the end: `f += …` APPENDS, so a leftover file from an
   // earlier failed run would silently make every size/offset assertion below read a
   // longer file.  A test that is not idempotent reports the previous run's mess.
-  delete(p);
+  _ = delete(p);
   f = file(p);
   f#format = Format.LittleEndian;
   f += 11 as i32;
   f += 22 as i32;
   f += 33 as i32;
-  f.sync();
+  _ = f.sync();
 
   g = file(p);
   g#format = Format.LittleEndian;
@@ -75,6 +75,6 @@ fn main() {
   np = absent.position() ?? (0 - 7);
   assert(np == 0 - 7, "an absent file has a null position, not 0: {np}");
 
-  delete(p);
+  _ = delete(p);
   println("h11 ok");
 }

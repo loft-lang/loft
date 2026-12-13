@@ -820,7 +820,7 @@ fn p15_phase03_closure_text_capture_field_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = one_call();
                 assert(r == "z: 7", "iter {i}: got '{r}'");
                 i = i + 1;
@@ -850,7 +850,7 @@ fn p15_phase03_closure_text_capture_local_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = one_call();
                 assert(r == "y: 11", "iter {i}: got '{r}'");
                 i = i + 1;
@@ -892,7 +892,7 @@ fn p15_phase04_closure_ref_capture_field_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = one_call();
                 assert(r == 107, "iter {i}: got {r}");
                 i = i + 1;
@@ -925,7 +925,7 @@ fn p15_phase04_closure_ref_capture_local_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = one_call();
                 assert(r == 15, "iter {i}: got {r}");
                 i = i + 1;
@@ -971,7 +971,7 @@ fn p22_phase02c_auto_reference_capture_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = one_iteration();
                 assert(r == 3, "iter {i}: got {r}");
                 i = i + 1;
@@ -1009,7 +1009,7 @@ fn p22_phase02d_iii_e_scalar_capture_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = one_iteration();
                 assert(r == 3, "iter {i}: got {r}");
                 i = i + 1;
@@ -1046,7 +1046,7 @@ fn p22_phase02d_vi_text_capture_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 one_iteration("before");
                 i = i + 1;
             }
@@ -1083,7 +1083,7 @@ fn p22_phase03_factory_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 f = make();
                 _ = f();
                 _ = f();
@@ -1113,7 +1113,7 @@ fn p22_phase03_multi_factory_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 f1 = make();
                 f2 = make();
                 _ = f1();
@@ -1156,7 +1156,7 @@ fn p22_phase02d_vii_text_return_with_closure_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = build();
                 assert(r == "abb", "iter {i}: got {r}");
                 i = i + 1;
@@ -1192,7 +1192,7 @@ fn p22_phase02d_v_boolean_capture_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = one_iteration();
                 assert(r == true, "iter {i}: got {r}");
                 i = i + 1;
@@ -1234,7 +1234,7 @@ fn p22_phase02d_iv_multi_type_capture_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = one_iteration();
                 assert(r == 2, "iter {i}: got {r}");
                 i = i + 1;
@@ -1268,7 +1268,7 @@ fn p15_phase05_nested_closure_no_leak() {
         }
         fn test() {
             i = 0;
-            while i < 100 {
+            #ends "i < 100 stops holding" while i < 100 {
                 r = one_call();
                 assert(r == 16, "iter {i}: got {r}");
                 i = i + 1;

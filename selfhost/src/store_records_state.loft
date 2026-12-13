@@ -203,6 +203,7 @@ pub fn root_var(n: ir::Node?, get_field: integer) -> integer? {
     return null;
   }
   cur = binds::unspan_node(n!);
+  #ends "inherited"
   while true {
     match cur {
       NdVar { n: v } => return v,
@@ -1651,6 +1652,7 @@ pub fn is_walk_hold_var(f: ir::Function, x: integer) -> boolean {
 pub fn has_walk_replaced(b: ir::Bundle, d: integer, p: integer) -> boolean {
   wr = b.data.walk_replaced;
   i = 0;
+  #ends "inherited"
   while i + 1 < len(wr) {
     if wr[i]! == d && wr[i + 1]! == p {
       return true;

@@ -306,6 +306,7 @@ pub fn caller_record_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> v
   targets = scope_handles::sorted(targets);
   marked: vector<integer> = [];
   grew = true;
+  #ends "inherited"
   while grew {
     grew = false;
     for t in targets {

@@ -73,7 +73,7 @@ fn main() {
   assert(write_bytes(fp, h), "write");
   m = file_map(fp) ?? [];
   got = read(m, 8, 13);
-  delete(fp);
+  _ = delete(fp);
   assert(got == "world/5", "t7 {got}");
   // t8: the source written after the read: the text keeps what it read — 0..5 is "héll",
   // then h[0] = 'H' leaves it alone

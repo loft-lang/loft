@@ -15,6 +15,7 @@ use store_records_state::*;
 fn names_pos(names: vector<VarTgt>, x: integer) -> integer {
   lo = 0;
   hi = len(names);
+  #ends "inherited"
   while lo < hi {
     mid = (lo + hi) >> 1;
     v = names[mid]!.v;
@@ -378,6 +379,7 @@ pub fn g_reach(g: Graph, roots: vector<integer>) -> vector<integer> {
   seen: vector<integer> = [];
   todo = [for rt in roots { rt }];
   ti = 0;
+  #ends "inherited"
   while ti < len(todo) {
     t = todo[ti]!;
     ti += 1;
@@ -815,7 +817,7 @@ struct StoryRow {
 
 pub fn story_lines(r: Run) -> vector<text> {
   for ml in r.shape.minted {
-    ensure_story(r, ml.site, VMAX);
+    _ = ensure_story(r, ml.site, VMAX);
   }
   rows: vector<StoryRow> = [];
   for s in r.shape.stories {

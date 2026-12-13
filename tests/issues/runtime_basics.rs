@@ -590,12 +590,12 @@ fn test() {
 fn call_missing_fn_typed_arg_is_rejected() {
     code!(
         "fn five(a: integer, b: text, cb: fn(integer)) -> integer { cb(a); b.len() }
-fn test() { five(1, \"x\"); }"
+fn test() { _ = five(1, \"x\"); }"
     )
     .error(
         "missing argument for parameter 'cb' of `five` — the call supplies too few arguments \
 (add it, or give the parameter a default `= …`) \
-at call_missing_fn_typed_arg_is_rejected:2:26",
+at call_missing_fn_typed_arg_is_rejected:2:30",
     );
 }
 

@@ -9,9 +9,9 @@
 // --- as shown on 00-vs-python.html#signatures (a verbatim window: `rule_tags.py fences`) ---
 fn connect(host: text, port: integer = 80, tls: boolean = true) -> text { "{host}:{port} tls={tls}" }
 
-connect("localhost");                // uses defaults
-connect("localhost", tls: false);    // named arg — skips port
-connect("localhost", 443, false);    // positional — all explicit
+_ = connect("localhost");                // uses defaults
+_ = connect("localhost", tls: false);    // named arg — skips port
+_ = connect("localhost", 443, false);    // positional — all explicit
 assert(connect("localhost") == "localhost:80 tls=true", "defaults");
 assert(connect("localhost", tls: false) == "localhost:80 tls=false", "a named argument skips the one before it");
 assert(connect("localhost", 443, false) == "localhost:443 tls=false", "all positional");

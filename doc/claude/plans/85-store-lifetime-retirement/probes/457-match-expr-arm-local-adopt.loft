@@ -41,6 +41,6 @@ fn build(n: integer) -> vector<integer> {
   return out;
 }
 fn main() {
-  p = build(5); churn(8);
+  p = build(5); _ = churn(8);
   println("match-expr build(5): len={len(p)} (want 5) e0={p[0] ?? -1} e4={p[4] ?? -1}");
 }

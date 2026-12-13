@@ -1,6 +1,6 @@
 use graphics;
 fn main() {
-  graphics::gl_create_window(320, 480, "loft rects");
+  _ = graphics::gl_create_window(320, 480, "loft rects");
   painter = graphics::create_painter_2d(320.0, 480.0);
   i = 0;
   while graphics::gl_poll_events() {

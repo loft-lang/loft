@@ -2,6 +2,7 @@ fn add_i(v: vector<integer>, x: integer) -> vector<integer> { out = v; out += [x
 fn main() {
   a: vector<integer> = [];
   i = 0;
+  #ends "inherited"
   while i < 3 { a = add_i(a, i); i = i + 1; }
   println("{len(a)}");
 }

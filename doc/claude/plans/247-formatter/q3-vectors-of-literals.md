@@ -10,7 +10,7 @@ writes a vector one element per line as soon as it holds a struct literal, whate
 size — `args: [buf, ir::NdInt { n: 0 }]` takes four lines.  Each alternative was built as a
 setting of one variant of the formatter and run over the 736 files that hold such a vector
 (4,519 vectors), and the two rules the owner set for an enum definition were tried on this
-structure.  Measured on the build of commit `2ad4dc439`.
+structure.  Measured on the build of commit `5dc5ddbcf`.
 
 ## The alternatives
 

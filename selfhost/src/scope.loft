@@ -1017,6 +1017,7 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
     idx = x#index;
     pos = round_up(start, x.align);
     searching = true;
+    #ends "inherited"
     while searching {
       searching = false;
       for p in sorted[..idx] {

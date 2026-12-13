@@ -106,7 +106,7 @@ fn main() {
   { f = file("r899a.bin"); f#format = LittleEndian;
     assert(len(f#read(8) as vector<single>) == 2, "c9b len wrong"); }
 
-  delete("r899a.bin");
-  delete("r899b.bin");
+  _ = delete("r899a.bin");
+  _ = delete("r899b.bin");
   println("ok");
 }

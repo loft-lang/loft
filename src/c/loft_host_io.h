@@ -55,7 +55,7 @@ static void loft_host_output(loft_cx *cx, loft_str msg) {
 #if defined(LOFT_BROWSER)
     loft_io_output(msg.p, msg.len);
 #else
-    fwrite(msg.p, 1, msg.len, stderr);
+    loft_fput(cx, msg, stderr);
     fputc('\n', stderr);
     fflush(stderr);
 #endif

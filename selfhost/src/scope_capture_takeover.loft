@@ -1053,6 +1053,7 @@ fn find_escape_paths(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vecto
 
 fn path_dead_after(steps: vector<PathStep>, w: integer, ops: Ops) -> boolean {
   si = len(steps) - 1;
+  #ends "inherited"
   while si >= 0 {
     step = steps[si]!;
     si -= 1;
@@ -1309,10 +1310,12 @@ fn except_release_expr(b: ir::Bundle, ops: Ops, f: ir::Function, o: integer, ski
 fn taken_expr(ops: Ops, f: ir::Function, o: integer, caps: vector<Capture>, held: vector<integer>) -> ir::Node {
   out: ir::Node = ir::NdBoolean { b: false };
   hi = len(held) - 1;
+  #ends "inherited"
   while hi >= 0 {
     h = held[hi]!;
     hi -= 1;
     ci = len(caps) - 1;
+    #ends "inherited"
     while ci >= 0 {
       c = caps[ci]!;
       ci -= 1;
@@ -1352,10 +1355,12 @@ fn takeovers_exprs(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<Owne
   chain: ir::Node = ir::NdNull;
   any = false;
   hi = len(held) - 1;
+  #ends "inherited"
   while hi >= 0 {
     h = held[hi]!;
     hi -= 1;
     ci = len(caps) - 1;
+    #ends "inherited"
     while ci >= 0 {
       c = caps[ci]!;
       ci -= 1;
@@ -1562,6 +1567,7 @@ fn visit_list(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntr
       if ro >= 0 && ro_idx >= 0 && owners[ro_idx]!.kind != HOOKS_OWNER {
         hk_idx = -1;
         p = k - 1;
+        #ends "inherited"
         while p >= 0 {
           if node_has_var_ref(cur[p]!, ro) {
             hk_idx = p;
@@ -1578,6 +1584,7 @@ fn visit_list(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntr
       } else if co >= 0 {
         hk_idx = -1;
         p = k - 1;
+        #ends "inherited"
         while p >= 0 {
           if node_has_var_ref(cur[p]!, co) {
             hk_idx = p;
@@ -1602,6 +1609,7 @@ fn visit_list(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntr
       _ => {}
     }
   }
+  #ends "inherited"
   while len(held) > mark {
     held.remove(len(held) - 1);
   }
@@ -1628,10 +1636,12 @@ fn visit_in(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>
       nc = visit_in(b, ops, f, owners, cond, held, in_loop);
       mark = len(held);
       nt = visit_in(b, ops, f, owners, t, held, in_loop);
+      #ends "inherited"
       while len(held) > mark {
         held.remove(len(held) - 1);
       }
       ne = visit_in(b, ops, f, owners, e, held, in_loop);
+      #ends "inherited"
       while len(held) > mark {
         held.remove(len(held) - 1);
       }

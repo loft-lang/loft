@@ -2336,7 +2336,7 @@ fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::T
       }
       // (Rust's `vector_db` for the local's store mints its element temp too, named nowhere in
       // the code: `_elm_N` borrowing that store.)
-      el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [rdb] });
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [rdb] });
     }
     bl.operators[-1] = ir::NdInsert { items: st + [el::cl(e, "OpAppendVector", [ir::NdVar { n: r }, last, ir::NdInt { n: row }])] };
     bl.result = [ir::TyVoid];
@@ -2515,11 +2515,11 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
     if rule == -2 {
       fwd = match e.p.nodes[if grp >= 0 { grp } else { el0 }] { PCap { name: fwn } => fwn, _ => "" };
       if grp >= 0 {
-        el_vars::create_unique(vars, "cursor_seg", count_type(e));
-        pattern_bind(vars, fwd, ir::TyUnknown { n: 0 }, names);
+        _ = el_vars::create_unique(vars, "cursor_seg", count_type(e));
+        _ = pattern_bind(vars, fwd, ir::TyUnknown { n: 0 }, names);
       } else {
-        pattern_bind(vars, fwd, ir::TyUnknown { n: 0 }, names);
-        el_vars::create_unique(vars, "cursor_seg", count_type(e));
+        _ = pattern_bind(vars, fwd, ir::TyUnknown { n: 0 }, names);
+        _ = el_vars::create_unique(vars, "cursor_seg", count_type(e));
       }
       seg_names = [];
       seg_pats = [];

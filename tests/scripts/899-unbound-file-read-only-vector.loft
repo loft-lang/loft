@@ -26,6 +26,6 @@ fn main() {
   { f = file("r899c.bin"); f#format = LittleEndian;
     n = len(f#read(8) as vector<single>);
     assert(n == 2, "len = {n}, want 2"); }
-  delete("r899c.bin");
+  _ = delete("r899c.bin");
   println("ok");
 }

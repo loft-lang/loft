@@ -197,6 +197,7 @@ struct Forecast {
 
 fn forecast(plane_pos: Vec3, plane_vel: Vec3, facing: integer, wall: AABB, lookahead_ms: integer) -> Forecast {
   t_ms = 0;
+  #ends "inherited"
   while t_ms <= lookahead_ms {
     t = (t_ms as float) * 0.001;
     test = Vec3 { x: plane_pos.x + plane_vel.x * t,
@@ -226,6 +227,7 @@ fn pair_forecast(pos_a: Vec3, vel_a: Vec3, fac_a: integer,
                  pos_b: Vec3, vel_b: Vec3, fac_b: integer,
                  lookahead_ms: integer) -> PairForecast {
   t_ms = 0;
+  #ends "inherited"
   while t_ms <= lookahead_ms {
     t = (t_ms as float) * 0.001;
     a = Vec3 { x: pos_a.x + vel_a.x * t, y: pos_a.y + vel_a.y * t, z: pos_a.z + vel_a.z * t };
@@ -270,6 +272,7 @@ fn simulate(plane_pos: Vec3, plane_vel: Vec3, facing: integer, wall: AABB, looka
   vx = plane_vel.x; vy = plane_vel.y; vz = plane_vel.z;
   t_ms = 0;
   applied = false;
+  #ends "inherited"
   while t_ms <= lookahead_ms {
     if !applied && input_kind != INPUT_NONE && t_ms >= input_at_ms {
       if input_kind == INPUT_BANK_R {

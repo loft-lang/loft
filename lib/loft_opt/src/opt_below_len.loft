@@ -281,6 +281,7 @@ fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
       ops = block[0].operators;
       out: vector<ir::Node> = [];
       at = 0;
+      #ends "inherited"
       while at < len(ops) && (loop_shape::unspan(ops[at]!) is NdLine) {
         out += [visit(cx, ops[at]!, inner)];
         at += 1;
@@ -303,6 +304,7 @@ fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
         }
         at += 1;
       }
+      #ends "inherited"
       while at < len(ops) {
         out += [visit(cx, ops[at]!, inner)];
         kill(cx, inner, ops[at]!);

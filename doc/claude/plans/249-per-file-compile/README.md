@@ -1,0 +1,277 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# 249 — One `.loft` file compiles on its own
+
+## Status
+
+Open — measured, not built.  `P0` is done: [probe.md](probe.md) holds what a build costs
+today and what a file's C unit depends on, with the scripts in [probes/](probes/).  Nothing in
+the compiler is changed yet.  [design.md](design.md) cuts the work into steps: a quick path
+that makes the whole-program build of a large program faster without the header (Part A), then
+the per-file build (Part B), each step with the code it changes and a guard that can fail alone.
+
+Today the unit of compilation is the program.  `LOFT_C_UNITS=1` cuts the C into one unit per
+file, but only after the whole program is parsed, typed and written; and each unit's text
+changes with types its file never names.  This plan makes the file the unit, as it is for a
+`.c` file under gcc, for the development build.
+
+## Goal
+
+A `.loft` file is compiled from its own source and the **headers** of the files it uses — one
+small record per file, holding typed declarations and nothing else — into one C unit that
+changes only when that source or one of those headers does.
+
+## Effort + design
+
+- **Effort:** H
+- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` are open)
+
+## The design in one rule
+
+> A file's header is a function of its own source and the headers of the files it uses.
+> A file's C unit is a function of the same two things.  Nothing else reaches either.
+
+Everything below is that rule applied to what breaks it today.
+
+**The header is header data, not a cache of the compiled file.**  It holds what a user of the
+file needs in order to type a call or a field access and to write the C for it:
+
+| In the header | Not in the header |
+|---|---|
+| each type: its kind, fields, layout, variants | function bodies |
+| each function: parameters, defaults, return type and what the result depends on | variable tables |
+| the facts about a function that its callers read (`Q4`) | bytecode, C text |
+| the hidden parameters a caller must pass (a result buffer, a work buffer) | positions, but for the declaration's own |
+| constants | diagnostics of the file itself |
+| a generic's body, since a user instantiates it (`Q5`) | anything that is not `pub`, unless a `pub` item names it |
+
+A file that did not change, and whose headers did not change, is not read at all: its header
+and its object are taken as they are.  So no cache of bodies is needed, and none is built.
+
+**The header is a loft store file, read the way the stdlib image is.**  The startup cache
+already writes typed declarations to a file and reads them back: the image is a loft `Store`
+— the runtime's own heap, written to a file — with the schema of
+[`lib/loft_ir/src/ir.loft`](../../../../lib/loft_ir/src/ir.loft) (`Bundle`, `Data`,
+`Definition`), written by `src/ir_store.rs`, and read by `src/ir_read.rs`, which maps the file,
+decodes it into the compiler's own structures and lets the mapping go.  A reader that skips
+bodies exists (`read_data_skeleton`).  The stdlib's 908 definitions, bodies included, load in
+6 ms where parsing them takes 140 ([probe.md](probe.md)).  The header reuses that format, the
+writer's and reader's per-field code, the temp-file-and-rename write and the build signature;
+it adds one record type to the schema, so the loft-in-loft side reads a header with the loader
+it has.
+
+**A header newer than its source is loaded; nobody asks for it.**  The test is the one `make`
+uses, and it costs one `stat` (1 µs a file, against 10 µs to read and hash it and 105 ms to
+parse it — [probe.md](probe.md)): the header's modification time against its `.loft` file's.
+Newer: the source is not opened.  Older or absent: the header is made again.  Three things
+keep that test honest:
+
+- the header holds the compiler's build signature and its source's length, checked on the
+  load: a header another build wrote, or a source swapped for an older file, is made again;
+- nothing but its writer moves a header's time — the startup cache's images are touched on
+  every use, as their eviction clock, and a header must not be;
+- a file's OWN compile is current when its object is newer than its source AND holds the
+  content stamp of every header it read.  The stamp, not the header's time, is what a user
+  compares: a header written again with the same bytes gets a new time, so it loads, and the
+  same stamp, so no user of it is compiled again.  Without that, every body edit would reach
+  every user, which is the cascade this plan removes.
+
+**Making a header again is the cheap part of compiling its file, and is cut smaller still.**
+In order of what is spent:
+
+1. **Nothing** — the header is newer.
+2. **A declaration scan** — the file's declarations alone, bodies stepped over.  It needs no
+   other file: what a signature names in another file is written as a key and resolved by
+   whoever loads the header.  So every stale header of a program can be made at once, in
+   parallel, before any file is compiled, and two files that use each other need no order
+   (`Q3`).  The declarations of a 282-line file cost 5 ms where the file costs 105; the
+   parser's first pass walks bodies today, so the scan is new code (`Q9`).
+3. **The facts that come from bodies** (`Q4`) — written into the header when its file is
+   compiled, which happens anyway when its source changed.  A user needs them to write its C,
+   not to be typed, so only this step follows the order of use.
+4. **A header whose bytes did not change** is the usual result of an edit — a body, a comment
+   — and ends the work: no user is touched.
+
+An ordinary run of the whole program (the interpreter, `--check`, a test run) holds everything
+a header needs, so it writes the stale ones as it goes; a per-file build then mostly finds
+them made.
+
+**What the image cannot do today, and the header must: be loaded into another program.**
+Every number in the image is the program's own — a definition's number, a type's number, a
+source's — and depends on what was parsed before it.  That is why only whole-prefix images are
+cached (`@C70`).  The header keeps numbers inside itself **local**, and names everything
+outside itself by **key**:
+
+- its own definitions and types are numbered from zero;
+- what it names in another file is an entry in its table of outside names, each a key
+  (`src/lib_ids.rs`: a type's key, a function's source label and name — what a hosted unit
+  already links by);
+- the reader has ONE mapping function for a definition number and one for a type number, and
+  every field that holds a number is read through it.
+
+`@C70` asks for exactly this before it is reopened: the cost measured, and a relocation
+prototyped without the brittleness of a global index.  `P3` is that prototype and its guard is
+exact: the image of the program typed through headers is the image of the program parsed
+whole, byte for byte.
+
+**The C unit names nothing that is numbered by the program.**  Two things do today
+([probe.md § Which units an edit reaches](probe.md#which-units-an-edit-reaches)): the
+program's type table, which every unit that makes a record carries whole, and a type's number,
+which a unit writes as a literal.  The table moves to the one unit that owns it — a file's
+unit only ever handed it on to the runtime, which holds it already; built by hand and run in
+`P0`.  A type's number becomes a name the link resolves (`Q2`).
+
+**What no file owns is written at the link.**  The dispatchers, the drop cascades, the type
+table and `main` are over the whole program.  They are the shared unit today; they become the
+link step's unit, written from the headers alone.
+
+**The development build only.**  `--ship`, a hosted unit, a page and a wasm module build one
+unit from the whole program, as now: they are closed programs and their rewrites need it.
+The per-file build stands on the semantics tier being an open program (`Data::open_world`,
+[NATIVE.md § Optimisation tiers](../../NATIVE.md)), where no rewrite changes a signature.
+
+## Composition matrix
+
+The cells are the kinds of declaration a file can export, each used from another file, each
+with a program where the header's content decides the user's C:
+
+| Declaration | The cell's question |
+|---|---|
+| a struct, a field added | the user's unit changes if and only if it reads the layout |
+| a plain enum, an enum with fields, a variant added | a `match` in the user stays exhaustive or reports |
+| a function with a default parameter | the default is evaluated in the caller |
+| a function returning text, a vector, a record | the caller passes the hidden buffer |
+| a function returning a view of a parameter | the caller keeps the parameter alive |
+| a function that writes through a parameter | the caller's copy elision is the whole-program one |
+| a method, an operator | resolved by the receiver's type from the header |
+| a generic function | instantiated in the user's unit from the header |
+| a constant | the user's C holds the value, and changes with it |
+| an interface and a type that satisfies it | checked in the user from headers alone |
+| a file that uses a file that uses a third | the third's header is read only if the second's names it |
+| two files that use each other | `Q3` |
+
+Each is green when the user's unit, compiled from headers, equals the unit cut from the
+whole-program build, on the interpreter's image and in the C.
+
+## Sub-arcs
+
+| Item | What | Verify | Status |
+|---|---|---|---|
+| **P0** — the probe | what a build costs, which units an edit reaches, a unit built without the table | [probe.md](probe.md); `probes/table_once.py` answers 3553 | Done |
+| **P1** — the type table in one unit | a file's unit hands the runtime its own pointer to the table and holds no table | `a_split_build_compiles_only_the_units_a_change_reaches` gains "a field added to a struct compiles the unit that owns the table and the units that read the struct" — 9 units today, 2 after; the suite under `LOFT_C_UNITS=1` | Open |
+| **P2** — a type by name in a unit | a unit names a type by a name the link resolves (`Q2`) | the same guard, "a struct added to the first file compiles the units that name it" — 9 today; `probes/splitdiff.py --no-table` reads 0 changed lines for the others | Open |
+| **P3a** — a header written and read, types and plain functions | the record type, local numbers, the table of outside names, the one mapping function, the freshness test; a used file is taken from its header at the `use` (`data.use_exists`, `parser/mod.rs`) | `--emit-image` of the probe program typed through headers equals the image parsed whole; with one number field read unmapped the images differ (the falsifying run); a source made newer than its header is parsed, one made older is not opened (`LOFT_TIMING` counts the parses) | Open |
+| **P3b** — the facts a caller reads | each fact of `Q4` in the header | one cell per fact from the matrix: the user's definitions equal the whole-program ones, and differ when the fact is left out of the header | Open |
+| **P3c** — generics, defaults, constants | the bodies a user must hold | the generic, default and constant cells | Open |
+| **P3d** — files that use each other | `Q3`'s answer built | the cyclic cell; the count of cycles in loft's own tree | Open |
+| **P4** — a file's unit from its source and headers | the front end runs on one file; its rewrites and its C see that file's bodies only | for every file of the probe program and of the self-hosted compiler: the unit equals the one cut from the whole build (`splitdiff.py`: 0 lines) | Open |
+| **P5** — the link step | the shared unit written from headers alone | the linked program's output equals the one-unit build's over the suite's multi-file programs | Open |
+| **P6** — the driver, and the default | one file in, one object and one header out; a program build walks its files and compiles those whose source or headers moved (`Q6`) | a compiler wrapper counts: one body edited → one front-end run and one C compile; a field added → the file and its readers; nothing edited → none | Open |
+| **P7** — the crossing pass | the command crossed with packages, dependencies, `loft test`, the lints, the caches, a moved tree | [probes/](probes/) | Open |
+
+## Phase ordering
+
+1. **P1, then P2.**  They need no header and pay at once: with both, a type edit under
+   `LOFT_C_UNITS=1` stops recompiling every unit.  P1 is small — the units were built and run
+   that way by hand.
+2. **P3a.**  The relocation is the one part `@C70` calls brittle, so it is proven before
+   anything stands on it, on the simplest declarations.
+3. **P3b–P3d**, one kind of declaration at a time, each with its own cell.
+4. **P4**, which is where the front end first runs on less than a program.
+5. **P5, P6**, then the default; **P7** last.
+
+P3 may ship before P4 as a faster front end only if `Q7` says a program build may read
+headers while it still parses every body.  The measured cost says it would not pay — the
+bodies are 95 % of a used file — so the plan does not count on it.
+
+## Open design questions
+
+1. **`Q1` — where a header lives.**  The freshness test needs one header for one source at a
+   place both name: beside the source (`<file>.loft` → a sibling), or under the program's
+   `.loft/cache/` by the source's path.  Beside the source is found by any program that uses
+   the file, from any directory; it also puts a built file in the source tree, to be ignored
+   by git and by packaging.  A library installed read-only needs the cache place either way.
+2. **`Q2` — how a unit names a type.**  A constant the owning unit defines and others read
+   (`extern const`), or a number fixed by the type's key.  The first costs a load where there
+   was a literal, in the development build only.  Probe both on the probe program.
+3. **`Q3` — two files that use each other.**  Today a type crosses by adoption of a
+   forward-reference stub ([PACKAGES.md](../../PACKAGES.md)), which the docs say not to build
+   on.  Either the group compiles as one file with one header, or the per-file build refuses
+   it.  Count the cycles in loft's own tree and the libraries first.
+4. **`Q4` — the facts a caller reads, in full.**  Known: the return type's dependencies,
+   result-not-null, result-is-a-reference and its two kinds, the alias fact, purity,
+   null-safety, the hidden buffer parameters, which parameters a function writes through
+   (a fixpoint over the call graph today, `parser/closures.rs`), and the class of the result's
+   ownership (`use_analysis.rs`).  Some are stored in the image, some are derived from the
+   callee's body when asked.  Each becomes a field, written once when its file is compiled.
+   The list is closed by `P3b`'s cells, not by reading.
+5. **`Q5` — a generic's body.**  Instantiation clones the stored body today.  The header
+   holds it, as a C++ header holds a template; the alternative, the source span parsed again
+   at the first instantiation, keeps the header free of bodies and costs a second parser entry.
+6. **`Q6` — the command.**  What a user types to compile one file, and whether the program
+   build under the development tier becomes the walk over files by default or stays behind
+   `LOFT_C_UNITS`.
+7. **`Q7` — is a header of use to the whole-program build.**  See § Phase ordering.
+8. **`Q8` — the hot runtime in every unit.**  About 0.2 s of each unit's compile; a
+   precompiled header is the C answer.  Measure before deciding.
+9. **`Q9` — the declaration scan.**  A parser entry that reads a file's declarations and
+   steps over its bodies, or the first pass run with bodies skipped.  And which of `Q4`'s
+   facts can become declared, or be derived from the signature, so that fewer wait for step 3.
+10. **`Q10` — a definition's identifier.**  Its identity is its key TEXT: the file — its
+    package and its path inside the package, never an absolute path — its parent where it
+    has one, and its name ([probe.md](probe.md#does-a-definition-have-a-name-that-no-other-file-moves)).
+    A name therefore need not be unique outside its file.  A 64-bit hash of the key is
+    carried beside it as the fast way to FIND it, the way a hash table uses one: a lookup
+    that hits compares the text, so two keys with one hash cost a second compare and can
+    never be taken for each other.  That is what makes 64 bits enough — nothing rests on the
+    hash being unique.  Where a fixed-width number must stand alone (none is known yet: a C
+    symbol is text, a header's own records hold local numbers), the same compare at the load
+    turns a shared hash into a refusal that names both keys.
+    A second hash, of the declaration as the header holds it with other definitions written
+    as their keys, is the definition's SHAPE.  A user records the shape of each definition it
+    names, so a function added to a file reaches no user that does not call it — finer than a
+    stamp over the whole header.  One hash for both would give a definition a new identity at
+    every edit.
+    Inside the compiler a definition keeps its dense number: the key is looked up once for
+    each outside name a header holds.
+
+## Cross-arc dependencies
+
+- **@PLN229** — the split build (`src/c/units.rs`, `c_driver::split_build`) is what P1, P2 and
+  P4 change; its guards are the ones extended.
+- **@PLN91, @PLN242** — every change is also made in loft-in-loft.  The header's schema is in
+  `lib/loft_ir`, so the self-hosted front end reads and writes the same record; the
+  self-hosted compiler is the large program P4 is checked on.
+- **@PLN203, @PLN201** — the C backend's tiers.  This plan is the semantics tier's; the ship
+  tier is untouched.
+- **`@C70`** — reopened by P3a, on its own terms.
+- **loft#925's shared library base** (`seed_from`, `preloaded_uses`) — the whole-prefix answer
+  to the same cost for test files.  It stays; a header makes the group of one cheap too.
+
+## Documentation
+
+- `C_BACKEND.md` § The split build — what a unit holds (P1, P2), then the per-file build.
+- `STARTUP_CACHE.md` — the header beside the two images: what it holds, its key, its off
+  switch.
+- `DESIGN_DECISIONS_PLATFORM.md` `@C70` — the decision as P3a leaves it, its guard and sites;
+  `python3 scripts/decisions.py sync`.
+- `NATIVE.md` § Optimisation tiers — the development build compiles per file.
+- `COMMANDS.md`, `loft --help` — the command of `Q6`.
+- `BOTH_BACKEND_SWITCHES.md` or `NATIVE_SWITCHES.md` — the switch that turns headers off, the
+  first bisect step.
+- `PACKAGES.md` — files that use each other, as `Q3` rules.
+- `CHANGELOG.md`; `CHANGELOG_TECHNICAL.md` for the format.
+- `lib/loft_ir` — the schema's new record, and its README.
+- The feature catalogue: a `kind:infra` issue for the per-file build.
+
+## See also
+
+- [design.md](design.md) — the steps, the quick path first, and the self-hosted elaborator's costs.
+- [probe.md](probe.md) — the measurements.
+- [C_BACKEND.md § The split build](../../C_BACKEND.md#the-split-build-one-unit-per-source-file-opt-in).
+- [STARTUP_CACHE.md](../../STARTUP_CACHE.md) — the image format the header reuses.
+- [229-c-release-size.md](../229-c-release-size.md) — the size of a large program's units.
+- [loft-lang/plans#249](https://github.com/loft-lang/plans/issues/249).

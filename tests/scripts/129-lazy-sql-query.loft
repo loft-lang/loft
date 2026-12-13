@@ -17,7 +17,7 @@ fn main() {
   if target == "" { return }
 
   people: hash<SqLiked[id]> = [];
-  store_bind_lazy(people, target);
+  _ = store_bind_lazy(people, target);
 
   // One record arrives by KEY first, so the query below meets one it has seen.
   g = &people[42];

@@ -9,7 +9,7 @@ Ruling `Q5` of [the validation pass](validation.md#rulings-the-owner-makes): whi
 must come through the formatter unchanged?  To answer it the rulings made so far (`Q1`–`Q4`)
 were put into one variant of the formatter and run over every file of the code that is not
 a test (352 files) and every tenth test program (102).  `D4` is not in the variant.
-Measured on the build of commit `2ad4dc439`.
+Measured on the build of commit `5dc5ddbcf`.
 
 ## What the four rulings do together
 

@@ -414,6 +414,7 @@ static loft_ref *loft_keyed_refs(loft_cx *cx, loft_ref c, int kind, const loft_k
         out[i].store_nr = c.store_nr;
         out[i].rec = recs[i];
         out[i].pos = 8;
+        out[i].pad_ = 0;
     }
     free(recs);
     *n = count;

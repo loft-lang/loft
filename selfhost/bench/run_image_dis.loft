@@ -26,6 +26,7 @@ fn main() {
   d = (a[1] ?? "0") as integer ?? 0;
   pc = r.starts[d] ?? 0;
   till = r.starts[d + 1] ?? 0;
+  #ends "inherited"
   while pc < till {
     at = pc;
     op = r.code[pc] ?? 0;

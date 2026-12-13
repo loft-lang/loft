@@ -151,6 +151,7 @@ fn hot_helpers(x: Cx, candidates: vector<integer>) -> vector<boolean> {
     }
   }
   seen: vector<boolean> = [for _ in 0..count { false }];
+  #ends "inherited"
   while len(work) > 0 {
     f = work[len(work) - 1]!;
     work = work[0..len(work) - 1];
@@ -257,7 +258,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   }
   head = if foreign { "#define LOFT_FOREIGN 1\n" } else { "" };
   if fold {
-    cgen_unicode::unicode_case(x, false);
+    _ = cgen_unicode::unicode_case(x, false);
     head += "#define LOFT_PATH_FOLD 1\n";
   }
   frame_defs = "";
@@ -457,6 +458,7 @@ pub fn assemble_roots(b: ir::Bundle, roots_in: vector<integer>, head: text, name
   }
   // The twins the bodies asked for, and the ones those ask for in turn (`write_twins`).
   done = 0;
+  #ends "inherited"
   while done < len(x.twins) {
     why = write_one(x, cgen_names::copy_twin(x.twins[done]!), pieces, candidates);
     if why != "" {
@@ -648,6 +650,7 @@ fn reflect_table(b: ir::Bundle) -> text {
       efields = types::record_fields(ts, elem!);
       whole = true;
       ki2 = 0;
+      #ends "inherited"
       while ki2 + 1 < len(keys) {
         if efields[keys[ki2] ?? -1] == null {
           whole = false;
@@ -657,6 +660,7 @@ fn reflect_table(b: ir::Bundle) -> text {
       if whole {
         k_items: vector<text> = [];
         ki2 = 0;
+        #ends "inherited"
         while ki2 + 1 < len(keys) {
           ef = efields[keys[ki2]!]!;
           k_items += ["{{ {cgen::c_string(ef.name)}, {ef.position}, {keys[ki2 + 1]!} }}"];

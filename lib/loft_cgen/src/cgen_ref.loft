@@ -891,6 +891,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     vpos = -1;
     keyed: vector<integer> = [];
     k = 0;
+    #ends "inherited"
     while k + 1 < len(members) {
       if vpos < 0 && members[k + 1]! == tp {
         vpos = members[k]!;
@@ -1818,7 +1819,7 @@ pub fn show_top_call(x: Cx, w: W, tp: integer, s: text, r: text, fmt: text) -> t
 // `Cx::default_is_zero` as the writer asks it: the default image is registered for the unit
 // (`default_image`), whether or not the unit then names it.
 fn default_is_zero_registered(x: Cx, tp: integer) -> boolean {
-  cgen_tables::default_name(x, tp);
+  _ = cgen_tables::default_name(x, tp);
   default_is_zero(x.b, tp)
 }
 
@@ -2781,6 +2782,7 @@ pub fn member_text(x: Cx, pos: integer, tp: integer) -> text {
 fn member_rows(x: Cx, w: W, members: vector<integer>) -> text {
   rows: vector<text> = [];
   k = 0;
+  #ends "inherited"
   while k + 1 < len(members) {
     row = member_row(x, w, members[k]!, members[k + 1]!);
     if w.why != "" {
@@ -2845,6 +2847,7 @@ pub fn group_release(x: Cx, members: vector<integer>) -> vector<integer> {
   nullable = 0;
   elem = 65535;
   k = 0;
+  #ends "inherited"
   while k + 1 < len(members) {
     tp = members[k + 1]!;
     elem = content_of(x.b, tp);

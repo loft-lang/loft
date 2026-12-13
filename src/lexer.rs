@@ -922,7 +922,7 @@ impl Default for Lexer {
 /// The closest existing sibling of `path` — a `.loft` file in the same directory
 /// whose name is within the shared edit-distance cap, turning a mistyped path
 /// into a suggestion rather than a dead end.
-fn suggest_sibling_file(path: &str) -> Option<String> {
+pub fn suggest_sibling_file(path: &str) -> Option<String> {
     let p = crate::file_access::PathText::host(path);
     let want = p.file_name()?;
     // An empty parent renders as `.`, the current directory.

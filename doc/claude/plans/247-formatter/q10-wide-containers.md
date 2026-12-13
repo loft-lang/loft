@@ -10,7 +10,7 @@ a parameter list, a struct literal or a vector does not fit the line, are its el
 written one per line, or packed in rows to the width?  A vector of scalars is packed
 already.  The alternatives were built on the variant that holds the rulings `Q1`–`Q4` and
 run on every fourth file of the code that is not a test (88 files, 81,711 lines, 3,158 of
-them wider than 100 columns).  Measured on the build of commit `2ad4dc439`.
+them wider than 100 columns).  Measured on the build of commit `5dc5ddbcf`.
 
 ## The alternatives
 

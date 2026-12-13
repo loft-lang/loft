@@ -328,7 +328,8 @@ floats — `mesh3d` alone compiles, and the same function in a program of its ow
 which as a dependency it may.
 
 **The self-host's census** (`selfhost/src/vp_census.loft`, `el_vp_census.loft`) agrees with
-Rust's on 86 of the probe cells' 95 lines, by kind, function, name and line.  The rest: the
+Rust's on 88 of the probe cells' 97 lines, by kind, function, name and line; a written text
+parameter and a tuple member are reported as Rust reports them.  The rest: the
 `amp-same` kinds have no site in the self-host, which has neither `slow-reference-parameter`
 nor the *"never modified"* refusal; `f07` is refused there before the census point (a lambda
 writing a captured parameter of its function); and `disturbed-write` follows a difference in

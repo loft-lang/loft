@@ -40,7 +40,7 @@
   <span class="st">"{host}:{port}:{tls}"</span>
 }</code></pre>
 <h2 id="reference-parameters-and-defaults">Reference Parameters and Defaults</h2>
-<p>A function with no <code>-&gt; type</code> is called for its side effects, not its result. Adding <code>&amp;</code> before a parameter type makes it a reference: the function receives a direct link to the caller's variable and can read or write it. Without <code>&amp;</code>, a number, boolean or text is copied in, so reassigning it inside the function stays local. A struct or vector parameter still shares its contents with the caller: a field or element write inside the function reaches the caller too. Default values (written <code>= value</code> after the type) are substituted when the caller omits that argument.</p>
+<p>A function with no <code>-&gt; type</code> is called for its side effects, not its result. Adding <code>&amp;</code> before a parameter type makes it a reference: the function receives a direct link to the caller's variable and can read or write it. Without <code>&amp;</code>, a number, boolean or text is copied in, so a change inside the function (<code>n += 1</code>) stays local. A struct or vector parameter still shares its contents with the caller: a field or element write inside the function reaches the caller too. No parameter is the target of <code>=</code>: a new value gets a name of its own (<code>next = …</code>), or the parameter is declared <code>&amp;</code> to replace the caller's value. Default values (written <code>= value</code> after the type) are substituted when the caller omits that argument.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">add</span>(a:  &amp; <span class="ty"><a href="stdlib-types.html">integer</a></span>, b: <span class="ty"><a href="stdlib-types.html">integer</a></span>, c: <span class="ty"><a href="stdlib-types.html">integer</a></span> = <span class="nm">0</span>) {
   a += b + c;
 }</code></pre>
@@ -56,7 +56,7 @@
   <span class="st">"positive"</span>
 }</code></pre>
 <h2 id="const-and-reference-parameters">Const and Reference Parameters</h2>
-<p>Write <code>const</code> with the TYPE, not before the name — <code>fn f(s: const text)</code>, not <code>fn f(const s: text)</code>, which does not parse. <code>p: const T</code> freezes the VALUE so mutating its contents (<code>v += [1]</code>, <code>v[0] = 9</code>, <code>c.field = 1</code>, <code>s += "!"</code>) or assigning a scalar (<code>n = 2</code>) is a compile error ("Cannot modify const parameter"). Re-pointing the local parameter name (<code>s = "other"</code>, <code>v = [7, 8]</code>) only rebinds the callee's local slot without changing the frozen value or reaching the caller (a plain <code>text</code> parameter never writes through to the caller anyway). <code>&amp;</code> is the opposite promise: "this function will modify the caller's variable." Declaring <code>&amp;</code> without actually writing to the parameter is also a compile error ("Parameter <code>a</code> has &amp; but is never modified; remove the &amp;").</p>
+<p>Write <code>const</code> with the TYPE, not before the name — <code>fn f(s: const text)</code>, not <code>fn f(const s: text)</code>, which does not parse. <code>p: const T</code> freezes the VALUE so mutating its contents (<code>v += [1]</code>, <code>v[0] = 9</code>, <code>c.field = 1</code>, <code>s += "!"</code>, <code>n += 1</code>) is a compile error ("Cannot modify const parameter"). Assigning it (<code>s = "other"</code>) is refused as for every parameter ("is a <code>const</code> parameter and is not assigned"). <code>&amp;</code> is the opposite promise: "this function will modify the caller's variable." Declaring <code>&amp;</code> without actually writing to the parameter is also a compile error ("Parameter <code>a</code> has &amp; but is never modified; remove the &amp;").</p>
 <p>Put <code>const</code> on parameters whose contents could otherwise be mutated in place (a vector, struct, or text). On an unmodified primitive such as <code>integer</code>, <code>const</code> emits <code>warning[needless-const-parameter]</code>, because a plain <code>integer</code> parameter is already an independent copy.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">shout</span>(s: const <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   s + <span class="st">"!"</span>
@@ -194,9 +194,11 @@ fn connect(host: text, port: integer = 8080, tls: boolean = true) -&gt; text {
 // A function with no '-&gt; type' is called for its side effects, not its result.
 // Adding '&amp;' before a parameter type makes it a reference: the function receives a
 // direct link to the caller's variable and can read or write it.
-// Without '&amp;', a number, boolean or text is copied in, so reassigning it inside the
-// function stays local. A struct or vector parameter still shares its contents with
+// Without '&amp;', a number, boolean or text is copied in, so a change inside the function
+// ('n += 1') stays local. A struct or vector parameter still shares its contents with
 // the caller: a field or element write inside the function reaches the caller too.
+// No parameter is the target of '=': a new value gets a name of its own ('next = …'),
+// or the parameter is declared '&amp;' to replace the caller's value.
 // Default values (written '= value' after the type) are substituted when the caller
 // omits that argument.
 
@@ -225,11 +227,9 @@ fn classify(n: integer) -&gt; text {
 // ## Const and Reference Parameters
 // Write 'const' with the TYPE, not before the name — 'fn f(s: const text)', not
 // 'fn f(const s: text)', which does not parse. 'p: const T' freezes the VALUE so
-// mutating its contents ('v += [1]', 'v[0] = 9', 'c.field = 1', 's += "!"') or
-// assigning a scalar ('n = 2') is a compile error ("Cannot modify const parameter").
-// Re-pointing the local parameter name ('s = "other"', 'v = [7, 8]') only rebinds
-// the callee's local slot without changing the frozen value or reaching the caller
-// (a plain 'text' parameter never writes through to the caller anyway).
+// mutating its contents ('v += [1]', 'v[0] = 9', 'c.field = 1', 's += "!"', 'n += 1')
+// is a compile error ("Cannot modify const parameter"). Assigning it ('s = "other"')
+// is refused as for every parameter ("is a `const` parameter and is not assigned").
 // '&amp;' is the opposite promise: "this function will modify the caller's variable."
 // Declaring '&amp;' without actually writing to the parameter is also a compile error
 // ("Parameter 'a' has &amp; but is never modified; remove the &amp;").

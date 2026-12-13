@@ -9,7 +9,7 @@ Ruling `Q2` of [the validation pass](validation.md#rulings-the-owner-makes): are
 variants of an enum definition written one per line, packed to the width, or on one line
 when they fit?  Each alternative was built as a variant of the formatter and run over every
 file that defines an enum (185 files, 254 definitions), and each premise was probed.
-Measured on the build of commit `2ad4dc439`.
+Measured on the build of commit `5dc5ddbcf`.
 
 ## The alternatives
 

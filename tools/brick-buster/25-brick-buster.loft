@@ -873,7 +873,8 @@ fn main() {
         if br_score > br_highscore {
           br_highscore = br_score;
           br_hs_out = file(HIGHSCORE_PATH);
-          br_hs_out.write("{br_highscore}");
+          // Best effort: a high score that cannot be saved does not stop the game.
+          _ = br_hs_out.write("{br_highscore}");
         }
       }
     }

@@ -32,9 +32,3 @@ name stands for, key fields kept (`compound_into_place`, `copy_keeping_keys`).  
 bisect step for a compound write through a shared name that the caller does not see, a keyed
 element filed under its old key, or a leaked answer.  `own_sweep.py --cell` reads CAUGHT on
 the cells that carry `@catches: LOFT_NO_VP_COMPOUND_PLACE`.
-
-**`LOFT_NO_VP_PARAM_ASSIGN=1`** (`@FR-F-ParamNoAssign`, parse time) admits `=` on a parameter
-that is not `&` again, lowered as a local rebind of the parameter (`(F-ParamRebind)`'s former
-reading).  With it off `p = e` is refused, the message naming a name of its own or `&`.  The
-first bisect step for a program the refusal stopped; the switch and the rebind lowering go
-together once the refusal has held a release.

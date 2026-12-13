@@ -169,7 +169,7 @@ pub fn parse_sandbox_config(content: text) -> SandboxConfig {
     if line.size() >= 2 && line.starts_with("[") && line.ends_with("]") {
       section = line[1..line.size() - 1].trim();
       if section.starts_with("profile.") {
-        ensure_profile(cfg, section[8..section.size()]);
+        _ = ensure_profile(cfg, section[8..section.size()]);
       }
       continue;
     }

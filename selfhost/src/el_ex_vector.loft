@@ -816,7 +816,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     el_vars::set_defined(vars, se);
     // (`materialize_iterator` adds `db` to `v`'s own type: pass 2 stripped a bound local's
     // pass-1 element borrows, while a pass-2 `__iter_vec` temp keeps its element's borrow.)
-    vin = if starts_with(el_vars::label(vars, v), "___iter_vec_") || starts_with(el_vars::label(vars, v), "___p287_tmp_") { viewed } else { el_types::without_deps(elem) };
+    vin = if starts_with(el_vars::label(vars, v), "___iter_vec_") || starts_with(el_vars::label(vars, v), "___p287_tmp_") || starts_with(el_vars::label(vars, v), "___slice_tmp_") { viewed } else { el_types::without_deps(elem) };
     vbt: ir::TypeT = ir::TyVector { inner: vin, dep: [db] };
     el_vars::set_var_type(vars, v, if nflag >= 0 { ir::TyOptional { inner: vbt } } else { vbt });
     // (A text element's temp keeps the type it was minted with — the placeholder, or a pass-1
@@ -2284,7 +2284,7 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
       fpr = place_root(e, first);
       return ex(ir::NdNull, ir::TyRewritten { inner: if fpr >= 0 { el_types::with_deps(vt, [fpr]) } else { vt } });
     }
-    el_vars::create_unique(vars, "vec", vt);
+    _ = el_vars::create_unique(vars, "vec", vt);
     return ex(ir::NdNull, vt);
   }
   rows = vector_rows(e, elm, 0, true);

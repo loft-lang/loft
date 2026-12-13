@@ -93,7 +93,7 @@ fn pe_typed_fn(t: PEEType) {}
 // @EXPECT_ERROR: expected PENext, got PEEType on argument 1 of call to pe_next_fn
 #test
 fn test_mixed_enums() {
-  pe_next_fn(PEEType.PEVal);
+  _ = pe_next_fn(PEEType.PEVal);
 }
 fn pe_next_fn(v: PENext) -> PENext {
   v

@@ -5,8 +5,8 @@
 #cwd
 struct P { x: integer, y: integer }
 fn main() {
-  { f = file("p3b.bin"); f#format = LittleEndian; f.set_file_size(0); p = P{x:7,y:8}; f += p; f.sync(); }
+  { f = file("p3b.bin"); f#format = LittleEndian; _ = f.set_file_size(0); p = P{x:7,y:8}; f += p; _ = f.sync(); }
   for i in 0..5 { { f = file("p3b.bin"); f#format = LittleEndian; q = f#read as P; assert(q.x == 7, "rt"); } }
-  delete("p3b.bin");
+  _ = delete("p3b.bin");
   println("done");
 }

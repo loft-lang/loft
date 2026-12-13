@@ -762,12 +762,17 @@ fn serve_game_debug_control_end_to_end() {
     );
     assert!(ws_recv(&mut ws).contains("\"ok\":true"), "launch ok");
     // Scrape the port announcement from the streamed output (the page's move).
+    // The game compiles before it announces: on a shared runner that takes longer, so the wait
+    // is a deadline `vm_deadline` stretches, not a count of polls.
     let mut announced = false;
-    for i in 0..100 {
+    let by = vm_deadline(10);
+    let mut i = 0;
+    while Instant::now() < by {
         std::thread::sleep(Duration::from_millis(100));
+        i += 1;
         ws_send(
             ws.get_ref(),
-            &format!("{{\"id\":{},\"req\":\"gameStatus\"}}", 10 + i),
+            &format!("{{\"id\":{},\"req\":\"gameStatus\"}}", 1000 + i),
         );
         let r = ws_recv(&mut ws);
         if r.contains(&format!("listening on ws://0.0.0.0:{game_port}/")) {

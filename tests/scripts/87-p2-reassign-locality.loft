@@ -108,7 +108,7 @@ fn main() {
   m = Obj { x: 1 }; o_multi(m);
   assert(m.x == 1, "repeated rebind is local (no leak)");
 
-  f = Obj { x: 1 }; o_field_then(f);
+  f = Obj { x: 1 }; _ = o_field_then(f);
   assert(f.x == 5, "field write propagates, later rebind is local");
 
   vr = [1, 2, 3]; v_rebind(vr);

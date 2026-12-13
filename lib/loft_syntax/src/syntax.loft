@@ -1203,15 +1203,18 @@ fn void_if_ahead(p: Syntax) -> integer? {
   if !(p.src[i] is KwIf) {
     return null;
   }
+  #ends "inherited"
   while i < len(p.src) && p.src[i] is KwIf {
     // (The condition: up to the `{` at bracket depth 0, skipping any capture / literal `{ … }`
     // followed by `{`, `|` or another condition operator.)
     i += 1;
     depth = 0;
+    #ends "inherited"
     while i < len(p.src) {
       if depth == 0 && p.src[i] is LBrace {
         bd0 = 0;
         k = i;
+        #ends "inherited"
         while k < len(p.src) {
           if p.src[k] is LBrace {
             bd0 += 1;
@@ -1259,6 +1262,7 @@ fn void_if_ahead(p: Syntax) -> integer? {
 fn void_block_end(p: Syntax, i: integer) -> integer {
   bd = 0;
   j = i;
+  #ends "inherited"
   while j < len(p.src) {
     if p.src[j] is LBrace {
       bd += 1;
@@ -1282,6 +1286,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
   i = p.pos + 1;
   // (The subject: up to the `{` at depth 0 that opens the arms.)
   depth = 0;
+  #ends "inherited"
   while i < len(p.src) && !(depth == 0 && p.src[i] is LBrace) {
     if p.src[i] is LParen || p.src[i] is LBracket {
       depth += 1;
@@ -1296,6 +1301,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
   i += 1;
   arms = 0;
   depth = 0;
+  #ends "inherited"
   while i < len(p.src) {
     t = p.src[i];
     if depth == 0 && t is RBrace {
@@ -1308,6 +1314,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
       // The arm's block: its matching `}`.
       j = i + 1;
       bd = 0;
+      #ends "inherited"
       while j < len(p.src) {
         if p.src[j] is LBrace {
           bd += 1;
@@ -1343,6 +1350,7 @@ fn void_ahead(p: Syntax) -> integer? {
   }
   depth = 0;
   i = p.pos;
+  #ends "inherited"
   while i < len(p.src) {
     if p.src[i] is LBrace {
       depth += 1;
@@ -2268,7 +2276,7 @@ fn string_hole(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, (sp: spec)?, (r: hole_close)?] => {
-      add(p, SText { at: at, s: s });
+      _ = add(p, SText { at: at, s: s });
       // The spec's tokens end before the `}` — or before the string's next segment when the
       // lexer read the `}` as part of it (`{p:j}`).
       end = if r == null { p.pos } else { p.pos - 1 };

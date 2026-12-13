@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: a `#c` binding has no body — the C symbol is the function; for a C version of a loft body, which the C backend calls instead, write `#c_twin`

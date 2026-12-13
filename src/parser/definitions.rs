@@ -4116,9 +4116,6 @@ impl Parser {
                 // before that ownership existed (loft#1867).
             }
             self.vars.mark_declared_parameters(&self.data, self.context);
-            if !self.first_pass {
-                self.vars.seed_incoming_writes(&self.data, self.context);
-            }
             let errors_before_body = self.lexer.diagnostics().error_count();
             self.parse_code();
             // A routine's length, from its `fn` line to the line of the `}` that ends its body.
@@ -8679,9 +8676,6 @@ impl Parser {
             self.flip_scalars_to_box_types();
         }
         self.vars.mark_declared_parameters(&self.data, tmpl_nr);
-        if !self.first_pass {
-            self.vars.seed_incoming_writes(&self.data, tmpl_nr);
-        }
         let errors_before_body = self.lexer.diagnostics().error_count();
         self.parse_code();
         self.refuse_too_many_variables();

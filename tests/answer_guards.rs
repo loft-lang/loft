@@ -208,52 +208,6 @@ fn a_read_of_a_call_over_a_live_buffer_frees_nothing() {
     );
 }
 
-#[test]
-fn a_rebound_parameters_store_is_owned_by_its_witness() {
-    // `=` on a parameter is refused (`@FR-F-ParamNoAssign`); the rebind lowering this pins is
-    // reached under `LOFT_NO_VP_PARAM_ASSIGN=1`, from the file kept for it.
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/239-a-rebound-parameter-owns-its-store.loft");
-    let admitted = ("LOFT_NO_VP_PARAM_ASSIGN", "1");
-    let guard = "OpFreeRefIfDistinct(c(0), __ref_2(1));";
-    let kept = introspect_path(&file, &[admitted, ("LOFT_NO_PARAM_REBIND_OWNER", "1")]);
-    let r2_kept = ir_section(&kept, "n_r2");
-    assert!(
-        r2_kept.contains("OpPutRef(__ref_2(1), c(0));") && r2_kept.contains(guard),
-        "r2 IR under the switch: the entry witness and its guards\n{r2_kept}"
-    );
-    let on = introspect_path(&file, &[admitted]);
-    let r2 = ir_section(&on, "n_r2");
-    assert!(
-        !r2.contains("OpFreeRefIfDistinct"),
-        "r2 IR: no guard is left\n{r2}"
-    );
-    let put = "OpPutRef(__ref_2(1), c(0));";
-    let between = r2
-        .split_once("c(0):ref(Canvas) = n_lit(")
-        .and_then(|(_, after)| after.split_once(put))
-        .map(|(mid, _)| mid);
-    assert!(
-        r2.matches(put).count() == 1 && between.is_some_and(|m| !m.contains("OpFreeRef")),
-        "r2 IR: the witness is set once, after the rebind and before any release\n{r2}"
-    );
-    assert!(
-        r2.matches("OpFreeRef(__ref_2(1));").count() == 2,
-        "r2 IR: the rebind's and the exit's release are plain frees of the witness\n{r2}"
-    );
-    let k1 = ir_section(&on, "n_k1");
-    assert!(
-        !k1.contains("OpFreeRefIfDistinct") && k1.matches("OpFreeRef(__ref_1(1));").count() == 2,
-        "k1 IR: a rebind to another parameter is a copy (`@C181`), so its witness owns it\n{k1}"
-    );
-    let k3 = ir_section(&on, "n_k3");
-    assert!(
-        k3.contains("OpPutRef(__ref_2(1), c(0));")
-            && k3.contains("OpFreeRefIfDistinct(c(0), __ref_2(1));"),
-        "k3 IR: a returned parameter keeps the entry witness and its guards\n{k3}"
-    );
-}
-
 /// The byte code of one function.
 fn byte_code<'a>(listing: &'a str, name: &str) -> &'a str {
     let start = listing

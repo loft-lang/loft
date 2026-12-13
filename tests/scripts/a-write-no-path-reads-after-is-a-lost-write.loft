@@ -34,6 +34,7 @@ fn size(t: Tree?) -> integer {
 // @EXPECT_WARNING: 'cu_c' holds a COPY, and nothing reads it after this write
 fn cursor(t: Tree, k: integer) {
   cu_c: Tree? = t;
+  #ends "inherited"
   while cu_c != null {
     if k < cu_c.k {
       if cu_c.left == null { cu_c.left = leaf(k); return; }
@@ -74,6 +75,7 @@ fn vector_copy(s: S) -> integer {
 
 fn linked(t: Tree, k: integer) {
   lk_c = &t;
+  #ends "inherited"
   while true {
     if k < lk_c.k {
       if lk_c.left == null { lk_c.left = leaf(k); return; }
@@ -85,7 +87,7 @@ fn linked(t: Tree, k: integer) {
   }
 }
 fn read_back(t: Tree) -> integer { ra_c = t; ra_c.k = 5; ra_c.k }
-fn loop_head(t: Tree) -> integer { lh_c = t; while lh_c.k < 10 { lh_c.k += 1; } t.k }
+fn loop_head(t: Tree) -> integer { lh_c = t; #ends "inherited" while lh_c.k < 10 { lh_c.k += 1; } t.k }
 fn returned(t: Tree) -> Tree { rt_c = t; if rt_c.k > 0 { rt_c.k = 9; } rt_c }
 fn passed(t: Tree) -> integer { ps_c = t; if ps_c.k > 0 { ps_c.k = 7; } key_of(ps_c) }
 fn read_after_break(t: Tree) -> integer {

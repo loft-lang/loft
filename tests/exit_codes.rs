@@ -1525,7 +1525,7 @@ fn a_compile_error_still_exits_nonzero_through_a_closed_pipe() {
     let status = run_with_merged_pipe(&script, &dir, 1);
     assert_eq!(
         status.code(),
-        Some(1),
+        Some(loft::exit_code::REFUSED),
         "a program that does not compile still fails, whatever the reader did; got {status:?}"
     );
     let _ = fa::remove_dir_all(&dir);
@@ -2145,7 +2145,11 @@ fn ship_builds_the_program_and_is_refused_where_nothing_is_built() {
         assert!(stderr.contains(why), "{args:?} names why: {stderr}");
     }
     let old = run(&["--native-release"]);
-    assert_eq!(old.status.code(), Some(1), "--native-release is unknown");
+    assert_eq!(
+        old.status.code(),
+        Some(loft::exit_code::USAGE),
+        "--native-release is unknown"
+    );
     assert!(
         String::from_utf8_lossy(&old.stdout).contains("unknown option: --native-release"),
         "{}",
@@ -2223,4 +2227,216 @@ fn batch_flags_without_source_file_exit_two_instead_of_repl() {
         );
     }
     let _ = fa::remove_dir_all(&dir);
+}
+
+/// @C200 — the exit code says which phase stopped the run: 0 ran and held, 1 ran and failed, 2 a
+/// command line that names nothing to run, 3 refused before anything ran, 4 refused only by
+/// denied warnings.  A run with several outcomes exits with the highest-ranked one (a refused
+/// file over a failed one), as `loft::exit_code::worst` ranks them.  Axes: the phase (parse
+/// error, type error, assertion, clean), the backend (interpreter, C), the command (`run`,
+/// `--check`, `--tests`), one outcome or two in one run, and warnings denied or not.
+/// @falsified-at: b39c597468 — by hand on that build: a parse error, a type error and a refused
+/// test file exited 1, an unknown option 1, a missing program file 1.
+#[test]
+fn the_exit_code_names_the_phase_that_stopped_the_run() {
+    let dir = std::env::temp_dir().join(format!("loft_exit_phase_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("temp dir");
+    let src = |rel: &str, body: &str| {
+        let p = dir.join(rel);
+        if let Some(parent) = p.parent() {
+            fa::create_dir_all(parent).expect("dir");
+        }
+        fa::write(&p, body).expect("write");
+        p
+    };
+    let parse = src("parse.loft", "fn main() { x = ; }\n");
+    let typed = src("typed.loft", "fn main() { a: integer = \"t\"; }\n");
+    let assert = src("assert.loft", "fn main() { assert(false, \"boom\"); }\n");
+    let clean = src("clean.loft", "fn main() { println(\"hi\"); }\n");
+    let warn = src(
+        "warn.loft",
+        "fn f(x: integer) -> integer { y = 3; x }\nfn main() { println(\"{f(1)}\"); }\n",
+    );
+    src(
+        "mixed/fail.loft",
+        "#test\nfn test_a() { assert(false, \"x\"); }\n",
+    );
+    src("mixed/refused.loft", "#test\nfn test_b() { x = ; }\n");
+    src(
+        "failing/fail.loft",
+        "#test\nfn test_a() { assert(false, \"x\"); }\n",
+    );
+    src(
+        "warned/w.loft",
+        "#test\nfn test_ok() { y = 3; assert(true, \"x\"); }\n",
+    );
+    let code = |args: &[&std::ffi::OsStr], deny: bool| -> Option<i32> {
+        let mut cmd = loft::platform::process::harness_command(loft_bin());
+        cmd.args(args)
+            .env("LOFT_TIMEOUT", "120")
+            .env_remove("LOFT_DENY_WARNINGS")
+            .current_dir(&dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if deny {
+            cmd.env("LOFT_DENY_WARNINGS", "1");
+        }
+        cmd.status().expect("failed to invoke loft binary").code()
+    };
+    let os = |s: &str| std::ffi::OsString::from(s);
+    for backend in ["--interpret", "--native"] {
+        for (file, want) in [(&parse, 3), (&typed, 3), (&assert, 1), (&clean, 0)] {
+            assert_eq!(
+                code(&[os(backend).as_os_str(), file.as_os_str()], false),
+                Some(want),
+                "{backend} {}",
+                file.display()
+            );
+        }
+    }
+    let check = os("--check");
+    assert_eq!(
+        code(&[&check, warn.as_os_str()], true),
+        Some(4),
+        "--check, warnings denied"
+    );
+    assert_eq!(
+        code(&[&check, warn.as_os_str()], false),
+        Some(0),
+        "--check, warnings allowed"
+    );
+    assert_eq!(
+        code(&[&check, parse.as_os_str()], false),
+        Some(3),
+        "--check, refused"
+    );
+    let tests = os("--tests");
+    let run_dir = |d: &str, deny: bool| code(&[&tests, dir.join(d).as_os_str()], deny);
+    assert_eq!(
+        run_dir("mixed", false),
+        Some(3),
+        "a refused file outranks a failed one"
+    );
+    assert_eq!(run_dir("failing", false), Some(1), "a failed test");
+    assert_eq!(
+        run_dir("warned", true),
+        Some(4),
+        "a test file refused by denied warnings"
+    );
+    assert_eq!(
+        run_dir("warned", false),
+        Some(0),
+        "the same file, warnings allowed"
+    );
+    assert_eq!(
+        run_dir("no_such_dir", false),
+        Some(2),
+        "a tests path that is not there"
+    );
+    assert_eq!(
+        code(&[os("--no-such-option").as_os_str()], false),
+        Some(2),
+        "unknown option"
+    );
+    assert_eq!(
+        code(&[os("no_such_program.loft").as_os_str()], false),
+        Some(2),
+        "missing program"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-E-Report` — a site whose null nothing reads compiles to the plain operator and a
+/// guarded one (the operand of `??`, a value a null test follows) to its `Nullable` twin.  The
+/// listing (`tools/analyze/listing.loft`, @PLN248) reads that from the compiled program: it
+/// names each unguarded divide, remainder, index read and add or multiply, and no guarded one.
+/// What it names is held against the run: every position `--dev-soft-halt` reports for the
+/// program is a line of the listing, so a site that faults is never one the listing left out.
+///
+/// @falsified-at: 3ec3271fa with the twin test turned round (a site is a call of the
+/// `Nullable` operator): the listing names lines 6, 7 and 10 and none of the five.
+#[test]
+fn the_listing_names_every_unguarded_site_and_no_guarded_one() {
+    let tmp = std::env::temp_dir().join(format!("loft_listing_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tmp);
+    fa::create_dir_all(&tmp).expect("dir");
+    let prog = tmp.join("sites.loft");
+    let image = tmp.join("sites.store");
+    fa::write(
+        &prog,
+        "fn main(args: vector<text>) {\n  a = len(args) + 7;\n  b = len(args);\n  \
+         v = [1, 2, 3];\n  q1 = a / b;\n  q2 = a / b ?? 0;\n  q3 = a / b;\n  \
+         if q3 == null { q3 = 0; }\n  r1 = v[a];\n  r2 = v[a] ?? 0;\n  m = a % b;\n  \
+         p = a * 3;\n  println(\"{q1} {q2} {q3} {r1} {r2} {m} {p}\");\n}\n",
+    )
+    .expect("write");
+    // No startup cache: writing the tool's entry costs minutes on a debug build, a run seconds.
+    let loft = |args: &[&std::ffi::OsStr]| {
+        loft::platform::process::harness_command(loft_bin())
+            .args(args)
+            .env("LOFT_NO_CACHE", "1")
+            .current_dir(workspace_root())
+            .output()
+            .expect("run loft")
+    };
+    let os = std::ffi::OsStr::new;
+    let emit = loft(&[os("--emit-image"), image.as_os_str(), prog.as_os_str()]);
+    assert!(
+        emit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let listed = loft(&[
+        os("--lib"),
+        os("lib/loft_ir/src"),
+        os("tools/analyze/listing.loft"),
+        image.as_os_str(),
+    ]);
+    let listing = String::from_utf8_lossy(&listed.stdout).into_owned();
+    // `file:line:column kind` → (line, kind)
+    let sites: Vec<(String, String)> = listing
+        .lines()
+        .filter_map(|l| {
+            let (at, kind) = l.rsplit_once(' ')?;
+            let mut back = at.rsplitn(3, ':');
+            let _column = back.next()?;
+            Some((back.next()?.to_string(), kind.to_string()))
+        })
+        .collect();
+    let want = [
+        ("2", "overflow"),
+        ("5", "divide"),
+        ("9", "index"),
+        ("11", "remainder"),
+        ("12", "overflow"),
+    ];
+    assert_eq!(
+        sites
+            .iter()
+            .map(|(l, k)| (l.as_str(), k.as_str()))
+            .collect::<Vec<_>>(),
+        want,
+        "{listing}\n{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let run = loft(&[os("--dev-soft-halt"), os("--interpret"), prog.as_os_str()]);
+    let faults: Vec<String> = String::from_utf8_lossy(&run.stderr)
+        .lines()
+        .filter(|l| l.starts_with("soft-halt:"))
+        .filter_map(|l| {
+            let at = l.rsplit_once(" at ")?.1;
+            let mut back = at.rsplitn(3, ':');
+            let column = back.next()?;
+            Some(format!(":{}:{column} ", back.next()?))
+        })
+        .collect();
+    assert_eq!(faults.len(), 3, "the divide, the index and the remainder");
+    for at in &faults {
+        assert!(
+            listing.contains(at.as_str()),
+            "the run faults at {at}, which the listing does not name:\n{listing}"
+        );
+    }
+    let _ = fa::remove_dir_all(&tmp);
 }

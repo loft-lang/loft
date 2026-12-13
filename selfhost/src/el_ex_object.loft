@@ -76,7 +76,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
         el::refuse(e, "a vector field built in a buffer of its own from a struct literal or a repeat");
         return null;
       }
-      el_ex_assign::expression(e, vars, it);
+      _ = el_ex_assign::expression(e, vars, it);
     }
     own = el_vars::create_unique(vars, "vec", ir::TyVector { inner: inner, dep: [] });
     el_vars::set_defined(vars, own);
@@ -261,7 +261,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       subs = match e.p.nodes[it] { SVecLit { items: si } => si, _ => [] };
       // (The inner literal takes an element temp of its own, as `parse_vector` gives every
       // nested literal — unused where its items are pushed.)
-      el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [elm] });
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [elm] });
       sxs: vector<Ex> = [];
       for sb in subs {
         sxs += [el_ex_assign::expression(e, vars, sb)];
@@ -1038,7 +1038,7 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
       // shares ONE closure record — the union of their captures, each read by name.
       unite_closure_records(e, prev, ld);
     }
-    fn_number_write(e, vars, r, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }, ft);
+    _ = fn_number_write(e, vars, r, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }, ft);
     return ir::NdNull;
   }
   rd = if el::def(e, ld).closure_record == el::NONE { -1 } else { el::def(e, ld).closure_record };
@@ -2011,6 +2011,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       pre_vars += [binding_var(e, vars, pnm)];
       // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
       el_ex_assign::refuse_param_assign(e, vars, e.at, pl);
+      el_vp_census::member_assignment(e, vars, e.at, pl);
     }
   }
   outer_boxed = vars.boxed_tuple_at;
@@ -2117,7 +2118,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
   };
   tmp = el_vars::work_ref(vars, x.tp);
   if !e.first_pass {
-    el_vars::change_var_type(e, vars, tmp, x.tp);
+    _ = el_vars::change_var_type(e, vars, tmp, x.tp);
   }
   steps: vector<ir::Node> = [el_ir::v_set(tmp, x.code)];
   for pl in places {
@@ -2185,7 +2186,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       ocp = el_ex_tuple::member_owned_copy(e, vars, tmp, read, et);
       if ocp != null {
         read = ocp!.code;
-        el_vars::change_var_type(e, vars, v, ocp!.tp);
+        _ = el_vars::change_var_type(e, vars, v, ocp!.tp);
       }
     }
     steps += [el_ir::v_set(v, read)];
@@ -2252,7 +2253,7 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
     el::refuse(e, "a call through a captured function value answering a record or a vector");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  el_vars::change_var_type(e, vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [e.closure_var]));
+  _ = el_vars::change_var_type(e, vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [e.closure_var]));
   r = call_ref_at(e, vars, v, args);
   cr = e.closure_rec;
   cl = ir::NdVar { n: e.closure_var };
@@ -2803,7 +2804,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         // statement ends (`ensure_tuple_defs`): the instance is keyed and laid out by it.
         if !e.first_pass && hd >= 0 && el::def(e, hd).def_type == el::DT_GENERIC {
           match el_types::base(x.tp) {
-            TyTuple { elems: tel } => { el_types::tuple_def(e, [for m in tel { el_types::without_deps(m) }], el::pos_at(e, el::past_call(e, at))); },
+            TyTuple { elems: tel } => { _ = el_types::tuple_def(e, [for m in tel { el_types::without_deps(m) }], el::pos_at(e, el::past_call(e, at))); },
             _ => {}
           }
         }
@@ -4356,6 +4357,11 @@ pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::Ty
   wide = ir::TyInteger { spec: wide_spec() };
   // (A nullable index counts as its dense twin: an absent one has no entries.)
   if name == "len" && el_types::base(t) is TyIndex {
+    // (…but it is still a `τ?` handed to a `τ` parameter, `@FR-N-Store`.)
+    match t {
+      TyOptional { inner: lin } => { _ = el_convert::nstore_unwrap_report(e, lin, lin, "parameter 1 of `len`", e.at); },
+      _ => {}
+    }
     // (Rust's call route leaves the op inside a span of the call's own: one level deeper than
     // a plain call's read.)
     return ex(ir::NdSpan { pos: el::pos_at(e, if e.at >= 0 { e.at } else { 0 }), inner: el::cl(e, "OpLengthIndex", list) }, wide);

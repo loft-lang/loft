@@ -196,7 +196,7 @@ fn main() {
   n_copy_read(showln);
   n_vstruct_read(showln);
   n_ref_alias(showln);
-  n_effectful(showln);
+  _ = n_effectful(showln);
   n_construct_unread();
   n_escape_call(showln);
   n_cond_read(showln, true);
