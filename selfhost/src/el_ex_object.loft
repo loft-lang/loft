@@ -35,6 +35,22 @@ use el_ex_builtin::*;
 use el_diag;
 use diagnostics;
 
+// `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
+// `assign`: a record element is typed as its record (a nullable one as its present variant), a
+// struct enum's as its enum, a vector's as its vector; anything else is the reference `was`
+// names (`type_def_nr(parent_tp.content())`, 0 where that is unknown).  `dep`: what the temp
+// borrows.
+pub fn unique_elm_type(e: el::El, assign: ir::TypeT, was: integer, dep: vector<integer>) -> ir::TypeT {
+  match assign {
+    TyReference { n: rd } => if rd > 0 && el::def(e, rd).name.starts_with("__nullable<") { ir::TyReference { n: el::variant_of(e, rd, "Some"), dep: dep } } else { el_types::with_deps(assign, el_types::deps(assign) + dep) },
+    _ => match el_types::base(assign) {
+      TyEnum { n: en, is_ref } => if !is_ref { ir::TyReference { n: was, dep: dep } } else if el::def(e, en).name.starts_with("__nullable<") { ir::TyReference { n: el::variant_of(e, en, "Some"), dep: dep } } else { ir::TyEnum { n: en, is_ref: true, dep: dep } },
+      TyVector { inner: vi } => ir::TyVector { inner: vi, dep: dep },
+      _ => ir::TyReference { n: was, dep: dep }
+    }
+  }
+}
+
 #long "inherited"
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -53,7 +69,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     // the place is one, nothing for a place inside it.  An inline ref that borrows nothing is
     // nulled where it is first used (`parse_code`'s inline-ref preamble).
     dep: vector<integer> = if r is NdVar { [v] } else { [] };
-    elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: dep });
+    elm = el_vars::create_unique(vars, "elm", unique_elm_type(e, inner, 0, dep));
     if len(dep) == 0 {
       el_vars::mark_inline(vars, elm, "unique_elm_var");
     }
