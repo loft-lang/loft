@@ -511,7 +511,6 @@ tests/scripts/an-import-list-refuses-a-kept-name-as-not-pub.loft	refused an impo
 tests/scripts/c98-a-bare-variant-through-a-bare-use-names-the-import.loft	refused a name that is not a variable: `Yay` is not declared	refused (refused a name that is not a variable: `Yay` is not declared)
 tests/scripts/c98-a-name-kept-below-a-facade-names-the-library-that-kept-it.loft	refused a call of an unknown function: c98_unit	refused (refused a call of an unknown function: c98_unit)
 tests/scripts/c98-a-plain-use-in-a-library-passes-nothing-on.loft	refused a literal of something other than a declared struct	refused (refused a literal of something other than a declared struct)
-tests/scripts/pln125-a2c-companion.loft	fault exit 1	pass
 tests/scripts/store_iter_scratch.loft	stores	pass
 tests/scripts/the-reference-import-forms-are-the-ones-that-compile.loft	refused a call of an unknown function: pubvis_hidden	refused (refused a call of an unknown function: pubvis_hidden)
 tests/scripts/unordered-takes-a-collection.loft	refused an `unordered(…)` walk, or a reversed one that destructures or runs `par`	refused (refused an `unordered(…)` walk, or a reversed one that destructures or runs `par`)
