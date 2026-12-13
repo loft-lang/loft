@@ -1761,7 +1761,7 @@ fn nested_constant_range(e: el::El, vars: el_vars::Vars, v: integer, source: int
 }
 
 #long "inherited"
-pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false) -> Ex {
+pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false, field_deps: vector<integer>? = null) -> Ex {
   binds: vector<text> = [];
   source = 0;
   filter: integer? = null;
@@ -1773,7 +1773,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   _ = el_ex_base::start_loop(e, vars);
   // The destination's element temp, minted on both passes as the literal path mints it.
-  celm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: if v >= 0 { [v] } else { [] } });
+  // (Into a field place, `unique_elm_var` over the field: typed by the element, borrowing what
+  // the field's place borrows.)
+  celm = el_vars::create_unique(vars, "elm", if field_deps != null { el_ex_object::unique_elm_type(e, declared, 0, field_deps!) } else { ir::TyReference { n: 0, dep: if v >= 0 { [v] } else { [] } } });
   // (`is_field`: into a field the element is a reference into the field's store — never freed.)
   if v < 0 {
     el_vars::set_skip_free(vars, celm, "parse_vector_inner");
