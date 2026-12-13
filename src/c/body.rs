@@ -1189,7 +1189,7 @@ fn unused_texts(def: &crate::data::Definition) -> std::collections::HashSet<u16>
         .filter(|&v| {
             !vars.is_argument(v)
                 && vars.scope(v) == u16::MAX
-                && matches!(vars.tp(v), crate::data::Type::Text(_))
+                && matches!(vars.tp(v).base(), crate::data::Type::Text(_))
                 && !named.contains(&v)
         })
         .collect()

@@ -72,7 +72,7 @@ pub(crate) fn strip(data: &mut Data) {
             .into_iter()
             .filter(|&f| {
                 !helpers.contains(&f)
-                    && matches!(data.def(f).returned, Type::Void)
+                    && matches!(data.def(f).returned.base(), Type::Void)
                     && !effectful.contains(&f)
             })
             .collect();
@@ -269,7 +269,7 @@ fn written_args(data: &Data, d: u32) -> Vec<usize> {
         out.push(0);
     }
     for (k, a) in def.attributes().iter().enumerate() {
-        if matches!(a.typedef, Type::RefVar(_)) && !out.contains(&k) {
+        if matches!(a.typedef.base(), Type::RefVar(_)) && !out.contains(&k) {
             out.push(k);
         }
     }
@@ -325,7 +325,7 @@ fn body_effect(data: &Data, f: u32, effectful: &HashSet<u32>) -> bool {
         data,
         &def.code,
         effectful,
-        &|x| params.contains(&x) && matches!(vars.tp(x), Type::RefVar(_)),
+        &|x| params.contains(&x) && matches!(vars.tp(x).base(), Type::RefVar(_)),
         &|x| params.contains(&x),
     )
 }
