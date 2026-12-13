@@ -2076,7 +2076,7 @@ LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
  * always through `LOFT_PUB_ADD`.  One still held at
  * exit is a death that did not release it — `open File handles×N` in the leak report, as
  * `Stores::open_file_handles_entry` reports the interpreter's (`@FR-H-Handle`, `@FR-H-FreeAll`). */
-LOFT_STATE int64_t loft_fh_live LOFT_INIT(0);
+LOFT_STATE loft_word loft_fh_live LOFT_INIT(0);
 
 static void loft_database(loft_cx *cx, loft_ref *var, uint32_t bytes) {
     uint32_t nr;

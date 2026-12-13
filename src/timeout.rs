@@ -247,12 +247,17 @@ pub fn phase_samples_report() -> String {
         return String::new();
     };
     let mut rows: Vec<&(String, u32)> = samples.iter().collect();
-    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.1));
     let every = PHASE_SAMPLE_EVERY.as_millis();
-    rows.iter()
-        .filter(|(_, n)| u128::from(*n) * every >= 50)
-        .map(|(k, n)| format!("LOFT_TIMING phase {:>9}ms {k}\n", u128::from(*n) * every))
-        .collect()
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for (k, n) in rows {
+        let ms = u128::from(*n) * every;
+        if ms >= 50 {
+            let _ = writeln!(out, "LOFT_TIMING phase {ms:>9}ms {k}");
+        }
+    }
+    out
 }
 
 /// The dispatch-stop flag of the interpreter running on the main thread, while it runs

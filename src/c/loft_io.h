@@ -823,7 +823,7 @@ static int loft_file_get(loft_cx *cx, loft_ref f, int how, loft_fh *h, char **pa
 #if defined(LOFT_FD)
     if (*h < 0) return 0;
     {
-        int64_t now;
+        loft_word now;
         LOFT_PUB_ADD(loft_fh_live, 1, now);
         (void) now;
     }
@@ -853,7 +853,7 @@ static void loft_file_close(loft_cx *cx, loft_ref f) {
 #if defined(LOFT_FD)
     if (h >= 0) {
         loft_fh_close(cx, h);
-        int64_t now;
+        loft_word now;
         LOFT_PUB_ADD(loft_fh_live, -1, now);
         (void) now;
     }

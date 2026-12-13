@@ -20,6 +20,9 @@ import sys
 
 
 def main() -> int:
+    if sys.argv[1:2] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
     if len(sys.argv) != 4:
         print(__doc__.strip(), file=sys.stderr)
         return 2

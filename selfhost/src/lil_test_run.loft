@@ -1238,7 +1238,8 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
   if files_failed > 0 { worse_exit(worst, 1) } else { 0 }
 }
 
-// port: exit_code.rs rank/worst — the code a run with outcomes `a` and `b` exits with (@C200, the CLI exit-code entry @F48).
+// port: exit_code.rs rank/worst — the code a run with outcomes `a` and `b` exits with (@C200,
+// @F48).
 fn exit_rank(code: integer) -> integer {
   if code == 0 { 0 } else if code == 101 { 6 } else if code == 3 { 5 } else if code == 4 { 4 } else if code == 124 { 3 } else if code == 2 { 2 } else { 1 }
 }

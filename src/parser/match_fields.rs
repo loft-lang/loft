@@ -1910,11 +1910,15 @@ impl Parser {
             };
             diagnostic_at!(self.lexer, &pos, Level::Error, "{}", r.message);
         }
-        // `@FR-H-RefHome` — a stored reference whose holder outlives the record it names.
-        // Asked here for the same reason: a callee's half (which arguments it links) is only
-        // complete once every body is parsed.  A home that can move out to the holder's block
-        // does, before the scope pass scopes it; a body that pass already scoped was judged
-        // when it was fresh.
+        self.refuse_stored_reference_homes();
+    }
+
+    /// `@FR-H-RefHome` — a stored reference whose holder outlives the record it names.  Asked
+    /// once every body is parsed, for the same reason as the reshape refusals: a callee's half
+    /// (which arguments it links) is only complete then.  A home that can move out to the
+    /// holder's block does, before the scope pass scopes it; a body that pass already scoped
+    /// was judged when it was fresh.
+    fn refuse_stored_reference_homes(&mut self) {
         crate::timeout::checkpoint_phase("parse/reshape-refusals/reference-homes");
         let found = crate::scopes::stored_reference_homes(&self.data, &self.database);
         for r in found.refusals {
