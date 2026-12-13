@@ -172,43 +172,53 @@ The README's invariant: a file's header and its C unit are each a function of it
 and the headers of the files it uses.  Part A makes each whole-program build cheaper; Part B
 stops a build from reading what did not change.
 
-### B1 — the file's identity (S) — README `Q10`
+### B1 — the file's identity (S) — README `Q10`: holds already for a used file
 
-A definition's key today: `lib_ids::fn_key` (`src/lib_ids.rs:178`) and `TypeKeys::key`
-(`:83`), which take the file's label — its `use` name, or `main` for the program's file — and
-an image names a file by its absolute path.
+A definition's key is `lib_ids::fn_key` (`src/lib_ids.rs:178`) and `TypeKeys::key` (`:83`):
+the file's label, then the name.  A used file's label is its `use` name, which is the same in
+every program that uses it, and no key holds a path, so a key moves with neither the checkout
+nor the program around the file (`probes/ids/`: the 20 names of `x` equal in `p1` and `p2`).
+The label `main` belongs to the program's own file, which no other file uses, so its header
+is never read.  Two places still hold an absolute path: a declaration's position, and the
+image's source table; the header writes both relative to the file's own directory (B2).
 
-- **The step:** `file_key(data, source)`: the package's name and the path inside it, for the
-  program's own file too.  `fn_key` and `TypeKeys::key` build on it.
-- **Guard:** the keys of `probes/ids/` equal from two checkouts at different paths, and equal
-  for `x` in `p1` and `p2` (`probes/ids/names.loft` prints them).
+- **No step of its own.**  A file used under two names in two programs (`use x as y` keeps
+  the first name as the label, `Data::use_alias`) is the case that would move a key; the
+  header guard of B2 includes one such program.
 
-### B2 — the header record, written only (M)
+### B2 — the header, written and read back (M): the record and its one mapping function
 
-The record goes in the image schema, `lib/loft_ir/src/ir.loft`, beside `Bundle` (`:487`): its
-file key, its own definitions and types numbered from zero, a table of outside names (keys),
-the build signature, the source's length, and a content stamp.  Its writer is
-`ir_store::materialize_data` (`src/ir_store.rs:561`) restricted to one file's definitions, the
-bodies left out; the temp-file-and-rename write is `save_data`'s (`:851`).
+B2 and B3 are one step: a header written alone has nothing that can go red, and the only
+check of the record is reading it back into the program's numbering.
 
-- **The step:** `LOFT_WRITE_HEADERS=1` writes one header per used file at the end of an
-  ordinary run.  Nothing reads them.
-- **Guard:** a header read back (`ir_read::read_definition` with `bodies = false`,
-  `src/ir_read.rs:765`) into an empty `Data` equals that file's definitions in the
-  whole-program `Data`, declaration by declaration (`ir_schema::DataDiff`, as
-  `ir_roundtrip_check` at `:549` compares).  Falsified by writing one field unmapped.
-- **Loft in loft:** the record is in `lib/loft_ir`, so the self-hosted loader reads it with the
-  code it has; a test reads a Rust-written header there and prints the same declarations.
+**The record is an image.**  A header is a `Data` in the image schema
+(`lib/loft_ir/src/ir.loft`), so the self-hosted loader reads it with the code it has: the
+file's own definitions first, numbered from zero, bodies left out; then one STUB definition
+for each outside definition they name — its name, its source's label, its kind, nothing
+else — so an outside name is a definition number like any other, and its key is `fn_key` of
+the stub.  No new record type; the build signature, the source's length and the content stamp
+ride in the `Bundle` around it.
 
-### B3 — the one mapping function (S)
+**One mapping function per kind of number** (`@C70`'s relocation, made one site):
 
-The reader maps every number it reads: a local definition number to the program's, an outside
-key to the program's number (`lib_ids` already has the reverse lookups, `type_id` `:226`,
-`fn_id` `:234`).  One function per kind of number, and every field that holds one is read
-through it — the relocation `@C70` calls brittle, made one site.
+| Kind | Where it is held | Written as | Read back through |
+|---|---|---|---|
+| definition number | `TypeT`'s `n`, a `Definition`'s `parent`, `closure_record`, `instance_of`, a `Node`'s call target | own: its index in the file; outside: its stub's | own: the program's number of the file's first definition plus the index; stub: `HostIds::fn_id` of its key |
+| database type number | a `Definition`'s `known_type`, `native_answer_tp` | `TypeKeys::key` in a table beside the stubs | `HostIds::type_id` |
+| variable number (`dep`) | `TypeT`'s `dep` | as it is: a parameter's number is the function's own | as it is |
+| source number | a `Definition`'s `source` | 0 for the file itself; a stub's, its label | the program's source of the label |
 
-- **Guard:** a test lists the schema's number-holding fields (a table in the test) and fails
-  when a field is added to the schema without an entry.  Falsified by removing one entry.
+- **The step:** `headers::write(data, stores, source)` builds the record in memory,
+  `headers::read(record, data, stores)` maps it back.  `LOFT_WRITE_HEADERS=1` writes one per
+  used file at the end of a run, with `save_data`'s temp-file-and-rename (`:851`).
+- **Guard:** for every used file of the toy program, of `probes/ids/p2.loft` and of the
+  three stages, the header read back equals that file's declarations in the whole-program
+  `Data` (`ir_schema::DataDiff` on the skeleton, as `ir_roundtrip_check` compares).
+  Falsified by leaving one kind of number unmapped: the diff names the field.
+- **A second guard on the table:** a test lists every number-holding field of the schema
+  with its kind, and fails on a field added without an entry.  Falsified by removing one.
+- **Loft in loft:** a test in `lib/loft_ir` loads a Rust-written header and prints the same
+  declarations (the stubs included) as the Rust reader.
 
 ### B4 — a used file taken from its header (M) — README `P3a`
 
