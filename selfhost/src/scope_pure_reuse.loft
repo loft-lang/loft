@@ -1217,7 +1217,6 @@ fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> i
   given = ir_pass_tree::add_unique(vars, "given", tp, 65535);
   vars.variables[given].argument = true;
   vars.variables[given].stack_allocated = true;
-  #ends "inherited"
   while given > at {
     lower = given - 1;
     upper = given;

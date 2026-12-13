@@ -1123,12 +1123,14 @@ fn stmt(p: Syntax) -> integer? {
   }
 }
 
-// LoopMark <- '#' ('bound' Expr / Ident Str?)          @FR-F-Mark (@C199), mod.rs has_loop_mark
-// `#ends "…"`, `#bound <expr>`, `#endless "…"`; any other word is kept for the elaborator to refuse.
+// LoopMark <- '#' (('bound' / 'decreases') Expr / Ident Str?)  @FR-F-Mark (@C199), mod.rs has_loop_mark
+// `#ends "…"`, `#bound <expr>`, `#decreases <expr>`, `#endless "…"`; any other word is kept for
+// the elaborator to refuse.  The expression is kept in `bound` for either word.
 fn loop_mark(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [Hash, "bound", b: expr] => add(p, SMark { at: at, name: "bound", unbounded: false, why: "", bound: b }),
+    [Hash, "decreases", b: expr] => add(p, SMark { at: at, name: "decreases", unbounded: false, why: "", bound: b }),
     [Hash, Ident { name }, Str { s }] => add(p, SMark { at: at, name: name, unbounded: false, why: s, bound: null }),
     [Hash, Ident { name }] => add(p, SMark { at: at, name: name, unbounded: false, why: "", bound: null }),
     _ => null

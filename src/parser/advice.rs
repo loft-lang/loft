@@ -199,6 +199,20 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Counted` — a `while` the compiler proves ends (`sandbox::while_is_bounded`: one
+    /// counter stepped toward a fixed bound by a constant every round) needs no marker, and one
+    /// over it is warned stale.
+    pub(super) fn check_counted_loop(&mut self, at: &crate::lexer::Position) {
+        if self.default || self.context == u32::MAX || self.loop_mark_detail(at).is_empty() {
+            return;
+        }
+        self.warn_stale_loop_mark(
+            at,
+            "while",
+            "a counter stepped toward a fixed bound every round",
+        );
+    }
+
     /// `loop-without-end` (`@FR-F-Ends`) at `at`, for a loop of `kind` that carries no marker.
     fn warn_loop_without_end(&mut self, kind: &'static str, at: &crate::lexer::Position) {
         if !crate::cs_census::loop_without_end_warned()
@@ -222,8 +236,9 @@ impl Parser {
         );
         self.lexer.fix_last(crate::diagnostics::Fix {
             kind: crate::diagnostics::FixKind::Conditional,
-            title: "write on the line above it `#ends \"<what ends it>\"`, `#bound <most \
-                    rounds>` or `#endless \"<why it runs on>\"`"
+            title: "write on the line above it `#decreases <a measure that falls every round>`, \
+                    `#ends \"<what ends it>\"`, `#bound <most rounds>` or `#endless \"<why it \
+                    runs on>\"`"
                 .to_string(),
             condition: Some(
                 "a reason a reader can check: the variable that reaches its limit, the input \
@@ -239,10 +254,10 @@ impl Parser {
     /// `stale-loop-mark` (`@FR-F-Ends`): a marker on a `for` that ends of its own, `why` saying
     /// what ends it.  A `while` is never stale.
     pub(super) fn warn_stale_loop_mark_at(&mut self, at: &crate::lexer::Position, why: &str) {
-        self.warn_stale_loop_mark(at, why);
+        self.warn_stale_loop_mark(at, "for", why);
     }
 
-    fn warn_stale_loop_mark(&mut self, at: &crate::lexer::Position, why: &str) {
+    fn warn_stale_loop_mark(&mut self, at: &crate::lexer::Position, keyword: &str, why: &str) {
         if !crate::cs_census::loop_without_end_warned()
             || !crate::cs_census::package_meets_standard(at.file.as_str())
         {
@@ -253,11 +268,11 @@ impl Parser {
             at,
             Level::Warning,
             code = "stale-loop-mark",
-            "this `for` ends of its own ({why}) and still says what ends it"
+            "this `{keyword}` ends of its own ({why}) and still says what ends it"
         );
         self.lexer.fix_last(crate::diagnostics::Fix {
             kind: crate::diagnostics::FixKind::Mechanical,
-            title: "remove the `#ends`, `#bound` or `#endless` line above the loop".to_string(),
+            title: "remove the loop marker on the line above the loop".to_string(),
             condition: None,
             edit: None,
             concept: "loops",
@@ -306,7 +321,7 @@ impl Parser {
             }
         };
         if marked {
-            self.warn_stale_loop_mark(at, why);
+            self.warn_stale_loop_mark(at, "for", why);
         }
         None
     }
@@ -366,7 +381,11 @@ impl Parser {
                 marked,
             });
         } else if marked {
-            self.warn_stale_loop_mark(at, "its body adds nothing to the collection it walks");
+            self.warn_stale_loop_mark(
+                at,
+                "for",
+                "its body adds nothing to the collection it walks",
+            );
         }
     }
 
@@ -396,6 +415,7 @@ impl Parser {
             } else if w.marked {
                 self.warn_stale_loop_mark(
                     &w.at,
+                    "for",
                     "its body adds nothing to the collection it walks",
                 );
             }

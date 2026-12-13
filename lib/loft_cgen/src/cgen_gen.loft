@@ -745,7 +745,6 @@ fn gen_node_tail(n: ir::Node) -> ir::Node {
     NdBlock { block } => {
       ops = block[0]!.operators;
       i = len(ops) - 1;
-      #ends "inherited"
       while i >= 0 {
         if !(loop_shape::unspan(ops[i]!) is NdLine) {
           return gen_node_tail(ops[i]!);
@@ -756,7 +755,6 @@ fn gen_node_tail(n: ir::Node) -> ir::Node {
     },
     NdInsert { items } => {
       i = len(items) - 1;
-      #ends "inherited"
       while i >= 0 {
         if !(loop_shape::unspan(items[i]!) is NdLine) {
           return gen_node_tail(items[i]!);

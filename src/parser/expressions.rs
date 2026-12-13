@@ -1457,12 +1457,27 @@ impl Parser {
         if let Some(kind) = self.pending_loop_mark.take()
             && self.context != u32::MAX
         {
-            if let crate::data::LoopMarkKind::Bound(b) = &kind
-                && !crate::ship_tier::shipped_units()
-            {
-                let (before, round) = self.loop_bound_check(b.clone(), &expr_pos);
-                self.loop_round = Some(round);
-                bound_before = Some(before);
+            // `@FR-F-Bound`, `@FR-F-Decreases` — checked outside a shipped build; in one, the
+            // marker's expression is an assertion's, which `ship_assertions` strips (@C202).
+            let shipped = crate::ship_tier::shipped_units();
+            match &kind {
+                crate::data::LoopMarkKind::Bound(b) if shipped => {
+                    bound_before = Some(vec![self.loop_mark_shipped(b.clone(), &expr_pos)]);
+                }
+                crate::data::LoopMarkKind::Bound(b) => {
+                    let (before, round) = self.loop_bound_check(b.clone(), &expr_pos);
+                    self.loop_round = Some(round);
+                    bound_before = Some(before);
+                }
+                crate::data::LoopMarkKind::Decreases(m) if shipped => {
+                    self.loop_round = Some(self.loop_mark_shipped(m.clone(), &expr_pos));
+                }
+                crate::data::LoopMarkKind::Decreases(m) => {
+                    let (before, round) = self.loop_decreases_check(m.clone(), &expr_pos);
+                    self.loop_round = Some(round);
+                    bound_before = Some(before);
+                }
+                _ => {}
             }
             self.data.definitions[self.context as usize]
                 .loop_marks
@@ -1884,22 +1899,12 @@ impl Parser {
             diagnostic!(self.lexer, Level::Error, "Expected condition after 'while'");
             return;
         }
-        // `@FR-F-Ends` — a `while` has no end of its own: it says what ends it (and the
-        // coding standard's census counts it).
-        if !self.first_pass {
-            let kind = if matches!(cond.unspan(), Value::Boolean(true)) {
-                "while-true"
-            } else {
-                "while"
-            };
-            self.check_loop_end(kind, &keyword_pos);
-        }
-        // @PLN86 3.1 — keep the raw condition (pass 2 only) to check for a
-        // decreasing variant once the body is parsed; the bound check needs both.
-        let sandbox_cond = if self.in_sandbox && !self.first_pass {
-            cond.clone()
-        } else {
+        // @PLN86 3.1, `@FR-F-Counted` — keep the raw condition (pass 2 only) to check for a
+        // decreasing variant once the body is parsed; the proof needs both.
+        let raw_cond = if self.first_pass {
             Value::Null
+        } else {
+            cond.clone()
         };
         // @PLN25 DN3 — a `while` body is the condition's THEN branch: it runs only while the
         // condition holds, so a non-null proof narrows the proven var inside it exactly as
@@ -1966,15 +1971,27 @@ impl Parser {
         self.vars.restore_write_state(&loop_write_state);
         self.in_loop = in_loop;
         self.vars.finish_loop(loop_nr);
+        // `@FR-F-Ends`, `@FR-F-Counted` (@C203) — a `while` has no end of its own unless the compiler
+        // proves one: it says what ends it (and the coding standard's census counts it), and a
+        // proved one says nothing.
+        let counted =
+            !self.first_pass && crate::sandbox::while_is_bounded(&self.data, &raw_cond, &body);
+        if counted {
+            self.check_counted_loop(&keyword_pos);
+        } else if !self.first_pass {
+            let kind = if matches!(raw_cond.unspan(), Value::Boolean(true)) {
+                "while-true"
+            } else {
+                "while"
+            };
+            self.check_loop_end(kind, &keyword_pos);
+        }
         // @PLN86 3.1 — on pass 2 (complete IR), a sandboxed `while` is admitted only
         // if it carries a compiler-checked decreasing variant; otherwise it is an
         // unbounded loop, recorded for the totality admission.  The parser uniquely
         // knows this is a `while` (the IR can't tell it from a bounded comprehension
         // `Loop`).  Keyed by def; the bound result is stable so re-entry is safe.
-        if self.in_sandbox
-            && !self.first_pass
-            && !crate::sandbox::while_is_bounded(&self.data, &sandbox_cond, &body)
-        {
+        if self.in_sandbox && !self.first_pass && !counted {
             self.sandbox_unbounded_loops
                 .entry(self.context)
                 .or_insert(while_pos);

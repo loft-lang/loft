@@ -4877,6 +4877,10 @@ pub enum LoopMarkKind {
     Bound(Value),
     /// `#endless "<why>"`: it runs until something outside stops it.
     Endless(String),
+    /// `#decreases <measure>`: an integer that is at least 0 where each round starts and below
+    /// its value at the round before, checked outside a shipped build (`@FR-F-Decreases`,
+    /// `Parser::loop_decreases_check`).
+    Decreases(Value),
 }
 
 /// A loop's marker, at the `for` or `while` it stands above.

@@ -109,7 +109,6 @@ fn run_tier(port: integer, n: integer, paints: integer, y_base: integer) {
   expected = sent * connected;
   quiet = 0;
   guard = 0;
-  #ends "inherited"
   while received < expected && quiet < 150 && guard < 10000 {
     got = 0;
     #ends "inherited"

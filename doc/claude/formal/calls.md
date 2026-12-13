@@ -475,17 +475,21 @@ DESIGN_DECISIONS.md @C123.
               `#recursive "<what bounds the depth>"`, `#recursive unbounded "<why>"`,
               `#long "<why>"`, `#unmeasured "<why>"`, `#allocates "<why>"`.  At the start
               of a statement, on the line before the `for` or `while` it speaks for:
-              `#ends "<why>"`, `#bound <expression>`, `#endless "<why>"`.  A marker
-              changes no answer but a `#bound` the loop runs past (F-Bound); it is kept
-              with its routine.  Refused: a marker with no
+              `#ends "<why>"`, `#bound <expression>`, `#decreases <expression>`,
+              `#endless "<why>"`.  A marker changes no answer but a `#bound` the loop runs
+              past (F-Bound) or a `#decreases` measure that does not fall (F-Decreases); it
+              is kept with its routine.  In a shipped build (`--ship`) a marker's
+              expression is an assertion's (E-Assert, @C202): it is evaluated only when it
+              has an effect, and checks nothing.  Refused: a marker with no
               text, or an empty one, where a text is asked; a routine marker before
               anything but a function; a loop marker before anything but a `for` or a
               `while`; an unknown word after a `#` at a statement's start.
 
   (F-Ends)    a LOOP WITH NO END OF ITS OWN — a `while`, a `for` over an open range, over
               the program's own iterator or over its own generator — says what ends it:
-              one with none of `#ends`, `#bound`, `#endless` (F-Mark) is warned
-              (`loop-without-end`, @C199).  So does a `for` over a vector, a `sorted` or an
+              one with none of `#ends`, `#bound`, `#decreases`, `#endless` (F-Mark) is
+              warned (`loop-without-end`, @C199), unless the compiler proves it ends
+              (F-Counted).  So does a `for` over a vector, a `sorted` or an
               `index` collection, or a slice or key range of one, whose BODY ADDS to the
               collection it walks — itself, or through a call handed the collection or a
               record that holds it, closed over the call graph (B-Disturb's map), or a call
@@ -501,8 +505,9 @@ DESIGN_DECISIONS.md @C123.
               closed range, an enum's values, a text, a hash, radix or trie (walked as a
               snapshot), `#fields`, a `par` loop, a collection no body can name (a
               literal), or one its body does not add to — and a marker over it is warned
-              (`stale-loop-mark`).  A `while` is never stale; a `for` over a standard-library
-              cursor is neither warned nor stale.  Both gate under deny-warnings; the
+              (`stale-loop-mark`), as is a marker over a `while` the compiler proves ends
+              (F-Counted).  A `for` over a standard-library cursor is neither warned nor
+              stale.  Both gate under deny-warnings; the
               standard library and a package whose floor predates the coding standard are
               not measured, as (F-Long).
 
@@ -511,9 +516,30 @@ DESIGN_DECISIONS.md @C123.
               entered — a `continue` ends a counted round, the test that ends a `while` is
               none.  The round past `e` fails as `assert(false, …)` does, at the loop's
               line (E-Assert): a development run halts and names the loop, `--production`
-              logs it and goes on.  A shipped build (`--ship`) carries no check: its code
-              is the unmarked loop's.  `e` of another type is refused, an `integer?`
+              logs it and goes on.  A shipped build (`--ship`) carries no check (F-Mark).
+              `e` of another type is refused, an `integer?`
               among them: a null bound bounds nothing.
+
+  (F-Decreases) `#decreases e` above a loop is a CHECKED PROGRESS ASSERTION (@C203): `e`, an
+              integer, is read where each round's body starts; below 0, or not below its
+              value where the round before started, the round fails as `assert(false, …)`
+              does, at the loop's line (E-Assert): a development run halts and names the
+              loop, `--production` logs it and goes on.  So a loop that passes its checks
+              runs at most its first measure plus one rounds.  A `continue` ends a round; the
+              test that ends a `while` is none.  `e` of another type is refused, an
+              `integer?` among them.  A loop INVARIANT is an `assert` that starts the body:
+              it is checked where each round starts, and costs a shipped build nothing
+              (E-Assert).
+
+  (F-Counted) a `while` ENDS OF ITS OWN (@C203) when its condition tests an integer
+              COUNTER against a fixed BOUND — `c < b`, `c <= b`, `b < c` or `b <= c`, alone
+              or as a conjunct of `&&` — where the bound is a literal or a variable the body
+              never writes, and every write of the counter in the body is a statement of the
+              body itself (not inside a branch or a nested block) stepping it toward the
+              bound by a positive constant, at least one of them.  A reference taken to a
+              variable (a `&` argument) counts as a write of it; a body with a `continue`
+              anywhere, or a condition that writes anything, is never proved.  The same
+              proof admits a sandboxed `while` (@PLN86).
 
   (F-Long)    a routine's LENGTH runs from the line of its `fn` to the line of the `}`
               that ends its body.  One over 100 lines carries `#long "<why it is one

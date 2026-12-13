@@ -630,7 +630,6 @@ fn ref_value_home(b: ir::Bundle, f: ir::Function, val: ir::Node) -> integer {
   match u {
     NdCall { def_nr, args } => if !b.data.definitions[def_nr]!.name.starts_with("Op") {
       k = len(args) - 1;
-      #ends "inherited"
       while k >= 0 {
         w = ir_pass_tree::var_of(args[k]!);
         if w != null && w! < scope_fn::count(f) && scope_fn::fn_label(f, w!).starts_with("__ref") {

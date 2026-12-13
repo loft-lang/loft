@@ -1020,7 +1020,6 @@ pub fn closure_keep_unless_shared(s: scope_scan::Scopes, closure: ir::Node, hold
   }
   out = then;
   i = len(others) - 1;
-  #ends "inherited"
   while i >= 0 {
     cond = ir::NdCall { def_nr: s.ops.distinct_store, args: [closure, others[i]!] };
     out = ir::NdIf { cond: cond, t: out, f: shared };

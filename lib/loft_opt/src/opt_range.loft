@@ -198,7 +198,6 @@ fn type_range(t: ir::TypeT) -> (boolean, integer, integer) {
 // The last statement of `ops` that is no line mark, or null.
 fn last_statement(ops: vector<ir::Node>) -> ir::Node? {
   at = len(ops) - 1;
-  #ends "inherited"
   while at >= 0 {
     match ops[at]! {
       NdLine { n: _ } => {},
@@ -1055,7 +1054,6 @@ fn call_step(b: ir::Bundle, ops: vector<ir::Node>, at: integer, acc: integer) ->
   callee = -1;
   call_args: vector<ir::Node> = [];
   k = at - 1;
-  #ends "inherited"
   while k >= 0 {
     target = -1;
     value: ir::Node = NdNull;

@@ -3265,8 +3265,9 @@ impl Parser {
         text
     }
 
-    /// `@FR-F-Mark` (@C199) — a marker at a statement's start: `#ends "<why>"`, `#bound <expression>` or
-    /// `#endless "<why>"`, standing above the `for` or `while` that takes it.  Anything else
+    /// `@FR-F-Mark` (@C199) — a marker at a statement's start: `#ends "<why>"`, `#bound <expression>`,
+    /// `#decreases <expression>` or `#endless "<why>"`, standing above the `for` or `while` that
+    /// takes it.  Anything else
     /// after a `#` is left where it is.
     pub(crate) fn has_loop_mark(&mut self) -> bool {
         if !self.lexer.peek_token("#") {
@@ -3280,22 +3281,32 @@ impl Parser {
             Some("endless") => {
                 crate::data::LoopMarkKind::Endless(self.marker_reason("endless", &pos))
             }
-            Some("bound") => {
+            Some(word @ ("bound" | "decreases")) => {
+                let word = word.to_string();
                 let mut v = Value::Null;
                 let tp = self.expression(&mut v);
-                // `@FR-F-Bound` — an `integer?` is refused too: a null bound bounds nothing.
+                // `@FR-F-Bound`, `@FR-F-Decreases` — an `integer?` is refused too: a null bound
+                // bounds nothing, and a null measure measures nothing.
                 let nullable = matches!(tp, Type::Optional(_));
                 if !self.first_pass && (nullable || !matches!(tp.base(), Type::Integer(_))) {
+                    let what = if word == "bound" {
+                        "the most rounds the loop may run"
+                    } else {
+                        "a measure that falls every round"
+                    };
                     diagnostic_at!(
                         self.lexer,
                         &pos,
                         Level::Error,
-                        "`#bound` takes the most rounds the loop may run, an integer; this \
-                         expression is {}",
+                        "`#{word}` takes {what}, an integer; this expression is {}",
                         tp.source_name(&self.data)
                     );
                 }
-                crate::data::LoopMarkKind::Bound(v)
+                if word == "bound" {
+                    crate::data::LoopMarkKind::Bound(v)
+                } else {
+                    crate::data::LoopMarkKind::Decreases(v)
+                }
             }
             Some(other) => {
                 let other = other.to_string();
@@ -3304,7 +3315,7 @@ impl Parser {
                     &pos,
                     Level::Error,
                     "Unknown marker '#{other}': a loop takes '#ends \"<why>\"', '#bound \
-                     <expression>' or '#endless \"<why>\"'"
+                     <expression>', '#decreases <expression>' or '#endless \"<why>\"'"
                 );
                 let _ = self.lexer.has_cstring();
                 return true;
@@ -3331,8 +3342,7 @@ impl Parser {
     /// limit, and every round adds one where the body starts; past the limit the round fails as
     /// `assert(false, …)` does at the loop's line — a development run halts, `--production`
     /// logs and goes on.  Answers the statements that run before the loop and the round's
-    /// check.  A shipped build carries no check (`arm_drop_marks` adds none there either), so
-    /// it is not called for one.
+    /// check.  A shipped build takes [`Self::loop_mark_shipped`] instead.
     pub(crate) fn loop_bound_check(
         &mut self,
         bound: Value,
@@ -3344,15 +3354,7 @@ impl Parser {
         let limit = self.create_unique("bound", &tp);
         let rounds = self.create_unique("rounds", &tp);
         let before = vec![v_set(limit, bound), v_set(rounds, Value::Int(0))];
-        let fail = Value::Call(
-            self.data.def_nr("n_assert"),
-            vec![
-                Value::Boolean(false),
-                Value::str("this loop ran past its `#bound`"),
-                self.site_file(at.file.as_str()),
-                Value::Int(at.line as i32),
-            ],
-        );
+        let fail = self.loop_mark_fail("this loop ran past its `#bound`", at);
         let step = self.cl("OpAddInt", &[Value::Var(rounds), Value::Int(1)]);
         let past = self.cl("OpLtInt", &[Value::Var(limit), Value::Var(rounds)]);
         let round = v_block(
@@ -3361,6 +3363,78 @@ impl Parser {
             "round",
         );
         (before, round)
+    }
+
+    /// A loop marker's failed check: `assert(false, …)` at the loop's line, so it halts or logs
+    /// as a failed assertion does (`@FR-E-Assert`).
+    fn loop_mark_fail(&mut self, message: &str, at: &crate::lexer::Position) -> Value {
+        Value::Call(
+            self.data.def_nr("n_assert"),
+            vec![
+                Value::Boolean(false),
+                Value::str(message),
+                self.site_file(at.file.as_str()),
+                Value::Int(at.line as i32),
+            ],
+        )
+    }
+
+    /// `@FR-F-Decreases` (@C203) — `#decreases e` is checked: each round, where the body starts, `e` is
+    /// read; below 0, or not below its value where the round before started, the round fails
+    /// as `assert(false, …)` does at the loop's line.  So a loop that passes its checks ends
+    /// within the first measure's value plus one rounds.  Answers the statements that run
+    /// before the loop and the round's check; a shipped build takes
+    /// [`Self::loop_mark_shipped`] instead.
+    pub(crate) fn loop_decreases_check(
+        &mut self,
+        measure: Value,
+        at: &crate::lexer::Position,
+    ) -> (Vec<Value>, Value) {
+        let tp = crate::data::I32.clone();
+        let before_round = self.create_unique("measure", &tp);
+        let now = self.create_unique("measured", &tp);
+        let started = self.create_unique("measuring", &Type::Boolean);
+        let before = vec![
+            v_set(before_round, Value::Int(0)),
+            v_set(started, Value::Boolean(false)),
+        ];
+        let below = self.loop_mark_fail("this loop's `#decreases` measure is below zero", at);
+        let stayed = self.loop_mark_fail("this loop's `#decreases` measure did not fall", at);
+        let negative = self.cl("OpLtInt", &[Value::Var(now), Value::Int(0)]);
+        let not_less = self.cl("OpLeInt", &[Value::Var(before_round), Value::Var(now)]);
+        let round = v_block(
+            vec![
+                v_set(now, measure),
+                v_if(negative, below, Value::Null),
+                v_if(
+                    Value::Var(started),
+                    v_if(not_less, stayed, Value::Null),
+                    Value::Null,
+                ),
+                v_set(before_round, Value::Var(now)),
+                v_set(started, Value::Boolean(true)),
+            ],
+            Type::Void,
+            "round",
+        );
+        (before, round)
+    }
+
+    /// `@FR-F-Mark` (@C202) — a loop marker's expression in a shipped build: the assertion of
+    /// `0 <= e`, which the shipped build's strip removes when `e` has no effect and reduces to
+    /// `e`'s evaluation when it has one (`ship_assertions`).  So a shipped build answers as the
+    /// loop with its marker deleted.
+    pub(crate) fn loop_mark_shipped(&mut self, e: Value, at: &crate::lexer::Position) -> Value {
+        let test = self.cl("OpLeInt", &[Value::Int(0), e]);
+        Value::Call(
+            self.data.def_nr("n_assert"),
+            vec![
+                test,
+                Value::str("a loop marker"),
+                self.site_file(at.file.as_str()),
+                Value::Int(at.line as i32),
+            ],
+        )
     }
 
     /// `@FR-F-Bound` — a `#bound` loop's round check, put first in its body; the loop takes it

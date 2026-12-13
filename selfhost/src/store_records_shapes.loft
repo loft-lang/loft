@@ -358,13 +358,11 @@ fn sort_graph_idx(gs: vector<Graph>) -> vector<integer> {
         }
         k += 1;
       }
-      #ends "inherited"
       while ia < mid {
         tmp[k] = idx[ia]!;
         ia += 1;
         k += 1;
       }
-      #ends "inherited"
       while ib < hi {
         tmp[k] = idx[ib]!;
         ib += 1;
@@ -693,12 +691,10 @@ pub fn join_shapes(a: Shapes, b: Shapes, forgot_flag: vector<boolean>) -> Shapes
       ib += 1;
     }
   }
-  #ends "inherited"
   while ia < na {
     out += [clone_graph(a.gs[ia]!)];
     ia += 1;
   }
-  #ends "inherited"
   while ib < nb {
     out += [clone_graph(b.gs[ib]!)];
     ib += 1;

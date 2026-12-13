@@ -330,7 +330,6 @@ fn captured_view_stand_down(s: scope_scan::Scopes, f: ir::Function, guarded: vec
     }
   }
   k = len(drop_at) - 1;
-  #ends "inherited"
   while k >= 0 {
     guarded.remove(drop_at[k]!);
     k -= 1;
@@ -593,7 +592,6 @@ fn fnref_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: v
     }
     guarded = ir::NdInsert { items: release };
     j = len(records) - 1;
-    #ends "inherited"
     while j >= 0 {
       r = records[j]!;
       j -= 1;
@@ -841,7 +839,6 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     } else {
       free = scope_drops::free_ref(s, v);
       k = len(buffers) - 1;
-      #ends "inherited"
       while k >= 0 {
         free = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: v }, ir::NdVar { n: buffers[k]! }] }, t: free, f: ir::NdNull };
         k -= 1;

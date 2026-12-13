@@ -108,7 +108,6 @@ fn detach_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, freed: vector<intege
         bv = t % 65536;
         last = at;
         j = len(ops) - 1;
-        #ends "inherited"
         while j >= at {
           if names_var(ops[j]!, bv) {
             last = j;

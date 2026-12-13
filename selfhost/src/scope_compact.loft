@@ -224,7 +224,6 @@ fn guarded(r: Rebuild, original: vector<ir::Node>, o: Ops) -> ir::Node {
   tests += [ir::NdCall { def_nr: o.le_int, args: [r.hi, ln] }];
   cond = tests[len(tests) - 1]!;
   k = len(tests) - 2;
-  #ends "inherited"
   while k >= 0 {
     cond = ir::NdIf { cond: tests[k]!, t: cond, f: ir::NdBoolean { b: false } };
     k -= 1;

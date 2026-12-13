@@ -86,7 +86,6 @@ fn main() {
   // ends the loop. This is the same sum as the 'for' above, written the other way.
   n = 1;
   t = 0;
-  #ends "inherited"
   while n <= 5 {
     t += n;
     n += 1;

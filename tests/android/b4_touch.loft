@@ -13,7 +13,6 @@ fn main() {
   println("ready");
   seen = 0;
   frames = 0;
-  #ends "inherited"
   while w.poll() && seen < 4 && frames < 3000 {
     for e in w.events() {
       match e {

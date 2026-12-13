@@ -1986,7 +1986,6 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
         out += [VPlace { v: param_var, f: ANY, depth: 0 }];
       } else {
         k = len(env.vars) - 1;
-        #ends "inherited"
         while k >= 0 {
           if env.vars[k]! == v {
             collect_leaf_param_vplace(b, env.vals[k]!, param_var, env, call_depth, step + 1, out);
@@ -2008,7 +2007,6 @@ fn collect_leaf_param_vplace(b: ir::Bundle, val: ir::Node, param_var: integer, e
           out += [vp!];
         } else {
           k = len(env.vars) - 1;
-          #ends "inherited"
           while k >= 0 {
             if env.vars[k]! == vp!.v {
               bp = view_source_place_depth_at(b, env.vals[k]!, call_depth);
@@ -2216,7 +2214,6 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
         return;
       }
       k = len(env.vars) - 1;
-      #ends "inherited"
       while k >= 0 {
         if env.vars[k]! == x {
           view_place_in(b, env.vals[k]!, f, env, depth + 1, out);
@@ -2464,7 +2461,6 @@ fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, env: Env, depth: integer, out
   match u {
     NdVar { n: v } => {
       k = len(env.vars) - 1;
-      #ends "inherited"
       while k >= 0 {
         if env.vars[k]! == v {
           collect_arg_roots(b, env.vals[k]!, env, depth + 1, out);

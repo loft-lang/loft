@@ -64,7 +64,6 @@ fn test_growth_across_capacities() {
 fn test_two_pushes_in_one_pass() {
   v: vector<integer> = [];
   i = 0;
-  #ends "inherited"
   while i < 5 {
     if len(v) < 3 { v += [i]; } else { v += [i]; v += [10 * i]; }
     i += 1;
@@ -79,7 +78,6 @@ fn test_two_pushes_in_one_pass() {
 fn test_a_nested_loop_pushes_the_same_path() {
   v: vector<integer> = [];
   j = 0;
-  #ends "inherited"
   while j < 3 {
     v += [100 + j];
     #ends "inherited"

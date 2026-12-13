@@ -79,7 +79,6 @@ pub fn tuple_text_member_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: integ
   }
   free_text = scope_fn::def_nr(b, "OpFreeText");
   i = len(elems) - 1;
-  #ends "inherited"
   while i >= 0 {
     if carries_text(elems[i]!) {
       out += [ir::NdCall { def_nr: free_text, args: [ir::NdTupleGet { var: v, idx: i }] }];

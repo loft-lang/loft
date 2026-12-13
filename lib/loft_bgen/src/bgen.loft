@@ -1332,7 +1332,6 @@ fn gather_key(g: Gen, args: vector<ir::Node>, from: integer) {
     _ => 0,
   };
   k = 0;
-  #ends "inherited"
   while k < keys {
     _ = generate(g, args[keys + from - k] ?? ir::NdNull, false);
     k += 1;

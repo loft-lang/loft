@@ -88,7 +88,6 @@ fn drop_never_free_list(b: ir::Bundle, ops: vector<ir::Node>, guarded: integer, 
         buf = ir_pass_tree::var_of(tail_node(val)) ?? -1;
         if buf >= 0 && x != buf {
           j = i + 1;
-          #ends "inherited"
           while j < total {
             if is_guard(ops[j]!, guarded, x, buf) {
               if !scope_fn::has(gone, j) {
@@ -423,7 +422,6 @@ fn makes_live(b: ir::Bundle, op: ir::Node, buf: integer, wide: boolean) -> boole
 
 fn scan_back(b: ir::Bundle, before: vector<ir::Node>, buf: integer, wide: boolean) -> integer {
   k = len(before) - 1;
-  #ends "inherited"
   while k >= 0 {
     op = before[k]!;
     k -= 1;
@@ -475,7 +473,6 @@ struct FrameStack {
 
 fn scan_back_range(b: ir::Bundle, nodes: vector<ir::Node>, start: integer, end: integer, buf: integer, wide: boolean) -> integer {
   k = end - 1;
-  #ends "inherited"
   while k >= start {
     op = nodes[k]!;
     k -= 1;
@@ -527,7 +524,6 @@ fn state_at(b: ir::Bundle, ops: vector<ir::Node>, idx: integer, has_loop: boolea
     return 0;
   }
   fi = len(fs.frames) - 1;
-  #ends "inherited"
   while fi >= 0 {
     fr = fs.frames[fi]!;
     fi -= 1;
@@ -677,7 +673,6 @@ fn decide_live_list(b: ir::Bundle, ops: vector<ir::Node>, has_loop: boolean, loo
             if matched_callee < 0 {
               at = -1;
               k = gi - 1;
-              #ends "inherited"
               while k >= 0 {
                 if writes_slot(b, ops[k]!, v, false) || writes_slot(b, ops[k]!, buf, false) {
                   at = k;

@@ -544,7 +544,8 @@ The numbers the compiler gives definitions and hidden stores do follow the posit
 
 A routine or a loop that departs from the coding standard on purpose says so, with its reason,
 on the line above it (`@FR-F-Mark`, @C199).  The markers change no answer, except a `#bound` a
-loop runs past.
+loop runs past and a `#decreases` measure that does not fall.  A shipped build (`--ship`) checks
+none of them and pays nothing for them (@C202).
 
 <!-- from tests/reference/deviation-markers.loft -->
 ```loft
@@ -569,6 +570,7 @@ fn drain(work: vector<integer>) -> integer {
 | `#unmeasured "<why>"` | a function | it is outside the measured set on purpose |
 | `#allocates "<what keeps that safe>"` | a function | it reaches the heap once warm, and was measured to |
 | `#ends "<what ends it>"` | a `for` or `while` | why a loop with no end of its own terminates |
+| `#decreases <expression>` | a `for` or `while` | a measure that is at least 0 and falls every round, checked |
 | `#bound <expression>` | a `for` or `while` | at most that many rounds, checked |
 | `#endless "<why>"` | a `for` or `while` | it runs until something outside stops it |
 
@@ -580,14 +582,25 @@ package is measured once its `loft` floor is a loft that reads the marker.
 
 A loop with no end of its own — a `while`, a `for` over an open range (`0..`), over the
 program's own generator or over a type with its own `operator next` — that carries none of
-`#ends`, `#bound`, `#endless` is warned (`@FR-F-Ends`).  A `for` over a closed range or a
-collection ends of its own and needs nothing.
+`#decreases`, `#ends`, `#bound`, `#endless` is warned (`@FR-F-Ends`).  A `for` over a closed
+range or a collection ends of its own and needs nothing, and so does a `while` that steps one
+integer counter toward a fixed bound by a constant every round, the bound a literal or a
+variable the body never writes (`@FR-F-Counted`, @C203): `while i < 10 { …; i += 1; }`.  A
+`continue` in the body, or a step inside a branch, defeats that proof.  A marker over a loop
+that ends of its own is warned stale.
+
+`#decreases e` is a progress assertion (`@FR-F-Decreases`, @C203).  `e`, an integer, is read
+where each round starts; below 0, or not below its value the round before, the round fails as
+`assert(false, …)` does, at the loop's line.  It proves the loop ends, where `#ends` only says
+why: `#decreases len(v) - i` above `while i < len(v)`.  A loop's invariant is an `assert` that
+starts its body, checked every round.
 
 `#bound e` is checked (`@FR-F-Bound`).  `e`, an integer, is read once, before the loop, and
 every time the body is entered counts a round.  The round past `e` fails as
 `assert(false, …)` does, at the loop's line: a development run stops with *"this loop ran past
 its `#bound`"*, and `--production` logs it and goes on.  A `--ship` build has no check.
-Guards: `loft-suite/rules/calls/F-Mark/`, `…/F-Long/`, `…/F-Ends/`, `…/F-Bound/`.  The standard itself:
+Guards: `loft-suite/rules/calls/F-Mark/`, `…/F-Long/`, `…/F-Ends/`, `…/F-Bound/`,
+`…/F-Decreases/`, `…/F-Counted/`.  The standard itself:
 [plans/244 coding-standard.md](plans/244-steady-state-allocation-reuse/coding-standard.md).
 
 ## External function annotations (`#rust`, `#iterator`)

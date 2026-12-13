@@ -2337,7 +2337,6 @@ fn release_fnref_bufs(self: State, fn_stack: integer, value: integer) {
   }
   since = -1;
   i = len(self.fn_calls) - 2;
-  #ends "inherited"
   while i >= 0 && since < 0 {
     if (self.fn_calls[i] ?? -1) == depth {
       since = self.fn_calls[i + 1] ?? 0;

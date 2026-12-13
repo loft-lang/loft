@@ -46,7 +46,6 @@ fn from(a: integer, b: integer) -> integer {
 fn test_while() {
   t = 0;
   i = 0;
-  #ends "inherited"
   while i < 10 { t += i; i += 1; }
   assert(t == 45 && i == 10, "while {t} {i}");
 }
@@ -60,7 +59,6 @@ fn test_zero_rounds() {
   n = 0;
   for _ in 3..n { r += 1; }
   j = 7;
-  #ends "inherited"
   while j < 3 { r += 1; j += 1; }
   assert(r == 0 && j == 7, "zero rounds {r} {j}");
 }

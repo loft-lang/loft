@@ -435,7 +435,6 @@ fn const_code(x: Cx) -> text {
     bytes = crt::store_bytes(store);
     crt::free_constant(store);
     n = len(bytes) / 8;
-    #ends "inherited"
     while n > 1 && word(bytes, n - 1, 0) == 0 && word(bytes, n - 1, 4) == 0 {
       n -= 1;
     }

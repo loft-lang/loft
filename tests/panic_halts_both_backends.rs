@@ -507,6 +507,64 @@ fn main() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-Mark` (@C202, @C203) — a shipped build pays nothing for a loop marker: with `#bound`,
+/// `#decreases` and `#ends` its C is the unmarked loops' (the marker lines blanked, so every
+/// line keeps its number), each expression a call that would show if it ran.  A development
+/// build is the control.  A measure with an effect keeps its call, as an assertion's condition
+/// does.
+#[test]
+fn a_shipped_build_pays_nothing_for_a_loop_marker() {
+    let with = "fn rounds(v: vector<integer>) -> integer { len(v) + 1 }
+fn left(v: vector<integer>, i: integer) -> integer { len(v) - i }
+fn loud(n: integer) -> integer { println(\"measured\"); n }
+fn main() {
+  v = [4, 5, 6];
+  i = 0;
+  s = 0;
+  #bound rounds(v)
+  while i < len(v) { s += v[i]; i += 1; }
+  j = 0;
+  #decreases left(v, j)
+  while j < len(v) { s += v[j]; j += 1; }
+  k = 0;
+  #ends \"k reaches the vector's end\"
+  while k < len(v) { s += v[k]; k += 1; }
+  println(\"{s}\");
+}
+";
+    let without: String = with
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with('#') {
+                ""
+            } else {
+                l
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let dir = std::env::temp_dir().join(format!("loft_mark_ship_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    assert_eq!(
+        without_local_numbers(&emitted_c(&dir, with, "ship-with", true)),
+        without_local_numbers(&emitted_c(&dir, &without, "ship-without", true)),
+        "a shipped build pays for a loop marker"
+    );
+    assert_ne!(
+        without_local_numbers(&emitted_c(&dir, with, "dev-with", false)),
+        without_local_numbers(&emitted_c(&dir, &without, "dev-without", false)),
+        "the control: a development build checked no marker"
+    );
+    let effect = with.replace("#decreases left(v, j)", "#decreases loud(left(v, j))");
+    assert!(
+        emitted_c(&dir, &effect, "ship-effect", true).contains("n_loud(cx, "),
+        "a measure's effect is gone from a shipped build"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `log_info` / `log_warn` / `log_error` / `log_fatal` must reach the log file on BOTH
 /// backends.  They did not: a generated binary booted no logger at all, so every
 /// structured log call was silently dropped on `--native` — measured at 2 records on
@@ -641,6 +699,16 @@ fn production_mode_logs_and_continues_on_both_backends() {
              println(\"AFTER {n}\");\n}\n",
             "[assertion_failed]",
             "AFTER 4",
+        ),
+        (
+            // `@FR-F-Decreases` (@C203): the measure stays at 2 in the third round; production
+            // logs that and the loop goes on to its own end.
+            "decreases",
+            "fn main() {\n  v = [1, 2, 3];\n  i = 0;\n  #decreases len(v) - i\n  \
+             while i < len(v) {\n    if v[i] == 2 { v[i] = 0; } else { i += 1; }\n  }\n  \
+             println(\"AFTER {i}\");\n}\n",
+            "[assertion_failed]",
+            "AFTER 3",
         ),
         (
             "present",

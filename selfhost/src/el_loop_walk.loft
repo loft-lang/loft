@@ -36,14 +36,199 @@ fn warn_at(e: el::El, code: text, pos: ir::Position, msg: text) {
   }
 }
 
-fn warn_stale(e: el::El, pos: ir::Position, why: text) {
-  warn_at(e, "stale-loop-mark", pos, "this `for` ends of its own ({why}) and still says what ends it");
+fn warn_stale(e: el::El, pos: ir::Position, keyword: text, why: text) {
+  warn_at(e, "stale-loop-mark", pos, "this `{keyword}` ends of its own ({why}) and still says what ends it");
 }
 
 // A marker over the `for` at `at`, which ends of its own for the reason `why`.
 pub fn stale(e: el::El, at: integer, marked: boolean, why: text) {
   if marked && deciding(e) {
-    warn_stale(e, el::start_pos_at(e, at), why);
+    warn_stale(e, el::start_pos_at(e, at), "for", why);
+  }
+}
+
+// `Parser::check_counted_loop` — a marker over the `while` at `at`, which the compiler proves ends.
+pub fn stale_while(e: el::El, at: integer, marked: boolean) {
+  if marked && deciding(e) {
+    warn_stale(e, el::start_pos_at(e, at), "while", "a counter stepped toward a fixed bound every round");
+  }
+}
+
+// `@FR-F-Counted` (@C203), `sandbox::while_is_bounded` — does `while cond { body }` end of its own: an
+// integer counter tested in `cond` against a fixed bound (a literal, or a variable the body never
+// writes), stepped toward it by a positive constant in a statement of the body itself every round,
+// and written nowhere else.  A body with a `continue`, or a condition that writes anything, is
+// never proved.  A reference taken to a variable counts as a write of it.
+pub fn while_counted(e: el::El, cond: ir::Node, body: ir::Node) -> boolean {
+  if has_continue(body) || writes_any(e, cond) {
+    return false;
+  }
+  for c in candidates(e, cond, body) {
+    if progresses(e, body, c / 2, c % 2 == 1) {
+      return true;
+    }
+  }
+  false
+}
+
+fn has_continue(n: ir::Node) -> boolean {
+  if n is NdContinue {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if has_continue(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_reference(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr } => def_nr >= 0 && el::def(e, def_nr).name == "OpCreateStack",
+    _ => false
+  }
+}
+
+// A `Set` of anything, or a reference taken to anything, in `n`.
+fn writes_any(e: el::El, n: ir::Node) -> boolean {
+  if n is NdSet || is_reference(e, n) {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if writes_any(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `contains_assignment_to`: a `Set` of `var`, or a reference taken to it, in `n`.
+fn writes(e: el::El, n: ir::Node, var: integer) -> boolean {
+  match n {
+    NdSet { var: v } => {
+      if v == var {
+        return true;
+      }
+    },
+    NdCall { args } => {
+      if len(args) == 1 && var_of(args[0]) == var && is_reference(e, n) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if writes(e, c, var) {
+      return true;
+    }
+  }
+  false
+}
+
+fn var_of(n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    _ => -1
+  }
+}
+
+fn is_false(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBoolean { b } => !b,
+    _ => false
+  }
+}
+
+fn positive_int(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdInt { n: k } => k > 0,
+    _ => false
+  }
+}
+
+// `is_stable_bound`: a literal, or a variable other than the counter that the body never writes.
+fn stable(e: el::El, body: ir::Node, bound: ir::Node, counter: integer) -> boolean {
+  match el_ir::unspan(bound) {
+    NdInt { n: _ } => true,
+    NdLong { n: _ } => true,
+    NdVar { n: b } => b != counter && !writes(e, body, b),
+    _ => false
+  }
+}
+
+// `collect_variant_candidates`: each counter of `cond`, as `counter * 2 + 1` when it counts up
+// (`counter < bound`) and `counter * 2` when it counts down (`bound < counter`); both conjuncts
+// of an `&&` (`if A { B } else false`), nothing of an `||`.
+fn candidates(e: el::El, cond: ir::Node, body: ir::Node) -> vector<integer> {
+  r: vector<integer> = [];
+  match el_ir::unspan(cond) {
+    NdIf { cond: a, t: b, f } => {
+      if is_false(f) {
+        r += candidates(e, a, body);
+        r += candidates(e, b, body);
+      }
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 2 && def_nr >= 0 && (el::def(e, def_nr).name == "OpLtInt" || el::def(e, def_nr).name == "OpLeInt") {
+        up = var_of(args[0]);
+        if up >= 0 && stable(e, body, args[1], up) {
+          r += [up * 2 + 1];
+        }
+        down = var_of(args[1]);
+        if down >= 0 && stable(e, body, args[0], down) {
+          r += [down * 2];
+        }
+      }
+    },
+    _ => {}
+  }
+  r
+}
+
+// `counter_progresses`: every write of the counter is a statement of the body itself stepping it
+// toward its bound by a positive constant, and there is at least one.
+fn progresses(e: el::El, body: ir::Node, counter: integer, up: boolean) -> boolean {
+  ops = match el_ir::unspan(body) {
+    NdBlock { block } => block[0].operators,
+    _ => [body]
+  };
+  stepped = false;
+  for s in ops {
+    rhs = step_of(s, counter);
+    if rhs != null {
+      if !monotonic(e, rhs!, counter, up) {
+        return false;
+      }
+      stepped = true;
+    } else if writes(e, s, counter) {
+      return false;
+    }
+  }
+  stepped
+}
+
+fn step_of(s: ir::Node, counter: integer) -> ir::Node? {
+  match el_ir::unspan(s) {
+    NdSet { var, inner } => if var == counter { inner } else { null },
+    _ => null
+  }
+}
+
+// `is_monotonic_step`: `counter + k` or `k + counter` counting up, `counter - k` counting down.
+fn monotonic(e: el::El, rhs: ir::Node, counter: integer, up: boolean) -> boolean {
+  match el_ir::unspan(rhs) {
+    NdCall { def_nr, args } => {
+      if len(args) != 2 || def_nr < 0 {
+        return false;
+      }
+      name = el::def(e, def_nr).name;
+      if up && name == "OpAddInt" {
+        return (var_of(args[0]) == counter && positive_int(args[1])) || (positive_int(args[0]) && var_of(args[1]) == counter);
+      }
+      !up && name == "OpMinInt" && var_of(args[0]) == counter && positive_int(args[1])
+    },
+    _ => false
   }
 }
 
@@ -168,7 +353,7 @@ pub fn decide(e: el::El) {
         warn_at(e, "loop-without-end", w.pos, "this `for` over a collection its body adds to has no end of its own and does not say what ends it");
       }
     } else if w.marked {
-      warn_stale(e, w.pos, "its body adds nothing to the collection it walks");
+      warn_stale(e, w.pos, "for", "its body adds nothing to the collection it walks");
     }
   }
   e.loop_walks = [];

@@ -17,7 +17,6 @@ fn is_word(c: character) -> boolean { c.is_alphanumeric() || c == '_' }
 fn slice(chars: vector<character>, a: integer, b: integer) -> text {
   s = "";
   k = a;
-  #ends "inherited"
   while k < b {
     s += (chars[k] ?? ' ');
     k += 1;

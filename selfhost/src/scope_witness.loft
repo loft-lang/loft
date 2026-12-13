@@ -735,7 +735,6 @@ fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boo
 // no release (`OpFreeText`, `OpFreeRef`, `OpFreeRefIfDistinct`).
 fn choice_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
   k = len(ops) - 1;
-  #ends "inherited"
   while k >= 0 {
     o = scope_fn::unspan(ops[k]!);
     skip = o is NdLine || match o {

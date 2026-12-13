@@ -954,7 +954,6 @@ pub fn projection_of_constant(b: ir::Bundle, value: ir::Node) -> boolean {
 
 fn slot_read_var(b: ir::Bundle, v: integer, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> integer? {
   at = len(slot_vars) - 1;
-  #ends "inherited"
   while at >= 0 {
     if slot_vars[at]! == v {
       return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);
@@ -977,7 +976,6 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
     NdSpan { pos: _, inner } => projection_container_walk(b, inner, slot_vars, slot_reads),
     NdVar { n: sv } => {
       at = len(slot_vars) - 1;
-      #ends "inherited"
       while at >= 0 {
         if slot_vars[at]! == sv {
           return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);

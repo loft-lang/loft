@@ -1103,13 +1103,30 @@ pub fn recursion_cycles(
 /// The IR contract (verified): `&&` parses as `if A { B } else false`; `>` / `>=`
 /// normalise to a SWAPPED `OpLtInt` / `OpLeInt` (counter on the right); `+`/`-` on
 /// integers are `OpAddInt` / `OpMinInt`.
+///
+/// `@FR-F-Counted` (@C203) — the same proof says a `while` ENDS OF ITS OWN for the coding standard
+/// (`Parser::parse_while`).  A body with a `continue` anywhere is never proved: a `continue`
+/// before the step skips it, and which loop a nested one leaves is not worth deciding here.
 #[must_use]
 pub fn while_is_bounded(data: &Data, cond: &Value, body: &Value) -> bool {
+    let mut continues = false;
+    body.walk(&mut |v| continues |= matches!(v, Value::Continue(_)));
+    if continues {
+        return false;
+    }
     let mut candidates: Vec<(u16, bool)> = Vec::new();
     collect_variant_candidates(data, cond, body, &mut candidates);
-    candidates
-        .iter()
-        .any(|&(counter, increasing)| counter_progresses(data, body, counter, increasing))
+    // A condition that writes what it tests (`f(&i) && i < 10`) moves the counter outside the
+    // steps the body is checked for; a condition that writes its bound, the bound.
+    let writes_tested = candidates.is_empty() || {
+        let mut tested = false;
+        cond.walk(&mut |v| tested |= is_reference(data, v) || matches!(v, Value::Set(..)));
+        tested
+    };
+    !writes_tested
+        && candidates
+            .iter()
+            .any(|&(counter, increasing)| counter_progresses(data, body, counter, increasing))
 }
 
 /// Collect `(counter, increasing)` candidates from `cond`: `counter < bound` /
@@ -1127,12 +1144,12 @@ fn collect_variant_candidates(data: &Data, cond: &Value, body: &Value, out: &mut
             let name = data.def(*op).name();
             if name == "OpLtInt" || name == "OpLeInt" {
                 if let Value::Var(c) = args[0].unspan()
-                    && is_stable_bound(body, &args[1], *c)
+                    && is_stable_bound(data, body, &args[1], *c)
                 {
                     out.push((*c, true)); // counter < bound → counts up
                 }
                 if let Value::Var(c) = args[1].unspan()
-                    && is_stable_bound(body, &args[0], *c)
+                    && is_stable_bound(data, body, &args[0], *c)
                 {
                     out.push((*c, false)); // bound < counter → counts down
                 }
@@ -1145,10 +1162,10 @@ fn collect_variant_candidates(data: &Data, cond: &Value, body: &Value, out: &mut
 /// A bound is stable iff it's an integer literal or a variable (not the counter)
 /// never assigned in the body — so it cannot move away from the counter.  A call
 /// or expression bound is conservatively unstable (hoist it to a local first).
-fn is_stable_bound(body: &Value, bound: &Value, counter: u16) -> bool {
+fn is_stable_bound(data: &Data, body: &Value, bound: &Value, counter: u16) -> bool {
     match bound.unspan() {
         Value::Int(_) | Value::Long(_) => true,
-        Value::Var(b) => *b != counter && !contains_assignment_to(body, *b),
+        Value::Var(b) => *b != counter && !contains_assignment_to(data, body, *b),
         _ => false,
     }
 }
@@ -1175,7 +1192,7 @@ fn counter_progresses(data: &Data, body: &Value, counter: u16, increasing: bool)
         }
         // any other top-level statement must not touch the counter at all (a
         // conditional / nested step can't be proven to run every iteration).
-        if contains_assignment_to(stmt, counter) {
+        if contains_assignment_to(data, stmt, counter) {
             return false;
         }
     }
@@ -1205,17 +1222,26 @@ fn is_monotonic_step(data: &Data, rhs: &Value, counter: u16, increasing: bool) -
     }
 }
 
-/// Does any node in `value` assign to `var` (a `Set(var, _)`)?
-fn contains_assignment_to(value: &Value, var: u16) -> bool {
+/// Can any node in `value` write `var`: a `Set(var, _)`, or a reference taken to it
+/// (`OpCreateStack(var)`, which a call's `&` parameter writes through)?  A reference is
+/// counted as a write whatever the callee does with it: the answer may only err toward "yes".
+fn contains_assignment_to(data: &Data, value: &Value, var: u16) -> bool {
     let mut found = false;
-    value.walk(&mut |v| {
-        if let Value::Set(v_nr, _) = v
-            && *v_nr == var
+    value.walk(&mut |v| match v {
+        Value::Set(v_nr, _) if *v_nr == var => found = true,
+        Value::Call(_, args)
+            if args.len() == 1 && matches!(args[0].unspan(), Value::Var(x) if *x == var) =>
         {
-            found = true;
+            found |= is_reference(data, v);
         }
+        _ => {}
     });
     found
+}
+
+/// `OpCreateStack(_)`, the one op that takes a reference to a local.
+fn is_reference(data: &Data, v: &Value) -> bool {
+    matches!(v, Value::Call(op, _) if data.def(*op).name() == "OpCreateStack")
 }
 
 /// @PLN86 step P3 — the totality admission walk: a sandboxed script is total iff

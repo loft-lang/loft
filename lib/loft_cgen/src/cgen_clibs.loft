@@ -235,10 +235,8 @@ fn plan(shapes: vector<Shape>, sig: CSig, ok: &boolean) -> vector<text> {
   ways: vector<integer> = [for _ in 0..(p + 1) * (a + 1) { 0 }];
   ways[p * (a + 1) + a] = 1;
   i = p - 1;
-  #ends "inherited"
   while i >= 0 {
     c = a;
-    #ends "inherited"
     while c >= 0 {
       w = 0;
       for o in options(shapes[i]!, sig, c) {

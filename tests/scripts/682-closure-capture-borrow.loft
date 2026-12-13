@@ -54,7 +54,6 @@ fn c682_axle(sample: fn(float, float) -> float, cx: float, cz: float,
              rounds: integer = 3) -> float {
   acc = 0.0;
   round = 0;
-  #ends "inherited"
   while round < rounds {
     acc = acc + sample(cx, cz) + sample(cx + 1.0, cz + 1.0);
     round = round + 1;

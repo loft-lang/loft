@@ -842,7 +842,6 @@ pub fn variables(s: Scopes, to_scope: integer) -> vector<integer> {
   res: vector<integer> = [];
   k = len(s.var_order);
   i = k - 1;
-  #ends "inherited"
   while i >= 0 {
     v = s.var_order[i]!;
     vs = get(s.var_scope, v);
@@ -1069,7 +1068,6 @@ fn tuple_member_backing(s: Scopes, base: integer, i: integer, f: ir::Function) -
   }
   path: vector<integer> = [];
   pk = len(rev_path) - 1;
-  #ends "inherited"
   while pk >= 0 {
     path += [rev_path[pk]!];
     pk -= 1;
@@ -1838,7 +1836,6 @@ fn result_borrow_roots(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> vecto
   roots: vector<integer> = [];
   k = len(ops);
   i = k - 1;
-  #ends "inherited"
   while i >= 0 {
     o = ops[i]!;
     if scope_free_op_var(s, o) < 0 && scope_drops::scope_hook_var(s, b, o) < 0 {
@@ -1916,7 +1913,6 @@ fn drop_tail_frees(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>, hoisted: vec
   }
   k = len(out);
   i = k - 1;
-  #ends "inherited"
   while i >= 0 {
     o = out[i]!;
     if scope_free_op_var(s, o) < 0 && scope_drops::scope_hook_var(s, b, o) < 0 {
@@ -2022,7 +2018,6 @@ fn ncc_in_rebind_turn(s: Scopes, v: integer, owners0: vector<integer>) {
   for y in s.var_order {
     if y#index == pos {
       k = len(owners) - 1;
-      #ends "inherited"
       while k >= 0 {
         rebuilt += [owners[k]!];
         k -= 1;
@@ -2102,7 +2097,6 @@ pub fn ncc_in_binding_turn(s: Scopes, v: integer, value: ir::Node, f: ir::Functi
   }
   remove_at(s.var_order, k - 1);
   oi = len(owners) - 1;
-  #ends "inherited"
   while oi >= 0 {
     o = owners[oi]!;
     pos = position(s.var_order, o);
@@ -2457,7 +2451,6 @@ pub fn lift_store_leaves(b: ir::Bundle, n: ir::Node, lv: vector<integer>, lr: ve
 // A block's value: its last operator that is not a line mark or a scratch release.
 fn block_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
   i = len(ops) - 1;
-  #ends "inherited"
   while i >= 0 {
     o = scope_fn::unspan(ops[i]!);
     skip = o is NdLine;

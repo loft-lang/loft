@@ -1358,7 +1358,6 @@ pub fn place_ref_call_inner(n: ir::Node) -> ir::Node? {
         return null;
       }
       i = len(bl.operators) - 2;
-      #ends "inherited"
       while i >= 0 {
         match bare(bl.operators[i]!) {
           NdSet { var: _, inner: c } => {
@@ -1571,7 +1570,6 @@ fn classify(b: ir::Bundle, st: St, node: ir::Node, func: ir::Function, defs: Def
       }
       ops = block[0]!.operators;
       i = len(ops) - 1;
-      #ends "inherited"
       while i >= 0 {
         o = ops[i]!;
         if !(bare(o) is NdLine) && !is_release_statement(b, o) {
@@ -1838,7 +1836,6 @@ fn borrow_base_guarded(b: ir::Bundle, ops: Ops, node: ir::Node, func: ir::Functi
       visited += [v];
       any = false;
       at = len(defs.rhs_var) - 1;
-      #ends "inherited"
       while at >= 0 {
         if defs.rhs_var[at] == v {
           any = true;
@@ -2241,7 +2238,6 @@ pub fn enum_place_reset(b: ir::Bundle, place: ir::Node, kt: integer) -> vector<i
     ops += [ir::NdCall { def_nr: set4_d, args: [place, ir::NdInt { n: at }, ir::NdInt { n: 0 }] }];
     at += 4;
   }
-  #ends "inherited"
   while at < size {
     ops += [ir::NdCall { def_nr: set1_d, args: [place, ir::NdInt { n: at }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }] }];
     at += 1;

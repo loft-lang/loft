@@ -269,7 +269,6 @@ fn world_load(world: World) {
     world.tick = f#read as u32? ?? 0;
     n = f#read as u32? ?? 0;
     i = 0;
-    #ends "inherited"
     while i < n {
       x          = f#read as i32? ?? 0;
       y          = f#read as i32? ?? 0;
@@ -290,7 +289,6 @@ fn world_load(world: World) {
     // restored world reads as "always existed" (every birth_tick = 0).
     n = head;
     i = 0;
-    #ends "inherited"
     while i < n {
       x = f#read as i32? ?? 0;
       y = f#read as i32? ?? 0;

@@ -95,7 +95,6 @@ fn rfind_sub(hay: text, needle: text) -> integer {
     return -1;
   }
   pos = hlen - nlen;
-  #ends "inherited"
   while pos >= 0 {
     if hay[pos..pos + nlen] == needle {
       return pos;
@@ -107,7 +106,6 @@ fn rfind_sub(hay: text, needle: text) -> integer {
 
 fn rfind_byte(s: text, upto: integer, b: integer) -> integer {
   i = upto - 1;
-  #ends "inherited"
   while i >= 0 {
     if s.byte_at(i) == b {
       return i;
@@ -364,10 +362,8 @@ pub fn sorted_fn_keys(list: vector<lil_test_ann::FnSubs>) -> vector<text> {
   keys: vector<text> = [for e in list { e.fn_name }];
   n = len(keys);
   i = 0;
-  #ends "inherited"
   while i < n {
     j = i + 1;
-    #ends "inherited"
     while j < n {
       if keys[j]! < keys[i]! {
         tmp = keys[i]!;
@@ -421,7 +417,6 @@ pub fn unanswered_claims(claims: vector<Claim>, diags: vector<text>, spans: vect
   order: vector<integer> = [for i in 0..nc { i }];
   // Stable sort by descending `claims[i].sub.size()`.
   i = 1;
-  #ends "inherited"
   while i < nc {
     cur = order[i]!;
     cur_len = claims[cur]!.sub.size();
@@ -477,7 +472,6 @@ pub fn unanswered_claims(claims: vector<Claim>, diags: vector<text>, spans: vect
   // Sort `missing_idx` ascending to return unanswered claims in original order.
   m_len = len(missing_idx);
   mi = 1;
-  #ends "inherited"
   while mi < m_len {
     cur = missing_idx[mi]!;
     mj = mi;

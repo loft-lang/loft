@@ -6,7 +6,6 @@
         }
         fn test() {
             i = 0;
-            #ends "inherited"
             while i < 100 {
                 one_iteration("before");
                 i = i + 1;

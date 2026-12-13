@@ -26,7 +26,6 @@ fn inline_literal_work_ref(rhs: ir::Node, f: ir::Function, database: integer) ->
   }
   av = -1;
   k = len(ops) - 1;
-  #ends "inherited"
   while k >= 0 {
     o = scope_fn::unspan(ops[k]!);
     if !(o is NdLine) {
@@ -62,7 +61,6 @@ fn inline_literal_work_ref(rhs: ir::Node, f: ir::Function, database: integer) ->
 // The last operator that is not a line marker, or null.
 fn tail_op(ops: vector<ir::Node>) -> ir::Node? {
   k = len(ops) - 1;
-  #ends "inherited"
   while k >= 0 {
     if !(scope_fn::unspan(ops[k]!) is NdLine) {
       return ops[k]!;
@@ -870,7 +868,6 @@ pub fn free_unless_record_built(s: scope_scan::Scopes, v: integer, records: vect
   present: ir::Node = ir::NdBoolean { b: false };
   i = len(records) - 1;
   first = true;
-  #ends "inherited"
   while i >= 0 {
     r = records[i]!;
     one = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: r }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: r }] } };
@@ -912,7 +909,6 @@ pub fn free_unless_leaver_holds(s: scope_scan::Scopes, v: integer, owners: vecto
       args: [ir::NdVar { n: r }, ir::NdInt { n: off }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }]
     };
     ri = len(rets) - 1;
-    #ends "inherited"
     while ri >= 0 {
       h = rets[ri]!;
       ri -= 1;
@@ -930,7 +926,6 @@ pub fn free_unless_leaver_holds(s: scope_scan::Scopes, v: integer, owners: vecto
   kept: ir::Node = ir::NdBoolean { b: false };
   first = true;
   j = len(owners) - 2;
-  #ends "inherited"
   while j >= 0 {
     r = owners[j]!;
     off = owners[j + 1]!;

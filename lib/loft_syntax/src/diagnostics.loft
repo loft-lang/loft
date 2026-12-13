@@ -59,7 +59,6 @@ fn diag_parent_dir(p: text) -> text {
 pub fn nearest_project_root(f: text) -> text {
   d = diag_parent_dir(f);
   steps = 0;
-  #ends "inherited"
   while d != "" && steps < 6 {
     cand = if d == "/" { "/loft.toml" } else { "{d}/loft.toml" };
     if exists(cand) && !is_dir(cand) {

@@ -185,7 +185,6 @@ fn a13() {
 fn a14() {
   w = 0;
   t = 0;
-  #ends "inherited"
   while t < 5 { w += 4; t += 1; }
   assert(w == 20, "a14 {w}");
   println("a14 {w}");

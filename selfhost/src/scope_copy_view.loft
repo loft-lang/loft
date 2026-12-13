@@ -343,7 +343,6 @@ fn live_range(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer
   i = found!.at;
   j = -1;
   k = len(ops) - 1;
-  #ends "inherited"
   while k >= i {
     if non_free_mentions(b, f, cx, ops[k]!, t) > 0 {
       j = k;

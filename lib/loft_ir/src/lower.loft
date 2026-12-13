@@ -3829,7 +3829,6 @@ fn block_value(l: Lowering, b: ir::Bundle, whole: ir::Block) {
     return;
   }
   at = len(blk.operators) - 1;
-  #ends "inherited"
   while at >= 0 {
     o = unspan(blk.operators[at]!);
     if !(o is NdLine) && !(o is NdSet) && !is_free(b, o) {

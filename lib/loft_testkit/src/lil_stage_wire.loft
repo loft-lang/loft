@@ -286,7 +286,6 @@ pub fn find_pkg_root(f: text) -> text {
   norm = strip_dot_slash(f);
   cur = parent_dir(norm);
   steps = 0;
-  #ends "inherited"
   while steps < 16 {
     steps += 1;
     toml = if cur == "" { "loft.toml" } else if cur == "/" { "/loft.toml" } else { "{cur}/loft.toml" };

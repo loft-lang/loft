@@ -54,7 +54,6 @@ fn names() -> iterator < text > {
 // for non-trivial state).
 fn ticks_text(n: integer) -> iterator < text > {
   i = 0;
-  #ends "inherited"
   while i < n {
     yield "tick";
     i = i + 1;
@@ -78,7 +77,6 @@ fn greet_p218(who: text) -> iterator < text > {
 // distinct codegen path.
 fn enumerate_p218(label: text, n: integer) -> iterator < text > {
   i = 0;
-  #ends "inherited"
   while i < n {
     yield "{label}={i}";
     i = i + 1;

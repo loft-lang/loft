@@ -49,7 +49,6 @@ fn lex(src: text) -> vector<Tok> {
     if c == ' ' { i += 1; continue; }
     if is_digit(c) {
       v = 0;
-      #ends "inherited"
       while i < n && is_digit(src[i]) {
         v = v * 10 + ((src[i] as integer) - ('0' as integer));
         i += 1;
@@ -57,7 +56,6 @@ fn lex(src: text) -> vector<Tok> {
       toks += [Num { v: v }];
     } else if is_alpha(c) {
       start = i;
-      #ends "inherited"
       while i < n && is_alpha(src[i]) { i += 1; }
       toks += [Name { s: src[start..i] }];
     } else {

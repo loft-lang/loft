@@ -236,7 +236,6 @@ fn admit(stmts: vector<ir::Node>, at: integer, whole: ir::Node, f: ir::Function,
   }
   mint_at = -1;
   j = at - 1;
-  #ends "inherited"
   while j >= 0 {
     m = mint_group(stmts, j, o);
     if m != null && m!.wit == wy && m!.local == src {

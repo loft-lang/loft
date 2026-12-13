@@ -43,7 +43,6 @@ fn main() {
   // 1. An unchanged text: the cursor stops at the first non-blank.
   blanks = "";
   b = 0;
-  #ends "inherited"
   while b < 2000 { blanks += " "; b += 1; }
   blanks += "x";
   i = 0;

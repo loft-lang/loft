@@ -349,7 +349,6 @@ fn right_assoc(c: Chain, ops: vector<Operand>, tp: ir::TypeT, f: ir::Function) -
   k = len(ops);
   acc = ops[k - 1]!.node;
   i = k - 2;
-  #ends "inherited"
   while i >= 0 {
     o = ops[i]!;
     match scope_fn::unspan(o.node) {

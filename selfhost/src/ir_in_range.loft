@@ -551,7 +551,6 @@ fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, own: vector<integer>, no
   for k in 0..len(st) {
     prev = LenBind { n: -1, s: no_src() };
     j = k - 1;
-    #ends "inherited"
     while j >= 0 {
       if !(scope_fn::unspan(st[j]!) is NdLine) {
         prev = len_bind(ops, st[j]!);

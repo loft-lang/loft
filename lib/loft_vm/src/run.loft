@@ -428,7 +428,6 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
       StoreTuple => {
         leaves = prog.shapes[op.b]!.leaves;
         li = len(leaves) - 1;
-        #ends "inherited"
         while li >= 0 {
           leaf = leaves[li]!;
           if leaf.kind == KText {
@@ -494,7 +493,6 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
           crt::stack_grow(stk, stk_cap);
         }
         arg_at = len(callee_prog.arg_vars) - 1;
-        #ends "inherited"
         while arg_at >= 0 {
           arg_nr = callee_prog.arg_vars[arg_at] ?? 0;
           at = callee_base + (callee_prog.var_slot[arg_nr] ?? 0);
@@ -515,7 +513,6 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
             // A tuple argument's leaves into its slot, the last leaf first (F-T1).
             leaves = callee_prog.shapes[callee_prog.var_shape[arg_nr] ?? 0]!.leaves;
             li = len(leaves) - 1;
-            #ends "inherited"
             while li >= 0 {
               leaf = leaves[li]!;
               if leaf.kind == KText {

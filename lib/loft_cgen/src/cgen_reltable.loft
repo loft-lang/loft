@@ -223,7 +223,6 @@ fn tables_text(fr: text, alphabet: vector<Release>, store: vector<integer>) -> t
 // `s` without its trailing blanks and line end.
 fn trim_end(s: text) -> text {
   e = s.size();
-  #ends "inherited"
   while e > 0 && (s[e - 1..e] == "\n" || s[e - 1..e] == " " || s[e - 1..e] == "\t" || s[e - 1..e] == "\r") {
     e -= 1;
   }

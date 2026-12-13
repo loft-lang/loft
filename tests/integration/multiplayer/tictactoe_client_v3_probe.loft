@@ -33,7 +33,6 @@ use web;
 // `text`, which `-> text` then rejects).
 fn next_msg(h: web::WsHandler) -> text? {
   attempts = 0;
-  #ends "inherited"
   while attempts < 400 {
     raw = h.try_recv();
     if raw != null { return raw; }

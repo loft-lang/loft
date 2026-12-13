@@ -316,7 +316,6 @@ fn write(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer
       parts: vector<Job> = [];
       write_one(c, ts, k.tp, k.at, fmt, k.ind, o, parts);
       i = len(parts) - 1;
-      #ends "inherited"
       while i >= 0 {
         jobs += [parts[i]!];
         i -= 1;

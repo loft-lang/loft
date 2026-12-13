@@ -257,14 +257,6 @@ pub fn bind_root(e: el::El, n: ir::Node, w: integer, rt: ir::TypeT) -> ir::Node 
 // read, emitting nothing.  Answers true for a marker standing alone, which is refused: a marker
 // speaks for the `for` or `while` below it, and an unknown word is no marker.
 fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
-  match e.p.nodes[n] {
-    SWhile { at: wat, mark: wm } => {
-      if wm == null {
-        check_loop_end(e, "while", wat);
-      }
-    },
-    _ => {}
-  }
   m: integer? = match e.p.nodes[n] {
     SWhile { mark } => mark,
     SFor { mark } => mark,
@@ -276,14 +268,15 @@ fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   }
   alone = m! == n;
   if e.p.nodes[m!] is SMark { at, name, why, bound } {
-    if name != "ends" && name != "endless" && name != "bound" {
-      el::diag_error(e, at, "Unknown marker '#{name}': a loop takes '#ends \"<why>\"', '#bound <expression>' or '#endless \"<why>\"'");
+    if name != "ends" && name != "endless" && name != "bound" && name != "decreases" {
+      el::diag_error(e, at, "Unknown marker '#{name}': a loop takes '#ends \"<why>\"', '#bound <expression>', '#decreases <expression>' or '#endless \"<why>\"'");
       return alone;
     }
     if bound != null {
       bx = expression(e, vars, bound!);
       if !e.first_pass && !(bx.tp is TyInteger) {
-        el::diag_error(e, at, "`#bound` takes the most rounds the loop may run, an integer; this expression is {display_type_name(e, bx.tp)}");
+        what = if name == "bound" { "the most rounds the loop may run" } else { "a measure that falls every round" };
+        el::diag_error(e, at, "`#{name}` takes {what}, an integer; this expression is {display_type_name(e, bx.tp)}");
       }
       body = match e.p.nodes[n] {
         SWhile { body: wb } => wb,
@@ -291,7 +284,11 @@ fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
         _ => null
       };
       if body != null && !alone {
-        bound_check(e, vars, at, bx.code, body!);
+        if name == "bound" {
+          bound_check(e, vars, at, bx.code, body!);
+        } else {
+          decreases_check(e, vars, at, bx.code, body!);
+        }
       }
     } else {
       el::marker_reason(e, at, name, why);
@@ -328,11 +325,40 @@ fn bound_check(e: el::El, vars: el_vars::Vars, at: integer, bound: ir::Node, bod
   limit = el_vars::create_unique(vars, "bound", ir::TyInteger { spec: i32_spec() });
   rounds = el_vars::create_unique(vars, "rounds", ir::TyInteger { spec: i32_spec() });
   vars.bound_before = [el_ir::v_set(limit, bound), el_ir::v_set(rounds, ir::NdInt { n: 0 })];
-  pos = el::pos_at(e, at);
-  fail = el::cl(e, "n_assert", [ir::NdBoolean { b: false }, ir::NdText { s: "this loop ran past its `#bound`" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }]);
+  fail = mark_fail(e, at, "this loop ran past its `#bound`");
   step = el::cl(e, "OpAddInt", [ir::NdVar { n: rounds }, ir::NdInt { n: 1 }]);
   past = el::cl(e, "OpLtInt", [ir::NdVar { n: limit }, ir::NdVar { n: rounds }]);
   vars.rounds += [el_vars::LoopRound { body: body, code: el_ir::v_block([el_ir::v_set(rounds, step), el_ir::v_if(past, fail, ir::NdNull)], ir::TyVoid, "round") }];
+}
+
+// `Parser::loop_mark_fail` — a loop marker's failed check: `assert(false, …)` at the loop's line.
+fn mark_fail(e: el::El, at: integer, message: text) -> ir::Node {
+  pos = el::pos_at(e, at);
+  el::cl(e, "n_assert", [ir::NdBoolean { b: false }, ir::NdText { s: message }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }])
+}
+
+// `@FR-F-Decreases` (@C203), `Parser::loop_decreases_check` — `#decreases e` is checked: each round, where
+// the body starts, `e` is read; below 0, or not below its value where the round before started,
+// the round fails as `assert(false, …)` does at the loop's line.  The self-host has no shipped
+// tier, so it always checks.
+fn decreases_check(e: el::El, vars: el_vars::Vars, at: integer, measure: ir::Node, body: integer) {
+  tp = ir::TyInteger { spec: i32_spec() };
+  before_round = el_vars::create_unique(vars, "measure", tp);
+  now = el_vars::create_unique(vars, "measured", tp);
+  started = el_vars::create_unique(vars, "measuring", ir::TyBoolean);
+  vars.bound_before = [el_ir::v_set(before_round, ir::NdInt { n: 0 }), el_ir::v_set(started, ir::NdBoolean { b: false })];
+  below = mark_fail(e, at, "this loop's `#decreases` measure is below zero");
+  stayed = mark_fail(e, at, "this loop's `#decreases` measure did not fall");
+  negative = el::cl(e, "OpLtInt", [ir::NdVar { n: now }, ir::NdInt { n: 0 }]);
+  not_less = el::cl(e, "OpLeInt", [ir::NdVar { n: before_round }, ir::NdVar { n: now }]);
+  checks = [
+    el_ir::v_set(now, measure),
+    el_ir::v_if(negative, below, ir::NdNull),
+    el_ir::v_if(ir::NdVar { n: started }, el_ir::v_if(not_less, stayed, ir::NdNull), ir::NdNull),
+    el_ir::v_set(before_round, ir::NdVar { n: now }),
+    el_ir::v_set(started, ir::NdBoolean { b: true })
+  ];
+  vars.rounds += [el_vars::LoopRound { body: body, code: el_ir::v_block(checks, ir::TyVoid, "round") }];
 }
 
 // The round check waiting for the body `n`, taken; null when no `#bound` loop has that body.
@@ -1056,7 +1082,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el_ex_object::object_expr(e, vars, name, member, fields, base, lit_at: sla, lit_node: n)
     },
     SFor { at: _ } => el_ex_loop::for_expr(e, vars, n),
-    SWhile { cond, body } => el_ex_pattern::while_expr(e, vars, cond, body),
+    SWhile { at, cond, body, mark } => el_ex_pattern::while_expr(e, vars, cond, body, at, mark != null),
     SMatch { subject, arms } => el_ex_match::match_expr(e, vars, subject, arms, node: n),
     SBlock { at: _ } => parse_block(e, vars, n, "block", ir::TyUnknown { n: 0 }),
     SPostfix { at, op, e: pe } => el_ex_null::postfix(e, vars, at, op, pe),
