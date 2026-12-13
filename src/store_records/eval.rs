@@ -1362,8 +1362,9 @@ impl Run<'_> {
     /// A whole write `x = val` THROUGH the link `x` to the variable `t` (`@FR-B-Ref-Write`):
     /// the value lands in `t`, and the code generator releases the store `t` displaced unless
     /// the new value lives in it — the slot move's write-back (`OpMoveSlotRef`) or the
-    /// stash / install / `OpFreeRefIfDistinct` — but never through a link to a plain parameter
-    /// (`Function::link_write_releases`, `@FR-F-ParamRebind`).  A read of `x` in `val` reads
+    /// stash / install / `OpFreeRefIfDistinct` — where the place the link names owns its store
+    /// (`Function::link_write_releases`; a by-value parameter is never linked whole,
+    /// `@FR-B-Ref-Source`).  A read of `x` in `val` reads
     /// `t`.  A child read (`x = &x.next`) stays in `t`'s store when the child is present and
     /// leaves `t` null when it is absent, so the release is the absent path's alone.
     pub(super) fn link_write(
@@ -1819,8 +1820,9 @@ impl Run<'_> {
         bound: &Val,
         plain: bool,
     ) {
-        // `@FR-F-ParamRebind` — a visible parameter that still names the caller's store, rebound
-        // to a value that cannot be that store: the guard (`OpFreeRefIfDistinct(old, new)`) is
+        // `@FR-F-ParamHeap` — a visible parameter names the caller's store and is never rebound
+        // (`@FR-F-ParamNoAssign`); a stash that still names it, rebound to a value that cannot
+        // be that store: the guard (`OpFreeRefIfDistinct(old, new)`) is
         // distinct on every path, so the stashed free releases the caller's store.  A rebind's
         // own detach nulls the slot first; this is the rebind that lost it.  `LOFT_RECORDS_NO_STASHED_PARAM_END=1` leaves it unreported.
         if old.len() == 1

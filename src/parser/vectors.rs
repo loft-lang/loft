@@ -1912,7 +1912,7 @@ impl Parser {
     /// Refuse a whole-value rebind, made inside a closure, of a captured heap PARAMETER
     /// (loft#1281, `D-clo-20`).
     ///
-    /// `(F-ParamRebind)` makes such a rebind local to the callee, and the capture has no
+    /// A parameter is never the target of `=` (`@FR-F-ParamNoAssign`), and the capture has no
     /// route back to the parameter's SLOT — which is the binding it would have to rebind.
     /// The closure record holds a COPY of the parameter's DbRef, so the write lands in the
     /// store that copy points at, and `(F-ParamHeap)` makes that store the CALLER's: the

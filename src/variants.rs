@@ -1383,9 +1383,9 @@ fn answers_param_whole_in(
     }) {
         return Err("the return may answer another parameter");
     }
-    // `(F-ParamRebind)`: the parser lowers a rebind of a parameter so that its entry store is
-    // never freed (an entry witness guards the release), which in a body owning that store
-    // keeps it forever.  A callee that writes the parameter's slot stays shared.
+    // A parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a callee whose body still
+    // writes the parameter's slot (`writes_slot_here`, a lowering of the compiler's) stays
+    // shared.
     // A call through a fn-ref counts as a write of every slot (a closure may write what it
     // captured, `(L-CapWrite)`); a parameter no closure of the callee captured is not reached
     // that way.  Asked for a fn-ref parameter only, so a record's decision is unchanged.

@@ -573,7 +573,7 @@ fn record_param_or_capture_replace(e: el::El, d: integer, place: ReplacePlace, f
     if pos < 0 {
       return false;
     }
-    // `@FR-F-ParamRebind` — a whole `=` on a non-`&` parameter rebinds only the callee's slot.
+    // `@FR-F-ParamNoAssign` — a non-`&` parameter is never the target of `=`.
     if len(place.steps) == 0 && !(el_types::base(el_walk_places::fn_var_tp(f, place.root)) is TyRefVar) {
       return false;
     }

@@ -1406,8 +1406,7 @@ loft-suite/rules/calls/F-ParamGrow/1251-a-heap-parameter-is-shared-not-copied.lo
 loft-suite/rules/calls/F-ParamHeap/2735-a-walk-over-one-parameter-follows-a-removal-through-another-bound-to-the-same-vector.loft	20.31
 loft-suite/rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-the-frame-releases-it.loft	14.31
 loft-suite/rules/calls/F-ParamHeap/same-place-heap-parameters-alias.loft	16.73
-loft-suite/rules/calls/F-ParamRebind/a-rebind-built-apart-leaves-the-callers-store.loft	12.35
-loft-suite/rules/calls/F-ParamRebind/a-whole-write-through-a-link-to-a-plain-parameter-rebinds-the-callees-name-only.loft	18.38
+loft-suite/rules/binding/B-Copy/a-rebind-built-apart-leaves-the-callers-store.loft	12.35
 loft-suite/rules/calls/F-ParamRef/a-slot-parameter-writes-the-field-it-is-handed.loft	19.80
 loft-suite/rules/calls/F-ParamRef/a-whole-value-write-through-a-ref-parameter-replaces-the-callers.loft	17.05
 loft-suite/rules/calls/F-ParamScalar/a-compound-write-to-a-tuple-parameters-member-is-the-callees-copy.loft	5.13

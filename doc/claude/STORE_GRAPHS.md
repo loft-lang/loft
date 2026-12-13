@@ -34,7 +34,7 @@ most of them — an unknown local draws no finding, so this too only drops findi
 - a reassignment frees the store it displaces as its lowering does: before the value unless
   a witness names that store (`DisplacedFree::Pre`), or after it unless the value names it
   (`DisplacedFree::Stash`); a graph that cannot say keeps it.  A stashed free reaches a
-  parameter's store only as the records judge it (`@FR-F-ParamRebind`, `Run::stashed_free`):
+  parameter's store only as the records judge it (`@FR-F-ParamHeap`, `Run::stashed_free`):
   a visible by-value parameter the local named alone before the bind, rebound to a value that
   cannot be that store
   (`LOFT_RECORDS_SHAPES_NO_DISPLACED=1` frees nothing);

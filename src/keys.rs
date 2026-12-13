@@ -3393,15 +3393,6 @@ pub fn host_node_store_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_HOST_NODE_STORE"))
 }
 
-/// `LOFT_LINK_PARAM_RELEASES=1` — a whole write through a link to a plain parameter releases
-/// what it displaces again (`Function::link_write_releases`): the wrong end, a free of the
-/// caller's store, the store records must then report.
-#[must_use]
-pub fn link_param_releases() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_LINK_PARAM_RELEASES"))
-}
-
 /// `LOFT_NO_FKEEP_REBUILD_DETACH=1` — a rebuild that releases the record it overwrites leaves the
 /// rebound fn-ref's `__fkeep_N` snapshot naming that record (`scan_set`): its post-build check
 /// releases the record a second time.
@@ -4076,15 +4067,6 @@ pub fn conversion_narrow_off() -> bool {
 pub fn captured_return_copy_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_RETURN_COPY"))
-}
-
-/// `LOFT_NO_CAPTURED_PARAM_HANDOVER=1` — a closure build hands a rebound heap parameter's
-/// store to no owner slot, and the parameter's guards keep releasing it
-/// (`Scopes::owner_slot_handoff`, `@FR-F-ParamRebind`).
-#[must_use]
-pub fn captured_param_handover_off() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_PARAM_HANDOVER"))
 }
 
 /// `LOFT_NO_VALUE_CAPTURE_SHARE=1` — every value-struct capture no closure writes keeps the

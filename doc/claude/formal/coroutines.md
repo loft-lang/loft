@@ -90,8 +90,8 @@ refusal later, which breaks nothing.
 ordinary call's parameter already means: the parameter is bound to a VALUE, not to the caller's
 variable. Changing that value (`w += [2]`, `lg.n = 50`) is seen, because both sides hold it;
 pointing the caller's variable at a different value (`lg = Log { n: 50 }`) is not, because the
-frame never named the variable. That is the mirror of `(F-ParamRebind)`, which says the same of
-the callee rebinding its own parameter. The alternative — the frame
+frame never named the variable. That is the binding every parameter has (binding.md
+`(B-Bound)`): a name shared with the place it was handed, never with the caller's variable. The alternative — the frame
 tracking the caller's variable — would make a parameter an alias of a variable, which loft does
 nowhere else. And because the frame still reads the old value, the rebind must not free it: the
 release waits for the frame.

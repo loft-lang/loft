@@ -673,7 +673,8 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
       return "the return may answer another parameter";
     }
   }
-  // `@FR-F-ParamRebind`: a callee that writes the parameter's slot stays shared.  A call through
+  // port: variants.rs — a parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a callee
+  // whose body still writes the parameter's slot (a lowering of the compiler's) stays shared.  A call through
   // a fn-ref writes every slot a closure captured, so a fn-ref parameter no closure captured is
   // not reached that way.
   uncaptured = fn_ref && !scope_fn::is_captured(def.variables, p);

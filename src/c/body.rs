@@ -6965,8 +6965,7 @@ impl FnWriter<'_> {
         // `@FR-F-ParamRef` — a RECORD written back from a borrowed value displaces the caller's
         // store as an owned one does: released unless the new value lives in it (a drain's last
         // `slot = slot.right` reads null).
-        // Not through a link to a plain parameter, whose store is the caller's
-        // (`@FR-F-ParamRebind`, `link_write_releases`).
+        // Only where the place the link names owns its store (`link_write_releases`).
         let releases = self.vars.link_write_releases(var);
         let iter_displaces = matches!(inner.base(), Type::Iterator(..)) && releases;
         let displaces = (owned

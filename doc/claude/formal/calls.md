@@ -189,9 +189,6 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    to a part stay (F-ParamHeap, F-ParamGrow, operators.md Op-Compound): the
                    distinction is mutate-through (visible) vs replace, and replace is the one
                    thing `&` adds.
-  (F-ParamRebind)  a plain parameter is never replaced, by its body (F-ParamNoAssign) or by a
-                   callee: it is not handed to a `&` parameter that can write it
-                   (binding.md B-Ref-Source, which superseded @C188; below).
   (F-ParamTuple)   a by-value TUPLE parameter is bound to the argument's VALUE, every member
                    included: a tuple is a value (tuples.md `T-Record` is its layout), so a write
                    to a member (`t.1 = v`, `t.0 = r`) and a write THROUGH a heap member
@@ -718,8 +715,9 @@ measurement that closed it — is the companion [calls-history.md](calls-history
   crossed with the type: {caller-reachable parameter, callee local, field} × {`hash`, `sorted`,
   `index`, `spatial`, `trie`, struct, struct-enum}, with a minting CALL (already correct — its
   buffer is a temp nothing else names, the transfer `(O-Move)` describes), the `vector` kind
-  (whose in-place refill is already `(B-Copy)` and has no displaced store), a plain forwarder
-  (`F-ParamRebind` — the write-back must still stop there) and a repeated call as controls.
+  (whose in-place refill is already `(B-Copy)` and has no displaced store), a `&` forwarded
+  into a `&` and a repeated call as controls (a plain forwarder is refused, binding.md
+  `B-Ref-Source`).
   `x = x` has no cell: the language refuses that spelling, and excluding it from the
   materialisation is what keeps the refusal (loft#1303).
 - **Return independence (`F-Ret`)** — `a = mk(); a[0]=99; b = mk()` leaves `b[0]==1`.  The

@@ -212,10 +212,10 @@ was built in; the records see the free as a use after end of the node
 (`LOFT_HOST_LETGO_FREES=1` restores it); a bare `null` written to a local displaces nothing
 it owns (`Function::owns_displaced_store`), so a let-go or a compiler temporary's null reset after
 its store was handed on frees nothing (`LOFT_NULL_LETGO_FREES=1` restores the second free).  A
-whole write through a `&` link to a plain parameter
-releases nothing it displaces (`Function::link_write_releases`, `@FR-F-ParamRebind`); the
-records follow a link installed on one variable as a write to that variable, and a release of
-a parameter's store is a wrong end (`LOFT_LINK_PARAM_RELEASES=1` restores it).  So is a copy
+whole write through a `&` link releases what it displaces only where the place the link names
+owns its store (`Function::link_write_releases`, `@FR-B-Ref-Write`; a by-value parameter is
+never linked whole, `@FR-B-Ref-Source`); the records follow a link installed on one variable
+as a write to that variable, and a release of a parameter's store is a wrong end.  So is a copy
 that releases its source (`COPY_FREE_SOURCE`) where the source may be a parameter's store and
 neither the destination nor a bracket's protected argument names it: a call that answers its
 argument on some path hands the caller's store to that free (`LOFT_RECORDS_NO_PARAM_SOURCE_FREE=1`

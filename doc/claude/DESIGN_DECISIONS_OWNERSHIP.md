@@ -703,7 +703,8 @@ the @PLN236 probes `p3-field-links/element-link/f1`–`f4`, `s7`.
 VP-R7): a plain parameter is never handed to a `&` parameter that can write it, so the hand-off
 this entry gave a copy of its own is refused at the call, with the cure of declaring the
 parameter `&`.  A `&const` parameter is no such hand-off: it cannot write the record.
-**Why.** The copy kept `(F-ParamRebind)` only where nothing could tell it from the caller's
+**Why.** The copy kept `(F-ParamRebind)` (withdrawn:
+[formal/calls-history.md](formal/calls-history.md)) only where nothing could tell it from the caller's
 record, and needed four refusals for the paths where something could.  Refusing the hand-off
 says the same thing at every site, with no copy point and no path analysis.
 

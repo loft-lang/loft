@@ -72,7 +72,7 @@ use sha2::{Digest, Sha256};
 /// without them mints a second placeholder for a `<T>` the stdlib already has.
 ///
 /// 15 — `Variable` carries `user_named` (stride 42 → 43, loft#1834): a warm load without it
-/// reads a user's `_`-prefixed parameter as a compiler temporary, and loses F-ParamRebind.
+/// reads a user's `_`-prefixed parameter as a compiler temporary.
 ///
 /// 16 — `Variable` carries `user_appended` and `copy_bound` (stride 43 → 45, loft#1840): a
 /// warm load without them reads a copy the program appended to as unwritten, and loses its

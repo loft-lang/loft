@@ -5143,8 +5143,8 @@ impl Function {
     /// replace a place that OWNS its store, so the store it displaces is released?  A `&`
     /// parameter names its caller's place, which owns.  A local link writes the variable it
     /// names (`B-OutOfLine`), and only an owner's store is its to release: a link whose every
-    /// target borrows — a by-value parameter (`cur = &n` on `n: N`, `@FR-F-ParamRebind`), a
-    /// view (`v = h.next; c = &v`) — leaves the store it showed with its owner.  Every
+    /// target borrows — a view (`v = h.next; c = &v`) — leaves the store it showed with its
+    /// owner.  A by-value parameter is never linked whole (`@FR-B-Ref-Source`).  Every
     /// backend's write-back asks this.
     #[must_use]
     pub fn link_target_owns(&self, var: u16) -> bool {
@@ -5164,12 +5164,6 @@ impl Function {
             })
     }
 
-    /// `@FR-F-ParamRebind` — does a whole write through the link `v` release the store it
-    /// displaces?  Not when the link reaches a plain (by-value) parameter: replacing that
-    /// parameter's value only rebinds the callee's name, and the store it held is the
-    /// caller's, which the caller keeps (`cur = &n; cur = &cur.next` walks `n`).  A `&T`
-    /// parameter (`@FR-F-ParamRef`) or a local behind the link is released as before.  Asked
-    /// by all three writers, so they agree (`@FR-O-NoDiverge`).
     /// The variables `v` LINKS to: a `g = &e` local's type is a `RefVar` whose deps name its
     /// target, and a link to a link follows through.  Empty for a variable that is no link.
     #[must_use]
@@ -5190,20 +5184,13 @@ impl Function {
         out
     }
 
+    /// `@FR-B-Ref-Write` — does a whole write through the link `v` release the store it
+    /// displaces?  Only where the place the link names OWNS the store (`link_target_owns`: a
+    /// view behind the link borrows).  Asked by all three writers, so they agree
+    /// (`@FR-O-NoDiverge`).  A link never reaches a by-value parameter whole
+    /// (`@FR-B-Ref-Source`).
     #[must_use]
     pub fn link_write_releases(&self, v: u16) -> bool {
-        // …and only where the place the link names OWNS the store (`link_target_owns`: a view
-        // behind the link borrows): the two halves of one question, asked by every writer.
-        // A link reaching a plain parameter releases nothing — both halves say so, the first
-        // because such a parameter borrows — and `LOFT_LINK_PARAM_RELEASES=1` brings its
-        // release back whole, the defect `@FR-F-ParamRebind` cured.
-        let reaches_plain_param = self
-            .link_targets(v)
-            .iter()
-            .any(|&t| self.is_argument(t) && !matches!(self.tp(t).base(), Type::RefVar(_)));
-        if reaches_plain_param {
-            return crate::keys::link_param_releases();
-        }
         self.link_target_owns(v)
     }
 
@@ -5937,58 +5924,15 @@ impl Function {
                 .any(|a| !a.hidden && a.name == name)
     }
 
-    /// A parameter's last write that nothing reads afterwards — see `test_used`.
-    fn unread_last_write(var: &Variable) -> bool {
-        !var.caller_hidden_buf
-            && !matches!(var.type_def.base(), Type::RefVar(_))
-            && var.write_source != (0, 0)
-            && var.reads() == var.uses_at_write
-            && !var.captured
-            && !var.observed
-    }
-
-    fn report_unread_last_write(lexer: &mut Lexer, var: &Variable, spelled: &str) {
-        lexer.to(var.write_source);
-        diagnostic!(
-            lexer,
-            Level::Warning,
-            code = "dead-assignment",
-            "Dead assignment — '{}' is never read after this, and a parameter's \
-             assignment stays in this function",
-            spelled,
-        );
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: format!("declare the parameter `{spelled}: &…`"),
-            condition: Some("the caller is meant to see the new value".to_string()),
-            edit: None,
-            concept: "reference",
-            concept_ref: "@F21",
-        });
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "delete the assignment".to_string(),
-            condition: Some("nothing needs the new value".to_string()),
-            edit: None,
-            concept: "dead-code lint",
-            concept_ref: "@F100",
-        });
-    }
-
     pub fn test_used(&self, lexer: &mut Lexer, data: &Data, body: &Value, d_nr: u32) {
         for (nr, var) in self.variables.iter().enumerate() {
             // A `#` marks a name the compiler made (`i#index`), except the per-occurrence
             // binding `name#N` — a second `for i`, a pattern's `e` — which is the user's `i`
             // or `e` and is reported under that spelling.
             let spelled = self.written_name(u16::try_from(nr).unwrap_or(u16::MAX));
-            // A `text` parameter's promoted shadow carries the parameter's writes (its first one
-            // made it), so the parameter's last-write report is asked of the shadow, under the
-            // parameter's name; nothing else is (loft#1816).
+            // A `text` parameter's promoted shadow carries the parameter's writes, and a
+            // parameter is never the target of `=` (`@FR-F-ParamNoAssign`): nothing to report.
             if var.promoted_from != u16::MAX {
-                let name = self.lint_name(u16::try_from(nr).unwrap_or(u16::MAX));
-                if Self::declared_parameter(data, d_nr, name) && Self::unread_last_write(var) {
-                    Self::report_unread_last_write(lexer, var, name);
-                }
                 continue;
             }
             // C23-R12 — a leading `_` is the one meaning that spelling has to a program: "unused
@@ -6055,20 +5999,6 @@ impl Function {
                 && data.drop_hook_nr(*d) != u32::MAX
             {
                 continue;
-            }
-            // loft#1816 — a PARAMETER's last assignment that nothing reads afterwards.  A plain
-            // parameter is this function's own local (calls.md F-ParamRebind), so the value
-            // reaches no one: the dead store `track_write` reports between two writes, here
-            // between the last write and the end of the body.  Only a write made at the body's
-            // own level is still pending here — a branch or a loop restores the state it found
-            // (`restore_write_state`), so a write a later iteration may read is never one.  A
-            // promoted return buffer is the caller's place (calls.md F-Ret), never a dead store,
-            // and so is any argument the signature does not declare.
-            if var.argument
-                && Self::declared_parameter(data, d_nr, &var.name)
-                && Self::unread_last_write(var)
-            {
-                Self::report_unread_last_write(lexer, var, spelled);
             }
             // A method's receiver is exempt: the name `self` is what makes the function a
             // method, so the lint's cures (drop it, name it `_self`) both turn the method into
@@ -7203,7 +7133,7 @@ impl Function {
     #[must_use]
     /// Is `v` one of the compiler's own temporaries?  They are all `_`-prefixed, but a user's
     /// name may be too, so a variable a user identifier names is never one (loft#1834) — read
-    /// as one, `fn f(_b: Box)` lost F-ParamRebind and a `_x` literal reading `_x` read the
+    /// as one, `fn f(_b: Box)` was handled as a temporary and a `_x` literal reading `_x` read the
     /// record its re-init had cleared.  A value-struct parameter's shadow (`__tp_<n>`,
     /// `@FR-F-ParamValue`) is not one either: it IS the parameter's value under another name,
     /// a user's variable to every bind that reads it.

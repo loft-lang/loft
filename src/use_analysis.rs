@@ -11131,11 +11131,10 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     written
 }
 
-/// Does the body write through parameter `p` BEFORE it first rebinds `p` (`(F-ParamRebind)`)?
+/// Does the body write through buffer parameter `p` BEFORE it first rebinds `p` (`(O-Buffer)`)?
 /// After a rebind the binding may name a store of the callee's own, so a field write there
-/// is not a write-through — `fn bump(p: S) -> S { p = S { x: p.x + 1 }; p }` builds its
-/// literal by field writes into the fresh store, and read as writes through `p` they made
-/// `bump(bump(a))` a lost write.  A rebind counts only where EVERY path rebinds first: an `if`
+/// is not a write-through — a literal built by field writes into the fresh store, read as
+/// writes through `p`, made a lost write.  A rebind counts only where EVERY path rebinds first: an `if`
 /// whose one arm rebinds leaves the other path writing through.  Walked in program order, a
 /// `Set`'s value before the `Set`.
 fn written_before_rebind(code: &Value, data: &Data, p: u16, rebound: &mut bool) -> bool {

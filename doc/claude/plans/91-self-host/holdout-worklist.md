@@ -48,7 +48,7 @@ A store-lifetime defect is fixed in three places (CLAUDE.md § Bug-filing): the 
 
 **1.5 calls/F-ParamRebind** — 1 program
 
-- `loft-suite/rules/calls/F-ParamRebind/a-rebind-value-read-from-the-parameter-is-owned-or-viewed-as-the-value-is.loft` — fault FAIL test_a_field_through_unwrap_in_a_line — a store was freed twice: store #2 (a defect
+- `loft-suite/rules/binding/B-Copy/a-rebind-value-read-from-the-parameter-is-owned-or-viewed-as-the-value-is.loft` — fault FAIL test_a_field_through_unwrap_in_a_line — a store was freed twice: store #2 (a defect
 
 **1.6 closures/L-CapHeap** — 1 program
 

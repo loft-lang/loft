@@ -37,7 +37,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   `B-Ref-Alias`), or for free when reading a struct-typed projection (`B-View`).
 - **binding-const** / **value-const** — the two `const` positions (@PLN40): `const`
   before the NAME freezes the *slot* (no re-bind, contents stay mutable); `const` before
-  the TYPE freezes the *value* (no through-write, whole-value rebind stays allowed). See
+  the TYPE freezes the *value* (no through-write; a field or a local is still rebound whole,
+  a parameter is never assigned, `F-ParamNoAssign`). See
   `Const-Bind` / `Const-Value` below — orthogonal to `&`/alias, not a replacement for it.
 
 ---
@@ -53,6 +54,26 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   (B-RefType-OfVar)  a variable or parameter HAS type `&τ` for its whole lifetime; the
                      reference-ness is a property of the VARIABLE (its type), fixed at
                      the binding — never a per-expression operation.
+  (B-Bound)          a variable's type is its value type AND how it is bound, and neither
+                     changes during a function.  A name is bound in one of four ways:
+                     · its OWN VALUE — a local, and a parameter, loop variable or pattern
+                       capture of a value type (a scalar, text, a tuple, a value struct);
+                     · SHARED — a parameter, loop variable or pattern capture of a record
+                       type (a struct, an enum with fields, a vector, a keyed collection):
+                       the name stands for the place it was handed;
+                     · a LINK, `&τ` — a `&` parameter, a local `r = &place`: the name
+                       stands for the place it names (B-RefType);
+                     · `const` — a `const` parameter: what it was handed, read only
+                       (Const-Value).
+                     So `=` on a name changes its binding only where the binding is a
+                     local's own: a link replaces the place it names (B-Ref-Write), and a
+                     parameter, a loop variable or a capture is never the target of `=`
+                     (calls.md F-ParamNoAssign, iteration.md I-LoopNoAssign, P-CapNoAssign)
+                     nor made a link whole (B-Ref-Source).  `⊕=` and a write to a part
+                     update what the name stands for, whatever the binding (operators.md
+                     Op-Compound).  How a name is bound belongs to the VARIABLE: an
+                     operator, a method and an assignment see the value type (operators.md
+                     Op-Left).  @C194
   (B-RefType-Return) a function, method, interface method, generic or `fn(…) -> &τ`
                      type may declare its return `&τ`: the call IS the place its body
                      returns, each parameter replaced by its argument — in every
@@ -62,7 +83,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                      return (across branches, `match` arms and early `return`s) lives
                      in ONE parameter's lifetime, and names a parameter (never a local,
                      a capture or a fresh value); returning places in two parameters is
-                     a compile-time error.  A plain bind `x = f(a)` binds as that place
+                     a compile-time error.  The place is a `&` parameter or a part of a
+                     shared one (B-Bound): a parameter of a value type is a copy in the
+                     callee's frame and roots no place, and a parameter that is not `&`,
+                     a loop variable and a capture are not returned whole (B-Ref-Source,
+                     naming the element `v[u#index]` for a loop variable).  A plain bind `x = f(a)` binds as that place
                      binds — a view for a record (B-View, materialised by B-Disturb
                      against the union of containers f's return sites reach) and a copy
                      for a scalar, text or owned-base vector (B-Copy) — while
@@ -124,7 +149,7 @@ parameters, and calling it stands for that place everywhere. There is no `&` ope
                      binder (B-Ref-StoredRef).  A part of one (`&p.inner`, `&u.inner`) is
                      a place of its own and links.  The program declares the parameter
                      `&τ`, links the element itself (`&v[u#index]`), or links a copy with
-                     a name of its own (@C194).
+                     a name of its own (@C194; it supersedes @C188's copy at the hand-off).
   (B-Ref-AnnotationOnly)  ⚑ VITAL.  `&` occurs ONLY as a reference-type annotation — in a
                      type (`&τ`, including a parameter or `-> &τ` return signature) or at
                      the bind site that gives a variable that type.  A
@@ -529,7 +554,8 @@ source: [../plans/40-const-fields/const-model.md](../plans/40-const-fields/const
                           ("Cannot modify value-const field '…'; its value is
                           read-only") — but a WHOLE-VALUE rebind `t.v = other` is
                           ALLOWED (it re-points the slot; it does not touch the old
-                          value).  The read-only dual of B-Ref-Alias: where `&` opts
+                          value).  A value-const PARAMETER is not the target of `=`
+                          at all (calls.md F-ParamNoAssign).  The read-only dual of B-Ref-Alias: where `&` opts
                           a binding INTO write-through aliasing, `const` on the type
                           opts it OUT of every through-write.  "Every" includes a
                           write reached through a NULL DISCHARGE — `h.i?.x = …`

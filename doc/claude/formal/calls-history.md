@@ -1134,3 +1134,19 @@ LATEST assignment to a binding, and the write-back IS one. Both halves were miss
 the binding stopped naming was released by the callee, which cannot see that a plain heap
 parameter's store belongs to a frame below it, and the fresh one was owned by nobody (loft#1287,
 `heap.md` H-Free's fourth discipline).
+
+## `(F-ParamRebind)`, withdrawn
+
+The rule as calls.md carried it until @PLN236 VP step 11 withdrew it:
+
+> F-ParamRebind — a plain parameter is never replaced, by its body (F-ParamNoAssign) or by a
+> callee: it is not handed to a `&` parameter that can write it (binding.md B-Ref-Source,
+> which superseded @C188; below).
+
+Its first form said a whole write to a plain heap parameter REBINDS it locally: the callee's
+name took a store of its own and the caller kept its value, guarded at run time by the entry
+witness.  The value-or-place ruling (VP-R1) refused the write instead (`(F-ParamNoAssign)`,
+step 3) and the link that reached it (`(B-Ref-Source)`, step 8); what the rule still said was
+those two rules' sum, so it went.  The entry witness and its guards stay for the compiler's
+hidden return buffers, which ownership.md `(O-Buffer)` states.
+
