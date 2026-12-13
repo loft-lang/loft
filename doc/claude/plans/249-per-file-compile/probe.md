@@ -136,6 +136,22 @@ shared 64-bit hash among a million definitions is 3 in 10^8 — small, and not z
 An image names a file by its absolute path today, so a key made from that would change with
 the directory a tree is checked out in.
 
+## A header read by another stage
+
+`LOFT_WRITE_HEADERS=<dir>` in `lil_vm` and `lil_middle` (202 files), then `LOFT_CHECK_HEADERS`
+in `lil_elab`: 89 files both sides hold, 59 read back equal.  The other 30 fall in three
+classes, each a part of a header that depends on the program around the file:
+
+| Class | Files | What differs |
+|---|---|---|
+| a file's label | 17 | one file is `opt_writes` where a program reaches it through a `--lib` directory and `loft_opt::opt_writes` where it reaches it through its package, so a key written in one program names nothing in the other |
+| a type spelled from other types | 8 | `vector<Layout>` and the like belong to whichever file names them first, and carry a database type only in a program that uses them: one header holds a definition the other program's file does not |
+| a function's hidden parameters | 6 | the `__ref_<n>` work buffers differ in number and name (`__ref_76` / `__ref_38` in `scope_phase::run_scan_phase`), and one program gives `scope_capture_adoption::prune_empty_cascades` a buffer the other does not |
+
+So B1 is needed for a lil stage, though the `probes/ids/` programs never showed it; a spelled
+type is keyed by its spelling and held by no file; and a hidden parameter is a fact of the
+whole program today, which the header's rule does not allow (`Q11`).
+
 ## Is a file current?
 
 For one 8.8 KB source file: a `stat` is 1.2 µs, reading it and taking its SHA-256 is 10.4 µs.

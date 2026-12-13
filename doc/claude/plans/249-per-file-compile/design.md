@@ -172,19 +172,20 @@ The README's invariant: a file's header and its C unit are each a function of it
 and the headers of the files it uses.  Part A makes each whole-program build cheaper; Part B
 stops a build from reading what did not change.
 
-### B1 — the file's identity (S) — README `Q10`: holds already for a used file
+### B1 — the file's identity (S) — README `Q10`
 
 A definition's key is `lib_ids::fn_key` (`src/lib_ids.rs:178`) and `TypeKeys::key` (`:83`):
-the file's label, then the name.  A used file's label is its `use` name, which is the same in
-every program that uses it, and no key holds a path, so a key moves with neither the checkout
-nor the program around the file (`probes/ids/`: the 20 names of `x` equal in `p1` and `p2`).
-The label `main` belongs to the program's own file, which no other file uses, so its header
-is never read.  Two places still hold an absolute path: a declaration's position, and the
-image's source table; the header writes both relative to the file's own directory (B2).
+the file's label, then the name.  The label is the name the program reached the file by, so
+one file of a lil stage is `opt_writes` in one program and `loft_opt::opt_writes` in another
+([probe.md](probe.md#a-header-read-by-another-stage): 17 of 89 files).  A declaration's
+position and the image's source table also name a file by its absolute path.
 
-- **No step of its own.**  A file used under two names in two programs (`use x as y` keeps
-  the first name as the label, `Data::use_alias`) is the case that would move a key; the
-  header guard of B2 includes one such program.
+- **The step:** `file_key(data, source)`: the package's name and the path inside it, however
+  the program reached the file; the program's own file keeps `main`, since no other file
+  uses it.  `headers::def_key` and `TypeNames::key` build on it; `fn_key` stays the hosted
+  library's key until the two are one.
+- **Guard:** the cross-stage header check (B2) reads no label miss, and the keys of
+  `probes/ids/` equal from two checkouts at different paths.
 
 ### B2 — the header, written and read back (M): the record and its one mapping function
 

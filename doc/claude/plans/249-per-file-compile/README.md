@@ -27,7 +27,7 @@ changes only when that source or one of those headers does.
 ## Effort + design
 
 - **Effort:** H
-- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` are open)
+- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q11` are open)
 
 ## The design in one rule
 
@@ -237,6 +237,15 @@ bodies are 95 % of a used file — so the plan does not count on it.
     every edit.
     Inside the compiler a definition keeps its dense number: the key is looked up once for
     each outside name a header holds.
+
+11. **`Q11` — a hidden parameter is a fact of the whole program.**  The work buffers a
+    function takes (`__ref_<n>`) differ between two lil stages compiling the same file: their
+    number, their names, and whether one is there at all
+    ([probe.md](probe.md#a-header-read-by-another-stage)).  A caller passes them, so they are
+    in the header, and the header's rule needs them decided by the file and the headers it
+    uses.  First find which decision reads the rest of the program (a caller's use of the
+    result, a callee settled later); then either move it to the callee's own body or name it
+    a fact the header carries with what it depends on.
 
 ## Cross-arc dependencies
 
