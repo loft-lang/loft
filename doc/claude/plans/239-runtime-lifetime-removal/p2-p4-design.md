@@ -732,7 +732,13 @@ records alone missed `x = w(x)`, whose callee answers its parameter while the re
 the answer as a store of its own.  The port: `binds::stash_distinct`, asked by `bgen_set`'s R3
 branch.  The loft writer writes the same 9615 functions with the cut on and off, 9570 with only
 the port cutting.  lil_check over the 20 programs that changed most passes the same 15 (5 known
-failing) with the cut on and off.  `LOFT_NO_STASH_DISTINCT=1`.
+failing) with the cut on and off.  `LOFT_NO_STASH_DISTINCT=1`.  A value with no call buffer
+is distinct only when its own delivered temp is this bind's alone (`stash_carrier`,
+`LOFT_NO_STASH_DISTINCT_TAIL=1`): a loop's `x = if c { P { … } } else { null }` adopts the
+record arm's frame buffer each pass, so stash and value were one store and the plain free
+released the record just bound.  The guard is `tests/later_call_return_buffer.rs`
+(`a_loop_exit_ahead_of_an_adopting_literal_rebind_frees_once`), which the suite run does not
+include: run it after any change to the stash decision.
 
 Then the rebinds whose value reads the local.  Tagged by the oracle's answer and `s1`, the plain
 ones split into S1 calls the oracle reads as `Owned` (78, and 73 with an entry witness), minted
