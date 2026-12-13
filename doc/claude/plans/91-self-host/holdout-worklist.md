@@ -318,7 +318,6 @@ The refusals one port clears together, largest first.  The site is the port's re
   - `loft-suite/rules/binding/B-Ref-Lvalue/1602-a-ref-text-parameter-links-a-text-field-or-element.loft`
   - `loft-suite/rules/binding/B-Ref-Lvalue/a-tuple-member-is-a-place-a-link-names.loft`
   - `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft`
-  - `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft`
   - `loft-suite/rules/binding/B-Ref-Uniform/a-list-cursor-handed-on-through-any-caller-fills-the-place-it-names.loft`
   - `loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft` (interpreter half only)
   - `loft-suite/rules/binding/B-RefType-Return/place-return-const-refused.loft`
@@ -882,7 +881,6 @@ Rust accepts these; the port's check fires where Rust's does not, or it lacks th
 | the port refuses a program Rust accepts: `X` is redundant — a virtual field is already computed and read-only at PATH:N: | `loft-suite/rules/binding/Const-VirtualReject/a-const-virtual-field-is-refused-as-redundant-refused.loft` |  |
 | the port refuses a program Rust accepts: `X` marks a variable, a parameter or a return type as a link to a place at PATH | `tests/scripts/a-link-type-outside-a-variable-is-refused.loft` |  |
 | the port refuses a program Rust accepts: `X` on `X`: an append grows a collection — a scalar field takes `X` at PATH:N:N | `loft-suite/rules/capabilities/Cap-Write/a-write-outside-its-right-is-refused.loft` |  |
-| the port refuses a program Rust accepts: a `X` walks `X`, so its cursor is `X` at PATH:N:N | `loft-suite/rules/iteration/I-Cursor/every-source-a-for-walks-is-a-cursor-by-as-refused.loft` |  |
 | the port refuses a program Rust accepts: a nullable `X` cannot be stored into the field of the non-null type `X` — write | `loft-suite/rules/types/N-Store/153-n-store-refused-into-a-narrow-local.loft` |  |
 | the port refuses a program Rust accepts: cannot copy `X` here — `X` owns a resource, and a copy is a second structure th | `loft-suite/rules/heap/H-Drop/a-self-update-runs-its-hook-once-on-the-record-it-ends-with.loft` |  |
 | the port refuses a program Rust accepts: cannot copy `X` here — the caller still owns what it passed and releases it, so | `loft-suite/rules/heap/H-Copy-Refuse/a-parameter-copy-handed-on-to-another-local-is-released-by-the-caller-only-refused.loft` |  |

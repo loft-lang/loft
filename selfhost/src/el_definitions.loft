@@ -4444,8 +4444,12 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       }
       // A local that owns its record — not generated, no `&` variable, borrowing nothing, not
       // bound to a place-returning call — is freed when the function returns: Rust's
-      // `PlaceRoot::Local` (`resolve_place_leaf_root`'s `user_owned_local`).
-      if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !el_vars::is_compiler_generated(vars, v) && !(el_types::base(el_vars::tp(vars, v)) is TyRefVar) && len(el_types::deps(el_vars::tp(vars, v))) == 0 && !bound_to_ref_call(e, env, v) {
+      // `PlaceRoot::Local` (`resolve_place_leaf_root`'s `user_owned_local`).  A plain bind of a
+      // part (`q = w.items[0]`) is a copy (`@FR-B-Copy`): Rust types it as borrowing nothing when
+      // the exits are checked, a later pass making it a view where only read.  Here it may
+      // already borrow, so only a `&` the program wrote makes it a link.
+      amp_made = vars.amp_places.contains(v) || vars.amp_vectors.contains(v) || vars.amp_keyed.contains(v);
+      if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !el_vars::is_compiler_generated(vars, v) && !(el_types::base(el_vars::tp(vars, v)) is TyRefVar) && (len(el_types::deps(el_vars::tp(vars, v))) == 0 || !amp_made) && !bound_to_ref_call(e, env, v) {
         if marks[1] == 0 {
           marks[1] = PLACE_LOCAL;
           marks[3] = v;
