@@ -2936,7 +2936,11 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
       return null;
     }
     vars.comp_place = [fp!];
-    c = el_ex_loop::comprehension_into(e, vars, -1, n, declared: inner);
+    // (Its element temp borrows the record when the record is a local, `unique_elm_var` over the
+    // field: `["a"]` for `a = Inner { v: [for …] }`; a record built into a field place borrows
+    // nothing, as `field_vector`'s temp.)
+    cfr = match el_ir::unspan(r) { NdVar { n: crv } => crv, _ => -1 };
+    c = el_ex_loop::comprehension_into(e, vars, -1, n, declared: inner, field_deps: if cfr >= 0 { [cfr] } else { [] });
     vars.comp_place = [];
     if !e.first_pass && len(vars.lit_place) == 1 {
       cop = match c.code { NdInsert { items: cis } => mask_field_receiver(cis, fp!), _ => c.code };

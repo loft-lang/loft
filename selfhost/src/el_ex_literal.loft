@@ -430,8 +430,10 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
         } else if at is TyVector && e.p.nodes[fe!] is SComprehension {
           // A field's comprehension is read as the field form on this pass too: it names no
           // vector type of its own.
+          // (Its element temp is typed by the field's element and borrows the record's holder,
+          // as a field literal's does: `ref(Pt)`, `["a"]`.)
           vars.comp_place = [ir::NdNull];
-          _ = el_ex_loop::comprehension_into(e, vars, -1, fe!, declared: match at { TyVector { inner: fi0 } => fi0, _ => ir::TyUnknown { n: 0 } });
+          _ = el_ex_loop::comprehension_into(e, vars, -1, fe!, declared: match at { TyVector { inner: fi0 } => fi0, _ => ir::TyUnknown { n: 0 } }, field_deps: if holder >= 0 { [holder] } else { [] });
           vars.comp_place = [];
         } else {
           if keyed_kind(el_types::base(at)) && !(at is TyOptional) {

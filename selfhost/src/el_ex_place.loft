@@ -579,13 +579,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     cfholder = match cfplace { NdCall { args: cfa } => if len(cfa) == 3 { el_ir::unspan(cfa[0]!) } else { ir::NdNull }, _ => ir::NdNull };
     cfroot = place_root(e, cfholder);
     cfin = match el_types::base(p.tp) { TyVector { inner: cfi } => cfi, _ => ir::TyUnknown { n: 0 } };
+    // (The first pass reads every one of them into the field, self-reading or not.)
+    if cfroot >= 0 && e.first_pass {
+      vars.comp_place = [cfplace];
+      _ = el_ex_loop::comprehension_into(e, vars, -1, rhs, declared: cfin, field_deps: [cfroot]);
+      vars.comp_place = [];
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     if cfroot >= 0 && el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, cfroot)) {
-      if e.first_pass {
-        vars.comp_place = [cfplace];
-        _ = el_ex_loop::comprehension_into(e, vars, -1, rhs, declared: cfin, field_deps: [cfroot]);
-        vars.comp_place = [];
-        return ex(ir::NdNull, ir::TyVoid);
-      }
       cfeld = if struct_ref(e, cfin) >= 0 { struct_ref(e, cfin) } else { 0 };
       cfelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: cfeld, dep: [cfroot] });
       el_vars::set_skip_free(vars, cfelm, "parse_vector_inner");
