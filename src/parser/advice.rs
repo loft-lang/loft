@@ -359,7 +359,7 @@ impl Parser {
         } else if crate::scopes::body_hands_place(body, &self.data, place) {
             self.loop_walks.push(super::LoopWalk {
                 d_nr: self.context,
-                at: at.clone(),
+                at: *at,
                 place,
                 depth,
                 body: body.clone(),

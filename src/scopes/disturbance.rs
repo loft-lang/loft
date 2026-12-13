@@ -1641,14 +1641,14 @@ fn is_growth_op(name: &str) -> bool {
 pub(crate) fn walked_body(body: &Value, data: &Data, place: (u16, u32)) -> Option<Value> {
     let root = place.0;
     let marker = |v: &Value| matches!(v, Value::Block(b) if b.name == "walk replace");
-    let mut replaces = false;
-    body.walk(&mut |v| replaces |= marker(v) || matches!(v, Value::Set(r, _) if *r == root));
-    if !replaces && !leaves(body, 0) {
+    let mut has_replace = false;
+    body.walk(&mut |v| has_replace |= marker(v) || matches!(v, Value::Set(r, _) if *r == root));
+    if !has_replace && !leaves(body, 0) {
         return None;
     }
     let mut out = body.clone();
     drop_leaving(&mut out, 0);
-    if !replaces {
+    if !has_replace {
         return Some(out);
     }
     // Which places a replace fills: a rebind, the root's whole; a marker, the walked place.
@@ -1793,12 +1793,12 @@ pub(crate) fn calls_grow(
                 }
             }
         }
-        Value::CallRef(_, args) => {
+        Value::CallRef(_, args)
             if args.iter().any(|a| {
                 call_arg_at(a, data).is_some_and(|(p, _)| super::places::same_place(place, p))
-            }) {
-                found = true;
-            }
+            }) =>
+        {
+            found = true;
         }
         _ => {}
     });
