@@ -75,7 +75,6 @@
 <p>Loft has two loop statements: <code>for</code>, which walks a range or a collection, and <code>while</code>, which repeats as long as its condition holds. A <code>for</code> over a BOUNDED range carries its own end, so it is the one to reach for; a <code>while</code> does not, and <code>while true { }</code> runs until something stops it. Because nothing bounds a <code>while</code>, its body must move the condition towards false — here <code>n += 1</code> is what ends the loop. This is the same sum as the <code>for</code> above, written the other way.</p>
 <pre><code>  n = <span class="nm">1</span>;
   t = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
   while n &lt;= <span class="nm">5</span> {
     t += n;
     n += <span class="nm">1</span>;
@@ -223,7 +222,6 @@ fn main() {
   // ends the loop. This is the same sum as the 'for' above, written the other way.
   n = 1;
   t = 0;
-  #ends "inherited"
   while n &lt;= 5 {
     t += n;
     n += 1;

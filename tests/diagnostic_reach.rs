@@ -132,8 +132,8 @@ fn long_routine_run(tag: &str, floor: &str) -> String {
         pkg.join("src/longlib.loft"),
         format!(
             "fn bump(n: integer) -> integer {{ n + 1 }}\n\
-             fn spin(n: integer) -> integer {{\n  k = 0;\n  while k < n {{ k += 1; }}\n  k\n}}\n\
-             pub fn total() -> integer {{\n  n = spin(1);\n  bump(n);\n{steps}  n\n}}\n"
+             fn spin(n: integer, s: integer) -> integer {{\n  k = 0;\n  while k < n {{ k += s; }}\n  k\n}}\n\
+             pub fn total() -> integer {{\n  n = spin(1, 1);\n  bump(n);\n{steps}  n\n}}\n"
         ),
     )
     .expect("lib source");

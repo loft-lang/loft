@@ -329,7 +329,7 @@ const CODES: &[(&str, &str)] = &[
     ("stale-long-mark", "#long \"once a table\"\nfn main() { }"),
     (
         "loop-without-end",
-        "fn main() { i = 0; while i < 3 { i += 1; } }",
+        "fn main() { s = 1; i = 0; while i < 3 { i += s; } }",
     ),
     (
         "stale-loop-mark",

@@ -1141,7 +1141,6 @@ Loft has two loop statements: 'for', which walks a range or a collection, and 'w
 ```rust
   n = 1;
   t = 0;
-  #ends "inherited"
   while n <= 5 {
     t += n;
     n += 1;
@@ -8072,7 +8071,6 @@ The panel can also stop the program mid-flight.  Click a line number in the code
 fn walk_to(limit: integer) -> integer {
   total = 0;
   step = 0;
-  #ends "inherited"
   while step < limit {
     step += 1;
     total += fib(step);
