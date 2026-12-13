@@ -699,42 +699,22 @@ the @PLN236 probes `p3-field-links/element-link/f1`–`f4`, `s7`.
 
 ## C188 — A plain parameter handed to a callee that writes it whole is rebound at the hand-off
 
-**Decision.** A plain (not `&`) heap parameter handed to a `&` parameter that the callee writes
-whole keeps `(F-ParamRebind)`: the write is the forwarder's own, and the caller two frames up
-keeps its value.  The forwarder copies the parameter into a local of its own at the statement
-of its body that holds the first such hand-off, every later use names that local, and the local
-is released as any local is — no witness, nothing told apart at run time.  That is the answer
-only where nothing can tell the copy from the caller's record, so the compiler refuses at the
-call:
-- a hand-off to a callee whose whole write is not first on every path through it (a write
-  through the parameter before it, or the write on some paths only), or that hands the
-  parameter on to a function value, whose body decides which write comes first (loft#2839);
-- after the copy point, on a path where no hand-off ran yet, a write through the parameter (an
-  operator that writes it, or a callee that writes the parameter it lands in), or a read of it
-  after a call that writes a record another name could share.
-Each refusal names the two cures: declare the parameter `&`, or hand the callee a copy.
-**Why.** @C185 writes a whole write INTO the record the link names, and a plain heap parameter
-names its caller's record (`(F-ParamHeap)`), so the forwarder's rebind reached the caller two
-frames up, in silence (loft#2702, loft#1291).  The callee cannot tell a parameter's place from
-any other; the forwarder can, and a copy before the hand-off is the rebind `(F-ParamRebind)`
-describes.  Placing the copy at a point fixed at compile time keeps the release static (no
-run-time lifetime mechanism, [RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md)); a path that skips
-the hand-off would then work on the copy where the rules say the caller's record, which is why
-those uses are refused rather than answered.
+**Decision.** Superseded by `(B-Ref-Source)` ([formal/binding.md](formal/binding.md), @PLN236
+VP-R7): a plain parameter is never handed to a `&` parameter that can write it, so the hand-off
+this entry gave a copy of its own is refused at the call, with the cure of declaring the
+parameter `&`.  A `&const` parameter is no such hand-off: it cannot write the record.
+**Why.** The copy kept `(F-ParamRebind)` only where nothing could tell it from the caller's
+record, and needed four refusals for the paths where something could.  Refusing the hand-off
+says the same thing at every site, with no copy point and no path analysis.
 
-**Revisit when.** A program needs a plain parameter used through a path that skips its hand-off
-— the refusal names both cures.
-**Holds at:** `@C188` — `src/scopes/param_handoff.rs` (`plan`, the copy point and the uses after
-it; `copy_at`, the copy; `handoff_refusals`, the refusal, reached from
-`src/scopes/reshape_refusals.rs`); `(F-ParamRebind)` in [formal/calls.md](formal/calls.md);
-switch `LOFT_NO_PARAM_HANDOFF_COPY=1`; guards: the `loft-suite` cells
-`calls/F-ParamRebind/a-plain-parameter-handed-to-a-callee-that-writes-it-whole-*` (the copy and
-its two callee-side refusals), `calls/F-ParamRebind/a-plain-parameter-used-on-a-path-that-skips-its-hand-off-*`
-(the two forwarder-side refusals), `calls/F-ParamRebind/2839-a-plain-parameter-handed-on-to-a-function-value-is-refused.loft`,
-`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
-and `records_flag_an_unreleased_handoff_copy` (`tests/ownership_oracle.rs`).
-**Catalogue:** narrows `(F-ParamRebind)` · C18 step 4 of
-[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+**Revisit when.** A program needs a plain parameter's record written whole by a callee and the
+`&` cure does not express it.
+**Holds at:** `@C188` — the argument form of `Parser::refuse_binder_link`
+(`src/parser/binder_assign.rs`, the self-host's `refuse_binder_link`); guard: the `loft-suite`
+cell `binding/B-Ref-Source/a-link-is-not-made-of-a-parameter-a-loop-variable-or-a-capture-refused`.
+The copy it replaced: [DESIGN_DECISIONS-history.md](DESIGN_DECISIONS-history.md#c188--a-plain-parameter-handed-to-a-callee-that-writes-it-whole-is-rebound-at-the-hand-off).
+**Catalogue:** `(B-Ref-Source)` · step 8 of
+[plans/236-feature-crossings](plans/236-feature-crossings/value-or-place-build.md) · @F21 (references)
 
 ## C189 — A growth moves its container's elements, not what they hold
 

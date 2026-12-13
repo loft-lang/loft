@@ -287,8 +287,7 @@ the call, as both writers compare.  A callee that
 writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
 a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
 parameter argument reports `wrong-end`
-(`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits that `wrong-end`, and `LOFT_NO_AMP_PARAM_WITNESS=1`
-leaves late-settled `&`-rebound parameters unwitnessed); a write inside a branch joins the written and the kept state
+(`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits that `wrong-end`); a write inside a branch joins the written and the kept state
 (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
 that may still point into a store ended on every path is a use after its end
 (`LOFT_RECORDS_NO_STALE_READS=1`); the value `OpSetDbRef` writes into a slot is handed over, not
@@ -511,9 +510,7 @@ arm (`Scopes::lift_owned_coalesce_arm`), handed off where the outer call consume
 `LOFT_NO_COALESCE_ARM_LIFT=1` leaves the call inline, and a keyed fallback leaks.  Where
 the fn-ref lift makes a local a view (`v = h(k)`), an append backing the local's guarded mint
 marked never-free releases its own store again (`scan_set`); `LOFT_NO_LIFT_BACKING_FREE=1` keeps
-it never-free, and the C output leaks it.  A whole write through a `&` link to a plain heap
-parameter takes the direct rebind's entry witness (`Parser::rebind_param_through_link`);
-`LOFT_NO_LINK_PARAM_REBIND=1` leaves the written record to nobody.  A record of another type
+it never-free, and the C output leaks it.  A record of another type
 than the return is never promoted onto the return buffer (`classify_ret_promotion_inner`: the
 container a projection tail reads stays an inner work-ref); `LOFT_NO_RET_TYPE_MATCH=1` promotes
 it, and the caller's buffer is freed under a record of the wrong type.  The reference delivery

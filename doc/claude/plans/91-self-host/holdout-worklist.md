@@ -1101,7 +1101,6 @@ Site: `selfhost/src/el_schema.loft:44`
 | a pattern that is not a variant of the enum: Grean | `loft-suite/rules/matching/M-Unit/a-match-arm-names-a-variant-that-exists.loft` |  |
 | a pattern that is not a variant of the enum: Up | `loft-suite/rules/matching/M-Total/an-arm-naming-another-enums-variant-is-refused-at-the-arm.loft` |  |
 | a projected repetition field of this type: Ty | `loft-suite/rules/types/P-Rep-Ty/a-repetition-collects-a-heap-field-per-element.loft` | `selfhost/src/el_ex_pattern.loft:890` |
-| a rebound parameter of a heap type: `X` from SIf | `loft-suite/rules/ownership/O-Proxy/a-vector-taken-from-another-variable-leaves-its-source.loft` | `selfhost/src/el_ex_assign.loft:2595` |
 | a rebound parameter of a heap type: `X` from SStructLit | `loft-suite/rules/iteration/I-Item/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place.loft` | `selfhost/src/el_ex_assign.loft:2595` |
 | a record place given a value of another type: Ty | `loft-suite/rules/binding/B-Ref-StoredRef/2166-a-link-into-an-inline-record-field-is-refused.loft` | `selfhost/src/el_ex_place.loft:1644` |
 | a record tail that views its argument through a `X` read | `loft-suite/rules/heap/H-FreeTwice/a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on.loft` | `selfhost/src/el_expressions.loft:1467` |

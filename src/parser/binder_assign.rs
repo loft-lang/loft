@@ -264,7 +264,8 @@ pub(crate) enum LinkOf {
     /// `l = &p`.
     Bind,
     /// `set(p)`, where `set` takes `param: &τ`; `param` is empty for a function value's
-    /// parameter, which has no name.
+    /// parameter, which has no name.  A plain parameter handed on so is refused here rather than
+    /// given a copy of its own (`@C188`, superseded by this rule).
     Arg { callee: String, param: String },
     /// `p.reset()`, where `reset` takes `self: &τ`.
     Receiver { callee: String },

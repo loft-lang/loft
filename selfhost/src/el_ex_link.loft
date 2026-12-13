@@ -858,11 +858,6 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
         el::cl(e, "OpClearVector", [ir::NdVar { n: lhs }]),
         el::cl(e, "OpAppendVector", [ir::NdVar { n: lhs }, ir::NdVar { n: tmp }, ir::NdInt { n: rec_tp }])
       ] };
-      // `@FR-F-ParamRebind` — a parameter's whole write, told from a clear as its concrete twin's is.
-      if vars.vars[lhs].argument {
-        _ = vector_rows(e, elm, 0, true);
-        return el_ir::v_block([write], ir::TyVoid, "amp_vector_replace");
-      }
       return write;
     },
     _ => {}

@@ -485,7 +485,6 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
     // `@C184` — two `&` arguments, one place inside the other, to a callee that writes the
     // outer whole.
     let written = super::nested_ref_args::whole_written_ref_params(data);
-    let mut handoff_memo = super::param_handoff::Memo::default();
     for d_nr in 0..data.definitions() {
         crate::data::checkpoint_def("parse/reshape-refusals", data, d_nr);
         out.extend(def_reshape_refusals(
@@ -493,11 +492,6 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
         ));
         out.extend(super::nested_ref_args::nested_ref_arg_refusals(
             data, d_nr, &written,
-        ));
-        out.extend(super::param_handoff::handoff_refusals(
-            data,
-            d_nr,
-            &mut handoff_memo,
         ));
     }
     out

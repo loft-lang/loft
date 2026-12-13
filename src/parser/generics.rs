@@ -3079,14 +3079,7 @@ impl Parser {
                             &[Value::Var(lhs), Value::Var(tmp), Value::Int(rec_tp)],
                         ),
                     ]);
-                    // A parameter's whole write, told from a clear as its concrete twin's
-                    // is (`Parser::VECTOR_REPLACE`).
-                    *node = if self.vars.is_argument(lhs) {
-                        self.data.vector_def(&mut self.lexer, &elm);
-                        crate::data::v_block(vec![write], Type::Void, Self::VECTOR_REPLACE)
-                    } else {
-                        write
-                    };
+                    *node = write;
                 }
             }
             other if crate::parser::vectors::is_keyed(other) => {

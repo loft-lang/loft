@@ -23,7 +23,6 @@ use scope_join_rewrite;
 use scope;
 use scope_pure;
 use scope_pure_reuse;
-use scope_param_handoff;
 use scope_variants;
 use binds;
 use own;
@@ -81,7 +80,6 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   // COPY variant where the move cannot be observed; on the parser's final bodies, before any
   // rewrite of this pass, and the variants are checked with the rest (they come after `from`).
   scope_variants::rewrite_program(b, from);
-  scope_param_handoff::rewrite_program(b, from);
   // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites; the
   // clauses not carried refuse their function.
   reuse = scope_pure_reuse::rewrite_program(b, from, free);

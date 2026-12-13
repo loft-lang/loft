@@ -189,9 +189,9 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    to a part stay (F-ParamHeap, F-ParamGrow, operators.md Op-Compound): the
                    distinction is mutate-through (visible) vs replace, and replace is the one
                    thing `&` adds.
-  (F-ParamRebind)  a plain heap parameter handed to a `&` parameter the callee writes whole is
-                   replaced in the FORWARDER only: the caller two frames up keeps its value, and
-                   the forwarder reads the new one for the rest of its body (@C188; below).
+  (F-ParamRebind)  a plain parameter is never replaced, by its body (F-ParamNoAssign) or by a
+                   callee: it is not handed to a `&` parameter that can write it
+                   (binding.md B-Ref-Source, which superseded @C188; below).
   (F-ParamTuple)   a by-value TUPLE parameter is bound to the argument's VALUE, every member
                    included: a tuple is a value (tuples.md `T-Record` is its layout), so a write
                    to a member (`t.1 = v`, `t.0 = r`) and a write THROUGH a heap member
@@ -247,26 +247,14 @@ the parameter `&T` ([binding.md](binding.md)) — the one explicit channel that 
 are refused, `v: &vector` gives the caller `[9,9]`.)
 
 **A plain parameter handed to a `&` parameter.** `(F-ParamNoAssign)` refuses the whole write in
-the body; a plain heap parameter handed to a `&` parameter is replaced by the CALLEE's
-write-back instead (`(F-ParamRebind)`) — the caller two frames up keeps its value, and the frame
-the write-back landed in sees the fresh one for the rest of its body.  Under
-`(F-ParamRef)`'s write-into (@C185) the callee writes INTO the record its link names, which for a
-plain parameter is the caller's, so the forwarder copies the parameter into a local of its own
-at the statement that holds its first such hand-off, and the write fills the copy (@C188).  The
-copy is the rule's answer only where nothing can tell it from the caller's record: the callee's
-whole write comes first on every path through it, and after the copy point no path that skipped
-the hand-off writes through the parameter, or reads it after a call that writes a record another
-name could share.  Every other such hand-off is refused at the call.
+the body, and `(B-Ref-Source)` refuses the hand-off that would let a callee make it: a plain
+parameter is not handed to a `&` parameter that can write it, so the caller's record is replaced
+only through a chain of `&` parameters, each of which says so.  A `&const` parameter takes it,
+since it cannot write the record.
 
     fn replace(b: &B)      { b = B { items: [9, 9] }; }
-    fn forward(b: B)       { replace(b); }              // b rebinds LOCALLY
-    fn main() { a = B { items: [1,2,3] }; forward(a); }  // a is still [1,2,3]
-
-That is also where the fresh store's owner is: `ownership.md` `(O-Latest)` puts ownership on the
-LATEST assignment to a binding, and the write-back IS one. Both halves were missing — the store
-the binding stopped naming was released by the callee, which cannot see that a plain heap
-parameter's store belongs to a frame below it, and the fresh one was owned by nobody (loft#1287,
-`heap.md` H-Free's fourth discipline).
+    fn forward(b: B)       { replace(b); }              // refused: `b` is not `&`
+    fn forward2(b: &B)     { replace(b); }              // the caller's record is replaced
 
 **A PARAMETER is not a BIND, and reading one as the other is what put the opposite claim into two
 shipped documents.** `binding.md` `(B-Copy)` says a plain bind COPIES — `c = b; c += [4]` leaves
