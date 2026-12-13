@@ -39,7 +39,8 @@ source.  The tier's flags are part of the binary's cache key (`c_driver::cc_flag
 binary by default, `--native-wasm`, `--html` or `--native-android`.  Each gets reachable-only
 emission and the shipped tier; `--html` keeps its named frames.  Native libraries are linked
 INTO the program unless `--dynamic` or the program's `#link dynamic` says otherwise
-(`native_utils::link_static_unless_named`).  Every fault check stays.  `--ship` is refused
+(`native_utils::link_static_unless_named`).  Every fault check stays; no assertion does
+(`@FR-E-Assert`, @C202): the shipped C is the program's without its assertions.  `--ship` is refused
 where nothing is built: with `--interpret`, `--tests`, `--emit-c` (C source only) and an
 `--html --debug` page.
 

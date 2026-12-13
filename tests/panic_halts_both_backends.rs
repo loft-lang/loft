@@ -492,8 +492,14 @@ fn main() {
     let _ = fa::remove_dir_all(&dir);
     fa::create_dir_all(&dir).expect("mkdir");
     let c = emitted_c(&dir, src, "ship", true);
-    assert!(c.contains("n_costly(cx, "), "the effectful condition's call is gone");
-    assert!(c.contains("n_pop(cx, "), "the helper call's effectful argument is gone");
+    assert!(
+        c.contains("n_costly(cx, "),
+        "the effectful condition's call is gone"
+    );
+    assert!(
+        c.contains("n_pop(cx, "),
+        "the helper call's effectful argument is gone"
+    );
     assert!(
         !c.contains("loft_assert(cx, "),
         "a shipped build still halts on an assertion"

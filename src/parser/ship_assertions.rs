@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
-//! `@FR-E-Assert` — a shipped build (`--ship`) carries no assertion, so a coding standard may
+//! `@FR-E-Assert` (@C202) — a shipped build (`--ship`) carries no assertion, so a coding standard may
 //! require assertions without making the code that ships slower.  Run once over every body
 //! when parsing ends, before the scope pass lifts any call out of a condition:
 //!
