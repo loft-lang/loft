@@ -99,12 +99,13 @@ impl<'a> TypeNames<'a> {
         }
         if let Some(&d) = self.declared.get(&tp) {
             let def = self.data.def(d);
-            let _ = write!(
-                out,
-                "{}::{}",
-                self.data.source_label(def.source),
-                def.name()
-            );
+            let _ = write!(out, "{}::", self.data.source_label(def.source));
+            // A data-enum variant is named inside its enum: two enums of one file may each
+            // have a variant `Dot`, and each variant is a type of its own.
+            if def.def_type() == DefType::EnumValue && def.parent < self.data.definitions() {
+                let _ = write!(out, "{}::", self.data.def(def.parent).name());
+            }
+            out.push_str(def.name());
             return;
         }
         let Some(row) = self.stores.types.get(usize::from(tp)) else {

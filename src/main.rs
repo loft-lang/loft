@@ -10003,6 +10003,12 @@ fn main() {
     // @PLN102 build step 2/3 — report-only link oracles (no-op unless LOFT_DUMP_LINK_SAFE/OBS).
     loft::use_analysis::dump_link_safety(&p.data);
     loft::use_analysis::dump_link_observability(&p.data);
+    // @PLN249 B2 — each used file's header written and read back against the program.
+    if std::env::var_os("LOFT_CHECK_HEADERS").is_some() {
+        for line in loft::headers::check_all(&p.data, &p.database) {
+            eprintln!("{line}");
+        }
+    }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI
     // checks its examples and guides this way, and a deny that only the test runner honoured

@@ -437,3 +437,33 @@ fn a_const_parameter_survives_both_codecs() {
     let json = data_from_json(&data_to_json(&p.data)).expect("decode");
     assert_eq!(flags(&json), (true, false), "the JSON codec keeps `const`");
 }
+
+/// @PLN249 B2 — a used file's header, written as an image and read back into the program's
+/// numbering, equals the file's declarations in the whole program.  `p2` uses `y` and then
+/// `x`, which declares two enums with a data variant `Dot` each: their types are one key
+/// apart only when a variant's key names its enum (`lib_ids::TypeNames::key`).
+#[test]
+fn a_used_files_header_reads_back_as_its_declarations() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("doc/claude/plans/249-per-file-compile/probes/ids");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .current_dir(&dir)
+        .args(["--lib", "lib", "--check", "p2.loft"])
+        .env("LOFT_CHECK_HEADERS", "1")
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("run loft");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = err.lines().filter(|l| l.starts_with("header ")).collect();
+    for file in ["x", "y"] {
+        let line = lines
+            .iter()
+            .find(|l| l.starts_with(&format!("header {file}: ")))
+            .unwrap_or_else(|| panic!("no header line for {file}:\n{err}"));
+        let n: u32 = line
+            .strip_prefix(&format!("header {file}: ok "))
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("{line}\n{err}"));
+        assert!(n > 10, "{file}: {n} declarations compared");
+    }
+}
