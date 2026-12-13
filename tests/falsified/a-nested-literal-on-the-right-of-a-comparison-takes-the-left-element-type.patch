@@ -1,0 +1,27 @@
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index 7dde1d246c..95f45c2823 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -7474,21 +7474,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+             // `[JCircle { r: 1 }, dot]`) is stored into it as it is; a variant LITERAL is built
+             // into it (the object literal's `type_matches`).
+             Type::Enum(*e, true, Deps::frame(parent_tp.depend()))
+-        } else if let Type::Vector(inner, _) = if assign_tp.is_unknown() {
+-            c_tp.base()
+-        } else {
+-            assign_tp.base()
+-        } {
++        } else if let Type::Vector(inner, _) = assign_tp.base() {
+             // #555 — a `vector<T>` element keeps its SPECIFIC type (`@FR-N-Shape`: a
+             // `vector<T>?` element too — unpeeled it took `was`, loft#1739).  `was` routes through
+             // `type_def_nr(vector<T>)`, which collapses EVERY vector to the one generic `vector`
+             // source def (data.rs), so the element var's inner type is shared across all vector
+             // slices in a function — two nested-vector slices then desync (the later one's first
+             // element reads null).  Carrying `assign_tp`'s own inner type keeps them distinct.
+-            // A literal with no destination type (`v == [[1]]`, `@FR-E-Eq`: the right operand of
+-            // a comparison names its element type only through `parent_tp`, the left operand's
+-            // type) reads the same specific type from the parent's content: through `was` the
+-            // element var was minted at `vector` and the nested item then retyped it.
+             Type::Vector(inner.clone(), Deps::frame(parent_tp.depend()))
+         } else {
+             was
