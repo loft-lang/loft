@@ -55,8 +55,8 @@
 //! and why.
 
 use crate::data::{Data, DefType, Type, Value};
+use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::use_analysis::{slots_written_here, writes_slot_here};
-use std::collections::{HashMap, HashSet};
 
 /// The slots a piece of code may write, gathered in one walk ([`slots_written_here`]): what
 /// [`writes_slot`] answers for every slot at once, for a body asked about many slots.
@@ -70,7 +70,7 @@ impl Writes {
     fn of(code: &Value, data: &Data, fresh: bool) -> Writes {
         let mut w = Writes {
             all: false,
-            slots: HashSet::new(),
+            slots: HashSet::default(),
         };
         code.any_node(&mut |n| {
             slots_written_here(n, data, fresh, &mut |x| match x {
@@ -81,6 +81,20 @@ impl Writes {
             });
             false
         });
+        w
+    }
+
+    /// [`Writes::of`] the statements of a list together.
+    fn of_list(ops: &[Value], data: &Data, fresh: bool) -> Writes {
+        let mut w = Writes {
+            all: false,
+            slots: HashSet::default(),
+        };
+        for op in ops {
+            let one = Writes::of(op, data, fresh);
+            w.all |= one.all;
+            w.slots.extend(one.slots);
+        }
         w
     }
 
@@ -674,7 +688,7 @@ struct Binding {
 /// list walk needs the binding in reach.  `LOFT_NO_ANSWER_SLOT_GUARDS=1` keeps those guards.
 fn answer_slots(code: &Value, bindings: &[Binding], data: &Data, guarded: u32) -> Vec<(u16, u16)> {
     let writes = SlotWrites::gather(code, data, guarded);
-    let mut verdicts: HashMap<u32, bool> = HashMap::new();
+    let mut verdicts: HashMap<u32, bool> = HashMap::default();
     let mut pairs: Vec<(u16, u16)> = Vec::new();
     for bd in bindings {
         if pairs.contains(&(bd.v, bd.b)) {
@@ -729,12 +743,12 @@ impl SlotWrites {
         };
         let mut sw = SlotWrites {
             all: false,
-            other: HashSet::new(),
-            remade: HashSet::new(),
-            binds: HashMap::new(),
-            guards: HashMap::new(),
-            nulls: HashMap::new(),
-            first_bind: HashMap::new(),
+            other: HashSet::default(),
+            remade: HashSet::default(),
+            binds: HashMap::default(),
+            guards: HashMap::default(),
+            nulls: HashMap::default(),
+            first_bind: HashMap::default(),
         };
         code.any_node(&mut |node| {
             slots_written_here(node, data, false, &mut |written| match written {
@@ -856,19 +870,19 @@ fn walk_guards(n: &mut Value, up: Option<&Ctx<'_>>, walk: &Walk<'_>) -> usize {
             live,
         });
     }
-    // A `Loop` is re-entered: the buffers its body writes anywhere.
+    // A `Loop` is re-entered: the buffers its body writes anywhere, gathered in one walk of
+    // the body for all of them.
     let loop_writes: Option<Vec<u16>> = match &*n {
-        Value::Loop(bl) => Some(
-            walk.buffers
-                .iter()
-                .copied()
-                .filter(|&b| {
-                    bl.operators
-                        .iter()
-                        .any(|op| writes_slot(op, b, walk.data, false))
-                })
-                .collect(),
-        ),
+        Value::Loop(bl) => {
+            let writes = Writes::of_list(&bl.operators, walk.data, false);
+            Some(
+                walk.buffers
+                    .iter()
+                    .copied()
+                    .filter(|&b| writes.has(b))
+                    .collect(),
+            )
+        }
         _ => None,
     };
     match n {
@@ -1176,10 +1190,10 @@ fn always_null_slots(code: &Value, data: &Data) -> HashSet<u16> {
     let plain = data.def_nr("OpFreeRef");
     // Per slot: its `Var` mentions, the mentions a guard, a free or one named call allows, the
     // named calls handed it last, and whether any other use was seen.
-    let mut vars: HashMap<u16, usize> = HashMap::new();
-    let mut allowed: HashMap<u16, usize> = HashMap::new();
-    let mut calls: HashMap<u16, usize> = HashMap::new();
-    let mut other: HashSet<u16> = HashSet::new();
+    let mut vars: HashMap<u16, usize> = HashMap::default();
+    let mut allowed: HashMap<u16, usize> = HashMap::default();
+    let mut calls: HashMap<u16, usize> = HashMap::default();
+    let mut other: HashSet<u16> = HashSet::default();
     code.any_node(&mut |n| {
         match n {
             Value::Var(v) => *vars.entry(*v).or_default() += 1,
