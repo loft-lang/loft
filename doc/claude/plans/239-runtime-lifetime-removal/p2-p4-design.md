@@ -445,7 +445,7 @@ which keeps its own let-go at the build (2756's `in_a_loop` freed twice without 
 2550 cell moves six times; a build that drops the reset frees a store twice on both
 backends.  H-FreeTwice, H-Drop, F-Return, F-Ret, O-Witness and L-CapOwn pass on both
 backends (436 runs); 2550 and 2552 read CLEAN under `own_sweep --cell`; over 600
-`tests/scripts` programs only functions holding an `_ncr_` temp change.  The projection
+`tests/scripts` programs only functions holding an `_ncr_` temp change.  The port moves it in `scope_scan_set::scan_set`; its final IR agrees with Rust's on the three cells the switch changes (2550, 2552, 2756).  The projection
 binds go with S5.
 
 **S4 — view temporaries the same way (S).** `view_temps` (`scan_set.rs:2309`,
@@ -494,7 +494,7 @@ its multi-assigned binding, the way S3 moves a `?? return` chain temp. It applie
 the binding is a record that no witness, capture or dep list holds: a borrower (`x = alt(p) ??
 p` views its `??` temps) releases nothing, and moving into it leaked in 6 cells. It reaches one
 program (the 2475 cell, −9 deciders); the full suite (2220 cells × 2) and loft-in-loft pass on
-it. The other 48 guards fall into three classes, each its own sub-step: witnessed bindings
+it. The port is `scope_args::lift_arm_moves`; 2475's final IR agrees with Rust's on the move, with the switch on and off. The other 48 guards fall into three classes, each its own sub-step: witnessed bindings
 (O-Witness 2372, 2689, 2691), borrowers (2698), and a binding that views a call's lift on one
 bind (`scan_set.rs` `call_view_root`; H-Free 2477, B-View 2489).
 

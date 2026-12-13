@@ -724,6 +724,33 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     },
     _ => {}
   }
+  // port: scan_set.rs — @PLN239 P3 S3: a `?? return` arm's chain temp (`_ncr_N`) the value
+  // hands `v` whole moves into `v`, reset behind the bind, so `v` releases it plainly.  Only
+  // where every arm's tail is such a temp, for a record or struct-enum `v` that is neither
+  // witnessed nor captured.  `LOFT_NO_NCR_ARM_MOVE=1` keeps the view.
+  ncr_t = scope_fn::base(scope_fn::tp(f, v));
+  ncr_tails = branch_tail_vars(value);
+  all_ncr = true;
+  for nt in ncr_tails {
+    if !scope_fn::fn_label(f, nt).starts_with("_ncr_") {
+      all_ncr = false;
+    }
+  }
+  if env_variable("LOFT_NO_NCR_ARM_MOVE") == null
+    && scope_scan::get(s.owner_witness, v) < 0
+    && !scope_fn::is_captured(f, v)
+    && (ncr_t is TyReference || match ncr_t { TyEnum { is_ref } => is_ref, _ => false })
+    && all_ncr {
+    kept_views: vector<integer> = [];
+    for vt in viewed {
+      if scope_fn::fn_label(f, vt).starts_with("_ncr_") && scope_fn::has(ncr_tails, vt) {
+        s.moved_temps += [ov, vt];
+      } else {
+        kept_views += [vt];
+      }
+    }
+    viewed = kept_views;
+  }
   // port: scan_set.rs — `@FR-H-Move`: the owned-join `??` a bind took moves into `v`; its
   // subject temp and the temps holding its defaults are reset behind the bind.
   moved_joins = moved_join_holders(value, f);

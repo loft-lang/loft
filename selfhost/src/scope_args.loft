@@ -478,7 +478,16 @@ pub fn lift_join_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node,
     return out;
   }
   if scope_fn::has(s.multi_assigned, bound) {
-    scope_scan_set::note_lift_viewers(s, bound, [for t in lf.copied_tmp { t }]);
+    // @PLN239 P3 S5 — the lift's copy was made for this binding, so it moves into it, reset
+    // behind the bind (`Scopes::moved_temps`), where `lift_arm_moves` allows; elsewhere the
+    // binding's frees decline where it names a lift.  `LOFT_NO_LIFT_ARM_MOVE=1` keeps the view.
+    if lift_arm_moves(s, bound, f) {
+      for t in lf.copied_tmp {
+        s.moved_temps += [bound, t];
+      }
+    } else {
+      scope_scan_set::note_lift_viewers(s, bound, [for t in lf.copied_tmp { t }]);
+    }
     return out;
   }
   owned: vector<integer> = [];
@@ -2013,4 +2022,20 @@ fn root_var(b: ir::Bundle, v: ir::Node) -> integer {
     },
     _ => -1
   }
+}
+
+// port: arm_lift.rs fn lift_arm_moves — may the arm lifts of `bound`, a binding assigned
+// elsewhere too, move into it?  Only a record or struct-enum binding that no owner witness and
+// no capture holds, that borrows nothing and is not @FR-O-Override's (`skip_free`): a witness or
+// a capture keeps a release of its own a move would double, and a borrower releases nothing.
+// The fallback (`false`) keeps the lift's release and the binding's guarded frees.
+fn lift_arm_moves(s: scope_scan::Scopes, bound: integer, f: ir::Function) -> boolean {
+  t = scope_fn::tp(f, bound);
+  bt = scope_fn::base(t);
+  env_variable("LOFT_NO_LIFT_ARM_MOVE") == null
+    && scope_scan::get(s.owner_witness, bound) < 0
+    && !scope_fn::is_captured(f, bound)
+    && len(scope_fn::depend(t)) == 0
+    && !scope_fn::is_skip_free(f, bound)
+    && (bt is TyReference || match bt { TyEnum { is_ref } => is_ref, _ => false })
 }
