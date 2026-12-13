@@ -836,15 +836,18 @@ fn captures_built_in(
 /// Only for a capture assigned ONCE before its build and not rebuilt in a loop.  Identity
 /// against the LOCAL is loft#1446's hazard otherwise: a local reassigned after the build reads
 /// "distinct" for the very store the record holds.
+///
+/// `captured` is every captured local of `function`, ascending: the first that qualifies is
+/// the answer.
 pub(super) fn join_capture_witness(
     data: &Data,
     function: &Function,
     built_with: &CaptureBuilds,
+    captured: &[u16],
     v: u16,
 ) -> Option<u16> {
-    (0..function.next_var()).find(|&c| {
+    captured.iter().copied().find(|&c| {
         c != v
-            && function.is_captured(c)
             && !built_with.rebuilt_in_loop.contains(&c)
             && !built_with.reassigned_after_build.contains(&c)
             // The arms read off the assignment at the build name a PROJECTION arm's root too

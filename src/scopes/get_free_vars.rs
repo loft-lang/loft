@@ -1153,9 +1153,17 @@ impl Scopes<'_> {
                             ls.push(hook);
                         }
                         ls.push(Value::Call(data.def_nr("OpFreeRef"), vec![Value::Var(v)]));
-                    } else if let Some(c) =
-                        join_capture_witness(data, function, &self.capture_build_backing, v)
-                    {
+                    } else if let Some(c) = join_capture_witness(
+                        data,
+                        function,
+                        &self.capture_build_backing,
+                        self.captured_locals.get_or_insert_with(|| {
+                            (0..function.next_var())
+                                .filter(|&c| function.is_captured(c))
+                                .collect()
+                        }),
+                        v,
+                    ) {
                         // loft#1721 — one arm of a join a closure record adopted: released
                         // unless the capture holds this store (`join_capture_witness`).
                         if let Some(hook) = unless_moved(v, self.scope_end_hook(function, v, data, arm_dropped)) {

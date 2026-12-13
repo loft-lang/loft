@@ -161,6 +161,11 @@ pub(super) fn reuse_record_buffers(
     };
     let db_nr = data.def_nr("OpDatabase");
     let clear_nr = data.def_nr("OpClear");
+    let uses = if guarded.is_empty() || ungated {
+        BufferUses::default()
+    } else {
+        BufferUses::of(&bl.operators, data)
+    };
     // Emitted in variable order so identical source compiles to identical IR.
     let mut eager: Vec<(u16, Value, Option<Value>)> = Vec::new();
     let mut lazy: Vec<(u16, Value, Option<Value>)> = Vec::new();
@@ -209,14 +214,14 @@ pub(super) fn reuse_record_buffers(
             decline(av, "the record type has no layout");
             continue;
         }
-        if !ungated && buffer_call_uses(&bl.operators, av, data) != 1 {
+        if !ungated && uses.call_uses(av) != 1 {
             // A work-ref the parser handed to a SECOND call has one guarded use and one
             // this has not looked at; `witness_buffer` names the guarded one either way.
             decline(av, "handed to more than one call");
             continue;
         }
         if !ungated
-            && buffer_feeds_optional_answer(&bl.operators, av, data)
+            && uses.optional_answer.contains(&av)
             && data.drop_cascade_nr(td) != u32::MAX
             && !crate::env_once!(std::env::var_os("LOFT_NO_OPTIONAL_ANSWER_UNPOOLED").is_some())
         {
@@ -274,11 +279,8 @@ pub(super) fn reuse_record_buffers(
         if !ungated
             && !crate::env_once!(std::env::var_os("LOFT_POOL_UNGUARDED_FREE_OK").is_some())
             && fed_locals.get(&av).is_some_and(|vs| {
-                vs.iter().any(|&v| {
-                    bl.operators
-                        .iter()
-                        .any(|op| frees_unguarded(op, v, av, data))
-                })
+                vs.iter()
+                    .any(|&v| uses.frees_unguarded(&bl.operators, v, av, data))
             })
         {
             // A free of the result local that does not ask this buffer — an early `return`
@@ -295,13 +297,10 @@ pub(super) fn reuse_record_buffers(
         }
         if !ungated
             && !crate::env_once!(std::env::var_os("LOFT_POOL_UNGUARDED_FREE_OK").is_some())
-            && call_result_locals(&bl.operators, av, data)
+            && uses
+                .result_locals(av)
                 .iter()
-                .any(|&v| {
-                    bl.operators
-                        .iter()
-                        .any(|op| frees_unguarded(op, v, av, data))
-                })
+                .any(|&v| uses.frees_unguarded(&bl.operators, v, av, data))
         {
             // `@FR-H-FreeTwice` — the same question of the local the buffer's CALL is bound to,
             // which need not be the result local above: a join arm's call lifted into a
@@ -631,70 +630,98 @@ pub(super) fn lazy_buffer_mints(code: &mut Value, function: &mut Function, data:
     }
 }
 
-/// How many USER calls in `ops` are handed `av` as an argument.
-///
-/// The buffer's other mentions are its null-init and the frees the scan just emitted
-/// (`OpFreeRefIfDistinct(v, av)` is itself one of them), so a raw occurrence count answers a
-/// different question.  Only a loft-defined callee takes a hidden buffer at all, which is
-/// what `is_loft_defined` is the one home for.
-/// The locals a call handed buffer `av` is bound to — `Set(x, Call(f, [.., av, ..]))` anywhere
-/// in `ops`.  Any other use of the buffer binds no local: a call in argument or tail position
-/// hands its answer to an expression, whose own binding is the result local the witness map
-/// already names.
-fn call_result_locals(ops: &[Value], av: u16, data: &Data) -> Vec<u16> {
-    let mut out: Vec<u16> = Vec::new();
-    for op in ops {
-        op.walk(&mut |v| {
-            if let Value::Set(x, rhs) = v
-                && let Value::Call(d_nr, args) = rhs.unspan()
-                && data.def(*d_nr).is_loft_defined()
-                && args
-                    .iter()
-                    .any(|a| matches!(a.unspan(), Value::Var(b) if *b == av))
-                && !out.contains(x)
-            {
-                out.push(*x);
-            }
-        });
-    }
-    out
+/// What [`reuse_record_buffers`] asks of the body about each buffer, found in one walk of it
+/// rather than one walk per buffer per question: a body holds a buffer per call answering a
+/// record, so the walks per buffer made the pass quadratic in the size of a function.
+#[derive(Default)]
+struct BufferUses {
+    /// How many USER calls are handed the buffer as an argument.  The buffer's other mentions
+    /// are its null-init and the frees the scan just emitted (`OpFreeRefIfDistinct(v, av)` is
+    /// itself one of them), so a raw occurrence count answers a different question.  Only a
+    /// loft-defined callee takes a hidden buffer at all, which is what `is_loft_defined` is
+    /// the one home for.
+    calls: HashMap<u16, usize>,
+    /// The buffers handed to a call that answers an OPTIONAL record (`-> R?`), which may
+    /// answer null without writing it.
+    optional_answer: HashSet<u16>,
+    /// The locals a call handed the buffer is bound to — `Set(x, Call(f, [.., av, ..]))`.  Any
+    /// other use of the buffer binds no local: a call in argument or tail position hands its
+    /// answer to an expression, whose own binding is the result local the witness map
+    /// already names.
+    result_locals: HashMap<u16, Vec<u16>>,
+    /// The locals some `OpFreeRef` or `OpFreeRefIfDistinct` names first: only these can
+    /// answer yes to [`frees_unguarded`].
+    freed: HashSet<u16>,
 }
 
-/// Is buffer `av` handed to a call that answers an OPTIONAL record (`-> R?`), which may answer
-/// null without writing it?
-fn buffer_feeds_optional_answer(ops: &[Value], av: u16, data: &Data) -> bool {
-    let mut found = false;
-    for op in ops {
-        op.walk(&mut |v| {
-            if let Value::Call(d_nr, args) = v
-                && data.def(*d_nr).is_loft_defined()
-                && data.def(*d_nr).returned().peel_optional().1
-                && args
-                    .iter()
-                    .any(|a| matches!(a.unspan(), Value::Var(x) if *x == av))
-            {
-                found = true;
-            }
-        });
+impl BufferUses {
+    fn of(ops: &[Value], data: &Data) -> BufferUses {
+        let free = data.def_nr("OpFreeRef");
+        let free_if = data.def_nr("OpFreeRefIfDistinct");
+        let mut u = BufferUses::default();
+        // Each argument variable once per call, as the per-buffer `any` counted it.
+        let mut handed: Vec<u16> = Vec::new();
+        for op in ops {
+            op.walk(&mut |v| {
+                if let Value::Set(x, rhs) = v
+                    && let Value::Call(d_nr, args) = rhs.unspan()
+                    && data.def(*d_nr).is_loft_defined()
+                {
+                    for a in args {
+                        if let Value::Var(b) = a.unspan() {
+                            let list = u.result_locals.entry(*b).or_default();
+                            if !list.contains(x) {
+                                list.push(*x);
+                            }
+                        }
+                    }
+                }
+                let Value::Call(d_nr, args) = v else {
+                    return;
+                };
+                if (*d_nr == free || *d_nr == free_if)
+                    && let Some(Value::Var(x)) = args.first().map(Value::unspan)
+                {
+                    u.freed.insert(*x);
+                }
+                if !data.def(*d_nr).is_loft_defined() {
+                    return;
+                }
+                handed.clear();
+                for a in args {
+                    if let Value::Var(x) = a.unspan()
+                        && !handed.contains(x)
+                    {
+                        handed.push(*x);
+                    }
+                }
+                let optional = data.def(*d_nr).returned().peel_optional().1;
+                for &x in &handed {
+                    *u.calls.entry(x).or_default() += 1;
+                    if optional {
+                        u.optional_answer.insert(x);
+                    }
+                }
+            });
+        }
+        u
     }
-    found
-}
 
-fn buffer_call_uses(ops: &[Value], av: u16, data: &Data) -> usize {
-    let mut n = 0;
-    for op in ops {
-        op.walk(&mut |v| {
-            if let Value::Call(d_nr, args) = v
-                && data.def(*d_nr).is_loft_defined()
-                && args
-                    .iter()
-                    .any(|a| matches!(a.unspan(), Value::Var(x) if *x == av))
-            {
-                n += 1;
-            }
-        });
+    fn call_uses(&self, av: u16) -> usize {
+        self.calls.get(&av).copied().unwrap_or(0)
     }
-    n
+
+    fn result_locals(&self, av: u16) -> &[u16] {
+        self.result_locals.get(&av).map_or(&[], Vec::as_slice)
+    }
+
+    /// [`frees_unguarded`] over the whole body, skipped for a local nothing frees.
+    fn frees_unguarded(&self, ops: &[Value], local: u16, buffer: u16, data: &Data) -> bool {
+        self.freed.contains(&local)
+            && ops
+                .iter()
+                .any(|op| frees_unguarded(op, local, buffer, data))
+    }
 }
 
 /// Does `op` free `v` without asking whether `v` still names buffer `av`'s store — a plain

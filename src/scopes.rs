@@ -207,6 +207,10 @@ struct Scopes<'s> {
     /// exit made the sweep quadratic in the function's size (loft#2620).  Beside them, per
     /// function-typed local, the records its fn-refs were built over, from the same body.
     captured_fnref_sets: Option<get_free_vars::CapturedFnRefs>,
+    /// The function's captured locals, ascending, listed on the first scope exit that asks
+    /// (`join_capture_witness`): only the parser marks a local captured, and a local the scan
+    /// adds starts uncaptured, so the list holds for the whole scan.
+    captured_locals: Option<Vec<u16>>,
     /// The next scope number that will be created.
     max_scope: u16,
     /// The current scope during traversal of the code. 0 is the scope of the function arguments.
