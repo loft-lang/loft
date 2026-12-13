@@ -212,6 +212,32 @@ What is still owed:
 | **The positional-call lint** | An advice-tier diagnostic for a call that passes two adjacent arguments of one type by position to a function of another package, cured by naming them: named arguments work at every call site.  A diagnostic code is a frozen surface, so this is the owner's call.  A failure answer nobody reads is the analyzer's ([@PLN248](plans/248-analyzer/README.md)). | decided; if built, its code is in [DIAGNOSTICS.md](DIAGNOSTICS.md) |
 | **The checklist rows** | [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s row for swap footguns is `[auto]`.  Its `[review]` row for brittle setup and its Goal F row for errors name the misuse census once a library carries cells. | the two rows cite the census |
 
+**Calls that end the process.**  A wrong call that takes the program down is below every
+rung, and it has no cell, since a cell must answer.  Each of these is cured in its library,
+and the cure brings the call's cell with it.  None is filed as an issue: a repro is run on a
+build of `main` before it is.  The repro of each is in
+[API_SURFACE-history.md](API_SURFACE-history.md), under the world and the graphics
+libraries.
+
+| Call | The wrong call | What happens, on both backends | Why |
+|---|---|---|---|
+| `tiles::pixels(surface, width, height)` | a `width * height` below the surface's own | a write past the vector: a segmentation fault on a large surface, and on a small one a short answer with the memory behind it overwritten | the result is sized from the caller's numbers and `tl_pixels` (`c/tiles.c`) copies the surface's |
+| `gpu::open(table, …)` | an integer that is no backend table, as when the width comes first | a segmentation fault | `gp_of` (`gpu/c/gpu.c`) casts the integer to a table pointer and reads its version.  `open_fullscreen` and `graphics::open_window_on` take the same argument and are not run |
+| `text2d::write_text(cv, s, x, y, colour, scale)` | colour and scale the wrong way round | does not return; run on the interpreter under a time bound | a `u32` colour is taken where an `integer` scale is asked, and a scale has no upper bound.  `blit_glyph` has the same two parameters and is not run |
+| `tile_world::shortest_path(…, limit)` | a `limit` of 20000 | `Vector capacity overflow`, an abort | the search grid is a square of `2 * limit + 1` a side, whatever the world holds |
+| `hex_walk::walk_floors(q, from, cell)` | a `cell` of 0.0001 | `Vector capacity overflow`, an abort | the grid is the faces' extent over `cell`, with no bound |
+| `stage`'s `view`, `layer`, `layer_ref` | an index that names none | stops with `self.st_views[idx] is null` at a line of the library | a stop is rung 2 only when its message names the cure, and this one names a field |
+
+Done for a row when the call lands on rung 1, 2 or 3 on both backends, its cell is in the
+library's cells file, and the calls named as not run have a cell too.
+
+One more is the standard library's and is no crash: a binary read past the end of a file,
+in a function that reads records in a loop into a vector, answers null on the interpreter
+and the bytes of the read before it on the C backend.  The program is in the history doc
+under the world libraries.  Done when the two backends answer the same, a cell in
+`tools/misuse/stdlib.loft` holds the answer, and a loader's `idx < len(cells)` keeps an
+absent index out.
+
 **The rungs a misuse lands on**, best first:
 
 1. refused when the program is compiled;
