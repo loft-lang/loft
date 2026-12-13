@@ -159,7 +159,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             return ex(el_ir::v_set(v, o_fb.code), ir::TyRewritten { inner: el_types::without_deps(o_fb.tp) });
           }
         }
-        o = update_value(e, vars, ud0, ufs, ub!);
+        o = update_value(e, vars, ud0, ufs, ub!, has_dest: v >= 0);
         if vars.bind_declares && !el_types::is_unknown(o.tp) && !(o.tp is TyNever) {
           _ = el_vars::change_var_type(e, vars, v, el_types::without_deps(o.tp));
         }
@@ -3140,7 +3140,7 @@ pub fn judge_update_base(e: el::El, td_nr: integer, base_tp0: ir::TypeT, base_at
 }
 
 // port: objects.rs parse_object_update (`S { f: v, ..base }` as a value)
-pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<integer>, base: integer) -> Ex {
+pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<integer>, base: integer, has_dest: boolean = false) -> Ex {
   d = d0;
   if !el_ex_object::literal_def(e, d) {
     li = el_ex_object::literal_instance(e, vars, d, fields, base: base);
@@ -3173,6 +3173,12 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
   }
   ret_bare = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
   if e.first_pass {
+    // (An update with no local to build into mints its own work reference on this pass too,
+    // typed as the update — a variant's as the variant — ahead of its fields:
+    // `(None, _) => work_refs_p2(&ret)`.)
+    if !has_dest {
+      _ = el_vars::work_ref_p2(vars, ret_bare);
+    }
     el_ex_literal::first_pass_fields(e, vars, d, fields);
     _ = el_ex_assign::expression(e, vars, base);
     return ex(ir::NdNull, ret_bare);
