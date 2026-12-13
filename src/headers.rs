@@ -24,6 +24,99 @@ use std::collections::{HashMap, HashSet};
 /// The source number a header gives its own definitions.
 const HEADER_SOURCE: u16 = 2;
 
+/// What a number in a declaration numbers, and so how a header carries it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumberKind {
+    /// A definition: mapped by [`Numbers::def`].
+    Definition,
+    /// A database type: mapped by [`Numbers::db_type`].
+    DbType,
+    /// A variable of the definition itself (a parameter, a `dep`): the same in every program.
+    Variable,
+    /// A source file: the header's own, set where the header is placed.
+    Source,
+    /// A count, a size, an ordinal, a flag set: the same in every program.
+    Plain,
+    /// Held by a body or the variable table, which a header leaves out.
+    Body,
+}
+
+/// Every integer field of the image schema (`lib/loft_ir/src/ir.loft`) in the records a
+/// declaration holds, with what it numbers.  [`map_definition`] maps the `Definition` and
+/// `DbType` ones; a field the table does not name is one nobody decided for, and a header
+/// written by one program would carry it into another unmapped
+/// (`tests/ir_schema_roundtrip.rs` fails on it).
+pub const NUMBERED_FIELDS: &[(&str, NumberKind)] = &[
+    ("Position.line", NumberKind::Plain),
+    ("Position.pos", NumberKind::Plain),
+    ("IntegerSpec.min", NumberKind::Plain),
+    ("IntegerSpec.max", NumberKind::Plain),
+    ("IntegerSpec.forced_size", NumberKind::Plain),
+    ("TypeT.TyUnknown.n", NumberKind::Definition),
+    ("TypeT.TyText.dep", NumberKind::Variable),
+    ("TypeT.TyEnum.n", NumberKind::Definition),
+    ("TypeT.TyEnum.dep", NumberKind::Variable),
+    ("TypeT.TyReference.n", NumberKind::Definition),
+    ("TypeT.TyReference.dep", NumberKind::Variable),
+    ("TypeT.TyVector.dep", NumberKind::Variable),
+    ("TypeT.TyRoutine.n", NumberKind::Definition),
+    ("TypeT.TyIterator.keeps", NumberKind::Plain),
+    ("TypeT.TySorted.n", NumberKind::Definition),
+    ("TypeT.TySorted.dep", NumberKind::Variable),
+    ("TypeT.TyIndex.n", NumberKind::Definition),
+    ("TypeT.TyIndex.dep", NumberKind::Variable),
+    ("TypeT.TyRadix.n", NumberKind::Definition),
+    ("TypeT.TyRadix.dep", NumberKind::Variable),
+    ("TypeT.TyHash.n", NumberKind::Definition),
+    ("TypeT.TyHash.dep", NumberKind::Variable),
+    ("TypeT.TyFunction.dep", NumberKind::Variable),
+    ("TypeT.TyFunction.consts", NumberKind::Plain),
+    ("TypeT.TyTrie.n", NumberKind::Definition),
+    ("TypeT.TyTrie.dep", NumberKind::Variable),
+    // A default's or a check's expression.
+    ("Node.NdLine.n", NumberKind::Plain),
+    ("Node.NdInt.n", NumberKind::Plain),
+    ("Node.NdLong.n", NumberKind::Plain),
+    ("Node.NdEnum.ord", NumberKind::Plain),
+    ("Node.NdEnum.tp", NumberKind::DbType),
+    ("Node.NdCall.def_nr", NumberKind::Definition),
+    ("Node.NdCallRef.var", NumberKind::Variable),
+    ("Node.NdVar.n", NumberKind::Variable),
+    ("Node.NdSet.var", NumberKind::Variable),
+    ("Node.NdBreak.n", NumberKind::Plain),
+    ("Node.NdContinue.n", NumberKind::Plain),
+    ("Node.NdIter.var", NumberKind::Variable),
+    ("Node.NdTupleGet.var", NumberKind::Variable),
+    ("Node.NdTupleGet.idx", NumberKind::Plain),
+    ("Node.NdTuplePut.var", NumberKind::Variable),
+    ("Node.NdTuplePut.idx", NumberKind::Plain),
+    ("Node.NdFnRef.def_nr", NumberKind::Definition),
+    ("Node.NdFnRef.var", NumberKind::Variable),
+    ("Node.NdFnRefDnr.n", NumberKind::Variable),
+    ("Block.scope", NumberKind::Plain),
+    ("Block.var_size", NumberKind::Plain),
+    ("Attribute.alias_d_nr", NumberKind::Definition),
+    ("Attribute.assigned_lambda_d_nr", NumberKind::Definition),
+    ("LinkedFieldGroup.kind", NumberKind::Plain),
+    ("LinkedFieldGroup.instance", NumberKind::DbType),
+    ("LinkedFieldGroup.field_indices", NumberKind::Plain),
+    ("LinkedFieldGroup.alignment", NumberKind::Plain),
+    ("LinkedFieldGroup.size", NumberKind::Plain),
+    ("Definition.source", NumberKind::Source),
+    ("Definition.def_type", NumberKind::Plain),
+    ("Definition.parent", NumberKind::Definition),
+    ("Definition.op_code", NumberKind::Plain),
+    ("Definition.known_type", NumberKind::DbType),
+    ("Definition.closure_record", NumberKind::Definition),
+    ("Definition.bounds", NumberKind::Definition),
+    ("Definition.forced_size", NumberKind::Plain),
+    ("Definition.purity", NumberKind::Plain),
+    ("Definition.type_params", NumberKind::Definition),
+    ("Definition.instance_of", NumberKind::Definition),
+    ("Definition.native_answer_tp", NumberKind::DbType),
+    ("Definition.ref_evacuations", NumberKind::Body),
+];
+
 /// The two kinds of number a declaration holds that move between programs.
 pub(crate) struct Numbers<'a> {
     /// A definition number: a type's definition, a call's target, a parent.

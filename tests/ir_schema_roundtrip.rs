@@ -448,6 +448,91 @@ fn a_const_parameter_survives_both_codecs() {
 /// The self-hosted loader (`probes/ids/header.loft`) reads the same definitions from it.
 ///
 /// @falsified-at: 6ff4a69050 — `known_type` left out of the walk: `x::Box differs`.
+/// @PLN249 B2 — every integer field of the image schema in a record a declaration holds is
+/// in `headers::NUMBERED_FIELDS` with what it numbers.  A field added to the schema without
+/// an entry is one nobody decided to map, and a header carries it into another program as the
+/// writing program's number, which no single-program check can see.
+/// @falsified-at: 2199c34e7f — by hand: `Definition.parent` taken out of the table → "fields a
+/// header holds with no entry in headers::NUMBERED_FIELDS: [\"Definition.parent\"]".
+#[test]
+fn every_number_a_header_holds_says_what_it_numbers() {
+    // The records a declaration holds; a body's (`Function`, `Variable`) and the program's
+    // (`Data`, the database, the run image) are not in a header.
+    const RECORDS: &[&str] = &[
+        "Position",
+        "IntegerSpec",
+        "TypeT",
+        "Node",
+        "Block",
+        "Attribute",
+        "LinkedFieldGroup",
+        "Definition",
+    ];
+    let schema = std::fs::read_to_string("lib/loft_ir/src/ir.loft").expect("the image schema");
+    let integer = |tp: &str| {
+        tp.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w == "integer")
+    };
+    let mut found: Vec<String> = Vec::new();
+    let mut record: Option<&str> = None;
+    for line in schema.lines() {
+        let code = line.split("//").next().unwrap_or("").trim();
+        let words: Vec<&str> = code.split_whitespace().collect();
+        if let Some(at) = words.iter().position(|w| *w == "struct" || *w == "enum") {
+            record = words
+                .get(at + 1)
+                .map(|n| n.trim_end_matches('{'))
+                .and_then(|n| RECORDS.iter().copied().find(|r| *r == n));
+            continue;
+        }
+        let Some(rec) = record else { continue };
+        if let Some((variant, rest)) = code.split_once('{')
+            && !variant.contains(':')
+        {
+            // `TyEnum { pub n: integer, pub dep: vector<integer> },`
+            let variant = variant.trim();
+            for field in rest.trim_end_matches([',', '}', ' ']).split(',') {
+                if let Some((name, tp)) = field.split_once(':')
+                    && integer(tp.split('=').next().unwrap_or(""))
+                {
+                    let name = name.trim().trim_start_matches("pub ").trim();
+                    found.push(format!("{rec}.{variant}.{name}"));
+                }
+            }
+        } else if let Some((name, tp)) = code.split_once(':')
+            && integer(tp.split('=').next().unwrap_or(""))
+        {
+            let name = name.trim().trim_start_matches("pub ").trim();
+            found.push(format!("{rec}.{name}"));
+        }
+    }
+    assert!(
+        found.len() > 40,
+        "the schema reader found {} fields",
+        found.len()
+    );
+    let listed: Vec<&str> = loft::headers::NUMBERED_FIELDS
+        .iter()
+        .map(|(f, _)| *f)
+        .collect();
+    let missing: Vec<&String> = found
+        .iter()
+        .filter(|f| !listed.contains(&f.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "fields a header holds with no entry in headers::NUMBERED_FIELDS: {missing:?}"
+    );
+    let gone: Vec<&&str> = listed
+        .iter()
+        .filter(|f| !found.iter().any(|g| g == **f))
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "entries naming no field of the schema: {gone:?}"
+    );
+}
+
 // The header is an image, written and opened through the `mmap` store.
 #[cfg(feature = "mmap")]
 #[test]
