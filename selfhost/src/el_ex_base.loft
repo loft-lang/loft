@@ -3903,6 +3903,11 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   for c in el::possible(e, "Op{rename(op)}") {
     r = call_nr(e, vars, c, list, types);
     if r != null {
+      // port: compare.rs call_op — two different enums are not compared: both convert to
+      // integers in the same range (`@FR-E-Eq`), so the match is no answer.
+      if match types[0] ?? ir::TyVoid { TyEnum { n: f } => match types[1] ?? ir::TyVoid { TyEnum { n: s } => f != s, _ => false }, _ => false } {
+        break;
+      }
       return r!;
     }
   }
