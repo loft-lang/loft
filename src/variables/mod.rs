@@ -698,6 +698,25 @@ pub(crate) struct CaptureBuilds {
     /// again — a type's dep list is the whole body's, and the reassignment's store is on it —
     /// so the arms are read off the assignment that reached the build.  loft#1725.
     pub(crate) join_arms_at_build: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// The function's captured locals, ascending, listed where these facts are gathered: only
+    /// the parser marks a local captured, and a local made after it starts uncaptured, so the
+    /// list holds for every later question.  `None` where the facts were made otherwise.
+    pub(crate) captured: Option<Vec<u16>>,
+}
+
+impl CaptureBuilds {
+    /// The captured locals of `function`, ascending: the gathered list, or a scan of every
+    /// local where there is none.
+    pub(crate) fn captured_locals(&self, function: &Function) -> std::borrow::Cow<'_, [u16]> {
+        match &self.captured {
+            Some(list) => std::borrow::Cow::Borrowed(list.as_slice()),
+            None => std::borrow::Cow::Owned(
+                (0..function.next_var())
+                    .filter(|&c| function.is_captured(c))
+                    .collect(),
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

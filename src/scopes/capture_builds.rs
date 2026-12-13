@@ -370,7 +370,14 @@ pub(crate) fn capture_build_backings(
     } else {
         HashMap::default()
     };
-    let mut out = CaptureBuilds::default();
+    let mut out = CaptureBuilds {
+        captured: Some(
+            (0..function.next_var())
+                .filter(|&c| function.is_captured(c))
+                .collect(),
+        ),
+        ..CaptureBuilds::default()
+    };
     // Only a body that builds a closure record asks which locals it assigns
     // (`record_adopts_capture`), so only such a body collects them: the set costs every other
     // function nothing (the front end's allocation pins).
@@ -836,18 +843,18 @@ fn captures_built_in(
 /// Only for a capture assigned ONCE before its build and not rebuilt in a loop.  Identity
 /// against the LOCAL is loft#1446's hazard otherwise: a local reassigned after the build reads
 /// "distinct" for the very store the record holds.
-///
-/// `captured` is every captured local of `function`, ascending: the first that qualifies is
-/// the answer.
 pub(super) fn join_capture_witness(
     data: &Data,
     function: &Function,
     built_with: &CaptureBuilds,
-    captured: &[u16],
     v: u16,
 ) -> Option<u16> {
-    captured.iter().copied().find(|&c| {
-        c != v
+    built_with
+        .captured_locals(function)
+        .iter()
+        .copied()
+        .find(|&c| {
+            c != v
             && !built_with.rebuilt_in_loop.contains(&c)
             && !built_with.reassigned_after_build.contains(&c)
             // The arms read off the assignment at the build name a PROJECTION arm's root too
@@ -859,7 +866,7 @@ pub(super) fn join_capture_witness(
                     .get(&c)
                     .is_some_and(|arms| arms.contains(&v)))
             && capture_is_adopted(data, function, built_with, c)
-    })
+        })
 }
 
 /// Is captured local `w` released by the closure record that adopts it, so a literal work-ref
@@ -1156,9 +1163,8 @@ pub(crate) fn backs_an_adopted_capture(
     built_with: &CaptureBuilds,
     v: u16,
 ) -> bool {
-    (0..function.next_var()).any(|c| {
+    built_with.captured_locals(function).iter().any(|&c| {
         c != v
-            && function.is_captured(c)
             // loft#1869 — a captured FN-REF's store is its closure record, released through the
             // fn-ref itself; its type deps name what it viewed, never a store it backs.
             && !matches!(function.tp(c).base(), Type::Function(..))

@@ -188,7 +188,6 @@ pub(super) fn run_scan_phase(
         database,
         d_nr,
         captured_fnref_sets: None,
-        captured_locals: None,
         max_scope: 1,
         scope: 0,
         stack: Vec::new(),

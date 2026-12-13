@@ -278,10 +278,9 @@ pub(super) fn reuse_record_buffers(
         }
         if !ungated
             && !crate::env_once!(std::env::var_os("LOFT_POOL_UNGUARDED_FREE_OK").is_some())
-            && fed_locals.get(&av).is_some_and(|vs| {
-                vs.iter()
-                    .any(|&v| uses.frees_unguarded(&bl.operators, v, av, data))
-            })
+            && fed_locals
+                .get(&av)
+                .is_some_and(|vs| vs.iter().any(|&v| uses.frees_unguarded(v, av)))
         {
             // A free of the result local that does not ask this buffer — an early `return`
             // the scan placed before the bind that registered the guard (`tuple_match`'s
@@ -300,7 +299,7 @@ pub(super) fn reuse_record_buffers(
             && uses
                 .result_locals(av)
                 .iter()
-                .any(|&v| uses.frees_unguarded(&bl.operators, v, av, data))
+                .any(|&v| uses.frees_unguarded(v, av))
         {
             // `@FR-H-FreeTwice` — the same question of the local the buffer's CALL is bound to,
             // which need not be the result local above: a join arm's call lifted into a
@@ -649,16 +648,107 @@ struct BufferUses {
     /// answer to an expression, whose own binding is the result local the witness map
     /// already names.
     result_locals: HashMap<u16, Vec<u16>>,
-    /// The locals some `OpFreeRef` or `OpFreeRefIfDistinct` names first: only these can
-    /// answer yes to [`frees_unguarded`].
-    freed: HashSet<u16>,
+    /// Per local, every free of it, with what would make it ask a buffer ([`gather_frees`]).
+    frees: HashMap<u16, Vec<FreeSite>>,
+}
+
+/// One free of a local: `OpFreeRefIfDistinct(local, w)` names `witness`, a plain `OpFreeRef`
+/// none; `guards` are the operands of each `if OpDistinctStore(…)` whose THEN arm holds the
+/// free.  It releases the local without asking whether the local still names buffer `b`'s
+/// store unless its witness is `b` or one of its guards names both.
+struct FreeSite {
+    witness: Option<u16>,
+    guards: Vec<Vec<u16>>,
+}
+
+impl FreeSite {
+    /// Does this free release `local` without asking whether it still names `buffer`'s store?
+    fn unguarded(&self, local: u16, buffer: u16) -> bool {
+        self.witness != Some(buffer)
+            && !self
+                .guards
+                .iter()
+                .any(|g| g.contains(&local) && g.contains(&buffer))
+    }
+}
+
+/// Every free in `op`, by the local it frees, with the `OpDistinctStore` guard of each THEN arm
+/// on the way.  A free buried in a statement is still a free of its local, so the walk goes
+/// through a call's arguments, an `if`'s arms (not its condition), a list's statements and a
+/// `Set`'s, `return`'s or drop's value.
+fn gather_frees(
+    op: &Value,
+    data: &Data,
+    guards: &mut Vec<Vec<u16>>,
+    out: &mut HashMap<u16, Vec<FreeSite>>,
+) {
+    let var = |val: &Value| match val.unspan() {
+        Value::Var(n) => Some(*n),
+        _ => None,
+    };
+    match op.unspan() {
+        Value::Call(def, args) => {
+            let name = data.def(*def).name();
+            if let Some(local) = args.first().and_then(var)
+                && (name == "OpFreeRef" || name == "OpFreeRefIfDistinct")
+            {
+                let witness = if name == "OpFreeRefIfDistinct" {
+                    // A witness that is no variable asks no buffer: `u16::MAX` names none.
+                    Some(args.get(1).and_then(var).unwrap_or(u16::MAX))
+                } else {
+                    None
+                };
+                out.entry(local).or_default().push(FreeSite {
+                    witness,
+                    guards: guards.clone(),
+                });
+                return;
+            }
+            for arg in args {
+                gather_frees(arg, data, guards, out);
+            }
+        }
+        Value::If(cond, then, other) => {
+            let asked = match cond.unspan() {
+                Value::Call(def, args) if data.def(*def).name() == "OpDistinctStore" => {
+                    Some(args.iter().filter_map(var).collect::<Vec<u16>>())
+                }
+                _ => None,
+            };
+            let pushed = asked.is_some();
+            if let Some(g) = asked {
+                guards.push(g);
+            }
+            gather_frees(then, data, guards, out);
+            if pushed {
+                guards.pop();
+            }
+            gather_frees(other, data, guards, out);
+        }
+        Value::Block(bl) | Value::Loop(bl) => {
+            for stmt in &bl.operators {
+                gather_frees(stmt, data, guards, out);
+            }
+        }
+        Value::Insert(ops) => {
+            for stmt in ops {
+                gather_frees(stmt, data, guards, out);
+            }
+        }
+        Value::Set(_, inner) | Value::Return(inner) | Value::Drop(inner) => {
+            gather_frees(inner, data, guards, out);
+        }
+        _ => {}
+    }
 }
 
 impl BufferUses {
     fn of(ops: &[Value], data: &Data) -> BufferUses {
-        let free = data.def_nr("OpFreeRef");
-        let free_if = data.def_nr("OpFreeRefIfDistinct");
         let mut u = BufferUses::default();
+        let mut guards = Vec::new();
+        for op in ops {
+            gather_frees(op, data, &mut guards, &mut u.frees);
+        }
         // Each argument variable once per call, as the per-buffer `any` counted it.
         let mut handed: Vec<u16> = Vec::new();
         for op in ops {
@@ -679,11 +769,6 @@ impl BufferUses {
                 let Value::Call(d_nr, args) = v else {
                     return;
                 };
-                if (*d_nr == free || *d_nr == free_if)
-                    && let Some(Value::Var(x)) = args.first().map(Value::unspan)
-                {
-                    u.freed.insert(*x);
-                }
                 if !data.def(*d_nr).is_loft_defined() {
                     return;
                 }
@@ -715,52 +800,12 @@ impl BufferUses {
         self.result_locals.get(&av).map_or(&[], Vec::as_slice)
     }
 
-    /// [`frees_unguarded`] over the whole body, skipped for a local nothing frees.
-    fn frees_unguarded(&self, ops: &[Value], local: u16, buffer: u16, data: &Data) -> bool {
-        self.freed.contains(&local)
-            && ops
-                .iter()
-                .any(|op| frees_unguarded(op, local, buffer, data))
-    }
-}
-
-/// Does `op` free `v` without asking whether `v` still names buffer `av`'s store — a plain
-/// `OpFreeRef(v)`, or `OpFreeRefIfDistinct(v, w)` with `w` another witness?  A free inside
-/// `if OpDistinctStore(v, av)` asks; so does `OpFreeRefIfDistinct(v, av)`.  Any other node is
-/// searched through: a free buried in a statement is still a free of `v`.
-fn frees_unguarded(op: &Value, local: u16, buffer: u16, data: &Data) -> bool {
-    let is_var = |val: &Value, nr: u16| matches!(val.unspan(), Value::Var(n) if *n == nr);
-    match op.unspan() {
-        Value::Call(def, args) => {
-            let name = data.def(*def).name();
-            let first_is_local = args.first().is_some_and(|first| is_var(first, local));
-            if first_is_local && name == "OpFreeRef" {
-                return true;
-            }
-            if first_is_local && name == "OpFreeRefIfDistinct" {
-                return !args.get(1).is_some_and(|wit| is_var(wit, buffer));
-            }
-            args.iter()
-                .any(|arg| frees_unguarded(arg, local, buffer, data))
-        }
-        Value::If(cond, then, other) => {
-            let asks_buffer = matches!(cond.unspan(), Value::Call(def, args)
-                if data.def(*def).name() == "OpDistinctStore"
-                    && args.iter().any(|arg| is_var(arg, local))
-                    && args.iter().any(|arg| is_var(arg, buffer)));
-            (!asks_buffer && frees_unguarded(then, local, buffer, data))
-                || frees_unguarded(other, local, buffer, data)
-        }
-        Value::Block(bl) | Value::Loop(bl) => bl
-            .operators
-            .iter()
-            .any(|stmt| frees_unguarded(stmt, local, buffer, data)),
-        Value::Insert(ops) => ops
-            .iter()
-            .any(|stmt| frees_unguarded(stmt, local, buffer, data)),
-        Value::Set(_, inner) | Value::Return(inner) | Value::Drop(inner) => {
-            frees_unguarded(inner, local, buffer, data)
-        }
-        _ => false,
+    /// Does some free of `local` release it without asking whether it still names `buffer`'s
+    /// store — a plain `OpFreeRef(local)`, or `OpFreeRefIfDistinct(local, w)` with `w` another
+    /// witness, outside every `if OpDistinctStore(local, buffer)`?
+    fn frees_unguarded(&self, local: u16, buffer: u16) -> bool {
+        self.frees
+            .get(&local)
+            .is_some_and(|sites| sites.iter().any(|s| s.unguarded(local, buffer)))
     }
 }
