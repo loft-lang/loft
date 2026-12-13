@@ -182,7 +182,7 @@ pub fn cause_name(c: integer) -> text {
 }
 
 // `compose_param_at`'s place and depth.
-fn compose(base: Place, inner_f: integer, inner_depth: integer) -> Place {
+pub fn compose(base: Place, inner_f: integer, inner_depth: integer) -> Place {
   field = if inner_depth == 0 || base.f == ANY || inner_f == ANY { add_offset(base.f, inner_f) } else { ANY };
   d = base.depth + inner_depth;
   Place { v: base.v, f: field, depth: if d > 255 { 255 } else { d } }
@@ -203,12 +203,15 @@ pub struct DPlace {
   // ends sit at any slot inside them, not only at the place's offset (`ParamDisturbance::span`);
   // -1 for every other event.
   pub span: integer,
+  // `ParamDisturbance::grows` — the place GROWS, whatever `cause` reports: a callee that removes
+  // and appends reports the removal, and still adds to it (`@FR-F-Ends`).
+  pub grows: boolean,
 }
 
 // `record_param`: fold `(slot, f)` for `d` into `out` as `ParamDisturbance::merge` does — the
 // shallower depth, the deeper deepest (past `DEEPEST_BOUND` unbounded), a removal over any
-// other cause, an opaque hand-over sticking; true when anything changed.
-fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer) -> boolean {
+// other cause, an opaque hand-over and a growth sticking; true when anything changed.
+fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean) -> boolean {
   for e in out {
     if e.d == d && e.slot == slot && e.f == f {
       ndepth = if depth < e.depth { depth } else { e.depth };
@@ -219,9 +222,11 @@ fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: int
       ncause = if cause == REMOVED { REMOVED } else { e.cause };
       nopaque = e.opaque || opaque;
       nspan = if span > e.span { span } else { e.span };
-      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span {
+      ngrows = e.grows || grows;
+      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows {
         return false;
       }
+      out[e#index].grows = ngrows;
       out[e#index].depth = ndepth;
       out[e#index].deepest = ndeep;
       out[e#index].cause = ncause;
@@ -230,7 +235,7 @@ fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: int
       return true;
     }
   }
-  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span }];
+  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows }];
   true
 }
 
@@ -268,7 +273,7 @@ fn type_def_nr(t: ir::TypeT) -> integer {
 
 // The producers of one body (`disturbed_param_places`), into `out` as `[v, f, depth, cause, span]`.
 #long "inherited"
-fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
+pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
   u = loop_shape::unspan(n);
   match u {
     NdCall { def_nr, args } => {
@@ -278,13 +283,17 @@ fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer
         add(out, named_place(b, args[0]!), REMOVED);
       }
       // Growth.
-      if (nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd") && len(args) > 0 {
+      // (`grown_containers`: `OpFillKeyed(parent, src, ktp, tp, fld)` names its container as
+      // `OpNewRecord(parent, tp, fld)` does, two arguments further on.)
+      keyed_fill = nm == "OpFillKeyed";
+      if (nm.starts_with("OpPush") || nm == "OpNewRecord" || keyed_fill || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed") && len(args) > 0 {
         parent = named_place(b, args[0]!);
+        tp_at = if keyed_fill { 3 } else { 1 };
         if parent.v >= 0 {
-          if nm.starts_with("OpPush") || nm != "OpNewRecord" {
+          if nm.starts_with("OpPush") || (nm != "OpNewRecord" && !keyed_fill) {
             add(out, parent, GROWN);
           } else {
-            fld = if len(args) > 2 { int_of(args[2]!) } else { null };
+            fld = if len(args) > tp_at + 1 { int_of(args[tp_at + 1]!) } else { null };
             if fld != null {
               if fld == 65535 {
                 add(out, parent, GROWN);
@@ -293,9 +302,10 @@ fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer
                 if loop_shape::unspan(args[0]!) is NdVar {
                   td = type_def_nr(vars.variables[opt_vr_shape::var_of(args[0]!)]!.type_def[0] ?? ir::TyVoid);
                   tp = if td >= 0 { b.data.definitions[td]!.known_type } else { -1 };
-                } else if len(args) > 1 {
-                  tp = int_of(args[1]!) ?? -1;
+                } else if len(args) > tp_at {
+                  tp = int_of(args[tp_at]!) ?? -1;
                 }
+                tp = if tp > 0 { tp & 32767 } else { tp };
                 off = field_position(b, tp, fld);
                 if tp >= 0 && off >= 0 {
                   add(out, Place { v: parent.v, f: add_offset(parent.f, off), depth: parent.depth }, GROWN);
@@ -423,7 +433,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         for r in raw {
           if r#index % 5 == 0 && raw[r#index + 3]! == cause && visible(def, r) {
             dp = raw[r#index + 2]!;
-            if record(out, d, r, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!) {
+            if record(out, d, r, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!, cause == GROWN) {
               work += [d, r, raw[r#index + 1]!];
             }
           }
@@ -456,6 +466,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
     cause = REMOVED;
     opaque = false;
     span = -1;
+    grows = false;
     for e in out {
       if e.d == callee && e.slot == slot && e.f == inner {
         depth = e.depth;
@@ -463,6 +474,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         cause = e.cause;
         opaque = e.opaque;
         span = e.span;
+        grows = e.grows;
       }
     }
     if depth < 0 {
@@ -474,7 +486,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         base = Place { v: fwd[x#index + 3]!, f: fwd[x#index + 4]!, depth: fwd[x#index + 5]! };
         p = compose(base, inner, depth);
         deep = base.depth + deepest;
-        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span) {
+        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span, grows) {
           work += [caller, p.v, p.f];
         }
       }
@@ -620,7 +632,7 @@ fn capture_places(b: ir::Bundle, d: integer, out: vector<DPlace>, work: vector<i
         slot = opt_vr_fnvalue::slot_of(cv, r);
         if slot >= 0 {
           dp = raw[r#index + 2]!;
-          if record(out, d, slot, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!) {
+          if record(out, d, slot, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!, cause == GROWN) {
             work += [d, slot, raw[r#index + 1]!];
           }
         }
@@ -706,7 +718,7 @@ fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: ow
           p = call_arg_place(b, a);
           if is_param(f, p.v) {
             pc = compose(p, ANY, 0);
-            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1) {
+            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1, false) {
               work += [d, pc.v, pc.f];
             }
           }

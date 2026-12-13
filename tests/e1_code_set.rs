@@ -332,6 +332,10 @@ const CODES: &[(&str, &str)] = &[
         "fn main() { i = 0; while i < 3 { i += 1; } }",
     ),
     (
+        "stale-loop-mark",
+        "fn main() { n = 0;\n#ends \"three rounds\"\nfor i in 0..3 { n += i; }\nprint(\"{n}\"); }",
+    ),
+    (
         "dropped-result",
         "fn f() -> integer { 3 }\nfn main() { f(); }",
     ),
@@ -671,6 +675,10 @@ const EDIT_BLOCKED: &[(&str, &str)] = &[
     (
         "stale-long-mark",
         "the rewrite deletes the `#long` line, a span the definition does not keep: its markers are kept as what they say, not where",
+    ),
+    (
+        "stale-loop-mark",
+        "the rewrite deletes the marker's line above the loop, a span the loop does not keep: a loop marker is kept as what it says, not where",
     ),
     (
         "avoidable-copy",

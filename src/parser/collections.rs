@@ -5614,6 +5614,9 @@ use #count instead"
                 in_type = inner.base().clone();
             }
             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
+            // `@FR-F-Ends` — a collection walk, kept for the body: whether it ends depends on
+            // what the body adds to what it walks.
+            let mut collection_walk = None;
             // `@FR-F-Ends` — a `for` with no end of its own: an open range, a program's own
             // iterator, a generator.  It says what ends it (and the census counts it).
             if !self.first_pass && !self.default {
@@ -5640,6 +5643,9 @@ use #count instead"
                 };
                 if let Some(kind) = kind {
                     self.check_loop_end(kind, &for_pos);
+                } else {
+                    collection_walk =
+                        self.classify_ending_for(&expr, &in_type, self.last_range_open, &for_pos);
                 }
             }
             let iterable_fact = std::mem::take(&mut self.operand_fact);
@@ -5753,6 +5759,10 @@ use #count instead"
                 && kw == "par"
             {
                 self.lexer.has_identifier(); // consume "par"
+                // `@FR-F-Ends` — a `par` loop splits what it walks and ends of its own.
+                if let Some((_, _, true)) = collection_walk.take() {
+                    self.warn_stale_loop_mark_at(&for_pos, "a `par` loop");
+                }
                 // Keyed collections (`sorted`/`hash`/`index`/`radix`/`trie`), ranges,
                 // `iterator<T>`, and `text` have no flat vector for the par dispatcher to
                 // partition; materialise them via `materialise_iter_for_par` (which reuses the
@@ -6054,7 +6064,15 @@ use #count instead"
             self.vars.clear_write_state();
             let spelling = self.loop_spelling.take();
             let facts = self.assume_range(&range_bounds, for_var);
+            let errors_before_body = self.lexer.diagnostics().error_count();
             self.parse_block("for", &mut block, &Type::Void);
+            // `@FR-F-Ends` — a body that is refused is not the program that would run: its walk
+            // gets no verdict (the refusal names the cure).
+            if let Some(walk) = collection_walk.take()
+                && self.lexer.diagnostics().error_count() == errors_before_body
+            {
+                self.check_collection_walk(walk, &block, &for_pos);
+            }
             Self::add_loop_round(&mut block, round);
             self.loop_lasts.pop();
             self.forget_facts(facts);

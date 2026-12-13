@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """@PLN244 step 3b — mark every loop the `loop-without-end` warning names (`@FR-F-Ends`).
 
-    loop_mark_sweep.py LOFT ROOT… [--apply] [--reason TEXT] [--jobs N] [--refused FILE]
+    loop_mark_sweep.py LOFT ROOT… [--apply] [--reason TEXT] [--jobs N] [--refused FILE] [--code C]
 
-Compiles every `.loft` file under each ROOT with `loft --check`, from its package root (the
+Compiles every `.loft` file under each ROOT (or the ROOT itself, a file) with `loft --check`, from its package root (the
 nearest directory with a `loft.toml`, else the file's own), as `cs_census_run.sh` does; a file
 under `tests/` is compiled too, as an entry that pulls its package in.  Every
 `warning[loop-without-end]` is kept once, by its position.  Without `--apply` it lists them;
@@ -31,7 +31,6 @@ import re
 import subprocess
 import sys
 
-WARN = re.compile(r"warning\[loop-without-end\]")
 AT = re.compile(r"^\s*--> (.+):(\d+):(\d+)\s*$")
 
 
@@ -44,6 +43,9 @@ def package_root(f):
 
 def sources(roots):
     for root in roots:
+        if os.path.isfile(root):
+            yield os.path.realpath(root)
+            continue
         for dirpath, dirs, files in os.walk(root):
             dirs[:] = [x for x in dirs if x not in (".loft", "native-auto", "target", ".git")]
             for name in files:
@@ -51,7 +53,7 @@ def sources(roots):
                     yield os.path.realpath(os.path.join(dirpath, name))
 
 
-def check(loft, f):
+def check(loft, f, warn):
     env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="120")
     try:
         out = subprocess.run([loft, "--check", f], cwd=package_root(f), env=env,
@@ -61,7 +63,7 @@ def check(loft, f):
     lines = (out.stdout + out.stderr).splitlines()
     found = []
     for i, line in enumerate(lines):
-        if WARN.search(line):
+        if warn.search(line):
             for nxt in lines[i + 1:i + 4]:
                 m = AT.match(nxt)
                 if m:
@@ -99,25 +101,29 @@ def main():
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--reason", default="inherited")
     ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--code", default="loop-without-end",
+                    help="the warning to list: `stale-loop-mark` lists the markers on loops that "
+                    "end of their own (never with --apply: those markers are removed by hand)")
     ap.add_argument("--refused", help="write the files that do not compile here, one a line: "
                     "a sweep is checked by the same list before and after --apply")
     o = ap.parse_args()
     o.loft = os.path.realpath(o.loft)
+    warn = re.compile(r"warning\[" + re.escape(o.code) + r"\]")
     files = sorted(set(sources(o.roots)))
     sites, refused = set(), []
     with concurrent.futures.ThreadPoolExecutor(o.jobs) as ex:
-        for f, (found, ok) in zip(files, ex.map(lambda f: check(o.loft, f), files)):
+        for f, (found, ok) in zip(files, ex.map(lambda f: check(o.loft, f, warn), files)):
             sites.update(found)
             if not ok:
                 refused.append(f)
     if o.refused:
         with open(o.refused, "w", encoding="utf-8") as out:
             out.writelines(f + "\n" for f in refused)
-    roots = [os.path.realpath(r) + "/" for r in o.roots]
-    sites = sorted(s for s in sites if any(s[0].startswith(r) for r in roots))
+    roots = [os.path.realpath(r) + ("" if os.path.isfile(r) else "/") for r in o.roots]
+    sites = sorted(s for s in sites if any(s[0] == r or s[0].startswith(r) for r in roots))
     for f, line, col in sites:
         print(f"{f}:{line}:{col}")
-    print(f"{len(sites)} unmarked loop(s) in {len({s[0] for s in sites})} file(s), "
+    print(f"{len(sites)} warned loop(s) in {len({s[0] for s in sites})} file(s), "
           f"{len(files) - len(refused)} of {len(files)} file(s) compiled, "
           f"{len(refused)} refused (unread: --refused names them)", file=sys.stderr)
     if o.apply:

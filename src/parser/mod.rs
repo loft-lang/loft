@@ -83,6 +83,22 @@ pub(crate) enum Sign {
     Unknown,
 }
 
+/// `@FR-F-Ends` — a `for` over a collection whose body hands the collection to a call, kept
+/// until every body exists so the callee's growth can be read (`Parser::decide_loop_walks`).
+struct LoopWalk {
+    /// The function the loop is in, for the census.
+    d_nr: u32,
+    /// The loop's keyword, where either warning points.
+    at: crate::lexer::Position,
+    /// The walked collection's place and element depth (`scopes::walk_place`).
+    place: (u16, u32),
+    depth: u8,
+    /// The body as pass 2 built it, before any promotion renumbers a call's arguments.
+    body: Value,
+    /// The loop carries `#ends`, `#bound` or `#endless`.
+    marked: bool,
+}
+
 /// loft#1040 — what a deferred `par` needs that substitution cannot supply: names and
 /// slot numbers, which a monomorph shares with its template because its variable table is
 /// a COPY of the template's.  The types are deliberately absent — they are re-read from
@@ -1555,6 +1571,9 @@ pub struct Parser {
     /// @PLN244 — a marker read at a statement's start, which the `for` or `while` after it
     /// takes (`expression_inner`).
     pending_loop_mark: Option<crate::data::LoopMarkKind>,
+    /// `@FR-F-Ends` — collection walks whose body hands the walked collection to a call: whether
+    /// the callee adds to it is known only once every body exists (`Parser::decide_loop_walks`).
+    loop_walks: Vec<LoopWalk>,
     /// `@FR-F-Bound` — the per-round check of a `#bound` loop (`Parser::loop_bound_check`),
     /// which the loop takes before its header and puts at the start of its body.
     pub(crate) loop_round: Option<Value>,
@@ -2764,6 +2783,7 @@ impl Parser {
             routine_marks: Vec::new(),
             routine_marks_at: None,
             pending_loop_mark: None,
+            loop_walks: Vec::new(),
             loop_round: None,
             loop_keyword_pos: None,
             applied_imports: Vec::new(),
@@ -3351,8 +3371,8 @@ impl Parser {
     }
 
     /// The coding standard's census (`crate::cs_census`): `marked` when the loop whose keyword
-    /// is on `line` carries a loop marker (`@FR-F-Mark` keeps it at that keyword); empty otherwise.
-    pub(crate) fn loop_mark_detail(&self, line: u32) -> String {
+    /// stands at `at` carries a loop marker (`@FR-F-Mark` keeps it at that keyword); empty otherwise.
+    pub(crate) fn loop_mark_detail(&self, at: &crate::lexer::Position) -> String {
         if self.context == u32::MAX {
             return String::new();
         }
@@ -3361,7 +3381,8 @@ impl Parser {
             .def(self.context)
             .loop_marks
             .iter()
-            .any(|m| m.at.line == line);
+            // The marker's own loop: a second loop that starts on the same line has none.
+            .any(|m| m.at.line == at.line && m.at.pos == at.pos);
         if marked {
             "marked".to_string()
         } else {

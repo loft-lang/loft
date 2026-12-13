@@ -201,6 +201,8 @@ pub struct Vars {
   // `@FR-F-Bound` — the round checks of `#bound` loops whose body has not opened yet, and the
   // statements the last one reads before its loop.
   pub rounds: vector<LoopRound> = [],
+  // `@FR-F-Ends` — the collection walks whose body has not been read yet, keyed by its node.
+  pub walks: vector<el::LoopWalk> = [],
   pub bound_before: vector<ir::Node> = [],
   // `Function::unique`: the counters `create_unique` names `_<name>_<n>` locals by, one per
   // name, per pass

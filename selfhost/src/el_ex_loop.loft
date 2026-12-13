@@ -42,6 +42,7 @@ use el_ex_link;
 use el_ex_walk;
 use el_ex_iter_attr;
 use el_walk_replace;
+use el_loop_walk;
 
 // `Parser::parse_for` for one binding over a vector or an integer range.  The loop's variable
 // takes `loop_binding`'s name; the iterated value and the loop parts are built as `parse_for`
@@ -160,6 +161,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     if open && !marked {
       el_ex_assign::check_loop_end(e, "for-open-range", for_at);
     }
+    if !open {
+      el_loop_walk::stale(e, for_at, marked, "a closed range");
+    }
     if par != null {
       if rev {
         el::refuse(e, "an `unordered(…)` walk, or a reversed one that destructures or runs `par`");
@@ -176,6 +180,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           el::refuse(e, "a `#fields` walk reversed, `par`, destructured or filtered");
           return ex(ir::NdNull, ir::TyVoid);
         }
+        el_loop_walk::stale(e, for_at, marked, "`#fields` is unrolled at compile time");
         return el_ex_for::fields_for(e, vars, h, fv);
       }
     },
@@ -185,6 +190,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if e.p.nodes[source] is SVecLit {
     lit = el_ex_literal::vector_value(e, vars, source, hinted: false);
     if !rev && par == null && len(lit.items) >= 1 && len(lit.items) <= 16 && el_ex_for::walkable_scalar(lit.elem) {
+      el_loop_walk::stale(e, for_at, marked, "its body cannot reach the collection it walks");
       return el_ex_for::literal_walk(e, vars, h, lit);
     }
     x = lit.x;
@@ -192,6 +198,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     if !unordered && par == null {
       fkr = key_range(e, vars, source, rev: rev);
       if fkr != null {
+        el_loop_walk::walked(e, vars, for_at, marked, fkr!.coll, body!);
         return key_range_for(e, vars, h, fkr!);
       }
     }
@@ -207,6 +214,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     vars.const_loop_root = if clr >= 0 && clr < len(vars.vars) && vars.vars[clr].value_const { clr } else { -1 };
     vars.slice_node = outer_slice;
     if x.code is NdIter {
+      el_loop_walk::ranged(e, vars, for_at, marked, x.code, body!, par != null);
       return el_ex_vector::slice_for(e, vars, h, x, rev: rev);
     }
   }
@@ -227,6 +235,19 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if rev && (x.code is NdIter || (keyed_kind(x.tp) && !rev_ordered) || x.tp is TyIterator || x.tp is TyText) {
     el::refuse(e, "a reversed walk of this source: {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  // `@FR-F-Ends`: a text, a snapshot or a collection its body may grow.
+  if !(x.code is NdIter) {
+    match el_types::base(x.tp) {
+      TyText { dep: _ } => { el_loop_walk::stale(e, for_at, marked, "a text"); },
+      TyHash { n: _ } => { el_loop_walk::stale(e, for_at, marked, "it walks a snapshot"); },
+      TyRadix { n: _ } => { el_loop_walk::stale(e, for_at, marked, "it walks a snapshot"); },
+      TyTrie { n: _ } => { el_loop_walk::stale(e, for_at, marked, "it walks a snapshot"); },
+      TyVector { inner: _ } => { el_loop_walk::collection(e, vars, for_at, marked, x.code, body!, par != null); },
+      TySorted { n: _ } => { el_loop_walk::collection(e, vars, for_at, marked, x.code, body!, par != null); },
+      TyIndex { n: _ } => { el_loop_walk::collection(e, vars, for_at, marked, x.code, body!, par != null); },
+      _ => {}
+    }
   }
   if par != null && (x.tp is TyText || x.tp is TyIterator) && !(x.code is NdIter) {
     return par_text(e, vars, h, x, par!, loop_nr);

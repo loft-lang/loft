@@ -485,10 +485,26 @@ DESIGN_DECISIONS.md @C123.
   (F-Ends)    a LOOP WITH NO END OF ITS OWN — a `while`, a `for` over an open range, over
               the program's own iterator or over its own generator — says what ends it:
               one with none of `#ends`, `#bound`, `#endless` (F-Mark) is warned
-              (`loop-without-end`, @C199).  A `for` over a closed range or a collection
-              ends of its own.  It gates under deny-warnings; the standard library and a
-              package whose floor predates the coding standard are not measured, as
-              (F-Long).
+              (`loop-without-end`, @C199).  So does a `for` over a vector, a `sorted` or an
+              `index` collection, or a slice or key range of one, whose BODY ADDS to the
+              collection it walks — itself, or through a call handed the collection or a
+              record that holds it, closed over the call graph (B-Disturb's map), or a call
+              through a function value handed it: an element added ahead of the walk is
+              given in its turn (I-Position), so what the body adds decides the end.  The
+              place is the walked container without the element's index: a body that adds
+              to `vv[1]` grows the walk of `vv[0]`.  What the body adds after REPLACING
+              the collection, in the block of the replace, fills the replacement, which
+              the walk never sees (I-Replace): it is not counted (a `clear` is no
+              replace); so is what a block adds as it LEAVES the walk, ending in a
+              `return` or a `break` of the walk itself.  A walk whose body is refused gets
+              no verdict.  Every other `for` ENDS OF ITS OWN — a
+              closed range, an enum's values, a text, a hash, radix or trie (walked as a
+              snapshot), `#fields`, a `par` loop, a collection no body can name (a
+              literal), or one its body does not add to — and a marker over it is warned
+              (`stale-loop-mark`).  A `while` is never stale; a `for` over a standard-library
+              cursor is neither warned nor stale.  Both gate under deny-warnings; the
+              standard library and a package whose floor predates the coding standard are
+              not measured, as (F-Long).
 
   (F-Bound)   `#bound e` above a loop is CHECKED (@C199): `e`, an integer, is read once,
               before the loop's header, and a round is counted each time the body is

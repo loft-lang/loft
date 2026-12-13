@@ -1,0 +1,416 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Ends` (@C199) — a `for` that ends of its own, and a `for` whose end depends on what its
+// body adds: `Parser::classify_ending_for`, `check_collection_walk`, `grown_walk` and
+// `decide_loop_walks` (`src/parser/advice.rs`), with `body_grows`, `body_hands_place` and
+// `calls_grow` (`src/scopes/disturbance.rs`).  A marker over a loop that ends of its own is warned
+// `stale-loop-mark`; a walk over a collection its body adds to, directly or through a call, is
+// warned `loop-without-end` unless a marker says what ends it: the walk gives an element added
+// ahead of it in its turn (`@FR-I-Position`, `@FR-I-Resume`).  Every walk is decided after the
+// last body is read (`decide`), where the Rust parser decides a body's own growth at once: the
+// verdicts are the same, only the order the warnings are raised in differs.
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_standard;
+use diagnostics;
+use loop_shape;
+use opt_vr_disturb;
+use opt_decode_view;
+
+// `classify_ending_for`'s gate: a second-pass body of the program's own.
+pub fn deciding(e: el::El) -> boolean {
+  !e.first_pass && !e.default && e.context >= 0
+}
+
+// `warn_loop_without_end` / `warn_stale_loop_mark`'s gate, for the file the loop stands in.
+fn warned(file: text) -> boolean {
+  (env_variable("LOFT_NO_LOOP_WITHOUT_END") ?? "") == "" && el_standard::package_meets_standard(file)
+}
+
+fn warn_at(e: el::El, code: text, pos: ir::Position, msg: text) {
+  if warned(pos.file) {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, code, msg, pos.file, pos.line, pos.pos);
+  }
+}
+
+fn warn_stale(e: el::El, pos: ir::Position, why: text) {
+  warn_at(e, "stale-loop-mark", pos, "this `for` ends of its own ({why}) and still says what ends it");
+}
+
+// A marker over the `for` at `at`, which ends of its own for the reason `why`.
+pub fn stale(e: el::El, at: integer, marked: boolean, why: text) {
+  if marked && deciding(e) {
+    warn_stale(e, el::start_pos_at(e, at), why);
+  }
+}
+
+// `walk_place` (`named_place_depth`): the place a walked collection names, `OpWalkVec` peeled.
+fn place_of(e: el::El, code: ir::Node) -> opt_vr_disturb::Place {
+  u = loop_shape::unspan(code);
+  for _ in 0..64 {
+    match u {
+      NdCall { def_nr, args } => {
+        if def_nr >= 0 && el::def(e, def_nr).name == "OpWalkVec" && len(args) > 0 {
+          u = loop_shape::unspan(args[0]!);
+        } else {
+          break;
+        }
+      },
+      _ => { break; }
+    }
+  }
+  opt_vr_disturb::named_place(e.b, u)
+}
+
+// `range_subject`: the collection a slice or a key range walks — the first argument of the read
+// that steps it.  Null for a range over no subject.
+fn range_subject(e: el::El, n: ir::Node) -> ir::Node? {
+  match loop_shape::unspan(n) {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && len(args) > 0 {
+        nm = el::def(e, def_nr).name;
+        if nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable" || nm == "OpIterate" || nm == "OpStep" {
+          return args[0]!;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    found = range_subject(e, c);
+    if found != null {
+      return found;
+    }
+  }
+  null
+}
+
+// A `for` over a slice or a key range (`code`, the iterator the walk steps): the walk of the
+// collection it ranges over; true when that collection was found.
+pub fn ranged(e: el::El, vars: el_vars::Vars, at: integer, marked: boolean, code: ir::Node, body: integer, par: boolean) -> boolean {
+  if !deciding(e) {
+    return false;
+  }
+  // (A slice's iterator is made before its step: it holds the vector it ranges over as its
+  // `create`, where Rust's `Iter` already reads it through the step.)
+  subject = range_subject(e, code) ?? match code { NdIter { var: _, create, next: _, init: _ } => create, _ => ir::NdNull };
+  if subject == null || subject! is NdNull {
+    return false;
+  }
+  p = place_of(e, subject!);
+  if p.v < 0 {
+    return false;
+  }
+  if par {
+    stale(e, at, marked, "a `par` loop");
+  } else {
+    wait(e, vars, at, marked, p, body);
+  }
+  true
+}
+
+// A `for` over a vector, a sorted or an index collection (`code`): a walk its body may grow,
+// waiting for that body; or, where the walked collection has no place a body could name, a
+// marker over it is stale.  A `par` loop's body runs on a copy: a marker over it is stale.
+pub fn collection(e: el::El, vars: el_vars::Vars, at: integer, marked: boolean, code: ir::Node, body: integer, par: boolean) {
+  if !deciding(e) {
+    return;
+  }
+  p = place_of(e, code);
+  if p.v < 0 {
+    stale(e, at, marked, "its body cannot reach the collection it walks");
+  } else if par {
+    stale(e, at, marked, "a `par` loop");
+  } else {
+    wait(e, vars, at, marked, p, body);
+  }
+}
+
+fn wait(e: el::El, vars: el_vars::Vars, at: integer, marked: boolean, p: opt_vr_disturb::Place, body: integer) {
+  vars.walks += [el::LoopWalk { d: e.context, pos: el::start_pos_at(e, at), body: body, v: p.v, f: p.f, depth: p.depth, marked: marked, code: ir::NdNull }];
+}
+
+// The body `n` is read (`el_ex_assign::parse_block`): the walk waiting for it keeps its IR.
+pub fn body_read(e: el::El, vars: el_vars::Vars, n: integer, code: ir::Node) {
+  for w in vars.walks {
+    if w.body == n {
+      lw = w;
+      lw.code = code;
+      e.loop_walks += [lw];
+      vars.walks = vars.walks[..w#index] + vars.walks[w#index + 1..];
+      return;
+    }
+  }
+}
+
+// `decide_loop_walks`: every recorded walk, once every body exists — the callee map is built
+// only when a body hands its collection to a call, and before any promotion renumbers a call's
+// arguments, so a recorded body and its callees agree.
+pub fn decide(e: el::El) {
+  dmap: vector<opt_vr_disturb::DPlace> = [];
+  have_map = false;
+  for w in e.loop_walks {
+    p = opt_vr_disturb::Place { v: w.v, f: w.f, depth: w.depth };
+    code = walked_body(e, w.code, p);
+    grows = body_grows(e.b, el::def(e, w.d).variables, code, p);
+    if !grows && hands(e.b, code, p) {
+      if !have_map {
+        dmap = opt_vr_disturb::params_map(e.b);
+        have_map = true;
+      }
+      grows = calls_grow(e.b, dmap, code, p);
+    }
+    if grows {
+      if !w.marked {
+        warn_at(e, "loop-without-end", w.pos, "this `for` over a collection its body adds to has no end of its own and does not say what ends it");
+      }
+    } else if w.marked {
+      warn_stale(e, w.pos, "its body adds nothing to the collection it walks");
+    }
+  }
+  e.loop_walks = [];
+}
+
+// `body_grows`: the body's own growth of the walked place — each place grown is kept as the
+// shallowest and the deepest depth it is grown at (`ContainerAt`), and the walk's depth must lie
+// between them.
+fn body_grows(b: ir::Bundle, f: ir::Function, code: ir::Node, p: opt_vr_disturb::Place) -> boolean {
+  raw: vector<integer> = [];
+  opt_vr_disturb::producers(b, f, code, raw);
+  for r in raw {
+    i = r#index;
+    if i % 5 == 0 && raw[i + 3]! == opt_vr_disturb::GROWN && opt_vr_disturb::same_place(p.v, p.f, r, raw[i + 1]!) {
+      lo = raw[i + 2]!;
+      hi = lo;
+      for q in raw {
+        j = q#index;
+        if j % 5 == 0 && raw[j + 3]! == opt_vr_disturb::GROWN && q == r && raw[j + 1]! == raw[i + 1]! {
+          d = raw[j + 2]!;
+          lo = if d < lo { d } else { lo };
+          hi = if d > hi { d } else { hi };
+        }
+      }
+      if lo <= p.depth && p.depth <= hi {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// `body_hands_place`: whether any call in the body is handed the walked place.
+fn hands(b: ir::Bundle, n: ir::Node, p: opt_vr_disturb::Place) -> boolean {
+  args: vector<ir::Node> = [];
+  match loop_shape::unspan(n) {
+    NdCall { def_nr: _, args: a } => { args = a; },
+    NdCallRef { var: _, args: a } => { args = a; },
+    _ => {}
+  }
+  for a in args {
+    q = opt_vr_disturb::call_arg_place(b, a);
+    if q.v >= 0 && opt_vr_disturb::same_place(p.v, p.f, q.v, q.f) {
+      return true;
+    }
+  }
+  for c in el_ir::children(n) {
+    if hands(b, c, p) {
+      return true;
+    }
+  }
+  false
+}
+
+// `calls_grow`: a callee's growth of the walked place through the argument the body hands it,
+// composed onto that argument (`compose_param_at`); a call through a function value handed the
+// place counts too, since the compiler cannot see into one.
+fn calls_grow(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, n: ir::Node, p: opt_vr_disturb::Place) -> boolean {
+  match loop_shape::unspan(n) {
+    NdCall { def_nr, args } => {
+      for dp in dmap {
+        if dp.d == def_nr && (dp.opaque || dp.grows) && dp.slot >= 0 && dp.slot < len(args) {
+          base = opt_vr_disturb::call_arg_place(b, args[dp.slot]!);
+          if base.v >= 0 {
+            q = opt_vr_disturb::compose(base, dp.f, dp.depth);
+            deep = base.depth + dp.deepest;
+            if opt_vr_disturb::same_place(p.v, p.f, q.v, q.f) && q.depth <= p.depth && p.depth <= deep {
+              return true;
+            }
+          }
+        }
+      }
+    },
+    NdCallRef { var: _, args } => {
+      for a in args {
+        q = opt_vr_disturb::call_arg_place(b, a);
+        if q.v >= 0 && opt_vr_disturb::same_place(p.v, p.f, q.v, q.f) {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if calls_grow(b, dmap, c, p) {
+      return true;
+    }
+  }
+  false
+}
+
+// A `for` over a key range of the collection `coll`: the walk of that collection.
+pub fn walked(e: el::El, vars: el_vars::Vars, at: integer, marked: boolean, coll: ir::Node, body: integer) {
+  if deciding(e) {
+    p = place_of(e, coll);
+    if p.v >= 0 {
+      wait(e, vars, at, marked, p, body);
+    }
+  }
+}
+
+// `walked_body` (`@FR-I-Replace`): the body a walk over `p` is judged on, the growths that build a
+// REPLACEMENT taken out.  A replace is a rebind of the place's root (`v = [x, 7]`), or a statement
+// the elaborator marked as replacing a walk's source (a `walk replace` block before it).  After
+// one in a block, a growth later in that block, or a call handed the place, fills the new value,
+// which the walk (going on over the collection it started with) never sees: after a rebind, any
+// growth of the root; after a marker, which may be another walk's, only the walked place's.
+// A block that LEAVES the walk — it ends in a `return`, or a `break` of the walk itself — is taken
+// out whole: what it adds is added once, as the walk ends (`return [7]` from a function whose
+// answer is the walked vector writes that vector).
+fn walked_body(e: el::El, code: ir::Node, p: opt_vr_disturb::Place) -> ir::Node {
+  left = if leaves(code, 0) { drop_leaving(code, 0) } else { code };
+  if replaces(left, p.v) { strip(e, left, p) } else { left }
+}
+
+// Whether a block's statements end the walk it sits in, `depth` loops inside the walk's body: the
+// last is a `return`, or a `break` past every loop between it and the walk.  A `break` of an
+// inner loop goes on with the walk.
+fn ends_walk(n: ir::Node, depth: integer) -> boolean {
+  ops = match n {
+    NdBlock { block } => if len(block) > 0 { block[0]!.operators } else { [] },
+    _ => { return false; }
+  };
+  i = len(ops) - 1;
+  while i >= 0 && (loop_shape::unspan(ops[i]!) is NdLine || loop_shape::unspan(ops[i]!) is NdNull) {
+    i -= 1;
+  }
+  if i < 0 {
+    return false;
+  }
+  match loop_shape::unspan(ops[i]!) {
+    NdReturn { inner: _ } => true,
+    NdBreak { n } => n >= depth,
+    _ => false
+  }
+}
+
+fn leaves(n: ir::Node, depth: integer) -> boolean {
+  if ends_walk(n, depth) {
+    return true;
+  }
+  inner = if n is NdLoop { depth + 1 } else { depth };
+  for c in el_ir::children(n) {
+    if leaves(c, inner) {
+      return true;
+    }
+  }
+  false
+}
+
+fn drop_leaving(n: ir::Node, depth: integer) -> ir::Node {
+  if ends_walk(n, depth) {
+    return ir::NdNull;
+  }
+  inner = if n is NdLoop { depth + 1 } else { depth };
+  opt_decode_view::with_children(n, [for c in el_ir::children(n) { drop_leaving(c, inner) }])
+}
+
+fn is_marker(n: ir::Node) -> boolean {
+  match n {
+    NdBlock { block } => len(block) > 0 && block[0]!.name == "walk replace",
+    _ => false
+  }
+}
+
+fn replaces(n: ir::Node, root: integer) -> boolean {
+  if is_marker(n) {
+    return true;
+  }
+  match n {
+    NdSet { var, inner: _ } => if var == root { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if replaces(c, root) {
+      return true;
+    }
+  }
+  false
+}
+
+// `0` before any replace in the list, `1` after a rebind, `2` after a marker only.
+fn strip(e: el::El, n: ir::Node, p: opt_vr_disturb::Place) -> ir::Node {
+  kids = [for c in el_ir::children(n) { strip(e, c, p) }];
+  if n is NdBlock || n is NdInsert {
+    replaced = 0;
+    out: vector<ir::Node> = [];
+    for op in kids {
+      u = loop_shape::unspan(op);
+      if (match u { NdSet { var, inner: _ } => var == p.v, _ => false }) {
+        replaced = 1;
+        out += [op];
+      } else if is_marker(u) {
+        replaced = if replaced == 1 { 1 } else { 2 };
+        out += [op];
+      } else if replaced > 0 && fills(e, bound_value(u, p.v), p, replaced == 1) {
+        out += [ir::NdNull];
+      } else {
+        out += [op];
+      }
+    }
+    kids = out;
+  }
+  opt_decode_view::with_children(n, kids)
+}
+
+// Which places a replace fills: a rebind, the root's whole; a marker, the walked place.
+fn filled(q: opt_vr_disturb::Place, p: opt_vr_disturb::Place, rebind: boolean) -> boolean {
+  if rebind { q.v == p.v } else { q.v >= 0 && opt_vr_disturb::same_place(p.v, p.f, q.v, q.f) }
+}
+
+// A growth op (`is_growth_op`, the ops `grown_containers` counts) of a place the replace fills, or
+// a call handed one.
+fn fills(e: el::El, u: ir::Node, p: opt_vr_disturb::Place, rebind: boolean) -> boolean {
+  args: vector<ir::Node> = [];
+  growth = false;
+  match u {
+    NdCall { def_nr, args: a } => {
+      args = a;
+      if def_nr >= 0 {
+        nm = el::def(e, def_nr).name;
+        growth = nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpFillKeyed" || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed";
+      }
+    },
+    NdCallRef { var: _, args: a } => { args = a; },
+    _ => { return false; }
+  }
+  if growth {
+    return len(args) > 0 && filled(place_of(e, args[0]!), p, rebind);
+  }
+  for a in args {
+    if filled(opt_vr_disturb::call_arg_place(e.b, a), p, rebind) {
+      return true;
+    }
+  }
+  false
+}
+
+// (An element pushed as a record is bound first: `_elm = OpNewRecord(root, …)`.)
+fn bound_value(u: ir::Node, root: integer) -> ir::Node {
+  match u {
+    NdSet { var, inner } => if var != root { loop_shape::unspan(inner) } else { u },
+    _ => u
+  }
+}

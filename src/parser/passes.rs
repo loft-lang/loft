@@ -369,6 +369,8 @@ impl Parser {
             }
             returns_read = self.return_protocols();
             self.lexer.rewind_diagnostics(diagnostics_at_pass2);
+            // The walks pass 2 recorded are recorded again by the repeat, as its diagnostics are.
+            self.loop_walks.clear();
             if self.state_trace_on() {
                 eprintln!("state pass3-begin");
                 // The `var` point prints what changed since this pass last printed a function;
@@ -930,6 +932,10 @@ impl Parser {
     /// to the promoted defs and never drained, and promoting a def twice would give it two
     /// buffers.
     pub(crate) fn after_pass2(&mut self) {
+        // `@FR-F-Ends` — first: the recorded bodies are pass 2's, so a call's arguments and
+        // its callee's parameters are read before any promotion renumbers them.
+        crate::timeout::checkpoint_phase("parse/loop-walks");
+        self.decide_loop_walks();
         crate::timeout::checkpoint_phase("parse/tret-promotion");
         self.force_tret.clear();
         self.report_tret_promotions();

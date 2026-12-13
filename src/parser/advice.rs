@@ -189,13 +189,19 @@ impl Parser {
         if self.first_pass || self.default || self.context == u32::MAX {
             return;
         }
-        let detail = self.loop_mark_detail(at.line);
+        let detail = self.loop_mark_detail(at);
         let marked = !detail.is_empty();
         if crate::cs_census::on() {
             crate::cs_census::note(&mut self.data, kind, self.context, at.line, detail);
         }
-        if marked
-            || !crate::cs_census::loop_without_end_warned()
+        if !marked {
+            self.warn_loop_without_end(kind, at);
+        }
+    }
+
+    /// `loop-without-end` (`@FR-F-Ends`) at `at`, for a loop of `kind` that carries no marker.
+    fn warn_loop_without_end(&mut self, kind: &'static str, at: &crate::lexer::Position) {
+        if !crate::cs_census::loop_without_end_warned()
             || !crate::cs_census::package_meets_standard(at.file.as_str())
         {
             return;
@@ -204,6 +210,7 @@ impl Parser {
             "for-open-range" => "this `for` over an open range",
             "for-iterator" => "this `for` over the program's own iterator",
             "for-generator" => "this `for` over the program's own generator",
+            "for-grown" => "this `for` over a collection its body adds to",
             _ => "this `while`",
         };
         diagnostic_at!(
@@ -227,6 +234,172 @@ impl Parser {
             concept: "loops",
             concept_ref: "@F16",
         });
+    }
+
+    /// `stale-loop-mark` (`@FR-F-Ends`): a marker on a `for` that ends of its own, `why` saying
+    /// what ends it.  A `while` is never stale.
+    pub(super) fn warn_stale_loop_mark_at(&mut self, at: &crate::lexer::Position, why: &str) {
+        self.warn_stale_loop_mark(at, why);
+    }
+
+    fn warn_stale_loop_mark(&mut self, at: &crate::lexer::Position, why: &str) {
+        if !crate::cs_census::loop_without_end_warned()
+            || !crate::cs_census::package_meets_standard(at.file.as_str())
+        {
+            return;
+        }
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "stale-loop-mark",
+            "this `for` ends of its own ({why}) and still says what ends it"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Mechanical,
+            title: "remove the `#ends`, `#bound` or `#endless` line above the loop".to_string(),
+            condition: None,
+            edit: None,
+            concept: "loops",
+            concept_ref: "@F16",
+        });
+    }
+
+    /// `@FR-F-Ends` — a `for` the 3b kinds do not name: one that ends of its own, or a walk over
+    /// a collection whose end depends on what its body adds.  A marked loop that ends of its own
+    /// is warned stale here; a collection walk is answered with its place, marker and all, for
+    /// `check_collection_walk` once the body exists.  A standard-library cursor is neither:
+    /// nothing says whether its source ends.
+    pub(super) fn classify_ending_for(
+        &mut self,
+        source: &Value,
+        in_type: &Type,
+        range_open: Option<bool>,
+        at: &crate::lexer::Position,
+    ) -> Option<((u16, u32), u8, bool)> {
+        if self.first_pass || self.default || self.context == u32::MAX {
+            return None;
+        }
+        let marked = !self.loop_mark_detail(at).is_empty();
+        // A slice or a key range arrives as an iterator over the collection it ranges over,
+        // which ends or not as that collection does.
+        if let Some(subject) = Self::range_subject(source, &self.data)
+            && let Some((place, depth)) = crate::scopes::walk_place(&subject, &self.data)
+        {
+            return Some((place, depth, marked));
+        }
+        let why = if self.fields_of != u32::MAX {
+            "`#fields` is unrolled at compile time"
+        } else if range_open == Some(false) {
+            "a closed range"
+        } else {
+            match in_type.base() {
+                Type::Vector(..) | Type::Sorted(..) | Type::Index(..) => {
+                    if let Some((place, depth)) = crate::scopes::walk_place(source, &self.data) {
+                        return Some((place, depth, marked));
+                    }
+                    "its body cannot reach the collection it walks"
+                }
+                Type::Hash(..) | Type::Radix(..) | Type::Trie(..) => "it walks a snapshot",
+                Type::Text(_) => "a text",
+                _ => return None,
+            }
+        };
+        if marked {
+            self.warn_stale_loop_mark(at, why);
+        }
+        None
+    }
+
+    /// The collection a slice (`v[a..b]`) or a key range (`c[lo..hi]`) walks: the first argument
+    /// of the read that steps it — `OpGetVectorNullable` / `OpVectorRefNullable` for a vector's
+    /// elements, `OpIterate` / `OpStep` for a keyed collection's records.  `None` for a range
+    /// over no subject.
+    fn range_subject(source: &Value, data: &crate::data::Data) -> Option<Value> {
+        let Value::Iter(..) = source.unspan() else {
+            return None;
+        };
+        let mut found = None;
+        source.walk(&mut |n| {
+            if found.is_none()
+                && let Value::Call(d, args) = n
+                && matches!(
+                    data.def(*d).name(),
+                    "OpGetVectorNullable" | "OpVectorRefNullable" | "OpIterate" | "OpStep"
+                )
+                && let Some(first) = args.first()
+            {
+                found = Some(first.clone());
+            }
+        });
+        found
+    }
+
+    /// `@FR-F-Ends` — a collection walk once its body is parsed: a body that adds to the
+    /// collection itself is decided here, one that adds nothing and hands it to no call too;
+    /// one that hands it to a call waits for every body (`decide_loop_walks`).
+    pub(super) fn check_collection_walk(
+        &mut self,
+        walk: ((u16, u32), u8, bool),
+        body: &Value,
+        at: &crate::lexer::Position,
+    ) {
+        let (place, depth, marked) = walk;
+        let replaced = crate::scopes::walked_body(body, &self.data, place);
+        let body = replaced.as_ref().unwrap_or(body);
+        if crate::scopes::body_grows(
+            body,
+            &self.data,
+            &self.vars,
+            Some(&self.database),
+            place,
+            depth,
+        ) {
+            self.grown_walk(self.context, at, marked);
+        } else if crate::scopes::body_hands_place(body, &self.data, place) {
+            self.loop_walks.push(super::LoopWalk {
+                d_nr: self.context,
+                at: at.clone(),
+                place,
+                depth,
+                body: body.clone(),
+                marked,
+            });
+        } else if marked {
+            self.warn_stale_loop_mark(at, "its body adds nothing to the collection it walks");
+        }
+    }
+
+    /// A collection walk its body adds to: counted, and warned when it carries no marker.
+    fn grown_walk(&mut self, d_nr: u32, at: &crate::lexer::Position, marked: bool) {
+        if crate::cs_census::on() {
+            let detail = if marked { "marked" } else { "" }.to_string();
+            crate::cs_census::note(&mut self.data, "for-grown", d_nr, at.line, detail);
+        }
+        if !marked {
+            self.warn_loop_without_end("for-grown", at);
+        }
+    }
+
+    /// `@FR-F-Ends` — the collection walks that hand their collection to a call, decided once
+    /// every body exists: the callee map is built only when there is one to decide, and before
+    /// any promotion renumbers a call's arguments, so a recorded body and its callees agree.
+    pub(crate) fn decide_loop_walks(&mut self) {
+        let walks = std::mem::take(&mut self.loop_walks);
+        if walks.is_empty() {
+            return;
+        }
+        let disturbed = crate::scopes::disturbed_params_map(&self.data, Some(&self.database));
+        for w in walks {
+            if crate::scopes::calls_grow(&w.body, &self.data, &disturbed, w.place, w.depth) {
+                self.grown_walk(w.d_nr, &w.at, w.marked);
+            } else if w.marked {
+                self.warn_stale_loop_mark(
+                    &w.at,
+                    "its body adds nothing to the collection it walks",
+                );
+            }
+        }
     }
 
     /// The coding standard's bar on a routine's length (`@FR-F-Long`, @C199): one over

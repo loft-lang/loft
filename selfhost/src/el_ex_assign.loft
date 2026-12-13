@@ -52,6 +52,7 @@ use el_vp_census;
 use el_diag;
 use el_ex_parallel;
 use el_standard;
+use el_loop_walk;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;
@@ -359,6 +360,9 @@ pub fn parse_block(e: el::El, vars: el_vars::Vars, n: integer, context: text, re
   }
   r = block_body(e, vars, n, context, result);
   el_vars::close_block(vars);
+  if len(vars.walks) > 0 {
+    el_loop_walk::body_read(e, vars, n, r.code);
+  }
   if round != null {
     // `Parser::add_loop_round`: first in the body's own block.
     r.code = match r.code {

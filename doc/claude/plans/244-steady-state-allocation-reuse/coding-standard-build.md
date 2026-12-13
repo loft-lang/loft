@@ -238,8 +238,46 @@ warning tells an author to write it.
   loops in this repository `#ends "inherited"`; `doc/` is left, its probes are records no
   gate runs.  Guards: `loft-suite/rules/calls/F-Ends/` (each kind warned; the same loops
   marked are quiet); `tests/diagnostic_reach.rs` (a library under each floor).
-- **3c — a `for` over what its body grows.**  Needs the scope pass's disturbance fact (step 1
-  did not count it); warned like 3b once that fact is read.
+- **3c — a `for` over what its body grows, and the stale marker.**  A walk over a vector (or a
+  slice of one), a `sorted` or an `index` whose body ADDS to the collection it walks — an
+  append, an insert, a record added — has no end of its own: an element added ahead of the
+  walk is given in its turn (I-Position, I-Resume), so a body that adds on every round never
+  ends.  The fact is the scope pass's disturbance fact, `Grown` only: the body's own growth
+  (`grown_containers`) and a callee's through the place handed to it (`disturbed_params_map`,
+  composed by `compose_param_at`, as `(B-Disturb)` reads it).  A removal adds nothing and is
+  not counted; the direction is not read either (a reverse walk that appends ends, and is
+  warned all the same: the warning reads what the body can do, not where it lands).  A
+  function value handed the collection may add to it unseen (`opaque`), and counts as growth.
+  Unmarked, such a walk is warned `loop-without-end`.  A marker on a loop that ends of its own
+  is warned `stale-loop-mark`: a closed range, a hash, spatial or trie (a snapshot), a text, a
+  `#fields` walk, a `par` loop, a collection its body cannot reach (a literal) or adds nothing
+  to.  A `while`, an open range and a program's
+  own iterator or generator are never stale; a standard-library cursor (`lines`, `files`) is
+  neither warned nor stale, as nothing says whether its source ends.
+  Probes (both backends, the values hand-computed): a call appending under the length 6 walks 6
+  rounds; an insert at the end under 5 walks 5; an insert at 0 and a reverse walk with appends
+  each walk the original 2; `x#remove` ends at 3 rounds.
+  Where: `parse_for` records each collection walk (its place, its marker, the body's own
+  growth, the body to read again); `after_pass2` decides it, building the callee map only when
+  a body hands the walked place to a call.  The self-host does the same in `el_ex_loop` and
+  `frontend.loft`'s after-pass steps, from `opt_vr_disturb`.
+- **3c as built.**  Three findings shaped it.  A body that REPLACES the walked collection
+  (`v = [x, 7]`, `o.items = [7]`) grows the replacement, which the walk never sees
+  (`@FR-I-Replace`): a growth later in the same block as the replace, or a call handed the
+  place there, is not counted (`scopes::walked_body`; a `clear` is no replace and its pushes
+  count).  Nor is a block that leaves the walk, ending in a `return` or a `break` of the walk
+  itself: `return [7]` from a function whose answer is the walked vector writes that vector.
+  A walk whose body is refused (an add the parser forbids) gets no verdict.  A marker belongs to the loop at its exact position, not to every loop on its line
+  (`Parser::loop_mark_detail`).  And the self-host's after-pass steps exist in five copies —
+  `frontend.loft` and two each in `selfhost/bench/lil_elab.loft` and `run_front.loft` — which
+  have already drifted from each other (`check_later_fresh_binds`, the `mark_width32`
+  argument); each copy calls `el_loop_walk::decide`, and the copies want one home.
+  Self-host: `selfhost/src/el_loop_walk.loft`.  Guards: `loft-suite/rules/calls/F-Ends/` (a
+  grown walk on each route warned; the same walks marked quiet; a marker on each kind that
+  ends of its own warned stale), and the F-Bound and F-Mark cells, rewritten off loops that
+  end of their own.  The cleaning: 116 grown walks in 29 suite cells marked `#ends
+  "inherited"` and 3 in `tests/scripts` with their reasons; no stale marker outside the stale
+  cell.  `bench/` was never in 3b's sweep: 46 unmarked `while`s there are 3b's to mark.
 
 ## Order
 
