@@ -280,6 +280,9 @@ impl Parser {
             crate::timeout::checkpoint_phase("parse/running-world");
             self.check_running_world();
         }
+        // `@FR-E-Assert` — a shipped build carries no assertion: after every check that reads
+        // them, and before the scope pass lifts a call out of a condition.
+        self.strip_ship_assertions(default);
         // The coding standard's census, for a program whose error stops it before the scope pass.
         crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
         self.diagnostics.fill(self.lexer.diagnostics());

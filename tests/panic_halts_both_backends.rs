@@ -345,6 +345,162 @@ fn a_bound_leaves_a_shipped_build_as_the_unmarked_loop() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// The C `--native-emit` writes for `src`, in the shipped tier or the development one.  One
+/// file name for every program, so the unit's names agree.
+fn emitted_c(dir: &std::path::Path, src: &str, tag: &str, ship: bool) -> String {
+    let sub = dir.join(tag);
+    fa::create_dir_all(&sub).expect("mkdir");
+    let prog = sub.join("p.loft");
+    fa::write(&prog, src).expect("write prog");
+    let out_c = sub.join("p.c");
+    let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+    cmd.args([
+        "--native-emit",
+        out_c.to_str().unwrap(),
+        prog.to_str().unwrap(),
+    ])
+    .env("LOFT_NO_CACHE", "1")
+    .env_remove("LOFT_RELEASE_PASS_PROBE");
+    if ship {
+        cmd.env("LOFT_RELEASE_PASS_PROBE", "1");
+    }
+    let out = cmd.output().expect("spawn loft");
+    assert!(
+        out.status.success(),
+        "[{tag}] --native-emit failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fa::read_to_string(&out_c).expect("read the emitted C")
+}
+
+/// The C with every local's number taken out: `v7___work_3` and `v4___work_1` are one local
+/// numbered apart, because a stripped condition minted variables the program without it
+/// never had.  The numbers are no code.
+fn without_local_numbers(c: &str) -> String {
+    let mut out = String::with_capacity(c.len());
+    let b = c.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        // `v<digits>_` at a word start, `__work_<digits>` / `__ref_<digits>` / `__vdb_<digits>`,
+        // and a park slot's trailing `_<digits>`: each number becomes `N`.
+        let word_start = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        if word_start && b[i] == b'v' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            let mut j = i + 1;
+            while b.get(j).is_some_and(u8::is_ascii_digit) {
+                j += 1;
+            }
+            if b.get(j) == Some(&b'_') {
+                out.push_str("vN");
+                i = j;
+                continue;
+            }
+        }
+        if b[i] == b'_' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            let mut j = i + 1;
+            while b.get(j).is_some_and(u8::is_ascii_digit) {
+                j += 1;
+            }
+            out.push_str("_N");
+            i = j;
+            continue;
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+/// `@FR-E-Assert` (@C202) — a shipped build carries no assertion: the C a `--ship` unit gets
+/// for a program with every form of one — a plain `assert`, one with a built message, one
+/// calling a function, one formatting a text, a field's check, `assert_eq`, `assert_ne` and a
+/// helper made of assertions — is the C of the program with those lines blank, up to the
+/// numbers of its locals.  The development tier is the control: there every assertion is
+/// emitted, so the two differ.
+#[test]
+fn a_shipped_build_carries_no_assertion() {
+    let with = "struct P { x: integer }
+struct Q { n: integer assert(n > 0, \"n must be positive\") }
+fn mk(n: integer) -> P { P { x: n } }
+fn check_all(v: vector<integer>) {
+  for e in v {
+    assert(e > 0, \"element {e}\");
+  }
+  assert_eq(len(v), 2, \"len\");
+}
+fn main() {
+  a = 3;
+  v = [1, 2];
+  q = Q { n: 3 };
+  q.n = 5;
+  assert(a == 3, \"plain\");
+  assert(a == 3, \"message {a}\");
+  assert(mk(a).x == 3, \"call\");
+  assert(\"{a}-{len(v)}\" == \"3-2\", \"text\");
+  assert_eq(a + 1, 4, \"eq\");
+  assert_ne(a, 4, \"ne\");
+  check_all(v);
+  println(\"{a} {q.n} {len(v)}\");
+}
+";
+    let without: String = with
+        .lines()
+        .map(|l| {
+            let t = l.trim_start();
+            if t.starts_with("assert") || t == "check_all(v);" {
+                String::new()
+            } else {
+                l.replace(" assert(n > 0, \"n must be positive\")", "")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let dir = std::env::temp_dir().join(format!("loft_assert_ship_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    assert_eq!(
+        without_local_numbers(&emitted_c(&dir, with, "ship-with", true)),
+        without_local_numbers(&emitted_c(&dir, &without, "ship-without", true)),
+        "a shipped build carries an assertion"
+    );
+    assert_ne!(
+        without_local_numbers(&emitted_c(&dir, with, "dev-with", false)),
+        without_local_numbers(&emitted_c(&dir, &without, "dev-without", false)),
+        "the control: a development build emitted no assertion"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-E-Assert` (@C202) — what a shipped build may drop of an assertion is only what has no
+/// effect: a condition that calls a function that prints keeps the call (the run prints in
+/// every build) and loses only the halt; a helper call whose argument changes a collection
+/// keeps the call.  A pure condition beside them is gone.
+#[test]
+fn a_shipped_build_keeps_the_effect_of_an_assertion() {
+    let src = "fn costly(n: integer) -> boolean { println(\"costly ran\"); n >= 0 }
+fn pop(v: &vector<integer>) -> integer { r = v[len(v) - 1] ?? 0; v.remove(len(v) - 1); r }
+fn main() {
+  n = 5;
+  assert(costly(n), \"effect\");
+  assert(n == 5, \"pure\");
+  v = [7, 8];
+  assert_eq(pop(v), 9, \"popped\");
+  println(\"{len(v)}\");
+}
+";
+    let dir = std::env::temp_dir().join(format!("loft_assert_effect_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    let c = emitted_c(&dir, src, "ship", true);
+    assert!(c.contains("n_costly(cx, "), "the effectful condition's call is gone");
+    assert!(c.contains("n_pop(cx, "), "the helper call's effectful argument is gone");
+    assert!(
+        !c.contains("loft_assert(cx, "),
+        "a shipped build still halts on an assertion"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `log_info` / `log_warn` / `log_error` / `log_fatal` must reach the log file on BOTH
 /// backends.  They did not: a generated binary booted no logger at all, so every
 /// structured log call was silently dropped on `--native` — measured at 2 records on

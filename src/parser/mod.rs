@@ -2400,6 +2400,7 @@ mod passes;
 mod place_values;
 mod places;
 mod sandbox;
+mod ship_assertions;
 mod state_trace;
 mod store_check;
 pub(super) mod store_else;
