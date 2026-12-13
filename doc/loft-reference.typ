@@ -8932,7 +8932,7 @@ The byte footprint of an index: its B+tree's node arena, room included. Allocati
 pub fn assert(test: boolean, message: text, file: text, line: integer)
 ```
 
-Panics with message if test is false. Use to verify invariants during development. In production mode (--production), logs an error instead of aborting. The file and line are injected by the compiler; do not pass them manually. Safe to call from `par` workers: failures write to the log/stderr sink, which the host serialises across threads.
+Panics with message if test is false. Use to verify invariants during development. In production mode (--production), logs an error instead of aborting.  A shipped build (--ship) does not check it: one whose condition has no effect is gone there. The file and line are injected by the compiler; do not pass them manually. Safe to call from `par` workers: failures write to the log/stderr sink, which the host serialises across threads.
 
 ```rust
 pub fn panic(message: text, file: text, line: integer)

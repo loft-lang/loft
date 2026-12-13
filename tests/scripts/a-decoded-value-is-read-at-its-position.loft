@@ -5,7 +5,8 @@
 // once is held as its POSITION in the frame, and nothing of it is built (`--ship`):
 // the enum tag, a number, a text and an in-order walk of a vector field are each answered by
 // running the decoder again at the position.  Every cell asserts the VALUES a hand
-// computation gives; the interpreter builds every value and is the oracle, and
+// computation gives, each computed outside its `assert`, which a shipped build does not
+// carry (`@FR-E-Assert`, @C202); the interpreter builds every value and is the oracle, and
 // `LOFT_NO_DECODE_STRUCTURE=1` must answer the same.
 //
 // The decoder is cbor's `read_value` in miniature: a value is `[tag, arg, …]` — tag 1 an
@@ -369,16 +370,15 @@ fn main() {
   assert(lookup(f, "n") == "-", "F1 n: {lookup(f, \"n\")}");
   assert(lookup(f, "lb") == "L:L42", "F1 lb: {lookup(f, \"lb\")}");
   assert(lookup(f, "zz") == "-", "F1 zz: {lookup(f, \"zz\")}");
-  assert(num(f, "n") == 7, "F1 num n: {num(f, \"n\")}");
-  assert(num(f, "ok") == 1, "F1 num ok: {num(f, \"ok\")}");
-  assert(num(f, "op") == -999, "F1 num op: {num(f, \"op\")}");
-  assert(num(f, "zz") == -999, "F1 num zz: {num(f, \"zz\")}");
-  assert(total(f) == -1, "F1 total: {total(f)}");
+  nums = "{num(f, "n")} {num(f, "ok")} {num(f, "op")} {num(f, "zz")}";
+  assert(nums == "7 1 -999 -999", "F1 num n ok op zz: {nums}");
+  t1 = total(f);
+  assert(t1 == -1, "F1 total: {t1}");
   assert(status(f) == "true/39", "F1 status: {status(f)}");
 
   f2: vector<u8> = [5, 4, 1, 110, 1, 120, 2, 1, 120, 1, 97];
-  assert(total(f2) == 27, "F2 total: {total(f2)}");
-  assert(total([5, 0]) == 0, "F2 empty: {total([5, 0])}");
+  t2 = "{total(f2)} {total([5, 0])}";
+  assert(t2 == "27 0", "F2 total, empty: {t2}");
 
   f3: vector<u8> = [4, 1, 2, 1, 97, 4, 2, 2, 1, 98, 2, 4, 100, 101, 101, 112, 2, 1, 99, 1, 105];
   assert(deep(f3, "a", "b") == "deep", "F3 a b: {deep(f3, \"a\", \"b\")}");
@@ -423,12 +423,11 @@ fn main() {
   assert(two(f11) == "x+y", "F11 two: {two(f11)}");
   assert(each(f11, "b", "a", "c") == "yx-", "F11 each: {each(f11, \"b\", \"a\", \"c\")}");
   assert(checked(f, "op") == "apply" && checked(f7, "op") == "bad", "F12 checked: {checked(f, \"op\")} {checked(f7, \"op\")}");
-  assert(flag(f, "ok") && !flag(f, "op") && !flag(f7, "ok"), "F13 flag: {flag(f, \"ok\")} {flag(f, \"op\")} {flag(f7, \"ok\")}");
+  flags = "{flag(f, "ok")} {flag(f, "op")} {flag(f7, "ok")}";
+  assert(flags == "true false false", "F13 flag: {flags}");
   f13: vector<u8> = [4, 2, 2, 2, 111, 107, 6, 0, 2, 1, 110, 1, 103];
-  assert(flag_num(f) == 7, "F14 F1: {flag_num(f)}");
-  assert(flag_num(f13) == -1, "F14 F13: {flag_num(f13)}");
-  assert(flag_num(f11) == -99, "F14 F11: {flag_num(f11)}");
-  assert(flag_num(f7) == -1000, "F14 F7: {flag_num(f7)}");
+  flag_nums = "{flag_num(f)} {flag_num(f13)} {flag_num(f11)} {flag_num(f7)}";
+  assert(flag_nums == "7 -1 -99 -1000", "F14 F1 F13 F11 F7: {flag_nums}");
   k = keep(f);
   assert(text_of(get(k, "op")) == "apply", "F11 keep: {text_of(get(k, \"op\"))}");
 
@@ -439,8 +438,10 @@ fn main() {
   assert(req_op(f, "zz") == "-", "F15 req_op zz: {req_op(f, \"zz\")}");
   assert(req_op(f2, "op") == "not-map", "F15 req_op arr: {req_op(f2, \"op\")}");
   assert(req_op(f7, "op") == "bad", "F15 req_op bad: {req_op(f7, \"op\")}");
-  assert(has_key(f, "op") && has_key(f, "n") && !has_key(f, "zz") && !has_key(f2, "op"), "F15 has_key");
-  assert(err_code(f) == 7 && err_code(f11) == -2 && err_code(f7) == -1, "F15 err_code");
+  keys = "{has_key(f, "op")} {has_key(f, "n")} {has_key(f, "zz")} {has_key(f2, "op")}";
+  assert(keys == "true true false false", "F15 has_key: {keys}");
+  codes = "{err_code(f)} {err_code(f11)} {err_code(f7)}";
+  assert(codes == "7 -2 -1", "F15 err_code: {codes}");
   assert(first_pair(f) == "op=apply" && first_pair(f9) == "empty", "F15 first_pair");
 
   f15s: vector<u8> = [4, 4,
@@ -451,8 +452,8 @@ fn main() {
   assert(req_op(f15s, "op") == "apply", "F15s op: {req_op(f15s, \"op\")}");
   assert(req_op(f15s, "st") == "-", "F15s st: {req_op(f15s, \"st\")}");
   assert(req_op(f15s, "bad") == "", "F15s bad utf8: {req_op(f15s, \"bad\")}");
-  assert(has_key(f15s, "st") && !has_key(f15s, "zz"), "F15s has_key");
-  assert(err_code(f15s) == 7, "F15s err_code: {err_code(f15s)}");
+  keys_s = "{has_key(f15s, "st")} {has_key(f15s, "zz")} {err_code(f15s)}";
+  assert(keys_s == "true false 7", "F15s has_key, err_code: {keys_s}");
 
   println("done");
 }
