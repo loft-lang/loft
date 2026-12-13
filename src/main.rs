@@ -9771,6 +9771,10 @@ fn main() {
     // `@FR-R-InlineLeaf`'s lambda clause: the native live tier is open for live reload, not
     // for a debugger, so its lambda literals still inline (`--html --debug` is a debugger).
     p.data.inline_open_lambdas = ships_live_tier && html_out.is_none();
+    // @PLN249: writing or checking headers builds each file's signatures as a per-file build
+    // would, so headers written by two programs can be compared.
+    p.data.per_file = std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        || std::env::var_os("LOFT_WRITE_HEADERS").is_some();
     let mut warm_store: Option<(loft::database::Stores, loft::keys::DbRef)> = None;
     if html_out.is_some() {
         loft::interp::extensions::set_browser_target();

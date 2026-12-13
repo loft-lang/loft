@@ -170,3 +170,22 @@ Either is nothing beside the 105 ms of parsing it.
   has one: the self-hosted elaborator, where one file's rebuild is 90 s of gcc.
 - The parser's first pass apart from its second: `LOFT_TIMING` reports the two as one.
 - A file used through a package (`loft.toml`, a dependency) instead of `--lib`.
+
+## Which rule decides a hidden parameter
+
+A scratch switch in `runs_again` tried each rule of README `Q11` on `lil_elab --check`, the
+result clause's promotions counted from `LOFT_TRACE_WORK_BUFFER=1`:
+
+| rule | promoted | promoted onward | headers of `lil_middle` read in `lil_elab` |
+|---|---|---|---|
+| the whole program's loops | 214 | 1352 | 86 of 90 |
+| the file's own loops | 142 | 1300 | 89 of 90 |
+| always | 230 | 1356 | 88 of 90 |
+| outside-callable always, the rest the file's own | 230 | – | 88 of 90 |
+| never | 0 | 946 | – |
+
+The sets nest: the file's own ⊂ the whole program's ⊂ always.  The cost of a buffer minted
+per call was measured in `probes/q11/`: `main` loops over `outer` of another file, which
+reads the vector `make` answers; both rules print the hand-computed total, and a mint per
+call costs 8403 instructions against 7856 lent (interpreted) and 4724 against 4504 (`--native`).
+

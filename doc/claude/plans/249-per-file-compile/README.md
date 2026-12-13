@@ -27,7 +27,7 @@ changes only when that source or one of those headers does.
 ## Effort + design
 
 - **Effort:** H
-- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q11` are open)
+- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` are open, `Q11` is answered)
 
 ## The design in one rule
 
@@ -244,12 +244,24 @@ bodies are 95 % of a used file — so the plan does not count on it.
     buffer becomes a parameter only when `runs_again` (`src/parser/result_buffer.rs`) finds a
     call of the function inside a loop, anywhere in the program (`LOFT_TRACE_WORK_BUFFER=1`:
     "keeps its mint: no call of this function stands in a loop" in one stage, promoted in the
-    other).  The other differences follow from it: a caller's body numbers its locals by its
-    callees' signatures, so `__ref_76` in one stage is `__ref_38` in the other.
-    **Answer:** in a per-file build `runs_again` reads the calls of the file itself, so the
-    decision is the file's.  A function called in a loop only from another file keeps its
-    mint there: the development build pays one allocation per call, the shipped build,
-    compiled whole, is unchanged.
+    other).
+    **Answer (built, `Data::per_file`):** a function another file can call (`pub`, or in a
+    `#package` file) is taken to run again; a function only its own file can call is decided
+    from that file's calls, which are all of its calls, so exactly as today.  The shipped
+    build, compiled whole, keeps today's rule.  The rules measured on lil
+    ([probe.md](probe.md#which-rule-decides-a-hidden-parameter)):
+
+    | rule | buffers promoted | cost against today |
+    |---|---|---|
+    | today, the whole program's loops | 214 | a file's signature depends on the files that use it |
+    | the file's own loops only | 142, a subset | a mint per call where the loop is in another file: +7 % per call interpreted, +5 % native |
+    | always, when the buffer qualifies | 230, a superset | 16 buffers a caller holds until it returns |
+    | **the answer** | 230, the same set | as above; a file-private function keeps today's answer |
+    | never | 0 | every one minted per call |
+    | today's, carried in the header | 214 | a loop added in a using file rebuilds the used file and its users |
+
+    No file of lil takes a function of another file as a value, the other fact a hidden
+    parameter reads from outside its file (`address_taken_defs`, `src/parser/work_buffer.rs`).
 
 ## Cross-arc dependencies
 

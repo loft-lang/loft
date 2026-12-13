@@ -6424,6 +6424,10 @@ pub struct Data {
     /// which wants the lambda's own lines, never sets this.  Set by the native build path
     /// alone.
     pub inline_open_lambdas: bool,
+    /// A per-file build (`@PLN249`): each used file is compiled against its header, so a
+    /// fact a file's header carries — a function's signature, its hidden parameters — is
+    /// decided from that file alone, never from the files that use it.
+    pub per_file: bool,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They
     /// read facts the scope pass leaves on each function that the program cache's image does
     /// not carry (scopes, loops, intervals), so a program is closed BEFORE its image is taken
@@ -7523,6 +7527,7 @@ impl Data {
             cs_sites: Vec::new(),
             limits: crate::limits::Limits::default(),
             open_world: false,
+            per_file: false,
             inline_open_lambdas: false,
             program_closed: false,
             ledger_sites: Vec::new(),
@@ -15559,6 +15564,14 @@ impl Data {
     fn package_path(file: &str) -> crate::file_access::PathText {
         let path = crate::file_access::PathText::host(file);
         crate::file_access::canonical(&path).unwrap_or(path)
+    }
+
+    /// `@FR-F-Package` — does source file `source` say `#package`, showing its internals to
+    /// other files?
+    #[must_use]
+    pub fn source_shares_package(&self, source: u16) -> bool {
+        self.source_file(source)
+            .is_some_and(|f| self.package_files.contains(&Self::package_path(f).native()))
     }
 
     /// `#package` (`@FR-F-Package`): `file` shows its internals to the other files of its own
