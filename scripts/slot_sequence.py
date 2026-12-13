@@ -925,7 +925,10 @@ def cmd_gate(args):
             return 2
         k_text, _, n_text = part.partition("/")
         k, n = int(k_text), int(n_text)
-        cells = [c for i, c in enumerate(cells) if i % n == k]
+        # By runs of `c_every`: each run holds one compiled cell, so every part compiles its
+        # share.  Every `n`-th single cell put all of them in part 0 whenever `n` divides
+        # `c_every`, and the compiles are most of the time.
+        cells = [c for i, c in enumerate(cells) if (i // GATE["c_every"]) % n == k]
     verdicts = evaluate(cells, ("interp", "c"), on_c)
     keys = set()
     for cell in cells:
@@ -1043,7 +1046,7 @@ def add_parser(sub):
     q = seq.add_parser("gate")
     q.add_argument("--update", action="store_true", help="rewrite the baseline from a full run")
     q.add_argument("--full", action="store_true", help="every cell on the C backend too, not the sample")
-    q.add_argument("--part", metavar="K/N", help="only every N-th cell from the K-th (0-based): the "
+    q.add_argument("--part", metavar="K/N", help="only every N-th run of cells from the K-th (0-based; a run holds one compiled cell): the "
                    "gate split into N runs that together cover the sample once; the C sample and the "
                    "baseline are the whole gate's, each part judging only its own cells")
     q.set_defaults(fn=cmd_gate)
