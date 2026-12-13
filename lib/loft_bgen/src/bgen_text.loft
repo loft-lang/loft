@@ -48,7 +48,7 @@ fn library_text_lib(g: bgen::Gen, op: integer) -> integer {
 fn dest_text_lib(g: bgen::Gen, op: integer) -> integer {
   def = bgen::def_of(g, op);
   file = def.position.file;
-  stdlib = file.starts_with("default/") || file.contains("/default/");
+  stdlib = ir::is_stdlib_source(file);
   if text_dest_native(def.name) && (def.native != "" || stdlib) { native_nr(g, def.name + "_dest") } else { -1 }
 }
 

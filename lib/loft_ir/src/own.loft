@@ -2124,13 +2124,7 @@ pub fn render_own(own: Own, func: ir::Function, v: integer) -> text {
 // Is `file` a standard-library source: a directory named `default` on its path?
 // (`compile::is_default_file`, as `report::is_stdlib` reads it.)
 fn is_stdlib(file: text) -> boolean {
-  parts = file.split('/');
-  for p in parts {
-    if p#index < len(parts) - 1 && p == "default" {
-      return true;
-    }
-  }
-  false
+  ir::is_stdlib_source(file)
 }
 
 fn own_fn_matches_filter(def_name: text, fn_filter: vector<text>) -> boolean {

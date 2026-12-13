@@ -866,3 +866,16 @@ pub fn source_name_of_key(key: text) -> text {
   }
   if len(k) > 2 { k[2..] } else { k }
 }
+
+// port: file_access::is_stdlib_source — is `file` a standard-library source: a directory named
+// `default` on its path, whichever separator wrote it.  An image read here may come from any
+// host, and a Windows one names `D:\a\loft\default\01_code.loft` (loft#1860).
+pub fn is_stdlib_source(file: text) -> boolean {
+  parts = file.replace("\\", "/").split('/');
+  for p in parts {
+    if p#index < len(parts) - 1 && p == "default" {
+      return true;
+    }
+  }
+  false
+}

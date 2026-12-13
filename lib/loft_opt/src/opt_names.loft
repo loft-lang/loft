@@ -472,13 +472,7 @@ pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<bool
 // `Definition::is_stdlib`: declared in `default/` — a directory of its file's path has that
 // name.
 pub fn is_stdlib(d: ir::Definition) -> boolean {
-  parts = d.position.file.split('/');
-  for p in parts {
-    if p == "default" && p#index + 1 < len(parts) {
-      return true;
-    }
-  }
-  false
+  ir::is_stdlib_source(d.position.file)
 }
 
 // The functions a unit writes for `root` (`emit_unit_for`): every reachable function that is

@@ -623,13 +623,7 @@ fn is_line(n: ir::Node) -> boolean {
 
 // Is `file` a standard-library source: a directory named `default` on its path?
 pub fn is_stdlib(file: text) -> boolean {
-  parts = file.split('/');
-  for p in parts {
-    if p#index < len(parts) - 1 && p == "default" {
-      return true;
-    }
-  }
-  false
+  ir::is_stdlib_source(file)
 }
 
 // Is `file`'s function left out of a report: a standard-library one, unless

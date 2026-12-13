@@ -316,7 +316,7 @@ pub fn check_loop_end(e: el::El, kind: text, at: integer) {
 
 // `Definition::is_stdlib`: a definition whose file sits under a directory named `default`.
 pub fn std_def(e: el::El, d: integer) -> boolean {
-  d >= 0 && "/{el::def(e, d).position.file}".contains("/default/")
+  d >= 0 && ir::is_stdlib_source(el::def(e, d).position.file)
 }
 
 // `@FR-F-Bound` — `#bound e` is checked (`Parser::loop_bound_check`): `e` is read once, before the

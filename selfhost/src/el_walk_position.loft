@@ -3393,7 +3393,7 @@ pub fn register_moved_vector_walks(e: el::El) {
     fnref_targets = el_walk_places::collect_fnref_targets(code_snap);
     is_coro = el_types::base(def.returned[0] ?? ir::TyVoid) is TyIterator;
     fstr = def.position.file;
-    is_default = fstr.starts_with("default/") || fstr.starts_with("default\\") || fstr.contains("/default/") || fstr.contains("\\default\\");
+    is_default = ir::is_stdlib_source(fstr);
     cur_elem_tp = cursor_elem_db_tp(e, d_nr, is_coro, def.name);
     env = FnWalkEnv {
       d_nr: d_nr,
