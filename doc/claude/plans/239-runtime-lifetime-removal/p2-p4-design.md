@@ -902,10 +902,24 @@ carries every clause, loft#2698's temp-held view and loft#2737's owned-join chai
 - **A loop's arm lift at an early return** (e1f3ffbdb6): the lift a `??` default is copied
   into is homed outside the loop and made at its bind, so a `return` ahead of the bind in the
   body freed nothing of it; the loop's pre-pass makes it first (`LOFT_NO_LOOP_PRE_LIFT`).
-  Found beside it, still open: after an ended binding of its name, `x = alt(x) ?? x`
-  deep-copies `x` every pass (the self-rebind test compares the mapped bound with the
-  unmapped arm), and a returned local renamed onto its buffer leaks the store a rebind
-  displaces (`d8`, the third r-family seq line).
+- **An arm naming the local it rebinds** (5198de5239): after an ended binding of its name,
+  `x = alt(x) ?? x` compared the unmapped arm with the split bound, copied `x` and dropped
+  the record `x` still held (`@FR-H-Drop`, `LOFT_NO_SELF_REBIND_MAPPED`).
+- **A local renamed at a mid-body `return` and bound from a `??`** (`d8`, the third r-family
+  seq line).  `if k { return x; } x = alt(x) ?? y` renames `x` onto the return buffer at the
+  `return` on pass 1, before the `??` bind is parsed.  The bind types `x` as a view of the
+  `??` temp, so no rebind frees what it displaces (a leak), and on a run where `x` takes the
+  temp's store the exit frees it through both (twice; a read after free in a loop).  Matrix
+  (tmp `m01`–`m11`, `n1`–`n6`): every `??` with a call subject and a local or self default,
+  straight-line or in a loop, records and struct-enums, either bind order; a fresh default, a
+  plain rebind, a value branch and a vector (never renamed at a mid-body return) are clean.
+  The rule settles the cure: `O-Witness` witnesses a local whose binds mix ownership and puts
+  every copy into it in a fresh store, never in place, and the renamed buffer is written in
+  place.  So such a local is never the renamed buffer.  Pass 1 records each mid-body rename;
+  once the body is whole, a renamed local bound from a `??` anywhere in it gives the buffer its
+  name back, and pass 2 refuses that rename by (function, name), so the return copies the
+  local into the buffer and the scope pass witnesses it (the shape the non-renamed loop case
+  already takes).  No delivery is lost: pass 2 already copied such a tail into a fresh store.
 - Port gaps left, older than these: a vector `x = alt(x) ?? x` keeps `x` on null in the port
   (Rust binds the `??` value), and a tail `alt(x) ?? x` record return is not materialised.
   Both run alike; the final IR differs.

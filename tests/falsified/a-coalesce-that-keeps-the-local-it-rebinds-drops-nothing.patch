@@ -1,0 +1,25 @@
+diff --git b/src/scopes/arm_lift.rs a/src/scopes/arm_lift.rs
+index 1d622993a7..b4d997d134 100644
+--- b/src/scopes/arm_lift.rs
++++ a/src/scopes/arm_lift.rs
+@@ -1047,19 +1047,7 @@ impl Scopes<'_> {
+                 // argument back must hand back that variable's store, not a temp's.  Copying
+                 // the arm there gave D-own-16's `c = maybe_b(c ?? M {}, i)` a temp that died
+                 // at the statement while `c` still named it.
+-                // The arm names the binding itself through the split `(B-Scope)` made of its name
+-                // (`var_mapping`): the parser's number is the ended binding's, the bound is the
+-                // split's.  A split exists only once the earlier binding ended, so an arm naming
+-                // the name here can only mean the binding being rebound.  Unmapped, `x = alt(x)
+-                // ?? x` after an ended `x` deep-copied `x` on every run.
+-                // `LOFT_NO_SELF_REBIND_MAPPED=1` compares the parser's number.
+-                let mapped =
+-                    if crate::env_once!(std::env::var_os("LOFT_NO_SELF_REBIND_MAPPED").is_some()) {
+-                        *x
+-                    } else {
+-                        *self.var_mapping.get(x).unwrap_or(x)
+-                    };
+-                if bound == u16::MAX || *x == bound || mapped == bound {
++                if bound == u16::MAX || *x == bound {
+                     return None;
+                 }
+                 // A compiler temp is not a plain variable a bind may copy: a `__lift_N` is
