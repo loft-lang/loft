@@ -1,4 +1,4 @@
-uncarried	4
+uncarried	2
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
@@ -25,7 +25,6 @@ registered	loft#767	The port tokenizes the whole source before it parses, each h
 registered	@PLN115	The port keeps no resolution index: the lambda parameter declaration an editor looks up is recorded by the Rust host.
 registered	loft#2614	The port reads a lambda through `parse_function`, which names its declared parameters the user's (`mark_declared_parameters`) as it does a named function's.	selfhost/src/el_definitions.loft
 registered	@FR-Disp-Hint	The port gives a short lambda no hint where the call names several definitions, and `lambda_expr` refuses it ("a short lambda (`|…|`) with no `fn(…)` its position expects").	selfhost/src/el_dispatch.loft
-registered	@C115	The port refuses a lambda that writes a parameter it captures, a `&` scalar among them (`refuse_lambda`: "a lambda that captures a local of its function: a parameter written by it").
 registered	loft#1250	The port refuses a lambda that writes a `const` parameter it captures (`refuse_lambda`: "a lambda that captures a local of its function: a parameter written by it"), so the const-parameter message is not reached.
 registered	loft#739	The port makes a scalar capture's cell, its `value` flag matching its type, in `ensure_cell`.	selfhost/src/el_cell.loft
 registered	@C180	The port gives a captured struct, vector or fn-ref parameter its owner slot in `add_capture_owner_slots`.	selfhost/src/el_definitions.loft

@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @C115 — a closure cannot replace the whole value of a captured heap PARAMETER: the closure
+// shares the caller's storage, so the replacement would reach the caller, where a rebind of a
+// parameter is local to the function.  (A change in place through the capture is allowed and
+// reaches the caller, `@FR-L-CapHeap`.)
+//
+// Plan 246 W8: the self-hosted front end compiled the rebind and the caller's record read
+// n=7.
+//
+// CHANNEL: the expected error.
+
+struct S { n: integer }
+
+fn rebind(p: S) {
+  g = fn() { p = S { n: 7 }; };
+  g();
+}
+
+// @EXPECT_ERROR: Cannot replace the whole value of the captured parameter 'p' from a closure
+#test
+fn test_a_rebind_of_a_captured_record_parameter_is_refused() {
+  s = S { n: 1 };
+  rebind(s);
+  assert(s.n == 1, "n={s.n}");
+}
