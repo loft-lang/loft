@@ -2416,7 +2416,8 @@ pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>) {
   }
 }
 
-// `every_return_leaf_views_one_of`: every return leaf of the body views one of `xs`.
+// `every_return_leaf_views_one_of`: every return leaf of the body views one of `xs` — a positive
+// proof read off the rules for each leaf, the tail, each `return` and each branch arm (loft#1484).
 pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector<integer>, whole: boolean) -> boolean {
   sets: vector<VarSet> = [];
   collect_sets(code, sets);
