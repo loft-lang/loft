@@ -25,6 +25,7 @@ pub const NONE = 65535;
 pub const ANY = 4294967295;
 
 // One paired temp (`ElemBind`): consumed once as the field at `field_off` of the element.
+// `from_call`: a call fills the temp, handed the element's field as its buffer (@PLN164 E-2).
 pub struct ElemBind {
   pub tmp: integer,
   pub vdb: integer,
@@ -33,7 +34,9 @@ pub struct ElemBind {
   pub from_call: boolean,
 }
 
-// One admitted element-first append (`ElemFirst`).
+// One admitted element-first append (`ElemFirst`).  `out_fld`: the collection's field number in
+// `out`'s record, `NONE` when `out` is the vector itself (@PLN164 E-2); `aliases`: the element
+// temps of the other arms of an `if` whose arms each append (@PLN164 E-2b).
 pub struct ElemFirst {
   pub out: integer,
   pub out_tp: integer,
@@ -453,8 +456,8 @@ fn sibling_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: integer, dest:
 
 // ---- the pairing --------------------------------------------------------------------------
 
-// port: hoist.rs fn lazy_buffer_guard — `if OpRefIsNull(buf) { buf = null }`, answered as `buf`
-// (-1 none).
+// port: hoist.rs fn lazy_buffer_guard — `if OpRefIsNull(buf) { buf = null }`, a lazy hidden
+// buffer's mint (`@FR-O-LazyBuffer`) in front of the call it serves, answered as `buf` (-1 none).
 fn lazy_buffer_guard(b: ir::Bundle, stmt: ir::Node) -> integer {
   match scope_fn::unspan(stmt) {
     NdIf { cond, t, f } => {
@@ -488,8 +491,9 @@ fn only_null_set(ops: vector<ir::Node>, buf: integer) -> boolean {
   }
 }
 
-// port: hoist.rs fn fills_its_buffer — a loft-defined body with no `OpDatabase` into any
-// argument slot.
+// port: hoist.rs fn fills_its_buffer — does `g` fill the buffer it is handed, as
+// `@FR-R-Place`'s buffer-is-the-place clause asks: a loft-defined body with no `OpDatabase` into
+// any argument slot.
 fn fills_its_buffer(b: ir::Bundle, g: integer) -> boolean {
   if g < 0 || g >= len(b.data.definitions) {
     return false;

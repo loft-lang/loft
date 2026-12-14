@@ -261,7 +261,8 @@ fn add_mark(m: Marks, num: integer, kind: integer, payload: integer) {
 }
 
 // `widen_marks`: the widened leaves under `node` (number `num`), which stands where nullable
-// layout `key` is expected.
+// layout `key` is expected (`@FR-R-ValueRecord`'s nullable clause, `@FR-N-Road`): every leaf
+// whose own tuple is the dense one, through both arms of a branch.
 fn widen_marks(c: opt_vr_shape::Ctx, node: ir::Node, num: integer, sz: vector<integer>, key: integer, m: Marks) {
   u = loop_shape::unspan(node);
   match u {

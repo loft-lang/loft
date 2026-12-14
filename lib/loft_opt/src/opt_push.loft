@@ -379,7 +379,9 @@ pub struct HashFill {
   pub hi: ir::Node,
 }
 
-// The hash a node files a record into, with its type in `tp`; -1 for any other node.
+// The hash a node files a record into, with its type in `tp`; -1 for any other node.  The claim
+// of a record the insert files, or `@FR-R-KeyedEntry`'s probe for the entry (the IR's form of
+// the same insert): either names the hash and its type first.
 fn mint_of(b: ir::Bundle, n: ir::Node, tp: &integer) -> integer {
   match loop_shape::unspan(n) {
     NdCall { def_nr, args } => {
