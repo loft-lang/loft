@@ -1361,7 +1361,9 @@ pub fn sibling_variants(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
 pub fn struct_enum_of(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
-    TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE { el::def(e, n).parent } else { -1 },
+    // (`parse_match`: a `reference<E>` over the enum itself — `@FR-L-Ref`, a record pointer — is
+    // matched as the struct enum it points at.)
+    TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE { el::def(e, n).parent } else if el::def(e, n).def_type == el::DT_ENUM { n } else { -1 },
     _ => -1
   }
 }

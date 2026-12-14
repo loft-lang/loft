@@ -1537,6 +1537,21 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
     }
     return null;
   }
+  // @FR-L-Ref (`Parser::convert`): a `reference<E>` over a STRUCT enum is a record pointer, and a value
+  // of that enum is a record, so it meets the slot as the pointer to its own record — the
+  // relation a struct value has with `reference<S>`.  A plain enum's value is a discriminant
+  // with no record to point at; a nullable side is the `?` arms' (above and below).
+  match should {
+    TyReference { n: rn } => match src {
+      TyEnum { n: sen, is_ref: sref } => {
+        if sref && sen == rn {
+          return code;
+        }
+      },
+      _ => {}
+    },
+    _ => {}
+  }
   // `@FR-C-Var`: a variant's record is a value of the enum it belongs to, stored as it is.
   match should {
     TyEnum { n: en, is_ref } => {
