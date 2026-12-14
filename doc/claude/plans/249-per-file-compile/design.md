@@ -375,9 +375,8 @@ writer and reader (`src/headers.rs`), the file keys (`FileKeys`), `runs_again`'s
 seed (`selfhost/src/el_buffers.loft`, README `Q11`), and placing a header at a `use`
 (`headers::place`, the tuples it makes), the API stamp (`headers::api_stamp`), and the
 work buffers a placed callee declares (`seed_placed_work_buffers`, `add_defaults` leaving
-them to Phase B, `Data::has_loft_body`).  The lil side refuses a call whose trailing hidden
-buffers Phase B now fills (`lib/audience_crystal/tests/03-crystal-incr.loft`:
-`crystal_segments_aged_tuned`).  A field default's table has its twin
+them to Phase B, `Data::has_loft_body`), and a placed function's written parameters
+(`@writes`, `Data::written_elsewhere`).  A field default's table has its twin
 (`el_definitions::field_table`), but a default lowered into a function of its own
 (`__dflt_<S>_<f>`) numbers `__retbuf` first in lil and last in Rust.  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
