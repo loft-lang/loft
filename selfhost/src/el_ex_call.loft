@@ -217,6 +217,11 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     return -1;
   }
   d = signature_instance(e, g, fb, nm);
+  // I6 (`instantiate_template`'s `check_satisfaction`, @FR-G-Sat): an unsatisfied instance is
+  // left unfilled — its body would only repeat the mistake the bound names.
+  if !e.first_pass && !el_dispatch::check_satisfaction(e, g, b!, -1) {
+    return d;
+  }
   for bt in b!.types {
     if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
       continue;

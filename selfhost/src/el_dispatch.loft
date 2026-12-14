@@ -1328,6 +1328,75 @@ fn satisfies(e: el::El, d: integer, b: el_ex_generic::Binding) -> boolean {
   true
 }
 
+// port: check_satisfaction / satisfaction_messages — I6 (@FR-G-Sat): the concrete
+// types satisfy every declared bound of template `d`, judged at the instantiation before its body
+// is filled, every reason reported where the call stands (`at`); false when one failed, and the
+// instance is then left unfilled.  The reasons are `satisfaction_failures`' words (Rust's for a
+// place-versus-value return, @FR-B-RefType-Return).
+pub fn check_satisfaction(e: el::El, d: integer, b: el_ex_generic::Binding, at: integer) -> boolean {
+  ab = associated_bindings(e, d, b);
+  messages: vector<text> = [];
+  first_concrete = -1;
+  for v in b.vars {
+    bt = b.types[v#index] ?? ir::TyVoid;
+    concrete = el_ex_base::type_def_nr(e, bt);
+    if v#index == 0 {
+      first_concrete = concrete;
+    }
+    if concrete < 0 {
+      continue;
+    }
+    concrete_name = if el_types::peel_link(bt) is TyTuple { source_type_name(e, bt) } else { shown_def_name(e, concrete) };
+    ibounds = var_bounds(e, d, v, v#index == 0);
+    if el_types::base(bt) is TyFunction {
+      printable = false;
+      for pif in ibounds {
+        if !printable && el::def(e, pif).name == "Printable" {
+          printable = true;
+          messages += ["'{source_type_name(e, bt)}' does not satisfy interface 'Printable': a function value has no text rendering"];
+        }
+      }
+      if printable {
+        continue;
+      }
+    }
+    if el_types::is_type_var_placeholder(e, concrete) {
+      continue;
+    }
+    checked_methods: vector<text> = [];
+    for iface in ibounds {
+      for why in satisfaction_failures(e, iface, concrete, bt, ab, checked_methods) {
+        messages += ["'{concrete_name}' does not satisfy interface '{el::def(e, iface).name}': {why}"];
+      }
+    }
+  }
+  if first_concrete >= 0 {
+    for ph in ab.vars {
+      atp = ab.types[ph#index] ?? ir::TyVoid;
+      ac = el_ex_base::type_def_nr(e, atp);
+      if ac < 0 || el_types::is_type_var_placeholder(e, ac) {
+        continue;
+      }
+      companion_name = if el_types::base(atp) is TyTuple { source_type_name(e, atp) } else { shown_def_name(e, ac) };
+      checked_assoc: vector<text> = [];
+      for aif in el::expand_interface_bounds(e, el::def(e, ph).bounds) {
+        for why in satisfaction_failures(e, aif, ac, atp, ab, checked_assoc) {
+          messages += ["'{shown_def_name(e, first_concrete)}' binds '{el::def(e, ph).name}' to '{companion_name}', which does not satisfy the declared bound '{el::def(e, aif).name}': {why}"];
+        }
+      }
+    }
+  }
+  for m in messages {
+    el::diag_error(e, at, m);
+  }
+  len(messages) == 0
+}
+
+// port: shown_type_name — a placeholder by its header's spelling, else the name.
+fn shown_def_name(e: el::El, d: integer) -> text {
+  if el_types::is_type_var_placeholder(e, d) { type_var_spelling(el::def(e, d).name) } else { el::def(e, d).name }
+}
+
 // port: bounds.rs satisfaction_failures
 #long "inherited"
 fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_tp: ir::TypeT, assoc: el_ex_generic::Binding, checked_methods: &vector<text>) -> vector<text> {
@@ -1359,11 +1428,10 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       if om >= 0 {
         continue;
       }
+      // @C91 (`@FR-G-Sat-Eq`): every type is `Equatable` — a primitive by its own `==`, every
+      // other type by content — so an `==` member is met at any concrete.
       if method == "OpEq" && want_arity == 2 {
-        eq_fn = el_ex_member::find_fn(e, method, concrete_type);
-        if (eq_fn >= 0 && el::def(e, eq_fn).source == el::STD_SOURCE) || content_comparable(e, concrete) {
-          continue;
-        }
+        continue;
       }
       // The key finds only an `operator to_text` (`@FR-Op-Name`); a plain `fn to_text` is asked by
       // its name and fails the bound (`@FR-Op-Iface`) rather than passing as printable.
@@ -1450,6 +1518,12 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     want0 = if self_nr >= 0 { el_ex_base::substitute(rw, self_nr, concrete_type) } else { rw };
     want = substitute_all(want0, assoc);
     got = el::def(e, found).returned[0] ?? ir::TyVoid;
+    // port: return_type_mismatch — @FR-B-RefType-Return: a place-returning `-> &T`
+    // and a value-returning `-> T` do not satisfy one another across an interface bound.
+    if c.returned_ref != el::def(e, found).returned_ref {
+      out += ["'{method}' returns {ref_return_shown(e, got, el::def(e, found).returned_ref)} but the interface declares {ref_return_shown(e, want, c.returned_ref)}"];
+      continue;
+    }
     want_id = identity(e, el_types::peel_link(want));
     got_id = identity(e, el_types::peel_link(got));
     if !(el_types::peel_link(want) is TyVoid) && want_id != "" && want_id != got_id {
@@ -1461,6 +1535,12 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     out += ["mutually recursive defaults"];
   }
   out
+}
+
+// `return_type_mismatch`'s `fmt_ret`: a return as its author wrote it, `'&T'` for a place.
+fn ref_return_shown(e: el::El, t: ir::TypeT, r: boolean) -> text {
+  b = match el_types::base(t) { TyRefVar { inner } => if r { inner } else { t }, _ => t };
+  if r { "'&{source_type_name(e, b)}'" } else { "'{source_type_name(e, b)}'" }
 }
 
 fn stub_targets_member(cname: text, method: text, arity: integer) -> boolean {

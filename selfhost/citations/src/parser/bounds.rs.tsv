@@ -1,4 +1,4 @@
-uncarried	2
+uncarried	1
 port	selfhost/src/el_dispatch.loft
 registered	@FR-G-Iface	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Default/two-unranked-default-methods-are-refused.loft shows it
 registered	@FR-C-Ref	The type-variable bind peels a `&` argument to its referent (`bind_type_vars`).	selfhost/src/el_ex_generic.loft

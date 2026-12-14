@@ -3,7 +3,6 @@ port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_tuple.loft
 registered	@FR-Op-Std	A bound stub is re-resolved by the port's `re_resolve_stub`, which never answers a program's `fn Op…`.	selfhost/src/el_ex_base.loft
-registered	@FR-G-Sat	The member answering a bound stub is chosen by its signature in the port's `bound_op_member` and `re_resolve_stub`.	selfhost/src/el_ex_base.loft
 registered	@FR-F-Recv	The port's `bound_op_member` picks among the receiver's operator members by the stub's parameters at the binding.	selfhost/src/el_ex_base.loft
 registered	loft#1817	The port's `bound_op_member` picks among the receiver's operator members by the stub's parameters at the binding.	selfhost/src/el_ex_base.loft
 registered	loft#813	The port refuses a method stub at an enum variant binding: nothing answers it, and `instantiate` refuses "a generic body calling a bound's method this binding answers with no builtin".
