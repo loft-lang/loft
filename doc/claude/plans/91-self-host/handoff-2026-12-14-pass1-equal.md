@@ -102,11 +102,19 @@ description; a `-v` switch that prints one example row per class pays for itself
 
 ## The open classes, largest first (corpus at the tip)
 
-1. **255 `var`: Rust has deps, lil none.**  Mostly lambda captures whose deps Rust spells
-   `["??"]` — a placeholder Rust leaves in the final state (seen as `-> vector<integer>["??"]` on
-   a lambda's result in pass 2 too).  That is a Rust defect: do NOT mirror it.  It has NOT been
-   reported to the tester yet — report it first, with `fn main() { f = fn() -> vector<integer>
-   { [] }; println("{len(f())}"); }` as the repro (pass-2 `oracle: -> vector<integer>["??"]`).
+1. **255 `var`: Rust has deps, lil none.**  Two kinds:
+   - **~190 in plain functions and ~60 in lambdas name a real variable** lil's state lacks (e.g.
+     `bv = yv ?? …` reads `["yv"]` in Rust, `ref(Qh)["x"]`, `ref(In)["k"]`).  These are lil's
+     to port; not looked at yet.
+   - **68 lambda captures read `["??"]`: a Rust defect, reported to the tester (2026-12-14).**  A
+     capture copies the enclosing function's variable type with its dep NUMBERS unrenumbered:
+     `main`'s `e` is `text["_vector_1"]` (main's var 3), and the lambda's capture `e` reads dep 3,
+     which in the lambda is another variable (`text["a3"]` with eleven locals) or out of range
+     (`["??"]`).  Pass 2 clears it by the function's end.  Do NOT mirror it; wait for the
+     tester's ruling.
+   - Not a defect: a lambda's FINAL return shown `["??"]` in the gate's oracle dump
+     (`fn() -> vector<integer> { [] }`) is most likely the one-buffer marker
+     (`Deps::pointer_marker`, `data.rs`), which lil does not set there — lil's to port.
 2. **64 `var`: the same deps in another order.**  Not looked at.
 3. **58 + 46 `stmt-end`: `rewritten` (Rust) against `ref(S)?` / `ref(S)` (lil).**  A struct literal
    statement in Rust's first pass answers `Rewritten(...)` (built in place); lil answers the plain
