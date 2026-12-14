@@ -732,8 +732,7 @@ impl Run<'_> {
                 let offs = self.cascade_frees(r);
                 // `@FR-L-CapOwn` — a store is released ONCE.  The cascade frees each slot it
                 // names, so a store two of those slots hold — a capture that is a view of
-                // another capture's store, taken as an owner (loft#2523) — is freed once per
-                // slot.  Counted only where a slot names that one store: a slot that MAY hold
+                // another capture's store, taken as an owner — is freed once per slot.  Counted only where a slot names that one store: a slot that MAY hold
                 // several (a join) says nothing definite.
                 let mut sole: Vec<(SKey, Vec<i32>)> = Vec::new();
                 for (o, v) in m {
@@ -1158,7 +1157,7 @@ impl Run<'_> {
     /// A holder that outlives the frame — a parameter, the return buffer among them, or the
     /// variable handed back — keeps the references written into it: one naming a record whose
     /// store this frame ended on every path is read after its end by the caller
-    /// (`@FR-H-RefHome`, loft#2612).
+    /// (`@FR-H-RefHome`).
     fn leaving_points(&mut self, s: &State, answer: Option<u16>) {
         let holders: Vec<u16> = self.params.iter().copied().chain(answer).collect();
         for h in holders {
