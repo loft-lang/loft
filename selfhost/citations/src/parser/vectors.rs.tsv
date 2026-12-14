@@ -1,4 +1,4 @@
-uncarried	241
+uncarried	240
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_for.loft
