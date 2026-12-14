@@ -1,2 +1,4 @@
-uncarried	12
+uncarried	2
 port	selfhost/src/scope_rebind_place.loft
+registered	@FR-N-Shape	the port declines a nullable local, so it asks no nullability question (`admit`: the `lt is TyOptional` arm)
+registered	@PLN236	the port declines an update of the parameter `S { f: e, ..p }` (`object_ok`: a call whose first argument is the parameter, not a read, answers false)
