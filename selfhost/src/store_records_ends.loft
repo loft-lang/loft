@@ -141,7 +141,12 @@ pub fn use_points(r: Run, st: State, h: integer) {
   for sk in stores_of(pts) {
     info = info_of(st, sk);
     if sinfo_has(info, ST_ENDED) && !sinfo_has(info, ST_LIVE) {
-      add_finding(r, "use-after-end", skey_site(sk), "`{var_name(r, h)}` is read by a call after a record its reference names was freed");
+      detail = "`{var_name(r, h)}` is read by a call after a record its reference names was freed";
+      // The heap graphs follow no stored reference: they veto no such read (`Run::points_found`).
+      if !env_on("LOFT_RECORDS_VETO_POINT_READS") {
+        r.points_found += [Finding { kind: "use-after-end", site: skey_site(sk), detail: detail, line: r.line }];
+      }
+      add_finding(r, "use-after-end", skey_site(sk), detail);
     }
   }
 }

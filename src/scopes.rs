@@ -375,6 +375,11 @@ struct Scopes<'s> {
     /// is already gone, so such a base is not offered as a witness.  Conservative in the safe
     /// direction: declining keeps today's leak, never frees a store twice.
     multi_assigned: HashSet<u16>,
+    /// Variables a dependent's bind REGISTERED before their own first bind ran (`scan_set`'s
+    /// `@FR-O-Borrow` dep reservation: `__ncc_1["t"]`'s head null-init reserves `t`'s slot).
+    /// Registered is not bound: the variable's own first bind is still a FIRST bind, not the
+    /// reassignment `var_scope` alone would make it.  Taken out at that bind.
+    dep_reserved: HashSet<u16>,
     /// Per local: the frame temporaries its assignments bind it to a VIEW of — a literal's
     /// backing (`x = OpGetField(__vdb_N, …)`) or a call's buffer (`x = f(…, __ref_N)`).  Their
     /// stores are theirs to release (`scan_set`'s transition free declines on them).

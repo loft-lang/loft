@@ -1366,6 +1366,14 @@ pub(crate) fn run_tests(
                     break;
                 }
 
+                // @C106 — the `#c` arity gate runs between the parse and the scope pass, as on
+                // the program path (`main`): an over-ceiling binding is refused where it is
+                // declared whichever command loads the file.
+                loft::use_analysis::c_binding_call_unsupported(
+                    &p.data,
+                    &mut p.diagnostics,
+                    &abs_file,
+                );
                 // Scope analysis — wrap in catch_unwind so a panic here doesn't
                 // kill the entire runner (loft#985, loft#883).
                 let has_errors = p.diagnostics.level() >= loft::diagnostics::Level::Error;

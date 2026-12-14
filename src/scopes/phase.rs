@@ -228,6 +228,7 @@ pub(super) fn run_scan_phase(
         pending_join_witness: std::cell::Cell::new(u16::MAX),
         pending_extra_witnesses: std::cell::RefCell::new(Vec::new()),
         multi_assigned: multi_assigned_in(orig_code),
+        dep_reserved: HashSet::default(),
         view_temps: view_temps_in(orig_code, orig_vars, data),
         construction_temps: construction_temps_in(orig_code, orig_vars),
         pending_fkeep: None,

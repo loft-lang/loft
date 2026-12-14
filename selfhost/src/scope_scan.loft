@@ -167,6 +167,9 @@ pub struct Scopes {
   pub skipped_viewers: vector<integer>,
   pub value_hoists: vector<integer>,
   pub multi_assigned: vector<integer>,
+  // The variables a dependent's bind registered before their own first bind ran (`scan_set`'s
+  // `@FR-O-Borrow` dep reservation).  Registered is not bound: that bind is still a FIRST bind.
+  pub dep_reserved: vector<integer>,
   // `whole_value_hoists_in`: the `??` hoists that hold a whole local on some path.
   pub whole_value_hoists: vector<integer>,
   // The binding whose first assignment the `Set` being scanned is: a multi-assigned binding is

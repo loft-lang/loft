@@ -1302,8 +1302,11 @@ struct Run<'a> {
     /// collection, which a copy hands on (`Run::holder_root`).  Only a temporary bound to one
     /// collection, from the IR's own binds.
     elem_hosts: BTreeMap<u16, u16>,
-    /// `@FR-H-RefHome` — the findings of a reference leaving the frame (`leaving_points`).
-    /// The heap graphs follow no stored reference, so they veto none of them.
+    /// `@FR-H-RefHome` — the findings of a stored reference: one leaving the frame
+    /// (`leaving_points`) and one read through its holder after its record ended
+    /// (`use_points`).  The heap graphs follow no stored reference, so they veto none of them —
+    /// a read of the holder at that line is one they judge clean.  `LOFT_RECORDS_VETO_POINT_READS=1`
+    /// lets them veto the reads again.
     points_found: BTreeSet<Finding>,
     /// The `par` loops being read, innermost last: the iterated vector and the worker, from
     /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
@@ -1663,13 +1666,17 @@ impl Run<'_> {
             let info = info_of(st, k);
             if info.has(ENDED) && !info.has(LIVE) {
                 let name = self.var_name(h);
-                self.find(
-                    "use-after-end",
-                    k.site,
-                    format!(
-                        "`{name}` is read by a call after a record its reference names was freed"
-                    ),
+                let detail = format!(
+                    "`{name}` is read by a call after a record its reference names was freed"
                 );
+                if !crate::env_once!(std::env::var_os("LOFT_RECORDS_VETO_POINT_READS").is_some()) {
+                    self.points_found.insert(Finding {
+                        kind: "use-after-end",
+                        site: k.site,
+                        detail: detail.clone(),
+                    });
+                }
+                self.find("use-after-end", k.site, detail);
             }
         }
     }

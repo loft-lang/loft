@@ -438,6 +438,8 @@ impl Scopes<'_> {
             }
         }
         let v = *self.var_mapping.get(&ov).unwrap_or(&ov);
+        // `v`'s own FIRST bind, though a dependent's bind registered it already (`dep_reserved`).
+        let reserved_first = self.dep_reserved.remove(&v);
         if v != ov {
             self.split_binds.entry(v).or_insert((ov, 0)).1 += 1;
         }
@@ -534,7 +536,14 @@ impl Scopes<'_> {
         // else { a }; at = reset(at)`).  A projection arm is not written out: it would leave the
         // binding a VIEW for its later whole-value binds too, and `x = y` would alias `y`.
         // `LOFT_NO_MULTI_FIRST_WRITES_OUT=1` keeps the lift there.
-        let writes_out = (self.var_scope.contains_key(&v)
+        // A binding a dependent's bind registered ahead of its own (`dep_reserved`: a `??` on
+        // `t.next` reserves `t` from its temp's head null-init) is at its FIRST bind here, not
+        // a reassignment: the parser typed it a VIEW of its projection arms, and written out each
+        // arm bound that view where `@FR-B-Copy` owes a copy (`t = if c { h.node } else { h.alt
+        // }; h.node.p.x = 50` read 50).  `LOFT_NO_RESERVED_FIRST_LIFT=1` writes it out again.
+        let rebind = self.var_scope.contains_key(&v)
+            && !(reserved_first && crate::keys::reserved_first_lift());
+        let writes_out = (rebind
             || (self.multi_assigned.contains(&ov)
                 && !multi_first_writes_out_off()
                 && every_arm_tail_is_var(value))
@@ -1209,6 +1218,7 @@ impl Scopes<'_> {
             // `LOFT_POISON`.
             if !self.var_scope.contains_key(&d) && !function.was_loop_var(d) {
                 depend.push(d);
+                self.dep_reserved.insert(d);
                 self.put_scope(d);
                 self.var_order.push(d);
                 pending.extend(function.tp(d).depend());
