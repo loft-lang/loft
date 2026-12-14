@@ -148,7 +148,19 @@ impl Rows {
     }
 }
 
-impl Numbers<'_> {
+impl<'a> Numbers<'a> {
+    /// A mapping between numbers of one program, where a type row stays as it is.
+    pub(crate) fn plain(
+        def: &'a mut dyn FnMut(u32) -> u32,
+        db_type: &'a mut dyn FnMut(u16) -> u16,
+    ) -> Self {
+        Numbers {
+            def,
+            db_type,
+            rows: None,
+        }
+    }
+
     /// `u32::MAX` names no definition and stays as it is.
     fn def_nr(&mut self, n: &mut u32) {
         if *n != u32::MAX {
@@ -1109,8 +1121,8 @@ pub fn place(
         let mut unknown = None;
         map_definition(
             &mut stub,
-            &mut Numbers {
-                def: &mut |m: u32| {
+            &mut Numbers::plain(
+                &mut |m: u32| {
                     if m < header.own {
                         placed[m as usize]
                     } else if let Some(&t) = minted.get(&m) {
@@ -1123,9 +1135,8 @@ pub fn place(
                         })
                     }
                 },
-                db_type: &mut |_| u16::MAX,
-                rows: None,
-            },
+                &mut |_| u16::MAX,
+            ),
         );
         if let Some(key) = unknown {
             return Err(format!("no definition of {key}"));
@@ -1145,17 +1156,16 @@ pub fn place(
         let mut decl = data.definitions[d as usize].clone();
         map_definition(
             &mut decl,
-            &mut Numbers {
-                def: &mut |m: u32| {
+            &mut Numbers::plain(
+                &mut |m: u32| {
                     if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
                         minted[&(m & !TUPLE_MARK)]
                     } else {
                         m
                     }
                 },
-                db_type: &mut |t| t,
-                rows: None,
-            },
+                &mut |t| t,
+            ),
         );
         data.definitions[d as usize] = decl;
     }

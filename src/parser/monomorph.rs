@@ -306,7 +306,6 @@ impl Parser {
     /// `__typevar_T`, whose width is zero: a divide by zero at `integer` and a slide of the
     /// wrong width at `text` (loft#1536).  And a type BUILT over the variable (`vector<T>`)
     /// was registered with a row of its own at template parse, which is just as stale.
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn retarget_parametric_type_rows(
         &mut self,
         d_nr: u32,

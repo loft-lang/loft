@@ -1986,8 +1986,9 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   // its own, never through the record.)
   unit_variant = match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false } || (e.first_pass && el_types::struct_enum_def(el_types::base(x.tp)) >= 0 && e.p.nodes[init] is SName);
   plain = el_convert::plain_scalar(el_types::base(x.tp)) || plain_enum || unit_variant || (el_types::base(x.tp) is TyText && el_ir::unspan(x.code) is NdText);
+  // (`Var(0)` is the record `$` reads, which the construction site supplies.)
   slot = false;
-  for v in 0..len(vars.vars) {
+  for v in 1..len(vars.vars) {
     if el_ir::reads_var(x.code, v) {
       slot = true;
     }

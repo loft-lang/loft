@@ -8808,8 +8808,6 @@ impl Parser {
         }
     }
 
-    // <field> ::= { <field_limit> | 'not' 'null' | <field_default> | 'check' '(' <expr> ')' | <type-id> [ '[' ['-'] <field> { ',' ['-'] <field> } ']' ] } }
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     /// Parse one field of struct or variant `d_nr`.  Its default's own variables (the
     /// work-ref a variant default builds in) are numbered in a table of the field's own,
     /// where `Var(0)` stays the record `$` reads: a construction site re-homes them
@@ -8827,6 +8825,8 @@ impl Parser {
         self.vars = outer;
     }
 
+    // <field> ::= { <field_limit> | 'not' 'null' | <field_default> | 'check' '(' <expr> ')' | <type-id> [ '[' ['-'] <field> { ',' ['-'] <field> } ']' ] } }
+    #[expect(clippy::too_many_lines, reason = "inherited")]
     fn parse_field_in(&mut self, d_nr: u32, a_name: &String) {
         let mut a_type: Type = Type::Unknown(0);
         let mut defined = false;

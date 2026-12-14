@@ -269,17 +269,26 @@ fixpoint), the class of the result's ownership (`use_analysis.rs`).
   so the call-graph questions (`work_buffer::reaches`) are sound only when nothing it can
   reach is parsed.  A file used by a parsed file that uses it back is parsed.  And a file
   keeps one source on both passes (`Parser::use_add_file`), whichever name reached it.
-- **Measured on lil_elab** (`--check`, 38 libraries placed, the rest parsed for cycles or
-  for using a parsed file): 140 of 162 files declare what the whole parse declares.  The
+- **Measured on lil_elab** (`--check`, 39 libraries placed, the rest parsed for cycles or
+  for using a parsed file): 145 of 163 files declare what the whole parse declares.  The
   rest: 12 functions whose buffers differ in files parsed in both runs, decided by the order
-  the files are reached (README `Q12`); 4 type numbers in field defaults (B6); 4 closures whose
-  reference dependencies list one entry instead of two; `el_cell::n_value_of`; and the fill
-  hook `n___fill_El__cap_writes`, made only in the whole parse.
+  the files are reached (README `Q12`); 4 closures whose reference dependencies list one
+  entry instead of two; `el_cell::n_value_of`; and the fill hook `n___fill_El__loop_walks`,
+  made only in the whole parse.
 
 ### B6 — generics, defaults, constants (S each) — README `P3c`
 
 The bodies a user needs (`Q5`): a generic's body, a default's expression, a constant's value,
 in the header.  One cell each.
+
+- **A field default is numbered by nothing outside it.**  A placed file registers its declared
+  types first and their `vector<…>` types after; a parse interleaves them.  So the program
+  numbers every later type differently in the two runs.  A default's IR carries its type as
+  a plain `Int` (an `OpDatabase` row), and the header maps those rows by type key
+  (`headers::Rows`, read off each operator's `tp`/`*_tp` parameters by
+  `Data::type_row_args`, the predicate the monomorph uses too).  A default's own work-ref
+  sits in a table of the field's own, with `Var(0)` the record `$` reads
+  (`Parser::parse_field`).  Guard: `probes/ids/p5.loft`.
 
 ### B7 — files that use each other (M) — README `P3d`, `Q3`
 
@@ -356,7 +365,11 @@ writer and reader (`src/headers.rs`), the file keys (`FileKeys`), `runs_again`'s
 seed (`selfhost/src/el_buffers.loft`, README `Q11`), and placing a header at a `use`
 (`headers::place`, the tuples it makes), the API stamp (`headers::api_stamp`), and the
 work buffers a placed callee declares (`seed_placed_work_buffers`, `add_defaults` leaving
-them to Phase B, `Data::has_loft_body`).  Then the crossing pass: packages,
+them to Phase B, `Data::has_loft_body`).  The lil side refuses a call whose trailing hidden
+buffers Phase B now fills (`lib/audience_crystal/tests/03-crystal-incr.loft`:
+`crystal_segments_aged_tuned`).  A field default's table has its twin
+(`el_definitions::field_table`), but a default lowered into a function of its own
+(`__dflt_<S>_<f>`) numbers `__retbuf` first in lil and last in Rust.  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
 
 ## What each part buys, measured where it can be

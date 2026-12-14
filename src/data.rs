@@ -15442,22 +15442,12 @@ impl Data {
         names
     }
 
-    /// @FR-F-Surface — a `pub` item, or a forward-reference stub.  A stub is not an item and
-    /// has no `pub` of its own: it travels with the import so the importer's declaration can
-    /// adopt it (loft#801), and that declaration decides whether it is `pub`.  Its USER's
-    /// `pub` decided the trip before, so a private function naming the importer's type
-    /// above its declaration was refused where a `pub` one compiled (loft#1856).
-    /// @PLN249 B5 — is `d` a function whose body is loft code: no `#rust` template, and its
-    /// code here or, placed from a header, in its own file.  What a CALLER asks of a callee
-    /// (`@FR-R-WorkBuffer`'s result clause, `loft_callee_admits`): it answers the same whether
-    /// the callee was parsed or placed.  A pass that rewrites `d`'s own body asks whether
-    /// the code is here instead.
-    #[must_use]
     /// Which arguments of each operator carry a database type row, read off the operator's
     /// declaration: a parameter named `tp` or `*_tp`, the source `dispatch_call` fills them
     /// from.  `OpCopyRecord`'s also carries flag bits beside the row
     /// ([`crate::keys::COPY_TP_MASK`]).  A row in the IR is a plain `Int`, so a pass that
     /// renumbers types (a monomorph, a header) finds the rows here.
+    #[must_use]
     pub fn type_row_args(&self) -> std::collections::HashMap<u32, Vec<usize>> {
         let mut rows = std::collections::HashMap::new();
         for (i, def) in self.definitions.iter().enumerate() {
@@ -15478,6 +15468,17 @@ impl Data {
         rows
     }
 
+    /// @FR-F-Surface — a `pub` item, or a forward-reference stub.  A stub is not an item and
+    /// has no `pub` of its own: it travels with the import so the importer's declaration can
+    /// adopt it (loft#801), and that declaration decides whether it is `pub`.  Its USER's
+    /// `pub` decided the trip before, so a private function naming the importer's type
+    /// above its declaration was refused where a `pub` one compiled (loft#1856).
+    /// @PLN249 B5 — is `d` a function whose body is loft code: no `#rust` template, and its
+    /// code here or, placed from a header, in its own file.  What a CALLER asks of a callee
+    /// (`@FR-R-WorkBuffer`'s result clause, `loft_callee_admits`): it answers the same whether
+    /// the callee was parsed or placed.  A pass that rewrites `d`'s own body asks whether
+    /// the code is here instead.
+    #[must_use]
     pub fn has_loft_body(&self, d: u32) -> bool {
         let def = self.def(d);
         def.def_type() == DefType::Function
