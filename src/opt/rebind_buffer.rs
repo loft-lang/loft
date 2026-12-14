@@ -111,9 +111,25 @@ fn chosen(code: &Value, data: &Data, d_nr: u32, function: &Function) -> HashSet<
         }
         let rb = crate::bind_lowering::re_bind(data, d_nr, function, *v, value);
         if !matches!(rb.free, DisplacedFree::Pre { .. }) || rb.buffer_witness != Some(w) {
+            let facts: Vec<&str> = [
+                (rb.rhs_reads_v, "reads"),
+                (rb.nullable_local, "nullable"),
+                (rb.rhs_may_alias_v, "may-alias"),
+                (rb.witnessed, "witnessed"),
+                (rb.rhs_is_new_record, "new-record"),
+                (rb.buffer_witness == Some(w), "buffer-witness"),
+            ]
+            .into_iter()
+            .filter_map(|(on, name)| on.then_some(name))
+            .collect();
             return why(&format!(
-                "no free first witnessed by the buffer ({:?})",
-                rb.free
+                "no free first witnessed by the buffer ({}; {})",
+                match rb.free {
+                    DisplacedFree::None => "none",
+                    DisplacedFree::Stash => "stash",
+                    DisplacedFree::Pre { .. } => "pre",
+                },
+                facts.join(" ")
             ));
         }
         let after = substituted(value, at, *v);

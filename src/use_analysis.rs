@@ -4796,13 +4796,23 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
 /// the fact: it finds the buffer by the attribute's name (so a result local renamed onto it
 /// counts), follows an exit through a local or a chain call, and admits a mint without the null
 /// guard only where no generator frame holds the store (`@FR-G-Arg-Rebind`) (@PLN239 P3 S5).
-/// `LOFT_NO_S1_STASH=1` answers no.
+/// `LOFT_NO_S1_STASH=1` answers no; `LOFT_TRACE_ANSWERS=1` names each callee that does not,
+/// with the reason.
 #[must_use]
 pub fn answers_its_buffer(data: &Data, fn_nr: u32) -> bool {
     if crate::keys::env_set("LOFT_NO_S1_STASH") {
         return false;
     }
-    crate::opt::buffer_guards::answers_live_buffer(data, fn_nr, &mut Vec::new())
+    let verdict = crate::opt::buffer_guards::live_buffer_reason(data, fn_nr);
+    if let Err(why) = verdict
+        && crate::keys::env_set("LOFT_TRACE_ANSWERS")
+    {
+        crate::loft_eprintln!(
+            "[answers] {} does not answer its buffer: {why}",
+            data.def(fn_nr).name()
+        );
+    }
+    verdict.is_ok()
 }
 
 /// Is `x`, an exit's value, a visible parameter the body never writes, a projection of one, or

@@ -167,6 +167,13 @@ pub(crate) fn answers_live_buffer(data: &Data, d: u32, active: &mut Vec<u32>) ->
     live_buffer_verdict(data, d, active, false).is_ok()
 }
 
+/// [`answers_live_buffer`] with the reason it answers no: `cycle`, `no body`, `no buffer`,
+/// `written`, `freed`, `unguarded mint`, `no exit`, `rebound` or `an exit answers another
+/// store`.
+pub(crate) fn live_buffer_reason(data: &Data, d: u32) -> Result<(), &'static str> {
+    live_buffer_verdict(data, d, &mut Vec::new(), false)
+}
+
 /// The frees of `buf` under `if OpDistinctStore(buf, w)`, `w = OpRefAlias(buf)` bound once:
 /// the rebound-parameter release, which runs only once the buffer names another store — over
 /// a live buffer [`live_buffer_verdict`] rules that out, so these frees never run there.
