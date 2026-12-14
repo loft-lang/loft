@@ -633,14 +633,31 @@ impl Run<'_> {
             // `(G-Own)` — a yield whose type hands over gives the consumer the stores its value
             // names, and the generator forgets the temps that held them
             // (`coroutine_layout::yield_handed_temps`, the one home both code generators read).
+            // A fn value hands over the closure record it holds, as `yield_handed_temps` reads
+            // it: a lambda the yield writes in place forgets its record and the copies of its
+            // captures, and any other fn value's record stays the generator's while the consumer
+            // releases it too (loft#2909).
             Value::Yield(y)
                 if matches!(self.data.def(self.d_nr).returned().base(),
-                    crate::data::Type::Iterator(inner, ..)
-                        if crate::coroutine_layout::yield_handed_over(inner)) =>
+                crate::data::Type::Iterator(inner, ..)
+                    if crate::coroutine_layout::yield_handed_over(inner)
+                        || (matches!(inner.base(), crate::data::Type::Function(..))
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_RECORDS_NO_FN_YIELD").is_some()
+                            ))) =>
             {
-                let (mut s, value) = self.eval(y, st)?;
+                let (mut s, mut value) = self.eval(y, st)?;
+                let handed = crate::coroutine_layout::yield_handed_temps(self.data, self.d_nr, y);
+                if matches!(y.unspan(), Value::Call(..))
+                    && matches!(self.data.def(self.d_nr).returned().base(),
+                        crate::data::Type::Iterator(inner, ..)
+                            if matches!(inner.base(), crate::data::Type::Function(..)))
+                {
+                    self.fn_yield_stores(&s, &mut value, &handed);
+                }
                 Self::hand_on(&mut s, &value);
-                for w in crate::coroutine_layout::yield_handed_temps(self.data, self.d_nr, y) {
+                self.shapes_forget(&mut s, &handed);
+                for w in handed {
                     s.vars.remove(&w);
                     super::pairs::forget_var(&mut s, w);
                     for info in s.stores.values_mut() {
@@ -2535,6 +2552,40 @@ fn reset_copies_fresh() -> bool {
 }
 
 impl Run<'_> {
+    /// `(G-Own)` — what a yielded CALL of fn type hands the consumer: the closure record it
+    /// answers, never a store a plain local holds.  Its answer names the stores the callee
+    /// borrows (`mk(v, i)` names `v`'s), but the lambda captured a copy, so `v` stays the
+    /// generator's.  A store kept is one no variable holds, or one held by a fn value, a
+    /// closure record, a tuple, or a temp the yield hands over (`yield_handed_temps`); a store
+    /// held by another local is dropped from the value, which can only leave an end the
+    /// generator's own, never hand one over it does not own.  Any other fn value hands over
+    /// all it names: a local's closure record is the generator's, which is the defect a
+    /// handed-over end then shows (loft#2909).
+    fn fn_yield_stores(&self, st: &State, value: &mut Val, handed: &[u16]) {
+        let vars = &self.data.def(self.d_nr).variables;
+        let kept_by_other = |k: SKey| {
+            st.vars.iter().any(|(x, p)| {
+                p.contains(&Pt::Store(k))
+                    && !handed.contains(x)
+                    && match vars.tp(*x).base() {
+                        crate::data::Type::Function(..) | crate::data::Type::Tuple(..) => false,
+                        crate::data::Type::Reference(r, _) => {
+                            !self.data.def(*r).label().starts_with("__closure_")
+                        }
+                        _ => true,
+                    }
+            })
+        };
+        let drop: Vec<SKey> = Self::stores_of(&value.pts)
+            .into_iter()
+            .filter(|k| kept_by_other(*k))
+            .collect();
+        for k in drop {
+            value.pts.remove(&Pt::Store(k));
+            value.corr.remove(&k);
+        }
+    }
+
     /// Does this generator yield a value that names no store (a number, a boolean, a
     /// character)?  Its consumer gets a copy, so the frame's stores stay as they were.
     fn scalar_yield(&self) -> bool {

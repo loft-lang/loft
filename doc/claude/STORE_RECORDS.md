@@ -106,7 +106,12 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   through, so a store it ends twice is a finding at the yield, and the heap graphs, which
   follow no such stop, do not veto it.  A yield of a number, a boolean or a character hands the
   consumer a copy and leaves the frame's stores as they were, so it keeps the function
-  precise; any other yield still does not (`LOFT_RECORDS_NO_SCALAR_YIELD=1`,
+  precise.  A yield of a fn value hands the consumer the closure record it names and forgets
+  the temps a lambda written at the yield built (`yield_handed_temps`), as a record's yield does
+  (a call's answer hands over its closure record, not the stores of the locals it borrowed:
+  `fn_yield_stores`), so a fn value whose record the frame keeps and releases is ended twice
+  (`LOFT_NO_YIELD_FN_REFUSE=1` lifts the refusal that prevents it).  Any other yield still makes
+  the function imprecise (`LOFT_RECORDS_NO_SCALAR_YIELD=1`, `LOFT_RECORDS_NO_FN_YIELD=1`,
   `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
   handed is held by it (`(G-Hold)`): its free there is the release of that hold, never a
   wrong end of the caller's store, and the stop leaves it to that cascade.
@@ -867,6 +872,13 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     a reference the frame writes into a holder (`a.next = b`), not one a callee writes into
     its result or an argument.  Owed: that link in a callee's summary, read at the call, and
     `@catches:` on the cell reading CAUGHT.
+  - *A closure handed to a generator that yields its parameter* (loft#2909) — cure switch
+    `LOFT_NO_YIELD_FN_REFUSE=1` (the refusal at the argument, `closure_flow`).  The cell
+    `G-Own/2909-a-fn-value-holding-a-kept-closure-is-not-yielded` reads CAUGHT through its
+    other shapes, but the parameter shape alone (`fn gen(p: fn() -> integer) -> iterator<…> {
+    yield p; }`, called with a capturing lambda) reads **MISS** (uaf): an advance answers a
+    fresh store, and no summary says that a generator's yield hands over what parameter *i*
+    names.  Owed: that summary, read at the advance as the caller's argument store handed on.
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
     `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the

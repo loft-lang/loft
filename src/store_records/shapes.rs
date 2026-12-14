@@ -1118,6 +1118,22 @@ impl Run<'_> {
         });
     }
 
+    /// `(G-Own)` — a yield handed the temps `handed` to the consumer
+    /// (`coroutine_layout::yield_handed_temps`): the graphs forget them as the records do, so
+    /// a later free of one of their names ends nothing the frame still holds.
+    pub(super) fn shapes_forget(&mut self, st: &mut State, handed: &[u16]) {
+        if !st.shapes.active() || handed.is_empty() {
+            return;
+        }
+        self.shapes_map(st, |_, mut g| {
+            for v in handed {
+                g.names.remove(v);
+                g.holds.remove(v);
+            }
+            vec![g]
+        });
+    }
+
     /// Before an `OpFreeRef(x)` the records run: the parameters they say `x` may name.
     pub(super) fn shapes_pre_free(&mut self, st: &State, d: u32, args: &[Value]) {
         if !st.shapes.active() || self.op_name(d) != "OpFreeRef" {
