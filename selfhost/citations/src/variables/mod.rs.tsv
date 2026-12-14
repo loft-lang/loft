@@ -1,4 +1,4 @@
-uncarried	105
+uncarried	83
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/ir.loft
@@ -14,3 +14,14 @@ port	selfhost/src/scope_fn.loft
 port	selfhost/src/scope_literal_host.loft
 port	selfhost/src/scope_move_elide.loft
 port	selfhost/src/scope_tuple_members.loft
+registered	@FR-I-For	The port records a loop source's places and raises the written-source notice in the expression pass, not in its variable table.	selfhost/src/el_ex_base.loft
+registered	@FR-I-Cursor	The port steps a cursor a `for` walks in its loop lowering, not in its variable table.	selfhost/src/el_ex_loop.loft
+registered	@FR-I-Remove	The port answers `x#remove` in its loop-attribute module, not in its variable table.	selfhost/src/el_ex_iter_attr.loft
+registered	@FR-I-LoopWord	The port refuses a write to a loop word in its diagnostics pass; it keeps no mark on the local.	selfhost/src/el_diag.loft
+registered	loft#998	The port finds the loop `x#break` names where it lowers the loop attribute, not in its variable table.	selfhost/src/el_ex_null.loft
+registered	@F100	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Empty/2676-a-write-before-a-loop-is-read-when-the-body-runs-zero-times.loft shows it
+registered	loft#2676	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Empty/2676-a-write-before-a-loop-is-read-when-the-body-runs-zero-times.loft shows it
+registered	loft#1078	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	tests/scripts	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	tests/testing.rs	Accessors kept for the Rust integration tests; the port's tests read its own tables.
+registered	tests/frontend_counts.rs	The guard counts the Rust front end's allocations; the port's front end has no such census.
