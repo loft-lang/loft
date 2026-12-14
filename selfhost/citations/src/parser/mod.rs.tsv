@@ -1,4 +1,4 @@
-uncarried	72
+uncarried	53
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_call.loft
@@ -84,3 +84,20 @@ registered	loft#2673	A return copied into a buffer its source may be is tested i
 registered	@FR-R-LiteralWalk	A `for` over a short scalar literal is walked through its temps in the port's `literal_walk`.	selfhost/src/el_ex_for.loft
 registered	@PLN35	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/P-Rule/a-sub-rule-reads-between-fixed-elements.loft shows it
 registered	@FR-P-Rule	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/P-Rule/a-sub-rule-reads-between-fixed-elements.loft shows it
+registered	@PLN217	The standard library's own definitions keep their machine width under the 32-bit regime in the port's type resolution, which cites the plan.	selfhost/src/el_types.loft
+registered	loft#1086	The port elaborates a parameter default on both passes (`param_default`), so no default keeps pass 1's reading of a name declared below it.
+registered	loft#1170	The port elaborates a parameter default on both passes (`param_default`), so no default keeps pass 1's reading of a callee declared below it.
+registered	loft#1072	A fn-ref field's write is recorded at the port's field-place write, beside the issue.	selfhost/src/el_ex_object.loft
+registered	@FR-T-Chk	The expected type of a body's tail and a call's argument is the port's expression elaboration.	selfhost/src/el_expressions.loft
+registered	@FR-T-Chk-Vec	A vector result reaching a tail `if`'s arms is the port's expression elaboration.	selfhost/src/el_expressions.loft
+registered	formal/types.md	The port's one expected-type channel is the variable table's `expect`.	selfhost/src/el_vars.loft
+registered	@FR-Disp-Hint	The port gives a short lambda no hint where the call names several definitions, and `lambda_expr` refuses it ("a short lambda (`|…|`) with no `fn(…)` its position expects").	selfhost/src/el_dispatch.loft
+registered	loft#1236	A capture reaching a grandparent's local is filled from the frame that holds it in the port's closure module, beside the issue.	selfhost/src/el_ex_closure.loft
+registered	loft#1606	A closure record's shared vector captures are walked by the port's drop cascade (`cascade_shared_vectors`), beside the issue.	selfhost/src/el_drop.loft
+registered	@FR-L-CapScalar	A value-struct capture held inline or shared is the port's `capture_storage`.	selfhost/src/el_ex_closure.loft
+registered	@FR-L-CapTuple	Two members of a tuple literal sharing one capture are refused in the port's tuple module.	selfhost/src/el_ex_tuple.loft
+registered	@FR-L-CapFields	A second closure field over a shared capture is refused at the port's struct-literal fields.	selfhost/src/el_ex_object.loft
+registered	loft#1862	A keyed rebind asking the closure records built over a local is the port's `rebound_capture_slots`, beside the issue.	selfhost/src/scope_capture_builds.loft
+registered	@FR-L-CapRebind	A keyed rebind asking the closure records built over a local is the port's `rebound_capture_slots`.	selfhost/src/scope_capture_builds.loft
+registered	@FR-H-RefHome	A local collection a stored reference names is emptied in place when reassigned in the port's assignment.	selfhost/src/el_ex_assign.loft
+registered	@FR-H-Removed	A local collection a stored reference names is emptied in place when reassigned in the port's assignment, so the reference reads null.	selfhost/src/el_ex_assign.loft

@@ -1688,7 +1688,7 @@ pub struct Parser {
     /// ([`Parser::next_lambda_name`]).  The same names come out of both passes because each
     /// function's body is parsed in the same token order on both.
     pub lambda_counters: HashMap<String, u32>,
-    /// The single **expected type** — the `⇐` checking mode (formal `(T-Chk)`) pushed into
+    /// The single **expected type** — the `⇐` checking mode (`@FR-T-Chk`) pushed into
     /// the value currently being parsed, where the operand's own `var_tp` does not already
     /// carry it (a call argument, a function return-body tail, an `f#read` RHS).  Set before
     /// the value is parsed and reset to `Type::Unknown(0)` after.  There is ONE channel, not
@@ -1696,7 +1696,7 @@ pub struct Parser {
     /// - a `Type::Function` → short-form lambda (`|x| {…}`) parameter inference ([`Self::lambda_hint`]);
     /// - an enum type → a bare value-position variant (`f(Red)`) resolves against it ([`Self::enum_hint`]);
     /// - a `Type::Vector` of a concrete element type → a bare literal (`[10,255,20]`, `[1, 2]`,
-    ///   `[North, South]`) is checked element by element against it (`(T-Chk-Vec)`,
+    ///   `[North, South]`) is checked element by element against it (`@FR-T-Chk-Vec`,
     ///   [`Self::vector_hint`]);
     /// - any type → an `f#read` infers its byte width from it ([`Self::read_target_type`]).
     ///
@@ -1817,10 +1817,10 @@ pub struct Parser {
     /// (`"T"` for `fn f<T: …>`) and the placeholder definition it binds; empty outside a
     /// generic function.
     ///
-    /// `formal/interfaces.md` `(G-Gen)`: a generic header *introduces* its variables, so the
+    /// `@FR-G-Gen`: a generic header *introduces* its variables, so the
     /// binding is per-header.  Two functions that both write `T` name two different
     /// variables, and `parse_type` therefore resolves a spelling against THIS header before
-    /// it asks the global definition table (loft#1300, loft#1301) —
+    /// it asks the global definition table —
     /// [`Self::def_nr_in_scope`].  @PLN25 E2 reads it too: a `vector<T>` over a header's
     /// variable stays dense, since nullability is decided by whatever the instantiation
     /// binds.  Reset per function.
