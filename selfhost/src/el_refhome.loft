@@ -575,7 +575,7 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
       } else if nm == "OpReplaceKeyed" && len(args) == 3 {
         walk_copy(e, w, args[0]!, args[1]!);
       } else if !starts_with(nm, "Op") {
-        walk_call(e, w, def_nr, args);
+        // The return buffer's value begins at the call, before what the call writes into it.
         f = el::def(e, w.d_nr).variables;
         for a in args {
           match el_ir::unspan(a) {
@@ -587,6 +587,7 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
             _ => {}
           }
         }
+        walk_call(e, w, def_nr, args);
       }
       return;
     },
@@ -629,8 +630,15 @@ fn holder_block_life(w: RefWalk, f: ir::Function, h: integer) -> vector<integer>
   }
   best: vector<integer>? = null;
   for v in vars {
-    if w.has_first[v]! {
-      fp = w.first_set[v]!;
+    // A return buffer holds until the next call refills it (`Walk::holder_life`).
+    fp0: vector<integer>? = null;
+    if starts_with(own::var_label(f, v), "__ref") {
+      fp0 = home_life(w, f, v);
+    } else if w.has_first[v]! {
+      fp0 = w.first_set[v]!;
+    }
+    if fp0 != null {
+      fp = fp0!;
       if best == null || len(fp) < len(best!) {
         best = fp;
       }
@@ -1078,7 +1086,30 @@ fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
   if !caller && lp == null {
     return;
   }
-  for a in args[0..len(args) - 1] {
+  last = len(args) - 1;
+  for a in args[0..last] {
+    // The callee copies what the argument carries into its return (`fn cp(h: H) -> H { k =
+    // h; k }`): the buffer holds the argument's holds, as a copy here would.
+    if carries_into(e, callee, a#index, last, 0) {
+      src = value_home(e, f, a);
+      if src >= 0 && src != buf {
+        cs: vector<RefHold> = [];
+        for h0 in holds_of(w, f, src) {
+          hm = h0;
+          hm.at_var = -1;
+          hm.at_off = 0;
+          cs += [hm];
+        }
+        if len(cs) > 0 {
+          w.cur_site = -1;
+          w.cur_lit = false;
+          walk_carry(e, w, buf, caller, lp ?? [], cs);
+          if w.refused {
+            return;
+          }
+        }
+      }
+    }
     if links_param(e, callee, a#index, 0) {
       home = value_home(e, f, a);
       if home >= 0 {

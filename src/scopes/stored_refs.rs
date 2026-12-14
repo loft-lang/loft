@@ -943,10 +943,9 @@ impl Walk<'_> {
                     }
                     "OpReplaceKeyed" if args.len() == 3 => self.copy(&args[0], &args[1], line),
                     _ if !name.starts_with("Op") => {
-                        self.call_writes(*d, args);
-                        self.call(*d, args, line);
                         // The callee fills the return buffer it is handed: the buffer's value
-                        // begins at the call, once per pass in a loop.
+                        // begins at the call, once per pass in a loop — before what the call
+                        // writes into it, which a later assignment would otherwise forget.
                         for a in args {
                             if let Value::Var(w) = a.unspan()
                                 && self.function.label(*w).starts_with("__ref")
@@ -954,6 +953,8 @@ impl Walk<'_> {
                                 self.assigned(*w);
                             }
                         }
+                        self.call_writes(*d, args);
+                        self.call(*d, args, line);
                     }
                     _ => {}
                 }
@@ -1406,15 +1407,23 @@ impl Walk<'_> {
     }
 
     /// How long the holder rooted at `h` lasts: as long as the outermost variable it is part
-    /// of, or past this frame when that is a parameter.
+    /// of, or past this frame when that is a parameter.  A return buffer is the exception: it
+    /// holds what the call that fills it wrote until the next call refills it — one pass of the
+    /// innermost loop around that call, as [`Self::home_life`] answers for a temporary — and a
+    /// copy of it into a longer-lived place is judged where it is copied.
     fn holder_life(&self, h: u16) -> Option<Life> {
         match self.chain(h) {
             Err(p) => Some(Life::Caller(p)),
             Ok(vars) => vars
                 .iter()
-                .filter_map(|v| self.first_set.get(v))
-                .min_by_key(|p| p.len())
-                .cloned()
+                .filter_map(|&v| {
+                    if self.function.label(v).starts_with("__ref") {
+                        self.home_life(v)
+                    } else {
+                        self.first_set.get(&v).cloned()
+                    }
+                })
+                .min_by_key(Vec::len)
                 .map(Life::Block),
         }
     }

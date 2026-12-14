@@ -307,10 +307,17 @@ impl Run<'_> {
                 // holds the references `h` does (loft#2907).
                 let carried_from: Vec<u16> = match val.unspan() {
                     Value::Var(src) => vec![*src],
+                    // An answer that is the argument's store on some paths — the buffer a
+                    // callee fills (`fn cp(h: H) -> H { k = h; k }`) among them — holds what
+                    // the call copied into that argument.
                     Value::Call(c, a) => match self.summaries.get(c) {
-                        Some(Summary::Arg(i)) => {
+                        Some(Summary::Arg(i) | Summary::Buf(i) | Summary::Join(i)) => {
                             self.holder_root(a.get(*i as usize)).into_iter().collect()
                         }
+                        Some(Summary::BufArg(i, j)) => [i, j]
+                            .into_iter()
+                            .filter_map(|i| self.holder_root(a.get(*i as usize)))
+                            .collect(),
                         Some(Summary::Args(m)) => (0..32u16)
                             .filter(|i| m & (1 << i) != 0)
                             .filter_map(|i| self.holder_root(a.get(i as usize)))
