@@ -944,7 +944,8 @@ pub fn element_of_path(e: el::El, n: ir::Node) -> boolean {
 }
 
 // `Parser::reads_a_capture_whole` (loft#1489): `OpGetDbRef(__closure, off)` reading a capture's
-// pointer slot directly off the lambda's closure record.
+// pointer slot directly off the lambda's closure record: the captured collection a write lands
+// in, as `@PLN93` made a captured collection an append target.
 pub fn reads_a_capture_whole(e: el::El, code: ir::Node) -> boolean {
   e.closure_var >= 0 && match el_ir::unspan(code) {
     NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var },

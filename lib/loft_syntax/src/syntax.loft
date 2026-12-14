@@ -7,6 +7,7 @@
 // back (`@FR-P-Atomic`).  The tree holds syntax only: what a name MEANS (a type, a variant, a
 // binding, a constant) is the elaboration's to decide, as the Rust parser decides it from its
 // definition tables.  The productions and the Rust function each one ports: 1a-grammar.md.
+// The loop jumps — `break` with its value, `continue`, and their `??` forms — are `@F31`.
 use lex::*;
 
 // A syntax node.  `at` is the index of its first token.  A child is an index into `nodes`;
@@ -136,7 +137,8 @@ pub enum Syn {
 // `pos` the position, `farthest` the deepest position any rule reached — where a parse error
 // points.  `>>` and `>=` arrive split into two tokens, so a type's closing angle is always one
 // token (`prepare`).  `head` is set while a control head (`if` / `while` condition, `for`
-// source, `match` subject) is parsed: a `{` there opens the body, not a struct literal.
+// source, `match` subject) is parsed: a `{` there opens the body, not a struct literal
+// (loft#986).
 pub struct Syntax {
   pub src: vector<Tok>,
   pub pos: integer,

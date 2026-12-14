@@ -44,7 +44,8 @@ use el_vp_census;
 
 // `Parser::note_key_field_write`: a write to a key field through a local that views an element
 // of a keyed collection would leave the element under the wrong key, so the local stops viewing
-// it — it is made independent of the collection (the write then reaches a copy).
+// it — it is made independent of the collection (the write then reaches a copy).  This is the
+// key-write question `@PLN130` F4 asks of an element view.
 pub fn note_key_write(e: el::El, vars: el_vars::Vars, place: ir::Node) {
   match el_ir::unspan(place) {
     NdCall { args } => {
@@ -1059,7 +1060,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // peels the read's `?`), a `null` into a field as `τ`'s null.  A nullable value
   // (`@FR-N-Store`'s question) and any other nullable place stay refused.
   // `towards_set_hash_remove`: `c[key] = null` on a keyed local removes the record under the key —
-  // `OpHashRemove(c, <the place's read>, tp)`.  A keyed FIELD may share its records with linked
+  // `OpHashRemove(c, <the place's read>, tp)`, as `@FR-Col-Remove` makes a null under a key.  A keyed FIELD may share its records with linked
   // siblings (`keyed_group_remove`, every sibling unlinked first): refused by name.
   if op == "=" && x.tp is TyNull && calls(e, el_ir::unspan(p.code), "OpGetRecord") {
     gr = el_ir::unspan(p.code);
@@ -1478,7 +1479,8 @@ pub fn vec_lit_len(e: el::El, n: integer) -> integer {
 
 // `Parser::lift_index_temps`: the chain with each effectful `OpGetVector` index read from an
 // `__index_N` set ahead in `vars.place_setup`, in source order; null where an effect stands
-// anywhere else (the chain's root, a keyed lookup's key).
+// anywhere else (the chain's root, a keyed lookup's key).  Read once, an effectful index cannot
+// address one element for the read and another for the write (loft#1825).
 fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::Node? {
   match chain {
     NdSpan { pos, inner } => {
@@ -1830,7 +1832,8 @@ pub fn use_place_root(e: el::El, n: ir::Node) -> integer {
 // place — it reads the place's root, or is a local viewing it, or a call whose result borrows a
 // parameter — is copied into a `__ref_p2_N` of its own before the write releases the place.  A
 // call's answer bound to a local is that copy; any other source is read once into a view, and an
-// absent one stays absent.
+// absent one stays absent.  A source that IS the place, or a projection inside it, is what
+// `@FR-H-CopySelf` copies first.
 pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer) -> ir::Node {
   root = use_place_root(e, place);
   if root < 0 {
@@ -3122,7 +3125,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     return ex(ir::NdNull, ir::TyVoid);
   }
   // The composed value takes the slot's range (`guard_compound_range`): a link steps the slot
-  // it names (`linked_store_target`).
+  // it names (`linked_store_target`, loft#1604).
   code = r.code;
   if !e.first_pass {
     slot = match vt { TyRefVar { inner } => inner, _ => vt };
