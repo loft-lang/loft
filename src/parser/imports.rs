@@ -861,6 +861,12 @@ impl Parser {
     /// Place library `id`, read from `f`, from its header in `dir`: first each library it
     /// uses that the program has not loaded, then the file.  `placing` holds the files on the
     /// way here, so a file that reaches itself again is refused (README `Q3`).
+    ///
+    /// A placed file uses placed files only: one that uses a file the program parsed is
+    /// parsed too.  A placed function has no body to follow, and the call-graph questions
+    /// (`work_buffer::reaches`: can this callee come back here?) are sound only because no
+    /// placed function can reach a parsed one; a file parsed for a cycle (`el_ex_null`) that
+    /// uses a file using it back (`el_ex_name`) would otherwise place the other half.
     #[cfg(feature = "mmap")]
     fn place_file(
         &mut self,
@@ -888,11 +894,17 @@ impl Parser {
         }
         let path = crate::headers::header_path(dir, f, id);
         let header = crate::headers::fresh(&path, f)?;
-        placing.push(canonical);
+        placing.push(canonical.clone());
         for (lib, file) in &header.uses {
             if self.source_loaded_from(file).is_none() {
                 self.place_file(dir, lib, file, placing)
                     .map_err(|e| format!("uses {lib}: {e}"))?;
+            } else if !self
+                .placed_files
+                .contains(&crate::file_access::plain_canonical_str(file))
+            {
+                placing.pop();
+                return Err(format!("uses {lib}, which this program parses"));
             }
         }
         placing.pop();
@@ -910,6 +922,7 @@ impl Parser {
             id,
             &used,
         )?;
+        self.placed_files.insert(canonical);
         self.record_use_path(id, f);
         if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
             eprintln!("[headers] {id} placed from {path}");
@@ -927,6 +940,17 @@ impl Parser {
 
     pub(super) fn record_use_path(&mut self, id: &str, f: &str) {
         let canonical = crate::file_access::plain_canonical_str(f);
+        if self.headers_dir.is_some() && std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+            eprintln!(
+                "[headers] {id} loaded on pass {}: {}",
+                if self.first_pass { 1 } else { 2 },
+                if self.placed_files.contains(&canonical) {
+                    "placed"
+                } else {
+                    "parsed"
+                }
+            );
+        }
         self.use_paths.insert(id.to_string(), canonical);
     }
 

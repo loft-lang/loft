@@ -961,6 +961,9 @@ pub struct Parser {
     /// package the author did not write.  Keeping the path is what lets the clash be
     /// reported as a clash, naming both files.
     use_paths: std::collections::HashMap<String, String>,
+    /// @PLN249 — the files placed from their headers (canonical paths): a file placed must
+    /// use placed files only (`place_file`).
+    placed_files: std::collections::HashSet<String>,
     /// loft#968 — packages already reported as resolved-but-undeclared, so one `use`
     /// speaks once.  Deliberately NOT carried by [`Self::seed_from`]: it is a parse-time
     /// side map driving a diagnostic the base parse has already emitted.  Gated with its
@@ -2736,6 +2739,7 @@ impl Parser {
             auto_use_scan_cache: std::collections::HashMap::new(),
             pkg_dep_cache: std::collections::HashMap::new(),
             use_paths: std::collections::HashMap::new(),
+            placed_files: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
             undeclared_reported: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
