@@ -714,7 +714,8 @@ pub fn create_stack(self: state::State) {
   self.put_stack_dbref(state::DbRef { store_nr: self.stk, rec: 1, pos: 8 + self.stack_pos - pos });
 }
 
-// `State::get_stack_fn_ref`: a function reference read through a `&fn(…)` link — the link
+// `State::get_stack_fn_ref`: a function reference read through a `&fn(…)` link (`@FR-B-Ref-Intro`:
+// `&τ` for every τ) — the link
 // popped, the 20 bytes it names in the stack pushed in a 24-byte step.
 pub fn get_stack_fn_ref(self: state::State) {
   r = self.get_stack_dbref();

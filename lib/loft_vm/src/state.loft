@@ -895,7 +895,7 @@ pub fn reserve_frame(self: State, size: integer) {
 // argument and a value on the stack a 16-byte view (`Str`). ───────────────────────────────
 
 // `State::string_from_code`: a constant text — its length byte, then its bytes — read from the
-// code and pushed as a view of them.
+// code and pushed as a view of them, the stack grown first as for every push (loft#1706).
 pub fn string_from_code(self: State) {
   n = self.code_u8();
   self.ensure_stack(16);
@@ -1959,7 +1959,7 @@ pub fn put_fn_ref(self: State, pos: integer) {
 }
 
 // `State::text_walk_step`: one step of a walk over a text's characters, on the frame slots
-// its operands name.
+// its operands name — the walk `@FR-R-CharWalk` matches, fused into one op.
 pub fn text_walk_step(self: State) {
   c = self.code_u16();
   index = self.code_u16();
@@ -3406,7 +3406,7 @@ pub fn length_character(self: State) {
 }
 
 // `State::get_slot_ref`: the reference a slot cell at field `fld` of the record on top names,
-// in its place.
+// in its place (`@PLN219`).
 pub fn get_slot_ref(self: State) {
   fld = self.code_u16();
   pp = self.code_u16();
