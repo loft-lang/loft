@@ -1140,7 +1140,8 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
 // src/use_analysis.rs:3225 fn protectable_ref_args — which ref-typed arguments of this call the
 // store-lock bracket can protect, and do they cover every one?  `defs` is the calling function's
 // `own::function_defs`.  Both call spellings are read: a fn-ref site read as no call would get
-// an empty, incomplete witness set (loft#1245).
+// an empty, incomplete witness set (loft#1245).  The copy's COVERAGE question (loft#981,
+// loft#982): a set read as complete while protecting nothing frees a parameter's store.
 pub fn protectable_ref_args(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
   r = ProtectableArgs { slots: [], covers_all: false };
   match call {

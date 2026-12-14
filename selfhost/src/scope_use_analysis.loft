@@ -491,7 +491,9 @@ pub struct MovePlan {
 
 // The source a construction or record copy may MOVE instead of copying, -1 for none: a
 // parameter's store is the caller's, and a source read after the copy keeps its copy — aliasing
-// is only a last-use elision (`@C86`).
+// is only a last-use elision (`@C86`).  A store var that is ALSO handed a value, or a view of a
+// user record's field, has no build to retarget: moving it would drop the copy with nothing in
+// its place (loft#2148).
 fn move_elidable_source(u: Uses, f: ir::Function, src: integer, end: integer) -> integer {
   if src < 0 || scope_fn::is_argument(f, src) {
     return -1;

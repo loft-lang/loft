@@ -1215,8 +1215,7 @@ fn caller_stores_stable(
     // The hidden buffers by their attribute FLAG, not their name: a local promoted onto the
     // return buffer RENAMES that parameter after itself (`out` rather than `__retbuf`), and a
     // name test then took the frame's own result for a caller's store the body writes.  A
-    // caller never hands a buffer that one of its other arguments reaches (loft#1895 closed
-    // the one rebind that did), so writing it cannot change what a parameter reads.
+    // caller never hands a buffer that one of its other arguments reaches, so writing it cannot change what a parameter reads.
     let hidden: HashSet<u16> = if d_nr == u32::MAX {
         HashSet::default()
     } else {
@@ -2718,7 +2717,7 @@ impl<'a> Ownership<'a> {
                                 // backends copy on, at the first bind and the rebind alike.
                                 // Read as the source's borrow, a generic instance's `y: T = b;
                                 // return y` was a borrow of `b`, never lifted, and the copy the
-                                // bind had made leaked once per inline call (loft#1881).
+                                // bind had made leaked once per inline call.
                                 let copied = matches!(r.unspan(), Value::Var(src)
                                     if bind_copies(self.data, func, *v, *src));
                                 if (minted && matches!(r.unspan(), Value::Var(_))) || copied {
@@ -3922,9 +3921,7 @@ pub const ANY_FIELD: u32 = u32::MAX;
 /// [`projection_container_var`] is this answer with the offset dropped, and the offset is what
 /// tells `w.a` from `w.b`.  Both are containers of their own that happen to share a parent
 /// variable, and a disturbance of one does not end the places inside the other: reading the
-/// parent alone shook every view rooted at it whichever field it named, which silently emptied
-/// `moros_editor`'s undo stack (loft#1373's own regression, and loft#1384 is the case that
-/// costs).
+/// parent alone shook every view rooted at it whichever field it named.
 ///
 /// The offset comes from the LAST `OpGetField` before the base variable — `w.a[0]` is
 /// `OpGetVector(OpGetField(w, 16, …), 88, idx)`, so the place is `(w, 16)` — and a chain with
@@ -4014,7 +4011,7 @@ pub fn root_element_index(data: &Data, value: &Value) -> Option<(u32, i32)> {
 /// variable, which carries exactly that offset: `Parser::reads_place` asks whether a literal's
 /// initialiser reads the field of the root its destination lies in.  Compared against the summed
 /// slot, every read of `g.h.…` looked disjoint from a destination `g.h.c` and the literal stopped
-/// staging what it reads (loft#2161).
+/// staging what it reads.
 #[must_use]
 pub fn projection_root_field_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
     projection_walk(data, value, false).map(|w| (w.0, w.4))
@@ -4081,7 +4078,7 @@ fn projection_walk_depth(
     // the runtime's `OpGetField` adds them to the `DbRef`'s position: `o.inner.a` is the slot at
     // `off_inner + off_a` of `o`'s record, a different slot from `o.inner.b`.  Keeping only the
     // field nearest the root gave both `(o, off_inner)`, so disturbing one sibling ended the
-    // places inside the other (loft#2161).  An element read starts a new record, and a field
+    // places inside the other (`@FR-B-Disturb` leaves a sibling field untouched).  An element read starts a new record, and a field
     // run on the far side of it is not added to this one.
     let mut in_run = false;
     // The literal index of the element read walked LAST, which is the one nearest the root,
@@ -4680,7 +4677,7 @@ pub(crate) use crate::data::tag_read_payload;
 /// to `if a.rec != 0 { a } else { <mint> }`, which also has one `Var` arm — reading that as a
 /// projection base changed a generic's return delivery from an adopt to a copy nobody freed,
 /// one leaked record per call (caught by `tests/scripts/1026-generic-discharged-null-return`
-/// under the wrap harness's leak gate).  Same class as loft#1379: recognise a lowering by what
+/// under the wrap harness's leak gate).  Recognise a lowering by what
 /// it BUILDS, never by node shape alone.
 fn variant_check_subject(data: &Data, then_arm: &Value, else_arm: &Value) -> Option<u16> {
     let named = |v: &Value| match v.unspan() {
@@ -5436,12 +5433,12 @@ pub(crate) fn read_only_uses(
 /// `@FR-G-Hold` — does an inline generator handle passed to `fn_nr` need a holder of its own?
 ///
 /// A handle passed straight to a call (`first(gen())`) is held by nothing but the argument.
-/// Every holder releases its hold once and the frame dies with the last (loft#1708), so the
+/// Every holder releases its hold once and the frame dies with the last, so the
 /// caller's temp is that holder and releases it after the call; a callee that KEEPS the
 /// handle — in a field, an element, a local — takes a hold of its own.  A GENERATOR callee is
 /// the exception: its frame is the holder and takes the fresh handle's one hold as it is, to
 /// its end or its abandonment.  Without a holder an abandoned frame and every heap local it
-/// allocated stayed to program exit, one per call (loft#1705).
+/// allocated stayed to program exit, one per call.
 #[must_use]
 pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
     if (fn_nr as usize) >= data.definitions.len() {
@@ -5476,7 +5473,7 @@ pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
 /// the buffer), a fn-ref call (`@FR-O-Opaque`: empty deps cannot license an adopt) and a
 /// nullable return (a synthetic enum with its own delivery, no buffer attribute) all decline.
 ///
-/// ONE home for the three readers (the loft#810 discipline): `scopes::scan_set` pairs the
+/// ONE home for the three readers: `scopes::scan_set` pairs the
 /// local with the call's buffer so its free is guarded by store identity, and the two backends'
 /// bind arms deliver the call's result directly instead of minting a store and copying.
 ///
@@ -5500,7 +5497,7 @@ pub fn adopts_minted_at_bind(
 /// adopt takes the callee's store, and the `@FR-R-Switch` off form copies it into a store `v`
 /// owns.  So a reader asking "is `v` an owner to be freed" asks this, never the switched
 /// predicate; asked through the switch, the off form left an inline container's temp with no
-/// scope to be freed from (loft#1704).
+/// scope to be freed from.
 #[must_use]
 pub fn binds_the_callees_minted_store(
     data: &Data,
@@ -5516,7 +5513,7 @@ pub fn binds_the_callees_minted_store(
     }
     let def = data.def(*fn_nr);
     // `@FR-N-Shape` — read the nullability marker rather than fall through a missing arm: a
-    // `-> S?` return is loft#896's synthetic enum with its own delivery and no buffer attribute.
+    // `-> S?` return is a synthetic enum with its own delivery and no buffer attribute.
     // Asked FIRST: the ownership reads below are defined for a heap return only, and a callee
     // returning a closure carries callee-frame deps that `returns_borrowed_view` refuses to
     // read (a lifted `use(mk_closure(), …)` reaches here through `lift_set`).
@@ -5585,7 +5582,7 @@ pub struct BodyFacts<'a> {
 /// against the base at scope exit, the route a COLLECTION join already takes
 /// (loft#1257).  Answers the base to witness against.
 ///
-/// ONE home for the three readers (the loft#810 discipline): `scopes::scan_set` decides
+/// ONE home for the three readers: `scopes::scan_set` decides
 /// and marks the variable (`Function::mark_view_elided`); the two backends' copy arms
 /// read the mark.  A `CallRef` is not admitted — a closure's join has its own route
 /// (`callref_join_first_bind`) and its witness is not the argument's store.
@@ -6499,7 +6496,7 @@ pub(crate) fn ownership_evidence_with(
 ///
 /// Split out because it depends on the FUNCTION, not on the value being asked
 /// about, while `ownership_of` recomputes it per question. That is quadratic
-/// wherever one function is asked many times — loft#854: a vector literal is one
+/// wherever one function is asked many times: a vector literal is one
 /// `Set` per element, `scopes::scan_set` asks about each, and each answer walked
 /// (and CLONED the right-hand side of) the whole function. 86 400 elements took
 /// over 13 minutes at 99 % CPU, reading as a hang.

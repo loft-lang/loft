@@ -856,7 +856,11 @@ fn count_set(w: Walk, v: integer) {
 pub struct Defs {
   pub rhs_var: vector<integer>,
   pub rhs: vector<ir::Node>,
+  // The vars whose dep names a `__vdb_N` mint — the ownership marker in dep form, which a
+  // branch join must tell from a borrow before it unions its arms' deps (loft#978).
   pub db_vars: vector<integer>,
+  // The vars a branch fills IN PLACE (`OpClearVector`, an append): a fill delivers the var's own
+  // buffer as a re-bind does, so both count as holding a value (loft#704).
   pub filled: vector<integer>,
   pub moved_var: vector<integer>,
   pub moved: vector<ir::Node>,
@@ -1208,7 +1212,8 @@ fn structural_arg_base(b: ir::Bundle, callee_d: integer, callee_base: integer, c
   if len(roots) == 1 { roots[0] ?? MAX } else { MAX }
 }
 
-// src/use_analysis.rs:3848 fn returns_one_of_several_args.
+// src/use_analysis.rs:3848 fn returns_one_of_several_args — may the return hand back ANY of
+// several arguments?  Then no single witness names its store, and every reader copies (loft#1550).
 pub fn returns_one_of_several_args(b: ir::Bundle, callee: integer) -> boolean {
   if callee >= len(b.data.definitions) {
     return false;
@@ -1887,7 +1892,8 @@ fn borrow_base_guarded(b: ir::Bundle, ops: Ops, node: ir::Node, func: ir::Functi
   }
 }
 
-// src/use_analysis.rs fn discharged_variable — the variable a bare-variable discharge answers
+// src/use_analysis.rs fn discharged_variable (`null_coalesce_exit`, loft#2298) — the variable a
+// bare-variable discharge answers
 // (`x` in `x!`, `x ?? return`): the `ncr` block `{ if <x is absent> { <exit> }; x }` the parser
 // builds, recognised by its name, its two statements and the `if` with no else.  Its value is
 // `x` itself on every path that has one, so a projection through it reads `x`'s place
