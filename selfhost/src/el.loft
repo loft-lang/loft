@@ -82,6 +82,8 @@ pub struct LoopWalk {
   pub depth: integer,
   pub marked: boolean,
   pub code: ir::Node,
+}
+
 // A tuple local handed to a call on the first pass (`Parser::pending_tuple_args`): `d` the
 // caller, `callee` the definition's name, `index` the argument, `local` the local's name.
 pub struct PendingTupleArg {
