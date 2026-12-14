@@ -310,8 +310,7 @@ pub fn byte_code_from(
         }
         crate::data::checkpoint_def("codegen-bytecode", data, d_nr);
         // loft#665 piece 3 — an internal panic in codegen names the user's function rather
-        // than only a compiler source line (loft#662 reported `codegen.rs:2955`, which told
-        // the reporter nothing about their program).
+        // than only a compiler source line, which tells a reporter nothing about their program.
         let generated = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             state.def_code(d_nr, data, program_store);
         }));
@@ -1252,7 +1251,7 @@ fn encode_const(out: &mut Vec<u8>, a: &crate::data::Attribute, val: &str) -> Res
     match &a.typedef {
         // loft#654's rung, which `variables::size` and `Data::rust_type` already carry and
         // this ladder did not: a declared `size(N)` picks the width, so a `size(4)` alias
-        // (`i32` / `u32` — the `min` bias of every narrow field op since loft#1620) is
+        // (`i32` / `u32` — the `min` bias of every narrow field op) is
         // WRITTEN as four bytes by `variables::size` and would be re-assembled here as
         // eight.  `dump_attribute` carries the matching rung; the three must move together
         // or the disassembly round-trip stops being byte-identical.
