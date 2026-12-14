@@ -15425,14 +15425,14 @@ impl Parser {
                 };
                 if let Type::Reference(td, ls) = &t {
                     // ⚠ THREE disjuncts, and two of them arrived from different branches on
-                    // the same line.  @PLN163 P4 added the leasing-copy leg and loft#1659 the
-                    // capture leg, each as `projects_into_local || <its own>`; taking either
+                    // the same line: the leasing-copy leg and the
+                    // capture leg arrived each as `projects_into_local || <its own>`; taking either
                     // side of that merge whole would have silently dropped the other's fix,
                     // which is the join-only defect neither branch's gate could see.  They are
                     // independent reasons a mid-body `return` cannot hand its value back as it
                     // stands, so the condition is their union.
                     //
-                    // loft#1659, `@FR-F-Ret` — a CAPTURE handed back by an explicit `return`
+                    // `@FR-F-Ret` — a CAPTURE handed back by an explicit `return`
                     // is the closure's, not a fresh value: the tail selector's loft#1485 leg,
                     // which no mid-body exit reached.
                     //
@@ -17094,7 +17094,7 @@ impl Parser {
             types,
             Self::capturing_fnref_var(&self.vars, v_nr),
         ));
-        // loft#1327 — an OPAQUE target's heap return may be one of the arguments, and the fn
+        // `@FR-O-Opaque` — an OPAQUE target's heap return may be one of the arguments, and the fn
         // TYPE cannot say so.
         //
         // `(O-Move)` puts the obligation on the return type: *"if the return borrows a
