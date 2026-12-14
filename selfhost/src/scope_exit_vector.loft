@@ -515,7 +515,7 @@ fn call(cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
       return false;
     }
     if is_var(a, cx.v) {
-      if i == 0 || loft_defined {
+      if (!loft_defined && i == 0) || transient_loft_arg(cx, d, i, loft_defined) {
         continue;
       }
       return false;
@@ -525,6 +525,56 @@ fn call(cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
     }
   }
   true
+}
+
+// `ExitVector::call`'s `transient_loft_arg` — `@FR-G-Arg-Rebind`, `@FR-R-ExitVector`: a
+// generator frame (an iterator) or a closure (a function) holds its heap argument past the call;
+// only a plain non-`&` loft callee whose answer cannot carry a suspended frame or borrow
+// argument `i` releases the argument when the call returns.
+fn transient_loft_arg(cx: Cx, d: integer, i: integer, loft_defined: boolean) -> boolean {
+  if !loft_defined {
+    return false;
+  }
+  callee = cx.b.data.definitions[d]!;
+  pa = callee.attributes[i];
+  if pa != null && match scope_fn::base(pa!.typedef[0] ?? ir::TyVoid) { TyRefVar { inner: _ } => true, _ => false } {
+    return false;
+  }
+  !keeps_arg(callee.returned[0] ?? ir::TyVoid, i)
+}
+
+// `returned().any_node(…)`: does the result type, or any type inside it, carry argument `p` in
+// its heap deps, or a suspended frame or a closure.
+fn keeps_arg(t: ir::TypeT, p: integer) -> boolean {
+  hd = match scope_fn::base(t) {
+    TyReference { dep } => dep,
+    TyVector { dep } => dep,
+    TyEnum { is_ref, dep } => if is_ref { dep } else { [] },
+    TySorted { dep } => dep,
+    TyHash { dep } => dep,
+    TyIndex { dep } => dep,
+    TyRadix { dep } => dep,
+    TyTrie { dep } => dep,
+    _ => []
+  };
+  if hd.contains(p) {
+    return true;
+  }
+  match scope_fn::base(t) {
+    TyIterator { step: _, inner: _ } => { return true; },
+    TyFunction { args: _ } => { return true; },
+    _ => {}
+  }
+  match t {
+    TyRefVar { inner } => keeps_arg(inner, p),
+    TyVector { inner } => keeps_arg(inner, p),
+    TyRewritten { inner } => keeps_arg(inner, p),
+    TyOptional { inner } => keeps_arg(inner, p),
+    TyIterator { step, inner } => keeps_arg(step, p) || keeps_arg(inner, p),
+    TyFunction { args, result } => keeps_arg(result, p) || len([for x in args if keeps_arg(x, p) { 1 }]) > 0,
+    TyTuple { elems } => len([for x in elems if keeps_arg(x, p) { 1 }]) > 0,
+    _ => false
+  }
 }
 
 // port: exit_vector.rs fn placed_in — the place buffers `@FR-R-Place` claimed in the local's store.
