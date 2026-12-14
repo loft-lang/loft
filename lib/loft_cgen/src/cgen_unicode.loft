@@ -9,6 +9,7 @@
 // a character's `to_lowercase()` — what `str::to_lowercase` answers, through whichever backend
 // runs the generator.  A character class (`loft_uc_*`) is a sorted list of code-point ranges, from the language's
 // own `c.is_numeric()` and its siblings.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

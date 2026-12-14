@@ -7,6 +7,7 @@
 // `[contract]` line per program function in the Rust line's format, and `elab_gate.py` /
 // `elab_probe.py` compare the two.  A fact this port does not derive yet prints `?`: a gap the
 // comparison shows, never a value guessed.
+// Part of the parser (`@I58`).
 use ir;
 use el;
 use el_types;

@@ -20,6 +20,7 @@
 //
 // Both clauses' plans are made once, before the first body (`plans`), and the statements they
 // key are marked in the code then (`opt_decode_view::apply_marks`).
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

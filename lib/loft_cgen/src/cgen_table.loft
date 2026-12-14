@@ -5,6 +5,7 @@
 // @PLN91 strand 12 — `src/c/body/table_handle.rs` (`@FR-R-TableHandle`): a hash of linked
 // records under one integer key that a function reaches twice, or in a loop, is reached
 // through a handle that remembers its table.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

@@ -13,6 +13,7 @@
 // written: a memo by the chain's spelling, a guarded operator by the guard's leaves, both for
 // the loop whose body the node stands in (`W.memos`' top frame, `ChainFrame.depth`).  A nested
 // loop is walked by neither analysis, so that loop is the only one whose answer a node has.
+// Part of the native C generator (`@I68`).
 
 use cgen_transient;
 use ir;

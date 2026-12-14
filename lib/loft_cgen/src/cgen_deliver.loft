@@ -7,6 +7,7 @@
 // (`loft_dlvd<tp>`, written here at compile time); only its `flat` map is the run's: every keyed
 // collection the value holds is materialised to the element array its walk yields
 // (`loft_dlk<tp>`), and the map names each one's record.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx, c_string);

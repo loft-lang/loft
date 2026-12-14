@@ -9,6 +9,7 @@
 // list, named only as a receiver, copied once into a field of the buffer in the one exit, freed
 // only there, and its construction writes every leaf field before it reads one.  Run by `check`
 // on the settled body after `exit_vector`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;

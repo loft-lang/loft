@@ -7,6 +7,7 @@
 //   edit here is an edit to the layout of every saved image, made in both files;
 // - the loft-written interpreter beside it (`load.loft`, …), which reads a program image as
 //   these records.  `#package` shows them to the files of this directory and the one above.
+//   These types are the store-resident IR (`@I63`).
 //
 // @PLN11 arc A — the COMPLETE compiler IR transcribed as loft types, so
 // `loft --native` generates the store schema + record accessors for the whole

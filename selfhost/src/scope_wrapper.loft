@@ -8,6 +8,7 @@
 // variable, a literal, or constant field projections over a variable — and the op answers the
 // wrapper's kind of value; anything else keeps the call.  The wrapper itself is recognised by
 // `opt_split_table::one_op_wrapper` (`ir_shape::one_op_wrapper_call`).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use lower;

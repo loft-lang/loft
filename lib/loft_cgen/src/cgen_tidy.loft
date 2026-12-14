@@ -15,6 +15,7 @@
 // is only ever assigned, whose assignments keep their right-hand side as `(void) (…);`.  A
 // parameter the body never names is marked `(void)`.  Nothing it removes is read, so the
 // program does what it did.
+// Part of the native C generator (`@I68`).
 
 // How often one identifier occurs.
 pub struct Count {
