@@ -3883,7 +3883,9 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
     }
   }
   // I8.1: an operand of a type variable takes its bound's stub, `t_<LEN><holder>#g<arity>_Op…`
-  // (`Data::bound_stub_name`), never a builtin; the first pass types it as the variable.
+  // (`Data::bound_stub_name`), never a builtin; the first pass types it as the variable.  The
+  // stub is keyed by this use's arity, so a bound declaring unary `-` offers no binary one
+  // (`@FR-G-Sat`: satisfaction is per signature).
   for t in types {
     tv = generic_holder(e, t);
     if tv >= 0 {
@@ -3898,7 +3900,8 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
           return r!;
         }
       }
-      // `!=` derives from the bound's `==`: `!(a == b)`.
+      // `!=` derives from the bound's `==`: `!(a == b)`, its exact complement with each operand
+      // read once (`@FR-E-Eq`).
       eq = el::def_nr(e, bound_stub_name(hn, "OpEq", 2));
       if op == "!=" && e.context >= 0 && eq >= 0 && has_bound_for_method(e, "OpEq", tv, 2) {
         r = call_nr(e, vars, eq, list, types);
@@ -3931,7 +3934,8 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
     }
   }
   // (No candidate on the first pass, an operand still holding a stub anywhere — `Unknown?`, a
-  // record declared below behind a `?`: undecidable until the second pass, which answers.)
+  // record declared below behind a `?`: undecidable until the second pass, which answers, so a
+  // program gets the diagnostics it would with the item declared above (`@FR-F-Order`).)
   if e.first_pass && len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -3985,7 +3989,8 @@ fn operator_form_of(spelled: text, n: integer) -> text {
 }
 
 // A program's own type an operand names (a struct or an enum outside the standard library and
-// not a type variable's placeholder); -1 for any other.
+// not a type variable's placeholder) — the left operand an `operator` definition can be given
+// for (`@FR-Op-Left`); -1 for any other.
 pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
   d = match el_types::base(el_types::unlink(t)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   if d < 0 || el::def(e, d).source == el::STD_SOURCE || el_types::is_type_var_placeholder(e, d) {
@@ -3994,7 +3999,7 @@ pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
   d
 }
 
-// `Parser::operator_cure` (C132): what a program writes to give its own type the operator
+// `Parser::operator_cure` (@C132): what a program writes to give its own type the operator
 // `spelled`; empty when the left operand is not a program's type.
 fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
   if len(types) == 0 || programs_own_type(e, types[0]!) < 0 {

@@ -1379,7 +1379,8 @@ pub fn operator_of(e: el::El, form: text, lt0: ir::TypeT, arity: integer) -> int
 }
 
 // `operator_of`'s checks on the member `d` it found: the left operand's own method, written
-// `operator`, no template; -1 otherwise.
+// `operator`, no template, taking exactly this use's `arity` operands — a type defining `-` at
+// one arity does not answer the other spelling (loft#1794); -1 otherwise.
 fn operator_def(e: el::El, d: integer, form: text, lt: ir::TypeT, arity: integer) -> integer {
   left = match el_types::base(el_types::unlink(lt)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   def = el::def(e, d);
@@ -1715,7 +1716,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
             return ex(ir::NdNull, ir::TyBoolean);
           }
           if !same_element_layout(e, ea, eb) {
-            // `@FR-E-Eq`, loft#2062: two vectors of different element types compare pair by pair
+            // `@FR-E-Eq`: two vectors of different element types compare pair by pair
             // (`mixed_vector_eq`).  The first pass mints nothing for it.
             if e.first_pass {
               return ex(ir::NdNull, ir::TyBoolean);
@@ -1768,12 +1769,14 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
 // `call_op_as`'s first question: two tuples compare element by element (`tuple_compare`),
 // BEFORE the candidates — which would match `OpEqRef` for two stored tuples and answer whether
 // they are one record.  Then the builtin candidates (`call_op`).
-// `Parser::mixed_vector_eq` (`@FR-E-Eq`, loft#2062): `a == b` over two vectors of different
+// `Parser::mixed_vector_eq` (`@FR-E-Eq`): `a == b` over two vectors of different
 // element types — equal lengths, then each pair compared with its own `==`, stopping at the
 // first that differs.  An operand that is a local is read in place; any other is bound once
 // (`_veq_a_N` / `_veq_b_N`); each pair is bound to a view of its element (`_veq_x_N`,
 // `_veq_y_N`), read at its own width.  Null for pairs this port does not compare: elements that
-// are no plain numbers (a nested vector), or that would need an `as` (Rust's error).
+// are no plain numbers (a nested vector), or that would need an `as` (Rust's error).  Two
+// numbers of any width, `float` or `single` meet by the listed widenings (`@FR-C-Int`,
+// `@FR-C-Num`), so a pair of them compares without an `as`.
 fn sound_vector_eq(a: ir::TypeT, b: ir::TypeT) -> boolean {
   ca = a;
   cb = b;
