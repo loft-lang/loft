@@ -1412,8 +1412,26 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
 // port does not take — another library passing the name on (`hidden_import_provider`,
 // `unimported_provider`) and the registry's packages — keep the refusal (false); true where it
 // was reported, the stub then skipped by every later sweep.
+// loft#826 / @C98 (`release_unseen_stub` with `importer_boundary_note`): stub `d` names a type
+// declared by a file that `use`s the stub's own file — an import runs the other way, so the
+// name is reported at the stub with the import cure.  Asked first of an undefined type, and of
+// a stub a cycle's file left behind once every file is loaded.
+pub fn boundary_stub(e: el::El, d: integer) -> boolean {
+  note = importer_boundary_note(e, el::def(e, d).source, el::def(e, d).name);
+  if note == "" {
+    return false;
+  }
+  pos = el::def(e, d).position;
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", note, pos.file, pos.line, pos.pos);
+  e.speculative += [d];
+  true
+}
+
 pub fn undefined_type(e: el::El, d: integer) -> boolean {
   name = el::def(e, d).name;
+  if boundary_stub(e, d) {
+    return true;
+  }
   q = bare_use_provider(e, name);
   msg = if q != "" { "Undefined type {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`" } else { "" };
   if msg == "" {
@@ -1448,6 +1466,41 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", msg, pos.file, pos.line, pos.pos);
   e.speculative += [d];
   true
+}
+
+// port: importer_boundary_note with declared_by_importer — loft#826: `name`,
+// unresolved in source `me`, declared in the own file of a source that `use`s `me` (by names or
+// bare).  When `me` also `use`s that file bare, the cure is to import the name (@C98); else to
+// move it into a file both `use`.  "" when no importer declares it.
+fn importer_boundary_note(e: el::El, me: integer, name: text) -> text {
+  importers: vector<integer> = [];
+  for pi in e.applied_imports {
+    if pi.lib_source == me && pi.for_source != me {
+      importers += [pi.for_source];
+    }
+  }
+  for into in importers {
+    d = el::source_nr(e, into, name);
+    if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
+      continue;
+    }
+    file = el::def(e, d).position.file;
+    if len([for x in e.b.data.definitions if x.source == into && x.position.file == file { 1 }]) == 0 {
+      continue;
+    }
+    bare = if starts_with(name, "n_") { name[2..] } else { name };
+    parts = file.split('/');
+    shown = parts[len(parts) - 1] ?? file;
+    line = el::def(e, d).position.line;
+    for pi in e.applied_imports {
+      if pi.for_source == me && pi.lib_source == el::def(e, d).source && !pi.star && len(pi.names) == 0 {
+        q = qualifier_of(e, pi.lib_source);
+        return "`{bare}` is declared in {shown}:{line}, which this file `use`s bare — a bare `use {q};` brings in only the `{q}::` qualifier.  Import the name: `use {q}::*;` or `use {q}::({bare});`.";
+      }
+    }
+    return "`{bare}` is declared in {shown}:{line}, which `use`s this file — a `use` imports the used file's names into the file that used it, never the other way round.  Move `{bare}` into a file that BOTH `use`, and `use` it here.";
+  }
+  ""
 }
 
 // `Data::bare_use_provider`: the qualifier of a library this file `use`s bare (no `*`, no names)

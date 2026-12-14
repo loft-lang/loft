@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A library of w24-a-name-a-bare-use-leaves-unimported-is-refused-at-its-use.loft.
+use w24_b_lib;
+pub struct T { n: integer }

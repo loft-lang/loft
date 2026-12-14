@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-Col-Trie — a trie keys on the BYTES of ONE text field: an integer key and a tuple key are
+// refused at the declaration, each naming the kind that does key on it.  Rust:
+// `check_key_is_text` (src/parser/definitions.rs).  The loft-in-loft port accepted both and
+// answered `len=1` (plan 246 W22).
+struct Pt { x: integer, y: integer }
+struct Pk { k: (text, text), y: integer }
+
+// @EXPECT_ERROR: a trie keys on the BYTES of a text field, and `x` is integer
+#test
+fn test_an_integer_trie_key() {
+  ps: trie<Pt[x]> = [Pt { x: 3, y: 4 }];
+  assert(len(ps) == 1, "unreached");
+}
+
+// @EXPECT_ERROR: a trie keys on the BYTES of ONE text field, and `k` is (text, text)
+#test
+fn test_a_tuple_trie_key() {
+  ps: trie<Pk[k]> = [Pk { k: ("a", "b"), y: 4 }];
+  assert(len(ps) == 1, "unreached");
+}

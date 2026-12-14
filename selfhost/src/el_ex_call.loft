@@ -217,6 +217,11 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     return -1;
   }
   d = signature_instance(e, g, fb, nm);
+  // I6 (`instantiate_template`'s `check_satisfaction`, @FR-G-Sat): an unsatisfied instance is
+  // left unfilled — its body would only repeat the mistake the bound names.
+  if !e.first_pass && !el_dispatch::check_satisfaction(e, g, b!, -1) {
+    return d;
+  }
   for bt in b!.types {
     if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
       continue;
@@ -2899,6 +2904,11 @@ pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::N
 #long "inherited"
 fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
   def = el::def(e, d);
+  // `Disp-Exhaustive` (@PLN162, Rust's `call_nr`): a call reaching @F20's dispatcher is a
+  // `match` on the enum — every call spelling and receiver spelling arrives here.
+  if !e.first_pass && def.synthetic == "enum_dispatcher" {
+    el_dispatch::refuse_uncovered_variants(e, d, vars.call_tok);
+  }
   // A generic is called through its instance for the argument types (`@FR-G-Key`): the first
   // pass types the call by the template's predicted result and leaves it `null`; the second
   // calls the instance, made here when none exists yet.

@@ -57,16 +57,24 @@ fn use_decl(e: el::El, it: integer) {
   alias = "";
   star = false;
   names: vector<integer> = [];
+  use_at = -1;
   match e.p.nodes[it] {
-    SUse { public: pb, own: ow, lib: lb, alias: al, star: st, names: ns } => {
+    SUse { at: ua, public: pb, own: ow, lib: lb, alias: al, star: st, names: ns } => {
       public = pb;
       own = ow;
       lib = lb;
       alias = al;
       star = st;
       names = ns;
+      use_at = ua;
     },
     _ => { return; }
+  }
+  // port: refuse_bare_pub_use — @C98: `pub use lib;` passes nothing on — a bare
+  // `use` binds only the `lib::` qualifier, and a qualifier is not a name an importer receives.
+  if public && !star && len(names) == 0 {
+    target = if own { "self::{lib}" } else { lib };
+    el::diag_error(e, use_at, "`pub use {target};` passes nothing on — a bare `use` binds only the `{target}::` qualifier.  Write `pub use {target}::*;` to pass on all its names, or `pub use {target}::(…);` for some");
   }
   root = package_root(e.file);
   pkg = if root != "" { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
