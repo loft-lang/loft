@@ -1383,7 +1383,8 @@ fn var_bind_copies(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) 
   !opt_lease::copy_reach(b, scope_fn::tp(f, v)).refused
 }
 
-// port: handoff.rs fn var_copy_owns
+// port: handoff.rs fn var_copy_owns — not for a captured or never-free `v` (`@FR-L-CapHeap`): a
+// captured heap value is shared, the closure holding the store.
 fn var_copy_owns(b: ir::Bundle, f: ir::Function, v: integer, src: integer) -> boolean {
   if own::is_loop_step_view(f, src) {
     return false;

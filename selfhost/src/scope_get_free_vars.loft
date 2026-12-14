@@ -196,7 +196,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       if orig < 0 || !scope_fn::is_argument(f, p) {
         continue;
       }
-      // A rebound parameter this exit HANDS OUT is the caller's to take (`@FR-F-ParamRebind`).
+      // A rebound buffer parameter this exit HANDS OUT is the caller's to take (`@FR-O-Buffer`).
       if p == ret_var || scope_fn::has(delivered.sources, p) {
         continue;
       }

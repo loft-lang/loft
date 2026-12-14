@@ -3882,6 +3882,23 @@ impl Parser {
         }
     }
 
+    /// The local a place-return message names for root `v`: its own name, or for a local the
+    /// compiler made (`v = w.items` copies into `__vdb_1`) the program's local that borrows it.
+    fn place_root_shown(&self, v: u16) -> String {
+        if self.vars.is_compiler_generated(v) {
+            for u in 0..self.vars.next_var() {
+                if u != v
+                    && !self.vars.is_compiler_generated(u)
+                    && !self.vars.is_argument(u)
+                    && self.vars.tp(u).depend().contains(&v)
+                {
+                    return self.vars.written_name(u).to_string();
+                }
+            }
+        }
+        self.vars.written_name(v).to_string()
+    }
+
     fn param_can_root_place(tp: &Type) -> bool {
         if matches!(tp.base(), Type::RefVar(_)) {
             return true;
@@ -4013,6 +4030,11 @@ impl Parser {
                 }
             }
             Value::Var(v) if !self.vars.is_argument(*v) => {
+                // `@FR-B-Ref-Source` — a loop variable or a capture returned whole as a place.
+                if self.refuse_binder_link(*v, &crate::parser::binder_assign::LinkOf::Return, at) {
+                    *had_error = true;
+                    return;
+                }
                 // @FR-O-Proxy asks oracle — distinguishes an owned local from a view alias for the place-return check.
                 let user_owned_local = !self.vars.is_compiler_generated(*v)
                     && !matches!(self.vars.tp(*v).base(), Type::RefVar(_))
@@ -4054,7 +4076,7 @@ impl Parser {
                     );
                 } else if !self.first_pass {
                     let fn_name = self.data.def(self.context).original_name();
-                    let vname = self.vars.written_name(*v).to_string();
+                    let vname = self.place_root_shown(*v);
                     self.lexer.pos_diagnostic(
                         Level::Error,
                         at,
@@ -4067,6 +4089,19 @@ impl Parser {
                 }
             }
             leaf => {
+                // `@FR-B-Ref-Source` — a binder returned whole as a place.  A parameter no
+                // place can root (a scalar, a text) is told below, as a copy in the frame.
+                if let Value::Var(p) = leaf.unspan()
+                    && Self::param_can_root_place(self.vars.tp(*p))
+                    && self.refuse_binder_link(
+                        *p,
+                        &crate::parser::binder_assign::LinkOf::Return,
+                        at,
+                    )
+                {
+                    *had_error = true;
+                    return;
+                }
                 // @PLN236 value-or-place census: a place return of a whole binder.
                 if !self.first_pass
                     && crate::vp_census::on()
@@ -4159,7 +4194,7 @@ impl Parser {
                     PlaceRoot::Local(v) => {
                         if !self.first_pass {
                             let fn_name = self.data.def(self.context).original_name();
-                            let vname = self.vars.written_name(v).to_string();
+                            let vname = self.place_root_shown(v);
                             let is_cap = v == self.closure_param
                                 || self.vars.label(v) == "__closure"
                                 || self.captured_names.iter().any(|(n, _)| n == &vname);
@@ -17209,6 +17244,19 @@ impl Parser {
                     callref_pres.extend(setup);
                     converted[i] = tail;
                 }
+                // `@FR-B-Ref-Source` — a binder handed whole to a function value's `&`
+                // parameter, as to a named function's (a `&const` one writes nothing).
+                if matches!(expected.base(), Type::RefVar(_))
+                    && !param_consts.is(i)
+                    && let Value::Var(v) = converted[i].unspan()
+                {
+                    let here = *self.lexer.pos();
+                    let how = crate::parser::binder_assign::LinkOf::Arg {
+                        callee: name.to_string(),
+                        param: String::new(),
+                    };
+                    self.refuse_binder_link(*v, &how, &here);
+                }
                 self.convert(&mut converted[i], &types[i], expected);
             }
             // loft#2146 — the temps `convert` linked an argument through, set up and stored back.
@@ -18121,7 +18169,7 @@ impl<'a> ViewWalk<'a> {
     }
 
     /// Variables passed via `OpCreateStack(Var(v))` to a `&` callee that rebinds that parameter
-    /// to an owned store (`@FR-F-ParamRebind`): such a parameter does not view its entry store
+    /// to an owned store (`@FR-F-ParamRef`): such a parameter does not view its entry store
     /// on every path.
     fn amp_rebound_vars(ops: &[Value], data: &crate::data::Data) -> Vec<u16> {
         fn walk(

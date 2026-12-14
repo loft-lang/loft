@@ -2664,30 +2664,14 @@ use a separate collection or add after the loop"
 
     /// Does the copy refill a FRESH store of the local's own, rather than the one the local
     /// holds?  `@FR-O-Proxy` answers by ownership (`vector_needs_db`: a local with no deps owns
-    /// the store it holds, so that store is cleared and refilled), and two places cannot ask
-    /// the proxy:
-    ///
-    ///   * an ARM of a value branch, where the local carries the branch's JOIN deps and so
-    ///     reads as a borrower of a store it may not hold at all — a nullable local's
-    ///     sentinel, or the other arm's source — so refilling it in place cleared through a
-    ///     null or into a variable the other arm names;
-    ///   * a PARAMETER's first rebind (calls.md `@FR-F-ParamRebind`): the store it holds is
-    ///     the CALLER's, and a whole-value reassignment rebinds locally rather than writing
-    ///     back — the carve-out that keeps a parameter from allocating a store exists to
-    ///     avoid an allocation, not to let a refill reach the caller.  Once rebound the
-    ///     local names its own `__vdb_N` and the proxy answers again.  A promoted return
-    ///     buffer is the one argument that IS filled in place (F-Ret hands the value up
-    ///     through it), and keeps the carve-out.
+    /// the store it holds, so that store is cleared and refilled), and one place cannot ask the
+    /// proxy: an ARM of a value branch, where the local carries the branch's JOIN deps and so
+    /// reads as a borrower of a store it may not hold at all — a nullable local's sentinel, or
+    /// the other arm's source — so refilling it in place cleared through a null or into a
+    /// variable the other arm names.  A by-value parameter is never the destination: it is not
+    /// the target of `=` (`@FR-F-ParamNoAssign`).
     fn vec_copy_needs_db(&self, var_nr: u16, elm_tp: &Type, in_arm: bool) -> bool {
-        in_arm
-            || self.vector_needs_db(var_nr, elm_tp, true)
-            // @FR-O-Proxy asks alloc — a parameter with no deps still holds the caller's
-            // store; the empty list here decides that its first rebind ALLOCATES, never
-            // that anything is released.
-            || (self.vars.is_argument(var_nr)
-                && !self.is_hidden_param(var_nr)
-                && !matches!(self.vars.tp(var_nr), Type::RefVar(_))
-                && self.vars.tp(var_nr).depend().is_empty())
+        in_arm || self.vector_needs_db(var_nr, elm_tp, true)
     }
 
     /// Is `src`, the source of a whole-value bind, a PLACE — a variable, or a projection
@@ -5459,33 +5443,7 @@ use a separate collection or add after the loop"
         skip_validate: bool,
     ) -> Type {
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
-        self.mark_vector_replace(code, op, f_type, var_nr);
         tp
-    }
-
-    /// `@C188` — a whole write of a `&vector` parameter is held in a block named
-    /// [`Self::VECTOR_REPLACE`], so a forwarder that hands a plain parameter on to it can tell
-    /// it from a clear.  The vector's backing type is minted here, where the parser can, for
-    /// the copy that forwarder makes (`scopes::param_handoff`).
-    fn mark_vector_replace(&mut self, code: &mut Value, op: &str, f_type: &Type, var_nr: u16) {
-        if self.first_pass
-            || op != "="
-            || var_nr == u16::MAX
-            || !self.vars.is_argument(var_nr)
-            || matches!(code, Value::Null)
-        {
-            return;
-        }
-        let Type::RefVar(inner) = f_type.base() else {
-            return;
-        };
-        let Type::Vector(elm, _) = inner.base() else {
-            return;
-        };
-        let elm = (**elm).clone();
-        self.data.vector_def(&mut self.lexer, &elm);
-        let write = std::mem::replace(code, Value::Null);
-        *code = crate::data::v_block(vec![write], Type::Void, Self::VECTOR_REPLACE);
     }
 
     #[allow(clippy::too_many_arguments)] // the inner fn's parameter list, forwarded
@@ -5628,7 +5586,6 @@ use a separate collection or add after the loop"
             self.note_forward_bind(to, rhs);
         }
         self.note_late_call_join(op, to);
-        self.rebind_param_through_link(code, op, to, var_nr);
         self.group_reindex_after_vector_write(code, &group_to, &group_parent);
         // @C118 — `r = null` on a vector LOCAL is a whole-value write of the ABSENT
         // collection, so it takes the whole-value route `r = []` takes — a fresh backing —
@@ -5753,61 +5710,6 @@ use a separate collection or add after the loop"
             self.late_call_joins
                 .push((self.context, *v, callee, self.lexer.at().0));
         }
-    }
-
-    /// `@FR-O-Complete` — a whole write through a `&` link to a PLAIN heap parameter
-    /// (`cur = &n; cur = N { … }`) rebinds the parameter: the record lands in the parameter's
-    /// slot, and the caller's store stays the caller's (`Function::link_write_releases`
-    /// declines that free — f6e294a27's use-after-free).  So it takes the parameter's entry
-    /// witness (`ensure_rebind_witness`): the exit frees what the parameter names unless it is
-    /// still the caller's store, and a later write frees the earlier one first.  Left out, every written record leaked.  A re-point of the link (`cur = &x`,
-    /// `cur = &cur.next`) writes nothing.  `LOFT_NO_LINK_PARAM_REBIND=1`.
-    fn rebind_param_through_link(&mut self, code: &mut Value, op: &str, to: &Value, var_nr: u16) {
-        if self.first_pass
-            || op != "="
-            || var_nr == u16::MAX
-            || !matches!(to.unspan(), Value::Var(v) if *v == var_nr)
-            || crate::env_once!(std::env::var_os("LOFT_NO_LINK_PARAM_REBIND").is_some())
-        {
-            return;
-        }
-        let Type::RefVar(_) = self.vars.tp(var_nr).base() else {
-            return;
-        };
-        let [param] = self.vars.link_targets(var_nr)[..] else {
-            return;
-        };
-        if !self.vars.is_argument(param)
-            || matches!(self.vars.tp(param).base(), Type::RefVar(_))
-            || !matches!(
-                self.vars.tp(param).base(),
-                Type::Reference(_, _) | Type::Enum(_, true, _)
-            )
-            || self.vars.is_compiler_generated(param)
-            || self.is_hidden_param(param)
-        {
-            return;
-        }
-        let Some(rhs) = bound_rhs(code, var_nr) else {
-            return;
-        };
-        if matches!(rhs.unspan(), Value::Call(d, _)
-            if matches!(self.data.def(*d).name(),
-                "OpCreateStack" | "OpVarRef" | "OpGetField" | "OpGetVector" | "OpVectorRef"))
-        {
-            return;
-        }
-        let reads = rhs.reads_var(var_nr) || rhs.reads_var(param);
-        let orig = self.ensure_rebind_witness(param);
-        if reads {
-            return;
-        }
-        let free = self.cl(
-            "OpFreeRefIfDistinct",
-            &[Value::Var(param), Value::Var(orig)],
-        );
-        let assign = std::mem::replace(code, Value::Null);
-        *code = Value::Insert(vec![free, assign]);
     }
 
     /// Record that this lambda rebinds a captured name whole-value.
@@ -6374,28 +6276,6 @@ use a separate collection or add after the loop"
         // the symmetry of `f += s.field` (which already takes the field's
         // declared width).  Restored to Unknown after the RHS parse so
         // it doesn't leak into unrelated sub-expressions.
-        // @PLN87 P2.4 — a `v = [..]` whole-binding REPLACE on a visible vector
-        // PARAM rebinds LOCALLY.  Detect it BEFORE the RHS parse — the literal
-        // materialises in parse_vector, which never reaches this fn's tail — by
-        // peeking for the `[`: mark the param as a rebind so the RHS parse's
-        // `vector_db` hands it a FRESH backing (instead of appending to the
-        // caller's store), and the witness frees that backing at exit (the P2.1
-        // rebind infra).  `+=` (op != "="), and `v = v + [..]` / `v = other` (RHS
-        // is not a bare literal), keep the caller backing.  A `&`/RefVar vector
-        // param is handled earlier by `assign_refvar_vector`.
-        // Through `base()` (`@FR-N-Shape`): a `vector<T>?` parameter rebinds locally too —
-        // asked bare it built the literal into the CALLER's store (loft#1836).
-        if !self.first_pass
-            && op == "="
-            && var_nr != u16::MAX
-            && matches!(f_type.base(), Type::Vector(_, _))
-            && self.vars.is_argument(var_nr)
-            && !self.vars.is_compiler_generated(var_nr)
-            && !self.is_hidden_param(var_nr)
-            && self.lexer.peek_token("[")
-        {
-            self.ensure_rebind_witness(var_nr);
-        }
         // @PLN87 P2.4 — `v = [..]` whole-binding REPLACE on a `&`-vector param
         // WRITES BACK to the caller.  A `&`-vector ref shares the caller's backing
         // in place (it cannot repoint at a fresh store), so the write-back is a
@@ -6554,6 +6434,16 @@ use a separate collection or add after the loop"
         // reads it to tell a re-point of a `&` link from a write through it.
         let rhs_link = op == "=" && self.amp_pending;
         self.assign_rhs_link = rhs_link;
+        // `@FR-B-Ref-Source` — a local bound as a link (`l = &p`, `l: &T = p`) is not made a
+        // link of a binder whole.  Asked at the bind and not at the `&`: a `&` feeding a
+        // reference field (`d.r = &o`, `D { r: &o }`) stores the record, as `d.r = o` does.
+        if rhs_link
+            && matches!(to.unspan(), Value::Var(_))
+            && let Value::Var(v) = code.unspan()
+        {
+            let at = rhs_at.unwrap_or(*self.lexer.pos());
+            self.refuse_binder_link(*v, &crate::parser::binder_assign::LinkOf::Bind, &at);
+        }
         if !self.first_pass
             && op == "="
             && crate::vp_census::on()
@@ -6779,8 +6669,6 @@ use a separate collection or add after the loop"
             && let Value::Var(v) = to
         {
             self.check_bind_spelling(*v, &s_type);
-            // @C194 — a loop variable rebound to a record of its own: built apart.
-            self.rebind_loop_var_apart(*v, code, &mut s_type);
         }
         // `@FR-O-Detach` — a tuple LITERAL rebinding the tuple it reads (`t = (t.1, t.0)`,
         // `t = ([for x in t.0 { x + 1 }], t.1)`) reads a snapshot taken first.  Each member's
@@ -10999,7 +10887,7 @@ use a separate collection or add after the loop"
                 self.vars.defined(v);
             }
             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
-            self.refuse_param_assign(&to, &member_at);
+            self.refuse_binder_assign(&to, &member_at);
             self.preset_rhs = Some((read, elem_tp));
             self.parse_assign_op(&mut target, "=", &f_type, &to, parent_tp, var_nr, false);
             self.preset_rhs = None;
@@ -12108,7 +11996,7 @@ use a separate collection or add after the loop"
             }
             // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
             for nr in &var_nrs {
-                self.refuse_param_assign(&Value::Var(*nr), &stmt_start_pos);
+                self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos);
                 if !self.first_pass
                     && crate::vp_census::on()
                     && let Some(binder) = self.vp_binder(*nr)
@@ -13102,7 +12990,7 @@ use a separate collection or add after the loop"
                     false
                 };
                 if op == "=" {
-                    self.refuse_param_assign(&to, &stmt_start_pos);
+                    self.refuse_binder_assign(&to, &stmt_start_pos);
                 }
                 let forms_before = self.lexer.call_forms;
                 let result =
@@ -14930,9 +14818,8 @@ use a separate collection or add after the loop"
 
     /// Is `var_nr` a keyed PLACE — a `&` link to a collection (`d = &x.h`) or a `&` keyed
     /// parameter — whose whole write replaces the place's contents, as a `&vector`'s does
-    /// (`@FR-F-ParamRef`, `@FR-F-ParamHeap`)?  A plain parameter handed on to a `&` is copied
-    /// first where the callee writes it (@C188), so the write reaches only the frame that
-    /// owns the place (`@FR-F-ParamRebind`).
+    /// (`@FR-F-ParamRef`, `@FR-F-ParamHeap`)?  A plain parameter is never handed on to a `&`
+    /// whole (`@FR-B-Ref-Source`), so the place is one the writing frame may replace.
     pub(crate) fn keyed_place(&self, var_nr: u16, f_type: &Type) -> bool {
         self.vars.is_amp_container_link(var_nr)
             || (var_nr != u16::MAX

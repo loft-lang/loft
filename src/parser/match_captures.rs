@@ -1610,6 +1610,7 @@ impl Parser {
                 continue;
             }
             self.vars.defined(v_nr);
+            self.vars.is_captures.insert(v_nr);
             self.vars.mv_field_origin.insert(
                 v_nr,
                 (
@@ -1653,6 +1654,7 @@ impl Parser {
                 continue;
             }
             self.vars.defined(v_nr);
+            self.vars.is_captures.insert(v_nr);
             if !matches!(field_type.base(), Type::Text(_)) {
                 self.vars.set_skip_free(v_nr);
             }

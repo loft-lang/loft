@@ -1074,9 +1074,9 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
             }
             // (A record member is read where it lies: a view of the tuple's local.)
             rec = ((struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt))) || el_convert::struct_enum(mt)) && !(mt is TyOptional);
-            // (…and so is a vector member: its field, `OpGetField(t, pos, vector)`, a view of the
-            // tuple's local.)
-            if el_types::base(mt) is TyVector {
+            // (…and so is a collection member, a vector or a keyed one: its field,
+            // `OpGetField(t, pos, …)`, a view of the tuple's local.)
+            if el_types::base(mt) is TyVector || keyed_kind(el_types::base(mt)) {
               rec = true;
             }
             opt_text = mt is TyOptional && (el_types::base(mt) is TyText);

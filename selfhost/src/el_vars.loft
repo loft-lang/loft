@@ -151,6 +151,14 @@ pub struct LoopColl {
   pub db_tp: integer = -1
 }
 
+// `Iterator::element_place` (`@FR-I-LoopNoAssign`, `@FR-B-Ref-Source`): the element loop
+// variable `lv` stands for, spelled as a place, which the refusals of `lv = …` and of a link to
+// `lv` name.
+pub struct LoopPlace {
+  pub lv: integer,
+  pub place: text
+}
+
 pub struct LoopSourcePlace {
   pub lv: integer,
   pub place: ir::Node
@@ -239,6 +247,9 @@ pub struct Vars {
   // `Function::pattern_captures` (`@FR-P-Cap-View`): a pattern's captures, views the copy rule
   // leaves out; kept across passes.
   pub pattern_captures: vector<integer>,
+  // `Function::is_captures`: the captures an `if x is V { f }` binds, for `@FR-P-CapNoAssign`,
+  // apart from `pattern_captures`, which the copy rule's walk reads.
+  pub is_captures: vector<integer> = [],
   // `Function::const_views` (`@FR-B-View-Base`): the anchors a read of a top-level constant
   // depends on, which the copy rule's walk opens a bind of the constant against.
   pub const_views: vector<integer>,
@@ -301,6 +312,9 @@ pub struct Vars {
   pub last_why: text = "",
   pub loop_colls: vector<LoopColl> = [],
   pub loop_source_places: vector<LoopSourcePlace> = [],
+  pub loop_places: vector<LoopPlace> = [],
+  // The cure `for_expr` found for the loop whose variable `loop_var` makes next.
+  pub pending_loop_place: text = "",
   pub pending_loop_write: vector<PendingLoopWrite> = [],
   // `Function::walk_replace` (`@FR-I-Replace`): the walks, writes and marked statements of this
   // body, box-of-one, made at the first walk or write the second pass records.
@@ -1578,6 +1592,18 @@ pub fn was_loop_var(v: Vars, nr: integer) -> boolean {
 }
 
 // `Function::is_active_loop_var`: the variable of a loop still open.
+// `Variables::loop_element_place`: the place of the element loop variable `nr` stands for, or
+// "" where its walk has none.
+pub fn loop_element_place(v: Vars, nr: integer) -> text {
+  place = "";
+  for c in v.loop_places {
+    if c.lv == nr {
+      place = c.place;
+    }
+  }
+  place
+}
+
 pub fn is_active_loop_var(v: Vars, nr: integer) -> boolean {
   for l in v.active_loops {
     if l == nr {

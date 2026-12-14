@@ -188,7 +188,7 @@ per-function lints) and per instance in `src/parser/generics.rs`, `admit_frame` 
 `tests/e1_code_set.rs` (`tail-call-not-jumped`), and in loft-suite
 `rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft`.
 **Catalogue:** `formal/rewrites.md` `(R-TailSelf)` · `formal/calls.md` `(F-ParamHeap)`,
-`(F-ParamRebind)` · COMPATIBILITY.md § The error surface is one-directional
+`(F-ParamNoAssign)` · COMPATIBILITY.md § The error surface is one-directional
 
 ## C196 — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
 

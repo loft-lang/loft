@@ -3117,6 +3117,8 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
   }
   el_vars::set_defined(vars, lv);
   vars.loop_vars += [lv];
+  vars.loop_places += [el_vars::LoopPlace { lv: lv, place: vars.pending_loop_place }];
+  vars.pending_loop_place = "";
   // loft#1540 — a loop variable over a value-const value's elements is a view of it.
   if vars.const_loop_root >= 0 {
     if view_type(el_vars::tp(vars, lv)) {

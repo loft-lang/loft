@@ -1675,13 +1675,6 @@ impl Parser {
     /// (`scopes::nested_ref_args`) do not count it.
     pub(crate) const PARAM_INSTALL: &'static str = "param_install";
 
-    /// The name of the block a whole write `p = …` of a `&vector` PARAMETER is held in.  The
-    /// write lowers to a clear and appends, as `p.clear(); p += …` does; but a whole write
-    /// through a plain parameter's hand-off stays in the forwarder (`@FR-F-ParamRebind`)
-    /// while a mutation reaches its caller (`@FR-F-ParamGrow`), so @C188 has to tell the two
-    /// apart (`scopes::param_handoff`).
-    pub(crate) const VECTOR_REPLACE: &'static str = "amp_vector_replace";
-
     /// @C186, `@FR-Col-Assign`, `@FR-B-Ref-Uniform` — the whole write `e = val` through a link to an
     /// element of a keyed collection.  `c[k] = v` reads back as `c[k]` whatever `v`'s own key
     /// says; the link names the element under its key, so the write lands in that record and
@@ -2807,19 +2800,6 @@ impl Parser {
             // place, never rebound (`compound_place.rs`).
             if op != "=" && self.compound_writes_place(*nr, &composed) {
                 return self.compound_into_place(*nr, code);
-            }
-            // @C194 for a COMPOUND write: `e += d` on a loop variable composes `e + d`, a record
-            // of its own the variable is rebound to, so it is built apart as `e = e + d` is —
-            // bound directly, the operator's fresh store was dropped every round (@PLN236 P5-D1,
-            // `@FR-I-Item`).
-            if op != "="
-                && matches!(
-                    composed.base(),
-                    Type::Reference(..) | Type::Enum(_, true, _)
-                )
-            {
-                let mut rebound = composed.clone();
-                self.rebind_loop_var_apart(*nr, &mut code, &mut rebound);
             }
             v_set(*nr, code)
         } else {
@@ -5597,7 +5577,9 @@ use #count instead"
             self.last_range_from = None;
             self.last_range_till = None;
             self.last_range_open = None;
+            let in_from = *self.lexer.peek_pos();
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            let in_spelling = self.lexer.text_between(&in_from, self.lexer.peek_pos());
             // `@FR-I-Break` — the loop over a VARIABLE records it as its cursor here, on
             // both passes and for every source kind, so `c#break` in the body names this loop.
             if let Value::Var(v) = *expr.unspan() {
@@ -5613,6 +5595,8 @@ use #count instead"
             {
                 in_type = inner.base().clone();
             }
+            let place = Self::loop_element_place(&src_id, in_spelling.as_deref(), &in_type);
+            self.vars.set_loop_element_place(place);
             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
             // `@FR-F-Ends` — a collection walk, kept for the body: whether it ends depends on
             // what the body adds to what it walks.
@@ -6086,9 +6070,6 @@ use #count instead"
             // iteration unpacks the loop var into the user-named binders
             // before the user's body runs.
             Self::prepend_destructure(&mut block, destructure_setup, &Type::Void);
-            if !self.first_pass {
-                self.vars.report_unread_loop_write(&mut self.lexer, for_var);
-            }
             self.vars.restore_write_state(&loop_write_state);
             let count = self.vars.loop_counter();
             let existing_step = self.vars.loop_step_var(loop_nr);

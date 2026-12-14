@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I60 — Scope & dependency/lifetime tracker (deps): a guard whose answer the compiler knows
-//! A rebound parameter's store, owned by a slot of its own (@PLN239 P4 S2, `@FR-F-ParamRebind`).
+//! A rebound buffer parameter's store, owned by a slot of its own (@PLN239 P4 S2,
+//! `@FR-O-Buffer`).
 //!
-//! A heap parameter `c` rebound in the body holds the caller's store until its first rebind
-//! and a store of its own after it.  The scope pass records the caller's store at entry,
+//! A hidden buffer parameter `c` rebound in the body holds the caller's store until its first
+//! rebind and a store of its own after it; a visible parameter is never rebound
+//! (`@FR-F-ParamNoAssign`).  The scope pass records the caller's store at entry,
 //! `OpPutRef(w, c)`, and guards every release of `c` against it: `OpFreeRefIfDistinct(c, w)`
 //! before each rebind (the store the previous rebind made) and at each exit.  The guard asks at
 //! run time whether `c` was rebound.

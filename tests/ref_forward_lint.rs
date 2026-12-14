@@ -5,7 +5,7 @@
 //! is FORWARDED to another function's `&` parameter.
 //!
 //! The lint asks whether the body reassigns the parameter, because whole-value
-//! replacement is the one thing `&` buys (`formal/calls.md` F-ParamRebind / F-ParamRef).
+//! replacement is the one thing `&` buys (`formal/calls.md` F-ParamNoAssign / F-ParamRef).
 //! A forwarder never reassigns — its callee does — so the one shape where the `&` carries
 //! someone else's write-back looked exactly like a redundant one. Taking the advice
 //! silently loses the write-back: the same program answers `[9,9]` with the `&` and `[0]`

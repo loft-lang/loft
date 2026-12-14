@@ -136,6 +136,11 @@ struct Iterator {
     /// a local the lowering ELIDES, so the operand was measured against a slot that does not
     /// exist and the compile ended in an arithmetic overflow (loft#1272).
     state_var: u16,
+    /// `@FR-I-LoopNoAssign`, `@FR-B-Ref-Source` — the element this loop's variable stands
+    /// for, spelled as a place of the program's (`units[u#index]`, or by its key
+    /// `h[u.k]`), which the refusals of `u = …` and of a link to `u` name; `None` where the
+    /// walk has no element of the program's own (a range, a text, an iterator).
+    element_place: Option<String>,
     /// `@FR-I-Item` — the compiler-only `{id}#cur` local that receives `iter_next` so a
     /// disturbed loop variable can copy out of it without turning an undisturbed loop variable
     /// into a copy; `u16::MAX` until minted.
@@ -865,6 +870,10 @@ pub struct Function {
     /// it out (`scopes::view_walk`).  A slice capture keeps the author's name, so no naming
     /// convention tells it from a bind.  Carried like `text_payload_views`.
     pub pattern_captures: std::collections::HashSet<u16>,
+    /// The captures an `if x is V { f }` binds (`bind_single_is_captures`,
+    /// `bind_multi_is_captures`): a pattern's capture for `@FR-P-CapNoAssign`, kept apart from
+    /// `pattern_captures` because the copy rule's walk reads that set and does not take these.
+    pub is_captures: std::collections::HashSet<u16>,
     /// The compiler temporaries that stand for an author's `=` (`@FR-B-Copy`): a staged record
     /// update binds each named value to one before any field is written
     /// (`Parser::parse_object_update`), and the update means the copy the author's own
@@ -1230,6 +1239,7 @@ impl Function {
             walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
             pattern_captures: std::collections::HashSet::new(),
+            is_captures: std::collections::HashSet::new(),
             author_binds: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
@@ -1533,6 +1543,7 @@ impl Function {
         self.text_payload_views
             .clone_from(&other.text_payload_views);
         self.pattern_captures.clone_from(&other.pattern_captures);
+        self.is_captures.clone_from(&other.is_captures);
         self.author_binds.clone_from(&other.author_binds);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
@@ -1667,6 +1678,7 @@ impl Function {
             walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
             pattern_captures: other.pattern_captures.clone(),
+            is_captures: other.is_captures.clone(),
             author_binds: other.author_binds.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
@@ -1766,6 +1778,7 @@ impl Function {
             source_places: Vec::new(),
             state_var: u16::MAX,
             step_var: u16::MAX,
+            element_place: None,
         });
         self.current_loop = self.loops.len() as u16 - 1;
         // loft#2676, `@F100` — the body may run zero times, so a write the loop's code makes
@@ -2170,6 +2183,33 @@ impl Function {
             c = self.loops[c as usize].inside;
         }
         out
+    }
+
+    /// Record the place of the element the current loop's variable stands for
+    /// (`Iterator::element_place`).  No-op when there is no active loop, matching `set_loop`.
+    pub(crate) fn set_loop_element_place(&mut self, place: Option<String>) {
+        if self.current_loop == u16::MAX || self.current_loop as usize >= self.loops.len() {
+            return;
+        }
+        self.loops[self.current_loop as usize].element_place = place;
+    }
+
+    /// The place of the element the active loop variable `var_nr` stands for.
+    pub(crate) fn loop_element_place(&self, var_nr: u16) -> Option<&str> {
+        let mut c = self.current_loop;
+        while c != u16::MAX {
+            if self.loops[c as usize].variable == var_nr {
+                return self.loops[c as usize].element_place.as_deref();
+            }
+            c = self.loops[c as usize].inside;
+        }
+        // A loop already closed — a `-> &τ` exit is checked after the body: the last loop that
+        // had this variable, as the self-host's `loop_places` list answers.
+        self.loops
+            .iter()
+            .rev()
+            .find(|l| l.variable == var_nr)
+            .and_then(|l| l.element_place.as_deref())
     }
 
     pub fn loop_on(&self, var_nr: u16) -> u8 {
@@ -5140,8 +5180,8 @@ impl Function {
     /// replace a place that OWNS its store, so the store it displaces is released?  A `&`
     /// parameter names its caller's place, which owns.  A local link writes the variable it
     /// names (`B-OutOfLine`), and only an owner's store is its to release: a link whose every
-    /// target borrows — a by-value parameter (`cur = &n` on `n: N`, `@FR-F-ParamRebind`), a
-    /// view (`v = h.next; c = &v`) — leaves the store it showed with its owner.  Every
+    /// target borrows — a view (`v = h.next; c = &v`) — leaves the store it showed with its
+    /// owner.  A by-value parameter is never linked whole (`@FR-B-Ref-Source`).  Every
     /// backend's write-back asks this.
     #[must_use]
     pub fn link_target_owns(&self, var: u16) -> bool {
@@ -5161,12 +5201,6 @@ impl Function {
             })
     }
 
-    /// `@FR-F-ParamRebind` — does a whole write through the link `v` release the store it
-    /// displaces?  Not when the link reaches a plain (by-value) parameter: replacing that
-    /// parameter's value only rebinds the callee's name, and the store it held is the
-    /// caller's, which the caller keeps (`cur = &n; cur = &cur.next` walks `n`).  A `&T`
-    /// parameter (`@FR-F-ParamRef`) or a local behind the link is released as before.  Asked
-    /// by all three writers, so they agree (`@FR-O-NoDiverge`).
     /// The variables `v` LINKS to: a `g = &e` local's type is a `RefVar` whose deps name its
     /// target, and a link to a link follows through.  Empty for a variable that is no link.
     #[must_use]
@@ -5187,20 +5221,13 @@ impl Function {
         out
     }
 
+    /// `@FR-B-Ref-Write` — does a whole write through the link `v` release the store it
+    /// displaces?  Only where the place the link names OWNS the store (`link_target_owns`: a
+    /// view behind the link borrows).  Asked by all three writers, so they agree
+    /// (`@FR-O-NoDiverge`).  A link never reaches a by-value parameter whole
+    /// (`@FR-B-Ref-Source`).
     #[must_use]
     pub fn link_write_releases(&self, v: u16) -> bool {
-        // …and only where the place the link names OWNS the store (`link_target_owns`: a view
-        // behind the link borrows): the two halves of one question, asked by every writer.
-        // A link reaching a plain parameter releases nothing — both halves say so, the first
-        // because such a parameter borrows — and `LOFT_LINK_PARAM_RELEASES=1` brings its
-        // release back whole, the defect `@FR-F-ParamRebind` cured.
-        let reaches_plain_param = self
-            .link_targets(v)
-            .iter()
-            .any(|&t| self.is_argument(t) && !matches!(self.tp(t).base(), Type::RefVar(_)));
-        if reaches_plain_param {
-            return crate::keys::link_param_releases();
-        }
         self.link_target_owns(v)
     }
 
@@ -5934,108 +5961,15 @@ impl Function {
                 .any(|a| !a.hidden && a.name == name)
     }
 
-    /// A parameter's last write that nothing reads afterwards — see `test_used`.
-    fn unread_last_write(var: &Variable) -> bool {
-        !var.caller_hidden_buf
-            && !matches!(var.type_def.base(), Type::RefVar(_))
-            && var.write_source != (0, 0)
-            && var.reads() == var.uses_at_write
-            && !var.captured
-            && !var.observed
-    }
-
-    /// @C194 (`@FR-I-Item`) — a loop variable's last write in its iteration that
-    /// nothing read since: the next item rebinds the name, so the write reaches no one, as a
-    /// parameter's last write reaches no one (`unread_last_write`).  Asked when the body ends,
-    /// before the loop restores the write state; a write in a branch was restored already, so
-    /// only one made at the body's own level is pending.  Reported once, on the final pass.
-    pub fn report_unread_loop_write(&self, lexer: &mut Lexer, v: u16) {
-        if v == u16::MAX || (v as usize) >= self.variables.len() {
-            return;
-        }
-        let var = &self.variables[v as usize];
-        // A name never read at all is `never-read`'s, which `test_used` reports.
-        if var.write_source == (0, 0)
-            || var.reads() == 0
-            || var.reads() != var.uses_at_write
-            || var.captured
-            || var.observed
-        {
-            return;
-        }
-        let here = lexer.at();
-        let spelled = self.written_name(v);
-        lexer.to(var.write_source);
-        diagnostic!(
-            lexer,
-            Level::Warning,
-            code = "dead-assignment",
-            "Dead assignment — '{}' is never read after this, and the next item rebinds it: a \
-             whole write to a loop variable gives the name a value of its own and leaves the \
-             collection as it was",
-            spelled,
-        );
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: format!("write the fields, `{spelled}.f = …`, to change the item"),
-            condition: Some("the collection is meant to change".to_string()),
-            edit: None,
-            concept: "loop variable",
-            concept_ref: "@F21",
-        });
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "delete the assignment".to_string(),
-            condition: Some("nothing needs the new value".to_string()),
-            edit: None,
-            concept: "dead-code lint",
-            concept_ref: "@F100",
-        });
-        lexer.to(here);
-    }
-
-    fn report_unread_last_write(lexer: &mut Lexer, var: &Variable, spelled: &str) {
-        lexer.to(var.write_source);
-        diagnostic!(
-            lexer,
-            Level::Warning,
-            code = "dead-assignment",
-            "Dead assignment — '{}' is never read after this, and a parameter's \
-             assignment stays in this function",
-            spelled,
-        );
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: format!("declare the parameter `{spelled}: &…`"),
-            condition: Some("the caller is meant to see the new value".to_string()),
-            edit: None,
-            concept: "reference",
-            concept_ref: "@F21",
-        });
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "delete the assignment".to_string(),
-            condition: Some("nothing needs the new value".to_string()),
-            edit: None,
-            concept: "dead-code lint",
-            concept_ref: "@F100",
-        });
-    }
-
     pub fn test_used(&self, lexer: &mut Lexer, data: &Data, body: &Value, d_nr: u32) {
         for (nr, var) in self.variables.iter().enumerate() {
             // A `#` marks a name the compiler made (`i#index`), except the per-occurrence
             // binding `name#N` — a second `for i`, a pattern's `e` — which is the user's `i`
             // or `e` and is reported under that spelling.
             let spelled = self.written_name(u16::try_from(nr).unwrap_or(u16::MAX));
-            // A `text` parameter's promoted shadow carries the parameter's writes (its first one
-            // made it), so the parameter's last-write report is asked of the shadow, under the
-            // parameter's name; nothing else is (loft#1816).
+            // A `text` parameter's promoted shadow carries the parameter's writes, and a
+            // parameter is never the target of `=` (`@FR-F-ParamNoAssign`): nothing to report.
             if var.promoted_from != u16::MAX {
-                let name = self.lint_name(u16::try_from(nr).unwrap_or(u16::MAX));
-                if Self::declared_parameter(data, d_nr, name) && Self::unread_last_write(var) {
-                    Self::report_unread_last_write(lexer, var, name);
-                }
                 continue;
             }
             // C23-R12 — a leading `_` is the one meaning that spelling has to a program: "unused
@@ -6102,20 +6036,6 @@ impl Function {
                 && data.drop_hook_nr(*d) != u32::MAX
             {
                 continue;
-            }
-            // loft#1816 — a PARAMETER's last assignment that nothing reads afterwards.  A plain
-            // parameter is this function's own local (calls.md F-ParamRebind), so the value
-            // reaches no one: the dead store `track_write` reports between two writes, here
-            // between the last write and the end of the body.  Only a write made at the body's
-            // own level is still pending here — a branch or a loop restores the state it found
-            // (`restore_write_state`), so a write a later iteration may read is never one.  A
-            // promoted return buffer is the caller's place (calls.md F-Ret), never a dead store,
-            // and so is any argument the signature does not declare.
-            if var.argument
-                && Self::declared_parameter(data, d_nr, &var.name)
-                && Self::unread_last_write(var)
-            {
-                Self::report_unread_last_write(lexer, var, spelled);
             }
             // A method's receiver is exempt: the name `self` is what makes the function a
             // method, so the lint's cures (drop it, name it `_self`) both turn the method into
@@ -7250,7 +7170,7 @@ impl Function {
     #[must_use]
     /// Is `v` one of the compiler's own temporaries?  They are all `_`-prefixed, but a user's
     /// name may be too, so a variable a user identifier names is never one (loft#1834) — read
-    /// as one, `fn f(_b: Box)` lost F-ParamRebind and a `_x` literal reading `_x` read the
+    /// as one, `fn f(_b: Box)` was handled as a temporary and a `_x` literal reading `_x` read the
     /// record its re-init had cleared.  A value-struct parameter's shadow (`__tp_<n>`,
     /// `@FR-F-ParamValue`) is not one either: it IS the parameter's value under another name,
     /// a user's variable to every bind that reads it.

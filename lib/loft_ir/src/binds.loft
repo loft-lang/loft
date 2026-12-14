@@ -379,15 +379,10 @@ pub fn slot_self_step(b: ir::Bundle, value: ir::Node, v: integer) -> ir::Node? {
   }
 }
 
-// src/variables/mod.rs fn link_write_releases — does a write through link `v` release what it
-// displaces?  Not where the link reaches a plain parameter, which borrows
-// (`@FR-F-ParamRebind`; `LOFT_LINK_PARAM_RELEASES` unset).
+// src/variables/mod.rs fn link_write_releases — `@FR-B-Ref-Write`: does a write through link
+// `v` release what it displaces?  Where the place the link names owns its store; a link never
+// reaches a by-value parameter whole (`@FR-B-Ref-Source`).
 pub fn link_write_releases(f: ir::Function, v: integer) -> boolean {
-  for t in link_targets(f, v) {
-    if own::is_argument(f, t) && !(base(tp(f, t)) is TyRefVar) {
-      return false;
-    }
-  }
   link_target_owns(f, v)
 }
 

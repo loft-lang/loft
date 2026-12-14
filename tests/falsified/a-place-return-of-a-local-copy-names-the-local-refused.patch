@@ -1,0 +1,46 @@
+diff --git b/src/parser/control.rs a/src/parser/control.rs
+index ecaba5b6da..f5b65af37a 100644
+--- b/src/parser/control.rs
++++ a/src/parser/control.rs
+@@ -3870,23 +3870,6 @@ impl Parser {
+         }
+     }
+ 
+-    /// The local a place-return message names for root `v`: its own name, or for a local the
+-    /// compiler made (`v = w.items` copies into `__vdb_1`) the program's local that borrows it.
+-    fn place_root_shown(&self, v: u16) -> String {
+-        if self.vars.is_compiler_generated(v) {
+-            for u in 0..self.vars.next_var() {
+-                if u != v
+-                    && !self.vars.is_compiler_generated(u)
+-                    && !self.vars.is_argument(u)
+-                    && self.vars.tp(u).depend().contains(&v)
+-                {
+-                    return self.vars.written_name(u).to_string();
+-                }
+-            }
+-        }
+-        self.vars.written_name(v).to_string()
+-    }
+-
+     fn param_can_root_place(tp: &Type) -> bool {
+         if matches!(tp.base(), Type::RefVar(_)) {
+             return true;
+@@ -4064,7 +4047,7 @@ impl Parser {
+                     );
+                 } else if !self.first_pass {
+                     let fn_name = self.data.def(self.context).original_name();
+-                    let vname = self.place_root_shown(*v);
++                    let vname = self.vars.written_name(*v).to_string();
+                     self.lexer.pos_diagnostic(
+                         Level::Error,
+                         at,
+@@ -4182,7 +4165,7 @@ impl Parser {
+                     PlaceRoot::Local(v) => {
+                         if !self.first_pass {
+                             let fn_name = self.data.def(self.context).original_name();
+-                            let vname = self.place_root_shown(v);
++                            let vname = self.vars.written_name(v).to_string();
+                             let is_cap = v == self.closure_param
+                                 || self.vars.label(v) == "__closure"
+                                 || self.captured_names.iter().any(|(n, _)| n == &vname);

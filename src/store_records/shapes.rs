@@ -1136,7 +1136,7 @@ impl Run<'_> {
             .unwrap_or_default();
     }
 
-    /// A parameter the source wrote and passes by value (`@FR-F-ParamRebind`): not a hidden
+    /// A parameter the source wrote and passes by value (`@FR-F-ParamHeap`): not a hidden
     /// buffer, not a `&` parameter — the one whose stashed free the records judge.
     pub(super) fn visible_param(&self, p: u16) -> bool {
         // The function's parameter attribute, as the records ask it too (`Run::stashed_free`).
@@ -1811,7 +1811,7 @@ impl Run<'_> {
     /// rebinds `w` in a way the graphs do not follow: the store `w` named is one they cannot
     /// vouch for, so no leak of its site is vetoed (`ShapeRun::lost`), and neither is a records
     /// finding about `w` at this call — the callee's release of `w`'s old store (a `&R?` written
-    /// null, @FR-F-ParamRebind) happens where the graphs do not look, so their silence at this
+    /// null, @FR-F-ParamRef) happens where the graphs do not look, so their silence at this
     /// line is no evidence (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it, as before).
     fn shapes_write_backs(&mut self, st: &mut State, d: u32, args: &[Value]) {
         let callee = self.data.def(d).name();

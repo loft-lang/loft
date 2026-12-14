@@ -106,15 +106,6 @@ pub fn admit_frame_clause(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
       }
     }
   }
-  for p in params {
-    tp = var_type(f, p);
-    if is_scalar(tp) || cgen_types::base(tp) is TyRefVar {
-      continue;
-    }
-    if writes_variable(b, code, p) {
-      return "a parameter rebound in the body";
-    }
-  }
   if blocked(code) {
     return "a generator, a `parallel` block or a closure in the body";
   }
@@ -146,24 +137,6 @@ fn is_var(n: ir::Node, v: integer) -> boolean {
     NdVar { n: x } => x == v,
     _ => false
   }
-}
-
-fn sets_var(n: ir::Node, v: integer) -> boolean {
-  match n {
-    NdSet { var } => if var == v { return true; },
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    if sets_var(c, v) {
-      return true;
-    }
-  }
-  false
-}
-
-// `writes_variable`: a `Set` of `v`, or an op that takes it as its destination.
-fn writes_variable(b: ir::Bundle, code: ir::Node, v: integer) -> boolean {
-  sets_var(code, v) || op_writes_variable(b, code, v)
 }
 
 // `op_writes_variable`

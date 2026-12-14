@@ -5139,8 +5139,8 @@ fn binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op() {
 
 /// A closure may not replace the whole value of a captured heap PARAMETER (loft#1281).
 ///
-/// `(F-ParamRebind)` makes that rebind local to the callee and the capture has no route back
-/// to the parameter's SLOT, so before the refusal the write went to the store the closure
+/// A parameter is never the target of `=` (`(F-ParamNoAssign)`), and the capture has no route
+/// back to the parameter's SLOT, so before the refusal the write went to the store the closure
 /// record's DbRef copy names — which `(F-ParamHeap)` makes the CALLER's. `fn f(p:
 /// vector<integer>) { g = fn() { p = [7,7]; }; g(); }` left the caller's `[1,2]` as `[7,7]`
 /// on both backends with nothing reported.

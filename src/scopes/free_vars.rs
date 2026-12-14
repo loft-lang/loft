@@ -655,10 +655,9 @@ impl Scopes<'_> {
         } else {
             HashSet::default()
         };
-        // `(F-ParamRebind)`, loft#1871 — a rebound record parameter this return MAY hand out:
+        // `@FR-O-Buffer`, loft#1871 — a rebound buffer parameter this return MAY hand out:
         // `get_free_vars` leaves it to this leg, which releases it on the runs where the value
-        // returned is another store.  `r(p, n - 1)` after `p = S { … }` returns `p`'s own store
-        // from the deepest frame and a fresh one from every other, so the answer is per run.
+        // returned is another store, so the answer is per run.
         let rebound_sources: Vec<(u16, u16)> = if is_return && to_scope == 1 {
             function
                 .rebind_params()

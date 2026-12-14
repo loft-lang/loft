@@ -454,22 +454,9 @@ an argument was lifted ahead of it (`pick(q, [i, 2]);`, the `Insert` that lift m
 the statement's `Span`) (`@FR-O-Derived`, loft#2677); **`LOFT_NO_DROP_SPAN_PEEL=1`** leaves the <!-- doc-lint: ok -->
 span in place, and the record the callee minted is owned by nobody, one per evaluation.
 Guards `loft-suite/rules/ownership/O-Derived/`.
-A plain heap parameter handed to a `&` callee whose write-back body settles after the call site
-is parsed — an interface `&Self` method in a bounded generic, or a `&` callee declared below its
-caller — receives its entry witness in `scopes::check` (`@FR-F-ParamRebind`, `@FR-G-Mono`,
-loft#2702); **`LOFT_NO_AMP_PARAM_WITNESS=1`** leaves the parameter unwitnessed, so the callee's <!-- doc-lint: ok -->
-write-back releases the caller's store and the rebound store has no exit free.  The witness is
-minted only where the callee REBINDS the parameter: under @C185 a whole write through a `&`
-record parameter is written into its record, so it is reached only with
-`LOFT_NO_PARAM_WRITE_INTO=1` (`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
-under that switch).
-A plain heap parameter handed to a `&` parameter its callee writes whole is copied into a local
-of the forwarder's own at the statement that holds the first such hand-off, and every later use
-names the copy (`@FR-F-ParamRebind`, @C188); **`LOFT_NO_PARAM_HANDOFF_COPY=1`** hands the <!-- doc-lint: ok -->
-parameter itself, so the callee's write lands in the caller's record, and drops the refusals of
-the hand-offs a copy cannot answer.  Guards
-`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft` and
-`loft-suite/rules/calls/F-ParamRebind/a-plain-parameter-*`.
+A whole write through a `&` record parameter is written INTO the record its link names, so the
+caller's binding keeps its store (`@FR-F-ParamRef`, @C185); **`LOFT_NO_PARAM_WRITE_INTO=1`** swaps <!-- doc-lint: ok -->
+the parameter's handle for the new record instead.
 An element and its container handed to a call through a function value — a local holding a
 function, a lambda, a function parameter, a closure capturing the container — are refused where
 the call by name would be, and a value that may hold any function is taken to grow or remove
@@ -487,26 +474,12 @@ the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it 
 **`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->
 copies the record the write has just released (`null`).  Guards
 `loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
-A whole write of a record to a loop variable — a call's result, another variable, an element of
-another collection — is copied into a work reference the function owns, and the variable keeps
-the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REBIND_APART=1`** <!-- doc-lint: ok -->
-binds the value to the variable directly, which makes it an owner: the loop's free of it releases
-the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
-`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
 A statement that discards a fresh value whose type owns a droppable — `make(1);`, `D { n: 3 };`,
 an `if`, `match` or `??` choosing between fresh values — binds it to a hidden local in a block of
 its own, so its hook runs at the end of that statement (`@FR-H-Drop`);
 **`LOFT_NO_DISCARD_SCOPE=1`** keeps the plain `drop`: the value then lives to the end of the <!-- doc-lint: ok -->
 enclosing block, or to the function's end for a literal's work reference.  Guards
 `loft-suite/rules/heap/H-Drop/2861-a-discarded-value-runs-its-hook-at-the-end-of-its-statement.loft`.
-A value that may be absent rebound to such a variable is copied only when present, and an absent
-one binds the variable null; a variable walking a `vector<S?>` takes a tagged `__nullable<S>`
-record of its own, present or absent (`@FR-L-Null-Tag`); **`LOFT_NO_LOOP_REBIND_ABSENT=1`** binds <!-- doc-lint: ok -->
-both directly: an `S` variable rebound to a call answering `S?` leaks each record, a variable
-walking a `vector<S?>` so rebound frees a store twice, and a dense `S` written to it is refused as
-a type change.  Guards
-`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-value-that-may-be-absent-gets-a-record-of-its-own-or-null.loft`
-and `a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record.loft` beside it.
 A record update reads a `&` name as the record it links and writes through it
 (`@FR-C-Ref`, `@FR-B-Ref-Write`, @C194): `u = Unit { hp: u.hp + 1, ..u }` with `u: &Unit` updates
 the caller's record, and an update bound to a `&` parameter is built apart and copied into the

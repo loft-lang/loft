@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 / @PLN239 P4 S2 (`@FR-F-ParamRebind`) — `src/opt/param_rebind.rs` transcribed: a rebound
-// heap parameter's store owned by its witness slot `w`, replacing runtime `OpFreeRefIfDistinct`
+// @PLN91 / @PLN239 P4 S2 (`@FR-O-Buffer`) — `src/opt/param_rebind.rs` transcribed: a rebound
+// buffer parameter's store owned by its witness slot `w`, replacing runtime `OpFreeRefIfDistinct`
 // guards with compile-time `OpFreeRef(w)`.
 
 use ir;

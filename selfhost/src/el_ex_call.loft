@@ -2504,7 +2504,9 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
 
 // port: parser/mod.rs callee_param_rebinds_owned with closures.rs collect_param_rebinds_owned —
 // which of function `f`'s parameters its body rebinds with a store it owns (`p = <owned>`), or
-// hands to a callee that does.  `seen` breaks recursion as Rust's cache seeds `false`.
+// hands to a callee that does.  The caller needs the answer at the call site: the write-back
+// lands in its binding, and the callee cannot see which store it owns (loft#1287).  `seen`
+// breaks recursion as Rust's cache seeds `false`.
 pub fn param_rebinds_owned(e: el::El, f: integer, seen: vector<integer>) -> vector<boolean> {
   df = el::def(e, f);
   n = len(df.attributes);
@@ -2901,24 +2903,14 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if !e.first_pass {
       refuse_variant_for_compound_param(e, d, a#index, arg, at, pt);
     }
+    // `@FR-B-Ref-Source` — a binder handed whole to a `&` parameter: no link is made of it.
+    if pt is TyRefVar && !(a.hidden) && !a.value_const && el_ex_assign::refuse_binder_link(e, vars, match el_ir::unspan(arg) { NdVar { n: rv } => rv, _ => -1 }, if a.name == "self" { "receiver" } else { "arg" }, -1, callee: el_dispatch::original_name(el::def(e, d).name), param: a.name) {
+      conv += [arg];
+      continue;
+    }
     if pt is TyRefVar && !(a.hidden) {
       // @PLN236 value-or-place census: a binder handed to a `&` parameter.
       el_vp_census::link_argument(e, vars, el_ir::unspan(arg), a.name);
-      // loft#1287 (`@FR-F-ParamRebind`): a plain heap PARAMETER handed to a `&` parameter the
-      // callee rebinds with a store of its own takes the rebind witness a body-written rebind
-      // takes: its entry store is stashed, and the frame's exit frees the rebound one.
-      match el_ir::unspan(arg) {
-        NdVar { n: av } => {
-          if !e.first_pass && amp_rebindable_heap(pt) && vars.vars[av]!.argument && !(el_vars::tp(vars, av) is TyRefVar)
-              && !el_vars::is_compiler_generated(vars, av) && !hidden_param(e, vars, av) {
-            seen: vector<integer> = [];
-            if (param_rebinds_owned(e, d, seen)[a#index] ?? false) {
-              _ = el_vars::rebind_witness(vars, av);
-            }
-          }
-        },
-        _ => {}
-      }
       // port: call_args.rs (`@FR-B-RefType-Return`, `@FR-Const-Value`): a `-> const &T` place
       // cannot be handed to a mutable `&T` parameter.
       if !e.first_pass && !a.value_const && match el_ir::unspan(arg) { NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).returned_ref && el::def(e, cd).returned_const, _ => false } {

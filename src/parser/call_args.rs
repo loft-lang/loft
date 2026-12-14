@@ -7,8 +7,7 @@
 //! which caller frame a returned view borrows from, what a fn-ref value publishes.
 
 use super::{
-    ConstHandOff, Deps, HashMap, Level, Parser, Position, Type, Value, callee_param_rebinds_owned,
-    diagnostic_format, v_block, v_set,
+    ConstHandOff, Deps, Level, Parser, Position, Type, Value, diagnostic_format, v_block, v_set,
 };
 
 impl Parser {
@@ -219,6 +218,35 @@ impl Parser {
                     continue;
                 }
             }
+            // `@FR-B-Ref-Source` — a binder handed whole to a `&` parameter: no link is made of
+            // it, as a bind makes none.
+            if report
+                && matches!(tp.base(), Type::RefVar(_))
+                && !self
+                    .data
+                    .def(d_nr)
+                    .attributes
+                    .get(nr)
+                    .is_some_and(|a| a.value_const)
+                && let Value::Var(v) = actual_code.unspan()
+            {
+                let param = self.data.attr_name(d_nr, nr).to_string();
+                let how = if param == "self" {
+                    crate::parser::binder_assign::LinkOf::Receiver {
+                        callee: callee_name.clone(),
+                    }
+                } else {
+                    crate::parser::binder_assign::LinkOf::Arg {
+                        callee: callee_name.clone(),
+                        param,
+                    }
+                };
+                let at = arg_pos.get(nr).copied().unwrap_or(*self.lexer.pos());
+                if self.refuse_binder_link(*v, &how, &at) {
+                    actual.push(actual_code);
+                    continue;
+                }
+            }
             // @PLN236 value-or-place census: a binder handed to a `&` parameter.
             if !self.first_pass
                 && crate::vp_census::on()
@@ -327,69 +355,6 @@ impl Parser {
             // `convert`'s generic diagnostic; otherwise fall through and let `convert` peel it.
             // The position anchors to the argument's own span (nstore-position-fix.md) so a TAIL
             // call reports at the call, not the next line.
-            // loft#1287 — a plain heap PARAMETER handed to a `&` parameter the callee
-            // REBINDS.  The write-back installs a store the callee minted and displaces the
-            // one this binding named, so BOTH ownership questions land here: a plain heap
-            // parameter aliases the caller's argument (`formal/calls.md` F-ParamHeap), so the
-            // displaced store belongs to a frame above and is not the callee's to free, while
-            // the fresh one has no owner at all until this binding takes it — which is what
-            // `(F-ParamRebind)` means by *the rebind is LOCAL*.
-            //
-            // The rebind witness answers both.  It snapshots the parameter's ENTRY store, so
-            // the call-site bracket (`scopes::scan_args`) can mark exactly the store this
-            // frame does not own, and the function-exit `OpFreeRefIfDistinct(param, witness)`
-            // releases the rebound one.  It is the same P2.1 machinery a rebind written in
-            // THIS body already gets; only the spelling of the rebind is different.
-            let mut amp_rebind_arg = u16::MAX;
-            if !self.first_pass
-                && tp.is_amp_rebindable_heap()
-                && let Value::Var(v) = actual_code.unspan()
-                && self.vars.is_argument(*v)
-                && !matches!(self.vars.tp(*v).base(), Type::RefVar(_))
-                && !self.vars.is_compiler_generated(*v)
-                && !self.is_hidden_param(*v)
-            {
-                let v = *v;
-                let mut cache: HashMap<u32, Vec<bool>> = HashMap::new();
-                if callee_param_rebinds_owned(d_nr, &self.data, &mut cache)
-                    .get(nr)
-                    .copied()
-                    .unwrap_or(false)
-                {
-                    amp_rebind_arg = v;
-                }
-            }
-            if amp_rebind_arg != u16::MAX {
-                self.ensure_rebind_witness(amp_rebind_arg);
-            }
-            // loft#1816 — the same rebind as a WRITE: the callee's write-back lands in this
-            // parameter, so it is tracked like `p = …` written here, and a parameter nothing
-            // reads after the call is the dead store its body-written spelling is (F-ParamRebind:
-            // the caller two frames up never sees it).  Asked of a callee that reassigns that
-            // parameter at all; one that only reads through its `&` writes nothing back.  A callee
-            // with no body (a native operator) is not asked: it has no assignment to find.  A
-            // record written INTO the place (`OpCopyRecord(src, p, kt)`, @C185) replaces the value
-            // as a rebind does, so `callee_param_whole_writes` answers, not what a callee
-            // displaces (`callee_param_reassigns`).
-            if !self.first_pass
-                && matches!(tp.base(), Type::RefVar(_))
-                && let Value::Var(v) = actual_code.unspan()
-                && self.vars.is_argument(*v)
-                && !matches!(self.vars.tp(*v).base(), Type::RefVar(_))
-                && !self.vars.is_compiler_generated(*v)
-                && !self.is_hidden_param(*v)
-                && *self.data.def(d_nr).code() != Value::Null
-            {
-                let v = *v;
-                let mut cache: HashMap<u32, Vec<bool>> = HashMap::new();
-                if super::closures::callee_param_whole_writes(d_nr, &self.data, &mut cache)
-                    .get(nr)
-                    .copied()
-                    .unwrap_or(false)
-                {
-                    self.vars.track_write(v, &mut self.lexer);
-                }
-            }
             // loft#1540, C124 — a value-const value reaches a `&` parameter never and a plain
             // record or collection parameter only when it is `const`; the question and its
             // wording live in `report_const_argument`, shared with a function reference's call

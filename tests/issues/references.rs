@@ -38,7 +38,6 @@ fn pln87_vector_param_reassign_is_local() {
 fn check() -> integer { a = [1, 2, 3]; vrebind(a); len(a) }"
     )
     .error("`v` is a parameter and is not assigned: give the new value a name of its own (`next = …`), or declare `v: &vector<integer>` to replace the caller's value at pln87_vector_param_reassign_is_local:1:34")
-    .warning("Dead assignment — 'v' is never read after this, and a parameter's assignment stays in this function at pln87_vector_param_reassign_is_local:1:48")
     .warning("Parameter v is never read at pln87_vector_param_reassign_is_local:1:33");
 }
 

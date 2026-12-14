@@ -13,7 +13,7 @@
 
 use ir;
 use scope_fn;
-use scope_param_handoff;
+use scope_reshape_refusals;
 
 const WHOLE_NONE = 0;
 const WHOLE_INTO = 1;
@@ -812,7 +812,7 @@ fn check_call_site(
   keyed_links: vector<integer>,
   builds: vector<CapBuild>,
   calls: vector<CallSpan>,
-  out: &vector<scope_param_handoff::HandoffRefusal>
+  out: &vector<scope_reshape_refusals::ReshapeRefusal>
 ) {
   callee = -1;
   params: vector<ParamInfo> = [];
@@ -851,18 +851,18 @@ fn check_call_site(
   for k in refs {
     km = keyed_link_refusal(b, f, callee, params[k]!, args[k]!, written, k, keyed_links);
     if km != "" {
-      out += [scope_param_handoff::HandoffRefusal { file: file, line: line, message: km }];
+      out += [scope_reshape_refusals::ReshapeRefusal { file: file, line: line, message: km }];
       return;
     }
     cm = captured_local_refusal(b, f, callee, params[k]!, args[k]!, written, env, k, builds, calls, call_idx);
     if cm != "" {
-      out += [scope_param_handoff::HandoffRefusal { file: file, line: line, message: cm }];
+      out += [scope_reshape_refusals::ReshapeRefusal { file: file, line: line, message: cm }];
       return;
     }
   }
   sm = released_sibling_refusal(b, f, callee, params, args, refs, written, env);
   if sm != "" {
-    out += [scope_param_handoff::HandoffRefusal { file: file, line: line, message: sm }];
+    out += [scope_reshape_refusals::ReshapeRefusal { file: file, line: line, message: sm }];
     return;
   }
   if len(refs) < 2 {
@@ -887,7 +887,7 @@ fn check_call_site(
       if strictly_inside(outer, inner) && (whole == WHOLE_SWAP || suffix_has_elem_or_child(outer, inner)) {
         j = refs[b_idx]!;
         root_nm = scope_fn::name(f, outer.root);
-        out += [scope_param_handoff::HandoffRefusal {
+        out += [scope_reshape_refusals::ReshapeRefusal {
           file: file,
           line: line,
           message: nested_refusal_message(b, callee, root_nm, params[k]!.name, params[j]!.name)
@@ -910,7 +910,7 @@ fn walk_lined_calls(
   keyed_links: vector<integer>,
   builds: vector<CapBuild>,
   calls: vector<CallSpan>,
-  out: &vector<scope_param_handoff::HandoffRefusal>
+  out: &vector<scope_reshape_refusals::ReshapeRefusal>
 ) {
   cur_line = line;
   match node {
@@ -974,8 +974,8 @@ fn walk_lined_calls(
   }
 }
 
-pub fn nested_ref_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_handoff::HandoffRefusal> {
-  out: vector<scope_param_handoff::HandoffRefusal> = [];
+pub fn nested_ref_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusals::ReshapeRefusal> {
+  out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
   if !enabled() {
     return out;
   }

@@ -17,9 +17,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 - `Γ` — typing context (variable ⟼ type bindings).
 - `τ, σ` — types (the `Type` enum, `src/data.rs`).
 - `&τ` — a **reference type**: the type of a variable that is a live link to a τ-lvalue
-  (read/write-through). A type constructor; its introduction and link semantics live in
-  [binding.md](binding.md). In *this* doc it appears only in the conversion relation —
-  it reads through to its referent (`C-Ref`).
+  (read/write-through): a type constructor and one of the four bindings (binding.md `B-Bound`),
+  introduced with its link semantics in [binding.md](binding.md).  In *this* doc it appears only
+  in the conversion relation — it reads through to its referent (`C-Ref`).
 - `Integer[a,b]` — an integer type with closed value range `[a, b]` (the `IntegerSpec`
   min/max). `integer` = `Integer[i64::MIN+1, i64::MAX]` outside the 32-bit regime and
   `Integer[i32::MIN+1, i32::MAX]` inside it (`(W-Name)`, § The 32-bit regime) (symmetric — the reserved null

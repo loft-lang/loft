@@ -176,7 +176,7 @@ impl Parser {
     /// binding and not of the route.  Held inside a route, the guard is only as complete as
     /// that route's target-shape test, and the shapes it declines fall through unchecked.
     pub(crate) fn guard_const_write(&mut self, nr: u16, op: &str) {
-        if !self.const_write_blocked(nr, op) || self.param_assign_refused(nr, op) {
+        if !self.const_write_blocked(nr, op) || self.binder_assign_refused(nr, op) {
             return;
         }
         self.report_const_write(nr);
@@ -8007,6 +8007,27 @@ impl Parser {
                             if i < callee.len()
                                 && callee[i]
                                 && matches!(arg.unspan(), Value::Var(v) if *v == var)
+                            {
+                                reassigned = true;
+                            }
+                        }
+                    }
+                });
+            }
+            // `@FR-B-Ref-Source` — a parameter linked whole or handed on to a `&` parameter
+            // keeps its `&`: dropped, the link or the hand-off is refused.
+            if !reassigned {
+                reassigned = !crate::parser::closures::whole_var_links(body, data, var).is_empty();
+            }
+            if !reassigned {
+                body.walk(&mut |node| {
+                    if let Value::Call(fn_nr, args) = node.unspan() {
+                        let params = data.def(*fn_nr).attributes();
+                        for (i, arg) in args.iter().enumerate() {
+                            if matches!(arg.unspan(), Value::Var(v) if *v == var)
+                                && params
+                                    .get(i)
+                                    .is_some_and(|a| matches!(a.typedef, Type::RefVar(_)))
                             {
                                 reassigned = true;
                             }

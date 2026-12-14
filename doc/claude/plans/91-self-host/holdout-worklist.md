@@ -48,7 +48,7 @@ A store-lifetime defect is fixed in three places (CLAUDE.md § Bug-filing): the 
 
 **1.5 calls/F-ParamRebind** — 1 program
 
-- `loft-suite/rules/calls/F-ParamRebind/a-rebind-value-read-from-the-parameter-is-owned-or-viewed-as-the-value-is.loft` — fault FAIL test_a_field_through_unwrap_in_a_line — a store was freed twice: store #2 (a defect
+- `loft-suite/rules/binding/B-Copy/a-rebind-value-read-from-the-parameter-is-owned-or-viewed-as-the-value-is.loft` — fault FAIL test_a_field_through_unwrap_in_a_line — a store was freed twice: store #2 (a defect
 
 **1.6 closures/L-CapHeap** — 1 program
 
@@ -171,7 +171,6 @@ Silent first: each is a port that answers differently from Rust.  Matrix first, 
 
 **2.19 calls/F-ParamRebind** — 1 program
 
-- `loft-suite/rules/calls/F-ParamRebind/a-whole-write-through-a-link-to-a-plain-parameter-rebinds-the-callees-name-only.loft` — fault FAIL test_a_link_to_a_plain_parameter_walks_without_releasing_the_callers_list — asserti
 
 **2.20 collections/Col-Assign** — 1 program
 
@@ -319,7 +318,6 @@ The refusals one port clears together, largest first.  The site is the port's re
   - `loft-suite/rules/binding/B-Ref-Lvalue/1602-a-ref-text-parameter-links-a-text-field-or-element.loft`
   - `loft-suite/rules/binding/B-Ref-Lvalue/a-tuple-member-is-a-place-a-link-names.loft`
   - `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft`
-  - `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft`
   - `loft-suite/rules/binding/B-Ref-Uniform/a-list-cursor-handed-on-through-any-caller-fills-the-place-it-names.loft`
   - `loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft` (interpreter half only)
   - `loft-suite/rules/binding/B-RefType-Return/place-return-const-refused.loft`
@@ -883,7 +881,6 @@ Rust accepts these; the port's check fires where Rust's does not, or it lacks th
 | the port refuses a program Rust accepts: `X` is redundant — a virtual field is already computed and read-only at PATH:N: | `loft-suite/rules/binding/Const-VirtualReject/a-const-virtual-field-is-refused-as-redundant-refused.loft` |  |
 | the port refuses a program Rust accepts: `X` marks a variable, a parameter or a return type as a link to a place at PATH | `tests/scripts/a-link-type-outside-a-variable-is-refused.loft` |  |
 | the port refuses a program Rust accepts: `X` on `X`: an append grows a collection — a scalar field takes `X` at PATH:N:N | `loft-suite/rules/capabilities/Cap-Write/a-write-outside-its-right-is-refused.loft` |  |
-| the port refuses a program Rust accepts: a `X` walks `X`, so its cursor is `X` at PATH:N:N | `loft-suite/rules/iteration/I-Cursor/every-source-a-for-walks-is-a-cursor-by-as-refused.loft` |  |
 | the port refuses a program Rust accepts: a nullable `X` cannot be stored into the field of the non-null type `X` — write | `loft-suite/rules/types/N-Store/153-n-store-refused-into-a-narrow-local.loft` |  |
 | the port refuses a program Rust accepts: cannot copy `X` here — `X` owns a resource, and a copy is a second structure th | `loft-suite/rules/heap/H-Drop/a-self-update-runs-its-hook-once-on-the-record-it-ends-with.loft` |  |
 | the port refuses a program Rust accepts: cannot copy `X` here — the caller still owns what it passed and releases it, so | `loft-suite/rules/heap/H-Copy-Refuse/a-parameter-copy-handed-on-to-another-local-is-released-by-the-caller-only-refused.loft` |  |
@@ -1102,7 +1099,6 @@ Site: `selfhost/src/el_schema.loft:44`
 | a pattern that is not a variant of the enum: Grean | `loft-suite/rules/matching/M-Unit/a-match-arm-names-a-variant-that-exists.loft` |  |
 | a pattern that is not a variant of the enum: Up | `loft-suite/rules/matching/M-Total/an-arm-naming-another-enums-variant-is-refused-at-the-arm.loft` |  |
 | a projected repetition field of this type: Ty | `loft-suite/rules/types/P-Rep-Ty/a-repetition-collects-a-heap-field-per-element.loft` | `selfhost/src/el_ex_pattern.loft:890` |
-| a rebound parameter of a heap type: `X` from SIf | `loft-suite/rules/ownership/O-Proxy/a-vector-taken-from-another-variable-leaves-its-source.loft` | `selfhost/src/el_ex_assign.loft:2595` |
 | a rebound parameter of a heap type: `X` from SStructLit | `loft-suite/rules/iteration/I-Item/a-whole-write-to-a-plain-name-rebinds-it-and-leaves-the-place.loft` | `selfhost/src/el_ex_assign.loft:2595` |
 | a record place given a value of another type: Ty | `loft-suite/rules/binding/B-Ref-StoredRef/2166-a-link-into-an-inline-record-field-is-refused.loft` | `selfhost/src/el_ex_place.loft:1644` |
 | a record tail that views its argument through a `X` read | `loft-suite/rules/heap/H-FreeTwice/a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on.loft` | `selfhost/src/el_expressions.loft:1467` |

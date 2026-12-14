@@ -772,12 +772,10 @@ heap, so the discipline is a hard invariant, not a degradable value.
 **A callee never frees a store a frame below it owns, and nothing at run time enforces that:
 the compiler does, where the store is handed down.** One construct carries the belief "this
 store is mine to free" across a frame boundary: a `&` parameter's whole write, which displaces
-whatever the caller's binding named.  Where that binding is a plain heap PARAMETER of the
-caller, the displaced store belongs to a frame two below (`calls.md` F-ParamHeap).  So the
-forwarder copies the parameter before handing it on to a callee that writes it whole on every
-path (@C188, `scopes::param_handoff`), and refuses a hand-off to one that writes it whole on only
-some paths; a plain argument naming the record a `&R?` swap releases is refused while it is live
-(`B-Ref-Reshape`).  The callee's free then always names a store its caller owns.  The run-time
+whatever the caller's binding named.  That binding is never a plain heap PARAMETER of the
+caller, whose store belongs to a frame two below (`calls.md` F-ParamHeap): such a parameter is
+not handed to a `&` parameter that can write it (`binding.md` B-Ref-Source).  A plain argument
+naming the record a `&R?` swap releases is refused while it is live (`B-Ref-Reshape`).  The callee's free then always names a store its caller owns.  The run-time
 marker that once carried this fact is in [heap-history.md](heap-history.md)
 § H-Free: the call-bracket marker.
 

@@ -4347,8 +4347,7 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  value — because a by-value heap parameter is a view for the call's
                  duration (F-ParamHeap) that no store of the callee's retains by
                  identity: a bind or a field store copies (B-Copy), a link cannot be
-                 stored, and a rebind (F-ParamRebind) is the callee's own store,
-                 released at its exit.  Declines, keeping the mint: a hand-off to a `&`
+                 stored, and the parameter is never rebound (F-ParamNoAssign).  Declines, keeping the mint: a hand-off to a `&`
                  parameter (a rebind through it repoints the caller's variable), to a
                  callee answering a view or a function value, to a native or a parallel
                  builtin, or through a function value; a local copied WHOLE into any
@@ -7110,9 +7109,8 @@ call that passes it through — itself, a sibling parameter, a projection of one
 pointer exactly as the call would, and a swap of two such parameters is two pointer moves.
 What stays a call is what a call does not do either: an argument the frame MAKES (a call's
 result, a literal, an operator result) would have to be handed into the frame's ownership; a
-local as the argument is released by the jump under its own pointer; a parameter the body
-rebinds (`(F-ParamRebind)`) holds a store this frame owns, which the epilogue frees after the
-temporary read it; a text parameter handed another text has no pointer move (a text's
+local as the argument is released by the jump under its own pointer (a parameter is never
+rebound, `(F-ParamNoAssign)`, so none holds a store this frame owns); a text parameter handed another text has no pointer move (a text's
 assignment owns), so a swap of two text parameters (`pick<text>`) stays a call where `pick<S>`
 jumps — the one clause left (loft-lang/plans#202 P5b).  Those shapes stay ordinary calls and
 are WARNED (@C155): the warning in the parser — for a generic at each instance, since the

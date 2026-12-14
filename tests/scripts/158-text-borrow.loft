@@ -6,11 +6,11 @@
 // holds a `Str`, as a text parameter's does), so neither backend is the other's.  The
 // cells walk the axes the rewrite has: what the BODY does with `p` (size, compare, prefix,
 // format, bind to another local, match on it, hand it to a user function by value, walk its
-// characters, split it again), what must DECLINE and still answer right (a rebind of `p`,
-// an append to `p`, a `&p` link, `p` handed to a `&text` parameter, `p` in a tuple, `p`
-// returned, a store written in the body — another vector's, the walked vector's, and the
-// CURRENT element's, which is the cell that reads differently the moment the store
-// condition is dropped), a null element, an empty walk, and a generator.
+// characters, split it again, build a new value from it), what must DECLINE and still answer
+// right (an append to `p`, `p` in a tuple, `p` returned, a store written in the body —
+// another vector's, the walked vector's, and the CURRENT element's, which is the cell that
+// reads differently the moment the store condition is dropped), a null element, an empty walk,
+// and a generator.  (No link or `&` hand-off is made of `p`: `@FR-B-Ref-Source`.)
 // `LOFT_NO_TEXT_BORROW=1`, `LOFT_HOIST_VERIFY=1`, `LOFT_POISON=1`, `LOFT_STRICT_STORES=1`
 // and `LOFT_NATIVE_LEAK_CHECK=1` must answer identically.
 //
@@ -76,12 +76,12 @@ fn t4(src: text) -> integer {
 // t5 — the standard library's own walk of texts.
 fn t5(words: vector<text>) -> text { words.join(", ") }
 
-// t6 — DECLINES: `p` rebound in the body.  Both backends read the rebound value.
+// t6 — a new value built from `p` takes a name of its own (`@FR-I-LoopNoAssign`).
 fn t6(words: vector<text>) -> integer {
   n = 0;
   for p in words {
-    p = p + "!";
-    n += size(p);
+    q = p + "!";
+    n += size(q);
   }
   n
 }
@@ -91,28 +91,6 @@ fn t7(words: vector<text>) -> integer {
   n = 0;
   for p in words {
     p += "??";
-    n += size(p);
-  }
-  n
-}
-
-// t8 — DECLINES: a `&p` link.
-fn t8(words: vector<text>) -> integer {
-  n = 0;
-  for p in words {
-    l = &p;
-    l += "-";
-    n += size(p);
-  }
-  n
-}
-
-// t9 — DECLINES: `p` handed to a `&text` parameter.
-fn grow(s: &text) { s += "+"; }
-fn t9(words: vector<text>) -> integer {
-  n = 0;
-  for p in words {
-    grow(p);
     n += size(p);
   }
   n
@@ -221,9 +199,6 @@ fn main() {
   // t6/t7: each element one/two bytes longer: 17+5 = 22, 17+10 = 27
   assert(t6(ws) == 22, "t6 {t6(ws)}");
   assert(t7(ws) == 27, "t7 {t7(ws)}");
-  // t8/t9: written through the link / the parameter → +1 each → 22
-  assert(t8(ws) == 22, "t8 {t8(ws)}");
-  assert(t9(ws) == 22, "t9 {t9(ws)}");
   // t10: 2 × 17
   assert(t10(ws) == 34, "t10 {t10(ws)}");
   assert(t11(ws, "alpha") == "alpha" && t11(ws, "zeta") == "none", "t11 {t11(ws, "alpha")}");

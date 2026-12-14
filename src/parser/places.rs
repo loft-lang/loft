@@ -770,7 +770,26 @@ impl Parser {
         // write anywhere through `p` counts for each place `p` ever named: the refusal can
         // only fire less, never on a parameter that is written.
         let mut link_src: HashMap<u16, Vec<u16>> = HashMap::new();
+        // `@FR-B-Ref-Source` — a parameter linked WHOLE (`cur = &l`) needs its `&`: without it
+        // no link is made of it, so the `&` is a use however the link is then used.
+        let mut linked_whole: HashSet<u16> = HashSet::new();
         code.walk(&mut |n| {
+            if let Value::Set(v, rhs) = n.unspan() {
+                match rhs.unspan() {
+                    Value::Var(src) if vars.is_amp_container_link(*v) => {
+                        linked_whole.insert(*src);
+                    }
+                    Value::Call(op, args)
+                        if matches!(self.data.def(*op).name(), "OpCreateStack" | "OpVarRef")
+                            && matches!(args.first().map(Value::unspan), Some(Value::Var(_))) =>
+                    {
+                        if let Some(Value::Var(src)) = args.first().map(Value::unspan) {
+                            linked_whole.insert(*src);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if let Some((v, src)) = link_bind(&self.data, n) {
                 let srcs = link_src.entry(v).or_default();
                 if !srcs.contains(&src) {
@@ -874,6 +893,7 @@ impl Parser {
                 && !a.constant
                 && !refused_already
                 && !written.contains(&(a_nr as u16))
+                && !linked_whole.contains(&(a_nr as u16))
                 && !lambda_written.contains(&a.name)
                 && !returned_as_place
             {

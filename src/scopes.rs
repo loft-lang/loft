@@ -115,7 +115,6 @@ mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
 mod par_writes;
-mod param_handoff;
 mod phase;
 mod places;
 mod rebound_captures;
@@ -313,9 +312,6 @@ struct Scopes<'s> {
     /// RETURNED.  Where it is not, the buffer's plain free is the store's only release and
     /// has to stay plain.
     literal_buffer: HashMap<u16, u16>,
-    /// `@FR-F-ParamRebind` — per heap parameter, the buffers its rebinds mint its store in
-    /// (`Scopes::param_mint_buffers`): reset where a closure build takes that store.
-    param_mint_buffers: HashMap<u16, Vec<u16>>,
     /// The literal buffers `pair_literal_buffers` leaves without any exit free because their
     /// adopting local is an owner assigned more than once (`@FR-H-FreeTwice`): that local's
     /// rebinds and its own free release the store.  Handed to the [`Function`] for the static
@@ -764,10 +760,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // and the variants are checked with the rest.
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     fresh.extend(crate::variants::rewrite_program(data, &fresh));
-    // `@C188` — a plain heap parameter handed to a `&` parameter its callee writes whole is
-    // rebound to a copy of its own first, on the parser's bodies before any fact is read.
-    crate::timeout::checkpoint_phase("scopes/pre-passes/param-handoff");
-    param_handoff::rewrite_program(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);

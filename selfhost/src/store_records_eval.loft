@@ -770,6 +770,8 @@ fn link_install(r: Run, x: integer) -> integer? {
   }
 }
 
+// port: eval.rs fn link_write — a whole write `x = val` through the link `x` to `t`
+// (`@FR-B-Ref-Write`); a by-value parameter is never linked whole (`@FR-B-Ref-Source`).
 fn link_write(r: Run, x: integer, t: integer, val: ir::Node, val_nid: integer, st_in: State) -> StepOut? {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if x < 0 || x >= len(f.variables) {
@@ -978,6 +980,9 @@ fn witness_keeps(st: State, x: integer, w: integer) -> boolean {
   true
 }
 
+// port: eval.rs fn stashed_free — `@FR-F-ParamHeap`: a visible parameter names the caller's
+// store and is never rebound (`@FR-F-ParamNoAssign`); a stash that still names it, rebound to a
+// value that cannot be that store, releases the caller's store.
 fn stashed_free(r: Run, s: State, x: integer, old: vector<Pt>, bound: Val) {
   if len(old) == 1 && old[0]!.kind == PT_PARAM {
     pv = old[0]!.param;

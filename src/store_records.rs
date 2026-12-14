@@ -2531,7 +2531,7 @@ mod tests {
     }
 
     /// A plain free of a variable that names the caller's store on one path and its own on the
-    /// other releases the caller's store on the first (`@FR-F-ParamRebind`): `x` is bound to
+    /// other releases the caller's store on the first (`@FR-F-ParamHeap`): `x` is bound to
     /// parameter `p` where `c` holds and minted where it does not, then freed.  Falsified by
     /// `LOFT_RECORDS_NO_MAYBE_PARAM_END` (the finding goes away), and by binding `x` only
     /// to its own store (no `Param` point to report).

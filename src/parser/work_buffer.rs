@@ -1086,8 +1086,8 @@ impl Walk<'_> {
     /// A loft-bodied callee may take a tracked vector at parameter `i` BY VALUE when its
     /// answer cannot hold it.  A by-value heap parameter is a view for the call's duration
     /// (F-ParamHeap) that no store of the callee's retains by identity — a field store or a
-    /// bind copies (B-Copy), a link cannot be stored, and a rebind (F-ParamRebind) is the
-    /// callee's own store, released at its exit against the entry witness — so the store
+    /// bind copies (B-Copy), a link cannot be stored, and the parameter is never rebound
+    /// (F-ParamNoAssign) — so the store
     /// leaves the callee only through its ANSWER: `heap_return_delivery` is the one home of
     /// "does this function's result view an argument" (a `View` names a parameter's store),
     /// a field of a returned record may view a parameter on its own (O-ViewField), which the

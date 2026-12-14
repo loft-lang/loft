@@ -677,12 +677,12 @@ pub fn literal(b: ir::Bundle, n: ir::Node, buf: integer, l: Layout, ops: Ops) ->
         f_vals: vector<ir::Node> = [];
         for fo in l.offs {
           if fo >= ext[0]! && fo < ext[1]! {
-            k = l.kinds[fo#index]!;
+            kind = l.kinds[fo#index]!;
             f_offs += [fo];
             f_vals += [ir::NdIf {
               cond: ir::NdCall { def_nr: ops.bool_from_ref, args: [src] },
-              t: ir::NdCall { def_nr: get_op(ops, k), args: [src, ir::NdInt { n: fo - base }] },
-              f: default_value(b, ops, sub, fo - base, k)
+              t: ir::NdCall { def_nr: get_op(ops, kind), args: [src, ir::NdInt { n: fo - base }] },
+              f: default_value(b, ops, sub, fo - base, kind)
             }];
           }
         }

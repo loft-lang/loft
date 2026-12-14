@@ -786,7 +786,7 @@ fn walk_fn_syn_diags(
       }
       // Check const modification on `x = ...`, `x += ...`, `x.f = ...`, `x[i] = ...`:
       // Note: repointing a `&` link variable (`x = &other` when `x` is in `amp_vars`) reaims `x` and does not mutate a `const` target,
-      // and `@FR-F-ParamRebind` allows plain `=` rebinding of a non-scalar `const` parameter (`v = other`).
+      // and a `const` parameter is never the target of `=` (`@FR-F-ParamNoAssign`), which refuses it first.
       is_amp_rhs = is_amp_unary(cx.p, rhs);
       is_plain_rebind = op == "=" && (match tnd { SName { member: tm } => tm == "", _ => false });
       root_nm = match tnd {
