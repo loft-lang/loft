@@ -10,6 +10,12 @@
 // Every value is hand-computed; the record counts after 1000 passes equal those after 10.
 // `LOFT_NO_S1_STASH=1`, `LOFT_NO_REBIND_AS_BUFFER=1`, `LOFT_STRICT_STORES=1`, `LOFT_POISON=1` and
 // the leak checks answer the same.  IR pin: `tests/answer_guards.rs`.
+// @falsified-at: f3304d038b — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 2 assertion failures -> 0
+// @falsified-by: tests/falsified/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.patch — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 2 assertion failures -> 0
+// CHANNEL: the assertions (the store's record count after 1000 passes against after 10).
+// WITNESS: `el grows 685 1353` on both backends: a summary that answers yes without reading the exits hands `d` to `el`, whose early literal answers another store, so `d`'s record is never released.
+// ARMED: no instrument: the record census is `store_memory()`, read on every run.
+// HOLDS: every record count after a thousand passes equals the count after ten, and every value assertion passes on both backends.
 struct Cv { data: vector<integer>, w: integer }
 struct Tt { s: text, n: integer }
 
