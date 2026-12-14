@@ -6,7 +6,8 @@
 // `@FR-L-CapRebind`, loft#2357 / loft#2459): a closure built in a loop over a local the loop
 // re-assigns lets go of its captured store by store identity (`OpDistinctStore`) at each let-go
 // point (`release_rebound_captures` before `mark_borrowed_captures`, and
-// `detach_staying_record_backings` once borrow verdicts settle in the cascades).
+// `detach_staying_record_backings` once borrow verdicts settle in the cascades).  Part of the
+// scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -406,7 +407,10 @@ fn detach_if_held(bk: integer, s: Slot, c: integer, rb: Rebound) -> ir::Node {
   v_if(record_live(s.record, rb), v_if(same, ir::NdNull, detach), ir::NdNull)
 }
 
-// port: rebound_captures.rs fn detach_held_backing (let-go point 1)
+// port: rebound_captures.rs fn detach_held_backing (let-go point 1) — at the re-mint of a backing
+// in a loop, a record whose capture slot holds the backing's store keeps it and the backing is
+// detached first, so the mint makes a fresh store (`@FR-O-Latest`), as `@FR-G-Arg-Rebind`'s
+// `detach_if_frame_held` does.
 fn detach_held_backing(code: ir::Node, rb: Rebound) -> ir::Node {
   held_by: vector<HeldBacking> = [];
   for cb in rb.backings {
@@ -858,6 +862,9 @@ fn wrap_outside_leaving(n: ir::Node, rb: Rebound, kept_by: vector<KeptSlots>, st
   ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_leaving(ch, rb, kept_by, stand_down) }])
 }
 
+// The release of a captured local, unless a leaving record still holds its store.  A local every
+// assignment binds to a backing's store stands down: the backing's own release frees it
+// (`@FR-O-Complete`).
 fn wrap_leaving_op(op: ir::Node, rb: Rebound, kept_by: vector<KeptSlots>, stand_down: boolean) -> ir::Node? {
   x = released_local(op, rb);
   if x < 0 {
