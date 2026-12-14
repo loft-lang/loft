@@ -874,6 +874,8 @@ fn walk_fn_syn_diags(
       }
     }
     SCall { at: cat, f: cf, args } => {
+      // The callee is walked as a name read, so a fn-ref local called after its block ended
+      // is out of scope as any read of it is (loft#1679).
       if cf != null {
         walk_fn_syn_diags(cx, b, def, cf!, is_gen, false, st);
         check_loop_word_args(cx, b, def, cat, cf!, args, st);

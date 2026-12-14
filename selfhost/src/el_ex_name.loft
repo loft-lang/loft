@@ -815,7 +815,9 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
     return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
   }
   // A name declared below its use (a constant, a function) is unknown on the first pass alone:
-  // untyped there, resolved — or refused — on the second.  (`parse_var_inner`'s unresolved arm:
+  // untyped there, resolved — or refused — on the second.  A forward stub answers `Unknown`,
+  // not a value of type null, so no pass-1 error names a type the author never wrote
+  // (loft#803).  (`parse_var_inner`'s unresolved arm:
   // the first pass makes a variable of that name, user-named, the forward reference it most
   // likely is — the second pass resolves the name past it, `name_expression`.)
   if e.first_pass && (d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN) {
@@ -1010,7 +1012,10 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   if vars.present.contains(v) {
     t = el_types::base(t);
   }
-  // port: objects.rs parse_var_inner (`Value::Var(into)` copy arm)
+  // A whole heap local bound into a heap destination is a copy, made independent of its
+  // source.  Only the bare name gets `copy_into`: a `.f`, `[i]`, `#attr` or `as` after it is
+  // another node, a projection that stays a view of its place (`@FR-H-View`), and a method
+  // call's receiver keeps the deps its `[self]` return borrows (loft#1407).
   if copy_into >= 0 {
     dd = heap_def(el_vars::tp(vars, copy_into));
     vd = heap_def(el_vars::tp(vars, v));

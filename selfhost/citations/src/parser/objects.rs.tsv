@@ -1,4 +1,4 @@
-uncarried	69
+uncarried	48
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -26,3 +26,13 @@ registered	@C151	The `unordered(c)` walk and the keyed snapshot it skips are the
 registered	@FR-R-Switch	Cited for the `LOFT_NO_NEXT_COUNTER` A/B switch, which the port does not have; the counter form it switches is the Rust's.
 registered	@PLN115	The port records no resolution index: recording a read of a local for the index is host tooling it does not replace.
 registered	formal/IMPLEMENTATIONS.md	The one home of the collection question is the port's `el_types::is_collection`.	selfhost/src/el_types.loft
+registered	loft#1008	The port refuses a method named as a value: `el_diag::unknown_variable` and `el_ex_name::global_name` give "a name that is not a variable" for a `t_<len><Type>_<name>` or a `Dynamic` definition.
+registered	@C123	The port refuses a `both` receiver's plain-name entry named as a value: `el_ex_name::global_name` gives "a name that is not a variable" for that `Dynamic` definition.
+registered	loft#1829	The port refuses an overloaded free function named as a value: `el_ex_name::global_name` gives "a name that is not a variable" for its `Dynamic` set.
+registered	loft#934	The port refuses a forward stub read as a bare value on the second pass: `el_ex_name::global_name` gives "a name that is not a variable" for the `Unknown` definition.
+registered	loft#2627	A bind after a block that views another base than the ended one is split by the port's closure module.	selfhost/src/el_ex_closure.loft
+registered	loft#1679	The port asks the block-scope question of a called fn-ref in its syntactic diagnostics walk, which walks the callee as a name read.	selfhost/src/el_diag.loft
+registered	@PLN183	The port records no position for a call's name: hover and rename resolution is host tooling it does not replace.
+registered	loft#1043	The port refuses `use self::` of a package's own module (`el_definitions`: "a `use self::` of a package's own module"), so no own-module qualifier reaches a call.
+registered	loft#976	The port refuses `use self::` of a package's own module (`el_definitions`: "a `use self::` of a package's own module"), so the shared qualifier slot is never in question.
+registered	@F46	The port refuses a construction through a type alias: `el_ex_object::object_expr` gives "a literal of something other than a declared struct"; the aliases themselves are the definitions module's.	selfhost/src/el_definitions.loft

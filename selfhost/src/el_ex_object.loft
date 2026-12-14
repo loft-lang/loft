@@ -2233,7 +2233,8 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
 // local yet becomes one, untyped (`create_var`); a known local counts a use; on the second
 // pass the assignment marks it defined.
 pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
-  // `_` is a slot of its own at each assignment (`_discard_N`), so one discard takes any type.
+  // `_` is a slot of its own at each assignment (`_discard_N`), so one discard takes any type
+  // and no `_` is ever read back (loft#795).
   if name == "_" {
     d = el_vars::create_unique(vars, "discard", ir::TyUnknown { n: 0 });
     el_vars::in_use(vars, d, true);
@@ -3943,7 +3944,8 @@ pub fn parse_target(e: el::El, vars: el_vars::Vars, re: integer) -> integer {
 // port: objects.rs parse_type_parse
 // `T.parse(x)`: a `JsonValue` argument walks into a `T` (`n_struct_from_jsonvalue`), anything
 // else is read as text by the lenient parse (`OpCastVectorFromText`, plain JSON or loft's bare
-// keys).  Answers a `T` in its own spelling: a struct enum as its enum.  The refusal of a type
+// keys).  Answers a `T` in its own spelling: a struct enum as its enum, so it can be bound,
+// stored and returned where that type is declared (loft#1986).  The refusal of a type
 // the parse can leave a field of unfilled (`parse_unfillable`, an error) is not ported: the Rust
 // front end answers no image for such a program.
 pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integer>) -> Ex {

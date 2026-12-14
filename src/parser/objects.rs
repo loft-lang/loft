@@ -812,14 +812,15 @@ impl Parser {
             // A package qualifying a call with its OWN name means "in this file".
             // `use_names` never holds the main file, so the lookup above misses and
             // the code below would report "Unknown library" for the library being
-            // read right now (loft#656).  Resolving to the current source is what
-            // the author wrote: those definitions are already parsed.
+            // read right now.  Resolving to the current source is what the author wrote
+            // (`@FR-F-Surface`: such a qualifier means "in this file"): those definitions
+            // are already parsed.
             if source == u16::MAX && self.own_lib.as_deref() == Some(name) {
                 source = self.data.source;
             }
             if let Some((id, id_pos)) = self.lexer.has_identifier_pos() {
                 call_pos = id_pos;
-                // loft#1848 — `lib::name` reaches only what `use lib::*` would.
+                // `@FR-F-Surface` — `lib::name` reaches only what `use lib::*` would.
                 if source != u16::MAX
                     && source != self.data.source
                     && let Some(msg) =
@@ -1267,9 +1268,9 @@ impl Parser {
                 // storage behind a nullability marker — and matching the wrapper-free
                 // spelling alone left the destination DEPENDING on the source, which is an
                 // alias: `bns = ns; ns.v = 99` then read 99 through `bns`, and the same for
-                // a nullable `vector` (loft#1319).  Nullability is not one of `(B-Copy)`'s
-                // three exceptions — `(B-View)` is a struct PROJECTION, `(B-View-Base)` a
-                // borrowed base, `(B-View-Depth)` an index or nested read — and this is a
+                // a nullable `vector`.  Nullability is not one of `@FR-B-Copy`'s
+                // three exceptions — `@FR-B-View` is a struct PROJECTION, `@FR-B-View-Base` a
+                // borrowed base, `@FR-B-View-Depth` an index or nested read — and this is a
                 // whole value off an owned local.
                 //
                 // And through `heap_def_nr()`, the one home for "is this a heap RECORD":
@@ -1423,7 +1424,7 @@ impl Parser {
                 t = t.depending(self.closure_param);
             }
         } else if qualified && source != u16::MAX && self.data.source_nr(source, &nm) != u32::MAX {
-            // loft#1039 — a library-qualified name in VALUE position resolves in the
+            // `@FR-F-Surface` — a library-qualified name in VALUE position resolves in the
             // source the qualifier names, exactly as it already does in TYPE position
             // (`f: std::Format = NotExists`) and for a qualified call (`std::abs(-5)`)
             // or constant (`stage::LOOP`).  The branch below asks `def_nr(name)`, and
