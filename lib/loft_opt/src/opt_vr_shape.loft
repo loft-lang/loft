@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-ValueRecord`'s value SHAPES, as `src/opt/value_records/mod.rs` and
-// `sites.rs` classify them: which record layout a node's result positions carry
+// @PLN91 strand 12 — `@FR-R-ValueRecord`'s value SHAPES:
+// which record layout a node's result positions carry
 // (`value_shape`), how two layouts join, which dense leaves widen to a nullable layout, which
 // tuples are surely present, and the layouts each local's binds carry.
 //

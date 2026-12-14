@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks.
-// @PLN91 strand 12 — `@FR-R-Apart` instance 3 as `src/opt/apart_vector.rs` decides it: a
+// @PLN91 strand 12 — `@FR-R-Apart` instance 3: a
 // `vector<float>` local that never leaves its function is held as an inline buffer with a spill
 // (`loft_apvec`): its pushes, element reads and writes and its length touch no store.  The gate
 // answers per body which vector variables are APART and which only serve them (COMPANIONS: the

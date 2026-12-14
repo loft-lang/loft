@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-ValueRecord`'s SITE gate, as `src/opt/value_records/sites.rs`
-// decides it: every admitted call consumed where a record is wanted declines its callee; the
+// @PLN91 strand 12 — `@FR-R-ValueRecord`'s SITE gate:
+// every admitted call consumed where a record is wanted declines its callee; the
 // fn-ref groups that change their arms' ABI together; the forward site; the tuple-argument
 // forms the gate and the writer share.
 

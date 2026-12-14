@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — one of the analyses the bytecode compiler and the C writer ask (@I64):
-// `@FR-R-ValueRecord`'s program PLAN, as `src/opt/value_records/mod.rs`'s
-// `value_records(data, stores, false)` decides it for the C writer: the functions whose no-heap
+// `@FR-R-ValueRecord`'s program PLAN for the C writer: the functions whose no-heap
 // record result, and the parameters whose record argument, travel BY VALUE.  Candidates by
 // result type; the fn-ref dispatch arms declined or grouped; then a fixpoint that only removes —
 // the presence carried, the body gate, the site gate, the parameter gate.

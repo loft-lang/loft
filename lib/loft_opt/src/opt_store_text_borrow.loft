@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks.
-// @PLN91 strand 12 — `src/opt/store_text_borrow.rs`: `@FR-R-TextBorrow`'s store clause.  A
+// @PLN91 strand 12 — `@FR-R-TextBorrow`'s store clause.  A
 // text local bound only from texts that outlive it — a parameter's field, another borrowed
 // local, a literal, a format's own work text, a slice of a parameter — is a view, not a copy,
 // where nothing in its scope writes a store the frame did not mint.  With `foreign_store_writer`,

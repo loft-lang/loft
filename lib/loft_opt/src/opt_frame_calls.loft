@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks.
-// @PLN91 strand 12 — `src/opt/frame_calls.rs`: which IR makes a FRAME.  The call-site line a
+// @PLN91 strand 12 — which IR makes a FRAME.  The call-site line a
 // compiled target records (`loft_frame_site`) and the frame's buffer guard (`@FR-R-GuardFree`)
 // ask it.
 

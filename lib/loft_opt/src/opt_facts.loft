@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `StoreFacts` (`src/opt/push_window.rs`): which two variables of a
+// @PLN91 strand 12 — `StoreFacts`: which two variables of a
 // function can be proved to name records in DIFFERENT stores (`@FR-R-Alias`), read off the
 // dependency lists of their types.  Without the adopted return buffer (`ret_adopt`), the
 // buffers an emitter owns and the pairs a run-time test proved apart.

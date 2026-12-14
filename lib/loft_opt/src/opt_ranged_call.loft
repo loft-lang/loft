@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks.
-// @PLN91 strand 12 — `src/opt/ranged_call.rs`: `@FR-R-RangedCall`'s facts.  Whether a call of a
+// @PLN91 strand 12 — `@FR-R-RangedCall`'s facts.  Whether a call of a
 // function repays a ranged variant (the gain test), whether a call's integer arguments are
 // proven within `[-L, L]`, and the facts a ranged variant's body runs under.  The guarded copy
 // (`guard_plan`) is carried for its variable clause; a hoisted record field is not a leaf yet.

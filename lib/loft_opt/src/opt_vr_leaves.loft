@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — one of the analyses the bytecode compiler and the C writer ask (@I64):
-// `@FR-R-ValueRecord`'s LEAVES and use accounting, as
-// `src/opt/value_records/leaves.rs` and `sites.rs` find them: the leaf nodes at a body's value
+// `@FR-R-ValueRecord`'s LEAVES and use accounting: the leaf nodes at a body's value
 // positions, the reads whose value is dropped, the store-identity tests a tuple serves, the
 // hand-offs to tuple parameters.  Nodes are numbered as `opt_vr_shape` numbers them.
 
@@ -595,7 +594,7 @@ fn fn_field_record(b: ir::Bundle, a: ir::Attribute) -> integer {
   if holds || droppable_walk(b, record, []) { record } else { -1 }
 }
 
-// port: store_records eval.rs fn holds_closure_field — the record `t` names holds, at any depth
+// The record `t` names holds, at any depth
 // of its record fields, a fn field whose closure record is known (`Data::fn_field_record`).
 pub fn holds_closure_field(b: ir::Bundle, t: ir::TypeT) -> boolean {
   closure_field_walk(b, own::heap_def_nr(t) ?? -1, [])

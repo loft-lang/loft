@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I68 — the C generator's dropped index tests.
-// @PLN91 strand 12 — `@FR-R-Base`'s guard clause as `src/opt/below_len.rs` answers it: the
+// @PLN91 strand 12 — `@FR-R-Base`'s guard clause: the
 // element accesses a passed test keeps below their vector's length.  `v[e]` reads or writes an
 // element whose index is below `len(v)` when a test `e < len(v)` passed on every path to it and
 // nothing evaluated since could resize `v` or assign a variable `e` names

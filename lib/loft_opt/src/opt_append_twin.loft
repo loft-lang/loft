@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I68 — the C generator's append twins.
-// @PLN91 strand 12 — `src/opt/append_twin.rs`: `@FR-R-AppendTwin`, `X += f(args)` built in X.
+// @PLN91 strand 12 — `@FR-R-AppendTwin`, `X += f(args)` built in X.
 //
 // The append twin `f__ap(args, X)` is f's body with X as the buffer and none of its clears: the
 // body's appends land after X's own elements, and the copy is gone.  Sound exactly when the body

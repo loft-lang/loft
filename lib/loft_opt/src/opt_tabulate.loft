@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I68 — the C generator's tabulated classifiers.
-// @PLN91 strand 12 — `src/opt/tabulate.rs`: `@FR-R-Tabulate`, a branchy classifier of a byte
+// @PLN91 strand 12 — `@FR-R-Tabulate`, a branchy classifier of a byte
 // answered from a table.  A function of one integer answering an integer, whose body this
 // evaluator can run, is evaluated for every argument in `0..256`; an argument whose evaluation
 // would overflow, answer null or reach a node the evaluator does not model declines the whole

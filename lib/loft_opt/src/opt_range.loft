@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks: the range an integer expression lies in.
-// @PLN91 strand 12 — the C generator in loft: `@FR-R-Range` (src/opt/range.rs) — the RANGE an
+// @PLN91 strand 12 — the C generator in loft: `@FR-R-Range` — the RANGE an
 // integer expression provably lies in, and so whether its operator may be written plain.
 // It is the proof @C120 named in place of closing the non-sentinel proof over arithmetic: an
 // operator whose result cannot leave the type cannot fault, so its plain form answers what the

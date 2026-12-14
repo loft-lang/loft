@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I68 — the C generator's versioned leaves.
-// @PLN91 strand 12 — `@FR-R-Version`'s analysis as `src/opt/version.rs` answers it: a LEAF's
+// @PLN91 strand 12 — `@FR-R-Version`'s analysis: a LEAF's
 // fast path read off its body — the `if`s decided toward the arm that alone touches an element,
 // the element accesses at a linear index, and the tests that prove them, in order: the
 // precondition.

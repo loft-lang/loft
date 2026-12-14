@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — one of the analyses the bytecode compiler and the C writer ask (@I64):
-// `@FR-R-ValueRecord`'s answer and layouts, as
-// `src/opt/value_records/layout.rs` decides them: which record types a tuple can carry, field
+// `@FR-R-ValueRecord`'s answer and layouts: which record types a tuple can carry, field
 // by field, and with which presence word when the record is nullable; and `@FR-R-ValueLocal`'s
 // parameter candidates.
 

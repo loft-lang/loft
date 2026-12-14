@@ -4,7 +4,7 @@
 
 // @I64 — the analyses every backend asks: which definitions a program reaches.
 // @PLN91 strand 12 — the C generator in loft: which definitions a unit reaches
-// (`reachable_functions` and its walks in src/opt/names.rs), function for function.
+// (`reachable_functions` and its walks).
 //
 // A set of definitions is a vector of marks, one per definition of the program.
 

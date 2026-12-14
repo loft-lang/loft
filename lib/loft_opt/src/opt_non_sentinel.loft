@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks: is a value provably non-sentinel.
-// @PLN91 strand 12 — the C generator in loft: the non-sentinel proof (src/opt/non_sentinel.rs),
+// @PLN91 strand 12 — the C generator in loft: the non-sentinel proof,
 // @PLN157 P3.
 // Is a value provably non-sentinel — no NaN as a float, no null as an integer — so that the
 // operator on it may be written plain?

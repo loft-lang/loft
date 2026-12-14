@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks: what a loop body writes in place.
-// @PLN91 strand 12 — `src/opt/body_writes.rs`: the write set of a loop body — which record
+// @PLN91 strand 12 — the write set of a loop body — which record
 // types it may write, at which offsets — that `@FR-R-Scalar` evicts its held scalars by.
 
 use ir;

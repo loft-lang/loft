@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks.
-// @PLN91 strand 12 — `src/opt/text_borrow.rs`: `@FR-R-TextBorrow`'s walk clause.  The loop
+// @PLN91 strand 12 — `@FR-R-TextBorrow`'s walk clause.  The loop
 // variable of a `for p in v` walk over a `vector<text>` borrows its element where the loop's
 // body writes no store and reads `p` only as a text value.
 

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I68 — the C generator's header holds.
-// @PLN91 strand 12 — `src/opt/apart.rs`: `@FR-R-Header`'s apart clause.  A loop the header
+// @PLN91 strand 12 — `@FR-R-Header`'s apart clause.  A loop the header
 // gate declines still holds the headers of the vectors it only READS when the stores they
 // live in are this activation's alone and nothing in the body can reach them another way.
 

@@ -4,9 +4,9 @@
 
 // @I64 — the analyses every backend asks: may a statement write a store?
 // @I68 — shared by the C generator's rewrites, which read its answers.
-// @PLN91 strand 12 — the store-write question of `src/opt/writes.rs`: `may_write_store`,
+// @PLN91 strand 12 — the store-write question: `may_write_store`,
 // `writes_store` (`blocks_header_hoist` with no tier on and no owned buffers),
-// `call_writes_store` with the memo and cycle guard of `src/opt/facts.rs`, and the allowances
+// `call_writes_store` with its memo and cycle guard, and the allowances
 // it reads (`exit_tail_frees`, `frees_a_record`, `null_buffer_alloc`, `discharge_buffer_set`,
 // `lazy_buffer_mint`, `retbuf_only_writer`, `native_op_is_store_free`).  The tiers a loop's
 // verdict turns on (`@FR-R-InPlace`, `@FR-R-Push`, `@FR-R-Mint`) are not asked here yet.

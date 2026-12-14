@@ -4,8 +4,8 @@
 
 // @PLN91 strand 12 — `@FR-R-ValueRecord`'s APPENDED-ELEMENT view leaves (@PLN164 E-1,
 // `@FR-O-ViewField`): does a local's copy live in a parameter's container on EVERY path to an
-// exit, and which expression names it there?  `src/opt/value_records/leaves.rs::fresh_leaf` with
-// its walk (`FreshWalk`) and `layout.rs::{leaf_root, elem_mint}`.
+// exit, and which expression names it there?  `fresh_leaf`, with
+// `leaf_root` and `elem_mint`.
 //
 // Nodes are named by their pre-order number over the span-contracted body (`opt_vr_shape::sizes`),
 // where the Rust walk keys them by address.

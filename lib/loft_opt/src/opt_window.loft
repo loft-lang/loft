@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I68 — the C generator's push and mint windows.
-// @PLN91 strand 12 — `src/opt/push_window.rs`: `@FR-R-PushFill`'s window, the counted loop
+// @PLN91 strand 12 — `@FR-R-PushFill`'s window, the counted loop
 // whose scalar pushes onto one path write through a window on that vector — one reservation
 // for its trips, the length written back at the loop's one exit.
 
