@@ -1596,7 +1596,9 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
         sp_int += 1;
       }
       // `OpCastTextFromEnum` (`Stores::enum_val`): the absent discriminant (0, 255, null) casts
-      // to the null text, a value past the names to "null", any other to its variant's name.
+      // to the null text — variants are numbered from 1 and a written null is 255, so neither
+      // byte names one (`@FR-L-Enum`) — a value past the names to "null", any other to its
+      // variant's name.
       EnumName => {
         sp_int -= 1;
         ev = ints[sp_int];

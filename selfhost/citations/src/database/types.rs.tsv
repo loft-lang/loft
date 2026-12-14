@@ -1,7 +1,27 @@
-uncarried	42
+uncarried	2
 port	lib/loft_ir/src/ir.loft
 port	lib/loft_ir/src/types.loft
 port	selfhost/src/el_schema.loft
 port	selfhost/src/report.loft
 port	selfhost/src/scope_handles.loft
 port	selfhost/src/scope_repeat_run.loft
+registered	loft#1187	`adopt_new_types` syncs a paused debug session's schema with the parser's, debugger tooling the port does not replace.
+registered	@PLN16	The debugger's struct-field edit path (`is_struct`, `struct_field`), debugger tooling the port does not replace.
+registered	loft#977	The variant that declares a struct-enum field is resolved where the port builds the place, not in the schema.	selfhost/src/el_ex_place.loft
+registered	@FR-R-Mint	The plain-vector-field test is inlined in the port's record-mint rewrite, not kept in the schema.	lib/loft_opt/src/opt_push.loft
+registered	@FR-R-PushRec	The struct-enum test the push header asks is inlined in the port's record-mint rewrite, not kept in the schema.	lib/loft_opt/src/opt_push.loft
+registered	@FR-L-Enum	The two null bytes of an enum are read where the port's runner casts an enum to text.	lib/loft_vm/src/run.loft
+registered	loft#739	`verify_schema_ids` checks a natively compiled program's type table against the runtime's, host tooling the port does not replace.
+registered	loft#1853	`rollback_types_to` rolls the schema back for the REPL and the upgrade path, host tooling the port does not replace.
+registered	formal/types.md	`Stores::is_null` reads a stored field's absence for the interpreter's rendering; the port renders on the shared C runtime and has no function for it.
+registered	@FR-L-Null-Text	`Stores::is_null` reads a stored field's absence for the interpreter's rendering; the port renders on the shared C runtime and has no function for it.
+registered	loft#917	`Stores::is_null` reads a stored field's absence for the interpreter's rendering; the port renders on the shared C runtime and has no function for it.
+registered	STABILITY_REDFLAGS.md	`narrow_is_null` reads a narrow field's absent code at run time; the port reads it on the shared C runtime and has no function for it.
+registered	loft#768	`enum_val_json` renders an enum for the interpreter's JSON; the port renders on the shared C runtime and has no function for it.
+registered	@FR-H-ClearRelease	`HeapSlot` is the run-time release plan a store clear reads; the port runs it on the shared C runtime and has no type for it.
+registered	@FR-E-NullArg	The null-first key order is the shared C runtime's comparison; the port only names it in the layout line, at `key_orders`.	selfhost/src/sidecars.loft
+registered	@PLN217	`field_bytes` sizes the stdlib record fields the Rust natives fill; the port's natives run on the shared C runtime.
+registered	@FR-L-Sound	The layout identity a store records is derived by the port's sidecar pass.	selfhost/src/sidecars.loft
+registered	@PLN105	The layout closure the descriptor walks is the port's sidecar pass's.	selfhost/src/sidecars.loft
+registered	loft#2237	The key-order suffix of the layout line is written by the port's sidecar pass.	selfhost/src/sidecars.loft
+registered	loft#2161	`top_field_containing` is ported beside its one reader, the view-disturbance rewrite.	lib/loft_opt/src/opt_vr_disturb.loft

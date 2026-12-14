@@ -6,6 +6,7 @@
 // `calculate_positions`), over the image's `types`.  A type's number is its position in that
 // table, so registering in the Rust order is what makes the numbers agree.  What a struct field
 // needs beyond a scalar, a text or an already laid-out record is refused by name.
+// @I70 — the database subsystem's schema: the store types, their fields and their layout.
 use ir;
 use el;
 use el_types;
@@ -522,6 +523,8 @@ pub fn element_is_link_word(e: el::El, d: integer) -> boolean {
   d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && on_size_cycle(e, d)
 }
 
+// The row a `τ?` of a struct on a size cycle is stored as: the four-byte link word, `0` when
+// absent — the slot its `τ?` field has, so every place of one `τ?` is written alike (`@C182`).
 pub fn link_word_row(e: el::El, t: ir::TypeT) -> integer {
   if !(t is TyOptional) {
     return -1;
@@ -681,7 +684,8 @@ fn colons(t: text) -> integer {
 // `typedef::fill_database` for a plain struct: a schema type under the struct's name, each
 // stored attribute a field of its content type, in declaration order.
 // `typedef::lay_out_late`: a struct whose layout waited for pass 2 (a closure record's
-// forward-typed capture, retyped at its lambda) laid out the moment nothing blocks it.
+// forward-typed capture, retyped at its lambda) laid out the moment nothing blocks it, before
+// the lambda's body bakes the field offsets (loft#686).
 pub fn lay_out_late(e: el::El, d: integer) {
   if d < 0 || el::def(e, d).known_type != NO_TYPE || el::def(e, d).def_type != el::DT_STRUCT {
     return;
@@ -1280,6 +1284,10 @@ fn keyed_by_names(e: el::El, kind: text, n: integer, keys: vector<text>, field: 
 
 // `Stores::determine_keys_for`: a keyed store type's key descriptors — per key field its
 // content's code (`key_descriptor_for_content`, negated when descending), position and start.
+// The unsigned four-byte part has a code of its own, so its keys order and hash unsigned
+// (`@FR-L-Narrow-Enc`); a spatial's coordinate fields are its keys in list order, the order the
+// Morton oracle interleaves (@PLN48 S2).  Asked at each site that bakes the list into an
+// `OpIterate`, so a collection type first made in pass 2 never bakes an empty one (loft#689).
 pub fn key_descriptors(e: el::El, t: integer) -> vector<ir::Key> {
   r: vector<ir::Key> = [];
   c = -1;
@@ -1672,6 +1680,9 @@ fn element_of(e: el::El, t: integer) -> integer {
   }
 }
 
+// Is `t` a KEYED kind, the sort a linked group needs one of (`@FR-Col-Group`)?  A plain vector
+// is not, yet joins a group beside one: it is the record holder of the `vector<T>` +
+// `hash<T[k]>` shape DATABASE.md documents by name.
 fn keyed_part(e: el::El, t: integer) -> boolean {
   match e.b.types[t].parts[0] {
     PtSorted { content: _ } => true,
@@ -1841,7 +1852,9 @@ fn finish(e: el::El) {
   // `@C145`, `@FR-H-LongRef`: a linked record — one a pointer field names, the element of a
   // keyed field (`hash`, `index`, `radix`, `trie`), or of a field in a linked group — has every
   // `vector` field of it laid out by id (`array<T>`, its records pushed out, the element marked
-  // linked).  A `sorted` field of one (`ordered<T[…]>`) is refused by name.
+  // linked).  A `sorted` field of one (`ordered<T[…]>`) is refused by name.  A grouped element
+  // type is record-backed, because every member names its elements by a four-byte record id
+  // (DATABASE_INDEXES.md § Entries live in a chunked arena).
   linked: vector<integer> = [];
   record_backed: vector<integer> = [];
   for t in e.b.types {
@@ -2019,7 +2032,9 @@ fn finish_enum(e: el::El, t: integer) {
 
 // `Stores::finish_type` for a struct without linked groups: its fields' contents first, then
 // the fields placed by `calculate_positions` from each content's size and alignment.  An enum is
-// sized by its variants.
+// sized by its variants.  Every type ends with one (size, align, positions), the layout both
+// backends read (`@FR-L-Total`); a `__tuple<…>` is one more struct here, a stored tuple packed
+// as a record (`@FR-L-Tuple`).
 fn finish_type(e: el::El, t: integer) {
   if e.b.types[t].size != NO_TYPE {
     return;
@@ -2055,7 +2070,9 @@ fn finish_type(e: el::El, t: integer) {
 // `calc::calculate_positions`: the fields placed by descending alignment (8, 4, 2, 1), each in
 // the first gap that holds it — its back end when the gap is wider — or after what is placed,
 // skipping to its alignment and keeping the skipped bytes as a gap.  `sub` keeps the first
-// byte for a variant's tag.  The size is rounded up to the alignment.
+// byte for a variant's tag.  The size is rounded up to the alignment, so every field and every
+// element of a collection of the record sits at an offset its alignment divides, decided here
+// and re-tested by no access (`@FR-L-Align`, `@C138`).
 pub fn calculate_positions(fields: vector<SizeAlign>, sub: boolean) -> Layout {
   gaps: vector<Gap> = [];
   positions: vector<integer> = [for _ in fields { -1 }];
