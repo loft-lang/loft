@@ -2214,7 +2214,10 @@ pub fn holds_closure(e: el::El, rd: integer, seen: vector<integer>) -> boolean {
 // field cleared (`clear_vector_field`: a plain field, no keyed sibling, no field index) and the
 // value appended.  An owned local is appended as it is; a borrowing local, and a call, are first
 // copied into a `__p154_rhs_N` of their own (a call borrowing nothing is held there as it is),
-// so clearing the field cannot destroy what the value still reads.  A call whose return buffer
+// so clearing the field cannot destroy what the value still reads.  The temporary is typed with
+// no deps, so it owns what it holds and is freed (loft#897); a projection into another record is
+// appended into it, never bound as an alias whose free would release that record (loft#939).
+// A call whose return buffer
 // could be the field itself (`buffer_is_the_place`) and any other value are refused by name.
 pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
   holder = match place { NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 { el_ir::unspan(args[0]!) } else { ir::NdNull }, _ => ir::NdNull };

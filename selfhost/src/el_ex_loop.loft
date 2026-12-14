@@ -816,7 +816,9 @@ pub fn vector_past_end(e: el::El, vec: integer, idx: integer) -> ir::Node {
 // (`insert_new`).  A range walks as a range `for` does.  A literal source, a reversed or sliced
 // walk, a constant fill or unroll, and an element that is not a plain scalar are refused by name.
 // `yield v` in a generator (`@FR-G-Yield`): the value stored into the iterator's element
-// type, as a `return` is into the return type.  `yield from`, and a yield outside a function
+// type, as a `return` is into the return type.  A call's boxed `__tuple` record is unboxed into
+// the stack tuple first, so the hand-over is asked about the converted value and never copies a
+// stack tuple as a record (loft#1903).  `yield from`, and a yield outside a function
 // answering an iterator, are refused by name.
 pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -> Ex {
   if ye == null {

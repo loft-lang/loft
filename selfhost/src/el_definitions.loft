@@ -1850,7 +1850,9 @@ fn reads_dollar(e: el::El, n: integer) -> boolean {
 
 // `default_value_fn`: the default at syntax node `init` as the body of a function `name` that
 // answers the type at `tn` — a definition of its own, parsed as any function's body is (its tail
-// delivered through its hidden buffer).  Answers the call that stands for the default.
+// delivered through its hidden buffer).  Answers the call that stands for the default.  A field
+// default that needs a temporary is hoisted so (loft#698): its body then takes the same entry
+// preamble (`finish_body`) as a hand-written one, its work refs initialised before use.
 fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<Argument> = [], call_args: vector<ir::Node> = []) -> ir::Node? {
   // (Rust reads a record literal default in place before it hoists it: its build takes the
   // next slot of the file's default table.)

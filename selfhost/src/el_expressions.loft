@@ -1724,7 +1724,8 @@ fn var_is_mint(vars: el_vars::Vars, d: integer) -> boolean {
 }
 
 // `Function::owns_store`: no inline ref, no `skip_free`, and independent — no borrow, or a lone
-// self-dep on anything but a record.
+// self-dep on anything but a record, which is the re-init-in-place ownership marker that
+// `formal/ownership.md` (g) reads as owned.
 fn owns_store(vars: el_vars::Vars, v: integer) -> boolean {
   if v < 0 || v >= len(vars.vars) || vars.inline_refs.contains(v) || vars.vars[v].skip_free {
     return false;

@@ -2084,7 +2084,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // element: a place as any field is.)
   member_of_place = match e.p.nodes[target] { STupleGet { e: tpe } => tpe != null && !(e.p.nodes[tpe!] is SName) && !(e.p.nodes[tpe!] is STupleGet), _ => false } || el_ex_tuple::tuple_member_chain_of_place(e, target) || el_ex_bind::linked_tuple_record_member(e, vars, target);
   // `write_to_file` on a FIELD (`b.h += "ab"`): the file the field holds, read where it lies,
-  // takes the write as a file local does.
+  // takes the write as a file local does (loft#2088).
   // `c.f += R { … }` into a keyed field of a local record: each record built in the
   // collection's store through the owner and the field's position (`keyed_items`).
   if op == "+=" && (e.p.nodes[rhs!] is SStructLit || e.p.nodes[rhs!] is SVecLit) {
@@ -2291,6 +2291,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         }
         // (A `τ?` scalar member is written as its `τ` is: `u.0 = 5`.)
         if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || mt is TyText) {
+          // (`stored` makes a `null` the member type's own null, as a field write does, so the
+          // slot holds null rather than nothing — loft#1282.)
           sv = stored(e, vars, tx, mt);
           if sv != null {
             rhs_val = sv!;
@@ -3067,7 +3069,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el_ex_vector::link_origin(e, vars, v, x.code);
   }
   // `@FR-B-Ref-Alias`, `@FR-H-FreeTwice`: a `&` link to a collection shares its source's store
-  // and every whole-value write goes through it, so it never owns one — never freed.
+  // and every whole-value write goes through it, so it never owns one — never freed.  The
+  // sources that share are every store-backed collection, the set `@FR-Col-Store` defines: the
+  // keyed kinds as well as a vector.
   if op == "=" && v >= 0 && !e.first_pass && match e.p.nodes[rhs!] { SUnary { op: ao } => ao == "&", _ => false } && el_types::is_collection(el_types::base(x.tp)) {
     el_vars::set_skip_free(vars, v, "parse_assign_op_inner");
   }

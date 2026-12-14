@@ -1,4 +1,4 @@
-uncarried	38
+uncarried	4
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -94,3 +94,12 @@ registered	loft#1812	The checked cast offered for a nullable narrow target is in
 registered	loft#2422	A text parameter promoted to a local is the port's `promote_text_param`.	selfhost/src/el_vars.loft
 registered	DATABASE.md	The view-spine resets a primary's clear owes, the shape DATABASE.md documents, are the port's `keyed_group_clear`.	selfhost/src/el_ex_into.loft
 registered	STORE_RECORDS.md	It documents the `LOFT_*` store-record switches, which are Rust-side checks the port does not have.
+registered	loft#698	The port hoists a field default into a function of its own in `hoisted_default`, parsed as any body is.	selfhost/src/el_definitions.loft
+registered	loft#1903	The port unboxes a yielded call's tuple record before the hand-over in `yield_expr`.	selfhost/src/el_ex_loop.loft
+registered	@FR-O-Borrow-Scalar	The port keeps a link's target alive along a chain of links where it assigns slots (`extend_links_to_their_targets`).	selfhost/src/scope.loft
+registered	loft#941	The port copies a boxed tuple's record member out of the call's buffer in `destructure_assign`.	selfhost/src/el_ex_object.loft
+registered	loft#1557	The port builds a destructured record member into a work ref of its own in `destructure_assign`.	selfhost/src/el_ex_object.loft
+registered	loft#959	The port refuses a destructure whose arity does not match before lowering it, in `destructure_assign`.	selfhost/src/el_ex_object.loft
+registered	loft#1675	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Cons/1675-a-keyed-tuple-member-filled-from-a-vector-holds-its-records.loft shows it
+registered	loft#2497	the port owes it: the loft-in-loft holdout tests/scripts/2497-a-return-naming-a-record-declared-below-is-that-record.loft shows it
+registered	@PLN40	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it

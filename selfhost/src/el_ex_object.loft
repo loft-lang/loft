@@ -2018,7 +2018,10 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
 // `Parser::parse_place_destructure`, `(a, b) = value`: the tuple held in a fresh `__ref_N`
 // (`work_refs`), then each place assigned its member (`tmp.i`) as a plain `=` assigns it — a
 // name bound or rebound, `_` a fresh `_discard_N`.  A nullable or record-laid tuple, a place that
-// is not a bare name, and a member that is not a plain scalar are refused by name.
+// is not a bare name, and a member that is not a plain scalar are refused by name.  An arity
+// that does not match is refused before anything is lowered (loft#959).  A boxed tuple's record
+// member is copied out of the call site's buffer, which the next turn of a loop reuses
+// (loft#941), into a work ref of its own that the place is then bound to (loft#1557).
 #long "inherited"
 pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer>, rhs: integer?) -> Ex {
   if rhs == null {
