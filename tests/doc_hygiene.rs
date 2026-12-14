@@ -4494,7 +4494,9 @@ fn vector_shift_sites_notify_active_walks() {
 ///
 /// The same check pins how many port comment lines still name a `.rs` file
 /// (`selfhost/citations/rs_names.pin`, P4): the port says what its own function does, never
-/// which Rust file it came from, so that count only falls, to zero.
+/// which Rust file it came from, so that count only falls, to zero.  And it pins how many
+/// register lines say `the port owes it:` (`selfhost/citations/owed.pin`): a gap the port
+/// answers differently is measured and routed there, and the count only falls as each is fixed.
 ///
 /// `scripts/port_citations.py check` is the command a person runs, so the gate and the tool
 /// cannot drift; `selftest` plants each failure the check reports in a copy of the tree and
@@ -4511,6 +4513,8 @@ fn vector_shift_sites_notify_active_walks() {
 ///   HOLDS: 277 registers, the pinned counts, on the tree as committed.
 ///   P4's pin: `selftest` plants `// as src/selftest_planted.rs does` in a port file →
 ///   "2426 port comment lines name a `.rs` file, pinned at 2425".
+///   The owed pin: `selftest` re-words one kept line as owed → "281 register lines say `the
+///   port owes it:`, pinned at 280".
 #[test]
 fn every_rust_file_is_accounted_for_in_the_port_citations() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -57,6 +57,8 @@ PORT_DIRS = ["selfhost/src", "lib/loft_syntax", "lib/loft_ir", "lib/loft_opt", "
 REG_DIR = "selfhost/citations"
 NONE = REG_DIR + "/NONE.tsv"
 RS_PIN = REG_DIR + "/rs_names.pin"      # P4: the port comment lines still naming a `.rs` file
+OWED_PIN = REG_DIR + "/owed.pin"        # the register lines whose reason is a gap the port owes
+OWED = "the port owes it:"
 RS_REASONS = ("runtime", "host", "not ported")
 
 COMMENT = re.compile(r"//.*")
@@ -161,8 +163,18 @@ class Tree:
         self.none = read(none) if os.path.exists(none) else ""
         rs_pin = os.path.join(root, RS_PIN)
         self.rs_pin = int(read(rs_pin).strip()) if os.path.exists(rs_pin) else None
+        owed_pin = os.path.join(root, OWED_PIN)
+        self.owed_pin = int(read(owed_pin).strip()) if os.path.exists(owed_pin) else None
         problems = os.path.join(root, "doc/claude/PROBLEMS.md")
         self.pids = set(PROBLEM_ROW.findall(read(problems))) if os.path.exists(problems) else set()
+
+
+def owed_lines(regs):
+    """How many register lines say the port owes the citation: a gap measured and routed, never
+    carried yet.  Only falls: a new gap is fixed, not registered (plan 246)."""
+    return sum(1 for text in regs.values() for line in text.split("\n")
+               if line.startswith("registered\t") and len(line.split("\t")) > 2
+               and line.split("\t")[2].startswith(OWED))
 
 
 def rs_name_lines(text):
@@ -287,6 +299,14 @@ def measure(tree, rules):
     elif rs_lines < tree.rs_pin:
         problems.append(f"{RS_PIN}: {rs_lines} port comment lines name a `.rs` file, pinned at "
                         f"{tree.rs_pin}: lower the pin (`scripts/port_citations.py pin`)")
+    owed = owed_lines(tree.regs)
+    if tree.owed_pin is None or owed > tree.owed_pin:
+        problems.append(f"{OWED_PIN}: {owed} register lines say `{OWED}`, pinned at "
+                        f"{tree.owed_pin}: a gap the port answers differently is fixed, not "
+                        "registered (plan 246); `grep -rh '" + OWED + "' selfhost/citations` lists them")
+    elif owed < tree.owed_pin:
+        problems.append(f"{OWED_PIN}: {owed} register lines say `{OWED}`, pinned at "
+                        f"{tree.owed_pin}: lower the pin (`scripts/port_citations.py pin`)")
     for p, text in sorted(tree.port.items()):    # R2: a plan tag cites the plan's file
         for n, line in enumerate(text.split("\n"), 1):
             for num in PLAN_TAG.findall(comments(line)):
@@ -417,6 +437,13 @@ def selftest(tree, rules):
     rs = max(base_result, key=lambda r: len(base_result[r][3]))
     port = base_result[rs][3][0]
     absent = "@FR-Selftest-Absent"          # a plant: no rule of that name exists
+    # A register line kept for another reason, re-worded as owed: the owed count rises by one.
+    owed_rs, owed_line = next((r, line) for r, text in sorted(tree.regs.items())
+                              for line in text.split("\n")
+                              if line.startswith("registered\t") and len(line.split("\t")) > 2
+                              and not line.split("\t")[2].startswith(OWED))
+    cite = owed_line.split("\t")
+    owed_planted = "\t".join(cite[:2] + [f"{OWED} planted"] + cite[3:])
     plants = [
         ("a rule citation planted in a Rust file raises its count",
          lambda t: t.rust.__setitem__(rs, t.rust[rs] + "\n// @FR-Selftest-Planted\n")),
@@ -434,6 +461,9 @@ def selftest(tree, rules):
          lambda t: t.port.__setitem__(port, t.port[port] + "\n// (B-Copy)\n")),
         ("a `.rs` name written in a port comment",
          lambda t: t.port.__setitem__(port, t.port[port] + "\n// as src/selftest_planted.rs does\n")),
+        ("a gap registered as owed",
+         lambda t: t.regs.__setitem__(owed_rs, t.regs[owed_rs].replace(
+             owed_line, owed_planted, 1))),
         ("a port file nothing links to",
          lambda t: t.port.__setitem__("selfhost/src/selftest_planted.loft", "// planted\n")),
     ]
@@ -507,6 +537,13 @@ def main():
                 with open(os.path.join(root, RS_PIN), "w", encoding="utf-8") as f:
                     f.write(f"{n}\n")
                 print(f"{RS_PIN}: {tree.rs_pin} -> {n}")
+            n = owed_lines(tree.regs)
+            if tree.owed_pin is not None and n > tree.owed_pin and not raise_ok:
+                sys.exit(f"{OWED_PIN}: {n} > pin {tree.owed_pin}: a pin only falls (--raise to override)")
+            if n != tree.owed_pin:
+                with open(os.path.join(root, OWED_PIN), "w", encoding="utf-8") as f:
+                    f.write(f"{n}\n")
+                print(f"{OWED_PIN}: {tree.owed_pin} -> {n}")
         which = argv[1:] or sorted(result)
         for rs in which:
             pin, n = result[rs][0], result[rs][1]
