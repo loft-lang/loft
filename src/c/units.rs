@@ -665,13 +665,15 @@ pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
     let mut out = String::new();
     let mut put = |name: &str, body: &str, own: bool| {
         let body = give_linkage(body, &exported, false);
-        let mut protos = String::new();
+        // In name order: the order the writer declared them follows definition numbers, which
+        // change with every other file of the program (@PLN249 B8).
         let names = identifiers(&body);
-        for (n, line) in &moved {
-            if names.contains(n.as_str()) {
-                protos.push_str(line);
-            }
-        }
+        let mut named: Vec<&(String, String)> = moved
+            .iter()
+            .filter(|(n, _)| names.contains(n.as_str()))
+            .collect();
+        named.sort_by(|a, b| a.0.cmp(&b.0));
+        let protos: String = named.iter().map(|(_, line)| line.as_str()).collect();
         let mut wanted = names;
         wanted.extend(identifiers(&protos));
         out.push_str(SPLIT_UNIT);
