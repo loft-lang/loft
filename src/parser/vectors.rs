@@ -9865,6 +9865,92 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         bl.operators = out;
     }
 
+    /// `@FR-G-Own` — a yield hands the consumer a lambda it owns, and only a lambda written at
+    /// the yield gets the copies of its captures that make it so ([`Self::yield_owned_closure`]).
+    /// A fn value that holds a closure this frame keeps — a local bound to a lambda, to another
+    /// such local or to a call's closure (`f = fn…; yield f`) — names the generator's own record,
+    /// and so does a fn capture of one inside a yielded lambda (`yield fn() { f() }`).  Handed
+    /// over as it is, the consumer and the generator would each release that record (loft#2909),
+    /// so each is refused; the lambda written in place, or the call that makes it, is the cure.
+    /// A plain fn (no closure) is a value and passes: [`Self::fn_local_captures`] answers no.
+    pub(crate) fn refuse_yielded_closure_holder(&mut self, val: &Value, r_type: &Type) {
+        if self.first_pass || crate::keys::yield_fn_refuse_off() {
+            return;
+        }
+        if !matches!(r_type.base(), Type::Iterator(inner, ..) if matches!(inner.base(), Type::Function(..)))
+        {
+            return;
+        }
+        // A fn member of a local tuple may hold a closure the tuple keeps: read as
+        // `fn_local_captures` reads a local bound from a tuple (any tuple dependency captures).
+        let held = match val.unspan() {
+            Value::Var(f)
+                if *f < self.vars.count()
+                    && !self.vars.is_argument(*f)
+                    && self.fn_local_captures(*f) =>
+            {
+                Some(self.vars.name(*f).to_string())
+            }
+            Value::TupleGet(t, i)
+                if *t < self.vars.count()
+                    && !self.vars.is_argument(*t)
+                    && matches!(self.vars.tp(*t).base(), Type::Tuple(elems)
+                        if elems.get(usize::from(*i)).is_some_and(|e| matches!(e.base(), Type::Function(..)))) =>
+            {
+                Some(format!("{}.{i}", self.vars.name(*t)))
+            }
+            _ => None,
+        };
+        if let Some(name) = held {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "cannot yield `{name}` — a yield hands the consumer a lambda it owns, and \
+                 `{name}` holds a closure this generator keeps, so both would release it. Yield \
+                 the lambda written in place (`yield fn(…) {{ … }}`), or the call that makes it"
+            );
+            return;
+        }
+        let Value::Block(bl) = val.unspan() else {
+            return;
+        };
+        if bl.name != "fn_ref_with_closure" {
+            return;
+        }
+        let set_dbref = self.data.def_nr("OpSetDbRef");
+        let fn_closure = self.data.def_nr("OpFnRefClosure");
+        for op in &bl.operators {
+            let Value::Call(d, args) = op.unspan() else {
+                continue;
+            };
+            if *d != set_dbref {
+                continue;
+            }
+            let Some(Value::Call(c_op, c_args)) = args.get(2).map(Value::unspan) else {
+                continue;
+            };
+            let Some(Value::Var(c)) = c_args.first().map(Value::unspan) else {
+                continue;
+            };
+            if *c_op != fn_closure
+                || *c >= self.vars.count()
+                || self.vars.is_argument(*c)
+                || !self.fn_local_captures(*c)
+            {
+                continue;
+            }
+            let name = self.vars.name(*c).to_string();
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "cannot yield a lambda that captures `{name}` — a yielded lambda gets a copy of \
+                 what it captures, and `{name}` holds a closure, which is not copied: write \
+                 `{name}`'s lambda in the one yielded, or capture what `{name}` reads"
+            );
+            return;
+        }
+    }
+
     /// The owned copy [`Self::yield_owned_closure`] hands a record in place of capture `c`,
     /// and the ops that build it — the copy a plain bind makes of each heap kind.
     fn yield_capture_copy(&mut self, c: u16, tp: &Type) -> Option<(Vec<Value>, u16)> {

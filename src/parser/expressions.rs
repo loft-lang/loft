@@ -1791,6 +1791,7 @@ impl Parser {
                         }
                     }
                 }
+                self.refuse_yielded_closure_holder(&v, &r_type);
                 self.yield_owned_closure(&mut v);
                 self.yield_owned_value(&mut v, &v_tp);
                 *val = Value::Yield(Box::new(v));

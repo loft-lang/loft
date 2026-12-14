@@ -5697,3 +5697,13 @@ pub fn hosted_planted() -> bool {
 pub fn no_handover() -> bool {
     std::env::var("LOFT_NO_HANDOVER").is_ok_and(|v| v != "0")
 }
+
+/// `LOFT_NO_YIELD_FN_REFUSE=1` — a `yield` of a fn value holding a closure this generator keeps
+/// (`f = fn…; yield f`), or of a lambda capturing one, compiles as it did before loft#2909: the
+/// consumer and the generator then both release the closure record.  The cure's switch, so the
+/// store checker can be shown to report the defect the refusal prevents.
+#[must_use]
+pub fn yield_fn_refuse_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_YIELD_FN_REFUSE"))
+}
