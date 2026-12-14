@@ -64,7 +64,7 @@ impl Parser {
             self.parsed_sources.push(f.to_string());
         }
         self.lexer.switch(f);
-        // A used file's own directives: `#package` (`@FR-F-Package`) and `#width` (@PLN204).
+        // A used file's own directives: `#package` (`@FR-F-Package`) and `#width`.
         self.parse_file_directives(false);
     }
 
@@ -226,11 +226,11 @@ impl Parser {
         }
         // A package nothing declares is the catalogue's to name, unless a `--lib` or `LOFT_LIB`
         // directory holds it — one step, the two directory lists `use` searches after the
-        // declared copies (loft#2095): `use` would load that copy, so its triggers answer
+        // declared copies: `use` would load that copy, so its triggers answer
         // before the catalogue's, and a method only that copy has (a library under
         // development) fires too.  A name two packages of the step both derive is chosen by no
         // directory order: it is left out, and a METHOD so left out is refused by name at the
-        // call (`auto_use_ambiguous`, loft#2094).  A declared copy that already answers a name
+        // call (`auto_use_ambiguous`).  A declared copy that already answers a name
         // keeps it.  Each map keeps its own ambiguity — a builder two packages share says
         // nothing about a method of that name.
         type Names = std::collections::HashMap<String, String>;
@@ -460,7 +460,7 @@ impl Parser {
     }
 
     /// The packages that each provide the method `name` with none of them chosen
-    /// (`@FR-Disp-Trigger`, loft#2094): two of one library-directory step, or — when no
+    /// (`@FR-Disp-Trigger`): two of one library-directory step, or — when no
     /// declared or library-directory copy answers the name — two of the catalogue.  `None`
     /// once the program `use`s one of them: it has said which, and the method is then
     /// missing on this receiver, not ambiguous.
@@ -734,10 +734,7 @@ impl Parser {
         // `disambiguated_fn_ident` distinguishes same-named functions by hashing their
         // defining FILE, on the stated ground that "two same-named fns can only come
         // from different files" — which is precisely the assumption a second parse of
-        // one file breaks.  The generated cdylib then failed to compile with 55 ×
-        // `error[E0428]: the name `loft_shared_n_…_mafed3b7f` is defined multiple times`,
-        // and each pair carried an IDENTICAL hash, which is the tell that it is one file
-        // twice rather than #305's two different files.
+        // one file breaks.
         //
         // `use_paths` (loft#912) already records the canonical file behind every loaded
         // name for exactly this question — "is this the same module" — so ask it, and

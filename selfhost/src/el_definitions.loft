@@ -8,6 +8,8 @@
 // names scoped to their enum (`parse_enum`, `parse_enum_values`).
 // @F46 — Type aliases, `type X = …` (`parse_typedef`).
 // @F16 — Functions and their declarations: `pub`, parameters, the result (`parse_function`).
+// @I58 — Parser (two-pass recursive descent to IR): a file's declarations and the `use`s that
+// import into it, read twice over one syntax tree.
 //
 // The declarations of a file (src/parser/definitions.rs and the item loop of src/parser/mod.rs
 // `parse_file`), elaborated from the syntax tree.  Each function is named after the Rust one it
@@ -218,7 +220,8 @@ fn top_item(e: el::El, it: integer) {
 }
 
 // `Parser::resolve_deferred_unknowns`, after a pass: re-apply applied imports with overwrite
-// semantics and retry deferred imports from cyclic `use` partners; between the passes, rewrite
+// semantics and retry deferred imports from cyclic `use` partners — a library suspended at its
+// own `use` of this file had declared nothing yet (loft#1766); between the passes, rewrite
 // every adopted forward-reference stub in attributes, variable tables, and pending layouts.
 pub fn finish_deferred_imports(e: el::El) {
   for pi in e.applied_imports {
@@ -386,6 +389,8 @@ fn use_region(e: el::El, items: vector<integer>) {
   apply_pending_imports(e);
 }
 
+// One `use`: the library found and loaded, then its import queued.  A bare `use lib;` binds only
+// the `lib::` qualifier; names come in unqualified through an explicit `::` spec (@C98).
 #long "inherited"
 fn use_decl(e: el::El, it: integer) {
   public = false;
@@ -501,6 +506,8 @@ fn use_decl(e: el::El, it: integer) {
   e.pending += [el::PendingImport { for_source: e.source, lib_source: src, star: star, names: imports, public: public }];
 }
 
+// The source the file `f` was already loaded as, by its canonical path, or -1: one file is
+// reachable under more than one name, and only its path tells it is the same module (loft#912).
 fn source_loaded_from(e: el::El, f: text) -> integer {
   canon = el::absolute(f);
   for sf in e.source_files {
@@ -516,8 +523,10 @@ fn source_loaded_from(e: el::El, f: text) -> integer {
 }
 
 // The library `id` read from `f` and elaborated (this pass) under a new source, then this
-// file's state back.  Its name is bound before its body is read, so a call inside it qualified
-// with its own name (`graphics::color_r` in `graphics.loft`) finds it (loft#656).
+// file's state back.  A file already loaded under another name is that library: the name is
+// aliased onto it, never read a second time (loft#1080).  Its name is bound before its body is
+// read, so a call inside it qualified with its own name (`graphics::color_r` in
+// `graphics.loft`) finds it (loft#656).
 fn load_library(e: el::El, id: text, alias: text, f: text) {
   existing = source_loaded_from(e, f);
   if existing >= 0 {

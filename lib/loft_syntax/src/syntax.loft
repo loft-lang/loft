@@ -565,6 +565,7 @@ fn alias(p: Syntax) -> integer? {
 
 // ImportSpec <- '::' ('*' / '(' ImportName (',' ImportName)* ')' / ImportName), held in a
 // carrier `SUse` (only `star` and `names`).                         imports.rs parse_import_spec
+// Several names are grouped with `()`: a flat comma list is no spec (@C76).
 fn import_spec(p: Syntax) -> integer? {
   at = p.pos;
   match p {
