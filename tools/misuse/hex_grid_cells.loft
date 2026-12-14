@@ -1,0 +1,60 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_grid library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `hex_grid_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_grid;
+
+fn main() {
+  // The hex lattice: (q, r) is odd-r offset (col, row).
+  p = hex_grid::hex_to_px(3, 2);
+  println("ctl_hex_to_px|{p.0:.3} {p.1:.3}");
+  p = hex_grid::hex_to_px(2, 3);
+  println("hex_to_px_col_row_swapped|{p.0:.3} {p.1:.3}");
+  h = hex_grid::px_to_hex(2.598, 4.5);
+  println("ctl_px_to_hex|{h.0} {h.1}");
+  h = hex_grid::px_to_hex(4.5, 2.598);
+  println("px_to_hex_x_y_swapped|{h.0} {h.1}");
+  h = hex_grid::hex_round(2.598, 4.5);
+  println("hex_round_given_a_world_point|{h.0} {h.1}");
+  big = 1.0e308;
+  h = hex_grid::px_to_hex(big * 10.0, 4.5);
+  println("px_to_hex_x_overflowed|{h.0} {h.1}");
+  n = hex_grid::hex_neighbor(2, 3, 1);
+  println("ctl_hex_neighbor|{n.0} {n.1}");
+  n = hex_grid::hex_neighbor(3, 2, 1);
+  println("hex_neighbor_col_row_swapped|{n.1} {n.0}");
+  n = hex_grid::hex_neighbor(2, 3, 6);
+  println("hex_neighbor_dir_six|{n.0} {n.1}");
+  println("ctl_hex_distance|{hex_grid::hex_distance(0, 0, 5, 1)}");
+  println("hex_distance_col_row_swapped|{hex_grid::hex_distance(0, 0, 1, 5)}");
+  println("hex_distance_cols_then_rows|{hex_grid::hex_distance(0, 5, 0, 1)}");
+  println("ctl_hex_neighbor_dir|{hex_grid::hex_neighbor_dir(3, 2, 2, 3)}");
+  println("hex_neighbor_dir_col_row_swapped|{hex_grid::hex_neighbor_dir(2, 3, 3, 2)}");
+  println("hex_neighbor_dir_not_adjacent|{hex_grid::hex_neighbor_dir(3, 2, 7, 7)}");
+  c = hex_grid::hex_corner_px(0, 0, 0);
+  println("ctl_hex_corner_px|{c.0:.3} {c.1:.3}");
+  c = hex_grid::hex_corner_px(0, 0, 6);
+  println("hex_corner_px_corner_six|{c.0:.3} {c.1:.3}");
+  e = hex_grid::hex_canon_edge(2, 2, 4);
+  println("ctl_hex_canon_edge|{e.0} {e.1} {e.2}");
+  e = hex_grid::hex_canon_edge(2, 2, hex_grid::hex_neighbor_dir(2, 2, 7, 7));
+  println("hex_canon_edge_of_no_direction|{e.0} {e.1} {e.2}");
+  e = hex_grid::hex_canon_edge(2, 2, 7);
+  println("hex_canon_edge_dir_seven|{e.0} {e.1} {e.2}");
+
+  // The square local basis: r increases south, four directions.
+  s = hex_grid::cell_neighbor(2, 2, 3);
+  println("ctl_cell_neighbor|{s.0} {s.1}");
+  s = hex_grid::cell_neighbor(2, 2, 5);
+  println("cell_neighbor_given_a_hex_direction|{s.0} {s.1}");
+  k = hex_grid::cell_canon_edge(2, 2, 2);
+  println("ctl_cell_canon_edge|{k.0} {k.1} {k.2}");
+  k = hex_grid::cell_canon_edge(2, 2, 4);
+  println("cell_canon_edge_dir_four|{k.0} {k.1} {k.2}");
+  c = hex_grid::cell_corner_px(2, 2, 2);
+  println("ctl_cell_corner_px|{c.0} {c.1}");
+  c = hex_grid::cell_corner_px(2, 2, 4);
+  println("cell_corner_px_corner_four|{c.0} {c.1}");
+}

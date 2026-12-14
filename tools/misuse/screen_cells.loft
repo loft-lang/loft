@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The screen library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `screen_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  The screen
+// is opened offscreen: no window, no display.
+use screen;
+
+fn main() {
+  pixels: vector<i32> = [1 as i32, 2 as i32, 3 as i32, 4 as i32];
+  println("width_before_open|{screen::width()} {screen::height()}");
+  println("poll_before_open|{screen::poll()}");
+  screen::show(pixels, 2, 2);
+  println("show_before_open|{screen::shown(0, 0)}");
+  screen::close();
+  println("open_no_size|{screen::open(0, 0, 1, "cells", true)}");
+  println("open_negative_size|{screen::open(-2, -2, 1, "cells", true)}");
+  println("open_scale_zero|{screen::open(2, 2, 0, "cells", true)} {screen::width()}");
+  screen::close();
+  println("ctl_open|{screen::open(2, 2, 1, "cells", true)} {screen::width()} {screen::height()}");
+  screen::show(pixels, 2, 2);
+  println("ctl_shown|{screen::shown(1, 1)}");
+  println("shown_outside|{screen::shown(9, 9)}");
+  short: vector<i32> = [9 as i32];
+  screen::show(short, 2, 2);
+  println("show_too_few_pixels|{screen::shown(0, 0)} {screen::shown(1, 1)}");
+  screen::show(pixels, 4, 1);
+  println("show_another_shape|{screen::shown(0, 0)} {screen::shown(1, 0)} {screen::shown(0, 1)} {screen::shown(1, 1)}");
+  println("open_while_open|{screen::open(4, 4, 1, "again", true)} {screen::width()}");
+  screen::close();
+  println("shown_after_close|{screen::shown(0, 0)} {screen::width()}");
+}

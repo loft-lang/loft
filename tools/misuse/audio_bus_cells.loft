@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The audio_bus library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `audio_bus_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No sound
+// device is opened.
+use audio;
+use audio_bus;
+
+fn main() {
+  m = audio_bus::mixer();
+  println("ctl_add|{audio_bus::add(m, "music")} {audio_bus::gain(m, "music")}");
+  println("add_a_name_twice|{audio_bus::add(m, "music")}");
+  println("add_under_no_such_parent|{audio_bus::add(m, "fx", "nope")}");
+  println("ctl_add_under|{audio_bus::add(m, "songs", "music")} {audio_bus::under(m, "songs", "music")}");
+  println("under_args_swapped|{audio_bus::under(m, "music", "songs")}");
+  println("add_name_parent_swapped|{audio_bus::add(m, "music", "voices")}");
+  println("ctl_set_volume|{audio_bus::set_volume(m, "music", 0.5)} {audio_bus::gain(m, "songs")}");
+  println("set_volume_no_such_bus|{audio_bus::set_volume(m, "nope", 0.5)}");
+  println("set_volume_negative|{audio_bus::set_volume(m, "music", -2.0)} {audio_bus::volume(m, "music")}");
+  println("set_volume_too_loud|{audio_bus::set_volume(m, "music", 40.0)} {audio_bus::volume(m, "music")}");
+  println("gain_no_such_bus|{audio_bus::gain(m, "nope")}");
+  println("volume_no_such_bus|{audio_bus::volume(m, "nope")}");
+  println("duck_no_such_bus|{audio_bus::duck(m, "nope", 0.2)}");
+  println("unduck_never_ducked|{audio_bus::unduck(m, "music")}");
+  println("attach_no_such_voice|{audio_bus::attach(m, 999, "music")}");
+  println("attach_no_such_bus|{audio_bus::attach(m, 1, "nope")}");
+  println("play_no_such_bus|{audio_bus::play(m, "nope", 0)}");
+  println("play_no_such_clip|{audio_bus::play(m, "music", 999)}");
+  println("stop_bus_no_such_bus|{audio_bus::stop_bus(m, "nope")}");
+}

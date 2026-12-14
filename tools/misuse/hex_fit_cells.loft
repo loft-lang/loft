@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_fit library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `hex_fit_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  A fit is
+// printed as its code: 0 is FIT_OK.
+use hex_fit;
+use hex_field;
+use hex_form;
+use hex_draw;
+
+const W = 41;
+const H = 41;
+const Q0 = 0 - 20;
+const R0 = 0 - 20;
+const WALLMAT = 1;
+const EMBED = 5;
+
+// A regular hexagon, six sides of six steps, as `form_write` writes it.
+fn hexagon() -> text {
+  "stencil h4 h0 0\nside 0 len 6 turn 2\nside 1 len 6 turn 2\nside 2 len 6 turn 2"
+  + "\nside 3 len 6 turn 2\nside 4 len 6 turn 2\nside 5 len 6 turn 2"
+}
+
+fn patch() -> hex_field::HexSet { hex_field::hexset_chunk(Q0, R0, W, H) }
+
+// A draft drawn on a patch of its own and read back: how many lines the field spells back (a
+// hexagon is 7, its run an eighth), after the edges `draft_draw` answers when `count` asks for them.
+fn drawn(s: hex_fit::Draft, wallmat: integer, embedmat: integer, count: boolean) -> text {
+  cells = patch();
+  edges = hex_field::edgeset_new(Q0, R0, W, H);
+  n = hex_fit::draft_draw(s, 0, 0, cells, edges, wallmat, embedmat);
+  back = hex_fit::draft_rebuild_text(cells, edges, "h4", embedmat);
+  lines = len(back.split('\n'));
+  if count { "{n} {lines}" } else { "{lines}" }
+}
+
+fn main() {
+  // Heights.
+  println("ctl_seat_fits_at|{hex_fit::seat_fits_at(0.125, 0.25)} {hex_fit::seat_fits_at(0.125, 0.125)} {hex_fit::seat_fit_z_at(0.3, 0.25)} {hex_fit::height_units_at(0.75, 0.25)}");
+  println("seat_fits_at_z_scale_swapped|{hex_fit::seat_fits_at(0.25, 0.125)}");
+  println("seat_fits_at_scale_zero|{hex_fit::seat_fits_at(0.5, 0.0)}");
+  println("seat_fit_z_at_z_scale_swapped|{hex_fit::seat_fit_z_at(0.25, 0.3)}");
+  println("seat_fit_residual_at_scale_zero|{hex_fit::seat_fit_residual_at(0.3, 0.0)}");
+  println("height_units_at_z_scale_swapped|{hex_fit::height_units_at(0.25, 0.75)}");
+
+  // Arcs, materials and reasons.
+  println("ctl_arc_fit_n|{hex_fit::arc_fits(36)} {hex_fit::arc_fits(37)} {hex_fit::arc_fit_n(35)} {hex_fit::arc_snap_n(35)}");
+  println("arc_fit_n_negative|{hex_fit::arc_fit_n(-12)}");
+  println("ctl_mat_fits|{hex_fit::mat_fits(5)} {hex_fit::fit_reason(hex_fit::mat_fits(5))}");
+  println("mat_fits_past_255|{hex_fit::mat_fits(256)}");
+  println("fit_reason_not_a_code|{hex_fit::fit_reason(99)}");
+
+  // Features on a floor of 5 by 4.
+  p = hex_form::plan_new(0, 0, 5, 4, 0, false);
+  cells = patch();
+  lb = hex_field::labels_new(Q0, R0, W, H);
+  hex_draw::draw_floor(p, cells, lb, 9);
+  println("ctl_feature_fits|{hex_fit::feature_fits(p, cells, 0, 0.5, 1)} {hex_fit::feature_fits(p, cells, 1, 0.5, 1)} {hex_fit::feature_fit_t(p, cells, 1, 0.5):.2} {hex_fit::feature_fit_residual(p, cells, 1, 0.5):.2}");
+  println("feature_fits_before_drawing|{hex_fit::feature_fits(p, patch(), 0, 0.5, 1)}");
+  println("feature_fit_residual_side_not_a_side|{hex_fit::feature_fit_residual(p, cells, 9, 0.3)}");
+
+  // A stencil with an embedded run.
+  f = hex_form::form_read(hexagon());
+  fc = patch();
+  _n = hex_form::form_fill(f, 0, 0, fc);
+  s = hex_fit::draft_new(f, 3, 0 - 6, 9, 1);
+  println("ctl_draft_new|{hex_fit::draft_fits(s, fc)} {hex_fit::draft_canon_text(s, fc, "h4") == hexagon() + "\nwall d 3 a -6 b 9 p 1"}");
+  sw = hex_fit::draft_new(f, 3, 9, 0 - 6, 1);
+  println("draft_new_anchor_swapped|{hex_fit::draft_fits(sw, fc)} {hex_fit::draft_canon_text(sw, fc, "h4") == hexagon() + "\nwall d 3 a -6 b 9 p 1"}");
+  println("ctl_draft_draw|{drawn(s, WALLMAT, EMBED, false)}");
+  long = hex_fit::draft_new(f, 3, 0 - 6, 9, 9);
+  println("draft_draw_unchecked|{hex_fit::draft_fits(long, fc)} {drawn(long, WALLMAT, EMBED, true)}");
+  println("draft_draw_mat_past_255|{drawn(s, WALLMAT, 256, true)}");
+  bad = hex_fit::draft_read(hexagon() + "\nwall d 3 a -6 b 9 p 1 ");
+  println("ctl_draft_read|{hex_form::form_sides(hex_fit::draft_read(hexagon() + "\nwall d 3 a -6 b 9 p 1").df_form)}");
+  println("draft_read_trailing_space|{hex_form::form_sides(bad.df_form)} {hex_fit::draft_has_run(bad)}");
+}

@@ -1,0 +1,83 @@
+cell	function	rung	answer	report	why
+ctl_clamp	clamp	ok	5	-	the right call
+clamp_bounds_swapped	clamp	5	0	-	`clamp(5, 10, 0)`: 5 lies between the two bounds whichever way round they are read, and the answer is 0
+approx_negative_eps	approx	5	false	-	`approx(1.0, 1.0, -0.1)`: a value is not approximately itself under a negative tolerance
+ctl_sqrt	sqrt	ok	3	-	the right call
+sqrt_negative	sqrt	4	null	-	null is no real number
+ln_zero	ln	4	-inf	-	no value in the domain answers -inf; `log` documents it, `ln` does not
+log_base_one	log	4	inf	-	`log(8.0, 1.0)`: no value in the domain answers inf
+pow_zero_negative	pow	4	inf	-	`pow(0.0, -1.0)`: no finite power answers inf
+pow_integer_negative	pow	4	null	-	`pow(2, -1)`: null is no integer
+pow_integer_too_big	pow	4	null	-	`pow(10, 30)`: null, not a wrapped number
+acos_out_of_domain	acos	4	null	-	null is no angle
+floor_mod_zero	floor_mod	4	null	-	null is no remainder
+divide_by_zero	/	4	null	-	an integer divided by zero is null
+float_divide_by_zero	/	4	inf	-	a float divided by zero is inf, where the integer is null
+replace_args_swapped	replace	5	a-b-c	-	`"a-b-c".replace("+", "-")`: value and replacement the wrong way round leave the text as it was
+char_slice_ends_swapped	char_slice	5	[]	-	`"hello".char_slice(4, 1)`: a reversed range answers "", which an empty range answers too; documented
+text_slice_reversed	[..]	5	[]	-	`"abc"[2..1]`: a reversed range answers "", which an empty range answers too
+text_index_past_end	[]	4	[]	-	`"abc"[9]`: the null character, which no text holds
+ctl_byte_at	byte_at	ok	98	-	the right call
+byte_at_past_end	byte_at	5	0	-	`"abc".byte_at(9)`: 0, the byte a text written with `"\0"` holds
+chr_negative	chr	4	[]	-	"" is no character's text; documented
+chr_past_unicode	chr	4	[]	-	"" is no character's text; documented
+parse_trailing_text	as	4	null	-	`"12abc" as integer?`: null; the cast without `?` or `??` is refused when compiled
+days_ago_negative	ymd_days_ago	5	true	-	`ymd_days_ago(-1)` is today's date, not tomorrow's; documented
+ctl_byte_range	text_from_byte_range	ok	[ell]	-	the right call
+byte_range_ends_swapped	text_from_byte_range	5	[]	-	`text_from_byte_range(bytes, 4, 1)`: a reversed range answers "", which an empty range and invalid bytes answer too; documented
+ctl_vector_index	[]	ok	2	-	the right call
+vector_index_past_end	[]	4	null	-	null is no element
+vector_slice_reversed	[..]	5	[]	-	`v[2..1]`: a reversed range answers no elements, which an empty range answers too
+type_named_missing	type_named	4	true	-	null is no type
+mtime_missing_file	mtime	4	0	-	0 stands for "unknown" and for no real time; documented
+mtime_absent_path	mtime	5	true	-	an absent path answers a real time, the directory's own
+exists_empty_path	exists	5	true	-	`exists("")`: an empty path is the program's directory, and it is there
+move_missing_file	move	4	NotFound	-	the result says so; a caller that discards it hears nothing
+delete_missing_file	delete	4	NotFound	-	the result says so; a caller that discards it hears nothing
+write_missing_dir	write	3	Other	cannot create a file for writing	reported on stderr and in the result; the run continues
+content_missing_file	content	4	null	-	null is no content a file can have
+lines_missing_file	lines	5	0	-	no lines, which an empty file answers too
+read_bytes_missing_file	read_bytes	4	true	-	null, which is not the empty vector an empty file answers; the compiler asks a caller to decide what null means
+path_inside_swapped	path_inside	5	a/b.txt/root	-	`path_inside("a/b.txt", "root")`: root and path the wrong way round answer a path
+ctl_mkdir	mkdir	ok	Ok	-	the right call
+mkdir_existing	mkdir	4	Other	-	the result says so, by a word that names no cause; documented
+mkdir_parent_missing	mkdir	4	NotFound	-	the result says so; documented
+ctl_list_dir_empty	list_dir	ok	false	-	an empty directory lists as an empty vector
+list_dir_missing	list_dir	4	true	-	null, which is not the empty vector an empty directory answers; documented
+rmdir_missing	rmdir	4	NotFound	-	the result says so
+ctl_write	write	ok	Ok	-	the right call
+rmdir_not_empty	rmdir	4	NotEmpty	-	the result names the cause
+delete_a_directory	delete	4	IsDirectory	-	the result names the cause
+write_to_a_directory	write	3	Other	cannot create a file for writing	reported on stderr and in the result; the run continues
+content_of_a_directory	content	4	null	-	null is no content a file can have
+lines_of_a_directory	lines	5	0	-	no lines, which an empty file answers too
+ctl_write_second	write	ok	Ok	-	the right call
+move_onto_existing	move	4	Other	-	the result says so, by a word that names no cause; the file in the way is kept
+ctl_move_kept_target	move	ok	other	-	the file a refused move would have replaced still holds its own content
+set_file_size_negative	set_file_size	4	Other	-	the result says so; documented
+ctl_handle_write	write	ok	Ok	-	the right call, through a handle made before the file was there
+handle_exists_after_own_write	exists	5	false	-	a handle made before its file was there still answers "not there" after writing the file itself
+handle_content_after_own_write	content	5	null	-	the same handle reads null for the content it has just written
+ctl_fresh_handle_content	content	ok	abcdef	-	a handle made after the write reads it
+ctl_delete	delete	ok	Ok	-	the right call
+handle_exists_after_delete	exists	5	true	-	a handle made while its file was there still answers "there" after the file is deleted
+ctl_json	as_long	ok	1	-	the right call
+ctl_json_null	json_parse	ok	JNull	-	the document `null`
+json_bad_input	json_parse	5	JNull	-	`JNull`, which the document `null` answers too; `json_errors()` tells them apart for a caller that asks
+ctl_json_errors	json_errors	ok	true	-	read at once, the errors of the bad parse are there
+json_errors_read_late	json_errors	5	false	-	read after a later parse, the errors of the bad one are gone; documented
+json_field_missing	field	5	JNull	-	`JNull`, which a field that holds null answers too; `has_field` tells them apart
+json_as_long_of_text	as_long	4	null	-	null is no number; documented
+json_as_long_of_fraction	as_long	5	1	-	`1.5` read as 1; documented
+json_as_text_of_number	as_text	4	null	-	null is no text; documented
+ctl_persist	store_persist_copy	ok	true	-	the right call
+ctl_load_range	store_load_range	ok	3	-	the right call: three keys from 13 to 42
+load_range_reversed	store_load_range	5	0	-	`store_load_range(s, path, 42, 13)`: no records, which a range that holds none answers too
+load_range_missing_file	store_load_range	5	0	-	no records, which a range that holds none answers too
+load_missing_file	store_load	4	false	-	the result says so
+load_not_a_store	store_load	4	false	-	the result says so, as for a file that is not there
+ctl_persist_words	store_persist_copy	ok	true	-	the right call
+ctl_load_key_text	store_load_key_text	ok	true	-	the right call
+load_key_text_swapped	store_load_key_text	5	false	-	path and key the wrong way round answer false, which a key the file does not hold answers too
+ctl_load_prefix	store_load_prefix	ok	2	-	the right call: `kerk` and `kerkweg`
+load_prefix_swapped	store_load_prefix	5	0	-	path and prefix the wrong way round answer 0, which a prefix the file does not hold answers too

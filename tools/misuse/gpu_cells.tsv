@@ -1,0 +1,51 @@
+cell	function	rung	answer	report	why
+ctl_open	open	ok	64 48 gpu_record true	-	the right call
+open_no_table	open	4	null	-	documented: null is no device, and a table of 0 is a backend whose stack is absent
+open_size_zero	open	5	0 0 true	-	a window 0 by 0 opens and polls as open, as one of a right size does
+ctl_update	update	ok	buffer_update 2 floats 2 ; 2	-	the right call
+ctl_close	close	ok	false 0	-	the right call: the device is closed and its buffer freed
+width_after_close	width	5	0 0	-	a closed device answers 0 by 0, the size the device opened 0 by 0 answers
+begin_window_after_close	begin_window	5	begin 0 clear ff102030 ; no refusal	-	a pass on a closed device begins: the backend is handed device 0 and `refusals()` lists nothing
+buffer_after_close	buffer	5	3 1	-	a buffer made on a closed device answers its 3 floats and the backend holds it, as one made on an open device
+update_after_close	update	5	nothing ; 5	-	new floats for a buffer its device's close freed never arrive, and `floats()` answers the new length as after a right update
+ctl_texture	texture	ok	8 4 ; texture 2 8x4 colour	-	the right call
+texture_size_zero	texture	5	0 0 ; texture 3 0x0 colour	-	a texture 0 by 0 is made and the backend asked for it, as one of a right size is
+depth_texture_size_negative	depth_texture	5	-8 4 ; texture 4 -8x4 depth	-	a width of -8 is kept and handed to the backend as given
+ctl_texture_from	texture_from	ok	8 4 ; texture 5 8x4 colour / texture_put 5 at 0,0 8x4 first ff000000	-	the right call: 32 pixels for 8 by 4
+texture_from_too_few_pixels	texture_from	5	8 8 ; texture 6 8x8 colour / texture_put 6 at 0,0 8x8 first ff112233	-	one pixel for 8 by 8: the texture is made and the backend handed an 8 by 8 put of one pixel, which `put` holds back and this does not
+ctl_put	put	ok	texture_put 2 at 0,0 8x4 first ff000000 ; no refusal	-	the right call
+put_too_few_pixels	put	5	nothing ; no refusal	-	one pixel for a 2 by 2 put is not sent: the texture stays as it was, and neither `refusals()` nor stderr says so
+ctl_put_rgb565	put_rgb565	ok	texture_put565 2 at 0,0 2x1 first f800 ; no refusal	-	the right call: 63488 is five bits of red
+put_rgb565_given_rgb888	put_rgb565	5	texture_put565 2 at 0,0 2x1 first 0000 ; no refusal	-	red written 0xFF0000 is read as RGB565, whose 16 bits of it are 0: black arrives
+ctl_target	target	ok	8 8 2 ; target 9 colour 7 depth 8	-	the right call
+target_colour_depth_swapped	target	5	2 ; target 10 colour 8 depth 7	-	colour and depth the wrong way round: the depth texture is handed on as the colour, and a target of the same kind is made
+ctl_blend	blend	ok	20	-	the right call: 1 + 8 * 2 + 3
+blend_factors_swapped	blend	5	27	-	destination and source the wrong way round answer another blend, computed as given
+ctl_pipeline	pipeline	ok	made ; pipeline 2 vertex 3 instance block 2x1@0 size 4 textures 0 / state shape 0 depth 0 blend 0 cull 0 into 0	-	the right call
+pipeline_block_f3	pipeline	4	null ; nothing	-	documented: null is no pipeline (a block takes no `F3`); the backend is not asked and nothing is on stderr
+source_vertex_fragment_swapped	source	5	made ; pipeline 3 vertex 3 instance block 2x1@0 size 4 textures 0 / state shape 0 depth 0 blend 0 cull 0 into 0	-	the fragment text is handed on as the vertex shader; this backend reads no text, so a pipeline is made as from a right source
+pipeline_blend_given_a_factor	pipeline	5	made ; pipeline 4 vertex 3 instance block 2x1@0 size 4 textures 0 / state shape 0 depth 0 blend 2 cull 0 into 0	-	`blend: SRC_ALPHA` without `blend()`: the factor 2 is the state `blend(ZERO, ONE)`, and a pipeline is made with it
+ctl_f2	f2	ok	16=32 17=16 ; uniforms floats 24 first 0.000 last 0.000 ; no refusal	-	the right call: field 2 starts at float 16
+f2_on_an_f4_field	f2	4	all zero ; nothing ; uniforms: a field of the block was set as another kind than it was declared	-	documented: the block is marked and `uniforms` refuses it; nothing reaches the backend; `refusals()` names it, stderr and the log do not
+f4_field_past_the_end	f4	4	all zero ; nothing ; uniforms: a field of the block was set as another kind than it was declared	-	documented: a field that is not there marks the block and `uniforms` refuses it; nothing reaches the backend; `refusals()` names it, stderr and the log do not
+ctl_f4_at	f4_at	ok	8=1 9=2 10=3 11=4 ; uniforms floats 24 first 0.000 last 0.000 ; no refusal	-	the right call: field 1 starts at float 8
+f4_at_field_index_swapped	f4_at	5	4=1 5=2 6=3 7=4 ; uniforms floats 24 first 0.000 last 0.000 ; no refusal	-	field and index the wrong way round both name an element that is there: the other array's element is written
+uniforms_block_of_another_pipeline_same_size	uniforms	5	20=9 21=8 22=7 23=6 ; uniforms floats 24 first 0.000 last 6.000 ; no refusal	-	another pipeline's block is told from this one's by its length alone: one of the same 24 floats reaches the backend
+ctl_frame	draw	ok	begin 0 clear ff102030 / bind 4 / uniforms floats 20 first 0.000 last 0.000 / sample 0 texture 3 / vertices 2 / draw from 0 count 3 copies 0 / end / present ; no refusal	-	the right calls: a frame of one draw
+draw_outside_a_pass	draw	4	nothing ; draw: outside a pass	-	documented: nothing reaches the backend; `refusals()` names it, stderr and the log do not
+begin_window_load_colour_swapped	begin_window	5	begin 0 keep ; no refusal	-	load and colour the wrong way round: the colour is read as a load that is not `CLEAR`, so the window is kept, as `begin_window(KEEP, 0)` keeps it
+begin_twice	begin_window	4	nothing ; begin: the pass before it has not ended	-	nothing reaches the backend; `refusals()` names it, stderr and the log do not
+present_inside_a_pass	present	4	nothing ; present: a pass has not ended	-	nothing reaches the backend; `refusals()` names it, stderr and the log do not
+bind_pipeline_of_another_target	bind	4	nothing ; bind: the pipeline was built for another kind of target than this pass draws into	-	documented: nothing reaches the backend; `refusals()` names it, stderr and the log do not
+draw_without_vertices	draw	4	nothing ; draw: no vertices were given since the pipeline was bound	-	nothing reaches the backend; `refusals()` names it, stderr and the log do not
+draw_first_count_swapped	draw	5	draw from 3 count 0 copies 0 ; no refusal	-	first and count the wrong way round: a draw of no vertices from vertex 3 reaches the backend
+viewport_size_negative	viewport	5	viewport 0,0 -32x-16 ; no refusal	-	a width and height below 0 reach the backend as given
+scissor_size_negative	scissor	5	scissor 0,0 -10x-5 ; no refusal	-	a width and height below 0 reach the backend as given
+ctl_draw_copies	draw_copies	ok	draw from 0 count 3 copies 2 ; no refusal	-	the right call
+draw_copies_count_copies_swapped	draw_copies	5	draw from 0 count 2 copies 3 ; no refusal	-	count and copies the wrong way round: two vertices three times reach the backend
+draw_copies_no_copies	draw_copies	5	draw from 0 count 3 copies 0 ; no refusal	-	0 copies reaches the backend as the call a plain `draw(0, 3)` makes, which draws once
+ctl_refusals	refusals	ok	3	-	the right call: three calls refused, three listed
+refusals_past_64	refusals	5	64	-	of 73 refused calls 64 are listed: a call refused after those reads as one that was never made
+ctl_two_devices	bind	ok	begin 0 keep / bind 6 / vertices 5 / draw from 0 count 3 copies 0 / end ; no refusal	-	the right calls: a device draws with its own pipeline and buffer
+draw_with_objects_of_another_device	bind	5	begin 0 keep / bind 4 / vertices 3 / draw from 0 count 3 copies 0 / end ; no refusal	-	another device's pipeline and buffer reach this device's pass as its own do
+draw_with_objects_of_a_closed_device	vertices	5	begin 0 keep / bind 4 / vertices 3 / draw from 0 count 3 copies 0 / end ; no refusal	-	a pipeline and a buffer their device's close freed are bound and drawn with: the freed handles reach the backend

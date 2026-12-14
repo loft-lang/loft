@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_walk library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `hex_walk_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  A length is
+// printed in thousandths (`m`), so a float's last digits are no part of an answer.
+use hex_walk;
+use hex_edge;
+
+const DT = 1.0 / 60.0;
+const UP = (0.0, 0.0, 1.0);
+
+fn m(v: float) -> integer { round(v * 1000.0) as integer }
+
+fn flat(_x: float, _y: float, _from: float) -> float { 0.0 }
+
+// A wall along y = 1 from x -2 to 2, 2.5 high.
+fn wall() -> hex_walk::Stretch {
+  hex_walk::Stretch { sr_ax: -2.0, sr_ay: 1.0, sr_bx: 2.0, sr_by: 1.0, sr_z0: 0.0, sr_z1: 2.5 }
+}
+
+// The body walked its own way for `frames` frames among `walls`, at `go`.
+fn walk(w: const hex_walk::Walker, walls: const vector<hex_walk::Stretch>, b: hex_walk::Body, go: float, frames: integer) {
+  pl = hex_walk::place_new(walls);
+  for _ in 0..frames { _moved = hex_walk::walk_step(w, pl, b, go, DT, flat); }
+}
+
+// The ground, 0 over (0, 0) .. (10, 10), and a platform, 0.4 over (2, 6) .. (4, 8).
+fn ground() -> hex_edge::Quads {
+  q = hex_edge::quads_new();
+  hex_edge::quad_add(q, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0), UP, 1, hex_edge::PART_TOP);
+  hex_edge::quad_add(q, (2.0, 6.0, 0.4), (4.0, 6.0, 0.4), (4.0, 8.0, 0.4), (2.0, 8.0, 0.4), UP, 2, hex_edge::PART_TOP);
+  q
+}
+
+fn main() {
+  w = hex_walk::walker_new();
+
+  // Walls and the walk.
+  p = hex_walk::walk_push_from(w, wall(), 0.0, 0.9, 0.0);
+  println("ctl_walk_push_from|{m(p.0)} {m(p.1)}");
+  rev = hex_walk::Stretch { sr_ax: -2.0, sr_ay: 1.0, sr_bx: 2.0, sr_by: 1.0, sr_z0: 2.5, sr_z1: 0.0 };
+  p2 = hex_walk::walk_push_from(w, rev, 0.0, 0.9, 0.0);
+  println("stretch_heights_reversed|{m(p2.0)} {m(p2.1)}");
+  east = hex_walk::body_way(hex_walk::body_new(0.0, 0.0, 0.0, 90.0));
+  println("ctl_body_new|{m(east.0)} {m(east.1)}");
+  rad = hex_walk::body_way(hex_walk::body_new(0.0, 0.0, 0.0, PI / 2.0));
+  println("body_new_yaw_in_radians|{m(rad.0)} {m(rad.1)}");
+  b = hex_walk::body_new(0.0, 0.0, 0.0, 0.0);
+  walk(w, [wall()], b, 1.0, 1);
+  b30 = hex_walk::body_new(0.0, 0.0, 0.0, 0.0);
+  walk(w, [wall()], b30, 1.0, 30);
+  println("ctl_walk_step|{m(b.bd_y)} {m(b30.bd_x)} {m(b30.bd_y)}");
+  b5 = hex_walk::body_new(0.0, 0.0, 0.0, 180.0);
+  walk(w, [wall()], b5, 5.0, 1);
+  println("walk_step_go_past_1|{m(b5.bd_y)}");
+  still = hex_walk::walker_new();
+  still.wk_sub = 0.0;
+  b0 = hex_walk::body_new(0.0, 0.0, 0.0, 0.0);
+  walk(still, [wall()], b0, 1.0, 30);
+  println("walk_step_walker_sub_zero|{m(b0.bd_x)} {m(b0.bd_y)}");
+  far = hex_walk::walk_ease(w, [wall()], 0.0, -0.5, 0.0, 0.0, 1.0);
+  near = hex_walk::walk_ease(w, [wall()], 0.0, 0.5, 0.0, 0.0, 1.0);
+  println("ctl_walk_ease|{m(far.0)} {m(far.1)} {m(near.0)} {m(near.1)}");
+  nu = hex_walk::walk_ease(w, [wall()], 0.0, -0.5, 0.0, 0.0, 5.0);
+  println("walk_ease_way_not_unit|{m(nu.0)} {m(nu.1)}");
+
+  // Ladders.
+  ls = [hex_walk::Ladder { ld_x: 0.0, ld_y: 0.5, ld_z: 0.0, ld_nx: 0.0, ld_ny: -1.0, ld_width: 0.5, ld_h: 2.0 }];
+  println("ctl_ladder_at|{hex_walk::ladder_at(ls, 0.0, 0.3, 0.0)} {hex_walk::ladder_at(ls, 50.0, 50.0, 0.0)}");
+  l0 = [hex_walk::Ladder { ld_x: 0.0, ld_y: 0.5, ld_z: 0.0, ld_nx: 0.0, ld_ny: 0.0, ld_width: 0.5, ld_h: 2.0 }];
+  println("ladder_at_side_zero|{hex_walk::ladder_at(l0, 0.0, 0.3, 0.0)} {hex_walk::ladder_at(l0, 50.0, 50.0, 0.0)}");
+
+  // The head.
+  h = hex_walk::body_new(0.0, 0.0, 0.0, 0.0);
+  hex_walk::walk_look(w, h, 100.0, 0.0);
+  hex_walk::walk_settle(w, h, 0.5);
+  println("ctl_walk_settle|{m(h.bd_head)}");
+  hex_walk::walk_settle(w, h, -1.5);
+  println("walk_settle_dt_negative|{m(h.bd_head)} {h.bd_head > w.wk_neck}");
+  le = hex_walk::look_way(90.0, 0.0);
+  println("ctl_look_way|{m(le.0)} {m(le.1)} {m(le.2)}");
+  lu = hex_walk::look_way(0.0, 90.0);
+  println("look_way_yaw_pitch_swapped|{m(lu.0)} {m(lu.1)} {m(lu.2)}");
+  lm = hex_walk::look_ray(0.0, 0.0, 60.0, 400, 300, 800, 600);
+  println("ctl_look_ray|{m(lm.0)} {m(lm.1)} {m(lm.2)}");
+  lz = hex_walk::look_ray(0.0, 0.0, 60.0, 0, 0, 0, 0);
+  println("look_ray_window_zero|{lz.0} {lz.1} {lz.2}");
+
+  // Door leaves.
+  l = hex_walk::leaf_of((-0.5, 1.0, 1.0, 0.0, 1.0, 0.0, 2.2), 0.05, 7);
+  hex_walk::leaf_set(l, 0.1);
+  e = hex_walk::leaf_ends(l, l.lf_value);
+  println("ctl_leaf_set|{m(l.lf_value)} {m(e.0)} {m(e.1)} {m(e.2)} {m(e.3)}");
+  hex_walk::leaf_set(l, 45.0);
+  println("leaf_set_in_degrees|{m(l.lf_value)}");
+  open = hex_walk::leaf_ends(l, hex_walk::LEAF_OPEN);
+  println("ctl_leaf_ends|{m(open.0)} {m(open.1)} {m(open.2)} {m(open.3)}");
+  half = hex_walk::leaf_ends(l, 0.5);
+  println("leaf_ends_past_open|{m(half.0)} {m(half.1)} {m(half.2)} {m(half.3)}");
+  shut = hex_walk::leaf_of((-0.5, 1.0, 1.0, 0.0, 1.0, 0.0, 2.2), 0.05, 7);
+  at = hex_walk::leaf_ends(shut, 0.0);
+  println("ctl_leaf_of|{m(at.0)} {m(at.1)} {m(at.2)} {m(at.3)} {hex_walk::leaf_clear(w, shut, 0.0, 0.0, 1.0, 0.0)}");
+  back = hex_walk::leaf_of((-0.5, 1.0, 1.0, 0.0, -1.0, 0.0, 2.2), 0.05, 7);
+  bk = hex_walk::leaf_ends(back, 0.0);
+  println("leaf_of_width_negative|{m(bk.0)} {m(bk.1)} {m(bk.2)} {m(bk.3)}");
+  low = hex_walk::leaf_of((-0.5, 1.0, 1.0, 0.0, 1.0, 2.2, 0.0), 0.05, 7);
+  println("leaf_of_heights_reversed|{hex_walk::leaf_clear(w, low, 0.0, 0.0, 1.0, 0.0)}");
+
+  // Floors.
+  q = ground();
+  fl = hex_walk::walk_floors(q, 0, 1.0);
+  println("ctl_walk_floors|{hex_walk::floor_heights(fl, 3.0, 7.0)} {m(hex_walk::walk_floor(w, fl, 3.0, 7.0, 0.0, []))}");
+  println("floor_heights_x_y_swapped|{hex_walk::floor_heights(fl, 7.0, 3.0)}");
+  f0 = hex_walk::walk_floors(q, 0, 0.0);
+  println("walk_floors_cell_zero|{hex_walk::floor_heights(f0, 3.0, 7.0)} {m(hex_walk::walk_floor(w, f0, 3.0, 7.0, 0.0, []))} {m(hex_walk::walk_floor(w, f0, 3.0, 7.0, 9.0, []))}");
+  fn2 = hex_walk::walk_floors(q, -1, 1.0);
+  println("walk_floors_from_negative|{hex_walk::floor_heights(fn2, 3.0, 7.0)}");
+}

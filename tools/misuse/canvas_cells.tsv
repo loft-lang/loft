@@ -1,0 +1,49 @@
+cell	function	rung	answer	report	why
+ctl_rgb	rgb	ok	4294934528 255 128 0 255	-	the right call: 0xFFFF8000, and its four channels back out
+rgba_alpha_first	rgba	5	255 10 20 30	-	`rgba(255, 10, 20, 30)` meant as alpha first: a full red that is nearly transparent
+rgb_channel_past_255	rgb	5	0	-	a red of 256 is masked to 0, as no red is; documented
+ctl_blend	blend	ok	128 255	-	the right call: a half-transparent red over black
+blend_dst_src_swapped	blend	5	0 255	-	the two colours the wrong way round: the opaque black is laid over the red and answers itself
+ctl_blend_pixel	blend_pixel	ok	128	-	the right call
+blend_pixel_colour_without_alpha	blend_pixel	5	0	-	`0xFF0000` has an alpha of 0, so the pixel stays as it was; documented
+ctl_canvas	canvas	ok	4 3 12 200	-	the right call: four by three, twelve pixels, each the fill colour
+canvas_negative_size	canvas	5	-4 -3 12 0	-	a width of -4 and a height of -3 answer a canvas that holds twelve pixels no coordinate reaches
+ctl_get_pixel	get_pixel	ok	50	-	the right call: the pixel that was set
+get_pixel_x_y_swapped	get_pixel	5	200	-	x and y the wrong way round answer another pixel's colour
+get_pixel_outside	get_pixel	5	0	-	a pixel off the canvas answers 0, the colour a transparent black pixel has; documented
+ctl_set_pixel	set_pixel	ok	1	-	the right call: one pixel lit
+set_pixel_outside	set_pixel	5	1	-	a pixel off the canvas is not set and the canvas stays as it was; documented
+ctl_fill_rect	fill_rect	ok	4	-	the right call: two by two
+fill_rect_negative_size	fill_rect	5	0	-	a rectangle written from its far corner with a negative size fills nothing, as an empty one does
+ctl_hline	hline	ok	4 true false	-	the right call: the end is not drawn
+hline_reversed	hline	5	0	-	a span from right to left draws nothing, as an empty span does; documented
+hline_y_first	hline	5	1 false	-	`hline(1, 2, 6)` meant as row 1 from 2 to 6: one pixel on row 6
+ctl_vline	vline	ok	4	-	the right call
+vline_x_last	vline	5	0	-	`vline(2, 6, 1)` meant as rows 2 to 6 of column 1: a span from 6 up to 1 in column 2, which draws nothing
+ctl_draw_rect	draw_rect	ok	10	-	the right call: the outline of four by three
+draw_rect_negative_size	draw_rect	5	0	-	an outline written from its far corner with a negative size draws nothing, as an empty one does
+ctl_draw_line	draw_line	ok	8 true	-	the right call: eight pixels, the last at (7, 3)
+draw_line_x_y_swapped	draw_line	5	8 false	-	the end point's x and y the wrong way round draw as long a line to another pixel
+ctl_draw_circle	draw_circle	ok	12	-	the right call: a radius of 2
+draw_circle_negative_radius	draw_circle	5	0	-	a negative radius draws nothing and the canvas stays as it was
+ctl_fill_circle	fill_circle	ok	21	-	the right call: a radius of 2
+fill_circle_negative_radius	fill_circle	5	0	-	a negative radius fills nothing and the canvas stays as it was
+ctl_fill_ellipse	fill_ellipse	ok	true false	-	the right call: six wide and two high reaches (14, 8) and not (8, 14)
+fill_ellipse_radii_swapped	fill_ellipse	5	false true	-	the two radii the wrong way round fill the ellipse standing up
+ctl_resize_bicubic	resize_bicubic	ok	2 2 255 255	-	the right call: an even red halved stays an even red
+resize_bicubic_size_zero	resize_bicubic	5	1 1 0	-	a size of 0 by 0 answers one transparent pixel, and the picture is gone
+resize_lanczos_size_negative	resize_lanczos	5	1 1 0	-	a negative size answers one transparent pixel, and the picture is gone
+resize_lanczos_of_no_pixels	resize_lanczos	5	2 2 0	-	a canvas of no pixels answers a transparent canvas of the size asked, as a transparent one does
+ctl_save_png	save_png	ok	true	-	the right call
+save_png_canvas_of_no_pixels	save_png	4	false false	-	the result says so and no file is written; documented
+save_png_no_such_directory	save_png	4	false	-	the result says so; documented
+ctl_load_font	load_font	ok	1000 800 -200	-	the right call: the font this program wrote, its em, ascender and descender
+load_font_no_such_file	load_font	4	null	-	null is no font; documented
+load_font_not_a_font	load_font	4	null	-	null is no font; documented
+ctl_measure	measure	ok	12 6.4 8	-	the right calls: two advances of 750 units at 8 pixels to the em, the ascent, the line height
+measure_size_negative	measure	5	-12	-	a negative size answers a negative width, computed as given
+ctl_draw_text	draw_text	ok	16 true	-	the right call: a square of four pixels a side, its top-left at (6, 3)
+draw_text_x_y_swapped	draw_text	5	16 false	-	x and y the wrong way round draw the same square somewhere else
+draw_text_size_negative	draw_text	5	0	-	a negative size draws nothing, as an empty text does
+measure_font_not_loaded	measure	5	0 0	-	the null `load_font` answered measures 0 wide with a line height of 0, as an empty text in an empty font does; the compiler warns
+draw_text_font_not_loaded	draw_text	5	0	-	the null `load_font` answered draws nothing, as an empty text does; the compiler warns

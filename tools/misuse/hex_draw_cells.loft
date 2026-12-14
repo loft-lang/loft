@@ -1,0 +1,154 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_draw library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `hex_draw_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_draw;
+use hex_edge;
+use hex_way;
+use hex_field;
+
+// A length in whole thousandths: a float with a long tail is not an answer to compare.
+fn mm(v: float) -> integer { round(v * 1000.0) as integer }
+
+// The fixture of the library's own details test: a wall on the line y = 0, 0.25 thick, under a
+// roof whose ridge runs along it, 5 high, falling 0.5 a unit.
+fn roof_under(_x: float, y: float) -> hex_draw::Surface {
+  hex_draw::Surface { su_z: 5.0 - 0.5 * (if y < 0.0 { 0.0 - y } else { y }), su_nx: 0.0, su_ny: 0.0, su_nz: 1.0, su_host: hex_draw::HOST_ROOF }
+}
+
+fn ctx() -> hex_draw::DetailCtx {
+  sf = hex_edge::surfaces_new();
+  _ = hex_edge::surf_straight(sf, 0.0, -1.0, 0.0);
+  t = hex_way::track_new();
+  hex_way::track_straight(t, -10.0, 0.0, 10.0, 0.0);
+  hex_draw::DetailCtx { dc_surfaces: sf, dc_walls: [hex_draw::DetailWall { dw_surf: 1, dw_thick: 0.25 }],
+                        dc_track: t, dc_peak: 5.0, dc_slope: 0.5, dc_anchors: [] }
+}
+
+fn kinds() -> vector<hex_draw::DetailKind> {
+  [hex_draw::door_kind(), hex_draw::window_kind(), hex_draw::gable_kind(), hex_draw::chimney_kind(), hex_draw::stair_kind()]
+}
+
+// The openings cut, the faces added, and the first opening's width and head in thousandths.
+fn drawn(out: const hex_draw::DetailOut) -> text {
+  wide = (out.do_features.fe_s1[0] ?? 0.0) - (out.do_features.fe_s0[0] ?? 0.0);
+  "{out.do_features.fe_n} {out.do_quads.qd_n} {mm(wide)} {mm(out.do_features.fe_z1[0] ?? 0.0)}"
+}
+
+fn main() {
+  // A door 0.9 wide and 2.1 high on wall 0: its cuts, then its faces.
+  door = [hex_draw::placed(0, hex_draw::ON_WALL, 2.0, 0.0, 0.0, 0.0, -1.0, 0.9, 2.1, 0.0, 0, 3, 9)];
+  c = ctx();
+  out = hex_draw::detail_out_new();
+  hex_draw::details_cut(kinds(), c, roof_under, door, out);
+  hex_draw::details_add(kinds(), c, roof_under, door, out);
+  println("ctl_details|{drawn(out)}");
+  c2 = ctx();
+  o2 = hex_draw::detail_out_new();
+  hex_draw::details_add(kinds(), c2, roof_under, door, o2);
+  println("details_add_before_details_cut|{drawn(o2)}");
+  c3 = ctx();
+  o3 = hex_draw::detail_out_new();
+  hex_draw::details_cut(kinds(), c3, roof_under, door, o3);
+  hex_draw::details_cut(kinds(), c3, roof_under, door, o3);
+  hex_draw::details_add(kinds(), c3, roof_under, door, o3);
+  println("details_cut_twice|{drawn(o3)}");
+  c4 = ctx();
+  o4 = hex_draw::detail_out_new();
+  d4 = [hex_draw::placed(9, hex_draw::ON_WALL, 2.0, 0.0, 0.0, 0.0, -1.0, 0.9, 2.1, 0.0, 0, 3, 9)];
+  hex_draw::details_cut(kinds(), c4, roof_under, d4, o4);
+  hex_draw::details_add(kinds(), c4, roof_under, d4, o4);
+  println("placed_absent_kind|{drawn(o4)}");
+  c5 = ctx();
+  o5 = hex_draw::detail_out_new();
+  d5 = [hex_draw::placed(0, hex_draw::ON_ROOF, 2.0, 0.0, 0.0, 0.0, -1.0, 0.9, 2.1, 0.0, 0, 3, 9)];
+  hex_draw::details_cut(kinds(), c5, roof_under, d5, o5);
+  hex_draw::details_add(kinds(), c5, roof_under, d5, o5);
+  println("placed_door_on_the_roof|{drawn(o5)}");
+  c6 = ctx();
+  o6 = hex_draw::detail_out_new();
+  d6 = [hex_draw::placed(0, hex_draw::ON_WALL, 2.0, 0.0, 0.0, 0.0, -1.0, 2.1, 0.9, 0.0, 0, 3, 9)];
+  hex_draw::details_cut(kinds(), c6, roof_under, d6, o6);
+  hex_draw::details_add(kinds(), c6, roof_under, d6, o6);
+  println("placed_width_height_swapped|{drawn(o6)}");
+
+  // A kind's parameter by name: the gable's coping.
+  g = hex_draw::placed(2, hex_draw::ON_ROOF, 1.0, -2.0, 0.0, 0.0, -1.0, 2.0, 1.0, 0.0, 0, 4, 9);
+  println("ctl_detail_set|{hex_draw::detail_set(kinds(), g, "cope_high", 0.3)} {g.pd_v[0] ?? 0.0}");
+  println("detail_set_absent_parameter|{hex_draw::detail_set(kinds(), g, "cope_hi", 0.5)} {g.pd_v[0] ?? 0.0}");
+
+  // A stair: a drop of 2.7 over a run of 3, 1 wide, going down along +x from the origin.
+  st = hex_draw::stair_steps(2.7, 3.0);
+  println("ctl_stair_steps|{st.0} {mm(st.1)} {mm(st.2)}");
+  ss = hex_draw::stair_steps(3.0, 2.7);
+  println("stair_steps_drop_run_swapped|{ss.0} {mm(ss.1)} {mm(ss.2)}");
+  sn = hex_draw::stair_steps(-2.7, 3.0);
+  println("stair_steps_drop_negative|{sn.0} {mm(sn.1)} {mm(sn.2)}");
+  stair = hex_draw::placed(4, hex_draw::ON_ITEM, 0.0, 0.0, 2.7, 1.0, 0.0, 1.0, 2.7, 3.0, -1, 4, 9);
+  ha = hex_draw::stair_height_at(stair, 1.5, 0.0);
+  println("ctl_stair_height_at|{ha.0} {mm(ha.1)}");
+  long = hex_draw::placed(4, hex_draw::ON_ITEM, 0.0, 0.0, 2.7, 2.0, 0.0, 1.0, 2.7, 3.0, -1, 4, 9);
+  hl = hex_draw::stair_height_at(long, 1.5, 0.0);
+  println("stair_height_at_way_not_unit|{hl.0} {mm(hl.1)}");
+
+  // A shell: a building 8 by 4 round the origin, its walls 0.5 thick.
+  xs = [-4.0, 4.0, 4.0, -4.0];
+  ys = [-2.0, -2.0, 2.0, 2.0];
+  sf = hex_edge::surfaces_new();
+  sh = hex_draw::shell_of(sf, xs, ys, 0.5);
+  i0 = sh.sh_inner[0] ?? (9.0, 9.0);
+  println("ctl_shell_of|{len(sh.sh_surf)} {i0.0} {i0.1}");
+  sn2 = hex_draw::shell_of(hex_edge::surfaces_new(), xs, ys, -0.5);
+  i2 = sn2.sh_inner[0] ?? (9.0, 9.0);
+  println("shell_of_thick_negative|{len(sn2.sh_surf)} {i2.0} {i2.1}");
+  q = hex_edge::quads_new();
+  println("ctl_shell_wall_quads|{hex_draw::shell_wall_quads(q, sf, hex_edge::features_new(), sh, 0, (0.0, 3.0), (7, 8))}");
+  println("shell_wall_quads_absent_wall|{hex_draw::shell_wall_quads(q, sf, hex_edge::features_new(), sh, 9, (0.0, 3.0), (7, 8))}");
+
+  // A spiral stair: one whole turn from 0 up to 2.7, read half a turn round.
+  sp = hex_draw::Spiral { sp_x: 0.0, sp_y: 0.0, sp_newel: 0.2, sp_r: 1.2, sp_z0: 0.0, sp_z1: 2.7, sp_a0: 0.0, sp_pitch: 2.7 };
+  h = hex_draw::spiral_height_at(sp, -1.0, 0.0, 1.0);
+  println("ctl_spiral_height_at|{h.0} {mm(h.1)}");
+  deg = hex_draw::Spiral { sp_x: 0.0, sp_y: 0.0, sp_newel: 0.2, sp_r: 1.2, sp_z0: 0.0, sp_z1: 2.7, sp_a0: 180.0, sp_pitch: 2.7 };
+  hg = hex_draw::spiral_height_at(deg, -1.0, 0.0, 1.0);
+  println("spiral_height_at_heading_in_degrees|{hg.0} {mm(hg.1)}");
+  level = hex_draw::Spiral { sp_x: 0.0, sp_y: 0.0, sp_newel: 0.2, sp_r: 1.2, sp_z0: 0.0, sp_z1: 2.7, sp_a0: 0.0, sp_pitch: 0.0 };
+  hz = hex_draw::spiral_height_at(level, -1.0, 0.0, 1.0);
+  println("spiral_height_at_pitch_zero|{hz.0} {hz.1}");
+
+  // An opening on a structure built from cells: a door at the middle of its last wall.
+  cells = hex_field::form_hexdisk(6, 3);
+  cw = hex_draw::cells_built(cells, 1);
+  a = cw.cw_corners[len(cw.cw_walls) - 1] ?? (0.0, 0.0);
+  b = cw.cw_corners[0] ?? (0.0, 0.0);
+  mx = (a.0 + b.0) * 0.5;
+  my = (a.1 + b.1) * 0.5;
+  wall = sqrt((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)) ?? 0.0;
+  sz = hex_draw::opening_sizes_default();
+  m = hex_draw::cells_no_marks(cells);
+  ok = hex_draw::cells_place_opening(cw, m, hex_draw::OPEN_DOOR, mx, my, sz);
+  ops = hex_draw::cells_openings(cw.cw_boundary, cw.cw_runs, cw.cw_walls, m, sz);
+  o = ops[0]!;
+  wide = sqrt((o.op_bx - o.op_ax) * (o.op_bx - o.op_ax) + (o.op_by - o.op_ay) * (o.op_by - o.op_ay)) ?? 0.0;
+  println("ctl_cells_place_opening|{ok} {len(ops)} {wide > wall}");
+  m2 = hex_draw::cells_no_marks(cells);
+  ok2 = hex_draw::cells_place_opening(cw, m2, 9, mx, my, sz);
+  println("cells_place_opening_absent_kind|{ok2} {len(hex_draw::cells_openings(cw.cw_boundary, cw.cw_runs, cw.cw_walls, m2, sz))}");
+  m3 = hex_draw::cells_no_marks(cells);
+  big = hex_draw::opening_sizes(50.0, 1.0, 0.8660254037844386);
+  ok3 = hex_draw::cells_place_opening(cw, m3, hex_draw::OPEN_DOOR, mx, my, big);
+  ops3 = hex_draw::cells_openings(cw.cw_boundary, cw.cw_runs, cw.cw_walls, m3, big);
+  o3b = ops3[0]!;
+  wide3 = sqrt((o3b.op_bx - o3b.op_ax) * (o3b.op_bx - o3b.op_ax) + (o3b.op_by - o3b.op_ay) * (o3b.op_by - o3b.op_ay)) ?? 0.0;
+  println("opening_sizes_door_wider_than_its_wall|{ok3} {len(ops3)} {wide3 > wall}");
+
+  // A balustrade 1 long, its foot at 0 and its top at 0.9.
+  bq = hex_edge::quads_new();
+  gd = hex_draw::balustrade_quads(bq, (0.0, 0.0, 0.0, 0.9), (1.0, 0.0, 0.0, 0.9), 4);
+  println("ctl_balustrade_quads|{bq.qd_n > 0} {gd.gd_z0} {gd.gd_z1}");
+  b2 = hex_edge::quads_new();
+  g2 = hex_draw::balustrade_quads(b2, (0.0, 0.0, 0.9, 0.0), (1.0, 0.0, 0.9, 0.0), 4);
+  println("balustrade_quads_foot_top_swapped|{b2.qd_n > 0} {g2.gd_z0} {g2.gd_z1}");
+}

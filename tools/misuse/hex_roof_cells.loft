@@ -1,0 +1,113 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_roof library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `hex_roof_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_roof;
+use hex_way;
+use hex_field;
+
+// A height in whole thousandths: a float with a long tail is not an answer to compare.
+fn mm(v: float) -> integer { round(v * 1000.0) as integer }
+
+// The lowest and the highest corner of some faces.
+fn low(r: const hex_roof::RoofFaces) -> float {
+  z = 1000000.0;
+  for k in 0..len(r.rfc_xyz) / 3 { v = r.rfc_xyz[k * 3 + 2] ?? 0.0; if v < z { z = v; } }
+  z
+}
+
+fn high(r: const hex_roof::RoofFaces) -> float {
+  z = -1000000.0;
+  for k in 0..len(r.rfc_xyz) / 3 { v = r.rfc_xyz[k * 3 + 2] ?? 0.0; if v > z { z = v; } }
+  z
+}
+
+// The highest point of a wall's top, (t, z) pairs.
+fn peak_of(p: const vector<float>) -> float {
+  z = -1000000.0;
+  for k in 0..len(p) / 2 { v = p[k * 2 + 1] ?? 0.0; if v > z { z = v; } }
+  z
+}
+
+fn main() {
+  // The footprint: the 19 cells within 2 of the origin, centres 1.732 apart along a row.
+  s = hex_field::form_hexdisk(4, 2);
+
+  // A cone: 10 at its apex over the origin, falling 1 a unit.
+  f = hex_field::heights_new(-4, -4, 9, 9);
+  hex_roof::roof_cone(s, f, 0.0, 0.0, 10.0, 1.0, 100.0);
+  println("ctl_roof_cone|{mm(hex_field::height_get(f, 0, 0))} {mm(hex_field::height_get(f, 1, 0))} {hex_roof::roof_ponds(s, f)}");
+  m = hex_roof::roof_match(s, f, 0.01);
+  println("ctl_roof_match|{m.rf_kind == hex_roof::ROOF_CONE}");
+  wide = hex_roof::roof_match(s, f, 100.0);
+  println("roof_match_tolerance_wide|{wide.rf_kind == hex_roof::ROOF_CONE} {wide.rf_kind == hex_roof::ROOF_PLANE}");
+  hex_roof::roof_cone(s, f, 0.0, 0.0, 1.0, 10.0, 100.0);
+  println("roof_cone_peak_slope_swapped|{mm(hex_field::height_get(f, 0, 0))} {mm(hex_field::height_get(f, 1, 0))} {hex_roof::roof_ponds(s, f)}");
+  hex_roof::roof_cone(s, f, 0.0, 0.0, 10.0, -1.0, 100.0);
+  println("roof_cone_slope_negative|{mm(hex_field::height_get(f, 0, 0))} {mm(hex_field::height_get(f, 1, 0))} {hex_roof::roof_ponds(s, f)}");
+  hex_roof::roof_cone(s, f, 1.0, 0.0, 10.0, 1.0, 100.0);
+  println("roof_cone_centre_in_cells|{mm(hex_field::height_get(f, 0, 0))} {mm(hex_field::height_get(f, 1, 0))} {hex_roof::roof_ponds(s, f)}");
+  hex_roof::roof_cone(s, f, 0.0, 0.0, 10.0, 1.0, -1.0);
+  println("roof_cone_dmax_negative|{mm(hex_field::height_get(f, 0, 0))} {mm(hex_field::height_get(f, 1, 0))} {hex_roof::roof_ponds(s, f)}");
+
+  // A ridge along the x axis, 5 high, falling 1 a unit: the row above it is 1.5 away.
+  t = hex_way::track_new();
+  hex_way::track_straight(t, -10.0, 0.0, 10.0, 0.0);
+  none = hex_way::track_new();
+  g = hex_field::heights_new(-4, -4, 9, 9);
+  hex_roof::roof_ridge(s, g, t, 5.0, 1.0, 100.0);
+  println("ctl_roof_ridge|{hex_field::height_get(g, 0, 0)} {hex_field::height_get(g, 0, 1)}");
+  hex_roof::roof_ridge(s, g, none, 5.0, 1.0, 100.0);
+  println("roof_ridge_track_no_segments|{hex_field::height_get(g, 0, 0)} {hex_field::height_get(g, 0, 1)}");
+
+  // A hip from the footprint: its edge ring at the eaves, 3, each ring in 0.5 higher.
+  h = hex_field::heights_new(-4, -4, 9, 9);
+  println("ctl_roof_hip|{hex_roof::roof_hip(s, h, 3.0, 0.5)} {hex_field::height_get(h, 0, 0)}");
+  println("roof_hip_eave_rise_swapped|{hex_roof::roof_hip(s, h, 0.5, 3.0)} {hex_field::height_get(h, 0, 0)}");
+
+  // A dome and a vault: springing at 2, radius 5.
+  d = hex_field::heights_new(-4, -4, 9, 9);
+  hex_roof::dome(s, d, 0.0, 0.0, 2.0, 5.0);
+  println("ctl_dome|{mm(hex_field::height_get(d, 0, 0))} {mm(hex_field::height_get(d, 2, 0))}");
+  hex_roof::dome(s, d, 0.0, 0.0, 5.0, 2.0);
+  println("dome_base_radius_swapped|{mm(hex_field::height_get(d, 0, 0))} {mm(hex_field::height_get(d, 2, 0))}");
+  v = hex_field::heights_new(-4, -4, 9, 9);
+  floor = hex_field::heights_new(-4, -4, 9, 9);
+  hex_roof::vault_arc(s, v, t, 2.0, 5.0);
+  println("ctl_clear_height|{hex_roof::clear_height(floor, v, 0, 0)}");
+  println("clear_height_floor_soffit_swapped|{hex_roof::clear_height(v, floor, 0, 0)}");
+
+  // A hipped roof on a rectangle 8 by 4 round the origin, its eaves at 3, rising 1 a unit: read
+  // at its middle, at (3, 0) under a hip, and at an eave.
+  fit = hex_roof::roof_hip_fit(0.0, 0.0, 1.0, 0.0, 4.0, 2.0, 3.0, 1.0);
+  println("ctl_roof_hip_fit|{hex_roof::roof_eval(fit, 0.0, 0.0)} {hex_roof::roof_eval(fit, 3.0, 0.0)} {hex_roof::roof_eval(fit, 0.0, 2.0)}");
+  fs = hex_roof::roof_hip_fit(0.0, 0.0, 1.0, 0.0, 4.0, 2.0, 1.0, 3.0);
+  println("roof_hip_fit_eaves_slope_swapped|{hex_roof::roof_eval(fs, 0.0, 0.0)} {hex_roof::roof_eval(fs, 3.0, 0.0)} {hex_roof::roof_eval(fs, 0.0, 2.0)}");
+  fu = hex_roof::roof_hip_fit(0.0, 0.0, 2.0, 0.0, 4.0, 2.0, 3.0, 1.0);
+  println("roof_hip_fit_direction_not_unit|{hex_roof::roof_eval(fu, 0.0, 0.0)} {hex_roof::roof_eval(fu, 3.0, 0.0)} {hex_roof::roof_eval(fu, 0.0, 2.0)}");
+  fm = hex_roof::roof_hip_fit(0.0, 0.0, 1.0, 0.0, -4.0, -2.0, 3.0, 1.0);
+  println("roof_hip_fit_halves_negative|{hex_roof::roof_eval(fm, 0.0, 0.0)} {hex_roof::roof_eval(fm, 3.0, 0.0)} {hex_roof::roof_eval(fm, 0.0, 2.0)}");
+
+  // A roof of ridges as faces: a house 8 by 4, its ridge 5 high falling 0.5 a unit, and a gable on
+  // its south wall at x = 1, 1.5 wide and 0.75 high.
+  xs = [-4.0, 4.0, 4.0, -4.0];
+  ys = [-2.0, -2.0, 2.0, 2.0];
+  r = hex_roof::roof_ridge_faces(t, 5.0, 0.5, xs, ys);
+  println("ctl_roof_ridge_faces|{low(r)} {high(r)}");
+  rs = hex_roof::roof_ridge_faces(t, 5.0, 0.5, ys, xs);
+  println("roof_ridge_faces_xs_ys_swapped|{low(rs)} {high(rs)}");
+  rn = hex_roof::roof_ridge_faces(none, 5.0, 0.5, xs, ys);
+  println("roof_ridge_faces_track_no_segments|{low(rn)} {high(rn)}");
+  det = hex_roof::roof_details_new();
+  hex_roof::roof_detail_add(det, hex_roof::DETAIL_GABLE, 1.0, -2.0, 0.0, -1.0, 1.5, 0.75, 0.375);
+  p = hex_roof::roof_ridge_profile(t, 5.0, 0.5, det, -4.0, -2.0, 4.0, -2.0);
+  println("ctl_roof_ridge_profile|{len(p) / 2} {peak_of(p)}");
+  dw = hex_roof::roof_details_new();
+  hex_roof::roof_detail_add(dw, hex_roof::DETAIL_GABLE, 1.0, -2.0, 0.0, -1.0, 0.75, 1.5, 0.375);
+  pw = hex_roof::roof_ridge_profile(t, 5.0, 0.5, dw, -4.0, -2.0, 4.0, -2.0);
+  println("roof_detail_add_width_height_swapped|{len(pw) / 2} {peak_of(pw)}");
+  println("ctl_roof_detail_faces|{len(hex_roof::roof_detail_faces(t, 5.0, 0.5, det, 0).rfc_n)}");
+  println("roof_detail_faces_absent_detail|{len(hex_roof::roof_detail_faces(t, 5.0, 0.5, det, 5).rfc_n)}");
+}

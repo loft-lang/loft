@@ -1,0 +1,40 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The arguments library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `arguments_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use arguments;
+
+fn fresh() -> arguments::Args {
+  a = arguments::create("app", "1.0", "Test");
+  a.option("o", "output", "FILE", "where to write");
+  a.flag("v", "verbose", "say more");
+  a
+}
+
+fn main() {
+  a = fresh();
+  println("get_before_parse|{a.get("output")}");
+  println("ctl_parse|{a.parse(["--output", "x.txt", "-v"])} {a.get("output")} {a.has("verbose")}");
+  println("get_unknown_name|{a.get("nope")}");
+  println("has_by_short_name|{a.has("v")}");
+  println("get_int_not_a_number|{a.get_int("output")}");
+  println("ctl_parse_again_starts_over|{a.parse([])} {a.has("verbose")} {a.get("output")}");
+  b = fresh();
+  println("parse_unknown_option|{b.parse(["--nope"])} {b.ok()} {len(b.error_msg()) > 0}");
+  c = fresh();
+  println("parse_value_missing|{c.parse(["--output"])} {c.ok()}");
+  d = arguments::create("1.0", "app", "Test");
+  println("create_name_version_swapped|{d.version_text()}");
+  e = arguments::create("app", "1.0", "Test");
+  e.option("output", "o", "FILE", "where to write");
+  println("option_short_long_swapped|{e.parse(["--output", "x.txt"])} {e.get("output")} {e.get("o")}");
+  f = arguments::create("app", "1.0", "Test");
+  f.required("i", "input", "FILE", "what to read");
+  println("required_not_given|{f.parse([])} {f.ok()}");
+  g = arguments::create("app", "1.0", "Test");
+  g.flag("v", "verbose", "say more");
+  g.flag("v", "version-check", "another flag under the same letter");
+  println("flag_letter_declared_twice|{g.parse(["-v"])} {g.has("verbose")} {g.has("version-check")}");
+}

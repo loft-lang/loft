@@ -76,7 +76,7 @@ the detail, and that place wins if the two ever differ — fix this line, not th
 12. **Declare the sandbox side** (trusted engine or admissible loft) while writing the API.
     [§ 2d](#2d-declare-which-side-of-the-sandbox-boundary-the-library-is-on)
 13. **A clean surface** — no duplicates or confusable names, no footguns or hidden setup
-    ([API_SURFACE.md](API_SURFACE.md) S1–S7); public names live under the library's module,
+    ([API_SURFACE.md](API_SURFACE.md) S1–S8); public names live under the library's module,
     so the stdlib can grow beside them, and a free function a same-named method would
     silently shadow is refused (DESIGN_DECISIONS.md @C95, @C97, @C101; `warning[shadowed-by-method]`);
     a parameter or field that is never written is `const` (loft-write skill).  The one way a

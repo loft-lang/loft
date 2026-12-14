@@ -1,0 +1,26 @@
+cell	function	rung	answer	report	why
+ctl_cell	get_cell	ok	2 7 1	-	the right call: the cell written at (3, 5) is read back at (3, 5), and the world counts one cell
+get_cell_q_r_swapped	get_cell	5	0 0	-	q and r the wrong way round read another cell, and the empty cell answered is what an empty place also answers
+set_cell_q_r_swapped	set_cell	5	0 false 1	-	q and r the wrong way round across a chunk border store the cell in chunk (0, 1): the cell meant, in chunk (1, 0), stays empty and its chunk absent
+ctl_neighbour_count	neighbour_count	ok	6	-	the right call: (2, 3) with its six axial neighbours filled
+neighbour_count_given_offset_coordinates	neighbour_count	5	5 6	-	documented: the six odd-r offset neighbours of (2, 3), as hex_grid names them, are filled and 5 is answered, because the count is axial
+ctl_tick_and_decay	tick_and_decay	ok	1 0 3	-	the right call: a lone cell with lifetime 3 is there after one step and gone after the third
+tick_and_decay_lifetime_lease_swapped	tick_and_decay	5	1 3	-	the lifetime and the per-neighbour lease the wrong way round leave the lone cell alive after three steps
+tick_and_decay_negative_lifetime	tick_and_decay	5	0 1	-	a negative lifetime removes the cell on the first step, as a cell that reached its age is removed
+ctl_has_chunk	has_chunk	ok	true 1	-	the right call: the cell (40, 5) was written, so its chunk is there
+has_chunk_given_chunk_coordinates	has_chunk	5	false	-	the chunk coordinates (1, 0) given for a cell in that chunk are read as the cell (1, 0) of chunk (0, 0), and false is answered while the chunk exists
+ctl_ensure_chunk	ensure_chunk	ok	true 1	-	the right call: the chunk of the cell (70, 5) is made
+ensure_chunk_given_chunk_coordinates	ensure_chunk	5	false 1	-	the chunk coordinates (2, 0) given for a cell make chunk (0, 0), and the chunk of the cell (70, 5) is still absent
+ctl_build_chunk	build_chunk	ok	true 1	-	the right call: the chunk (1, 0) holds the cell (40, 5)
+build_chunk_given_a_cell	build_chunk	5	false true 1	-	documented: the cell (40, 5) given for chunk coordinates builds the chunk (40, 5), which holds the cell (1280, 160) and not the cell (40, 5)
+ctl_world_load	world_load	ok	3 3 12 9	-	the right call: three coloured cells and tick 12 are saved and loaded, and the height at (40, 5) is 9
+world_save_colour_zero_cell	world_save	5	9 0	-	documented: a cell of colour 0 and height 9 is not saved, and it loads with height 0
+ctl_world_save_again	world_save	ok	2 2	-	the right call: a second save to the same path replaces the first, and the two cells left are loaded
+world_load_into_a_world_that_holds_cells	world_load	5	2 3	-	documented: a load into a world that holds a cell keeps that cell, so 2 are loaded and the world counts 3
+ctl_world_load_empty	world_load	ok	0 0 0	-	the right call: the save of an empty world loads no cell and its tick 0
+world_load_absent	world_load	5	0 0 4	-	documented: a file that is not there answers 0 loaded, as the save of an empty world does, and the world is left as it was
+world_load_not_a_world_file	world_load	5	0 0 4	-	documented: a text file answers 0 loaded, as the save of an empty world does, and the world is left as it was
+world_load_cut_inside_the_header	world_load	5	0 0 null	-	a save cut inside its header answers 0 loaded, as the save of an empty world does, and the tick of the world is null afterwards
+world_load_cut_inside_the_last_cell	world_load	5	3 3 65535	-	a save cut inside its last cell answers 3 loaded, the count in its header, and that cell has age 65535 where 0 was saved
+world_load_cut_after_the_first_cell	world_load	5	3 0 0	-	a save of three cells cut after the first answers 3 loaded, the count in its header, and the world holds no cell, not even the complete one
+world_save_no_such_directory	world_save	3	0	No such file or directory	a save into a directory that is not there writes nothing and says so on stderr, once per write, and a load from that path answers 0

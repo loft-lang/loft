@@ -1,0 +1,27 @@
+cell	function	rung	answer	report	why
+ctl_pose_fwd	pose_fwd_x	ok	8 1	-	the right call: (1, 2) turned a quarter is (-2, 1), then 10 along x
+pose_new_cos_sin_swapped	pose_new	5	11 2	-	cos and sin the wrong way round answer a pose that does not turn: the point only moved
+pose_new_translation_first	pose_new	5	10 21	-	`pose_new(tx, ty, cs, sn)` answers a pose that scales by 10 and moves 1 along y
+pose_fwd_x_y_swapped	pose_fwd_x	5	9 2	-	x and y the wrong way round answer where the local point (2, 1) lands
+ctl_disk_hit	disk_hit	ok	true false	-	the right call: 1.8 from the middle of a disk of radius 2 is in, 2.5 is out
+disk_hit_radius_not_squared	disk_hit	5	false	-	a radius of 2 given where its square is asked makes a disk of radius 1.414, which the point is outside; documented
+ctl_arb_owner	arb_owner	ok	3 -1	-	the right call: the lower id of two solid frames, -1 when neither is solid
+arb_owner_id_negative	arb_owner	5	-1	-	a frame whose id is -1 owns the point, and the answer is the one for no solid frame
+ctl_seat_height	seat_height	ok	7 0 1 7	-	the right call: seven cells, the lowest 0, the mean 1, the highest 7
+seat_height_absent_policy	seat_height	5	1	-	a policy that is not there answers the mean, as `SEAT_MEAN` does
+ctl_seat_write	seat_write	ok	7 3	-	the right call: seven cells written, the ground there 3
+seat_write_terrain_elsewhere	seat_write	5	7 0	-	heights whose window lies elsewhere take no write, and seven cells are answered as written
+ctl_seat_blend	seat_blend	ok	10 4 5211 10	-	the right call: the ground was 10, the seat is 4, a cell out is blended (5.211) and six out untouched
+seat_blend_blend_step_swapped	seat_blend	5	10 4 9706 10	-	blend and step the wrong way round answer a narrower blend on a wider lattice: the cell beside the seat stays near 10
+ctl_combine_cut	combine_cut	ok	10 10 0	-	the right call: two cells side by side have ten edges round them and none between
+combine_cut_other_window	combine_cut	5	6 6	-	a second stencil in another window than the first is left out: one cell's six edges
+combine_cut_edges_elsewhere	combine_cut	5	10 0	-	an edge set whose window lies elsewhere takes no mark, and ten edges are answered as cut
+combine_cut_material_past_255	combine_cut	5	10 5	-	a material past 255 is refused by the edge set: ten edges answered as cut, five of them marked
+ctl_combine_cut_level	combine_cut_level	ok	10 10	-	the right call: both stencils on level 0, cut at level 0
+combine_cut_level_level_material_swapped	combine_cut_level	5	0 0	-	level and material the wrong way round put the stencils on levels 1 and 2: nothing is cut at 0, as for an empty level
+ctl_cells_turn	cells_turn	ok	2 3 true true false	-	the right call: the row now runs up to the right, through (0, 1) and (1, 2)
+cells_turn_steps_in_degrees	cells_turn	5	0 3 false false true	-	60 given for two steps is five whole turns: the structure comes back unturned
+ctl_stencil_read	stencil_read	ok	0 true 1 3	-	the right call: read whole, cell (0, 0) there, its neighbour labelled 1, three marks
+stencil_read_absent_character	stencil_read	4	2 true -1 2 line 1 column 7: 'z' stands where a cell does and is no cell of the legend	-	what could not be read is answered a line each, naming the place; documented
+stencil_read_line_col_swapped	stencil_read	5	0 false -1 3	-	line and column the wrong way round read the text whole about another origin: no cell at (0, 0)
+stencil_read_legend_short	stencil_read	5	0 true 0 2	-	a legend with fewer labels and materials than characters reads whole: the cell takes label 0 and its wall no mark

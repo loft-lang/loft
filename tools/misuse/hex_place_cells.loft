@@ -1,0 +1,95 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_place library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `hex_place_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_place;
+use hex_field;
+
+// A height in whole thousandths: a float with a long tail is not an answer to compare.
+fn mm(v: float) -> integer { round(v * 1000.0) as integer }
+
+// Ground 10 high everywhere, for a seat to be blended into.
+fn ground() -> hex_field::Heights {
+  t = hex_field::heights_new(-8, -8, 17, 17);
+  for r in -8..9 { for q in -8..9 { hex_field::height_set(t, q, r, 10.0); } }
+  t
+}
+
+// What a stencil read from text holds: how much could not be read, whether cell (0, 0) is one
+// of its cells, cell (1, 0)'s label, and how many edges are marked.
+fn read_back(got: hex_place::StencilRead) -> text {
+  st = got.sr_stencil;
+  "{len(got.sr_errors)} {hex_field::hexset_get(st.sn_cells, 0, 0)} {hex_field::label_get(st.sn_labels, 1, 0)} {hex_field::edgeset_count_all(st.sn_edges)}"
+}
+
+fn main() {
+  // A pose: a quarter turn (cos 0, sin 1), then 10 along x.
+  p = hex_place::pose_new(0.0, 1.0, 10.0, 0.0);
+  println("ctl_pose_fwd|{hex_place::pose_fwd_x(p, 1.0, 2.0)} {hex_place::pose_fwd_y(p, 1.0, 2.0)}");
+  ps = hex_place::pose_new(1.0, 0.0, 10.0, 0.0);
+  println("pose_new_cos_sin_swapped|{hex_place::pose_fwd_x(ps, 1.0, 2.0)} {hex_place::pose_fwd_y(ps, 1.0, 2.0)}");
+  pt = hex_place::pose_new(10.0, 0.0, 0.0, 1.0);
+  println("pose_new_translation_first|{hex_place::pose_fwd_x(pt, 1.0, 2.0)} {hex_place::pose_fwd_y(pt, 1.0, 2.0)}");
+  println("pose_fwd_x_y_swapped|{hex_place::pose_fwd_x(p, 2.0, 1.0)} {hex_place::pose_fwd_y(p, 2.0, 1.0)}");
+  // A disk of radius 2 about the pose's own origin: the local point (1.8, 0) is the world's (10, 1.8).
+  println("ctl_disk_hit|{hex_place::disk_hit(p, 0.0, 0.0, 4.0, 10.0, 1.8)} {hex_place::disk_hit(p, 0.0, 0.0, 4.0, 10.0, 2.5)}");
+  println("disk_hit_radius_not_squared|{hex_place::disk_hit(p, 0.0, 0.0, 2.0, 10.0, 1.8)}");
+  println("ctl_arb_owner|{hex_place::arb_owner(true, 3, true, 5)} {hex_place::arb_owner(false, 3, false, 5)}");
+  println("arb_owner_id_negative|{hex_place::arb_owner(true, -1, true, 5)}");
+
+  // A seat: the 7 cells within 1 of the origin, on ground 7 high at the origin and 0 round it.
+  cells = hex_field::form_hexdisk(4, 1);
+  terr = hex_field::heights_new(-4, -4, 9, 9);
+  hex_field::height_set(terr, 0, 0, 7.0);
+  println("ctl_seat_height|{hex_field::hexset_count(cells)} {hex_place::seat_height(cells, terr, hex_place::SEAT_LOW)} {hex_place::seat_height(cells, terr, hex_place::SEAT_MEAN)} {hex_place::seat_height(cells, terr, hex_place::SEAT_HIGH)}");
+  println("seat_height_absent_policy|{hex_place::seat_height(cells, terr, 9)}");
+  level = hex_field::heights_new(-4, -4, 9, 9);
+  println("ctl_seat_write|{hex_place::seat_write(cells, level, 3.0)} {hex_field::height_get(level, 0, 0)}");
+  far = hex_field::heights_new(20, 20, 9, 9);
+  println("seat_write_terrain_elsewhere|{hex_place::seat_write(cells, far, 3.0)} {hex_field::height_get(far, 0, 0)}");
+  g = ground();
+  low = hex_place::seat_blend(cells, g, 4.0, 3.0, 1.7320508075688772);
+  println("ctl_seat_blend|{low} {hex_field::height_get(g, 0, 0)} {mm(hex_field::height_get(g, 2, 0))} {hex_field::height_get(g, 6, 0)}");
+  gs = ground();
+  lows = hex_place::seat_blend(cells, gs, 4.0, 1.7320508075688772, 3.0);
+  println("seat_blend_blend_step_swapped|{lows} {hex_field::height_get(gs, 0, 0)} {mm(hex_field::height_get(gs, 2, 0))} {hex_field::height_get(gs, 6, 0)}");
+
+  // Two stencils side by side: one cell each, of materials 1 and 2.
+  a = hex_field::hexset_chunk(-4, -4, 9, 9);
+  hex_field::hexset_set(a, 0, 0, true);
+  b = hex_field::hexset_chunk(-4, -4, 9, 9);
+  hex_field::hexset_set(b, 1, 0, true);
+  e = hex_field::edgeset_new(-4, -4, 9, 9);
+  println("ctl_combine_cut|{hex_place::combine_cut(a, 1, b, 2, e)} {hex_field::edgeset_count(e)} {hex_place::shared_marked(a, b, e)}");
+  bf = hex_field::hexset_chunk(20, 20, 9, 9);
+  hex_field::hexset_set(bf, 24, 24, true);
+  e2 = hex_field::edgeset_new(-4, -4, 40, 40);
+  println("combine_cut_other_window|{hex_place::combine_cut(a, 1, bf, 2, e2)} {hex_field::edgeset_count(e2)}");
+  e3 = hex_field::edgeset_new(20, 20, 3, 3);
+  println("combine_cut_edges_elsewhere|{hex_place::combine_cut(a, 1, b, 2, e3)} {hex_field::edgeset_count(e3)}");
+  e4 = hex_field::edgeset_new(-4, -4, 9, 9);
+  println("combine_cut_material_past_255|{hex_place::combine_cut(a, 300, b, 2, e4)} {hex_field::edgeset_count(e4)}");
+  e5 = hex_field::edgeset_new(-4, -4, 9, 9);
+  println("ctl_combine_cut_level|{hex_place::combine_cut_level(a, 0, 1, b, 0, 2, 0, e5)} {hex_field::edgeset_count(e5)}");
+  e6 = hex_field::edgeset_new(-4, -4, 9, 9);
+  println("combine_cut_level_level_material_swapped|{hex_place::combine_cut_level(a, 1, 0, b, 2, 0, 0, e6)} {hex_field::edgeset_count(e6)}");
+
+  // A turn: three cells in a row from the origin, turned two steps (60 degrees) about it.
+  row = hex_field::hexset_chunk(-4, -4, 9, 9);
+  for q in 0..3 { hex_field::hexset_set(row, q, 0, true); }
+  t = hex_place::cells_turn(row, 0, 0, 2);
+  println("ctl_cells_turn|{t.tn_steps} {hex_field::hexset_count(t.tn_cells)} {hex_field::hexset_get(t.tn_cells, 0, 1)} {hex_field::hexset_get(t.tn_cells, 1, 2)} {hex_field::hexset_get(t.tn_cells, 2, 0)}");
+  td = hex_place::cells_turn(row, 0, 0, 60);
+  println("cells_turn_steps_in_degrees|{td.tn_steps} {hex_field::hexset_count(td.tn_cells)} {hex_field::hexset_get(td.tn_cells, 0, 1)} {hex_field::hexset_get(td.tn_cells, 1, 2)} {hex_field::hexset_get(td.tn_cells, 2, 0)}");
+
+  // A stencil as text: cells a and b side by side, a wall between them and one either side.
+  lg = hex_place::StencilLegend { sl_cells: "abc", sl_labels: [0, 1, 2], sl_edges: "#:D", sl_mats: [1, 2, 3] };
+  println("ctl_stencil_read|{read_back(hex_place::stencil_read(["# a : b #"], lg, 0, 2))}");
+  bad = hex_place::stencil_read(["# a : z #"], lg, 0, 2);
+  println("stencil_read_absent_character|{read_back(bad)} {bad.sr_errors[0] ?? ""}");
+  println("stencil_read_line_col_swapped|{read_back(hex_place::stencil_read(["# a : b #"], lg, 2, 0))}");
+  short = hex_place::StencilLegend { sl_cells: "abc", sl_labels: [0], sl_edges: "#:D", sl_mats: [1] };
+  println("stencil_read_legend_short|{read_back(hex_place::stencil_read(["# a : b #"], short, 0, 2))}");
+}
