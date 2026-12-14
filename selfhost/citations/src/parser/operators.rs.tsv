@@ -36,7 +36,6 @@ registered	@FR-H-Elide	A member read through a call result is a view in the port
 registered	@PLN163	The read-through view of a call result's member is the port's `chain_hold`.	selfhost/src/el_ex_object.loft
 registered	@C86	A projection copied into the chain's work ref, so the view does not outlive its dying temporary, is the port's `chain_hold`.	selfhost/src/el_ex_object.loft
 registered	loft#1116	The hidden `&text` buffers that a call through a function value carries are minted in the port's `fnref_text_buffer_vars`.	selfhost/src/el_ex_object.loft
-registered	@FR-N-Opt	The port refuses a `??` on a function value (`coalesce_with`: "a `??` on this type"), so it owes no diagnostic of its own.
 registered	@FR-L-FnAbsent	The port refuses a `??` on a function value (`coalesce_with`: "a `??` on this type"), so the aside on an absent fn-ref is not owed here.
 registered	@FR-E-Asgn-Discharge	The postfix `?` on a compound-assignment place is peeled where the port elaborates the assignment.	selfhost/src/el_ex_assign.loft
 registered	@PLN131	The port refuses a `??` default of another type (`coalesce_with`: "a `??` default of another type") and spells no fix.

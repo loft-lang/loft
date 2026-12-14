@@ -1056,7 +1056,9 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur
 }
 
-// `Parser::dispatch_rank`: the rank of passing `arg` to a `param` slot, or -1 when it cannot.
+// `Parser::dispatch_rank`: the rank of passing `arg` to a `param` slot, or -1 when it cannot.  A
+// `&τ` parameter links to a place of type `τ` (`@FR-F-ParamRef`), so it ranks on `τ`'s identity
+// with no value conversion or width step, and a `null` has no place to link.
 fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   param_is_ref = el_types::base(param) is TyRefVar;
   arg_nullable = link_nullable(arg);
@@ -1083,6 +1085,8 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
     }
   } else if a is TyInteger && p is TyInteger {
     // `@FR-C-Int`: the wider integer takes the narrower; a store that narrows is no candidate.
+    // "Narrows" is asked of `narrowing_store`, the one home every implicit integer store asks
+    // (`@FR-I-Sub`), never of the raw bounds.
     if el_convert::narrowing_store(a, p) {
       return -1;
     }
@@ -1173,7 +1177,8 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
   }
   ab = associated_bindings(e, d, b!);
   fb = el_ex_object::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
-  // `Box<T>` ranks as the instance the binding names (@PLN165 D5): the open ones it closes.
+  // `Box<T>` and `B.Item` rank as the concrete types the binding names (@PLN165 D5,
+  // `@FR-G-Companion`): the associated bindings above, and the open instances it closes.
   el_types::open_instance_bindings(e, d, fb.vars, fb.types);
   tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
   params = visible_params(e, d);
@@ -1182,6 +1187,8 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
     arg = args[p#index] ?? ir::TyUnknown { n: 0 };
     tv: vector<integer> = [];
     collect_placeholders(e, p, tv);
+    // (A `&Self` / `&T` parameter ranks on the data it links, `rank` peeling the link on both
+    // sides, not by a value conversion — `@FR-B-RefType`.)
     k = if len(tv) > 0 || el_types::names_type_var(e, p) {
       kb = rank(e, arg, el_types::close_open(e, substitute_all(p, fb), tbinds));
       if kb < 0 || kb >= CONVERSION { -1 } else { GENERIC }
@@ -1924,6 +1931,9 @@ pub fn overload_signature(e: el::El, fn_name: text, r: integer) -> text {
   }
 }
 
+// A call no single member takes, refused: two minimal members nothing ranks name both
+// (`@FR-Disp-Ambiguous`); none taking it names what was passed and what is declared
+// (`@FR-Disp-Exhaustive`).
 fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT>, minimal: vector<integer>, only: integer) {
   shown = join([for g in given { source_type_name(e, g) }], ", ");
   if len(minimal) > 1 {
@@ -2032,6 +2042,8 @@ fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: intege
   if name != "" {
     on_holder = len(args) > 0 && el_types::type_var(e, el_types::base(args[0]!)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(args[0]!))).bounds) > 0;
     defaults = if on_holder { [] } else { el_ex_base::visible_iface_defaults(e, only, name) };
+    // `@FR-G-Default`: where visible interface defaults take part, the concrete method on the
+    // receiver ranks beside them, so a concrete override always beats a `GENERIC` default.
     if len(defaults) > 0 {
       if len(args) > 0 {
         conc = el_ex_object::find_fn(e, name, args[0]!, only);
@@ -2149,6 +2161,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     if len(leaf_min) != 1 {
       call_s = join([for rt in args { source_type_name(e, rt) }], ", ");
       tup_s = join([for lt in leaf_args { source_type_name(e, lt) }], ", ");
+      // (One dispatched argument is a variant, not a pair — loft#2089.)
       what = if len(leaf_args) == 1 { "variant" } else if len(leaf_args) == 2 { "pair" } else { "combination" };
       if len(leaf_min) > 1 {
         by = join([for r in leaf_min { overload_signature(e, name, r) }], " and ");
@@ -2177,7 +2190,8 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     if identity(e, el::def(e, m).returned[0] ?? ir::TyVoid) != identity(e, ret)
       || el::def(e, m).returned_ref != ret_ref {
       // `report_mixed_returns`: the dispatcher is one function with one return type, so two
-      // definitions it chooses between that return different ones are the program's error.
+      // definitions it chooses between that return different ones are the program's error
+      // (@PLN162 DESIGN.md, open question 4).
       if !e.first_pass {
         call_s = join([for rt in args { source_type_name(e, rt) }], ", ");
         el::diag_error(e, -1, "`{name}({call_s})` is decided by the runtime variant, but its definitions return different types — {returns_shown(e, name, leaves[0]!)} and {returns_shown(e, name, m)}; give them one return type, or call with a value held at the variant");
@@ -2188,6 +2202,8 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
       ret_const = true;
     }
   }
+  // A null subject answers the TYPED null of the return, never a bare one that pushes nothing
+  // (loft#1778).
   null_ret = if ret_ref {
     el::cl(e, "OpNullRefSentinel", [])
   } else {

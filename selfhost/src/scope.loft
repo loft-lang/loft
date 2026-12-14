@@ -400,6 +400,9 @@ fn collect_link_edges(n: ir::Node, f: ir::Function, ops: Ops, links: &vector<int
   }
 }
 
+// A link (`OpCreateStack(v)`, `OpVarRef(l)`) keeps what it names alive as long as itself, to a
+// fixed point along a chain of links: a link copied from a link holds the place behind both
+// (`@FR-O-Borrow-Scalar`), so no later local takes a scalar's slot while a link still reads it.
 fn extend_links_to_their_targets(code: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
   nv = len(f.variables);
   if nv == 0 {

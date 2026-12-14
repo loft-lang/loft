@@ -212,7 +212,8 @@ pub fn sets_in(l: vector<ir::Node>, x: integer) -> integer {
   c
 }
 
-// `data::is_scalar`.
+// `data::is_scalar`: a value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
+// slot is one byte read and written with the enum ops — so a `&` to one links as a scalar's.
 pub fn is_scalar(t: ir::TypeT) -> boolean {
   match t {
     TyInteger { spec: _ } => true,
@@ -528,7 +529,8 @@ pub const TEXT_DEST_NAMES = [
 ];
 
 // `is_text_dest_def`, `is_cdylib_text_call`, `is_c_text_call` (a library bridge's bufferless
-// text function is not reached here).
+// text function is not reached here).  A `#c` binding answering text is a value-position text
+// producer like the other two (@PLN24 arc D: a `char *` return crosses as `text`).
 pub fn text_dest_call(e: el::El, d: integer) -> boolean {
   def = el::def(e, d);
   rt = el_types::base(def.returned[0]);

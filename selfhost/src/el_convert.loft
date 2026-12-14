@@ -20,6 +20,7 @@ fn full_integer(s: ir::IntegerSpec) -> boolean {
 }
 
 // `Parser::is_narrowing_int`: an integer into a narrow integer whose range does not contain it.
+// Not narrowing is `@FR-I-Widen`: a superset target takes the value implicitly.
 pub fn narrowing_int(src: ir::TypeT, dst: ir::TypeT) -> boolean {
   match src {
     TyInteger { spec: s } => match dst {
@@ -31,7 +32,9 @@ pub fn narrowing_int(src: ir::TypeT, dst: ir::TypeT) -> boolean {
 }
 
 // `Parser::int_value_fits`: every value the expression can take lies in the target's range —
-// both arms of a conditional, a block's last statement, the integer null, else `int_range`.
+// both arms of a conditional, a block's last statement, the integer null, else `int_range`.  A
+// literal is checked at its expected width (`@FR-I-Lit`), and a value `if` hands that width to
+// each arm (`@FR-T-Chk`), so a conditional whose every arm fits fits.
 pub fn value_fits(e: el::El, vars: el_vars::Vars, code: ir::Node, dst: ir::TypeT) -> boolean {
   match dst {
     TyInteger { spec: d } => match code {
@@ -439,7 +442,8 @@ pub fn declared_range(t: ir::TypeT, nullable: boolean, aliases: boolean = false)
 // `Parser::guard_declared_range` (loft#984): a value stored into a slot that declares a range
 // takes the slot's default where it falls outside it — `OpRangeDefault(v, lo, hi, default)`.  A
 // constant has its answer now; a source whose range lies inside needs no guard; a guard is
-// never wrapped twice.
+// never wrapped twice.  This default is what bounds an arithmetic overflow landing in a narrow
+// slot (`@FR-E-Uncomp-NN`); it never stands in for a refusal of a narrowing store.
 pub fn guard_range(e: el::El, code: ir::Node, target: ir::TypeT, source: ir::TypeT, nullable: boolean) -> ir::Node {
   r = declared_range(target, nullable);
   if !r.some || calls_op(e, code, "OpRangeDefault") {
@@ -745,9 +749,11 @@ pub fn sentinel_value(t: ir::TypeT) -> boolean {
 // port: store_check.rs implicit_checked_narrow (`@FR-I-Narrow`, completed by DN4 `(N-Cast?)`) —
 // a value narrowing into a NULLABLE narrow slot takes the checked cast (`dn4_cast`: the value if
 // it fits, else the null) in place of a refusal; a non-nullable narrow slot is still refused.
-// Null where it does not apply.  The constant that does not fit the slot's usable range is a Rust
-// error (`nullable_narrow_constant_refusal`, loft#1796): such a program has no image, so it is not
-// asked.
+// Null where it does not apply.  The test is the implicit-STORE one (`narrowing_store`), not
+// range containment, so `i32?` is a nullable narrow slot as every other width is
+// (`@FR-I-Narrow-Opt`).  A constant that does not fit the slot's usable range is refused rather
+// than stored as null (@C80's compile-time valve, `nullable_narrow_constant_refusal`): such a
+// program has no image, so it is not asked.
 fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) -> ir::Node? {
   inner = match should { TyOptional { inner: i } => i, _ => { return null; } };
   if !narrowing_store(el_types::base(src), el_types::base(inner)) {
@@ -927,6 +933,10 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
   }
 }
 
+// Does a slot of `tp` hold null?  Every spelling of `τ?` is asked by reading its marker
+// (`@FR-N-Shape`): the pointee of a `&` parameter, which is the slot the store lands in
+// (loft#1413), and the inline `__nullable<S>` a tuple element or a field stores an absent `S` as
+// (`@FR-L-Null-Tag`, loft#1123).
 fn is_nullable_slot(e: el::El, tp: ir::TypeT) -> boolean {
   face = match tp { TyRefVar { inner } => inner, _ => tp };
   match face {
@@ -955,6 +965,7 @@ pub fn nstore_narrow(tp: ir::TypeT) -> boolean {
 // port: store_check.rs nstore_unwrap_report — `@FR-N-Store`'s `τ?` half, asked at the one
 // junction every `τ? ⤳ τ` peel passes (@PLN153 phase 3): a nullable value into a non-null slot warns (the store proceeds and the slot holds null), and into a narrow
 // integer width, which has no bit pattern left for null, is refused.  Answers whether it was.
+// A declared `x: τ` is a commitment (`@FR-N-Decl`): this split is where its promise is kept.
 pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what: text, at: integer, consequence: text = "it becomes null there", cure_for: text = "") -> boolean {
   if !nstore_asked(e, should) {
     return false;
@@ -983,7 +994,9 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
 }
 
 // port: store_check.rs nstore_null_report — `@FR-N-Store`'s bare-`null` half: a full-width
-// scalar or a heap slot holds the null and warns; a narrow integer width is refused.
+// scalar or a heap slot holds the null and warns; a narrow integer width is refused.  The heap
+// half is `@FR-N-Opt`, written for every `τ`: a reference, a collection or an enum warns as a
+// scalar does, and never escalates.
 pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer) -> boolean {
   if !nstore_asked(e, should) {
     return false;
@@ -1001,7 +1014,8 @@ pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer)
 }
 
 // The members of a tuple type — a stack tuple, or the `__tuple<…>` record a tuple result is
-// rewritten into — each read as `τ?` when the tuple itself may be absent (`@FR-T-Absent`).  Each
+// rewritten into, its STORED spelling, asked by its members like the stack one (loft#822) — each
+// read as `τ?` when the tuple itself may be absent (`@FR-T-Absent`).  Each
 // member is a slot of its own, laid out as a field (`@FR-L-Tuple`), so a store is judged per member.
 fn tuple_members(e: el::El, tp: ir::TypeT) -> vector<ir::TypeT> {
   absent = tp is TyOptional;
@@ -1102,13 +1116,16 @@ fn calls_a_keyed_get(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
-// port: store_check.rs may_declare_nullable — a slot the author can declare `τ?`.
+// port: store_check.rs may_declare_nullable — a slot the author can declare `τ?`: not a
+// parameter, which is the called function's; not the yielded value, whose `iterator<τ?>` is
+// refused (`@FR-G-Yield`); not a tuple, whose `(…)?` is refused (`@FR-T-Absent`).
 fn may_declare_nullable(what: text, nm: text) -> boolean {
   !what.starts_with("parameter") && what != "the yielded value" && !nm.starts_with("(")
 }
 
 // port: store_check.rs null_cure — what to write instead of storing the `τ?` value `code`,
-// chosen by where its null comes from; "" for a value whose source this cannot tell.  `place`:
+// chosen by where its null comes from, so the cure names the construction that says more and
+// never leads with `?` (WARNING_FIXES.md); "" for a value whose source this cannot tell.  `place`:
 // the value goes to a `&` parameter, which takes a place, so neither `!` nor `??` is named.
 pub fn null_cure(e: el::El, vars: el_vars::Vars, code: ir::Node, what: text, nm: text, place: boolean) -> text {
   declare = if may_declare_nullable(what, nm) { ", or declare {what} `{nm}?`" } else { "" };

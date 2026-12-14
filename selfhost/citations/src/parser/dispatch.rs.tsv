@@ -1,2 +1,3 @@
-uncarried	17
+uncarried	3
 port	selfhost/src/el_dispatch.loft
+registered	@FR-G-Mono	The port refuses a call of an overload set inside a generic (`select`: "a call of an overload set inside a generic"), so no selection waits for the instance.

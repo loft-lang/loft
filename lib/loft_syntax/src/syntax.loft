@@ -1398,6 +1398,8 @@ fn no_else(p: Syntax) -> integer? {
 
 // Expr <- 'for' … / 'while' … / 'continue' / 'break' Expr? / 'return' Expr? / 'debug_assert'
 //       / 'parallel' … / 'yield' 'from'? Expr / 'const'? Assign      expressions.rs expression_inner
+// `debug_assert` is a reserved word read as an intrinsic call, so a statement starting with it
+// is refused by name where it stands, not reported as a missing `;` before it (loft#1167).
 pub fn expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1417,6 +1419,9 @@ pub fn expr(p: Syntax) -> integer? {
 
 // Assign <- PlaceList '=' Expr / Ident ':' '&'? 'const'? Type '=' Expr / OpExpr (AssignOp OpExpr)?
 //                                       expressions.rs parse_place_destructure, parse_assign_inner
+// The value after an assignment sign is a required `Expr`: `x = ;` or `k = ? 4` does not parse,
+// so it is refused, never bound to null (loft#2543).  A `name: Type` annotation is read here off
+// the tokens, so a closure that later captures the name cannot hide it (loft#1231).
 fn assignment(p: Syntax) -> integer? {
   at = p.pos;
   match p {
