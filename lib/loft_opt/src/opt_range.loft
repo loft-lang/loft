@@ -2,8 +2,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// @I64 — the analyses every backend asks: the range an integer expression lies in.
 // @PLN91 strand 12 — the C generator in loft: `@FR-R-Range` (src/opt/range.rs) — the RANGE an
 // integer expression provably lies in, and so whether its operator may be written plain.
+// It is the proof @C120 named in place of closing the non-sentinel proof over arithmetic: an
+// operator whose result cannot leave the type cannot fault, so its plain form answers what the
+// checked one does.
 //
 // Every fact is structural and conservative; a miss costs the checked operator, never a value.
 // The Rust module computes in `i128`; here a bound that does not fit an `integer` answers
@@ -182,7 +186,10 @@ fn union_rg(alo: integer, ahi: integer, blo: integer, bhi: integer) -> (boolean,
 }
 
 // `type_range`: the range a value carries BY ITS STATIC TYPE — a non-nullable `Integer[lo,
-// hi]` other than the two full-integer templates — or absent where the type is no fact.
+// hi]` other than the two full-integer templates — or absent where the type is no fact.  A
+// value outside the range is refused at every store, call and literal (`@FR-I-Narrow`,
+// `@FR-I-Lit`), and the slot's own overflow answers its default (@C85, `@FR-E-Uncomp-NN`).
+// A `τ?` is no fact and is not peeled through (`@FR-N-Shape`).
 fn type_range(t: ir::TypeT) -> (boolean, integer, integer) {
   match t {
     TyInteger { spec } => {
@@ -299,6 +306,8 @@ fn literal(n: ir::Node) -> integer? {
   }
 }
 
+// `x % y`: a constant divisor bounds the remainder once the dividend is no sentinel
+// (`@FR-N-Arith`); otherwise a non-negative dividend over a positive divisor.
 fn rem_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<boolean>, rv: Ranges, args: vector<ir::Node>, depth: integer) -> (boolean, integer, integer) {
   x = range_tuple(b, p, c, nn, rv, args[0]!, depth);
   divisor = literal(args[1]!);
@@ -441,6 +450,8 @@ fn op_range_tuple(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vecto
     bottom = if x.1 >= 0 { x.1 } else if x.2 <= 0 { -x.2 } else { 0 };
     return fits(bottom, most(low, high));
   }
+  // A `*Nullable` twin is the same arithmetic with a silent null on a fault (`@FR-E-Report`):
+  // a result that provably fits has no fault to be silent about.
   binary = name == "OpAddInt" || name == "OpAddIntNullable" || name == "OpMinInt" || name == "OpMinIntNullable"
     || name == "OpMulInt" || name == "OpMulIntNullable" || name == "OpDivInt" || name == "OpDivIntNullable"
     || name == "OpLorInt" || name == "OpEorInt";
@@ -486,7 +497,7 @@ fn op_range_tuple(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vecto
     d4 = (x.2 / y.2)!;
     return fits(least(least(d1, d2), least(d3, d4)), most(most(d1, d2), most(d3, d4)));
   }
-  // `|` and `^` over two non-negative ranges: below the next power of two.
+  // `|` and `^` over two non-negative ranges: below the next power of two (`@FR-R-MaskRange`).
   if x.1 < 0 || y.1 < 0 {
     return no_rg();
   }
@@ -1552,7 +1563,8 @@ pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: i
     changed = false;
     for s in state {
       nr = s#index;
-      // A parameter is never ranged by its assignments.
+      // A parameter is never ranged by its assignments (`@FR-R-Range`, @C80): the caller's
+      // argument is one the body does not show.
       if s == 1 && !escaped[nr]! && !counters[nr]! && !vars[nr]!.argument && !rv.vars[nr]!.has {
         set_var_bounds(rv, nr, acc[nr]!.lo, acc[nr]!.hi);
         changed = true;
@@ -1562,8 +1574,9 @@ pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: i
       changed = true;
     }
     if !changed {
-      // A counter whose end the fixpoint has only now ranged is seeded here, and the
-      // fixpoint resumes with it; the accumulators likewise.
+      // A counter whose end the fixpoint has only now ranged — the hidden `_range_end` a
+      // non-literal bound is taken into (`@FR-I-Range`) — is seeded here, and the fixpoint
+      // resumes with it; the accumulators likewise.
       before = ranged_count(rv);
       seed_counters(b, p, c, loops, sets, nn, rv, counters);
       seed_accumulators(b, p, c, blocks, code, nn, escaped, walks, rv, counters);
