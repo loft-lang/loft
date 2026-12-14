@@ -1188,6 +1188,9 @@ pub fn note_shared_vector(e: el::El, rec: integer, name: text, t: ir::TypeT) {
   e.shared_vecs += [el::SharedVec { rec: rec, name: name, tp: vt }];
 }
 
+// `Data::type_elm`: the definition a type's elements are sized by.  A `&T` is a reference to `T`,
+// so its element is `T`'s element: a wrapper is no container, and one level short a removal
+// through a `&` parameter shifts by the vector record's width (loft#1411).
 fn type_elm(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => type_elm(e, inner),
