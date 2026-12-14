@@ -120,7 +120,10 @@ fn nullable_record(t: ir::TypeT) -> boolean {
 }
 
 // port: witness.rs fn nullable_view_locals — the nullable record locals a projection binds,
-// marked never-free by the phase.
+// marked never-free by the phase.  A direct projection aliases its base (`@FR-B-View-Depth`);
+// a call returning a borrow is copied into the local (`@FR-F-Ret`) and is no view here.  A
+// local with an empty dep list owns whatever bound it: keyed lookups reach this classifier
+// because they are nullable (`@FR-Col-Lookup`), and a key write through one detaches it.
 pub fn nullable_view_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, projections: vector<integer>) -> vector<integer> {
   has_candidate = false;
   for v in 0..scope_fn::count(f) {
@@ -215,6 +218,8 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
       }
     }
   }
+  // `@FR-L-CapKeep`, `@FR-L-CapOne`: a local captured by a record a fn-ref keeps from one loop
+  // pass to the next is witnessed, so of the records adopting its store exactly one owns it.
   if any_capture && len(env_variable("LOFT_NO_KEPT_CAPTURE_WITNESS")) == 0 {
     in_loops: vector<integer> = [];
     set_in_loops(code, false, in_loops);
@@ -346,6 +351,9 @@ fn loop_coalesce_walk(node: ir::Node, f: ir::Function, depth: integer, first: ve
   }
 }
 
+// The minted and viewed halves of `owner_witness_locals`, per bind.  A choice of buffer calls
+// (`SET_MINT_UNLESS`) owns the store a call made into a null buffer, so it mints, and is mixed
+// where another bind of the local views (loft#2476).
 fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, minted: vector<integer>, viewed: vector<integer>, viewed_uncopied: vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
@@ -511,7 +519,8 @@ fn projection_root(n: ir::Node, projections: vector<integer>) -> integer {
 }
 
 // port: witness.rs fn release_witness — release the store owner witness `w` names, its hook
-// first, and reset the witness to the sentinel, as ONE unit.
+// first (`@FR-H-Drop`: the frame minted it, so the type's cascade runs before the free), and
+// reset the witness to the sentinel, as ONE unit.
 pub fn release_witness(s: scope_scan::Scopes, w: integer, hook: ir::Node?) -> ir::Node {
   ops: vector<ir::Node> = [];
   if hook != null {
@@ -533,7 +542,8 @@ pub SET_OTHER = 3;
 pub SET_MINT_UNLESS = 4;
 
 // port: witness.rs fn witness_set_kind — the kind of `WitnessSet`; `MintUnless`'s temps are
-// written to `temps`.
+// written to `temps`.  A call to a place-returning function, by name or through a function
+// value, hands back a place in its argument and mints nothing (`@FR-B-RefType-Return`).
 pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integer, ov: integer, f: ir::Function, temps: vector<integer>) -> integer {
   reads = scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov);
   // `@FR-H-Move` — an owned-join `??` a bind took: its temps are reset behind the bind, so the
@@ -692,7 +702,10 @@ fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean 
   owned(s, b, value)
 }
 
-// port: witness.rs fn is_view_of_storage
+// port: witness.rs fn is_view_of_storage — does this bind hand the local a view of storage
+// another binding owns?  A construction into its own work-ref is none (`@FR-O-Owner`: the
+// local is its one owner), and a tagged slot read answers as its present arm
+// (`@FR-L-Null-Which`).
 fn is_view_of_storage(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: ir::Function) -> boolean {
   if scope_backings::delivered_work_ref(b, value, f) >= 0 {
     return false;
@@ -721,7 +734,9 @@ fn is_view_of_storage(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: 
   }
 }
 
-// port: witness.rs fn held_by_compiler_temp
+// port: witness.rs fn held_by_compiler_temp — every store the value can deliver is a compiler
+// temp's, released at that temp's own scope exit, so binding it is a view the local never owns
+// (`@FR-O-Witness`).
 pub fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boolean {
   u = scope_fn::unspan(value);
   match u {

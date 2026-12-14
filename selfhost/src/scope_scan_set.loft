@@ -1842,7 +1842,11 @@ fn callref_delivers_collection(s: scope_scan::Scopes, b: ir::Bundle, t: ir::Type
   !(scope_scan::ownership(s, b, value) is Join)
 }
 
-// port: witness.rs fn mixed_ownership_locals (`Function::has_borrow_arm` for one `v`).
+// port: witness.rs fn mixed_ownership_locals (`Function::has_borrow_arm` for one `v`) — is `v`
+// bound a borrow of foreign storage on one assignment and an owned store on another, the mix
+// one static fact cannot answer (`@FR-O-Witness`)?  A base that is the local's own literal
+// backing is no foreign borrow: counting it withholds the strip a fn-ref rebind of a vector
+// needs to free what it displaces (`@FR-O-NoDiverge`).
 fn has_borrow_arm(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   if scope_fn::is_argument(f, v) {
     return false;
