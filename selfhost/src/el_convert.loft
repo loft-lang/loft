@@ -1475,6 +1475,13 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       }
     }
   }
+  // loft#1540 (`Parser::convert`): a function value meets a function-typed slot only in the
+  // direction `const` allows (`ConstParams::stands_for`) — asked before every accept below,
+  // because `is_equal` compares function types by shape.  Pass 2 only: on pass 1 a function
+  // declared further down has not yet said which of its parameters are `const`.
+  if !e.first_pass && !el_types::fn_stands_for(el_types::base(src), el_types::base(should)) {
+    return null;
+  }
   match should {
     TyOptional { inner } => {
       if src is TyNull {
