@@ -6077,7 +6077,7 @@ use a separate collection or add after the loop"
         // we cannot do that here because the LHS-local path errors out
         // before reaching it.
         //
-        // loft#1233 — a keyed collection CAPTURED into a closure is a destination this
+        // A keyed collection CAPTURED into a closure is a destination this
         // branch owns too.  It is reached through an `OpGetDbRef` of the closure record
         // rather than by name, so `var_nr == u16::MAX` and the local gate alone skipped it.
         // The RHS then parsed as a free-standing `[…]`, which against a keyed hint builds a
@@ -6116,7 +6116,7 @@ use a separate collection or add after the loop"
             }
             // `(I-Comp)` — `h += [for …]` cannot know a record's key before its body runs: it
             // is built as the `vector<E>` value it is and each record filed by its key, the
-            // route `h += <vector>` takes (loft#1237, @PLN236 P4-D18).
+            // route `h += <vector>` takes (@PLN236 P4-D18).
             if self.lexer.peek_token("for") {
                 self.lexer.revert(before);
                 let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
@@ -8092,7 +8092,7 @@ use a separate collection or add after the loop"
             *code = Value::Insert(Vec::new());
             return Type::Void;
         }
-        // @PLN25 (N-Store), loft#1210 — an UN-DISCHARGED nullable source appended to a
+        // @PLN25 (N-Store) — an UN-DISCHARGED nullable source appended to a
         // non-null collection.  `(N-Store)` rejects storing `e:τ?` into a `τ` slot, and the
         // rule is already enforced one place-kind over: the same store into a dense LOCAL is
         // refused with a message naming both cures.  A FIELD destination asked nobody, so the
@@ -8671,7 +8671,7 @@ use a separate collection or add after the loop"
         } else {
             f_type
         };
-        // loft#1237 — `keyed_local += <vector VALUE>`, the third place kind of loft#1159's
+        // `keyed_local += <vector VALUE>`, the third place kind of loft#1159's
         // question.  That issue gave a keyed FIELD the route that inserts every record a
         // vector holds, each placed by its own key, and gated it on `var_nr == u16::MAX`.  A
         // keyed LOCAL is the other spelling and reached no route at all: the statement fell
@@ -8684,7 +8684,7 @@ use a separate collection or add after the loop"
         // `(Col-Insert)` is written over `c += [rec, …]` and says a keyed kind places each
         // record by its key.  It does not distinguish how the destination is REACHED, so the
         // local owes the same answer the field gives — the same argument loft#1159 made for
-        // the field and loft#1233 made for the capture.
+        // the field, and the capture owes it too.
         //
         // It has to sit ABOVE `change_var` rather than beside its field twin further down,
         // because for a local the refusal fires first and the twin is never reached.  The
@@ -9320,7 +9320,7 @@ use a separate collection or add after the loop"
             && self.template_param_write(var_nr))
         .then(|| code.clone());
         // Rewrites `code` into an owned copy and returns false, so the general path
-        // still emits the `Set(out, …)` that transfers it (loft#775).
+        // still emits the `Set(out, …)` that transfers it: what is published is a store, not a view.
         self.assign_refvar_reference(code, f_type, &s_type, op, var_nr);
         if var_nr != u16::MAX && self.create_vector(code, f_type, op, var_nr, snapshot_len) {
             return Type::Void;
@@ -9931,8 +9931,8 @@ use a separate collection or add after the loop"
         // reverting it against the guard.
         //
         // The SOURCE is deliberately left unpeeled.  A `τ?` value stored into a `τ` slot is
-        // `(N-Store)`'s question, not this branch's, and peeling here would ADMIT it: the
-        // dense-destination direction is loft#1210, where the interpreter panics writing a
+        // `(N-Store)`'s question, not this branch's, and peeling here would ADMIT it: in the
+        // dense-destination direction the interpreter panics writing a
         // read-only store and `--native` emits Rust that will not compile.  Widening the
         // destination must not quietly widen the source with it.
         // …unless the right-hand side ALREADY appended into the destination.
@@ -12358,7 +12358,7 @@ use a separate collection or add after the loop"
             // DECLARED nullable is a separate question that `(N-Store)` already answers with
             // its own warning, and storing the sentinel is right either way.
             if let Some(member) = member_for_null.as_ref() {
-                // loft#1284 — `(N-Store)` covers the direct store, the field, the
+                // `(N-Store)` covers the direct store, the field, the
                 // call-argument site and the branch join, and a TUPLE ELEMENT reached none of
                 // them: this branch returns before the general assign path that asks.  So
                 // `s.i = null` on a non-null field warned while `c.1 = null` on a non-null
@@ -12411,7 +12411,7 @@ use a separate collection or add after the loop"
             // other narrow slot does, and this branch returns before the general assign path
             // that applies them.  Without them `t: (u8, u8); t.0 = 300` stored `300`, and
             // copying that tuple into a `vector<(u8, u8)>` read `44` — the low byte — with
-            // nothing said at either step.  Same shape as loft#1284 reaching in here for
+            // nothing said at either step.  Same shape as the tuple element reaching in here for
             // `(N-Store)`, which is why the refusal now lives in one method rather than being
             // copied a third time.
             if let Some(member) = member_for_null.as_ref() {
@@ -13078,7 +13078,7 @@ use a separate collection or add after the loop"
                     // merely the last one built: a lambda built inside the value (an argument, one
                     // arm) or before it (another function's tail) is not what `var_nr` holds, and
                     // a closure capturing `var_nr` would release its record as the wrong type's
-                    // (`@FR-L-CapOwn`, loft#2831).
+                    // (`@FR-L-CapOwn`).
                     let lambda = self.last_closure_lambda;
                     let held = op == "="
                         && lambda != u32::MAX
@@ -13443,7 +13443,7 @@ use a separate collection or add after the loop"
     /// width SPELLING instead is how they came apart: `guard_narrow_alias_local` tested
     /// `forced_size`, which only a narrow ALIAS sets, so the `limit(...)` spelling reached
     /// no guard on the compound path at all and `l: integer limit(0,255) = 250; l += 10`
-    /// kept 260 while the `u8` spelling of that identical range clamped (loft#1030).
+    /// kept 260 while the `u8` spelling of that identical range clamped.
     ///
     /// The default a value outside the range takes is `uncomputable_default`'s, not this
     /// function's: @FR-E-Uncomp for a slot that can hold null and @FR-E-Uncomp-NN for one
@@ -13579,7 +13579,7 @@ use a separate collection or add after the loop"
     /// `t: (u8, u8); t.0 = 300` stored `300` — with `t.0 <= 255`, the type's own range written
     /// out, reading FALSE for a value the type was holding.
     ///
-    /// That branch already carried the same repair for a DIFFERENT question: loft#1284 had to
+    /// That branch already carried the same repair for a DIFFERENT question: it had to
     /// reach into it to ask `(N-Store)`, whose comment records the shape — *"`(N-Store)`
     /// covers the direct store, the field, the call-argument site and the branch join, and a
     /// TUPLE ELEMENT reached none of them"*.  Two questions, one hole, patched once each.
@@ -14652,8 +14652,8 @@ use a separate collection or add after the loop"
     /// into the record that holds the field, so `out = ld.wl_world` published a pointer
     /// into a local the frame frees on the way out.  The caller kept reading it, and the
     /// next allocation landed on top: a four-chunk world became a one-chunk world with
-    /// its edit clock running BACKWARDS, across a call that never touched its argument
-    /// (loft#775).  `--interpret` reported the store as unfreed and faulted under
+    /// its edit clock running BACKWARDS, across a call that never touched its argument.
+    /// `--interpret` reported the store as unfreed and faulted under
     /// `LOFT_POISON=1`; `--native` silently answered with whatever was allocated next.
     ///
     /// Publish an owned COPY instead — the same materialise-the-view move
@@ -14720,7 +14720,7 @@ use a separate collection or add after the loop"
         // write-through, which `@FR-B-Ref-Write` makes a copy into the linked record.  Left to
         // parameters only, a local link installed the source's own record and the two became one
         // (`formal/binding.md` D-bind-42).  The field arm above materialises a VIEW, which is right
-        // for both (loft#775).
+        // for both.
         let bare_var_rhs = matches!(code.unspan(), Value::Var(rv) if *rv != var_nr);
         // `@FR-B-Copy` — a PLACE is copied whatever its spelling: an element read
         // (`out = args[1]!`, `out = h.items[1]!`) is the same view of another record a field
@@ -14851,7 +14851,7 @@ use a separate collection or add after the loop"
     /// dependency cannot lengthen the buffer's life past the reassignment; the binding
     /// still outlives the record it was read from.  So copy it out — the same
     /// materialise-the-view move `return <field>` (#306) and `&out = <field>`
-    /// (loft#775) already make, which is why those two directions were safe and this
+    /// already make, which is why those two directions were safe and this
     /// one was not.
     ///
     /// Value-typed elements (integer, boolean, …) are read by value and pass through
