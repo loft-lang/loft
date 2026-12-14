@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // The bytecode writer in loft, its reassignments (@PLN91,
-// doc/claude/plans/91-self-host/rust-dependencies.md step 1): the port of
-// `State::generate_set_inner`'s branch for a local that already holds a value
-// (`src/state/codegen.rs`), on the decision `bind_lowering::re_bind` makes.  The facts are
+// doc/claude/plans/91-self-host/rust-dependencies.md step 1): writes a store into a local that
+// already holds a value as `State::generate_set_inner` does, on the decision
+// `bind_lowering::re_bind` makes.  The facts are
 // `binds.loft`'s and the oracle `own.loft`'s, each a port of the Rust fact of its name; the
 // order they are read in, and the arms, are the Rust's.
 //

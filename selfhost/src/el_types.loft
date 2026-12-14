@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Types as the parser asks them (src/data.rs `Type`'s methods, src/parser/definitions.rs
-// `parse_type`), over `ir::TypeT` — the same variants under the image's names.
+// Types as the parser asks them (`Type`'s methods and `parse_type`), over `ir::TypeT` — the same variants under the image's names.
 use ir;
 use syntax::*;
 use el;
@@ -1254,7 +1253,6 @@ pub fn tuple_spelling(elems: vector<ir::TypeT>, sep: text) -> text {
   r
 }
 
-// port: data.rs tuple_def
 // The synthetic struct a tuple shape is stored as (P189): `__tuple<…>` named by its members'
 // `Type::name`, with members `_0`, `_1`, … in element order — registered in the standard
 // library's source so every file shares it, a member nullable only where its type says so, its
@@ -1309,7 +1307,6 @@ pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> inte
   d
 }
 
-// port: data.rs tuple_member_stored
 // A member as a tuple stores it: an INFERRED borrow list dropped, as the name drops it; the
 // pointer marker (`u16::MAX`, a written `reference<T>`) kept.
 fn tuple_member_stored(t: ir::TypeT) -> ir::TypeT {
@@ -1330,7 +1327,6 @@ fn tuple_member_stored(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// port: data.rs type_has_unresolved
 // Is any part of `t` a type not resolved yet?
 pub fn type_has_unresolved(t: ir::TypeT) -> boolean {
   match t {
@@ -1355,7 +1351,6 @@ pub fn any_unresolved(ts: vector<ir::TypeT>) -> boolean {
   false
 }
 
-// port: data.rs mentions_type_var
 // Does `t` name a type variable's placeholder, or an open instance, anywhere in it?
 pub fn names_type_var(e: el::El, t: ir::TypeT) -> boolean {
   match t {
@@ -1381,7 +1376,6 @@ pub fn any_names_type_var(e: el::El, ts: vector<ir::TypeT>) -> boolean {
   false
 }
 
-// port: data.rs is_type_var_placeholder
 // A type variable's placeholder: a struct with no fields that is its own type.
 pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
@@ -1391,7 +1385,6 @@ pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
   df.def_type == el::DT_STRUCT && len(df.attributes) == 0 && match df.returned[0] ?? ir::TyVoid { TyReference { n } => n == d, _ => false }
 }
 
-// port: data.rs is_open_instance
 // An instance of a generic struct, or a tuple record, whose arguments still name a type variable.
 pub fn is_open_instance(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
@@ -1411,7 +1404,6 @@ pub fn is_open_instance(e: el::El, d: integer) -> boolean {
   (df.instance_of >= 0 || tuple_record) && any_names_type_var(e, df.instance_args)
 }
 
-// port: data.rs element_stack_size (`element_stack_size_in`, not owned)
 // A member's width on the eval stack: an integer 8 bytes whatever its range, a text the `Str`
 // it is passed as (16), any heap value one `DbRef` (12: `@FR-O-One-Kind`, @C125), a nested tuple
 // an 8-byte step per member.
@@ -1445,7 +1437,6 @@ pub fn element_stack_size(t: ir::TypeT) -> integer {
   }
 }
 
-// port: data.rs element_stack_align
 // A member's natural alignment; a nested tuple's is its widest member's.
 pub fn element_stack_align(t: ir::TypeT) -> integer {
   match t {
@@ -1495,7 +1486,6 @@ fn tuple_name(e: el::El, elems: vector<ir::TypeT>) -> text {
   "__tuple<{join([for t in elems { key_name(e, t) }], ",")}>"
 }
 
-// port: data.rs Type::name (`render` as the schema key)
 // The name a definition built from types is keyed by, as the `__tuple<…>` of a tuple shape.  It
 // differs from the reader's spelling (`display_type_name`) at an integer range, a keyed
 // collection's keys and a type variable.
@@ -1804,7 +1794,6 @@ pub fn type_key_name(e: el::El, t: ir::TypeT) -> text {
 
 // ---- Generic type instances (@PLN165 D3–D8; plans/91-self-host/generic-instance-registration.md)
 
-// port: data.rs declared_identity
 // Definition `d` as an instance key names it: bare for the standard library's and the program's
 // own, and for a name spelled from other types (`<`, `#`); `<library>::<name>` for a library's.
 fn declared_identity(e: el::El, d: integer) -> text {
@@ -1816,7 +1805,6 @@ fn declared_identity(e: el::El, d: integer) -> text {
   }
 }
 
-// port: data.rs identity_spelling (element keys on, the default)
 // What tells one binding of a type variable from another in an instance's key: the whole type,
 // all the way down — a type variable by its placeholder's name (`T#4`), as the erasing arm's
 // `declared_identity` spells it.  "" for a shape this port does not spell yet (a function type,
@@ -1858,7 +1846,7 @@ pub fn identity_spelling(e: el::El, t: ir::TypeT) -> text {
   }
 }
 
-// port: data.rs tuple_identity
+// A tuple's identity: `__tuple<…>` over its members' identities.
 fn tuple_identity(e: el::El, members: vector<ir::TypeT>) -> text {
   parts: vector<text> = [];
   for m in members {
@@ -1874,7 +1862,6 @@ fn tuple_identity(e: el::El, members: vector<ir::TypeT>) -> text {
 // A template's variable bound to a type: the header holder and its argument.
 pub struct TypeBinding { pub holder: integer, pub bound: ir::TypeT }
 
-// port: data.rs close_open
 // `t` with `bindings` applied and every OPEN instance it writes closed — replaced by the instance
 // its arguments name once the bindings decide them (`Tree<text>`'s `kids: vector<Tree<T>>` is
 // `vector<Tree<text>>`).  A bound value is not walked again, so an open instance a binding brings
@@ -1933,8 +1920,7 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
   }
 }
 
-// port: data.rs stored_ref_read (`@FR-E-Eq`, @C91)
-// What a read of a stored `reference<E>` field hands on: for a struct-enum `E`, a value of `E`
+// `@FR-E-Eq`, @C91: what a read of a stored `reference<E>` field hands on: for a struct-enum `E`, a value of `E`
 // (its deps, the pointer marker included, unchanged); anything else as it is.  The field keeps
 // its `Reference` former.
 pub fn stored_ref_read(e: el::El, t: ir::TypeT) -> ir::TypeT {
@@ -1964,7 +1950,6 @@ fn names_def(t: ir::TypeT, h: integer) -> boolean {
   }
 }
 
-// port: data.rs type_mentions
 // Does `t` name `h` — directly, or through an open instance's own arguments (`Box<Inner<T>>`
 // mentions `T` through `Inner<T>`)?
 pub fn type_mentions(e: el::El, t: ir::TypeT, h: integer) -> boolean {
@@ -2014,7 +1999,6 @@ fn named_defs(e: el::El, t: ir::TypeT) -> vector<integer> {
   out
 }
 
-// port: data.rs open_instances_named_by
 // The open instances template `g`'s own types name — its parameters, result and variables, and
 // what those instances name in turn (their arguments, fields and variants' fields).
 fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
@@ -2059,7 +2043,6 @@ fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
   out
 }
 
-// port: data.rs is_foreign_self_reference
 // Open instance `d` of ANOTHER template than `g`, named by that template's own fields (or its
 // variants' fields): `vector<B<T>>` inside `enum B<T>`.
 fn is_foreign_self_reference(e: el::El, d: integer, g: integer) -> boolean {
@@ -2087,8 +2070,7 @@ fn is_foreign_self_reference(e: el::El, d: integer, g: integer) -> boolean {
   false
 }
 
-// port: data.rs open_instance_bindings (@PLN165 D5)
-// Each OPEN instance whose arguments mention a variable this monomorph binds is closed — minted at
+// @PLN165 D5: each OPEN instance whose arguments mention a variable this monomorph binds is closed — minted at
 // the bound arguments, in creation order, so a nested one finds its inner argument paired — as
 // Rust does before declaring the monomorph, predicting its result and ranking it — each with the
 // lexer past the call, where a tuple it closes is made (`at`, else the call at `e.at`).  A tuple or a
@@ -2145,7 +2127,6 @@ fn tuples_in(t: ir::TypeT) -> vector<vector<ir::TypeT>> {
   out
 }
 
-// port: data.rs copy_instance_field
 // Give instance `d` the template field `f`: its type with the bindings applied and every open
 // instance in it closed, each tuple it holds registered first (innermost first), and the field's
 // flags.
@@ -2170,7 +2151,6 @@ fn copy_instance_field(e: el::El, d: integer, field: ir::Attribute, bindings: ve
   e.b.data.definitions[d].attributes += [a];
 }
 
-// port: data.rs instance_def
 // The instance of type template `template` at `args` (`Box<integer>`): an ordinary struct (or, for
 // an enum template, an enum with its variants) named `<template><args>` by the arguments'
 // identities, in the standard library's source, its fields the template's with each variable
@@ -2241,7 +2221,6 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
   d
 }
 
-// port: data.rs fill_enum_instance
 // An enum instance is the enum and each of its variants, minted together: the variant list (each
 // a constant attribute typed as the instance, its discriminant kept) and one variant definition
 // per template variant, bare-named and parented to the instance, its payload fields closed.
@@ -2304,7 +2283,7 @@ fn boxed_fn_result(e: el::El, t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// port: generics.rs box_fn_tuple_return (`@FR-F-Ret`, loft#2190) — a function TYPE whose result
+// `@FR-F-Ret`, loft#2190: a function TYPE whose result
 // a substitution made a lifetime-bearing tuple names the boxed `__tuple<…>` record, as the
 // declared `fn(…) -> (integer, text)` does; a nullable fn type boxes the function it may hold.
 pub fn box_fn_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {

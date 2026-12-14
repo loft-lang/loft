@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — Shared data types and canonical sorted-set/map helpers for `store_records*.loft`:
-// the port of `src/store_records.rs` and `src/store_records/{call,decide,ends,eval,pairs,shapes,terms}.rs`.
+// @PLN237 — Shared data types and canonical sorted-set/map helpers for `store_records*.loft`,
+// the store records and their checker.
 
 use ir;
 use own;
@@ -527,7 +527,7 @@ pub struct LeaseEntry {
   pub copy_var: integer,
 }
 
-// ── Variable-record pair relation (`pairs.rs`) ──
+// ── Variable-record pair relation ──
 
 pub struct Place {
   pub kind: integer,
@@ -573,7 +573,7 @@ pub struct PairEntry {
   pub combos: vector<Combo>,
 }
 
-// ── Heap-graph state (`shapes.rs`) ──
+// ── Heap-graph state ──
 
 pub struct VarTgt {
   pub v: integer,
@@ -662,7 +662,7 @@ pub const SHAPES_OFF = 0;
 pub const SHAPES_SET = 1;
 pub const SHAPES_TOP = 2;
 
-// ── `Story` (`shapes.rs` store facts) ──
+// ── `Story` (the store facts) ──
 
 pub struct EndFact {
   pub line: integer,
@@ -904,7 +904,7 @@ pub struct Run {
   pub params: vector<integer>,
   pub first_sets: vector<boolean>,
   pub moved_away: vector<integer>,
-  // port: store_records.rs Run.copy_shared — the sites of the stores a record copy shares with
+  // The sites of the stores a record copy shares with
   // its source through a closure's captures (`@FR-L-CapOwn`, loft#2879); the heap graphs veto no
   // finding about one.
   pub copy_shared: vector<integer>,

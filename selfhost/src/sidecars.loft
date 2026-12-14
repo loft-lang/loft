@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — pure-loft derivation of `Bundle.sidecars` and `Bundle.upgrades` (`src/ir_store.rs`
-// `run_image_sidecars` + `bundle_facts`, `src/schema_sidecar.rs`, `src/database/descriptor.rs`,
-// `src/database/allocation.rs`).  Populates layout identities, FNV-1a hashes, paged-load plans
+// @PLN91 — pure-loft derivation of `Bundle.sidecars` and `Bundle.upgrades`, as
+// `run_image_sidecars` and `bundle_facts` derive them.  Populates layout identities, FNV-1a hashes, paged-load plans
 // and converter descriptions when the bundle was elaborated by the loft front end.
 //
 // @I70 — the database subsystem's layout identity of a store, written beside it.

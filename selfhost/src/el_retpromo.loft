@@ -1,4 +1,4 @@
-// The return-promotion classifier — src/parser/control.rs `classify_ret_promotion` and the
+// The return-promotion classifier — `classify_ret_promotion` and the
 // candidate list `ref_return` asks it about — run as a post-pass over a finished function body.
 //
 // Rust decides how each value a function hands back reaches its caller with ONE ladder per
@@ -931,7 +931,7 @@ fn syn_call_rebound_nested(e: el::El, n: integer, name: text, nested: boolean) -
   }
 }
 
-// `var_call_rebound_nested` (`Set` only, matching `control.rs:10234`) over the syntax.
+// `var_call_rebound_nested` (`Set` only, as the Rust test is) over the syntax.
 pub fn syn_call_set_nested(e: el::El, n: integer, name: text, nested: boolean) -> boolean {
   if n < 0 {
     return false;

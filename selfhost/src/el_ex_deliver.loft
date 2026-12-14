@@ -998,7 +998,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       bk = rvdeps[0];
     }
     if bk < 0 && row >= 0 && rvdeps.contains(rv) {
-      // port: control.rs ref_return + materialize_vector_return_into (loft#2694, @FR-F-Ret):
+      // `ref_return` with `materialize_vector_return_into` (loft#2694, @FR-F-Ret):
       // a returned join local whose deps name itself beside a call's `__ref_N` or literal's
       // `__vdb_N` walks its deps at BlockTail — renaming onto an unplaced backing ahead of `rv`,
       // substituting a trailing `__ref_N`, and copying `rv` into the buffer under `OpDistinctStore`.
@@ -1062,7 +1062,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     if !cview {
       el_trace::retpromo(e, vars, if local >= 0 { local } else if tsubj >= 0 { tsubj } else if tuple_tail >= 0 { tuple_tail } else { place_root(e, tail) }, "Bind");
     }
-    // port: control.rs materialize_vector_return_into (loft#2694, @FR-F-Ret)
+    // The vector copied into the return buffer (loft#2694, @FR-F-Ret).
     vclear = el::cl(e, "OpClearVector", [b]);
     vappend = el::cl(e, "OpAppendVector", [b, src, ir::NdInt { n: rec }]);
     ldeps = if local >= 0 { el_types::deps(el_vars::tp(vars, local)) } else { [] };
@@ -1296,7 +1296,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   ir::NdBlock { block: [bl] }
 }
 
-// port: control.rs the `@PLN85 match_return` pre-pass (`jo_arm_skip`) — a return whose
+// The `@PLN85 match_return` pre-pass (`jo_arm_skip`): a return whose
 // candidates include a MARKED VECTOR BORROW (`_mv_items_1 = OpGetField(e, …)`: skip-free, a
 // vector, with deps) is not promoted onto the buffer, which would alias the caller's buffer onto
 // the subject: each arm COPIES its value into the buffer (`materialize_vector_arms_into`) and the
@@ -1341,7 +1341,7 @@ pub fn marked_vector_borrow(vars: el_vars::Vars, v: integer) -> boolean {
   x != null && x!.skip_free && el_types::base(el_vars::tp(vars, v)) is TyVector && len(el_types::deps(el_vars::tp(vars, v))) > 0
 }
 
-// port: variables/mod.rs deps_are_guarded_backings — every dep of `v` names a guarded backing
+// Every dep of `v` names a guarded backing
 // (`skip_free`, `inline_ref` and a `__vdb` name), and `v` is no rebound parameter.
 pub fn deps_are_guarded_backings(vars: el_vars::Vars, v: integer) -> boolean {
   if el_vars::rebind_orig(vars, v) >= 0 {
@@ -1363,14 +1363,14 @@ pub fn deps_are_guarded_backings(vars: el_vars::Vars, v: integer) -> boolean {
   true
 }
 
-// port: variables/mod.rs proxy_says_owned — `@FR-O-Proxy` with `@FR-O-Override` and guarded
+// `@FR-O-Proxy` with `@FR-O-Override` and guarded
 // backings (`deps_are_guarded_backings`).
 pub fn proxy_says_owned(vars: el_vars::Vars, v: integer) -> boolean {
   x = vars.vars[v];
   x != null && !x!.skip_free && (len(el_types::deps(el_vars::tp(vars, v))) == 0 || deps_are_guarded_backings(vars, v))
 }
 
-// port: control.rs materialize_vector_arms_collect — each arm of a vector return copies its value
+// Each arm of a vector return copies its value
 // into the buffer `rb` (`OpClearVector`, `OpAppendVector`, answering `rb`): a local, freeing the
 // backing it built (its own store when it is an owned work vector, else the deps that own their
 // store, never a parameter's), nothing for a borrowed view; a projection copied, nothing freed.
@@ -1442,7 +1442,7 @@ pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer
   }
 }
 
-// port: control.rs push_arm_free — `OpFreeRef(local)` placed before the arm's value.
+// `OpFreeRef(local)` placed before the arm's value.
 pub fn push_arm_free(e: el::El, arm: ir::Node, local: integer) -> ir::Node {
   free = el::cl(e, "OpFreeRef", [ir::NdVar { n: local }]);
   match arm {
@@ -2193,8 +2193,7 @@ fn call_buffer_of(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, v: inte
   -1
 }
 
-// port: control.rs tail_call_borrows_temp_subject
-// Peel spans, blocks, inserts and returns to the tail expression, as `control.rs` loops.
+// Peel spans, blocks, inserts and returns to the tail expression.
 fn peel_tail_call(n0: ir::Node) -> ir::Node {
   match n0 {
     NdSpan { inner } => peel_tail_call(inner),

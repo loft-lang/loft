@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I64 — the analyses every backend asks.
-// @PLN91 — `src/opt/fill_loop.rs` transcribed (`@FR-R-PushFill`'s fill form): a counted loop
+// @PLN91 — `@FR-R-PushFill`'s fill form: a counted loop
 // whose whole body is ONE push of a simple invariant onto a plain local vector variable —
 // `for _ in a..b { v += [c] }` — is one fill of the vector's tail: the push of `c`, then
 // `OpAppendCopy(v, n, tp)`, guarded `if 0 < n { fill } else { the loop as written }`.  The
@@ -32,7 +32,7 @@ fn enabled() -> boolean {
   (env_variable("LOFT_NO_PUSH_FILL") ?? "") == "" && (env_variable("LOFT_NO_FILL_LOOP") ?? "0") == "0"
 }
 
-// port: fill_loop.rs fn rewrite_program — every admitted fill loop of the program rewritten;
+// Every admitted fill loop of the program rewritten;
 // answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if !enabled() {
@@ -64,7 +64,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   total
 }
 
-// port: fill_loop.rs fn rewrite — each admitted loop under `v` replaced; a replaced loop is not
+// Each admitted loop under `v` replaced; a replaced loop is not
 // walked again (its `else` arm holds the loop as written).
 fn rewrite(b: ir::Bundle, v: ir::Node, d: integer, ops: Ops, c: Count) -> ir::Node {
   match v {
@@ -87,7 +87,7 @@ fn rewrite(b: ir::Bundle, v: ir::Node, d: integer, ops: Ops, c: Count) -> ir::No
   ir_pass_tree::with_children(v, [for k in kids { rewrite(b, k, d, ops, c) }])
 }
 
-// port: fill_loop.rs fn fill_of — `if 0 < n { <the body's push>; OpAppendCopy(v, n, tp) }` for
+// `if 0 < n { <the body's push>; OpAppendCopy(v, n, tp) }` for
 // loop `lp` when it is a fill onto a plain local vector variable; `NdNull` where it is none.
 fn fill_of(b: ir::Bundle, lp: ir::Block, d: integer, ops: Ops) -> ir::Node {
   p = opt_window::push_loop(b, lp);
@@ -128,7 +128,7 @@ fn fill_of(b: ir::Bundle, lp: ir::Block, d: integer, ops: Ops) -> ir::Node {
   ir::NdIf { cond: test, t: ir::NdBlock { block: [ir_pass_tree::block("fill", stmts, ir::TyVoid, 65535)] }, f: ir::NdNull }
 }
 
-// port: fill_loop.rs fn copy_type — the element type `[c; n]`'s lowering names: the element,
+// The element type `[c; n]`'s lowering names: the element,
 // or the vector itself when the element is under four bytes (`Parser`'s `known_tp`); -1 for
 // none.
 fn copy_type(b: ir::Bundle, elem: ir::TypeT) -> integer {
@@ -139,14 +139,14 @@ fn copy_type(b: ir::Bundle, elem: ir::TypeT) -> integer {
   if size(b, content(b, elem_tp)) < 4 { vector(b, elem_tp) } else { elem_tp }
 }
 
-// port: fill_loop.rs fn trip_count — the range's trip count read at the loop's entry.
+// The range's trip count read at the loop's entry.
 fn trip_count(ops: Ops, hi: ir::Node, next: integer, index: integer, inclusive: boolean) -> ir::Node {
   start = if next >= 0 { ir::NdVar { n: next } } else { ir::NdCall { def_nr: ops.add_int, args: [ir::NdVar { n: index }, ir::NdInt { n: 1 }] } };
   trip = ir::NdCall { def_nr: ops.min_int, args: [hi, start] };
   if inclusive { ir::NdCall { def_nr: ops.add_int, args: [trip, ir::NdInt { n: 1 }] } } else { trip }
 }
 
-// port: fill_loop.rs fn several_fill — THE SEVERAL CLAUSE: one push of a simple invariant onto
+// THE SEVERAL CLAUSE: one push of a simple invariant onto
 // each of two or more plain local vectors (each with its own reservation) is one fill per
 // vector.
 fn several_fill(b: ir::Bundle, lp: ir::Block, d: integer, ops: Ops) -> ir::Node {
@@ -353,7 +353,7 @@ fn def_known(b: ir::Bundle, n: integer) -> integer {
   if d == null || d!.known_type == 65535 { -1 } else { d!.known_type }
 }
 
-// port: data.rs fn vector_element_type — the schema type of a vector ELEMENT whose loft type is
+// The schema type of a vector ELEMENT whose loft type is
 // `content`, -1 for none.  (The `type_elm` arms carried are the scalars, a record, an enum, a
 // nested vector and a function value; any other element answers none, and the loop stays.)
 pub fn vector_element_type(b: ir::Bundle, content: ir::TypeT) -> integer {

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `src/value_record.rs` transcribed, its REWRITE half: a function's carriers become
+// The value-record pass's REWRITE half: a function's carriers become
 // tuples (`rewrite_function`, `Rewrite`), an admitted callee returns its tuple
 // (`rewrite_callee`, `Exits`, `literals_to_tuples`).  Rust rewrites in place under a node's
 // spans; here each node is rebuilt, a span kept around what replaced its inner node.
@@ -419,7 +419,7 @@ fn call_args(b: ir::Bundle, r: Rw, d: integer, a: vector<ir::Node>) -> vector<ir
   out
 }
 
-// port: value_record.rs fn rewrite_function — the body of `f` by `plan`.
+// The body of `f` by `plan`.
 pub fn rewrite_function(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integer>, f: integer, plan: ir_vr_plan::Plan) {
   def = b.data.definitions[f]!;
   vars = &b.data.definitions[f].variables;
@@ -817,7 +817,7 @@ fn insert_first(code: ir::Node, stmt: ir::Node) -> ir::Node {
   }
 }
 
-// port: value_record.rs fn rewrite_callee — admitted function `d` returns its tuple.
+// Admitted function `d` returns its tuple.
 pub fn rewrite_callee(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integer>, d: integer, c: ir_vr_plan::Callee) {
   l = ir_vr_plan::layout(w, c.record);
   tuple = ir_vr_shape::tuple_type(l);

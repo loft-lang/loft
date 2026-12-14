@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/value_record.rs` transcribed (`@FR-R-ValueRecord`, `@FR-R-ValueLocal`), its
+// @PLN91 — the value-record pass's (`@FR-R-ValueRecord`, `@FR-R-ValueLocal`)
 // SHAPE half: the operators the shape is spelled in (`Ops`), a small record's tuple (`Layout`,
 // `flat_layout`), an object literal built into a buffer (`literal`) and what a body does with
 // its return buffer (`body_shape`, `exit_value`).  The pass itself is `ir_value_record`.

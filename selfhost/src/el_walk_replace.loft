@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-I-Replace`, `@FR-I-Write`, `@FR-I-Position` — `src/parser/walk_replace.rs` and the
-// records of `src/variables/walk_replace.rs` transcribed: a walk follows the writes INTO what it
+// `@FR-I-Replace`, `@FR-I-Write`, `@FR-I-Position` — walks against writes: a walk follows the
+// writes INTO what it
 // walks, up to a whole replace of it (`c = …`, or of a place holding it), and from the replace on
 // it walks a copy of what it started with.
 //
@@ -60,7 +60,7 @@ fn ensure(vars: el_vars::Vars) {
 
 // ── the places, on the second pass's variable table ──
 
-// port: parser/walk_replace.rs fn replace_place_of — on the table being built (the settled
+// On the table being built (the settled
 // twin is `el_walk_places::replace_place_of`).
 pub fn place_of(e: el::El, vars: el_vars::Vars, node: ir::Node) -> ReplacePlace {
   inner = el_walk_places::through_null_arm(e, node);
@@ -163,7 +163,7 @@ fn any_src_replaced(e: el::El, a: ActiveWalk, p: ReplacePlace) -> boolean {
 
 // ── the second pass's records ──
 
-// port: parser/walk_replace.rs fn begin_walk_replace — an active walk over `sub`'s place while
+// An active walk over `sub`'s place while
 // its filter and body are read.
 pub fn begin(e: el::El, vars: el_vars::Vars, sub: ir::Node) -> boolean {
   if e.first_pass || e.default {
@@ -178,7 +178,7 @@ pub fn begin(e: el::El, vars: el_vars::Vars, sub: ir::Node) -> boolean {
   true
 }
 
-// port: parser/walk_replace.rs fn finish_walk_replace
+// Closes the active walk and records its rewrite.
 pub fn finish(e: el::El, vars: el_vars::Vars, active: boolean, rw: WalkRewrite) {
   if !active || len(vars.walk_rep) == 0 || len(vars.walk_rep[0].active) == 0 {
     return;
@@ -190,7 +190,7 @@ pub fn finish(e: el::El, vars: el_vars::Vars, active: boolean, rw: WalkRewrite) 
   }
 }
 
-// port: parser/walk_replace.rs fn record_replace_write — an `=` write's place, on the function
+// An `=` write's place, on the function
 // and on every enclosing walk; one that replaces an enclosing walk's source marks its statement
 // (`walk_write_mark`).  A `+=` into a keyed collection is `record_keyed_insert`'s.
 pub fn record_write(e: el::El, vars: el_vars::Vars, to: ir::Node, op: text, to_tp: ir::TypeT) {
@@ -236,7 +236,7 @@ pub fn record_write(e: el::El, vars: el_vars::Vars, to: ir::Node, op: text, to_t
   }
 }
 
-// port: parser/walk_replace.rs fn record_keyed_insert — `c += [r]` into a `hash`, `index` or
+// `c += [r]` into a `hash`, `index` or
 // `sorted` at `to` whose element holds the vector an enclosing walk reads: a same-key insert
 // replaces that element, which only the key at run time says, so the statement is marked.
 fn record_keyed_insert(e: el::El, vars: el_vars::Vars, to: ir::Node, to_tp: ir::TypeT) {
@@ -277,7 +277,7 @@ fn record_keyed_insert(e: el::El, vars: el_vars::Vars, to: ir::Node, to_tp: ir::
   vars.walk_write_mark = true;
 }
 
-// port: typedef.rs fn key_bearing_def — a `__nullable<S>` element's keys live in its `Some`
+// A `__nullable<S>` element's keys live in its `Some`
 // variant's `payload`, a dense `S`.
 fn key_bearing_def(e: el::El, c_nr: integer) -> integer {
   if c_nr < 0 {
@@ -330,8 +330,7 @@ fn records_of(e: el::El, d: integer) -> integer {
   -1
 }
 
-// port: parser/generics.rs (`@FR-I-Snapshot`, `@FR-G-Mono`) with variables/walk_replace.rs fn
-// resolve_open_fields — an instance `d` of template `g` at `[h ↦ bound]` takes the template's
+// `@FR-I-Snapshot`, `@FR-G-Mono` (`resolve_open_fields`): an instance `d` of template `g` at `[h ↦ bound]` takes the template's
 // records, every field of an open instance resolved to the field this instance reads.
 pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir::TypeT) {
   gi = records_of(e, g);
@@ -402,7 +401,7 @@ struct FnLinks {
   links: vector<el_walk_places::LinkEntry>
 }
 
-// port: parser/walk_replace.rs fn isolate_replaced_walk_sources — every body's walks whose
+// Every body's walks whose
 // source a write, a call or a keyed insert replaces take their copy: at the replace where only
 // marked statements replace it, at the walk's start otherwise.
 pub fn isolate_replaced_walk_sources(e: el::El) {
@@ -485,7 +484,7 @@ fn replaced_for(replaced: vector<ReplacedFn>, d: integer) -> vector<ReplacedEntr
   []
 }
 
-// port: parser/walk_replace.rs fn build_replaced_params_map — the parameter and capture places
+// The parameter and capture places
 // each function replaces with `=`, directly or through a call, to a least fixpoint bounded by
 // the deepest place a walk reads.
 fn build_replaced_params_map(e: el::El) -> vector<ReplacedFn> {
@@ -551,7 +550,8 @@ fn entry_equal(a: ReplacedEntry, b: ReplacedEntry) -> boolean {
   a.slot == b.slot && el_walk_places::steps_equal(a.steps, b.steps)
 }
 
-// port: parser/walk_replace.rs fn record_param_or_capture_replace
+// Records `place`, rooted at a `&` parameter or a closure capture of `d`, as a place a call of
+// `d` replaces; false when it is neither, too deep, or already recorded.
 fn record_param_or_capture_replace(e: el::El, d: integer, place: ReplacePlace, f: ir::Function, max_steps: integer, out: &vector<ReplacedFn>) -> boolean {
   if !place.valid || !el_walk_places::fn_is_arg(f, place.root) {
     return false;
@@ -628,7 +628,7 @@ fn push_place(found: &vector<ReplacePlace>, p: ReplacePlace) {
   el_walk_places::push_unique_place(found, p);
 }
 
-// port: parser/walk_replace.rs fn collect_call_replaced_places — the caller's places a call in
+// The caller's places a call in
 // `subtree` replaces: an argument at a slot its callee replaces, a capture a called closure
 // replaces, and every `&` argument of a call through an unresolved function value.
 fn collect_call_replaced_places(e: el::El, f: ir::Function, full_code: ir::Node, subtree: ir::Node, replaced: vector<ReplacedFn>, links: vector<el_walk_places::LinkEntry>) -> vector<ReplacePlace> {
@@ -697,7 +697,7 @@ fn call_places_in(e: el::El, f: ir::Function, n: ir::Node, replaced: vector<Repl
   }
 }
 
-// port: parser/walk_replace.rs fn collect_local_view_aliases — each local whose every bind views
+// Each local whose every bind views
 // one place (its type names what it borrows), that place.
 fn collect_local_view_aliases(e: el::El, f: ir::Function, code: ir::Node) -> vector<el_walk_places::LinkEntry> {
   entries: vector<el_walk_places::LinkEntry> = [];
@@ -736,7 +736,7 @@ fn upsert(entries: &vector<el_walk_places::LinkEntry>, lhs: integer, target: Rep
   entries += [el_walk_places::LinkEntry { v: lhs, valid: target.valid, place: target }];
 }
 
-// port: parser/walk_replace.rs fn is_walk_copy — the walk's own copy (`__walk_cp_N`) is no place
+// The walk's own copy (`__walk_cp_N`) is no place
 // a view aliases.
 pub fn is_walk_copy(f: ir::Function, rhs: ir::Node) -> boolean {
   match el_ir::unspan(rhs) {
@@ -745,7 +745,8 @@ pub fn is_walk_copy(f: ir::Function, rhs: ir::Node) -> boolean {
   }
 }
 
-// port: parser/walk_replace.rs fn resolved_src_places
+// A walk's or a cursor's source places with links resolved, and a bare view also read as the
+// place its binding aliases.
 fn resolved_src_places(places: vector<ReplacePlace>, links: vector<el_walk_places::LinkEntry>, aliases: vector<el_walk_places::LinkEntry>) -> vector<ReplacePlace> {
   out: vector<ReplacePlace> = [for p in places { el_walk_places::resolve_place_links(p, links) }];
   for sp in places {
@@ -773,8 +774,8 @@ struct ToApply {
   late: vector<ReplacePlace>
 }
 
-// port: parser/walk_replace.rs fn isolate_function_walks_and_cursors (the walks; cursors are
-// not recorded by this port).
+// The walks of one body whose sources are replaced, each isolated onto a copy (cursors are not
+// recorded here).
 fn isolate_function_walks(e: el::El, w: WalkReplaceFn, replaced: vector<ReplacedFn>) {
   d = w.d;
   code = el::def(e, d).code[0]!;
@@ -864,7 +865,7 @@ fn is_mark_end(n: ir::Node) -> boolean {
   is_block_named(n, "walk replace end")
 }
 
-// port: parser/walk_replace.rs fn number_walk_marks — `var_size = n + 1` for the n-th
+// `var_size = n + 1` for the n-th
 // `walk replace` block in source order (`clear_walk_marks` resets it before the slot pass).
 fn number_walk_marks(n: ir::Node, count: &integer) -> ir::Node {
   match n {
@@ -956,7 +957,6 @@ fn with_stmts(n: ir::Node, ops: vector<ir::Node>) -> ir::Node {
   }
 }
 
-// port: parser/walk_replace.rs fn stmt_sets_var
 fn stmt_sets_var(stmt: ir::Node, target: integer) -> boolean {
   match el_ir::unspan(stmt) {
     NdSet { var } => var == target,
@@ -972,7 +972,7 @@ fn stmt_sets_var(stmt: ir::Node, target: integer) -> boolean {
   }
 }
 
-// port: parser/walk_replace.rs fn find_walk_loop — the loop after the statement that sets the
+// The loop after the statement that sets the
 // walk's anchor (its held view, scratch or state).
 fn find_walk_loop(code: ir::Node, anchor: integer) -> ir::Node? {
   inner = el_ir::unspan(code);
@@ -1057,7 +1057,7 @@ fn find_walk_loop(code: ir::Node, anchor: integer) -> ir::Node? {
   }
 }
 
-// port: parser/walk_replace.rs fn take_set_rhs — the value the first `Set(target, …)` binds.
+// The value the first `Set(target, …)` binds.
 fn take_set_rhs(n: ir::Node, target: integer) -> ir::Node? {
   match el_ir::unspan(n) {
     NdSet { var, inner } => {
@@ -1076,7 +1076,7 @@ fn take_set_rhs(n: ir::Node, target: integer) -> ir::Node? {
   null
 }
 
-// port: parser/walk_replace.rs fn replace_set_node — the first `Set(target, …)` becomes `by`.
+// The first `Set(target, …)` becomes `by`.
 fn replace_set_node(n: ir::Node, target: integer, by: ir::Node, done: &boolean) -> ir::Node {
   if done {
     return n;
@@ -1093,7 +1093,7 @@ fn replace_set_node(n: ir::Node, target: integer, by: ir::Node, done: &boolean) 
   with_kids(n, [for c in el_ir::children(n) { replace_set_node(c, target, by, done) }])
 }
 
-// port: parser/walk_replace.rs fn insert_before_anchor — `setup` right before the statement that
+// `setup` right before the statement that
 // sets `anchor`, which stays as written.
 fn insert_before_anchor(n: ir::Node, anchor: integer, setup: vector<ir::Node>, done: &boolean) -> ir::Node {
   if done {
@@ -1159,7 +1159,7 @@ fn collect_finishes(n: ir::Node, op_finish: integer, out: &vector<integer>, has:
   }
 }
 
-// port: parser/walk_replace.rs fn marks_reaching — the marked statements inside the walk's loop
+// The marked statements inside the walk's loop
 // that replace what it reads.
 fn marks_reaching(e: el::El, loop_ir: ir::Node, src: vector<ReplacePlace>, marks: vector<MarkedWrite>, links: vector<el_walk_places::LinkEntry>) -> vector<integer> {
   inside: vector<integer> = [];
@@ -1225,7 +1225,7 @@ struct Minted {
   ops: vector<ir::Node>
 }
 
-// port: parser/walk_replace.rs fn mint_walk_vector — a vector store of the walk's own, empty:
+// A vector store of the walk's own, empty:
 // `__walk_cp_N` in a fresh store `__walk_vdb_N`.
 fn mint_walk_vector(e: el::El, f: &ir::Function, tag: integer, base_tp: ir::TypeT, elm_tp: ir::TypeT) -> Minted? {
   rows = el_ex_base::vector_rows(e, el_types::without_deps(elm_tp), 0, true);
@@ -1245,7 +1245,7 @@ fn mint_walk_vector(e: el::El, f: &ir::Function, tag: integer, base_tp: ir::Type
   Minted { copy_var: copy_var, ops: ops }
 }
 
-// port: parser/walk_replace.rs fn mint_isolated_collection_copy — `__walk_cp_N` holding a deep
+// `__walk_cp_N` holding a deep
 // copy of `src`.
 fn mint_copy(e: el::El, f: &ir::Function, seq: &integer, src: ir::Node, coll_tp: ir::TypeT) -> Minted? {
   tag = seq;
@@ -1286,7 +1286,7 @@ fn retarget_item_deps(f: &ir::Function, for_var: integer, step_var: integer, cop
   }
 }
 
-// port: parser/walk_replace.rs fn apply_walk_isolation — the copy at the walk's start.
+// The copy at the walk's start.
 fn apply_walk_isolation(e: el::El, f: &ir::Function, code: ir::Node, rw: WalkRewrite, seq: &integer) -> ir::Node {
   if rw.kind == RW_HELD {
     src = take_set_rhs(code, rw.var);
@@ -1337,7 +1337,8 @@ fn apply_walk_isolation(e: el::El, f: &ir::Function, code: ir::Node, rw: WalkRew
   code
 }
 
-// port: parser/walk_replace.rs fn rewrite_direct_iter_in_code / rewrite_direct_iter_stmts
+// In the statement list that sets `anchor`, the copy's setup put before it and the walk after it
+// pointed at the copy `copy_var`; `done` once that list is found.
 fn rewrite_direct_iter(e: el::El, n: ir::Node, anchor: integer, sub: ir::Node, copy_var: integer, copy_ops: vector<ir::Node>, is_vec: boolean, done: &boolean) -> ir::Node {
   if done {
     return n;
@@ -1382,7 +1383,7 @@ fn rewrite_direct_iter(e: el::El, n: ir::Node, anchor: integer, sub: ir::Node, c
   with_kids(n, [for c in el_ir::children(n) { rewrite_direct_iter(e, c, anchor, sub, copy_var, copy_ops, is_vec, done) }])
 }
 
-// port: parser/walk_replace.rs fn replace_sub_expr
+// `n` with each occurrence of `sub` replaced by `by`.
 fn replace_sub(n: ir::Node, sub: ir::Node, by: ir::Node) -> ir::Node {
   if el_ir::unspan(n) == el_ir::unspan(sub) {
     return by;
@@ -1394,7 +1395,8 @@ fn op_named(e: el::El, d: integer, name: text) -> boolean {
   d >= 0 && el::def(e, d).name == name
 }
 
-// port: parser/walk_replace.rs fn retarget_keyed_iter_ops
+// The keyed walk's `OpIterate` into `state` and its `OpStep`/`OpStepKey` steps, pointed at
+// `repl` instead of the walked collection.
 fn retarget_keyed_iter_ops(e: el::El, n: ir::Node, state: integer, repl: ir::Node) -> ir::Node {
   match n {
     NdSet { var, inner } => {
@@ -1421,7 +1423,7 @@ fn retarget_keyed_iter_ops(e: el::El, n: ir::Node, state: integer, repl: ir::Nod
   with_kids(n, [for c in el_ir::children(n) { retarget_keyed_iter_ops(e, c, state, repl) }])
 }
 
-// port: parser/walk_replace.rs fn retarget_vec_loop_ops
+// The vector walk's element reads through `iter_var`, pointed at `repl` instead of `sub`.
 fn retarget_vec_loop_ops(e: el::El, n: ir::Node, iter_var: integer, sub: ir::Node, repl: ir::Node) -> ir::Node {
   match n {
     NdBlock { block } => {
@@ -1496,7 +1498,7 @@ struct SwitchGuard {
   guard: ir::Node
 }
 
-// port: parser/walk_replace.rs fn isolate_at_the_replace — a vector walk reads its own vector until
+// A vector walk reads its own vector until
 // a marked statement replaces it; there, once, the vector is copied into a store of the walk's
 // own and the walk's view (`_vector_N`) rebound to the copy.  Null, changing nothing, where it
 // cannot: the caller then copies at the walk's start.
@@ -1601,7 +1603,7 @@ fn find_get_record(e: el::El, f: ir::Function, n: ir::Node, nkeys: integer, plac
   null
 }
 
-// port: parser/walk_replace.rs fn keyed_lookups — for each keyed insert among `hits`, the walk's
+// For each keyed insert among `hits`, the walk's
 // own lookup in that collection and its key arguments; null where a key could be read
 // differently later, or an insert finishes no record.
 fn keyed_lookups(e: el::El, f: ir::Function, lp: ir::Node, sub: ir::Node, hits: vector<integer>, marks: vector<MarkedWrite>, links: vector<el_walk_places::LinkEntry>, op_finish: integer) -> vector<KeyedLookup>? {
@@ -1645,7 +1647,7 @@ fn keyed_lookups(e: el::El, f: ir::Function, lp: ir::Node, sub: ir::Node, hits: 
   out
 }
 
-// port: parser/walk_replace.rs fn read_lookup_keys — the lookup keys read once before the walk
+// The lookup keys read once before the walk
 // into `__walk_key_N_i`.
 fn read_lookup_keys(e: el::El, f: &ir::Function, tag: integer, lookups: vector<KeyedLookup>, setup: &vector<ir::Node>) -> vector<KeyVars>? {
   out: vector<KeyVars> = [];
@@ -1680,7 +1682,7 @@ fn lookup_at(lookups: vector<KeyedLookup>, place: ReplacePlace) -> integer {
   -1
 }
 
-// port: parser/walk_replace.rs fn switch_guards — `switch` once, while `flag` says it has not
+// `switch` once, while `flag` says it has not
 // run; a keyed insert's guard sits before each record it finishes and compares that record's
 // key with the walked element's, field by field.
 fn switch_guards(e: el::El, lp: ir::Node, hits: vector<integer>, marks: vector<MarkedWrite>, links: vector<el_walk_places::LinkEntry>, lookups: vector<KeyedLookup>, key_vars: vector<KeyVars>, flag: integer, switch: ir::Node, op_finish: integer) -> vector<SwitchGuard>? {
@@ -1748,7 +1750,7 @@ fn equal_op(e: el::El, a: ir::Node?, b: ir::Node, t: ir::TypeT) -> ir::Node? {
   el::cl(e, op, [a!, b])
 }
 
-// port: parser/walk_replace.rs fn put_switch_at_mark — the guard in the `walk replace` block of
+// The guard in the `walk replace` block of
 // mark `k`, or for a keyed insert the guard for each finished record right before its
 // `OpFinishRecord`.
 fn put_switch_at_mark(n: ir::Node, g: SwitchGuard, op_finish: integer, done: &boolean) -> ir::Node {
@@ -1837,7 +1839,7 @@ fn guard_finishes(n: ir::Node, g: SwitchGuard, op_finish: integer) -> ir::Node {
   with_kids(n, [for c in el_ir::children(n) { guard_finishes(c, g, op_finish) }])
 }
 
-// port: parser/walk_replace.rs fn isolate_keyed_at_the_replace — a keyed walk resumes by key
+// A keyed walk resumes by key
 // (`@FR-I-Resume`, `OpStepKey`) and reads its collection at every step: at the first marked replace the collection is copied into
 // a store of the walk's own (`OpReplaceKeyed`), and every later step reads the copy.
 fn isolate_keyed_at_the_replace(e: el::El, f: &ir::Function, code: ir::Node, rw: WalkRewrite, src: vector<ReplacePlace>, marks: vector<MarkedWrite>, links: vector<el_walk_places::LinkEntry>, seq: &integer) -> ir::Node? {
@@ -1899,7 +1901,7 @@ fn isolate_keyed_at_the_replace(e: el::El, f: &ir::Function, code: ir::Node, rw:
   out
 }
 
-// port: parser/walk_replace.rs fn retarget_keyed_steps — each step of the keyed walk whose state
+// Each step of the keyed walk whose state
 // is `state` (`OpStep`, `OpStepKey`, `OpWalkLast`) reads its collection as `read`.
 fn retarget_keyed_steps(e: el::El, n: ir::Node, state: integer, read: ir::Node) -> ir::Node {
   match el_ir::unspan(n) {
@@ -1915,13 +1917,13 @@ fn retarget_keyed_steps(e: el::El, n: ir::Node, state: integer, read: ir::Node) 
   with_kids(n, [for c in el_ir::children(n) { retarget_keyed_steps(e, c, state, read) }])
 }
 
-// ── the walk forms meet the switch (`src/parser/walk_position.rs`) ──
+// ── the walk forms meet the switch ──
 
 pub struct ParkedPart {
   pub ops: vector<ir::Node>
 }
 
-// port: parser/walk_position.rs fn switches_view — the `walk switch` that rebinds `view` to the
+// The `walk switch` that rebinds `view` to the
 // walk's own copy, somewhere in `n`.
 fn switches_view(n: ir::Node, view: integer) -> boolean {
   match el_ir::unspan(n) {
@@ -1960,7 +1962,7 @@ fn is_switch_guard(n: ir::Node, view: integer) -> boolean {
   }
 }
 
-// port: parser/walk_position.rs fn park_switched_writes — each statement marked as a replace
+// Each statement marked as a replace
 // whose switch rebinds `view` moves to `parked`, in source order, an empty `walk replace held`
 // block in its place; a keyed insert parks only the guard before each record it finishes.
 pub fn park_switched_writes(n: ir::Node, view: integer, parked: &vector<ParkedPart>) -> ir::Node {
@@ -2002,7 +2004,7 @@ pub fn park_switched_writes(n: ir::Node, view: integer, parked: &vector<ParkedPa
   with_stmts(n, out)
 }
 
-// port: parser/walk_position.rs fn unpark_switched_writes — the parked parts back, in the order
+// The parked parts back, in the order
 // `park_switched_writes` took them.
 pub fn unpark_switched_writes(n: ir::Node, parts: vector<ParkedPart>, at: &integer) -> ir::Node {
   if len(parts) == 0 {
@@ -2026,7 +2028,7 @@ pub fn unpark_switched_writes(n: ir::Node, parts: vector<ParkedPart>, at: &integ
   with_stmts(n, out)
 }
 
-// port: parser/walk_position.rs fn switch_flag — the flag a `walk switch` of `view` sets once it
+// The flag a `walk switch` of `view` sets once it
 // switched (`__walk_rep_N`), or -1.
 pub fn switch_flag(n: ir::Node, view: integer) -> integer {
   match el_ir::unspan(n) {
@@ -2056,7 +2058,7 @@ pub fn switch_flag(n: ir::Node, view: integer) -> integer {
   -1
 }
 
-// port: parser/walk_position.rs fn guard_index_fixups — the index fix-ups beside the moves the
+// The index fix-ups beside the moves the
 // body makes by a name of the walked vector apply while the walk reads that vector.
 pub fn guard_index_fixups(e: el::El, n: ir::Node, iter_var: integer, flag: integer) -> ir::Node {
   x = n;
@@ -2079,7 +2081,7 @@ pub fn guard_index_fixups(e: el::El, n: ir::Node, iter_var: integer, flag: integ
   with_kids(x, [for c in el_ir::children(x) { guard_index_fixups(e, c, iter_var, flag) }])
 }
 
-// port: parser/walk_position.rs fn switch_onto_the_copy — a walk on the table goes on over its
+// A walk on the table goes on over its
 // copy from where its slot stands: the switch copies what the slot holds (`OpWalkVec`) and
 // moves the slot onto the copy (`OpWalkOnto`).
 pub fn switch_onto_the_copy(e: el::El, n: ir::Node, view: integer, walk_var: integer, op_vec: integer, op_onto: integer) -> ir::Node {
@@ -2106,7 +2108,7 @@ pub fn switch_onto_the_copy(e: el::El, n: ir::Node, view: integer, walk_var: int
   with_kids(n, [for c in el_ir::children(n) { switch_onto_the_copy(e, c, view, walk_var, op_vec, op_onto) }])
 }
 
-// port: parser/walk_follow.rs fn spell_vector_clears — `v.clear()` in a walk's body is the
+// `v.clear()` in a walk's body is the
 // standard library's one-statement `clear`, read as the move it makes: `OpClearVector(v)`.
 pub fn spell_vector_clears(e: el::El, n: ir::Node) -> ir::Node {
   match el_ir::unspan(n) {

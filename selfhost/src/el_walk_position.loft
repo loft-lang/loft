@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-I-Position`, `@FR-R-WalkPlain` — `src/parser/walk_position.rs` transcribed:
+// `@FR-I-Position`, `@FR-R-WalkPlain` — a walk's position kept against moves:
 // Refuse visible non-terminal vector reorders (`sort`, `sort_by`, `reverse`) under an active walk,
 // follow in-frame holder / body element moves in plain walks where sound, and register vector or
 // slice walks (`OpWalkBegin` / `OpWalkStep` / `OpWalkVec` / `OpWalkEnd`) whenever an element move,

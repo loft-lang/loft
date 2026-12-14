@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Elaboration (@PLN91 stage 1, doc/claude/plans/91-self-host/1a-parser.md): the port of
-// `src/parser/`'s semantics over the syntax tree.  It walks the tree in source order, twice —
+// Elaboration (@PLN91 stage 1, doc/claude/plans/91-self-host/1a-parser.md): the parser's
+// semantics over the syntax tree.  It walks the tree in source order, twice —
 // the Rust parser's first and second pass — and builds the same definitions, variable tables
 // and IR the Rust parser builds while it reads tokens, as the compiler's own IR records
 // (`ir.loft`).  This module holds the state (`El`, the Rust `Parser`'s fields that elaboration
-// needs) and the definition table (`src/data.rs`'s `Data`); the walk is in the `el_*` modules,
-// each named after the Rust file it ports.
+// needs) and the definition table (the Rust `Data`); the walk is in the `el_*` modules, one
+// subject each.
 use ir;
 use lex::*;
 use syntax::*;
@@ -445,7 +445,7 @@ pub const NONE = 4294967295;
 // `u16::MAX`, the "no type" sentinel of `known_type`.
 pub const NO_TYPE = 65535;
 
-// `DefType`'s ordinals (src/data.rs).
+// `DefType`'s ordinals.
 pub const DT_UNKNOWN = 0;
 pub const DT_FUNCTION = 1;
 pub const DT_DYNAMIC = 2;
@@ -731,7 +731,7 @@ pub fn name_tok(el: El, from: integer, name: text) -> integer {
   from
 }
 
-// ── the definition table (src/data.rs `Data`) ─────────────────────────────────────────────
+// ── the definition table (the Rust `Data`) ────────────────────────────────────────────────
 
 fn key(source: integer, name: text) -> text {
   "{source}\t{name}"
@@ -857,7 +857,7 @@ pub fn rename_def(el: El, d: integer, name: text) {
   el.b.data.definitions[d].name = name;
 }
 
-// ── the libraries (src/data.rs `use_names`, the imports) ──────────────────────────────────
+// ── the libraries (`use_names`, the imports) ──────────────────────────────────────────────
 
 // `Data::reset`'s part for the libraries: a pass loads them again, under the same sources.
 pub fn freeze_uses(el: El) {
@@ -1511,7 +1511,7 @@ pub fn complete_definition(el: El, d: integer) {
 
 // ── the standard library as a loaded base (the Rust warm start, `Data::rebuild_indices`) ──
 
-// The operator names `Data::possible` collects candidates under (src/data.rs `OPERATORS`).
+// The operator names `Data::possible` collects candidates under (`OPERATORS`).
 pub const OP_PREFIXES = ["OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpPow", "OpNot", "OpBitNot", "OpLand", "OpLor", "OpEor", "OpSLeft", "OpSRight", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAppend", "OpConv", "OpCast"];
 
 // `Definition::is_operator`: a function named `Op` and a capital.

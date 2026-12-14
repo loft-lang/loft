@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/shapes.rs` transcribed: canonical heap graphs, widen/join,
+// @PLN237 — the store records' canonical heap graphs, widen/join,
 // narrowing, bind/call/walk/return/exit transfers, and `Story` fact hooks.  Part of the scope
 // and dependency/lifetime tracker (`@I60`).
 
@@ -1773,7 +1773,7 @@ pub fn shapes_split(r: Run, cond: ir::Node, sh: Shapes) -> SplitArms {
   SplitArms { t_all: ta, t_sure: ts, f_all: fa, f_sure: fs }
 }
 
-// ── Walks, calls, returns, and exits (`shapes.rs:1679..2387`) ──
+// ── Walks, calls, returns, and exits ──
 
 fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
   f = r.b.data.definitions[r.d_nr]!.variables;

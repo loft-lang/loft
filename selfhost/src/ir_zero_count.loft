@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/zero_count.rs` transcribed (`@FR-R-ZeroCount`): a text's CHARACTER count
+// @PLN91 — `@FR-R-ZeroCount`: a text's CHARACTER count
 // compared against the zero boundary is its BYTE count compared against it.  The comparisons
 // admitted: `len(t) ⋈ 0` and `0 ⋈ len(t)` for `⋈ ∈ { ==, !=, <, <= }`, and the two spellings of
 // the boundary at 1, `len(t) >= 1` (`OpLeInt(1, len)`) and `len(t) < 1` (`OpLtInt(len, 1)`).
@@ -86,7 +86,7 @@ fn fold(ops: Ops, n: ir::Node, c: Count) -> ir::Node {
   ir_pass_tree::with_children(at, [for k in kids { fold(ops, k, c) }])
 }
 
-// port: zero_count.rs fn rewrite_program — every admitted comparison of the program folded.
+// Every admitted comparison of the program folded.
 pub fn rewrite_program(b: ir::Bundle) {
   if (env_variable("LOFT_NO_ZERO_COUNT") ?? "0") != "0" {
     return;

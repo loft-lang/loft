@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Expression elaboration, part: record copies, casts and `match` (control.rs `parse_match`).
+// Expression elaboration, part: record copies, casts and `match` (`parse_match`).
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -149,7 +149,7 @@ pub fn site_temp(e: el::El, vars: el_vars::Vars, family: text, site: integer, t:
   }
   for k in e.subject_sites {
     if k == key && site >= 0 && (e.subject_names[k#index] ?? "").starts_with("_{family}_") {
-      // port: variables/mod.rs site_temp (`@FR-O-Borrow-Final`: adopt pass 2's borrows at same shape)
+      // `@FR-O-Borrow-Final`: the site's temporary adopts pass 2's borrows at the same shape.
       full = e.subject_names[k#index] ?? "";
       el_vars::adopt_remint_deps(vars, full, t);
       return el_vars::add_variable(vars, full, t, el_vars::Made);
@@ -973,7 +973,6 @@ fn shared_slot_of(shared: vector<SharedCap>, name: text) -> integer {
   -1
 }
 
-// port: control.rs parse_tuple_match
 // A match on a tuple: the subject held in `_match_tuple_N`, each arm `_` or a tuple pattern whose
 // members are and-ed conditions on the subject's members — `_` asks nothing, a variant of a
 // struct-enum member tests its ordinal (`variant_arm` over `TupleGet`), a literal compares the

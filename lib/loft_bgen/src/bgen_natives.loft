@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Destination-text native classification and opcode byte-width helpers for `loft_bgen`
-// (@PLN91, @PLN242 L3), mirroring `src/text_calls.rs::is_text_dest_native` and `emit_op`.
+// (@PLN91, @PLN242 L3): they answer as the Rust `is_text_dest_native` and `emit_op` do.
 // Part of the bytecode code generator (`@I65`).
 
 pub fn text_dest_native(name: text) -> boolean {

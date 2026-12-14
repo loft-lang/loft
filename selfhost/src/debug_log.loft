@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — Debug logging (`LOFT_LOG`) and `loft introspect` parity with the Rust interpreter
-// (`src/log_config.rs`, `src/compile.rs::show_code`, `src/state/debug.rs::dump_code` /
-// `execute_log`, `src/database/format.rs::dump_compact`, and `src/introspect.rs`).
+// @PLN91 — Debug logging (`LOFT_LOG`) and `loft introspect`: the same configuration, code dump,
+// execution trace, compact store dump and introspection report the Rust interpreter prints
+// (`show_code`, `dump_code`, `execute_log`, `dump_compact`, `emit_all`).
 // Part of the logger runtime (`@I76`) and of introspection (`@F50`); its code dump and trace are
 // the executor's (@I66).
 
@@ -759,7 +759,7 @@ fn show_ir_only_str(b: ir::Bundle, cfg: LogConfig) -> text {
   r
 }
 
-// ── Compact store value dumper (`Stores::dump_compact`, `src/database/format.rs:2800`) ──
+// ── Compact store value dumper (`Stores::dump_compact`) ──
 
 fn shown_dump_field(f: ir::DbField) -> boolean {
   f.name != "enum" && !f.name.starts_with("#")
@@ -1221,7 +1221,7 @@ fn format_log_step(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: 
       }
     }
   }
-  // Pop mutable stack operands in reverse attribute order (`src/state/debug.rs:1798`).
+  // Pop mutable stack operands in reverse attribute order.
   a_rev = n_attrs - 1;
   while a_rev >= 0 {
     a = odef.attributes[a_rev]!;
@@ -1266,7 +1266,7 @@ fn format_log_result(b: ir::Bundle, st: bgen_image::Stream, s: state::State, ode
   " -> {v}[{after}]"
 }
 
-// Run entry definition `d` under `LOFT_LOG` (`src/test_runner.rs:2034` + `State::execute_log`).
+// Run entry definition `d` under `LOFT_LOG`, as the test runner does with `State::execute_log`.
 pub fn run_def_logged(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: state::State, d: integer, fn_name: text, cfg: LogConfig, emit_header: boolean) -> boolean {
   if emit_header {
     eprintln("=== {fn_name} ===");
@@ -1360,7 +1360,7 @@ pub fn run_def_logged(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, 
   s.fault == ""
 }
 
-// ── `loft introspect` report (`src/introspect.rs::emit_all`) ──
+// ── `loft introspect` report (`emit_all`) ──
 
 fn json_escape_str(s: text) -> text {
   out = "\"";

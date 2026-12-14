@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — the analyses of `src/opt/hoist.rs` the transcribed IR passes ask, same names:
+// @PLN91 — two loop analyses the IR passes ask, under the Rust names:
 // `loop_buffers` (`@FR-R-LoopBuffer`, the per-site vector buffers a loop may keep) and
 // `invariant_literals` (`@FR-R-LitHoist`, the loop-body vector literals that build once), with
 // their helpers.  A set of variables is a `vector<integer>` of variable numbers.
@@ -58,7 +58,7 @@ pub fn yields_or_par(n: ir::Node) -> boolean {
   false
 }
 
-// port: hoist.rs fn one_no_heap_vector — is `tp` the record `OpDatabase` mints to back a vector
+// Is `tp` the record `OpDatabase` mints to back a vector
 // local: exactly one field, a vector whose elements own no heap?  An element that owns heap must
 // be released by a clear (`@FR-H-ClearRelease`), so its buffer is not reused.
 fn one_no_heap_vector(b: ir::Bundle, tp: integer) -> boolean {
@@ -86,7 +86,7 @@ struct LbScan {
   null_in_loop: vector<integer>,
 }
 
-// port: hoist.rs fn walk_loops, with `loop_buffers`' visitor: the candidate mints under a loop
+// `walk_loops` with `loop_buffers`' visitor: the candidate mints under a loop
 // and the null declarations under one.
 fn lb_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, in_loop: boolean, s: LbScan) {
   u = scope_fn::unspan(n);
@@ -178,7 +178,7 @@ fn frees_one_of(b: ir::Bundle, n: ir::Node, binders: vector<integer>) -> boolean
   false
 }
 
-// port: hoist.rs fn bound_to_a_releasing_local — is buffer `v`'s field bound to a local that
+// Is buffer `v`'s field bound to a local that
 // releases the store itself?
 fn bound_to_a_releasing_local(b: ir::Bundle, body: ir::Node, v: integer) -> boolean {
   binders: vector<integer> = [];
@@ -186,7 +186,7 @@ fn bound_to_a_releasing_local(b: ir::Bundle, body: ir::Node, v: integer) -> bool
   len(binders) > 0 && frees_one_of(b, body, binders)
 }
 
-// port: hoist.rs fn loop_buffers (@PLN157 § V-al, `@FR-R-LoopBuffer`) — the LOOP BUFFERS of
+// @PLN157 § V-al, `@FR-R-LoopBuffer`: the LOOP BUFFERS of
 // `d`: a `__vdb` buffer minted inside a loop, its record one vector field of no-heap elements,
 // every mention its own init family or a free, not declared inside the loop, and its field not
 // bound to a local that releases the store.  A body that yields or holds a `par` block binds none.
@@ -250,7 +250,7 @@ fn type_kids(t: ir::TypeT) -> vector<ir::TypeT> {
   out
 }
 
-// port: hoist.rs fn mentions_def — does `tp` mention record/enum definition `pd` anywhere?  Each
+// Does `tp` mention record/enum definition `pd` anywhere?  Each
 // node is read through `base`, so a `τ?`-wrapped reference is the same mention (`@FR-N-Shape`).
 fn mentions_def(tp: ir::TypeT, pd: integer) -> boolean {
   match cgen_types::base(tp) {
@@ -282,7 +282,7 @@ fn fresh_walk(b: ir::Bundle, n: ir::Node, v: integer, s: Fresh) {
   }
 }
 
-// port: hoist.rs fn fresh_store_local — every `Set` of `v` is the `= null` declaration and an
+// Every `Set` of `v` is the `= null` declaration and an
 // `OpDatabase(v, tp)` creates its store.
 fn fresh_store_local(b: ir::Bundle, f: ir::Function, v: integer, body: ir::Node) -> boolean {
   if is_argument(f, v) {
@@ -293,7 +293,7 @@ fn fresh_store_local(b: ir::Bundle, f: ir::Function, v: integer, body: ir::Node)
   s.all_null && s.created
 }
 
-// port: hoist.rs fn lit_part_invariant — an invariant SCALAR part; the value-const record
+// An invariant SCALAR part; the value-const record
 // parameters read are added to `params`.
 fn lit_part_invariant(b: ir::Bundle, val: ir::Node, f: ir::Function, set_counts: vector<integer>, params: vector<integer>) -> boolean {
   match scope_fn::unspan(val) {
@@ -366,7 +366,7 @@ fn first_named(f: ir::Function, args: vector<ir::Node>, prefix: text) -> boolean
   }
 }
 
-// port: hoist.rs fn lit_init_invariant — an invariant vector-literal INITIALIZER: the parser's
+// An invariant vector-literal INITIALIZER: the parser's
 // build group, possibly under an `if` whose condition is invariant.
 fn lit_init_invariant(b: ir::Bundle, val: ir::Node, f: ir::Function, set_counts: vector<integer>, params: vector<integer>) -> boolean {
   match scope_fn::unspan(val) {
@@ -412,7 +412,7 @@ fn lit_init_invariant(b: ir::Bundle, val: ir::Node, f: ir::Function, set_counts:
   }
 }
 
-// port: hoist.rs fn flat_lit_member — is `stmt` a member of the FLAT build group of local `v`
+// Is `stmt` a member of the FLAT build group of local `v`
 // with witness `vdb`?
 pub fn flat_lit_member(b: ir::Bundle, stmt: ir::Node, v: integer, vdb: integer) -> boolean {
   match scope_fn::unspan(stmt) {
@@ -625,7 +625,7 @@ fn lit_uses(b: ir::Bundle, n: ir::Node, s: LitScan, u: LitUses) {
   }
 }
 
-// port: hoist.rs fn invariant_literals (@PLN157 § V-x, `@FR-R-LitHoist`) — the loop-body
+// @PLN157 § V-x, `@FR-R-LitHoist`: the loop-body
 // vector LITERALS that build once per activation: a `Set(v, init)` under a `For` with one `Set`
 // in the function, a plain no-heap-scalar vector, invariant parts, every other use a read, and
 // the alias gate over the value-const record parameters it reads, which `@FR-Const-Value` makes

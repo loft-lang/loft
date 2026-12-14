@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 / @PLN86 — `[sandbox]` policy parser and compile-time capability admission walk
-// (`src/sandbox.rs`, `src/parser/sandbox.rs`), enforcing `@FR-Cap-Deny`, `@FR-Cap-Call`,
+// for `loft.toml` and the compiler, enforcing `@FR-Cap-Deny`, `@FR-Cap-Call`,
 // `@FR-Cap-Trusted`, `@FR-Cap-Own`, `@FR-Cap-Read`, `@FR-Cap-Write`, `@FR-Cap-Set`, and
 // `@FR-Cap-Safe`.
 // Part of the parser (`@I58`) and of the sandbox policy and its enforcement (`@I82`).
@@ -158,7 +158,7 @@ fn ensure_profile(cfg: SandboxConfig, name: text) -> integer {
   len(cfg.profiles) - 1
 }
 
-// `src/sandbox.rs::parse_sandbox_config`: parse `[sandbox]` and `[profile.<name>]` from `loft.toml`.
+// Parse `[sandbox]` and `[profile.<name>]` from `loft.toml`.
 pub fn parse_sandbox_config(content: text) -> SandboxConfig {
   cfg = empty_sandbox_config();
   section = "";
@@ -207,7 +207,7 @@ pub fn parse_sandbox_config(content: text) -> SandboxConfig {
   cfg
 }
 
-// `src/test_runner.rs::sandbox_policy_for`: climb up to 4 parent directories for an active `[sandbox]`.
+// Climb up to 4 parent directories for an active `[sandbox]`.
 pub fn sandbox_policy_for(f: text, project_override: text) -> SandboxConfig {
   if project_override != "" {
     toml = "{project_override}/loft.toml";

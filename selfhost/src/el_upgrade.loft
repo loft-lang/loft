@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The layout-upgrade drain (src/parser/definitions.rs `synth_upgrade_drain`, @PLN196 step 8),
+// The layout-upgrade drain (`synth_upgrade_drain`, @PLN196 step 8),
 // made after the second pass: every call of a whole-image loader is wrapped in
 // `__upgrade_drain(call)`, which takes each field the load left owed and then finishes the load.
 // A program that calls no loader gets no drain.  The fill functions a computed field default

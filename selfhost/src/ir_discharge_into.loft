@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/discharge_into.rs` transcribed (`@FR-R-DischargeInto`): a text discharge that
+// @PLN91 — `@FR-R-DischargeInto`: a text discharge that
 // assigns a local is read straight into that local.  `w = v[i] ?? d` in statement position
 // lowers to `{t = <read>; if t is not null then w = t else w = d}` and a `free t` after it; `w`
 // can hold the read as well: `w = <read>; if w is null then w = d`.  Exact when `w` appears in
@@ -119,7 +119,7 @@ fn replace_under_spans(n: ir::Node, ops: vector<ir::Node>) -> ir::Node {
 
 struct Count { n: integer }
 
-// port: discharge_into.rs fn rewrite_in — children first, then the statements of a block or loop.
+// Children first, then the statements of a block or loop.
 fn rewrite_in(ops: Ops, code: ir::Node, node: ir::Node, c: Count) -> ir::Node {
   kids = scope_fn::children(node);
   if len(kids) == 0 {
@@ -169,7 +169,7 @@ fn rewrite_in(ops: Ops, code: ir::Node, node: ir::Node, c: Count) -> ir::Node {
   }
 }
 
-// port: discharge_into.rs fn rewrite_program — every admitted text discharge read straight into
+// Every admitted text discharge read straight into
 // its local; answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_DISCHARGE_INTO") ?? "0") != "0" {

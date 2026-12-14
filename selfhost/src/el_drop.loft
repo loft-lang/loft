@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The drop and copy cascades (src/parser/definitions.rs `synth_drop_cascades`,
+// The drop and copy cascades (`synth_drop_cascades`,
 // `synth_copy_cascades`, one synthesis over a `Hook`).  The drop cascades, made after the second pass
 // once every type and every `OpDrop` hook is known: each type that holds a droppable — a type
 // declaring `OpDrop`, or one holding such a type in a field or a vector's element — takes a
@@ -493,7 +493,7 @@ fn collection_element(e: el::El, t: integer, h: Hook) -> integer {
   }
 }
 
-// port: definitions.rs fn record_releases_members (`@FR-H-Drop`, `@FR-L-CapOwn`) — does struct or
+// `@FR-H-Drop`, `@FR-L-CapOwn`: does struct or
 // variant `t` own something its cascade releases?  For a copy, a field or a vector; for a drop
 // also a keyed or shared collection, a capture slot, or a fn field's closure record.  The one
 // test for giving the record a cascade and for an enum dispatching to it (loft#2873).

@@ -19,7 +19,7 @@ use store_records_shapes;
 use store_records_ends::*;
 use store_records_eval::*;
 
-// ── `Terms` (`src/store_records/terms.rs`) ──
+// ── `Terms` ──
 
 struct LinePhrase {
   line: integer,
@@ -623,7 +623,7 @@ fn terms_say(terms: Terms, text_in: text, line: integer) -> text {
   one_holder_each_str(rename_terms_str(terms, s, line))
 }
 
-// ── Pre-scans for `run_fn` (`src/store_records.rs:1420..1671`) ──
+// ── Pre-scans for `run_fn` ──
 
 // The `OpCoroutineRetain` leaf calls of a bind's value, through its branches and block tails:
 // each mints a hold of its own for the destination (`@FR-G-Hold`).
@@ -1136,7 +1136,7 @@ fn run_fn(
   r
 }
 
-// ── Call-graph reachability & Tarjan's SCC (`src/store_records.rs:1672..1751`) ──
+// ── Call-graph reachability & Tarjan's SCC ──
 
 pub fn is_analysed_fn(b: ir::Bundle, d: integer) -> boolean {
   if d < 0 || d >= len(b.data.definitions) {
@@ -1315,7 +1315,7 @@ fn tarjan_components(b: ir::Bundle, fns: vector<integer>) -> vector<CompList> {
   out
 }
 
-// ── Formatting findings, `ShapeOut`, `facts_text` (`src/store_records.rs:1767..2118`) ──
+// ── Formatting findings, `ShapeOut`, `facts_text` ──
 
 struct ShapeOut {
   lines: vector<text>,
@@ -1634,7 +1634,7 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
   }
 }
 
-// ── `@FR-B-Scope` out-of-scope check (`src/scope_check.rs`) ──
+// ── `@FR-B-Scope` out-of-scope check ──
 // A local's value ends with its scope (`@FR-H-Drop`): a pass that homes it in a narrower block than
 // the one that reads it hands the reader a released value (loft#2636).
 

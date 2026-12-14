@@ -3,13 +3,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // `@FR-I-Position`, `@FR-I-Index`, `@FR-I-Item`, `@FR-I-Remove`, `@FR-R-WalkPlain` —
-// Place representation and plain-walk move-following helpers transcribed from:
-// - `src/variables/walk_replace.rs` (`PlaceStep`, `ReplacePlace`, `replaces`)
-// - `src/parser/walk_replace.rs` (`replace_place_of`, `collect_local_links`, `resolve_place_links`,
-//   `collect_fnref_targets`, `collect_closure_builds`)
-// - `src/parser/walk_holder.rs` (`reread_holder_views`, `follow_holder_moves`)
-// - `src/parser/walk_follow.rs` (`own_removal_by_index`, `own_keyed_removal_keep`,
-//   `follow_moves_before_the_element`, `follow_moves_in_a_plain_walk`)
+// How a walk names the place it reads (a root and its steps, `ReplacePlace`), and how a plain
+// walk follows the moves its body makes: a place's links resolved, the fn-refs and closures a
+// body builds, a holder's views read again after a move (`follow_holder_moves`), and the walk's
+// own removals and the moves before its element kept in step (`follow_moves_in_a_plain_walk`).
 // Part of the parser (`@I58`).
 
 use ir;
@@ -805,7 +802,7 @@ pub fn type_holds_stored_ref(e: el::El, from: ir::TypeT) -> boolean {
   false
 }
 
-// ── `walk_holder.rs` helpers ──────────────────────────────────────────────────────────────────
+// ── holder helpers ────────────────────────────────────────────────────────────────────────────
 
 pub fn collect_definitions_of(code: ir::Node, v: integer, out: &vector<ir::Node>) {
   u = el_ir::unspan(code);
@@ -1087,7 +1084,7 @@ fn swap_holder_index(e: el::El, expr: ir::Node, holder: integer, at_var: integer
   }
 }
 
-// ── `walk_follow.rs` helpers ──────────────────────────────────────────────────────────────────
+// ── move-following helpers ────────────────────────────────────────────────────────────────────
 
 struct FollowIds {
   valid: boolean,
@@ -1268,7 +1265,7 @@ pub fn has_forward_step(header: ir::Node, index: integer, add_op: integer) -> bo
   false
 }
 
-// port: walk_follow.rs fn cursor_step — `i = i + 1` becomes `i = n`: the step reads the cursor
+// `i = i + 1` becomes `i = n`: the step reads the cursor
 // the moves kept.
 fn cursor_step(header: ir::Node, index: integer, next: integer, add_op: integer) -> ir::Node {
   if is_forward_step_node(header, index, add_op) {
@@ -1295,7 +1292,7 @@ fn cursor_step(header: ir::Node, index: integer, next: integer, add_op: integer)
   }
 }
 
-// port: walk_follow.rs enum Own — what a move does to a plain walk beyond the index
+// What a move does to a plain walk beyond the index
 // `x#index` (`@FR-I-Index`), with the variable it keeps (`-1` for none):
 // - OWN_INDEX: a registered walk steps from the table;
 // - OWN_DOWN: a plain reverse walk steps down from the index; where its body both removes and
@@ -1311,12 +1308,12 @@ const OWN_DOWN = 1;
 const OWN_NEXT = 2;
 const OWN_GONE = 3;
 
-// port: walk_follow.rs fn one_past — `i + 1`.
+// `i + 1`.
 fn one_past(index: integer, ids: FollowIds) -> ir::Node {
   ir::NdCall { def_nr: ids.add, args: [ir::NdVar { n: index }, ir::NdInt { n: 1 }] }
 }
 
-// port: walk_follow.rs fn at_of — the position a move at `k` names, after it: a negative `k`
+// The position a move at `k` names, after it: a negative `k`
 // counts from the end, the length before the move being `len + bias`.
 fn at_of(k: integer, vector_node: ir::Node, bias: integer, ids: FollowIds) -> ir::Node {
   el_ir::v_if(
@@ -1332,7 +1329,7 @@ fn at_of(k: integer, vector_node: ir::Node, bias: integer, ids: FollowIds) -> ir
   )
 }
 
-// port: walk_follow.rs fn removes_and_inserts — whether `body` both removes from the walked
+// Whether `body` both removes from the walked
 // vector (by any spelling) and inserts into it: only then can an insert land in the gap a
 // removed element left.
 fn removes_and_inserts(body: vector<ir::Node>, vectors: vector<ir::Node>, ids: FollowIds, index: integer) -> boolean {
@@ -1363,7 +1360,7 @@ fn scan_removes_inserts(node: ir::Node, vectors: vector<ir::Node>, ids: FollowId
   }
 }
 
-// port: walk_follow.rs fn clears — does `body` clear the walked vector?  A reverse walk then
+// Does `body` clear the walked vector?  A reverse walk then
 // keeps `gone`, which the clear sets: no element is left for `x#remove`.
 fn clears(body: vector<ir::Node>, vectors: vector<ir::Node>, ids: FollowIds) -> boolean {
   for s in body {
@@ -1388,7 +1385,7 @@ fn node_clears(node: ir::Node, vectors: vector<ir::Node>, ids: FollowIds) -> boo
   false
 }
 
-// port: walk_follow.rs fn own_removal_may_repeat — can the walk's own removal `x#remove` run
+// Can the walk's own removal `x#remove` run
 // twice in one pass: it is written twice, or once inside a loop of the body?  The plain step
 // steps the index back at each, so only the walk that knows its element is gone answers the
 // second (OWN_NEXT, OWN_DOWN).
@@ -1702,7 +1699,7 @@ fn compute_loop_views(
   }
 }
 
-// port: walk_follow.rs fn index_fixup — `if k < 0 { if k + len + bias < p { t ± 1 } } else if
+// `if k < 0 { if k + len + bias < p { t ± 1 } } else if
 // k < p (or <=) { t ± 1 }`: the position `k` names, against the length after the move, compared
 // with `place` and moving `target` (`(i, i)` for the index, `(n, n)` or `(n, i)` for a forward
 // walk's cursor).
@@ -1729,7 +1726,7 @@ fn index_fixup(k: integer, vector_node: ir::Node, bias: integer, before_op: inte
   )
 }
 
-// port: walk_follow.rs fn own_place_gone — `if (k < 0 ? k + len + 1 : k) == at { at = null }`:
+// `if (k < 0 ? k + len + 1 : k) == at { at = null }`:
 // the removal took the walked vector out of its holder (`len` is the length after it).
 fn own_place_gone(k: integer, vector_node: ir::Node, index_var: integer, ids: FollowIds) -> ir::Node {
   el_ir::v_if(
@@ -1739,7 +1736,7 @@ fn own_place_gone(k: integer, vector_node: ir::Node, index_var: integer, ids: Fo
   )
 }
 
-// port: walk_follow.rs fn removal_fixup — the fix-up beside a removal at `k` of the walked
+// The fix-up beside a removal at `k` of the walked
 // vector, run where it removed: the index, and what the walk keeps beside it (OWN_*), move
 // where the removal lay before them.
 fn removal_fixup(k: integer, vector_node: ir::Node, index_var: integer, own_kind: integer, own_var: integer, ids: FollowIds) -> ir::Node {

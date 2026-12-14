@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/call.rs` (plus `native_answer` / `par_row` / `holder_root` from
-// `eval.rs`) transcribed: free ops, `OpDatabase`, `OpSetDbRef`, `OpCopyRecord`, `OpDropFnRef`,
+// @PLN237 — what the store records make of a call (with `native_answer`, `par_row` and
+// `holder_root`): free ops, `OpDatabase`, `OpSetDbRef`, `OpCopyRecord`, `OpDropFnRef`,
 // native & summary answers, and `&` parameter write-backs.  Part of the scope and
 // dependency/lifetime tracker (`@I60`).
 
@@ -538,7 +538,7 @@ pub struct PreCallRes {
   pub st: State,
 }
 
-// Handles everything in `Run::call` BEFORE argument evaluation (`call.rs:553..975`).
+// Handles everything in `Run::call` BEFORE argument evaluation.
 #long "inherited"
 pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, st_in: State) -> PreCallRes {
   st = clone_state(st_in);
@@ -1031,7 +1031,7 @@ fn returned_has_heap_dep(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: call.rs fn stale_identity — loft#2889, `@FR-L-CapOwn`: an identity test (`OpEqRef`,
+// loft#2889, `@FR-L-CapOwn`: an identity test (`OpEqRef`,
 // `OpNeRef`) of a record local a callee may have released by writing its fn field again.
 pub fn stale_identity(r: Run, s: State, nm: text, args: vector<ir::Node>) {
   if len(s.stale_records) == 0 || (nm != "OpEqRef" && nm != "OpNeRef") || env_on("LOFT_RECORDS_NO_STALE_IDENTITY") {
@@ -1046,7 +1046,7 @@ pub fn stale_identity(r: Run, s: State, nm: text, args: vector<ir::Node>) {
   }
 }
 
-// port: call.rs fn call_field_rewrites — loft#2885, `@FR-L-CapOwn` at the call: a callee that
+// loft#2885, `@FR-L-CapOwn` at the call: a callee that
 // writes a fn field of its struct parameter `i` again releases the record that field held by its
 // cascade.  A record this frame built in a field of the struct it passes there ends with it, and
 // so does every store that record took over.
@@ -1105,7 +1105,7 @@ fn call_field_rewrites(r: Run, s: State, d: integer, args: vector<ir::Node>) {
   }
 }
 
-// port: data.rs fn base_var — the variable an accessor chain is rooted at, -1 for none.
+// The variable an accessor chain is rooted at, -1 for none.
 fn node_base_var(n: ir::Node) -> integer {
   match binds::unspan_node(n) {
     NdVar { n: v } => v,
@@ -1114,7 +1114,7 @@ fn node_base_var(n: ir::Node) -> integer {
   }
 }
 
-// port: call.rs fn rewrites_fn_field — loft#2885: does callee `d` write a fn field of its
+// loft#2885: does callee `d` write a fn field of its
 // parameter `i` again, directly or through a call it passes the parameter to?  The write binds
 // the record the field held as `___oldrec_N` before its cascade releases it.
 fn rewrites_fn_field(b: ir::Bundle, d: integer, i: integer, depth: integer) -> boolean {
@@ -1238,7 +1238,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
   }
 }
 
-// Handles everything in `Run::call` AFTER argument evaluation (`call.rs:1014..1811`).
+// Handles everything in `Run::call` AFTER argument evaluation.
 #long "inherited"
 pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>, vals: vector<Val>, s_in: State) -> StepOut {
   s = clone_state(s_in);
@@ -1857,7 +1857,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   StepOut { st: s, val: val }
 }
 
-// port: ends.rs fn held_by_answer — `@FR-L-CapOwn` at a call whose callee answers a store
+// `@FR-L-CapOwn` at a call whose callee answers a store
 // holding one it made (`holds`): that held store is minted here, in a slot of each store the
 // answer names, so the answer's cascade ends it and a free of the answer without one leaves it
 // lost (loft#2873).  `LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.

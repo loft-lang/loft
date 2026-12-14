@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/exp_pow.rs` transcribed (`@FR-R-ExpPow`): `pow(E, x)` is `exp(x)`.  Folded, for
+// @PLN91 — `@FR-R-ExpPow`: `pow(E, x)` is `exp(x)`.  Folded, for
 // `float` and `single`: the operator `OpPowFloat(E, x)` and the stdlib call `pow(E, x)`, where
 // `E` is the constant `OpMathEFloat()` (cast to `single` for the single form) or a literal with
 // exactly its bits.  The result is `OpMathFuncFloat(10, x)` / `OpMathFuncSingle(10, x)`.
@@ -72,7 +72,7 @@ fn fold(ops: Ops, n: ir::Node, c: Count) -> ir::Node {
   ir_pass_tree::with_children(at, [for k in kids { fold(ops, k, c) }])
 }
 
-// port: exp_pow.rs fn rewrite_program — every `pow(E, x)` of the program folded into `exp(x)`.
+// Every `pow(E, x)` of the program folded into `exp(x)`.
 pub fn rewrite_program(b: ir::Bundle) {
   if (env_variable("LOFT_NO_EXP_POW") ?? "") != "" {
     return;

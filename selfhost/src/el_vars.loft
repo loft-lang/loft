@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// A function's variable table while it is elaborated (src/variables/mod.rs `Function`): the
+// A function's variable table while it is elaborated (the Rust `Function`): the
 // variables in creation order and the name each spelling currently means.  What the image
 // keeps of it is `ir::Function`; `Vars` adds the working state the parser asks while it reads
 // the body.  A variable's number is its index, as in the Rust table.
@@ -674,7 +674,7 @@ pub fn rebind_must_mint(v: Vars, nr: integer) -> boolean {
   t is TyReference || t is TyVector || t is TyHash || t is TySorted || t is TyIndex || t is TyRadix || t is TyTrie || (match t { TyEnum { is_ref } => is_ref, _ => false })
 }
 
-// C23-R7 (`NameKind` in src/variables/mod.rs): whose a name is — an identifier the program wrote,
+// C23-R7: whose a name is — an identifier the program wrote,
 // a label the compiler made, or a name whose kind this site does not carry yet (the debt that goes
 // to 0).  Most of this front end's sites are still `Spelled`, and most of those bind or read a
 // program's name, so a `Spelled` name lives in the program's table and is found in either.  The
@@ -1662,7 +1662,8 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
   add_variable(v, "_{name}_{n}", t, NameKind::Made)
 }
 
-// port: variables/mod.rs viewed_in_pass_one (`@FR-O-Borrow-Final`)
+// Did pass 1 see variable `nr` view another store: its deps unresolved there, or naming more
+// than itself (`@FR-O-Borrow-Final`)?
 pub fn viewed_in_pass_one(v: Vars, nr: integer) -> boolean {
   if nr < 0 || nr >= len(v.vars) {
     return false;
@@ -1762,7 +1763,8 @@ pub fn add_join_owners(v: Vars, tmp: integer, owners: vector<integer>) {
   }
 }
 
-// port: variables/mod.rs adopt_remint_deps (`@FR-O-Borrow-Final`)
+// A variable minted again under the name `full` takes type `t` where only its deps differ, so it
+// keeps pass 2's borrows (`@FR-O-Borrow-Final`).
 pub fn adopt_remint_deps(v: Vars, full: text, t: ir::TypeT, kind: NameKind = NameKind::Spelled) {
   e = find(v, full, kind);
   if e >= 0 && !is_unknown(t) && tp(v, e) != t && el_types::without_deps(tp(v, e)) == el_types::without_deps(t) {

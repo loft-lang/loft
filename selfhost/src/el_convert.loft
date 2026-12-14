@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I58 — Parser (two-pass recursive descent to IR): the second pass's conversions.
 //
-// Conversions (src/parser/convert.rs `Parser::convert` and `cast`, store_check.rs): a value of
+// Conversions (`Parser::convert` and `cast`, and the store checks): a value of
 // one type made a value of another — the implicit `τ ⤳ σ` (`@FR-C-Num`, `@FR-C-Int`) and the
 // explicit `as`.  Each answers the converted code, or null for a pair the elaboration does not
 // carry yet; the caller refuses that by name.
@@ -297,7 +297,7 @@ pub fn plain_scalar(t: ir::TypeT) -> boolean {
 // `@FR-C-Int`), a `Never` anywhere, and the first `OpConv` whose parameter and result are the pair
 // (`Data::converts_with`).  A narrowing integer store is the author's to write as a cast (null
 // unless a constant provably fits); `explicit` is the `as` that does so.
-// `operators.rs`'s `int_literal`: an `i32` literal where the value fits, else an `i64` one.
+// An `i32` literal where the value fits, else an `i64` one.
 fn int_literal(n: integer) -> ir::Node {
   if n >= -2147483648 && n <= 2147483647 { ir::NdInt { n: n } } else { ir::NdLong { n: n } }
 }
@@ -789,8 +789,7 @@ pub fn sentinel_value(t: ir::TypeT) -> boolean {
   plain_scalar(t) || t is TyText
 }
 
-// port: store_check.rs implicit_checked_narrow (`@FR-I-Narrow`, completed by DN4 `(N-Cast?)`) —
-// a value narrowing into a NULLABLE narrow slot takes the checked cast (`dn4_cast`: the value if
+// `@FR-I-Narrow`, completed by DN4 `(N-Cast?)`: a value narrowing into a NULLABLE narrow slot takes the checked cast (`dn4_cast`: the value if
 // it fits, else the null) in place of a refusal; a non-nullable narrow slot is still refused.
 // Null where it does not apply.  The test is the implicit-STORE one (`narrowing_store`), not
 // range containment, so `i32?` is a nullable narrow slot as every other width is
@@ -892,7 +891,8 @@ fn retype_null_leaves(code: ir::Node, nl: ir::Node, should: ir::TypeT) -> ir::No
   }
 }
 
-// port: convert.rs convert_null_leaves (`@FR-N-Intro`, `@FR-C-Never`)
+// The null leaves of a `null`-typed control-flow value (an `if`'s arms, a block's last
+// operator) retyped to `should` in place (`@FR-N-Intro`, `@FR-C-Never`); null when it has none.
 pub fn convert_null_leaves(e: el::El, code: ir::Node, nl: ir::Node, should: ir::TypeT) -> ir::Node? {
   if null_leaves_count(e, code) <= 0 {
     return null;
@@ -999,13 +999,13 @@ fn nstore_asked(e: el::El, should: ir::TypeT) -> boolean {
   !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == ""
 }
 
-// port: store_check.rs nstore_narrow — the width half of `@FR-N-Store`'s warn/error split: a
+// The width half of `@FR-N-Store`'s warn/error split: a
 // narrow integer slot spends its whole width on values and has no null to hold.
 pub fn nstore_narrow(tp: ir::TypeT) -> boolean {
   match tp { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || (nsp.forced_size != 0 && nsp.forced_size < 8), _ => false }
 }
 
-// port: store_check.rs nstore_unwrap_report — `@FR-N-Store`'s `τ?` half, asked at the one
+// `@FR-N-Store`'s `τ?` half, asked at the one
 // junction every `τ? ⤳ τ` peel passes (@PLN153 phase 3): a nullable value into a non-null slot warns (the store proceeds and the slot holds null), and into a narrow
 // integer width, which has no bit pattern left for null, is refused.  Answers whether it was.
 // A declared `x: τ` is a commitment (`@FR-N-Decl`): this split is where its promise is kept.
@@ -1038,7 +1038,7 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
   false
 }
 
-// port: store_check.rs nstore_null_report — `@FR-N-Store`'s bare-`null` half: a full-width
+// `@FR-N-Store`'s bare-`null` half: a full-width
 // scalar or a heap slot holds the null and warns; a narrow integer width is refused.  The heap
 // half is `@FR-N-Opt`, written for every `τ`: a reference, a collection or an enum warns as a
 // scalar does, and never escalates.
@@ -1072,7 +1072,7 @@ fn tuple_members(e: el::El, tp: ir::TypeT) -> vector<ir::TypeT> {
   if absent { [for m in members { if (m is TyOptional) { m } else { ir::TyOptional { inner: m } } }] } else { members }
 }
 
-// port: store_check.rs n_store_violation — `@FR-N-Store` for a store that does not reach
+// `@FR-N-Store` for a store that does not reach
 // `convert_store`: a tuple member by member, a `τ?` value, a bare `null`.  Answers whether the
 // store was refused.
 pub fn n_store_violation(e: el::El, value_tp: ir::TypeT, target_tp: ir::TypeT, what: text, at: integer) -> boolean {
@@ -1097,7 +1097,7 @@ pub fn n_store_violation(e: el::El, value_tp: ir::TypeT, target_tp: ir::TypeT, w
   }
 }
 
-// port: fields.rs reads_a_collection_element — the value is an element read out of a
+// The value is an element read out of a
 // collection, or a field read down from one.
 fn reads_a_collection_element(e: el::El, code: ir::Node) -> boolean {
   match el_ir::unspan(code) {
@@ -1116,7 +1116,7 @@ fn is_a_lookup(e: el::El, code: ir::Node) -> boolean {
   lookup_kind(e, el_ir::unspan(code)) >= 0
 }
 
-// port: store_check.rs lookup_kind — a place that may be missing: 1 for a keyed lookup
+// A place that may be missing: 1 for a keyed lookup
 // (`h[k]`, `OpGetRecord`) or a field read off one, 0 for an element by index, -1 for anything
 // else.
 fn lookup_kind(e: el::El, leaf: ir::Node) -> integer {
@@ -1161,14 +1161,14 @@ fn calls_a_keyed_get(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
-// port: store_check.rs may_declare_nullable — a slot the author can declare `τ?`: not a
+// A slot the author can declare `τ?`: not a
 // parameter, which is the called function's; not the yielded value, whose `iterator<τ?>` is
 // refused (`@FR-G-Yield`); not a tuple, whose `(…)?` is refused (`@FR-T-Absent`).
 fn may_declare_nullable(what: text, nm: text) -> boolean {
   !what.starts_with("parameter") && what != "the yielded value" && !nm.starts_with("(")
 }
 
-// port: store_check.rs null_cure — what to write instead of storing the `τ?` value `code`,
+// What to write instead of storing the `τ?` value `code`,
 // chosen by where its null comes from, so the cure names the construction that says more and
 // never leads with `?` (WARNING_FIXES.md); "" for a value whose source this cannot tell.  `place`:
 // the value goes to a `&` parameter, which takes a place, so neither `!` nor `??` is named.
@@ -1181,7 +1181,7 @@ pub fn null_cure(e: el::El, vars: el_vars::Vars, code: ir::Node, what: text, nm:
   leaf_cure(e, vars, code, declare, place)
 }
 
-// port: store_check.rs has_null_arm — a value position that answers `null`, bare or as the
+// A value position that answers `null`, bare or as the
 // null conversion a typed arm makes of it.
 fn has_null_arm(e: el::El, v: ir::Node) -> boolean {
   match el_ir::unspan(v) {
@@ -1199,7 +1199,7 @@ fn has_null_arm(e: el::El, v: ir::Node) -> boolean {
   }
 }
 
-// port: store_check.rs leaf_cure — the first value position of `code` (an `if`'s arms, a
+// The first value position of `code` (an `if`'s arms, a
 // block's tail) whose source can be told; an operator answers its first nullable operand's.
 fn leaf_cure(e: el::El, vars: el_vars::Vars, code: ir::Node, declare: text, place: boolean) -> text {
   leaf = el_ir::unspan(code);
@@ -1242,7 +1242,7 @@ fn leaf_cure(e: el::El, vars: el_vars::Vars, code: ir::Node, declare: text, plac
   ""
 }
 
-// port: store_check.rs leaf_text — the cure for one value position that is not an `if` or a
+// The cure for one value position that is not an `if` or a
 // block.
 fn leaf_text(e: el::El, vars: el_vars::Vars, leaf: ir::Node, declare: text, place: boolean) -> text {
   lk = lookup_kind(e, leaf);
@@ -1302,7 +1302,7 @@ fn nullable_local(vars: el_vars::Vars, n: ir::Node) -> integer {
   -1
 }
 
-// port: store_check.rs local_cure — where the local BECAME nullable is the place to change (its
+// Where the local BECAME nullable is the place to change (its
 // declaration, the line that gave it a nullable value), else a guard here.
 fn local_cure(e: el::El, vars: el_vars::Vars, v: integer, leaf: ir::Node, declare: text) -> text {
   name = el_vars::written_name_of(vars, v);
@@ -1342,7 +1342,7 @@ fn each_value_is_a_lookup(e: el::El, code: ir::Node) -> boolean {
   }
 }
 
-// port: store_check.rs returns_a_place_that_may_be_missing — `@FR-B-RefType-Return`, @C182:
+// `@FR-B-RefType-Return`, @C182:
 // a `-> &τ` body whose every value is a lookup returns a place that a miss leaves out, not a
 // `τ?` value, so `@FR-N-Store` does not ask it.
 pub fn returns_a_place_that_may_be_missing(e: el::El, code: ir::Node) -> boolean {
@@ -1729,8 +1729,7 @@ pub fn convert_admitting(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir
   convert_store(e, vars, code, src, should, quiet: true)
 }
 
-// `@FR-I-Keep` — a cursor arriving where its type is asked to keep more than it does
-// (`src/parser/convert.rs:1068-1132`).
+// `@FR-I-Keep` — a cursor arriving where its type is asked to keep more than it does.
 pub fn convert_cursor_keeps(e: el::El, code: ir::Node, is_type: ir::TypeT, should: ir::TypeT) -> ir::Node {
   have = match el_types::base(el_types::peel_link(is_type)) {
     TyIterator { keeps: hk } => hk,
