@@ -6,7 +6,7 @@
 //!
 //! The parser spells every such argument (`f(w, w.rs[0].name)`) as a copy into a work text
 //! (`Parser::copy_store_text_args`), because a callee that grows the store the text was read
-//! from would leave the parameter reading moved bytes (loft#2203).  Once the whole program is
+//! from would leave the parameter reading moved bytes.  Once the whole program is
 //! parsed, a call that cannot write any store — not its callee at any depth, not one of its
 //! arguments — cannot move the bytes either, and the copy is dropped: the argument is the
 //! view again, as fast as before.  [`writes_store`] is the judge, and it answers yes for a

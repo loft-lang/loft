@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks.
 // @PLN91 — `src/opt/arg_copy.rs` transcribed (`@FR-F-ParamText`): a store-viewing `text` argument
 // is copied only where the call can move it.  The parser spells every such argument as a copy
 // into a work text; a call that cannot write any store — not its callee at any depth, not one of
