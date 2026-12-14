@@ -539,7 +539,9 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// declarations.  The programs of `probes/ids`: `y`'s tuples are made by the reader, `x`
 /// names types `y` names too, and `p3`'s callers take the work buffers `w`'s header declares
 /// (`@FR-R-WorkBuffer`): Phase B hands them out and promotes them onward as it does `w`'s
-/// parsed.
+/// parsed.  In `p4` the `n`/`p` cycle is parsed, and so is `m`, which `n` uses and which uses
+/// `n` back: a placed file uses placed files only, and each file keeps one source on both
+/// passes.
 /// @falsified-at: e55a6255e2 — by hand: `headers::place` leaving a tuple stub's mark unpatched
 /// → `p2.loft` fails (`y`'s tuple types name no definition).
 /// @falsified-at: e09a894172 — by hand: `seed_placed_work_buffers` not seeding → `p3.loft`
@@ -549,10 +551,11 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join("doc/claude/plans/249-per-file-compile/probes/ids");
-    for (program, libs) in [
-        ("p1.loft", &["x"][..]),
-        ("p2.loft", &["x", "y"][..]),
-        ("p3.loft", &["w"][..]),
+    for (program, libs, parsed) in [
+        ("p1.loft", &["x"][..], &[][..]),
+        ("p2.loft", &["x", "y"][..], &[][..]),
+        ("p3.loft", &["w"][..], &[][..]),
+        ("p4.loft", &[][..], &["n", "p", "m"][..]),
     ] {
         let headers =
             std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));
@@ -582,10 +585,17 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
                 "{program}: {lib} was not placed from its header:\n{written}\n{err}"
             );
         }
+        for lib in parsed {
+            assert!(
+                err.lines()
+                    .any(|l| l.starts_with(&format!("[headers] {lib} parsed:"))),
+                "{program}: {lib} was not parsed:\n{written}\n{err}"
+            );
+        }
         let checked: Vec<&str> = err.lines().filter(|l| l.starts_with("header ")).collect();
         assert_eq!(
             checked.len(),
-            libs.len() + 1,
+            libs.len() + parsed.len() + 1,
             "{program}: files checked:\n{err}"
         );
         for line in checked {

@@ -789,7 +789,7 @@ impl Parser {
         let cur = self.lexer.pos().file.to_string();
         let into = self.data.source;
         self.todo_files.push((cur, into));
-        self.data.use_add(&key);
+        self.use_add_file(&key, f);
         if bare_use {
             self.data.record_bare_use(into, module, self.data.source);
         }
@@ -938,8 +938,30 @@ impl Parser {
     #[allow(clippy::unused_self)] // a header is an image: without `mmap` nothing is placed
     pub(super) fn place_at(&mut self, _id: &str, _f: &str) {}
 
+    /// Load library `id` from file `f` as a parse does (`Data::use_add`): on the second
+    /// pass at the number the first gave `f`.  The two passes can reach one file under two
+    /// names (a package's own `use opt_length` and an outside `use loft_opt::opt_length`, or a
+    /// name a placed file's header binds first), and a second number would make every
+    /// definition of the file a second time (the H5 cross-pass check).
+    pub(super) fn use_add_file(&mut self, id: &str, f: &str) {
+        let at = if self.first_pass {
+            None
+        } else {
+            self.file_sources
+                .get(&crate::file_access::plain_canonical_str(f))
+                .copied()
+        };
+        self.data.use_add_as(id, at);
+    }
+
     pub(super) fn record_use_path(&mut self, id: &str, f: &str) {
         let canonical = crate::file_access::plain_canonical_str(f);
+        if self.first_pass {
+            let source = self.data.get_source(id);
+            if source != u16::MAX {
+                self.file_sources.entry(canonical.clone()).or_insert(source);
+            }
+        }
         if self.headers_dir.is_some() && std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
             eprintln!(
                 "[headers] {id} loaded on pass {}: {}",

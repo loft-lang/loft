@@ -8101,21 +8101,29 @@ impl Data {
     }
 
     pub fn use_add(&mut self, short: &str) {
+        self.use_add_as(short, None);
+    }
+
+    /// [`Data::use_add`], numbering the library `at` when given: the number the first pass
+    /// gave the file it is read from (`Parser::use_add_file`), so a file keeps one source on
+    /// both passes whatever name reached it.
+    pub fn use_add_as(&mut self, short: &str, at: Option<u16>) {
         // @PLN22 Phase 2 — source 0 = stdlib prelude, source 1 = the main program
         // (MAIN_SOURCE, reserved so a user def can shadow a prelude name without a
         // `(name, source)` collision); imported libraries number up from 2.
         // `use_names` holds std + the libs (never the main file), so `len() + 1`
         // is the next free source after the reserved main slot.
-        // @PLN249 B4 — a library the first pass numbered keeps its number on the second: with
-        // libraries placed from headers kept bound across the passes (`preload_use`), the
-        // second pass reaches a parsed library with more names bound than the first did.
-        let n = self
-            .source_labels
-            .iter()
-            .filter(|(s, l)| l.as_str() == short && !self.use_names.values().any(|v| v == *s))
-            .map(|(s, _)| *s)
-            .min()
-            .unwrap_or(self.use_names.len() as u16 + 1);
+        let n = at.unwrap_or_else(|| {
+            // The next number no library holds: a name the first pass never loaded
+            // (`opt_length` beside its package's `loft_opt::opt_length`) must not take a
+            // number the first pass gave another library, whose definitions would then
+            // be made a second time.
+            let mut n = self.use_names.len() as u16 + 1;
+            while self.source_labels.contains_key(&n) {
+                n += 1;
+            }
+            n
+        });
         self.use_names.insert(short.to_string(), n);
         self.source_labels
             .entry(n)

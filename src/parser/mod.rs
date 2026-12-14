@@ -964,6 +964,9 @@ pub struct Parser {
     /// @PLN249 — the files placed from their headers (canonical paths): a file placed must
     /// use placed files only (`place_file`).
     placed_files: std::collections::HashSet<String>,
+    /// The source the first pass gave each file it loaded (canonical path): the second pass
+    /// loads the file at the same number (`use_add_file`).
+    file_sources: std::collections::HashMap<String, u16>,
     /// loft#968 — packages already reported as resolved-but-undeclared, so one `use`
     /// speaks once.  Deliberately NOT carried by [`Self::seed_from`]: it is a parse-time
     /// side map driving a diagnostic the base parse has already emitted.  Gated with its
@@ -2740,6 +2743,7 @@ impl Parser {
             pkg_dep_cache: std::collections::HashMap::new(),
             use_paths: std::collections::HashMap::new(),
             placed_files: std::collections::HashSet::new(),
+            file_sources: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             undeclared_reported: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
@@ -3576,7 +3580,7 @@ impl Parser {
                     if f_exists {
                         let cur = &self.lexer.pos().file;
                         self.todo_files.push((cur.to_string(), self.data.source));
-                        self.data.use_add(&id);
+                        self.use_add_file(&id, &f);
                         self.record_use_path(&id, &f);
                         // @PLN22 Phase 3 — register the library alias now that the lib's
                         // source exists (use_add set self.data.source to it).  The
@@ -3645,7 +3649,7 @@ impl Parser {
                 if file_exists(&f) && !self.data.use_exists(&dep_id) {
                     let cur = &self.lexer.pos().file;
                     self.todo_files.push((cur.to_string(), self.data.source));
-                    self.data.use_add(&dep_id);
+                    self.use_add_file(&dep_id, &f);
                     self.record_use_path(&dep_id, &f);
                     self.switch_to_dep(&f);
                 }
@@ -3872,7 +3876,7 @@ impl Parser {
                 // The definitions are already present, so skipping is not a
                 // work-around: the load has nothing left to do.
                 if self.is_current_source(&f) {
-                    self.data.use_add(&n);
+                    self.use_add_file(&n, &f);
                     self.record_use_path(&n, &f);
                     continue;
                 }
@@ -3888,7 +3892,7 @@ impl Parser {
                 }
                 let cur = self.lexer.pos().file.to_string();
                 self.todo_files.push((cur, self.data.source));
-                self.data.use_add(&name);
+                self.use_add_file(&name, &f);
                 self.record_use_path(&name, &f);
                 self.switch_to_dep(&f);
             }
