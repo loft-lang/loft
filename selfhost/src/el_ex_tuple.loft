@@ -76,6 +76,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       vars.expect_node = n;
       vars.expect = want_elems[n#index]!;
     }
+    // A member's declared `fn(…)` type is the expected type a `|x|` member reads its parameter
+    // types from (LOFT_LITERALS.md § Closures).
     if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyFunction && e.p.nodes[n] is SLambda {
       vars.lambda_node = n;
       vars.lambda_hint = el_types::base(want_elems[n#index]!);
@@ -124,7 +126,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       continue;
     }
     // A struct literal member is the record it builds in a work ref of its own; the member is
-    // typed as the bare record (`@FR-T-Cons` names no store).
+    // typed as the bare record, its built-in-place marker peeled (`@FR-T-Cons` names no store;
+    // loft#943).
     if (struct_literal_def(e, n) >= 0 || el_ex_literal::variant_literal(e, n)) && el_types::unrewritten(x.tp) is TyReference {
       items += [x.code];
       tps += [el_types::without_deps(el_types::unrewritten(x.tp))];
@@ -321,6 +324,9 @@ fn tuple_member_fn_local(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 }
 
 // port: vectors.rs tuple_member_owned_copy (Type::Text leg)
+// A text member that borrows a place, or a `??` answered through its statement temporary
+// (freed when the statement ends — loft#1740), or a branch, is written into a work text the
+// member then borrows.
 pub fn text_member_owned_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   if e.first_pass || !(el_types::base(x.tp) is TyText) {
     return x;
@@ -807,7 +813,8 @@ pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::N
       if len([for it in elems if !is_scalar(el_types::base(it)) { it }]) == 0 {
         return ex(m, t);
       }
-      // The hold borrows its source (`@FR-O-Borrow`): every member typed as borrowing `base` alone.
+      // The hold borrows its source (`@FR-O-Borrow`): every member typed as borrowing `base` alone,
+      // so `@FR-O-Derived` derives no free for it.
       held: vector<ir::TypeT> = [];
       for it in elems {
         held += [el_types::with_deps(it, [base])];
@@ -840,6 +847,9 @@ pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::N
 // `__ref_N` (`OpDatabase`, `OpReplaceKeyed`), a record copied into a fresh `__ref_p2_N`
 // (`OpDatabase`, `OpCopyRecord` in a "tuple_member_copy_fill" block), a vector into a `_tupcopy_N`
 // given a store of its own and filled with the local's elements; the member borrows that copy.
+// A record's backing is minted from the pass-2-only sequence (`work_ref_p2`): the shared one
+// re-finds a promoted return buffer of the same type, which made the member's store and the
+// buffer one variable (loft#1509).
 pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   is_opt = x.tp is TyOptional;
   xb = el_types::base(x.tp);
@@ -1620,6 +1630,9 @@ fn copy_source_in(e: el::El, ops: vector<ir::Node>) -> ir::Node? {
 }
 
 // port: vectors.rs tuple_member_copy_source
+// The heap local a member-copy block was built from: a tuple RETURN copies the member into its
+// record anyway, so the return path unwraps back to this source and the record's copy is the
+// only one (loft#1109).
 pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
   match el_ir::unspan(val) {
     NdBlock { block: b } => if b[0].name == "tuple_member_copy" || b[0].name == "tuple_member_move" || b[0].name == "yield_copy" {
@@ -1631,6 +1644,9 @@ pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
   }
 }
 
+// Can a compound member (an `if`, a block, a `??`) answer a NAMED place from one of its arms —
+// a declared local, a member of a tuple local, a projection?  Such a member is copied whole, as
+// a plain bind of the same spelling is (loft#2253).
 fn compound_answers_place(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolean {
   match el_ir::unspan(v) {
     NdVar { n: x } => x >= 0 && x < len(vars.vars) && !starts_with(el_vars::label(vars, x), "_"),

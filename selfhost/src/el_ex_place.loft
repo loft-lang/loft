@@ -574,7 +574,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   // A comprehension assigned to a vector FIELD (`t.es = [for x in t.es …]`): `parse_vector`
   // enters as `is_field` on both passes (minting its `skip_free` element temp), and on pass 2 a
-  // self-reading comprehension declines the field and builds into its own `_vec_N` buffer.
+  // self-reading comprehension declines the field and builds into its own `_vec_N` buffer: the
+  // field replace clears the field before the loop reads it (loft#1195).
   if op == "=" && el_types::base(p.tp) is TyVector && !(p.tp is TyOptional) && calls(e, el_ir::unspan(p.code), "OpGetField") && e.p.nodes[rhs] is SComprehension {
     cfplace = el_ir::unspan(p.code);
     cfholder = match cfplace { NdCall { args: cfa } => if len(cfa) == 3 { el_ir::unspan(cfa[0]!) } else { ir::NdNull }, _ => ir::NdNull };
@@ -2495,7 +2496,9 @@ pub fn record_def(t: ir::TypeT) -> integer {
 }
 
 // The struct a record place is of: a local's, a field's (`OpGetField`'s known type), an element's
-// (`OpGetVector` of a vector local); -1 for any other place.
+// (`OpGetVector` of a vector local); -1 for any other place.  A struct enum's field read, guarded
+// by its tag, is of the VARIANT that declares the field, never of the enum, which has no fields
+// (loft#977).
 pub fn record_place_def(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => record_place_def(e, vars, inner),
@@ -2649,7 +2652,8 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   }
   }
   // A literal appended to a collection the lambda CAPTURES (`c += [x]`, `h += K { … }`,
-  // `parse_append_vector` on a place that is no variable).
+  // `parse_append_vector` on a place that is no variable): built straight into the shared
+  // store through the capture's `OpGetDbRef(__closure, …)`, @PLN93's build-into-target.
   if v < 0 && op == "+=" && (e.p.nodes[rhs] is SVecLit || e.p.nodes[rhs] is SStructLit) && e.closure_var >= 0 && match e.p.nodes[target] { SName { member: tm } => tm == "", _ => false } {
     cap = el_ex_assign::expression(e, vars, target);
     is_dbref_cap = match el_ir::unspan(cap.code) { NdCall { def_nr: cd } => el::def(e, cd).name == "OpGetDbRef", _ => false };
@@ -2780,7 +2784,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
     // (A local that names no store yet takes `vector_db`'s guarded mint, tested by
     // `OpVectorIsNull`, its backing never freed — the local owns the store on both paths; one
-    // that names a store already takes `absent_append_mint`'s `OpRefIsNull`.)
+    // that names a store already takes `absent_append_mint`'s `OpRefIsNull`: a local shared with
+    // a closure holds a store whose slot says ABSENT, and the append builds in that slot — a
+    // fresh backing there would split the local off the closure's store, loft#1218.)
     fresh_local = len(el_types::deps(el_vars::tp(vars, v))) == 0;
     odb = el_vars::work_vec_db(vars, ir::TyReference { n: orows!.main_def, dep: [] });
     el_vars::release_guarded_backings(vars, v);
@@ -3010,7 +3016,8 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   if bin == "+" && lvt is TyVector && e.first_pass && el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // (`@FR-Op-Left`: a `&vector` source appends the vector it names — `o += w`.)
+  // (`@FR-Op-Left`: a `&vector` source appends the vector it names — `o += w` reads through
+  // the link, `@FR-B-Ref-Read`.)
   if bin == "+" && lvt is TyVector && el_types::peel_link(x.tp) is TyVector {
     elem = match lvt { TyVector { inner } => inner, _ => ir::TyVoid };
     xelem = match el_types::peel_link(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };

@@ -68,7 +68,8 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   if len(items) > 0 {
     // `unique_elm_var`: the element borrows what the record's place borrows — the local when
     // the place is one, nothing for a place inside it.  An inline ref that borrows nothing is
-    // nulled where it is first used (`parse_code`'s inline-ref preamble).
+    // nulled where it is first used (`parse_code`'s inline-ref preamble): an element never owns
+    // a store, though no container variable names its borrow (loft#664).
     dep: vector<integer> = if r is NdVar { [v] } else { [] };
     elm = el_vars::create_unique(vars, "elm", unique_elm_type(e, inner, 0, dep));
     if len(dep) == 0 {
@@ -500,6 +501,8 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       return null;
     }
   }
+  // A repeat (`[0; 3]`) copies within the FIELD's own vector, handed its handle: given the
+  // record it would append into the first vector field (loft#892).
   if rep_code != null && !e.first_pass && !keyed {
     rk = vk;
     match inner {

@@ -691,7 +691,8 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   // (`OpKeepRange`): carried for plain scalars.
   keep = el_ir::unspan(subj) == ir::NdVar { n: v } && scalar_elem && !vars.vars[v].argument;
   // (`vector_needs_db_at_bind`: a bind that STARTS the local's binding finds it holding nothing,
-  // whatever the first pass's dependency list — which names a later `s = other` — says.)
+  // whatever the first pass's dependency list — which names a later `s = other` — says, so the
+  // slice is not written into a store that does not exist, loft#2038.)
   starts = !vars.vars[v].argument && vars.bind_starts == v && !(el_vars::tp(vars, v) is TyRefVar);
   // A plain-scalar slice rebinding a local that holds its store already is cleared and copied
   // into that store (`slice_copy_form` without `needs_db`).
@@ -1152,7 +1153,8 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
 // The items of a literal appended to a keyed local (`parse_vector_inner` with `is_var`), or the
 // one record of a bare struct literal: each a
 // struct literal built as a record of the collection (`OpNewRecord(v, type, u16::MAX)`, its
-// fields, `OpFinishRecord`, which indexes it).  Any other item is refused by name.
+// fields, `OpFinishRecord`, which indexes it): built straight through the keyed store, with no
+// vector backing and no room pre-allocated (loft#703).  Any other item is refused by name.
 // A keyed FIELD of a local record (`box.data += R { … }`): `v` is the owner, `fd` its record
 // and `fnr` the field's number — each record made through the owner and the field's position,
 // `OpNewRecord(box, <Box>, 0)`, as Rust spells a field append; the element borrows the owner.
@@ -1300,7 +1302,9 @@ pub fn keyed_tail_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
 }
 
 // `parse_vector` under a keyed hint `ct`: the literal built as that collection in a `__kvb_N` of
-// its own — nulled, given its store, each item a record of it — and answered ("Vector").
+// its own — nulled, given its store, each item a record of it — and answered ("Vector").  A
+// keyed literal takes its destination's type, never `vector<E>` (loft#703).  The
+// keyed hint decides empty or not: `[…]` infers no keyed kind to override (loft#703).
 pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct_in: ir::TypeT) -> Ex? {
   ct = ct_in;
   // (`parse_vector` with the element known mints its temp even for an empty `[]`, `unique_elm_var`:
@@ -1649,8 +1653,9 @@ pub fn constant(i: ir::Node) -> boolean {
 
 // `Parser::boolean_operator`: both operands are truthiness positions (`convert_condition`, which
 // leaves a boolean as it is); `a && b` is `if a { b } else { false }` and `a || b` is
-// `if a { true } else { b }`, a `boolean?` right operand made definite by `== true`, the result a
-// boolean on both passes.  An operand of another type is refused by name.
+// `if a { true } else { b }`, a `boolean?` right operand made definite by `== true` (truthiness
+// coerces null to false, @C73), the result a boolean on both passes.  An operand of another type
+// is refused by name.
 pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: integer) -> Ex {
   a = el_ex_assign::expression(e, vars, l);
   // `@FR-N-Guard`: the right operand runs where the left one decided it — `a && b` where `a`
@@ -1658,7 +1663,8 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
   facts = el_ex_proof::assume_condition(e, vars, a.code, !is_or);
   b = el_ex_assign::expression(e, vars, r);
   forget_facts(vars, facts);
-  // `@FR-E-Truthy`: an operand of another type is its truth — absence alone is false (a vector
+  // `@FR-E-Truthy`: an operand of another type is its truth — absence alone is false, every
+  // other value true (`@FR-E-Truthy-1`) (a vector
   // by `OpNot(OpVectorIsNull)`, even a non-optional one; a record by its reference; a text by
   // `OpConvBoolFromText`).
   if !e.first_pass {
@@ -2052,7 +2058,9 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   }
   x = el_ex_assign::expression(e, vars, n!);
   // `!` of a nullable operand is the negation of its truth: a `boolean?` as it is, anything
-  // else first converted to a boolean (`OpConvBoolFromRef`, `OpConvBoolFromInt`, …).
+  // else first converted to a boolean (`OpConvBoolFromRef`, `OpConvBoolFromInt`, …) — on a
+  // non-boolean `!x` is a null test, not logical-not (@C69; LOFT.md § `!value` asymmetry, the
+  // any-type coercion of LOFT_OPERATORS.md § Type-conversion rules).
   // `!` of a text is the negation of its truth, present and non-empty (`OpConvBoolFromText`);
   // of a collection, of its being there (`OpVectorIsNull`, negated — the one test of both its
   // absences).  Nullable or not, the test is the same.
@@ -2243,7 +2251,9 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
 // element's store type) — into `dest` when the chain is bound to that local (the type rewritten
 // to borrow its store), else into a `_vec_N` an "Append Vector" block answers.  A first operand
 // that is a literal (built into the destination), a call (adopted), the destination itself (an
-// in-place grow), an element type with no rows and mixed element types are refused by name.
+// in-place grow), an element type with no rows and mixed element types are refused by name —
+// a concatenation copies element bytes, so converting them would be a silent narrowing
+// (`@FR-I-Narrow`).
 // A block that answers a vector in a store of its own: a slice's copy (`iter_vec`), a built
 // literal (`Vector`) or a comprehension's result — what Rust's `concat_may_adopt` adopts.
 fn fresh_vector_block(n: ir::Node) -> boolean {
@@ -2426,6 +2436,9 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     for p in rparts {
       adopt += [el::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, p.code, ir::NdInt { n: rec }])];
     }
+    // The destination is typed with the ADOPTED store's deps, so it names what it now owns and
+    // its own backing does not leak (@PLN85 cluster V); an operand that reads the destination
+    // keeps the destination's deps instead, never a scratch store it does not own (loft#2895).
     atp = if el_ir::reads_var(a.code, dest) { el_types::with_deps(vt, el_types::deps(el_vars::tp(vars, dest))) } else { el_types::base(a.tp) };
     return ex(ir::NdInsert { items: adopt }, ir::TyRewritten { inner: atp });
   }

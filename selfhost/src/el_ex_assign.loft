@@ -1078,7 +1078,8 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SCall { at, f, args } => el_ex_object::call_expression(e, vars, at, f, args),
     SString { parts } => {
       // (`@FR-F-Target`: a template whose expected type is a struct with a `lit` method builds
-      // that value, `interpolation_target`.)
+      // that value, `interpolation_target` — @PLN124.  The expected type is the one set at THIS
+      // node, so a hole, which is no position, never sees its template's (`@FR-F-Target-Pos`).)
       tg = if n == vars.expect_node { el_ex_format::interpolation_target(e, vars.expect) } else { -1 };
       if tg >= 0 && len(parts) >= 1 { el_ex_format::template_object(e, vars, parts, tg) } else { el_ex_format::string_expression(e, vars, parts) }
     },
@@ -3804,7 +3805,8 @@ fn target_root_name(e: el::El, n: integer) -> text {
 // The literal a bind's value chain starts with (`t = [..].map(f)`, `a = [10, 20][1]`) is built
 // as a receiver (`recv_literal`); one SUBSCRIPTED directly (`[..][i]`, `[..][a..b]`) is a known
 // receiver in Rust (`parse_vector`'s `subscripted`): no rename, so no inline mark
-// (`recv_subscripted`).
+// (`recv_subscripted`).  Either way the literal is not the value the bind receives, so it is
+// never built into the bound local (loft#1923).
 pub fn receiver_literal(e: el::El, vars: el_vars::Vars, rhs: integer) {
   root = rhs;
   parent = -1;
@@ -3843,7 +3845,9 @@ fn bound_rhs(code: ir::Node, dst: integer) -> ir::Node? {
 }
 
 // `origin_is_group_member` for a variant's field read (`OpGetField(subject, pos, …)`): the field
-// is one of two or more collections of the variant over the same record, one of them keyed.
+// is one of two or more collections of the variant over the same record, one of them keyed.  A
+// field in no group answers false: its payload binding is the spelling that stays right when the
+// binding is materialised (loft#1662).
 fn variant_group_member(e: el::El, vd: integer, read: ir::Node) -> boolean {
   pos = match el_ir::unspan(read) { NdCall { args: ra } => if len(ra) == 3 { match el_ir::unspan(ra[1]!) { NdInt { n: rp } => rp, _ => -1 } } else { -1 }, _ => -1 };
   if vd < 0 || pos < 0 {

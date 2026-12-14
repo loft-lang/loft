@@ -2250,6 +2250,7 @@ fn lambda(p: Syntax) -> integer? {
       add(p, SLambda { at: at, params: ps, ret: rt, ret_amp: ra, ret_const: rc, body: b, short: false, names: [] })
     },
     [OrOr, b: block] => add(p, SLambda { at: at, params: [], ret: null, body: b, short: true, names: [] }),
+    // A short lambda's parameters are bare names: no type annotation between the bars (@C62).
     [Pipe, (ns: ident)*(Comma), Pipe, b: block] =>
       add(p, SLambda { at: at, params: [], ret: null, body: b, short: true, names: texts(p, ns) }),
     _ => null
