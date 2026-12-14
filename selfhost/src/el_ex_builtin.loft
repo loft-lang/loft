@@ -15,7 +15,8 @@ use el_convert;
 use el_dispatch;
 use el_trace;
 use el_ex_assign;
-use el_ex_object;
+use el_ex_stmt;
+use el_ex_method;
 use el_ex_object::(CLEAR_KEYED_VIEW);
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
@@ -40,7 +41,7 @@ pub fn sorts_itself(types: vector<ir::TypeT>) -> boolean {
 pub fn rust_builds_in_place(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>) -> boolean {
   // (Inside a template the types are open: there the body keeps the call of the generic, as
   // Rust's does — try ddbe54a9e lost `keep<T>(v, f) { filter(v, f) }` refused this way.)
-  if len(types) == 0 || el_ex_object::open_types(e, types) {
+  if len(types) == 0 || el_ex_method::open_types(e, types) {
     return false;
   }
   recv = match types[0] ?? ir::TyVoid { TyRefVar { inner } => inner, _ => types[0]! };
@@ -117,12 +118,12 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
   // group unlinks the removed element from every keyed sibling before `OpRemoveVector`.
   if group_member(e, x.code) {
     coll = el_ir::unspan(x.code);
-    site = el_ex_object::keyed_field_site(e, vars, coll);
+    site = el_ex_stmt::keyed_field_site(e, vars, coll);
     if site == null {
       el::refuse(e, "a `remove` from a vector member of a linked collection group");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    members = el_ex_object::keyed_group_members(e, site!.tp, site!.off);
+    members = el_ex_stmt::keyed_group_members(e, site!.tp, site!.off);
     ops: vector<ir::Node> = [];
     idx_val = i.code;
     if !(el_ir::unspan(i.code) is NdVar || el_ir::unspan(i.code) is NdInt) {
@@ -139,7 +140,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
     ops += [el_ir::v_set(found, el::cl(e, "OpVectorRef", [coll, idx_val]))];
     for m in members {
       if m.off != site!.off {
-        ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
+        ops += [el::cl(e, "OpHashRemove", [el_ex_stmt::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
       }
     }
     ops += [el::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];
@@ -174,7 +175,7 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
     el::refuse(e, "the intrinsic `{kind}`");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  call_pos = el::pos_at(e, el_ex_object::after_paren(e, at));
+  call_pos = el::pos_at(e, el_ex_method::after_paren(e, at));
   list: vector<ir::Node> = [];
   types: vector<ir::TypeT> = [];
   for a in args {

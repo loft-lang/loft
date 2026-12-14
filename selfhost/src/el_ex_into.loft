@@ -27,6 +27,7 @@ use own;
 use el_expressions;
 use el_ex_assign;
 use el_ex_object;
+use el_ex_stmt;
 use el_ex_call;
 use el_ex_null;
 use el_ex_match;
@@ -1285,7 +1286,7 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
             if !in_group {
               list += [el::cl(e, "OpSetInt4", [r, kpos, ir::NdInt { n: 0 }])];
             }
-            gmembers = if in_group { el_ex_object::keyed_group_members(e, def.known_type, fp) } else { [] };
+            gmembers = if in_group { el_ex_stmt::keyed_group_members(e, def.known_type, fp) } else { [] };
             sole_group = len(gmembers) > 0 && len([for gm in gmembers if gm.off != fp && handed.contains(gm.off) { 1 }]) == 0;
             if sole_group {
               list += [el::cl(e, "OpFillKeyed", [r, kx.code, ir::NdInt { n: knr }, ir::NdInt { n: def.known_type + 32768 }, ir::NdInt { n: a }])];

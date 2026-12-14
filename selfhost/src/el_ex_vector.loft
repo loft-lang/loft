@@ -30,7 +30,7 @@ use el_ex_null;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_for;
-use el_ex_object;
+use el_ex_stmt;
 use el_ex_deliver;
 use narrow;
 use el_ex_into;
@@ -236,7 +236,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     if e.first_pass {
       return ex(code, ir::TyText { dep: el_types::deps(x.tp) });
     }
-    w = el_ex_object::null_transparent(e, vars, plain, btypes, ir::TyText { dep: [] }, code);
+    w = el_ex_stmt::null_transparent(e, vars, plain, btypes, ir::TyText { dep: [] }, code);
     return ex(w.code, ir::TyText { dep: el_types::deps(x.tp) });
   }
   // A slice borrows what the text it is cut from borrows: a field read's record, a local read

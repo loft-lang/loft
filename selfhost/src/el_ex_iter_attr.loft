@@ -20,6 +20,7 @@ use el_ex_place;
 use el_ex_vector;
 use el_ex_loop;
 use el_ex_walk;
+use el_ex_stmt;
 
 pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
 pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";
@@ -595,8 +596,8 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     }
     vfield = match vcu { NdCall { def_nr: vfd } => el::def(e, vfd).name == "OpGetField", _ => false };
     holds_gen = el_types::holds_generator(e, elem, []);
-    vsite: el_ex_object::FieldSite? = if vfield { el_ex_object::keyed_field_site(e, vars, vcu) } else { null };
-    vmembers = if vsite != null { el_ex_object::keyed_group_members(e, vsite!.tp, vsite!.off) } else { [] };
+    vsite: el_ex_stmt::FieldSite? = if vfield { el_ex_stmt::keyed_field_site(e, vars, vcu) } else { null };
+    vmembers = if vsite != null { el_ex_stmt::keyed_group_members(e, vsite!.tp, vsite!.off) } else { [] };
     step_v = if (at >= 0 || len(vmembers) >= 2) && (vfield || len(vmembers) >= 2 || (holds_gen && !(el_types::base(elem) is TyIterator))) {
       el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, if at >= 0 { at + 3 } else { 0 }))
     } else {
@@ -608,7 +609,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
       gops: vector<ir::Node> = [];
       for vm in vmembers {
         if vm.off != vsite!.off {
-          gops += [el::cl(e, "OpHashRemove", [el_ex_into::field_at_offset(vcu, vm.off, content: vm.content), ir::NdVar { n: step_v }, ir::NdInt { n: vm.content + el_ex_object::CLEAR_KEYED_VIEW }])];
+          gops += [el::cl(e, "OpHashRemove", [el_ex_into::field_at_offset(vcu, vm.off, content: vm.content), ir::NdVar { n: step_v }, ir::NdInt { n: vm.content + el_ex_stmt::CLEAR_KEYED_VIEW }])];
         }
       }
       vrem = ir::NdInsert { items: gops + [vrem] };
@@ -653,8 +654,8 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
       karg = if (kct is TyIndex) { kkn } else { el::def(e, krd).known_type };
       krem = el::cl(e, "OpRemove", [ir::NdVar { n: kst }, kcu, ir::NdInt { n: kon }, ir::NdInt { n: karg }]);
       kfield = match kcu { NdCall { def_nr: kfd } => el::def(e, kfd).name == "OpGetField", _ => false };
-      ksite: el_ex_object::FieldSite? = if kfield { el_ex_object::keyed_field_site(e, vars, kcu) } else { null };
-      kmembers = if ksite != null { el_ex_object::keyed_group_members(e, ksite!.tp, ksite!.off) } else { [] };
+      ksite: el_ex_stmt::FieldSite? = if kfield { el_ex_stmt::keyed_field_site(e, vars, kcu) } else { null };
+      kmembers = if ksite != null { el_ex_stmt::keyed_group_members(e, ksite!.tp, ksite!.off) } else { [] };
       step_rm = if (at >= 0 || len(kmembers) >= 2) && (kfield || len(kmembers) >= 2 || el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, [])) {
         el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, if at >= 0 { at + 3 } else { 0 }))
       } else {
@@ -664,7 +665,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
         kgops: vector<ir::Node> = [];
         for km in kmembers {
           if km.off != ksite!.off {
-            kgops += [el::cl(e, "OpHashRemove", [el_ex_into::field_at_offset(kcu, km.off, content: km.content), ir::NdVar { n: step_rm }, ir::NdInt { n: km.content + el_ex_object::CLEAR_KEYED_VIEW }])];
+            kgops += [el::cl(e, "OpHashRemove", [el_ex_into::field_at_offset(kcu, km.off, content: km.content), ir::NdVar { n: step_rm }, ir::NdInt { n: km.content + el_ex_stmt::CLEAR_KEYED_VIEW }])];
           }
         }
         krem = ir::NdInsert { items: kgops + [krem] };

@@ -24,6 +24,7 @@ use own;
 use el_expressions;
 use el_ex_assign;
 use el_ex_object;
+use el_ex_stmt;
 use el_ex_call;
 use el_ex_null;
 use el_ex_if;
@@ -1071,7 +1072,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         rem = if len(args) >= 2 && coll is NdVar {
           el::cl(e, "OpHashRemove", [coll, gr, db_tp])
         } else {
-          el_ex_object::keyed_field_remove(e, vars, coll, db_tp, gr, pt) ?? ir::NdNull
+          el_ex_stmt::keyed_field_remove(e, vars, coll, db_tp, gr, pt) ?? ir::NdNull
         };
         if !(rem is NdNull) {
           if !e.first_pass && el_types::holds_generator(e, pt, []) {
@@ -1741,8 +1742,8 @@ fn grouped_vector_elem(e: el::El, vars: el_vars::Vars, place: ir::Node) -> boole
       nm = el::def(e, def_nr).name;
       if (nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) >= 2 {
         coll = el_ir::unspan(args[0]!);
-        site = el_ex_object::keyed_field_site(e, vars, coll);
-        return site != null && len(el_ex_object::keyed_group_members(e, site!.tp, site!.off)) >= 2;
+        site = el_ex_stmt::keyed_field_site(e, vars, coll);
+        return site != null && len(el_ex_stmt::keyed_group_members(e, site!.tp, site!.off)) >= 2;
       }
       false
     },
@@ -1770,11 +1771,11 @@ fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: 
     return null;
   }
   coll = el_ir::unspan(args[0]!);
-  site = el_ex_object::keyed_field_site(e, vars, coll);
+  site = el_ex_stmt::keyed_field_site(e, vars, coll);
   if site == null {
     return null;
   }
-  members = el_ex_object::keyed_group_members(e, site!.tp, site!.off);
+  members = el_ex_stmt::keyed_group_members(e, site!.tp, site!.off);
   if len(members) < 2 {
     return null;
   }
@@ -1798,7 +1799,7 @@ fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: 
   ops += [el_ir::v_set(found, to)];
   for m in members {
     if m.off != site!.off {
-      ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }])];
+      ops += [el::cl(e, "OpHashRemove", [el_ex_stmt::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + el_ex_stmt::CLEAR_KEYED_VIEW }])];
     }
   }
   src_code = staged_place_source(e, vars, ir::NdVar { n: found }, val, rd, kt);

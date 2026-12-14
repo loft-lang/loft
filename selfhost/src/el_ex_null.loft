@@ -17,6 +17,7 @@ use el_dispatch;
 use el_trace;
 use el_ex_assign;
 use el_ex_object;
+use el_ex_method;
 use el_ex_call;
 use el_ex_literal;
 use el_compare;
@@ -1381,7 +1382,7 @@ fn operator_def(e: el::El, d: integer, form: text, lt: ir::TypeT, arity: integer
 pub fn step_of(e: el::El, vars: el_vars::Vars, at: integer, x: Ex) -> Ex {
   quiet = e.stepping;
   e.stepping = true;
-  r = el_ex_object::method_call_on(e, vars, at, x, -1, "next", []);
+  r = el_ex_method::method_call_on(e, vars, at, x, -1, "next", []);
   e.stepping = quiet;
   r
 }
