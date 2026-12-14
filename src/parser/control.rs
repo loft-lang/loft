@@ -13970,8 +13970,8 @@ impl Parser {
         // the only thing left to say about it is which attr the return borrows.
         // That is a FACT about the signature, not a placement choice — a promotion
         // rule that pre-empts it does not avoid a bad promotion, it deletes the
-        // borrow (loft#677: `fn add(o: Outer, …) -> Outer { o.tags += […];
-        // o.items += […]; o }` scored two child allocations under `o`, tripped the
+        // borrow @FR-O-Move says the return type records (`fn add(o: Outer, …) -> Outer {
+        // o.tags += […]; o.items += […]; o }` scored two child allocations under `o`, tripped the
         // reassignment skip below, and lost the `["o"]` dep — callers then read
         // the returned borrow as owned and freed the CALLER's store).
         if let Some(a) = self.data.def(self.context).attr_names.get(n) {
@@ -14005,7 +14005,7 @@ impl Parser {
         // `TextDep::SkipCaptured` since @PLN85 — one notion, and the ref ladder could not see
         // it, so `{ q.xs }` grew a hidden `q` buffer that the body then ignores.  The
         // interpreter hid that: `State::fn_return` releases any buffer the callee did not hand
-        // back (loft#1179), a runtime check that does not care what the deps claim.  `--native`
+        // back, a runtime check that does not care what the deps claim.  `--native`
         // reads the deps instead — `arm_frees_buf` frees an unfilled `__vc_hbuf` only when the
         // candidate's return deps do NOT name a hidden heap attr, and they do, because the
         // buffer exists — so it leaked one store per call (loft#1182).
@@ -15589,14 +15589,13 @@ impl Parser {
                         );
                     } else if let Some(param_deps) = self.borrowed_param_deps(&ls_own) {
                         // loft#1625 — the VECTOR twin of the keyed arm above, which is
-                        // loft#1140's defect one container kind over, which is loft#677's a
-                        // second time.  The filter above keeps only a call's work-ref, so a
+                        // loft#1140's defect one container kind over.  The filter above keeps only a call's work-ref, so a
                         // return that BORROWS a parameter (`return v[i]`) named no site ref
                         // and `ref_return` was never entered at all — `LOFT_TRACE_RETPROMO`
                         // printed no ENTER line for it, exactly as loft#1140's comment
-                        // describes.  So `(O-Move)`'s *"if the return borrows a parameter,
+                        // describes.  So @FR-O-Move's *"if the return borrows a parameter,
                         // the return type records it (`{Attr(param)}`)"* went unwritten,
-                        // `(O-Opaque)` read the empty list as *"the callee minted this"* —
+                        // @FR-O-Opaque read the empty list as *"the callee minted this"* —
                         // the one reading that licenses a free — and the caller released an
                         // element of its OWN container.  The bare-tail spelling of the same
                         // body records the borrow and is correct, so one callee had two

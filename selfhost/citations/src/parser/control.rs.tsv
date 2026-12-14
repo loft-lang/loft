@@ -1,4 +1,4 @@
-uncarried	139
+uncarried	130
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
@@ -31,3 +31,4 @@ registered	@FR-G-Done	the refusal of a valued return in a generator is ported in
 registered	@FR-I-Widen	the port owes it: the loft-in-loft holdout loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft shows it
 registered	@FR-G-Return	the valued \`return\` in a generator is refused in el_diag.loft (walk_fn_syn_diags); the bare \`return\` and the tail value the port owes: the loft-in-loft holdout loft-suite/rules/coroutines/G-Return/a-tail-value-at-any-shape-or-a-nested-return-is-refused.loft shows it	selfhost/src/el_diag.loft
 registered	@FR-B-OutOfLine	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-RefType-Return/2709-out-of-line-slot-place-return.loft shows it
+registered	loft#2690	the port owes it: the loft-in-loft holdout loft-suite/rules/ownership/O-Buffer/2690-a-tail-call-handed-the-local-it-reads-fills-its-own-buffer.loft shows it

@@ -3772,7 +3772,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // loft#1625 (`borrowed_param_deps` → `ref_return(…, MidReturn)`): an explicit `return` of a
     // `vector<T>?` borrowing visible parameters (`return v[i]`) records those parameter attributes
-    // on `returned` (`MergeAttr`) and leaves the return as it stands.
+    // on `returned` (`MergeAttr`, `@FR-O-Move`) and leaves the return as it stands: an empty list
+    // would read as a store the callee minted (`@FR-O-Opaque`), and the caller would free its own.
     if result is TyOptional && el_types::base(result) is TyVector && v.tp is TyOptional && el_types::base(v.tp) is TyVector && len(el_types::deps(v.tp)) > 0 {
       pdeps = el_types::deps(v.tp);
       all_vis = len([for pdv in pdeps if pdv < 0 || pdv >= len(vars.vars) || !vars.vars[pdv]!.argument || hidden_param(e, vars, pdv) { 1 }]) == 0;
