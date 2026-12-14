@@ -330,7 +330,7 @@ fn copy_bind_verdict(
 /// unrolled `for pf in fields(p)` re-establishes `pf` once per field, and the `is`-pattern
 /// subject bound from it dies inside its own arm long before the next one — yet the proxy
 /// stripped that subject's deps, which put an `OpFreeRef` in a scope where the declaration
-/// was not visible and stopped `tests/scripts/45-field-iter.loft` compiling under `--native`.
+/// was not visible and stopped the program compiling under `--native`.
 ///
 /// So a view is at risk only where a disturbance of its container can be reached WHILE THE
 /// VIEW IS STILL LIVE. A disturbance sitting in a block the view's own block has already
@@ -554,9 +554,9 @@ pub(super) struct ViewWalk<'a> {
     /// cannot say whether a view is inside: `vv[0]` and `vv[0][0]` both name `(vv, ANY_FIELD)`.
     /// A disturbance of a container at depth `k` ends the views deeper than `k` — a growth of
     /// `vv[0]` (k = 1) moves `vv[0][0]` and leaves `a = vv[0]`, which names the element slot,
-    /// re-reading the repointed handle (`(B-View-Depth)`).  A REBUILT field (`w.a = [..]`) is
+    /// re-reading the repointed handle (`@FR-B-View-Depth`).  A REBUILT field (`w.a = [..]`) is
     /// the same question at k = 0: it ends the views into its elements and spares the view of
-    /// the field itself (loft#2161).  A view with no entry is treated as the deepest.
+    /// the field itself.  A view with no entry is treated as the deepest.
     view_depth: HashMap<u16, u8>,
     /// The literal index of the element read nearest each open view's root, where it has one
     /// ([`crate::use_analysis::root_element_index`], composed through the views it follows).
@@ -1524,8 +1524,7 @@ impl ViewWalk<'_> {
         // field survives it — `(B-Disturb)`: an overwritten place stays — and
         // the views INTO its elements do not, because every element they named is gone.  Read
         // as an overwrite whole before, so `d = w.a[0]; w.a = [S{901}]` read the new vector's
-        // element and a write through `d` landed in it, and `w.a = f()` read the freed block
-        // (loft#2161).
+        // element and a write through `d` landed in it, and `w.a = f()` read the freed block.
         let mut rebuilt: Vec<((u16, u32), u8, Option<(u32, i32)>)> = Vec::new();
         stmt.walk(&mut |v| {
             let Value::Call(d, args) = v else { return };
@@ -1542,8 +1541,8 @@ impl ViewWalk<'_> {
             self.shake_deeper_through_views(place, depth, index, ViewCause::Reassigned, None);
         }
         // A whole record written into a place releases what the old value owned
-        // (`(B-Disturb)`'s fifth event): the views deeper than the place and inside the record
-        // end, the view OF the place survives (loft#2391).  A view's slot is the offset of its
+        // (`@FR-B-Disturb`'s fifth event): the views deeper than the place and inside the record
+        // end, the view OF the place survives.  A view's slot is the offset of its
         // own vector or child, anywhere in the written record, so each such slot is shaken.
         for w in overwritten_records(stmt, self.data, self.database) {
             for place in self.overwritten_slots(w.place, w.size) {
@@ -1663,7 +1662,7 @@ impl ViewWalk<'_> {
     fn disturb_reshaped_all(&mut self, stmt: &Value) {
         // A removal ends the views deeper than its container, as a growth does; at the root's
         // own depth through the keyed-literal filter, a container inside an element through the
-        // literal-index one (loft#2161).
+        // literal-index one.
         let mut whole: HashSet<(u16, u32)> = HashSet::default();
         let slot_self = slot_self_var(stmt, self.data, self.function)
             .filter(|&lv| {
@@ -1748,7 +1747,7 @@ impl ViewWalk<'_> {
     /// honoured as a whole ([`Self::leaf`]): a removal through a `&` argument
     /// ([`reshaped_via_call`]), a growth or removal through any argument
     /// ([`Self::disturb_via_calls`]), and a `&` argument the callee REASSIGNS
-    /// ([`reassigned_ref_params`] — the caller's store is released, loft#2358).
+    /// ([`reassigned_ref_params`] — the caller's store is released, `@FR-C-Ref`).
     fn disturb_callees(&mut self, stmt: &Value) {
         if let Some(removed) = self.cross_frame {
             for (container, callee) in reshaped_via_call(stmt, self.data, removed) {
@@ -1786,7 +1785,7 @@ impl ViewWalk<'_> {
     /// The callee's fact is [`DisturbedParams`]; [`compose_param_at`] maps it onto the
     /// argument this frame passed, DEPTH included: `grow(vv)` growing `p[0]` and `grow(vv[0])`
     /// growing `p` are both a container one element read below `vv`, which ends `vv[0][0]` and
-    /// leaves `a = vv[1]` aliasing, as `vv[0] += …` written here does (loft#2161).  The cause
+    /// leaves `a = vv[1]` aliasing, as `vv[0] += …` written here does.  The cause
     /// travels with it so the advice names the growth or the removal, and `via` names the
     /// callee so the report points at the call rather than at the container's own line.
     fn disturb_via_calls(&mut self, stmt: &Value) {
@@ -2398,7 +2397,7 @@ impl ViewWalk<'_> {
             // Through `base()`: a nullable `S?` view is the same storage behind a
             // nullability marker (@FR-L-Null), so it is at risk exactly as its dense twin is.
             //
-            // A COLLECTION-typed view is here too, because `(B-View-Depth)` makes an index
+            // A COLLECTION-typed view is here too, because `@FR-B-View-Depth` makes an index
             // read a view "whatever the element type" and the materialise arm now has a
             // collection case (loft#1377): the record path strips the container dep and lets
             // the BIND copy, which for a collection is decided at PARSE time and cannot hear
@@ -2478,7 +2477,7 @@ impl ViewWalk<'_> {
                     || keyed_payload_view(self.function, *v)
                     // A keyed `&` link (`a = &o.h`) is a view on the same terms as the vector
                     // one, and was never opened here, so reassigning `o` left it following the
-                    // NEW value where `(B-Ref-Reshape)` refuses the program (loft#1759).  The
+                    // NEW value where `@FR-B-Ref-Reshape` refuses the program.  The
                     // refusal reads `is_amp_container_link` too; the materialise does not copy
                     // it — it is not a `keyed_views` binding.
                     || (crate::parser::vectors::is_keyed(self.function.tp(*v))
@@ -2527,7 +2526,7 @@ impl ViewWalk<'_> {
                 // meets; a growth, removal or rebuild ends only the views deeper than the
                 // container ([`Self::view_depth`]), so a PLAIN whole-collection view off a loop
                 // variable (`for b in bv { c = b.vecf; b.vecf += [9] }`) keeps its alias and
-                // sees the growth, as `c = o.inner.v` and `a = vv[0]` do (loft#2161).
+                // sees the growth, as `c = o.inner.v` and `a = vv[0]` do.
                 // A `match` PAYLOAD binding (`_mv_<field>`) is the other reference TO a
                 // container: the parser routes a write through it to the payload's own field
                 // (`items += [x]` appends to `e.items`), so it re-reads that slot exactly as a
@@ -3149,7 +3148,7 @@ impl ViewWalk<'_> {
         // (`Reassigned` at depth 0) leaves the slot with nothing to point at.  Before, a view
         // at the container's own depth was shaken by the root-level events and spared by the
         // ones nobody collected, so `c = b.vecf; b.vecf += [9]` copied `c` while `c =
-        // o.inner.v; o.inner.v += [9]` kept it (loft#2161).
+        // o.inner.v; o.inner.v += [9]` kept it.
         // A tagged slot's null write (`Released`, asked at the slot's own depth) ends its view
         // too: the view holds the payload's address, which cannot re-read the absence.
         let min_depth = if matches!(cause, ViewCause::Reassigned | ViewCause::Released) {
@@ -3227,9 +3226,9 @@ impl ViewWalk<'_> {
         // A view a closure CAPTURED is used wherever that closure runs — after this statement,
         // after the function returns — and none of those reads is a statement of this walk.
         // So a shaken captured view is condemned at once: the binding is materialised at the
-        // bind and the closure holds its own copy, which is what `y = vs[1]` means (@C86).
-        // Waiting for a visible use left the closure reading the old block once a growth had
-        // moved it (loft#2245).
+        // bind and the closure holds its own copy, which is what `y = vs[1]` means (@C86):
+        // waiting for a visible use leaves the closure reading the old block once a growth
+        // has moved it.
         let captured: Vec<(u16, Disturbance)> = self
             .shaken
             .iter()
@@ -3462,7 +3461,7 @@ fn established_stores(
     // bit over the SAME storage, so `S?` establishes a store exactly as `S` does.  Asked bare,
     // a nullable local's reassignment established nothing, so a view into it was neither
     // materialised nor reported: `o: Q? = Q { … }; v = o.p; o = Q { … }; v.a` read a released
-    // record on both backends while its dense twin copied `v` out and said so (loft#1442).
+    // record on both backends while its dense twin copied `v` out and said so.
     // @FR-B-Disturb — a COLLECTION local is a container its views point into as much as a
     // record is.  Rebound from a call it is handed to the callee as its return buffer, which
     // clears and refills that store in place; asked records-only, the rebind ended no view:
@@ -3471,7 +3470,7 @@ fn established_stores(
     // @FR-C-Ref — and through a `&`: a `&S` PARAMETER is a container too, and reassigning it,
     // inline or in a callee it is passed on to, installs a new store in the caller's slot and
     // releases the one its views name.  Asked of `.base()`, which keeps the `&`, a view of a
-    // `&` parameter's field survived `s = fresh()` and read the released record (loft#2358).
+    // `&` parameter's field survived `s = fresh()` and read the released record.
     // @FR-B-Copy — a TUPLE local holding a heap member is a container as well: its members
     // are places a view reads (`use_analysis::projection_place_of`), and a rebind releases them.
     let note = |v: u16, out: &mut HashSet<u16>| {
