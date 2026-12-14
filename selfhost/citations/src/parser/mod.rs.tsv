@@ -1,4 +1,4 @@
-uncarried	8
+uncarried	7
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
@@ -135,3 +135,4 @@ registered	GOALS.md	the port owes it: the loft-in-loft holdout loft-suite/rules/
 registered	loft#1286	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft shows it
 registered	loft#2754	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Coal/2754-a-coalesce-of-a-whole-test-is-warned.loft shows it
 registered	loft#2832	the port owes it: the skip of the variant place reset on an enum field the literal just primed; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2117	the port declines the in-place road for a field value that reads the primed place in `primed_place_check`, which keeps it	selfhost/src/el_ex_into.loft

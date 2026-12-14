@@ -1728,6 +1728,9 @@ fn mask_field_receiver(ops: vector<ir::Node>, recv: ir::Node) -> ir::Node {
   ir::NdInsert { items: out }
 }
 
+// A field value that reads the place being primed declines the in-place road: the literal is
+// built apart and copied into its projection place, since priming zeroes the place's collection
+// headers before any field value runs (loft#2117).
 fn primed_place_check(e: el::El, vars: el_vars::Vars, fname: text, v: integer, val: ir::Node) {
   if len(vars.lit_place) != 1 {
     return;

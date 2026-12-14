@@ -563,7 +563,8 @@ pub fn hidden_ref_arg(vars: el_vars::Vars, args: vector<ir::Node>) -> integer {
 }
 
 // `RetPromotion::Rename` itself: the `__retbuf` attribute takes `v`'s name, the placeholder
-// stops being an argument, `v` becomes one, and the result's deps add the attribute.
+// stops being an argument and owns nothing from here on (loft#1651: a release of it would read
+// a slot no prologue reserves), `v` becomes one, and the result's deps add the attribute.
 pub fn rename_onto(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
   d = e.context;
   // (A lambda's late buffer, reserved between the passes, is never renamed onto a local: Rust's

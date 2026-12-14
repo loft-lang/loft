@@ -1417,7 +1417,8 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
 // by position (`@C99`): each key converted to its
 // field's type, `OpGetRecord(c, type, n, keys…)` — the element `τ?` (`@FR-Col-Lookup`, a miss
 // answers null) borrowing what the container does.  A partial key of an ordered collection
-// (an iterator) and a tuple key are refused by name.
+// (an iterator) and a tuple key are refused by name; so is a keyed kind with no key at all,
+// which arrives only after its declaration was refused (`@FR-Col-Sorted` keys on a field).
 #long "inherited"
 pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vector<integer>) -> Ex {
   ct = el_types::base(x.tp);

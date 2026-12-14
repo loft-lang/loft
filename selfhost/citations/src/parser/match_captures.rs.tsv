@@ -1,4 +1,4 @@
-uncarried	6
+uncarried	5
 port	selfhost/src/el_ex_name.loft
 registered	@FR-M-Unit	the port names a pattern's enum in the elaborator's match file (`struct_enum_of`)	selfhost/src/el_ex_match.loft
 registered	@FR-M-Variant	the port names a pattern's enum in the elaborator's match file (`struct_enum_of`)	selfhost/src/el_ex_match.loft
@@ -14,3 +14,4 @@ registered	@FR-B-Scope	the port types a rest as a fresh owned binding in the ela
 registered	@FR-H-Alloc	the port refuses a projected repetition field of a heap type (`slice_vector`: "a projected repetition field of this type"), so it makes no field view
 registered	loft#2544	the port reads an `is` capture list in the syntax library (`is_cap_next`)	lib/loft_syntax/src/syntax.loft
 registered	loft#2522	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/M-Match/a-match-over-a-later-functions-value-reads-every-pattern-kind-its-subject-in-its-own-temp.loft shows it
+registered	@FR-B-View	the port types a streamed match's buffer as a view of its store in `stream_match`, which keeps it	selfhost/src/el_ex_match.loft

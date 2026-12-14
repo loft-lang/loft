@@ -1,4 +1,4 @@
-uncarried	11
+uncarried	10
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
@@ -36,12 +36,10 @@ registered	loft#2321	The port gives back an ended binding a loop variable's spel
 registered	loft#2658	The port's `map_call` and `filter_call` walk a vector only (a keyed source is refused: "a `map` over or to an element of this kind"), so no combinator holds a keyed snapshot beside its callback.
 registered	loft#1213	The runtime materialises an absent keyed FIELD in place (`collection_rec`); the port runs that on the shared C runtime and builds nothing for it at the append.
 registered	loft#2008	The port's keyed field append builds no vector copy and takes no snapshot (`field_append`'s `keyed_field`), so its lookups read the keyed store.	selfhost/src/el_ex_append.loft
-registered	loft#1689	The port's field append takes the plain form for a vector that is a tuple member of a field (`field_append`'s `tuple_member_vec`, the field access naming no field).	selfhost/src/el_ex_append.loft
 registered	STORE_RECORDS.md	The home doc of the LOFT_NO_TUPLE_FN_LOCAL and LOFT_NO_APPEND_SOURCE_DISARM switches, which the port does not have.
 registered	@C90	The nullable scalar cell (`__cell_opt_<stem>`) is named in the port's cell module, not in the files that port vectors.rs.	selfhost/src/el_cell.loft
 registered	@FR-L-CapBox	A narrow integer cell keeps its whole spec in the port's cell module (`cell_value_type`, `int_cell_stem`).	selfhost/src/el_cell.loft
 registered	@FR-Col-Hash	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
-registered	@FR-Col-Sorted	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
 registered	@FR-Col-Index	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
 registered	@FR-Col-Spatial	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
 registered	@FR-Col-Trie	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
@@ -57,3 +55,4 @@ registered	loft#2089	the port owes it: the loft-in-loft holdout loft-suite/rules
 registered	loft#2163	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-LongRef/a-reference-taken-in-an-append-names-the-destinations-record-through-a-parameter-too.loft shows it
 registered	loft#2678	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Comp/2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft shows it
 registered	loft#1146	the port owes it: a missing error cure (the `1.0f` suffix for a float item in a `vector<single>`); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1170	a deferral counter for an operand pass 1 could not type; the port elaborates such an operand again on the second pass, so it needs no twin

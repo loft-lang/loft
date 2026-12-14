@@ -1701,6 +1701,8 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
       }
     }
   }
+  // The reverse bit carries one fact, whether `rev(…)` was written: key direction is the
+  // comparator's, which builds the tree in the declared order (`@FR-Col-Order-Sign`).
   if rev {
     on += 64;
   }
