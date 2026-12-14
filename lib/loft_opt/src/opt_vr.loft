@@ -521,8 +521,8 @@ pub fn describe(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> vector<text> 
 
 // The plan the C writes from (`Cx::value_records`): the program-wide plan, or an empty one when
 // a fn-ref dispatch would answer a tuple or an arm of a listed dispatch is admitted or takes a
-// tuple parameter — the C does not write that dispatch yet, and takes the plan whole or not at
-// all.
+// tuple parameter — the C does not write that dispatch yet (`@FR-R-FnRefValue`), and takes the
+// plan whole or not at all.
 pub fn c_plan(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops) -> opt_vr_layout::ValueRecords {
   // An OPEN program takes no whole-program rewrite (NATIVE.md § Optimisation tiers).
   if b.open_world {

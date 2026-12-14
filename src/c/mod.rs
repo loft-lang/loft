@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I68 — Native Rust generator: a second compiled target, C
+// @I68 — Native C99 generator: a second compiled target, C
 
-//! The C backend (@PLN200 B5, @PLN91 strand 5): loft programs written as C99 and built with
+//! The C backend (@PLN91 strand 5): loft programs written as C99 and built with
 //! `cc`.  It is a part of its own, beside the Rust writer (`generation`) and the interpreter:
 //! it reads the IR, the analyses in `opt` and the plans in `lower`, and names neither sibling
 //! (`@C153`, `scripts/crate_layers.py`).
@@ -863,7 +863,7 @@ impl<'a> Cx<'a> {
     }
 
     /// Does `tp` reach a `trie`?  A whole load of an image whose tries an older placement wrote
-    /// files them again by a walk of the type (loft#2241, `loft_trie_refile`), so such a type
+    /// files them again by a walk of the type (`loft_trie_refile`, C_BACKEND.md), so such a type
     /// is described as one holding references is.
     pub(crate) fn holds_trie(&self, tp: u16) -> bool {
         crate::schema_sidecar::holds_trie_in(self.stores, tp)
@@ -965,7 +965,7 @@ impl<'a> Cx<'a> {
         )
     }
 
-    /// Does `tp`'s layout hold a collection whose key order moved (loft#2237)?  An image of it
+    /// Does `tp`'s layout hold a collection whose key order moved (C_BACKEND.md)?  An image of it
     /// written before is converted by a whole load (`loft_rekey_walk`).
     fn needs_rekey(&self, tp: u16) -> bool {
         crate::schema_sidecar::needs_rekey_in(self.stores, tp)
@@ -2943,7 +2943,7 @@ fn c_libraries(
         },
         optional.len()
     );
-    // @PLN195 — the libraries a shipped program opens at start (`loft_c_bind_libraries`): each
+    // The libraries a shipped program opens at start (`loft_c_bind_libraries`): each
     // one's package, version and file, never its directory — a package's `#c` libraries, and
     // the prebuilt native parts the unit calls (`loft_ffi_sym` finds its symbols there).
     let row = |pkg_dir: &str, file: String, shim: bool| {
@@ -3885,7 +3885,7 @@ pub(crate) fn variable_shapes(
             shapes.push(CType::Int);
             continue;
         }
-        // `(C-Never)` — a local bound to a value that never arrives: the parser keeps the
+        // `@FR-C-Never` — a local bound to a value that never arrives: the parser keeps the
         // diverging value as the statement and nothing after it, so no operator names the local
         // (loft#2388).  It takes the integer shape the null-only local takes, and `tidy` drops
         // the unused declaration.
@@ -4726,7 +4726,7 @@ fn c_binding(cx: &Cx, d: u32) -> Result<(String, String), String> {
             format!("loft_cfp({})", args.join(", ")),
         )
     } else if let Some(when) = bound_by(data, &file) {
-        // @PLN195 — a library a shipped program opens at start is not linked, so its symbol is
+        // A library a shipped program opens at start is not linked, so its symbol is
         // found once, in the program and then in that library; an ordinary build calls it.
         (
             format!(
@@ -6218,7 +6218,7 @@ fn emit_tests_shaped(
             body::c_string(&name)
         );
         // A test that answers a value hands it back to nobody: the interpreter drops it, so the
-        // C releases it here, or the store it built outlives the run (@PLN206 D31).
+        // C releases it here, or the store it built outlives the run.
         let call = c_name(data, d);
         let run = match data.def(d).returned().base() {
             Type::Reference(..)

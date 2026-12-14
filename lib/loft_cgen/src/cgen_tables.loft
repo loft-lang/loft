@@ -236,6 +236,7 @@ fn copy_table(x: Cx) -> text {
       "{tdesc_kind(r.kind)}, {r.size}, {r.elem}, 0, 0, 0"
     };
     keys = if keyed_row(x.b.types[tp]!.parts[0]!) { keys_of(x, tp) } else { "0, 0" };
+    // `@FR-H-Handle`: 2 for the `File` record, 1 for a type that can hold one.
     file = if x.b.types[tp]!.name == "File" { 2 } else if holds_file(x.b.types, tp, []) { 1 } else { 0 };
     owns = if r.owns_heap { 1 } else { 0 };
     linked = if r.linked { 1 } else { 0 };

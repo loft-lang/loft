@@ -166,6 +166,8 @@ fn ref_ops_0(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_free_ref(cx, {as_ref(w, r)})", kind: K_VOID };
   }
+  // The kept free, `OpFreeRefIfDistinct(v, OpNullRefSentinel())`: the plain free of the
+  // variable and its reset, with no identity test — freeing null is a no-op (`@FR-H-FreeNull`).
   if name == "OpFreeRefIfDistinct" && count == 2 {
     slot = loop_shape::var_of(loop_shape::unspan(args[0]));
     if slot >= 0 && (w.shapes[slot] ?? "") == "ref" {
@@ -227,7 +229,8 @@ fn ref_ops_0(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_get_int(cx, {as_ref(w, r)}, {fld})", kind: K_INT };
   }
-  // `keep_room_operator`: the empty handle written into a room that was just minted.
+  // `keep_room_operator`: the empty handle written into a room that was just minted is the
+  // mint's own, kept with the room the vector reached (`@FR-H-KeepRoom`), and not written.
   if name == "OpSetInt4" && count == 3 {
     slot = match args[0] { NdVar { n } => n, _ => -1 };
     off = match args[1] { NdInt { n } => n, _ => -1 };
@@ -482,6 +485,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       line(w, ind, "loft_fill(cx, {t}, {cgen_tables::default_name(x, elem)}, {size});");
       return E { code: t, kind: K_REF };
     }
+    // `@FR-R-FieldAppend`: the plain vector's own append, its field resolved by `vector_place`.
     line(w, ind, "{t} = loft_vec_append(cx, {place}, {size});");
     if !(name == "OpNewRecordNP" || mint_complete(x.b, w, ptp)) {
       line(w, ind, "loft_fill(cx, {t}, {cgen_tables::default_name(x, elem)}, {size});");
@@ -573,7 +577,8 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     src = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     dst = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
     // `fresh_default_tp`: a fresh destination whose source is absent takes the type's
-    // default image — unless that image is all zero, which the minted record already is.
+    // default image, as a claim promises no value (`@C137`) — unless that image is all zero,
+    // which the minted record already is.
     if fresh && struct_type && !default_is_zero_registered(x, tp) {
       s_held = temp(w, "ref");
       d_held = temp(w, "ref");
@@ -619,6 +624,8 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     home = cgen_fn::arg(x, w, pair, 1, ind);
     return E { code: "loft_evacuate(cx, loft_types, {tp}, {as_ref(w, holder)}, {fld}, {as_ref(w, home)}, {size}, {image}, {n}, {if foreign { 1 } else { 0 }})", kind: K_VOID };
   }
+  // `OpMoveRecord` (`@FR-R-MoveLast`) and `OpMoveField`: a record moved into the field `dst`
+  // names.
   if (name == "OpMoveRecord" || name == "OpMoveField") && count == 3 {
     tp = cgen_fn::literal(w, args[2], "type") ?? return none();
     pair = [args[0], args[1]];
@@ -628,6 +635,8 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     cgen_tables::copy_type(x, tp);
     return E { code: "{f}(cx, loft_types, {tp}, {as_ref(w, src)}, {as_ref(w, dst)})", kind: K_VOID };
   }
+  // A slice value appended to a place reaches here as `OpSliceVector` already
+  // (`@FR-R-SliceInto`).
   if (name == "OpPrependVector" || name == "OpAppendVector") && count == 3 {
     tp = cgen_fn::literal(w, args[2], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
@@ -2620,7 +2629,8 @@ pub fn reserve_push_run(x: Cx, w: W, ops: vector<ir::Node>, at: integer, end: in
 }
 
 // `hash_reserve` (`@FR-R-PushFill`'s hash clause): a counted loop that files records into one
-// hash reserves the table's room for its trips before it runs.
+// hash reserves the table's room for its trips before it runs — capacity only, which a
+// collection's size may report (`@C150`).
 pub fn hash_reserve(x: Cx, w: W, lp: ir::Block, ind: integer) {
   if w.gen_elem != "" || cgen_transient::lean(w) || (env_variable("LOFT_NO_PUSH_FILL") ?? "0") != "0" || (env_variable("LOFT_NO_HASH_RESERVE") ?? "0") != "0" {
     return;
