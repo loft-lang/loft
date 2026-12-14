@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#1959, `@FR-T-Sub` — a fold handed to `reduce` must fit `fn(accumulator, element) ->
+// accumulator`: a fold whose element parameter takes a type the source's elements do not
+// convert to is refused, naming both, never called with the element read as the other type.
+//
+// @EXPECT_ERROR: reduce: the elements are `integer`, but the fold's element parameter takes `boolean`
+
+fn f(a: integer, x: boolean) -> integer { if x { a + 1 } else { a } }
+
+fn main() {
+  v = [1, 0, 7];
+  println("r={reduce(v, 0, f)}");
+}

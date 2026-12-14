@@ -3227,6 +3227,47 @@ pub fn special_form_hint(e: el::El, vars: el_vars::Vars, name: text, arg_idx: in
   }
 }
 
+// loft#1959, `@FR-T-Sub` — `Parser::reduce_signature_fits`: the fold must fit `fn(U, T) -> U`;
+// the first part that does not is refused, naming it.  A pair is judged where both sides are a
+// plain scalar or a text (`el_ex_call::plain_kind`), the kinds whose conversions the port knows
+// as Rust's `can_convert` does; any other pair is left to the call that follows.
+fn reduce_signature_fits(e: el::El, init_tp: ir::TypeT, elem_tp: ir::TypeT, params: vector<ir::TypeT>, ret0: ir::TypeT) -> boolean {
+  acc = el_types::without_deps(params[0]!);
+  elem_param = el_types::without_deps(params[1]!);
+  ret = el_types::without_deps(ret0);
+  init_bare = el_types::without_deps(init_tp);
+  why = "";
+  if el_types::is_unknown(init_bare) {
+    if !el_types::is_unknown(acc) && !el_types::is_collection(el_types::base(acc)) {
+      why = "the initial value gives no type, and the fold accumulates `{el_convert::source_type_name(e, acc)}`";
+    }
+  } else if !el_types::is_unknown(acc) && !reduce_fits(e, init_bare, acc, true) {
+    why = "the initial value is `{el_convert::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_convert::source_type_name(e, acc)}`";
+  } else if !el_types::is_unknown(elem_param) && !reduce_fits(e, el_types::without_deps(elem_tp), elem_param, false) {
+    why = "the elements are `{el_convert::source_type_name(e, el_types::without_deps(elem_tp))}`, but the fold's element parameter takes `{el_convert::source_type_name(e, elem_param)}`";
+  } else if !el_types::is_unknown(acc) && !el_types::is_unknown(ret) && !reduce_fits(e, ret, acc, false) {
+    why = "the fold answers `{el_convert::source_type_name(e, ret)}`, but its accumulator parameter takes `{el_convert::source_type_name(e, acc)}` — it answers what it accumulates";
+  }
+  if why == "" {
+    return true;
+  }
+  el::diag_error(e, -1, "reduce: {why}; the fold is `fn(accumulator, element) -> accumulator`");
+  false
+}
+
+// The pairs `reduce_signature_fits` judges: equal, an integer of any range into an integer, a
+// text into a text, and — for the initial value, which `convert` takes — one of the implicit
+// `OpConv…` conversions; `can_convert` (the element, the answer) takes none of those.  Any pair
+// that is not two plain scalars or texts fits.
+fn reduce_fits(e: el::El, src: ir::TypeT, should: ir::TypeT, implicit: boolean) -> boolean {
+  sb = el_types::base(src);
+  wb = el_types::base(should);
+  if !el_ex_call::plain_kind(sb) || !el_ex_call::plain_kind(wb) {
+    return true;
+  }
+  el_types::is_equal(e, src, should) || (sb is TyInteger && wb is TyInteger) || (sb is TyText && wb is TyText) || (implicit && el_convert::converts(e, sb, wb))
+}
+
 // `Parser::parse_reduce`: `src.reduce(init, f)` folds in place — the accumulator seeded in an
 // independent store from `init`, then updated per element — in a "reduce" block answering it.
 #long "inherited"
@@ -3251,6 +3292,9 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   fn_ret = match el_types::base(types[2]!) { TyFunction { result: fr } => fr, _ => ir::TyUnknown { n: 0 } };
   if len(fn_args) != 2 || el_types::is_unknown(fn_ret) || (fn_ret is TyVoid) {
     el::refuse(e, "a `reduce` whose fold function does not take two arguments");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if !reduce_signature_fits(e, types[1]!, in_elem, fn_args, fn_ret) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // The accumulator is the fold's first parameter, on both passes (loft#1959): read off the
