@@ -10,6 +10,8 @@
 // `classify_ret_promotion=<verdict>`, spelled as Rust's `Debug`, so the gate compares the two
 // verdicts site by site.  Nothing here changes what the body lowers to: the delivery code reads
 // its own rules until the verdicts agree, and then reads these.
+// The ownership fact each verdict reads is read once, here, not re-derived per tail shape at the
+// delivery site (OWNERSHIP_MODEL.md).
 use ir;
 use syntax::*;
 use el;

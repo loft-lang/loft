@@ -14778,9 +14778,7 @@ impl Parser {
                             // COPIES the tail into the buffer and answers the buffer, which
                             // for a nullable collection return would turn a `null` answer
                             // into an empty collection.  A nullable return that reaches
-                            // this leg keeps its own store instead (loft#948 tracks the
-                            // one-store-per-call leak that leaves on a `return <call>`
-                            // forward); a conditional delivery is what would close it.
+                            // this leg keeps its own store instead.
                             match ret.clone() {
                                 Type::Reference(td, _) | Type::Enum(td, true, _)
                                     if !tail_copied =>
