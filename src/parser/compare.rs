@@ -108,7 +108,7 @@ impl Parser {
         Some(Type::Boolean)
     }
 
-    /// `@FR-E-Eq`, loft#2062 — do two DIFFERENT vector element types compare by value without an
+    /// `@FR-E-Eq` — do two DIFFERENT vector element types compare by value without an
     /// `as`?  Numbers do — every integer width, `float` and `single` meet by the listed
     /// widenings (`@FR-C-Int`, `@FR-C-Num`) — and nested vectors when their elements do.  A
     /// `character` against an `integer`, a `boolean`, a `text` or an enum needs a cast.
@@ -491,13 +491,13 @@ impl Parser {
     /// `@FR-F-Recv` — `a - 1` is a third spelling of the call `OpMin(a, 1)`, and the spellings
     /// of one call resolve identically.  The method KEY names only the slot's incumbent, the
     /// definition declared FIRST, so an operator overloaded on its second operand reached that
-    /// one alone and refused the rest, while `OpMin(a, 1)` and `a.OpMin(1)` dispatched both
-    /// (loft#1817).  Where the name carries an overload set the call spelling's own selection
+    /// one alone and refused the rest, while `OpMin(a, 1)` and `a.OpMin(1)` dispatched both.
+    /// Where the name carries an overload set the call spelling's own selection
     /// (`Disp-Select`) decides; the incumbent, re-asked at this call's arity (loft#1794),
     /// answers only a name with no set, or a set that no member of takes the operands — the
     /// mismatch the caller then reports as "No matching operator".
     pub(super) fn user_op_method(&mut self, op_name: &str, types: &[Type]) -> Option<u32> {
-        // `@FR-Op-Std`, C132 — only the stdlib's `Op…` definitions back an operator; a
+        // `@FR-Op-Std`, @C132 — only the stdlib's `Op…` definitions back an operator; a
         // program's is an ordinary function, so the lookup answers "none" for it.
         let found = self.user_op_method_any(op_name, types);
         Some(match found {
@@ -586,11 +586,11 @@ impl Parser {
         //
         // This guard was once restricted to the all-unknown case to keep a genuine
         // mismatch ("No matching operator '<' on 'float' and 'boolean'") reportable, on
-        // the theory that only a known operand could carry it to the error path.  loft#918
-        // retired that reason: it added a SECOND deferral at the reject site, after the
-        // operator search comes up empty, so pass 2 reports the mismatch there — naming
-        // the type the operand really has rather than the `unknown` pass 1 saw.  Both
-        // behaviours are guarded (`pln102_*` in tests/issues.rs); widen this predicate and
+        // the theory that only a known operand could carry it to the error path.  A SECOND
+        // deferral at the reject site retired that reason: after the operator search comes
+        // up empty, pass 2 reports the mismatch there — naming the type the operand really
+        // has rather than the `unknown` pass 1 saw (`@FR-F-Order`).  Both behaviours are
+        // guarded (`pln102_*` in tests/issues/inconsistencies.rs); widen this predicate and
         // that pair is what tells you whether the diagnostic path still works.
         if self.first_pass && !types.is_empty() && types.iter().any(Type::is_unknown) {
             // Returning here leaves `code` as the bare LEFT operand — the operator is never
@@ -629,7 +629,7 @@ impl Parser {
             // The stub is keyed per SIGNATURE, and `list.len()` is this call's arity — the
             // same count `has_bound_for_method` compares below.  `-` reaches here at BOTH
             // arities as `OpMin`, and picking the stub by name alone is what kept a bound from
-            // offering binary subtraction beside unary negation (loft#1275).
+            // offering binary subtraction beside unary negation (`@FR-G-Sat`).
             let stub_name = crate::data::Data::bound_stub_name(&tv_name, &op_method, list.len());
             let stub_nr = self.data.def_nr(&stub_name);
             // Only use the T-stub if the CURRENT function's bounds declare this method.
@@ -648,7 +648,7 @@ impl Parser {
                     return tp;
                 }
             }
-            // loft#1144 — `!=` DERIVES from the bound's `==`.  `Equatable` declares `==`
+            // `!=` DERIVES from the bound's `==` (`@FR-E-Eq`: its exact complement).  `Equatable` declares `==`
             // alone, deliberately: an interface demanding every spelling would break every
             // user type that implements the minimum, and `default/01_code.loft` says the
             // bound is *"satisfied by … user types defining OpEq"*.  So the bound names
@@ -741,7 +741,7 @@ impl Parser {
                 // `@FR-F-Recv` — a TEMPLATE member (`fn OpAdd<U>(self: W, o: U)`) is reached the
                 // way the call spelling `OpAdd(a, b)` reaches it: instantiated at the operand
                 // types.  Handed to `call_nr` as the template, it matched nothing and `a + b`
-                // was refused while `OpAdd(a, b)` beside it answered (loft#1826).
+                // was refused while `OpAdd(a, b)` beside it answered.
                 let m = if m != u32::MAX && self.data.def_type(m) == DefType::Generic {
                     if self.first_pass {
                         let predicted = self.predict_template_return(m, &op_name, types);
@@ -768,7 +768,7 @@ impl Parser {
             // a keyed collection by its records, an enum value by its variant and then fields.
             // `@FR-E-Eq` — two vectors of DIFFERENT element types compare element by element with
             // each pair's own `==`, where the element types convert soundly; a pair that would
-            // need an `as` is refused (loft#2062).  The content comparison walks one element
+            // need an `as` is refused.  The content comparison walks one element
             // schema, so a mixed pair handed to it would compare stored bytes, not values.
             if matches!(op, "==" | "!=")
                 && list.len() == 2
@@ -816,7 +816,7 @@ impl Parser {
                 );
                 return Type::Boolean;
             }
-            // `@FR-E-Eq`, loft#1580 — a `value struct` is a VALUE, and values compare
+            // `@FR-E-Eq` — a `value struct` is a VALUE, and values compare
             // by content over their own storage.  Without a user `OpEq` the loop below matched
             // `OpEqRef` and compared identity, so a copy was unequal to its source.
             if matches!(op, "==" | "!=")
@@ -915,7 +915,7 @@ impl Parser {
             *code = self.cl("OpEqInt", &[disc, Value::Int(0)]);
             return Type::Boolean;
         }
-        // loft#918 — no operator matched, and one of the operands has no type YET:
+        // `@FR-F-Order` — no operator matched, and one of the operands has no type YET:
         // `w_t + "!"` where `w_t` was bound to a call whose callee is declared lower in
         // the file.  On pass 1 that is a deferral, not a reject — pass 2 has the callee
         // and resolves the operand — and rejecting it here ended the parse before the
@@ -995,7 +995,7 @@ impl Parser {
         !self.data.def(*d).is_stdlib() && !self.data.is_type_var_placeholder(*d)
     }
 
-    /// C132 (@PLN182) — what a program writes to give its own type the operator `spelled`:
+    /// @C132 (@PLN182) — what a program writes to give its own type the operator `spelled`:
     /// the `operator` method of a built form, or a named method for a form a type cannot
     /// define yet.  Empty when the left operand is not a program's type.
     pub(super) fn operator_cure(&self, spelled: &str, types: &[Type]) -> String {

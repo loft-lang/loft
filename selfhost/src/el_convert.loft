@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the second pass's conversions.
 //
 // Conversions (src/parser/convert.rs `Parser::convert` and `cast`, store_check.rs): a value of
 // one type made a value of another — the implicit `τ ⤳ σ` (`@FR-C-Num`, `@FR-C-Int`) and the
@@ -528,7 +529,8 @@ pub fn guard_source(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -> ir::T
   }
 }
 
-// `Parser::convert`: the conversion (`convert_value`), then the range guard of a store into a
+// `Parser::convert` (`@FR-T-Sub`: a value of one type accepted where another is expected): the
+// conversion (`convert_value`), then the range guard of a store into a
 // slot that declares one — a `??` in the value is guarded inside instead.
 pub fn convert(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, explicit: boolean) -> ir::Node? {
   if !explicit && !e.first_pass {
@@ -704,7 +706,9 @@ pub fn cast(e: el::El, code: ir::Node, src: ir::TypeT, should: ir::TypeT) -> ir:
 }
 
 // The null a type spells (`convert`'s `FromNull` arm): the first `OpConv…FromNull` answering that
-// type, the non-allocating sentinel for a record; null when there is none.
+// type, the non-allocating sentinel for a record; null when there is none.  Which null is read
+// off the type's storage (`formal/types.md`): a plain enum's is its typed null, the `255`
+// discriminant, never a bare zero byte (@PLN102).
 pub fn null_of(e: el::El, t: ir::TypeT) -> ir::Node? {
   // A plain enum's null names its store type (`Parser::null`).
   match t {
@@ -945,8 +949,8 @@ pub fn nstore_narrow(tp: ir::TypeT) -> boolean {
   match tp { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || (nsp.forced_size != 0 && nsp.forced_size < 8), _ => false }
 }
 
-// port: store_check.rs nstore_unwrap_report — `@FR-N-Store`'s `τ?` half: a nullable value
-// into a non-null slot warns (the store proceeds and the slot holds null), and into a narrow
+// port: store_check.rs nstore_unwrap_report — `@FR-N-Store`'s `τ?` half, asked at the one
+// junction every `τ? ⤳ τ` peel passes (@PLN153 phase 3): a nullable value into a non-null slot warns (the store proceeds and the slot holds null), and into a narrow
 // integer width, which has no bit pattern left for null, is refused.  Answers whether it was.
 pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what: text, at: integer, consequence: text = "it becomes null there", cure_for: text = "") -> boolean {
   if !nstore_asked(e, should) {
@@ -994,7 +998,8 @@ pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer)
 }
 
 // The members of a tuple type — a stack tuple, or the `__tuple<…>` record a tuple result is
-// rewritten into — each read as `τ?` when the tuple itself may be absent (`@FR-T-Absent`).
+// rewritten into — each read as `τ?` when the tuple itself may be absent (`@FR-T-Absent`).  Each
+// member is a slot of its own, laid out as a field (`@FR-L-Tuple`), so a store is judged per member.
 fn tuple_members(e: el::El, tp: ir::TypeT) -> vector<ir::TypeT> {
   absent = tp is TyOptional;
   members: vector<ir::TypeT> = match el_types::base(tp) {
@@ -1372,6 +1377,8 @@ fn nstore_place_what(e: el::El) -> text {
   "the slot"
 }
 
+// A value that may not fit a narrow slot is refused where the author can choose: at the store,
+// naming the cures (@C127).
 fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) {
   if e.first_pass || e.source != el::MAIN_SOURCE {
     return;
@@ -1457,7 +1464,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
           return null_of(e, inner);
         }
         // `convert`'s collection, struct-enum and record arms: the slot is a twelve-byte
-        // `DbRef`, so its null is the reference sentinel (`@FR-L-Null`).  A type variable's
+        // `DbRef`, so its null is the reference sentinel (`@FR-L-Null`) — a collection's null is
+        // not an empty store (@PLN25), a struct enum's not a discriminant byte (loft#1065), and a
+        // `JsonValue?` place keeps its null rather than `JNull` (`@FR-D-Opt`).  A type variable's
         // null waits for its binding (Rust's `TV_NULL_BLOCK`): not carried.
         if el_types::is_collection(inner) || inner is TyReference && el_types::type_var(e, inner) < 0 || struct_enum(inner) {
           d = el::def_nr(e, "OpNullRefSentinel");
@@ -1475,6 +1484,8 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         return if e.first_pass || null_source(e, code) { code } else { guard_range(e, code, should, guard_source(vars, code, src), true) };
       }
       match src {
+        // A nullable value into a nullable slot peels both sides, never the target alone, which
+        // would report a store into the dense base the program never makes (loft#1528).
         TyOptional { inner: si } => return convert_store(e, vars, code, si, inner, quiet: true),
         _ => {}
       }
@@ -1546,7 +1557,7 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       return convert_store(e, vars, code, inner, should, quiet: true);
     },
     // `@FR-B-Ref-Uniform`: a `&τ` value is read as its `τ` — reading a link reads its
-    // referent (`convert`'s `RefVar` source arm).
+    // referent (`convert`'s `RefVar` source arm, `@FR-C-Ref`).
     TyRefVar { inner } => {
       if !(should is TyRefVar) {
         return convert_store(e, vars, code, inner, should, quiet: quiet);
@@ -1573,7 +1584,8 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   res
 }
 
-// `@FR-N-Store` on an index or slice bound (`"the index"`, lenient on narrow ints).
+// `@FR-N-Store` on an index or slice bound (`"the index"`, lenient on narrow ints): a seam first
+// covered after it compiled warns, never refuses; raising its tier is COMPATIBILITY.md's process.
 pub fn check_nullable_index(e: el::El, at_tok: integer, tp: ir::TypeT) {
   if e.first_pass || e.source != el::MAIN_SOURCE || (env_variable("LOFT_NO_NULLFLOW") ?? "") != "" {
     return;

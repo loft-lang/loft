@@ -3959,7 +3959,8 @@ pub fn present_tested(e: el::El, c: ir::Node) -> integer {
 
 // `Parser::finish_body`, the work texts: each `__work_N` the body minted starts empty at its
 // head, ahead of its first line marker — inserted at the front in ascending order, so the
-// highest comes first.
+// highest comes first.  Uninitialised, its slot would be re-initialised over a live text by the
+// next work text that shares it (loft#1671).
 #long "inherited"
 pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
   code = if e.first_pass { body } else { text_dest(e, vars, body) };

@@ -1942,7 +1942,9 @@ pub fn pattern_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
 
 // `Parser::convert_condition`: a boolean condition is read as it is — a `boolean?` too, its null
 // as false — any other scalar as its truth (`OpConvBoolFrom…`, through a `?`: present), and a
-// heap handle as its presence.  Null for a value with no truth.
+// heap handle as its presence (LOFT.md § Conversions); an untyped `[]` is a present vector
+// (`@FR-E-Truthy-1`).  Null for a value with no truth — a store, which answers nothing, among
+// them (@C130) — which the `if` or `while` refuses by name.
 pub fn condition(e: el::El, c: Ex) -> Ex? {
   if !e.first_pass && untyped_empty(c) {
     return ex(ir::NdBoolean { b: true }, ir::TyBoolean);

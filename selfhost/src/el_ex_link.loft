@@ -326,7 +326,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // freed, and that is linked.  A text place (the callee's store-text twin), a narrow one, a
     // tuple member and a value that is no place stay refused by name.
     place = el_ir::unspan(arg);
-    // `Parser::slot_cell_argument` (`@FR-F-ParamRef`, `@FR-B-Ref-Lvalue`): an out-of-line FIELD
+    // `Parser::slot_cell_argument` (@PLN219, `@FR-F-ParamRef`, `@FR-B-Ref-Lvalue`): an out-of-line FIELD
     // (`OpRefFromChildRec(OpGetField(host, pos, kt))`, `take_min(t.right)`) handed to a `&S` /
     // `&S?` whose `S` is held out of line gets a cell of this frame naming the field
     // (`OpSlotTag`), so the callee's whole write is the field write.  The cell is a second-pass
@@ -420,12 +420,13 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       if !e.first_pass {
         el_vars::set_skip_free(vars, wv, reason);
         // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
-        // one does not (P5-D2).
+        // one does not (P5-D2).  Its `skip_free` is set on the second pass only, where a pooled
+        // name cannot be another pass's owned temp (COMPILER.md, the counter-coupling hazard).
         el_vars::set_place_argument_link(vars, wv);
       }
       return ir::NdInsert { items: [el_ir::v_set(wv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])] };
     }
-    // (A vector's TUPLE element handed to a `&(…)` parameter, `step(rows[1], 5)`: the element is
+    // (A vector's TUPLE element handed to a `&(…)` parameter, `step(rows[1], 5)` — `@FR-T-Ref-Src`: the element is
     // its `__tuple<…>` record in the vector's store, held in a second-pass work ref borrowing the
     // vector and linked, as a record element is.)
     tel = match el_types::base(at) { TyTuple { elems: tes } => tes, _ => [] };

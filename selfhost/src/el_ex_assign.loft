@@ -1299,7 +1299,10 @@ fn value_is_foreign(e: el::El, vars: el_vars::Vars, n: ir::Node, scope: vector<i
 }
 
 // `binds_foreign_value`: does the statement bind `target` to foreign data — a value that is no
-// other local's (a whole-local bind copies), or a slice view of a foreign-bound local?
+// other local's (a whole-local bind copies), or a slice view of a foreign-bound local?  A slice
+// view of a foreign local is foreign itself, as `@PLN174` lets a view stand in for the copy.  A
+// bind of another whole local is the copy a refused write names as its cure, never foreign
+// (loft#2083).
 fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: integer) -> boolean {
   match el_ir::unspan(n) {
     NdSet { var, inner } => var == target && !(el_ir::unspan(inner) is NdVar) && value_is_foreign(e, vars, inner, [], []),
@@ -1455,7 +1458,9 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   if op == "=" {
     refuse_binder_assign(e, vars, at, target);
   }
-  // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.)
+  // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.  Only locals are
+  // looked up, so a name at a binding position mints a local whatever function carries that
+  // name — `@C112`.)
   fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
   if !e.first_pass && !first_bind && fb_known >= 0 {
@@ -3054,7 +3059,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // loft#1840 — `@FR-B-Copy`: a whole-value bind of a text or a collection read out of a place
   // (`is_copied_place`) leaves the local holding a COPY — a `+=` into it that nothing reads is a
   // lost write (`mark_copy_bound`, at the text bind, `lower_vec_copy_bind` and the keyed
-  // replace alike).
+  // replace alike).  That a whole-value heap bind copies at all is `@C86`.
   amp_bind = match e.p.nodes[rhs!] { SUnary { op: ro } => ro == "&", _ => false } || x.tp is TyRefVar;
   // (`mv_field_origin`, loft#1664: a `&` link to a collection field of a local has that field as
   // its origin.)
@@ -3262,7 +3267,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // `assign_keyed_rebind`: a keyed local bound a keyed value copies it into a store of its own —
   // `v = null; OpReplaceKeyed(value, v, type)` — and borrows nothing; `v = v` is no statement.
-  // A value other than a local (a call, a join, a field) is refused by name.
+  // A value other than a local (a call, a join, a field) is refused by name.  A `spatial` local
+  // copies the same way (`@PLN48`): `keyed_kind` is the one list of the five kinds (loft#922).
   kcur = el_vars::tp(vars, v);
   if keyed_kind(el_types::base(kcur)) && !(kcur is TyRefVar) && el_ir::unspan(x.code) == ir::NdVar { n: v } {
     el_vars::drop_use(vars, v);
@@ -3585,7 +3591,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // `assign_text`'s self-reference arm: a text value that reads the local it is bound to
   // (`t = "{t}!"`, `t = f(t)`) is built in a work text first, so the bind's clear cannot destroy
   // what the value still reads.
-  // A promoted `&text` result buffer stages it in a second-pass work text.
+  // A promoted `&text` result buffer stages it in a second-pass work text: minted on the second
+  // pass only, it shifts no buffer the first pass numbered (loft#665).
   if promoted_text && !e.first_pass && el_ir::reads_var(x.code, v) {
     w = el_vars::work_text_p2(vars);
     return ex(el_ex_place::text_payload_mirror(e, vars, v, ir::NdInsert { items: [
