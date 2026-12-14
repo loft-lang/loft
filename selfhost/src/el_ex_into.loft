@@ -2896,6 +2896,17 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   } else {
     val = el_ex_object::to_default(e, ft);
   }
+  // `@FR-F-Default-Field` with `@FR-T-Chk-Lam` — a function-valued field's default (`= dbl`, or a
+  // lambda the field's `fn(…)` types) is written as the literal writes a function value: through
+  // `fn_number_write`.
+  if !((at.value[0] ?? ir::NdNull) is NdNull) && el_types::base(ft ?? ir::TyVoid) is TyFunction {
+    fw = el_ex_object::fn_number_write(e, vars, r, ir::NdInt { n: pos }, val, ft ?? ir::TyVoid);
+    if fw == null {
+      el::refuse(e, "a function-valued field default of this form");
+      return null;
+    }
+    return [fw!];
+  }
   if base == 0 {
     return [el_ex_object::set_field(e, d, a, r, val)];
   }
