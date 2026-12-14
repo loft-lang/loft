@@ -126,7 +126,6 @@ registered	@PLN157	The operators that write into their first argument are listed
 registered	@P320	The operators that write into their first argument are listed in the port's closure module (`writes_first_arg`), the keyed remove among them.	selfhost/src/el_ex_closure.loft
 registered	loft#1827	The operators that write into their first argument are listed in the port's closure module (`writes_first_arg`), `OpFormat*` among them.	selfhost/src/el_ex_closure.loft
 registered	loft#1276	A captured collection written through a closure is found by the port's `accessor_root` and `writes_first_arg`, beside the issue.	selfhost/src/el_ex_closure.loft
-registered	loft#949	The port refuses `use self::` (`use_decl`: "a `use self::` of a package's own module").
 registered	loft#1849	The port refuses a library found only by a manifest or the registry (`use_decl`), so no package is bound by a declared range.
 registered	loft#665	An internal panic reported at the user's line is the Rust host's crash report; the port, a loft program, has none.
 registered	loft#1286	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft shows it

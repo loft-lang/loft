@@ -136,6 +136,10 @@ fn use_decl(e: el::El, it: integer) {
       return;
     }
   }
+  // loft#912 — the name is taken, but by WHICH file?
+  if el::use_exists(e, lib) {
+    module_name_clash(e, lib, root, use_at);
+  }
   if root != "" && !el::use_exists(e, lib) {
     own_entry = package_lib_path(e, lib, root);
     if own_entry == "" {
@@ -437,12 +441,87 @@ fn own_module_file(e: el::El, id: text, root: text) -> text {
   if cur_dir == "" {
     return "";
   }
-  for c in ["{cur_dir}/{id}.loft", "{cur_dir}/lib/{id}.loft", "{root}/src/{id}.loft"] {
-    if exists(c) {
+  cands = ["{cur_dir}/{id}.loft", "{cur_dir}/lib/{id}.loft"];
+  // From inside the package's `tests/` subtree its `src/` is asked FIRST: a test file is never
+  // a module of the package (X16).
+  if root != "" {
+    in_src = "{root}/src/{id}.loft";
+    here_dir = el::absolute(cur_dir);
+    tests = el::absolute("{root}/tests");
+    if here_dir == tests || starts_with(here_dir, "{tests}/") {
+      cands = [in_src] + cands;
+    } else {
+      cands += [in_src];
+    }
+  }
+  // A file is never its own module (X12).
+  here = el::absolute(e.file);
+  for c in cands {
+    if exists(c) && el::absolute(c) != here {
       return c;
     }
   }
   ""
+}
+
+// `Parser::module_name_clash` (loft#912, loft#949): `use <id>` here names a DIFFERENT file from
+// the one already loaded under that name — the module namespace is flat across the files a
+// program loads — so the import binds the other file.  Said out loud, naming both; the
+// resolution is unchanged.  Two files of one package are the author's own and say nothing
+// (loft#948).  Where the ROOT project's file captured a dependency's name the dependency answers
+// differently than it does alone: a warning to the consumer; otherwise advice, with the
+// `use self::` cure where the file has a package to qualify with.  Once per name.
+fn module_name_clash(e: el::El, id: text, root: text, at: integer) {
+  if root != "" && toml_raw("{root}/loft.toml", "[dependencies]", 0, id) != "" {
+    return;
+  }
+  own = own_module_file(e, id, root);
+  if own == "" {
+    return;
+  }
+  own_canonical = el::absolute(own);
+  src = el::get_source(e, id);
+  loaded = "";
+  for sf in e.source_files {
+    if sf.source == src && loaded == "" {
+      loaded = el::absolute(sf.name);
+    }
+  }
+  if loaded == "" || loaded == own_canonical {
+    return;
+  }
+  own_root = package_root(own_canonical);
+  if own_root != "" && own_root == package_root(loaded) {
+    return;
+  }
+  key = "module-name-shadowed\t{id}";
+  if e.ambiguity_reported.contains(key) {
+    return;
+  }
+  e.ambiguity_reported += [key];
+  project = package_root(el::absolute(main_script(e)));
+  captured_by_root = project != "" && starts_with(loaded, "{project}/") && !starts_with(own_canonical, "{project}/");
+  if captured_by_root {
+    el::diag_warn(e, "module-name-shadowed", at, "this project's '{loaded}' captured the module name '{id}', which dependency module '{own_canonical}' was already using — a module's file name is shared across the whole dependency graph, so that dependency's own '{id}' never loads and this `use` binds the project's file instead. The dependency now answers differently than it does on its own. Rename this project's '{id}.loft'; the dependency's author can end it for every consumer by writing `use self::{id}`");
+    return;
+  }
+  pkg = if root != "" { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
+  cure = if pkg != "" { "Write `use self::{id}` to bind this package's own file" } else { "Rename one file and its `use` if you meant the other" };
+  el::diag_advice(e, "module-name-shadowed", at, "module '{id}' is declared by two files — '{own_canonical}' and '{loaded}' — and a module's file name is shared across the whole dependency graph, so this `use` binds the second one. {cure}");
+}
+
+// The program's own file — the outermost of the files being loaded (`Database::source_dir`'s).
+fn main_script(e: el::El) -> text {
+  if len(e.loading) == 0 {
+    return e.file;
+  }
+  s0 = e.loading[0] ?? -1;
+  for sf in e.source_files {
+    if sf.source == s0 {
+      return sf.name;
+    }
+  }
+  e.file
 }
 
 fn own_package_entry(root: text, id: text) -> text {
