@@ -47,6 +47,25 @@ pub struct Walk {
 // (`@FR-C-Shared`, `@C93`): a `&` parameter and a closure or function-variable extra argument are
 // refused, and each extra converts to its parameter as a call's argument does, so the par form
 // answers as the sequential loop does (`@FR-C-Det`).
+// The type half of `@FR-C-Det`'s worker check: does the worker's first parameter
+// `p0` take the loop element `elem` — the same type, either side the boxed `__tuple<…>`
+// spelling of the other's tuple, or a value an ordinary argument converts (`takes`, and the
+// implicit `OpConv…` conversions)?
+fn worker_takes_element(e: el::El, p0: ir::TypeT, elem: ir::TypeT) -> boolean {
+  pb = el_types::base(p0);
+  eb = el_types::base(elem);
+  if el_types::is_equal(e, pb, eb) || el_types::is_equal(e, p0, elem) {
+    return true;
+  }
+  boxed = match pb { TyTuple { elems: pe } => el_types::tuple_def_of(e, [for m in pe { el_types::without_deps(m) }]) == struct_of(eb), _ => false }
+    || match eb { TyTuple { elems: ee } => el_types::tuple_def_of(e, [for m in ee { el_types::without_deps(m) }]) == struct_of(pb), _ => false };
+  boxed || el_ex_call::takes(e, pb, eb) || el_convert::converts(e, eb, pb)
+}
+
+fn struct_of(t: ir::TypeT) -> integer {
+  match t { TyReference { n } => n, _ => -2 }
+}
+
 #long "inherited"
 pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: integer) -> el_ex_base::Ex {
   void = el_ex_base::Ex { code: ir::NdNull, tp: ir::TyVoid };
@@ -178,6 +197,16 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
         return void;
       }
       is_gen_w = el::def(e, d).def_type == el::DT_GENERIC;
+      // `@FR-C-Det` (`Parser::parse_parallel_worker_fn`): the par form is observably the
+      // sequential `for a in src { b := worker(a) }`, which refuses a worker whose first
+      // parameter does not take the element — unchecked, the worker read the element record's
+      // first bytes as its integer.  A tuple element reaches its worker in the boxed spelling
+      // (`__tuple<…>`, `@FR-T-Record`) on either side; `is_equal` before the conversions an
+      // ordinary argument gets (`can_convert`).
+      if !is_method && !is_gen_w && !el_types::is_unknown(elem) && !worker_takes_element(e, p0_tp, elem) {
+        el::diag_error(e, -1, "par worker '{el::def(e, d).name[2..]}': its first parameter '{el::def(e, d).attributes[vis[0]!]!.name}' receives the loop element, but expected {el_convert::source_type_name(e, p0_tp)}, got {el_convert::source_type_name(e, elem)}");
+        return void;
+      }
       for k in 1..len(vis) {
         pt = el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid;
         if el_types::base(pt) is TyRefVar {

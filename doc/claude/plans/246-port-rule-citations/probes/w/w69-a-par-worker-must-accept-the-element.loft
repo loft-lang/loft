@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-C-Det — the `par` form is observably the sequential `for a in src { b := worker(a) }`,
+// and the sequential form refuses a worker whose first parameter does not accept the element,
+// so the par form refuses it too.
+//
+// Plan 246 W69: the self-hosted front end ran `takes_int` on the `Sq` records and read the
+// record as an integer (`b=100 b=300`).
+//
+// CHANNEL: the expected error.
+
+struct Sq { tag: integer, n: integer }
+
+fn takes_int(x: integer) -> integer { x * 100 }
+
+// @EXPECT_ERROR: par worker 'takes_int': its first parameter 'x' receives the loop element, but expected integer, got Sq
+#test
+fn test_a_worker_of_another_type_is_refused() {
+  v = [Sq { tag: 1, n: 2 }, Sq { tag: 3, n: 4 }];
+  t = 0;
+  for a in v par(b = takes_int(a), 2) {
+    t += b;
+  }
+  assert(t == 400, "t={t}");
+}
