@@ -1,7 +1,15 @@
-uncarried	42
+uncarried	16
 port	lib/loft_ir/src/ir.loft
 port	lib/loft_ir/src/types.loft
 port	selfhost/src/el_schema.loft
 port	selfhost/src/report.loft
 port	selfhost/src/scope_handles.loft
 port	selfhost/src/scope_repeat_run.loft
+registered	loft#1187	`adopt_new_types` syncs a paused debug session's schema with the parser's, debugger tooling the port does not replace.
+registered	@PLN16	The debugger's struct-field edit path (`is_struct`, `struct_field`), debugger tooling the port does not replace.
+registered	loft#977	The variant that declares a struct-enum field is resolved where the port builds the place, not in the schema.	selfhost/src/el_ex_place.loft
+registered	@FR-R-Mint	The plain-vector-field test is inlined in the port's record-mint rewrite, not kept in the schema.	lib/loft_opt/src/opt_push.loft
+registered	@FR-R-PushRec	The struct-enum test the push header asks is inlined in the port's record-mint rewrite, not kept in the schema.	lib/loft_opt/src/opt_push.loft
+registered	@FR-L-Enum	The two null bytes of an enum are read where the port's runner casts an enum to text.	lib/loft_vm/src/run.loft
+registered	loft#739	`verify_schema_ids` checks a natively compiled program's type table against the runtime's, host tooling the port does not replace.
+registered	loft#1853	`rollback_types_to` rolls the schema back for the REPL and the upgrade path, host tooling the port does not replace.
