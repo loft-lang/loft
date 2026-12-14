@@ -669,8 +669,12 @@ proof (under-free is a disjoint class the shipped leak-check owns — @PLN94's c
 **oracle**, not the codegen: the shipped path inherits the certificate only where the two agree,
 which is why they run beside forever.
 
-**(1) The abstract domain — DISCHARGED.** `OFact = ⊥ | Owned | Borrowed(b) | Join(b)` with meet `⊔`
-is a join-semilattice (finite height ≤ 3), and `refines` is its partial order. *Proof:*
+**(1) The abstract domain — DISCHARGED.** `OFact = ⊥ | Owned | Borrowed(b) | Join(b)`, a base `b`
+being a variable or `∅` (spelled `u16::MAX`), with meet `⊔` is a join-semilattice (finite height
+≤ 3), and `refines` is its partial order: `⊥` below everything, every `Borrowed(b)` below the
+base-less `Borrowed(∅)`, every `Join(b)` below `Join(∅)`, and `Owned` and every `Borrowed` below
+every `Join`.  `a ⊔ b` is an upper bound of both under `refines`, and a `Join` keeps its base only
+where the other side is `Owned` or of the same base (else `Join(∅)`, by (3)'s `γ`). *Proof:*
 `ofact_meet_is_a_join_semilattice` + `ofact_refines_marks_precision_and_flags_the_unsound_direction`
 (unit tests, `src/ownership_cfg.rs`).
 
@@ -685,14 +689,24 @@ where `v` aliases `b`'s store, `owns(v)=owns(b)≠v` } (**O-Borrow**); `γ(Join(
 γ(Borrowed(b))` (runtime-dependent); `γ(⊥) = ∅`. `α` is the pointwise best abstraction. Obligation:
 `γ` is monotone w.r.t. `refines` and `⊔` is its sound join — *straightforward from (1); to write.*
 The join of two borrows with DIFFERENT bases is not `Join` of either — `Borrowed(a) ⊔
-Borrowed(b)` is covered by no `Join(b)` — so the domain carries a base-less top below `⊤`:
-`γ(Join(∅)) = γ(Owned) ∪ ⋃ₓ γ(Borrowed(x))`, spelled `Join { base: u16::MAX }`.  A reader of
-it has no witness to compare against, so it decides per run by COPYING, the arguments
-bracketed (@P290) so the copy's source-free releases only a store the callee minted.  The
-implementation takes it at the CALL boundary (`use_analysis::returns_one_of_several_args`):
-inside a body a second "base" may be the function's own literal backing (`q ?? [7, 8]`),
-which the lattice cannot tell from a parameter, while a callee's return deps name exactly the
-parameters a caller must witness (loft#1550, `D-own-45`).
+Borrowed(b)` is covered by no `Join(b)`, and no path owns — so the domain carries two base-less
+elements, both spelled with the base `u16::MAX`:
+
+- **`Borrowed(∅)`**, `Borrowed { base: u16::MAX }`: `γ(Borrowed(∅)) = ⋃ₓ γ(Borrowed(x))`.  It is
+  the LEAST upper bound of two different-base borrows, and inside a body it is what the join
+  answers: `OFact::meet` (`src/ownership_cfg.rs`) and the shipped `Own::join`
+  (`src/use_analysis.rs`, its port `lib/loft_ir/src/own.loft` `fn join`).  No path owns, so it
+  licenses no free; it names no witness, so every reader COPIES it, on every run.  Read as
+  `Join(a)` instead, `if c { return a; } b` adopts the caller's record on the run that answers
+  `b` (loft#1884).  The conservative answer of a recursion (4d) is the same element.
+- **`Join(∅)`**, `Join { base: u16::MAX }`: `γ(Join(∅)) = γ(Owned) ∪ ⋃ₓ γ(Borrowed(x))`.  A
+  reader of it has no witness to compare against, so it decides per run by COPYING, the
+  arguments bracketed (@P290) so the copy's source-free releases only a store the callee
+  minted.  The implementation takes it at the CALL boundary
+  (`use_analysis::returns_one_of_several_args`), where a callee's return deps name exactly the
+  parameters a caller must witness (loft#1550, `D-own-45`).  Inside a body it is not the join
+  of two borrows: a second "base" there may be the function's own literal backing (`q ?? [7,
+  8]`), which the lattice cannot tell from a parameter.
 
 **(4) Local soundness of the transfer — DISCHARGED for the over-free property (given the O-\* rules).**
 The property the over-free check needs is **no false `Owned`**: wherever the fixpoint reports
@@ -722,7 +736,7 @@ shape that `f=Owned ⇒ owns'(var)=var`, and that a non-`Owned` `f` authorizes n
 - **(d) non-native call `var = f(args)` → `call_own`.** `f=Owned` only when the callee
   `return_ownership` is `Owned` = *returns a fresh store* (**O-Move**), so `owns'(var)=var`; a
   `Borrowed(argᵢ)` return authorizes no free. Sound by induction over the call graph — the callee
-  summary is (4) applied to `f`; the recursion back-edge is `Borrowed(⊤)`, never `Owned`, so no false
+  summary is (4) applied to `f`; the recursion back-edge is `Borrowed(∅)` (3), never `Owned`, so no false
   `Owned` is manufactured. ∎ *(inductive over the call graph)*
 - **(e) else.** Record → `Owned` (fresh, O-Owner). Scalar/literal → `Owned`, but it owns no heap store,
   so a "free" of it is a no-op — no over-free. Native op → `call_ownership` (as d). ∎
@@ -755,9 +769,12 @@ whose states come from the IR alone, never from this fact.  The A1b plan (`LOFT_
 two sibling guards off) is caught at run time, its fixture failing (`tests/ownership_oracle.rs`).
 
 **(7) Coexistence conclusion.** The proven oracle is a machine-checked *certifier*: on every program
-where oracle and shipped analysis agree (empirically: 505-corpus + 54-cell fuzzer + 377 scripts, all
-0 RED), the program carries a proof-backed over-free-freedom certificate; a residual disagreement
-indicts one side for adjudication. This upgrades the register's *"validated"* to *"the flow-sensitive
+where oracle and shipped analysis agree, the program carries a proof-backed over-free-freedom
+certificate; a residual disagreement indicts one side for adjudication.  The goal is no disagreement: the
+count of `DISAGREE` lines that `LOFT_OWN_ORACLE=own loft --check` prints over every file
+`scripts/corpus_files.sh` lists is 0.  No gate runs that census; one shape it caught, the
+slot-tagged projection, is guarded by `tests/ownership_oracle.rs`
+`the_oracle_reads_a_slot_tagged_projection_as_a_borrow`. This upgrades the register's *"validated"* to *"the flow-sensitive
 fact is over-free-sound given the O-\* rules; the shipped analysis is certified per-program by the
 proven oracle running beside it."*
 
