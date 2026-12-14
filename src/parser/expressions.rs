@@ -5471,8 +5471,7 @@ use a separate collection or add after the loop"
         let f_type = &place_tp;
         // `x = ;` and `x += ;` — an assignment with no value.  The right side parsed as
         // nothing, so `x = ;` silently bound null and `x += ;` compiled to a program whose
-        // later output vanished (loft#1800's library parser met it: the compiler accepted
-        // what no grammar of loft allows).
+        // later output vanished: the compiler accepted what no grammar of loft allows.
         if self.preset_rhs.is_none() && self.operand_absent() {
             diagnostic!(self.lexer, Level::Error, "Expected a value after `{op}`");
             // A stray `?` (`k = ? 4`) is read past, and a binary operator (`k = or true`)
@@ -6357,7 +6356,7 @@ use a separate collection or add after the loop"
         };
         // A TEXT place's `+=` appends a rendering, so a bracket literal on its right is a
         // vector of its own (`t += [1, 2]` appends "[1,2]", as `t + [1, 2]` does), never a
-        // list built into the text (loft#1827).
+        // list built into the text (`(E-Asgn-Compound)`).
         let compound_record = op != "="
             && (matches!(
                 place_tp.base(),
@@ -8904,9 +8903,9 @@ use a separate collection or add after the loop"
         // displaced was dropped one rebind late (loft-suite `H-Move/1628`, both backends).
         // First, and not last: replacing at every assignment drops what the binding's other
         // assignments contributed — that form freed the caller's vector under a sibling
-        // `t = head_dense(qd)` (loft#1466's dense control, `USE AFTER FREE`).
+        // `t = head_dense(qd)` (`USE AFTER FREE`).
         //
-        // loft#1466 wrote it to drop the guess pass 1 published for a callee it had not read;
+        // It was written to drop the guess pass 1 published for a callee it had not read;
         // pass 2 now starts every list empty (`@FR-O-Borrow-Final`), so no pass-1 entry is left
         // for it to drop, and that cell passes without it.
         //
@@ -9090,7 +9089,7 @@ use a separate collection or add after the loop"
                     | (Type::Character, Type::Character)
             ));
         // A TEXT place's `+=` appends the right side's rendering, as `t + x` does, so a right
-        // side that is not text leaves the place a text (loft#1827).
+        // side that is not text leaves the place a text.
         let text_appends_rendering = op != "="
             && matches!(place_tp.base(), Type::Text(_))
             && Self::appends_rendering(&s_type);
@@ -13154,8 +13153,8 @@ use a separate collection or add after the loop"
 
     /// Does `t += x` append an OPERAND that is not a text — the concatenation's other
     /// operand kinds?  `(E-Asgn-Compound)` makes `t += x` the `t + x` it abbreviates, and
-    /// `t + x` renders any formattable `x` the way `"{x}"` does (loft#1827) — except that a
-    /// NULL operand makes it null (`@FR-E-NullArg`, loft#1945).  A character is one of those
+    /// `t + x` renders any formattable `x` the way `"{x}"` does — except that a
+    /// NULL operand makes it null (`@FR-E-NullArg`).  A character is one of those
     /// operands: a `character?` reached the text append as a code point, and was refused as
     /// a retype of the text.
     pub(crate) fn appends_rendering(rhs: &Type) -> bool {
@@ -15656,7 +15655,7 @@ use a separate collection or add after the loop"
         // 12-byte vector DbRef as a 4-byte int — SIGSEGV on interpret, a compile error on native.
         // `OpCopyRecord` recurses through nesting.  Scalar / struct elements keep set_field.
         // @FR-N-Shape: asked of the peeled element, so `vector<vector<T>?>` slices copy too
-        // — an absent element stays absent through the copy (loft#1739).
+        // — an absent element stays absent through the copy.
         if matches!(elm_tp.base(), Type::Vector(_, _)) {
             ops.push(self.cl("OpCopyRecord", &[src, Value::Var(elm_var), element_id]));
         } else if self.is_type_var_element(&elm_tp) {
