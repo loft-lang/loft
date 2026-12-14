@@ -616,9 +616,12 @@ An inline generator or cursor handle argument (`step(gen())`, `step(held().v as 
 unlifted generator call at a non-generator callee (`check_unlifted_inline_generator_arg`).
 
 A stored reference only points (`@FR-H-RefHome`): the holder the place is rooted at (`h`,
-`h.f`, a struct enum's variant inline in `h`) records the store it names, a copy of the
-holder (`OpCopyRecord`) points where its source did, and `OpEvacuate` drops the home's store
-from it.  A holder that leaves the frame — a parameter, the return buffer, the variable handed
+`h.f`, a struct enum's variant inline in `h`, the collection an element temporary was made in,
+`Run::element_hosts`) records the store it names, a copy of the holder — a record's, a whole
+collection's, `k = h`, a call answering `h` — points where its source did (`carry_points`), a
+callee's copy between two arguments does so at the call (`Run::carries`, from the callee's
+`carried`), and `OpEvacuate` drops the home's store from it.  The heap graphs follow no stored
+reference, so they veto no such finding (`points_found`).  A holder that leaves the frame — a parameter, the return buffer, the variable handed
 back — still pointing at a store the frame released is a use after end (`leaving_points`);
 `LOFT_NO_REF_HOME=1` re-creates it.
 

@@ -7,9 +7,9 @@
 //! the function's exit leaves live.
 
 use super::{
-    ABSENT, BTreeSet, ENDED, FREED_NAME, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey, State, Val,
-    Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of, maybe_stale,
-    normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
+    ABSENT, BTreeSet, ENDED, FREED_NAME, Finding, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey,
+    State, Val, Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of,
+    maybe_stale, normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
 };
 
 impl Run<'_> {
@@ -1159,20 +1159,34 @@ impl Run<'_> {
     /// store this frame ended on every path is read after its end by the caller
     /// (`@FR-H-RefHome`).
     fn leaving_points(&mut self, s: &State, answer: Option<u16>) {
+        // The callee half: the references of a parameter copied into another parameter, which
+        // the caller reads as a copy between the two arguments (`Run::carries`).
+        for (to, &p) in self.params.iter().enumerate() {
+            for &q in s.carried.get(&p).into_iter().flatten() {
+                if q != p
+                    && let Some(from) = self.params.iter().position(|&x| x == q)
+                    && let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to))
+                {
+                    self.carries_out.insert((from, to));
+                }
+            }
+        }
         let holders: Vec<u16> = self.params.iter().copied().chain(answer).collect();
         for h in holders {
             for k in Self::stores_of(&s.points.get(&h).cloned().unwrap_or_default()) {
                 let info = info_of(s, k);
                 if info.has(ENDED) && !info.has(LIVE) && !info.has(HANDED) {
                     let name = self.var_name(h);
-                    self.find(
-                        "use-after-end",
-                        k.site,
-                        format!(
-                            "`{name}` leaves the function with a reference to a record whose \
-                             store this frame released: the caller reads it after its end"
-                        ),
+                    let detail = format!(
+                        "`{name}` leaves the function with a reference to a record whose \
+                         store this frame released: the caller reads it after its end"
                     );
+                    self.points_found.insert(Finding {
+                        kind: "use-after-end",
+                        site: k.site,
+                        detail: detail.clone(),
+                    });
+                    self.find("use-after-end", k.site, detail);
                 }
             }
         }
