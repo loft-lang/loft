@@ -1,4 +1,4 @@
-uncarried	16
+uncarried	15
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/own.loft
 port	selfhost/src/scope.loft

@@ -65,7 +65,8 @@ pub fn member_step(t: ir::TypeT, owned: boolean) -> integer {
   stepped(member_width(t, owned))
 }
 
-// `call_frames::aligned_stack_step`: the next multiple of 8.
+// The next multiple of 8: every value on the stack occupies a stepped span (the finished
+// sanitizer-ci-lever plan, cluster 2 / S4).
 pub fn stepped(size: integer) -> integer {
   (size + 7) / 8 * 8
 }

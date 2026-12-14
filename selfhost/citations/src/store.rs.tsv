@@ -5,7 +5,6 @@ registered	@C138	Runtime code (the store's heap: its claims, frees, checks and i
 registered	@C145	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	@C148	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	@C154	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
-registered	@C80	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-C-Own	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-Col-Capacity	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-G-Arg-Rebind	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.

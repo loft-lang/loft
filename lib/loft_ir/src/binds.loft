@@ -2224,6 +2224,8 @@ pub struct ReBind {
   pub fresh: boolean,
 }
 
+// A call — and, `through_value`, a call through a function value too: a lifted inline call
+// reassigned in a loop is either spelling, and both reach the copy arms (loft#1245).
 fn is_call_node(n: ir::Node, through_value: boolean) -> boolean {
   match unspan_node(n) {
     NdCall { def_nr: _, args: _ } => true,
@@ -2759,6 +2761,8 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
       return rb;
     }
   }
+  // A captured local's projection copy is decided before the owner gate, which a captured
+  // local never passes (`@FR-L-CapHeap`).
   if copies_captured_projection(f, v) && has_no_deps(tp) && !own::is_skip_free(f, v)
       && !owned_r && !buffer_kept && !s1 && !reads_v && !new_record {
     hd0 = own::heap_def_nr(tp);
@@ -2788,6 +2792,14 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   };
   if record >= 0 && (!var.argument || (promoted && (!reads_v || fresh))) && is_call_node(value, true)
       && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+    // The call's record copied (`R2b`) — except a borrowed view of an argument the call reads
+    // `v` through, kept as the plain pointer, unless `v` is witnessed (`@FR-O-Witness`: its
+    // witness would adopt a view) or the view may be one of several arguments (loft#1550);
+    // asked of the call reading `v`, never of the stash routing, so both backends copy alike
+    // (`@FR-O-NoDiverge`).  An elided view keeps the pointer, its minted arm freed by identity
+    // (@PLN157 § V-g); a local whose one bind after its pre-init is its first adopts the
+    // callee's minted store (@PLN164 B1).  A method takes the caller's buffer as a global does,
+    // so the fact is read for both (`is_loft_defined`, loft#810).
     cd = b.data.definitions[callee!]!;
     if !return_adopts_fresh_store(cd)
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
@@ -2813,6 +2825,9 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
       return rb;
     }
   }
+  // The element or field copy (`R2d`), its record asked by `heap_def_nr` as the first bind
+  // asks it (loft#1693); not for a witnessed local, whose per-bind witness cannot follow the
+  // final dep list the materialise clause is decided from (loft#1336).
   on_exit_only = reads_v && stashed && !reads_var_unless_exiting(value, v);
   kept_copies = buffer_kept && has_no_deps(tp);
   if (owned_r || kept_copies) && hd != null && (!reads_v || on_exit_only) && !new_record
