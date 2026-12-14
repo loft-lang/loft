@@ -9942,10 +9942,19 @@ impl Parser {
                     let d = *d;
                     let n_attrs = self.data.attributes(d);
                     if args.len() < n_attrs {
+                        let before = args.len();
                         let mut actual = std::mem::take(args);
                         let mut types = vec![Type::Unknown(0); actual.len()];
                         self.add_defaults(d, &mut actual, &mut types);
                         *args = actual;
+                        if self.filling_work_buffers && crate::keys::trace_work_buffer() {
+                            eprintln!(
+                                "[work-buffer] fn={} call of {} takes its buffers: {before} → {} of {n_attrs}",
+                                self.data.def(self.context).name(),
+                                self.data.def(d).name(),
+                                args.len()
+                            );
+                        }
                     }
                 }
             }

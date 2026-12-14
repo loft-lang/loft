@@ -77,6 +77,7 @@ impl Parser {
             }
             calls = Some(graph);
         }
+        self.seed_placed_work_buffers();
         if self.work_buffer_promoted.is_empty() {
             return;
         }
@@ -130,6 +131,26 @@ impl Parser {
                 "[work-buffer] the transitive clause stopped at its cap of {MAX_ROUNDS} rounds"
             );
         }
+    }
+
+    /// @PLN249 B5 — every function that declares a work buffer is one whose calls Phase B
+    /// patches: `add_defaults` leaves a callee's trailing work buffers to Phase B, whatever
+    /// declared them.  Phase A's and the result clause's are in the set already; a function
+    /// placed from its header (`headers::place`) had its own before any caller was parsed.
+    fn seed_placed_work_buffers(&mut self) {
+        let placed: Vec<u32> = (0..self.data.definitions())
+            .filter(|d| !self.work_buffer_promoted.contains(d))
+            .filter(|&d| self.data.def(d).attributes().iter().any(|a| a.work_buffer))
+            .collect();
+        if crate::keys::trace_work_buffer() {
+            for &d in &placed {
+                eprintln!(
+                    "[work-buffer] fn={} placed with its work buffers",
+                    self.data.def(d).name()
+                );
+            }
+        }
+        self.work_buffer_promoted.extend(placed);
     }
 
     /// The transitive clause for one definition: the number of its work-refs promoted.
@@ -574,7 +595,9 @@ impl Parser {
             if crate::keys::work_buffer_pool_enabled() {
                 self.work_buffer_pool = Some(std::mem::take(&mut pool));
             }
+            self.filling_work_buffers = true;
             self.patch_tret_call(&mut code, &promoted);
+            self.filling_work_buffers = false;
             if let Some(p) = self.work_buffer_pool.take() {
                 pool = p;
             }
@@ -1074,10 +1097,7 @@ impl Walk<'_> {
     /// is judged by the operator lists alone.
     fn loft_callee_admits(&self, d: u32, i: usize) -> bool {
         let def = self.data.def(d);
-        if def.def_type() != DefType::Function
-            || !def.rust().is_empty()
-            || !matches!(def.code().unspan(), Value::Block(_))
-        {
+        if !self.data.has_loft_body(d) {
             return false;
         }
         let Some(a) = def.attributes().get(i) else {

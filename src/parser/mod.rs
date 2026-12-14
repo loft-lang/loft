@@ -1117,6 +1117,9 @@ pub struct Parser {
     /// `@FR-R-WorkBuffer` — every definition given a work-buffer parameter, kept across
     /// `after_pass2` runs so a caller built later (a rebuilt specialisation) is patched too.
     pub(crate) work_buffer_promoted: crate::fxhash::FxHashSet<u32>,
+    /// Phase B is handing out work buffers: `add_defaults` fills a callee's trailing
+    /// work-buffer slots only then.
+    pub(crate) filling_work_buffers: bool,
     /// `@FR-R-WorkBuffer`'s per-frame pool (loft#1697): while callers are patched, the
     /// work-buffer argument a call needs is `(caller, element type, k)` — the k-th of that
     /// element type within ONE call — and every call site of the frame shares it.  Calls in a
@@ -2618,6 +2621,7 @@ impl Parser {
             ambiguity_reported: std::collections::HashSet::new(),
             force_tret: crate::fxhash::FxHashSet::default(),
             work_buffer_promoted: crate::fxhash::FxHashSet::default(),
+            filling_work_buffers: false,
             work_buffer_pool: None,
             work_buffer_pool_kept: std::collections::HashMap::new(),
             store_text_args: false,

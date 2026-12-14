@@ -24,7 +24,7 @@ use super::Parser;
 use super::work_buffer::{
     CallGraph, is_scalar_accessor, is_var, reaches, set_counts, var_mentions,
 };
-use crate::data::{Data, DefType, Deps, Type, Value, v_if, v_set};
+use crate::data::{Data, Deps, Type, Value, v_if, v_set};
 use crate::variables::Function;
 
 impl Parser {
@@ -174,10 +174,7 @@ impl Parser {
         let (x, callee) = (*x, *callee);
         let at = args.iter().position(|a| is_var(a, r)).unwrap_or(usize::MAX);
         let def = self.data.def(callee);
-        if def.def_type() != DefType::Function
-            || !def.rust().is_empty()
-            || !matches!(def.code().unspan(), Value::Block(_))
-        {
+        if !self.data.has_loft_body(callee) {
             return Err("its callee has no loft body");
         }
         if !def.attributes().get(at).is_some_and(|a| {

@@ -1269,14 +1269,37 @@ impl Parser {
             let supplied_args: Vec<Value> = actual.iter().take(supplied).cloned().collect();
             self.note_cursor_hand_on(&callee, &supplied_args);
         }
+        // @PLN249 B5 — a callee's trailing work buffers are handed out by Phase B
+        // (`patch_work_buffer_callers`), after every body is parsed and every local promoted,
+        // so its refs are numbered after the arguments Phase A adds and pooled per frame.  In
+        // a whole-program build no callee has one yet while its callers parse; a callee placed
+        // from its header has them already, and its calls take them there too.
+        let arity = if self.filling_work_buffers {
+            self.data.attributes(d_nr)
+        } else {
+            let attrs = self.data.def(d_nr).attributes();
+            let trailing = attrs.iter().rev().take_while(|a| a.work_buffer).count();
+            if trailing > 0 && crate::keys::trace_work_buffer() {
+                eprintln!(
+                    "[work-buffer] fn={} leaves {trailing} work buffer(s) of {} to Phase B",
+                    if self.context == u32::MAX {
+                        "-"
+                    } else {
+                        self.data.def(self.context).name()
+                    },
+                    self.data.def(d_nr).name()
+                );
+            }
+            (attrs.len() - trailing).max(actual.len())
+        };
         // Extend to full parameter count so we can fill gaps from named arguments.
-        while actual.len() < self.data.attributes(d_nr) {
+        while actual.len() < arity {
             actual.push(Value::Null);
             all_types.push(Type::Unknown(0));
         }
         {
             // Fill all missing (Null) parameter slots with defaults.
-            for a_nr in 0..self.data.attributes(d_nr) {
+            for a_nr in 0..arity {
                 if actual[a_nr] != Value::Null {
                     continue;
                 }

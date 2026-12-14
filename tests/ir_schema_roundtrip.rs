@@ -536,8 +536,10 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// @PLN249 B4 — a program checked with its libraries placed from their headers
 /// (`LOFT_HEADERS`) holds the declarations the whole parse holds: each library's, read back
 /// through the program's numbers, and the program's own, whose signatures name the placed
-/// declarations.  Both programs of `probes/ids`: `y`'s tuples are made by the reader, and
-/// `x` names types `y` names too.
+/// declarations.  The programs of `probes/ids`: `y`'s tuples are made by the reader, `x`
+/// names types `y` names too, and `p3`'s callers take the work buffers `w`'s header declares
+/// (`@FR-R-WorkBuffer`): Phase B hands them out and promotes them onward as it does `w`'s
+/// parsed.
 /// @falsified-at: e55a6255e2 — by hand: `headers::place` leaving a tuple stub's mark unpatched
 /// → `p2.loft` fails (`y`'s tuple types name no definition).
 #[cfg(feature = "mmap")]
@@ -545,7 +547,11 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join("doc/claude/plans/249-per-file-compile/probes/ids");
-    for (program, libs) in [("p1.loft", &["x"][..]), ("p2.loft", &["x", "y"][..])] {
+    for (program, libs) in [
+        ("p1.loft", &["x"][..]),
+        ("p2.loft", &["x", "y"][..]),
+        ("p3.loft", &["w"][..]),
+    ] {
         let headers =
             std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));
         let _ = fa::remove_dir_all(&headers);

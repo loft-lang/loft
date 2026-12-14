@@ -6018,9 +6018,21 @@ pub fn heap_return_delivery(data: &Data, d_nr: u32) -> HeapDelivery {
         return HeapDelivery::Owned;
     }
     let vars = &def.variables;
+    // A parameter's variable carries its attribute's name; a function placed from a header
+    // (@PLN249) has only the attributes, and the attribute says whether the compiler made it.
+    let label = |d: u16| {
+        if usize::from(d) < usize::from(vars.count()) {
+            vars.label(d)
+        } else {
+            def.attributes
+                .get(usize::from(d))
+                .filter(|a| a.name_made)
+                .map_or("", |a| a.name.as_str())
+        }
+    };
     if deps
         .iter()
-        .any(|&d| d != u16::MAX && is_synth_buffer(vars.label(d)))
+        .any(|&d| d != u16::MAX && is_synth_buffer(label(d)))
     {
         HeapDelivery::RetBuf
     } else {

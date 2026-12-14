@@ -6428,6 +6428,10 @@ pub struct Data {
     /// fact a file's header carries — a function's signature, its hidden parameters — is
     /// decided from that file alone, never from the files that use it.
     pub per_file: bool,
+    /// @PLN249 B5 — the functions placed from a header (`headers::place`) that have a loft
+    /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
+    /// reads this for them.
+    pub bodied_elsewhere: HashSet<u32>,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They
     /// read facts the scope pass leaves on each function that the program cache's image does
     /// not carry (scopes, loops, intervals), so a program is closed BEFORE its image is taken
@@ -7528,6 +7532,7 @@ impl Data {
             limits: crate::limits::Limits::default(),
             open_world: false,
             per_file: false,
+            bodied_elsewhere: HashSet::new(),
             inline_open_lambdas: false,
             program_closed: false,
             ledger_sites: Vec::new(),
@@ -13291,15 +13296,15 @@ impl Data {
             return nr;
         }
         let pos = *lexer.pos();
-        // Create + register the synth under the STRUCT's source (not the current parse source),
-        // so `add_def`'s `(name, source)` registration + dual-definition guard match the lookup
-        // key above, and a `rebuild_indices` (cache-load path) re-derives the SAME key from the
-        // def's `.source`.  Temporarily retarget `self.source` for the one `add_def` call.
+        // Create + register the synth and its two variants under the STRUCT's source (not the
+        // current parse source), so `add_def`'s `(name, source)` registration + dual-definition
+        // guard match the lookup key above, a `rebuild_indices` (cache-load path) re-derives the
+        // SAME keys from each def's `.source`, and the variants are the same definitions
+        // whichever file first names `S?` (@PLN249: a header keys them by their source).
+        // `self.source` is retargeted until the variants exist.
         let saved_source = self.source;
         self.source = struct_source;
         let e = self.add_def(&name, &pos, DefType::Enum);
-        self.source = saved_source;
-        self.definitions[e as usize].source = struct_source;
         // Struct-enum (carries payload) → discriminator type is Enum(e, true).
         // Set directly (not via set_returned): the `Some` variant below would
         // otherwise set it a second time and trip set_returned's once-only guard.
@@ -13348,6 +13353,7 @@ impl Data {
             "payload",
             Type::Reference(struct_d, Deps::none()),
         );
+        self.source = saved_source;
 
         self.mark_synthetic(e, "@PLN25 nullable-enum for embedded struct field");
         self.mark_synthetic(nv, "@PLN25 nullable-enum Null variant");
@@ -15431,6 +15437,20 @@ impl Data {
     /// adopt it (loft#801), and that declaration decides whether it is `pub`.  Its USER's
     /// `pub` decided the trip before, so a private function naming the importer's type
     /// above its declaration was refused where a `pub` one compiled (loft#1856).
+    /// @PLN249 B5 — is `d` a function whose body is loft code: no `#rust` template, and its
+    /// code here or, placed from a header, in its own file.  What a CALLER asks of a callee
+    /// (`@FR-R-WorkBuffer`'s result clause, `loft_callee_admits`): it answers the same whether
+    /// the callee was parsed or placed.  A pass that rewrites `d`'s own body asks whether
+    /// the code is here instead.
+    #[must_use]
+    pub fn has_loft_body(&self, d: u32) -> bool {
+        let def = self.def(d);
+        def.def_type() == DefType::Function
+            && def.rust().is_empty()
+            && (matches!(def.code().unspan(), Value::Block(_))
+                || self.bodied_elsewhere.contains(&d))
+    }
+
     pub(crate) fn passes_on(&self, d_nr: u32) -> bool {
         let d = &self.definitions[d_nr as usize];
         d.pub_visible || matches!(d.def_type, DefType::Unknown) || self.is_name_only(d_nr)

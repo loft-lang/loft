@@ -246,7 +246,9 @@ pub fn declaration(def: &Definition) -> Definition {
     for (i, a) in d.attributes.iter_mut().enumerate() {
         if a.hidden && a.name.starts_with("__ref_") {
             d.attr_names.remove(&a.name);
-            a.name = format!("__hidden_{i}");
+            // Numbered by its place, not by the order the body minted it; still a `__ref`
+            // name, which says a caller's buffer (`use_analysis::is_synth_buffer`).
+            a.name = format!("__ref_at_{i}");
             d.attr_names.insert(a.name.clone(), i);
         }
     }
@@ -492,6 +494,9 @@ pub struct Header {
     /// What the file shows other files ([`api_stamp`]): a file that uses it is compiled
     /// again only when this moves.
     pub api: u64,
+    /// The file's own functions (by their place among its declarations) whose body is loft
+    /// code: a declaration carries no code, and a caller asks (`Data::has_loft_body`).
+    pub bodied: Vec<u32>,
 }
 
 /// The header of file `source` of a compiled program.
@@ -584,6 +589,12 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         package: file_of(data, source).is_some_and(|f| data.file_shares_package(f)),
         width32: data.width32_source(source),
         api: api_stamp(data, &keys, source),
+        bodied: own
+            .iter()
+            .enumerate()
+            .filter(|&(_, &d)| data.has_loft_body(d))
+            .map(|(i, _)| i as u32)
+            .collect(),
     }
 }
 
@@ -613,7 +624,8 @@ fn aliases_of(data: &Data, source: u16) -> Vec<(String, String)> {
 /// @PLN249 B10 — a stamp of what file `source` shows other files: the declarations another
 /// file can reach (`pub`, a name-only type a `pub` signature names, what such a definition
 /// holds; every declaration of a `#package` file), each with what a caller reads of it (its
-/// hidden parameters, a constant's value), and the names its `pub use` passes on.  A body,
+/// hidden parameters, a constant's value, whether its body is loft code), and the names its
+/// `pub use` passes on.  A body,
 /// a private declaration, a line number and the file's own numbering are not in it, so an
 /// edit to any of them leaves the files that use this one as they were: only an edit that
 /// moves this stamp compiles them again.
@@ -630,7 +642,11 @@ pub fn api_stamp(data: &Data, keys: &Keys, source: u16) -> u64 {
     let decls: Vec<(String, Definition)> = own_of(data, source)
         .into_iter()
         .filter(|&d| package || shown(d))
-        .map(|d| (keys.def(d), declaration(data.def(d))))
+        .map(|d| {
+            // Whether the body is loft code is read by a caller (`Data::has_loft_body`).
+            let body = if data.has_loft_body(d) { " bodied" } else { "" };
+            (format!("{}{body}", keys.def(d)), declaration(data.def(d)))
+        })
         .collect();
     // Numbers become places in the sorted keys they name: the file's own numbering moves
     // with every declaration added before them.
@@ -897,6 +913,10 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         keys.push_str("@width32\n");
     }
     let _ = writeln!(keys, "@api {:016x}", header.api);
+    if !header.bodied.is_empty() {
+        let list: Vec<String> = header.bodied.iter().map(u32::to_string).collect();
+        let _ = writeln!(keys, "@bodied {}", list.join(" "));
+    }
     for k in &header.type_keys {
         keys.push_str(k);
         keys.push('\n');
@@ -929,6 +949,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         package: false,
         width32: false,
         api: 0,
+        bodied: Vec::new(),
     };
     for line in lines {
         if let Some(len) = line.strip_prefix("@source ") {
@@ -955,6 +976,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.width32 = true;
         } else if let Some(api) = line.strip_prefix("@api ") {
             header.api = u64::from_str_radix(api, 16).unwrap_or(0);
+        } else if let Some(list) = line.strip_prefix("@bodied ") {
+            header.bodied = list.split(' ').filter_map(|n| n.parse().ok()).collect();
         } else {
             header.type_keys.push(line.to_string());
         }
@@ -1017,6 +1040,8 @@ pub fn place(
         d.source = source;
         data.definitions.push(d);
     }
+    data.bodied_elsewhere
+        .extend(header.bodied.iter().map(|&i| placed[i as usize]));
     data.rebuild_indices();
     // The tuples the declarations name, made as the parser makes them: innermost first,
     // which is last in the header (a tuple's fields name the tuples inside it after it).
