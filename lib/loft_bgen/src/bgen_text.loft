@@ -157,7 +157,9 @@ fn set_text_call(g: bgen::Gen, v: integer, value: ir::Node, clear: text) -> bool
 }
 
 // `try_text_dest_pass`: `OpAppendText(dest, call)` where the call can write into `dest`
-// itself — a C binding's, a library's, then the `_dest` twin.  True when it was written.
+// itself — a C binding's (@PLN24 arc D: a `#c` binding has no non-dest sibling to fall back
+// to), a compiled library's through its bridge (@PLN199 A2), then the `_dest` twin.  True when
+// it was written.
 fn text_dest_pass(g: bgen::Gen, args: vector<ir::Node>) -> boolean {
   dest = match bgen::unspan(args[0] ?? ir::NdNull) {
     NdVar { n } => n,

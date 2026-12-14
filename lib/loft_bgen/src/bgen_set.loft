@@ -77,6 +77,8 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
     } else {
       bgen::add_op(g, "OpFreeRef");
     }
+    // A pre-build free's local resets to the sentinel at its block's exit, so a loop's next
+    // pre-build free cannot free a reused slot again (@PLN118).
     g.owned_reassigned += [v];
   }
   if rb.arm == "R2c" {
@@ -108,6 +110,9 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
     call_copy(g, v, value, rb, stash);
     return;
   }
+  // An element or field read materialised into a store `v` owns — the reassignment twin of
+  // the first bind's (@PLN130 F1): bound as the pointer, the next turn's pre-free released the
+  // container `v` read from (loft#1184).
   if rb.arm == "R2d" {
     bgen::elem_copy(g, v, value, rb.rec, binds::value_can_exit(value) || rb.reads_v);
     if stash {
@@ -340,7 +345,10 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
 }
 
 // `ReArm::CallCopy`: a call's record copied into `v`'s — in place, or into a store taken
-// after the call where the call may still read the old one.
+// after the call where the call may still read the old one (`@FR-O-Detach`).  The answer is
+// compared with every reference argument's store before it is given up, one list shared with
+// the source-free gate (`bracketed_ref_args`): a borrowed-view return may be the argument's
+// store or one the callee minted, decided per execution (loft#981).
 fn call_copy(g: bgen::Gen, v: integer, value: ir::Node, rb: binds::ReBind, stash: boolean) {
   known = g.b.data.definitions[rb.rec]!.known_type;
   bgen::reserve_ref_slot(g, v);

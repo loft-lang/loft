@@ -2947,7 +2947,7 @@ impl State {
                 // Through `base()` — a nullable destination is the same storage behind a
                 // nullability marker (@FR-L-Null), and asked bare this arm left `c: S? =
                 // keep(other)` on `set_var`'s plain `OpPutRef`: an ALIAS of the argument,
-                // where @FR-B-Copy says the bound variable is independent (loft#1336).
+                // where @FR-B-Copy says the bound variable is independent.
                 // loft#1659 — an UNRESOLVED fn-ref target, which the arm below cannot
                 // resolve, takes `OpBindFnRefResult`: the reassignment twin of the first-bind
                 // arm, and the site an inline fn-ref argument's lift temp reaches.  The
@@ -3009,7 +3009,7 @@ impl State {
                 // a VISIBLE param, e.g. `fn id_g(g: G) -> G { return g }`),
                 // the call's result may BE v's own store — any dst
                 // re-init/copy here would wipe the source in place
-                // (tests/scripts/291's hash round-trip).  Keep the plain
+                // (a hash round-trip).  Keep the plain
                 // pointer pass-through for that composition: PutRef binds
                 // the returned DbRef and the stash's FreeRefIfDistinct
                 // no-ops on the same store, exactly the (correct)
@@ -3028,7 +3028,7 @@ impl State {
                 // raw pointer, and a `-> S?` result chosen by an `if` (its lifted arm
                 // temp is declared nullable and assigned in the arm) aliased the
                 // callee's argument field on this backend alone — `--native` copies
-                // through its own arm (loft#1346, @FR-O-NoDiverge).
+                // through its own arm (@FR-O-NoDiverge).
                 //
                 // loft#1550 — except a view of one of SEVERAL arguments, which the plain
                 // pointer pass-through would keep as an alias of whichever argument the
@@ -3324,7 +3324,7 @@ impl State {
                 // same storage behind a nullability marker (@FR-L-Null), and the bare spelling
                 // sent a nullable destination to `set_var`'s plain `OpPutRef`: an ALIAS,
                 // where @FR-B-Copy says the bound variable is independent (`cur: Node? = a;
-                // cur = b; cur.value = 9` reached `b`, loft#1336).  A nullable SOURCE takes
+                // cur = b; cur.value = 9` reached `b`).  A nullable SOURCE takes
                 // `OpBindOrCopy` with itself as witness, exactly as the first bind does: a
                 // present source is copied into a fresh store, an absent one leaves the
                 // destination null rather than holding a record that reads PRESENT.
@@ -3387,9 +3387,9 @@ impl State {
                 // A stashed displaced store bars the copy only when the value reads `v` or is
                 // built in place: the copy resets `v`'s slot before it evaluates the value.  A
                 // NULLABLE local stashes for neither reason — its slot may hold no store of its
-                // own — and (B-View) materialises its view as it does a dense one's: "the
+                // own — and `@FR-B-View` materialises its view as it does a dense one's: "the
                 // nullability of the bound value changes nothing" (`t: Ty? …; t = x.tp`, then
-                // `x` reassigned, read the freed record as null, loft#2362).  The stash is
+                // `x` reassigned, read the freed record as null).  The stash is
                 // released after the copy, as on every other stashed arm.
                 // A value that names `v` only inside an EXIT arm — the cleanup of a `?? return`
                 // or `?? continue` discharge frees it there — reads nothing of `v` on the path
@@ -4547,7 +4547,7 @@ impl State {
         // @FR-G-Mono — a generic never survives the parser: a call names an INSTANCE.  A
         // template has no code, and a call to one ran nothing and ended the program with no
         // output and a clean exit (a nested generic call in a monomorph over an open enum
-        // instance, @PLN165 D10), so it is refused here rather than emitted.
+        // instance), so it is refused here rather than emitted.
         assert!(
             stack.data.def(op).def_type() != crate::data::DefType::Generic,
             "a call to the template {} reached the bytecode — every call names an instance \
@@ -5729,7 +5729,7 @@ impl State {
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn generate_var(&mut self, stack: &mut Stack, variable: u16) -> Type {
-        // loft#1673, @FR-B-Ref-Uniform with `(T-Ref-Rep)` — a whole-value read of a STACK-backed
+        // @FR-B-Ref-Uniform with `@FR-T-Ref-Rep` — a whole-value read of a STACK-backed
         // `&(…)` is the tuple of its element reads through the link, the reads a `p.i` already
         // is.  The link-read ladder below reads one SLOT and has no arm for a tuple, so as an
         // argument, a return or a bind it was an ICE.  A RECORD-backed `&(…)` is a
@@ -5852,9 +5852,7 @@ impl State {
                 // its own copy of that loop, which is how it came to be narrower
                 // than its sibling: no `Type::Tuple` recursion, so reading a whole
                 // NESTED tuple variable was an ICE (`r = ((1,4),5); r`), and no
-                // collection arms either.  That ICE is what bounded loft#816's
-                // return hoist and left loft#817 — a nested tuple return with a
-                // store local answering the zero initialiser on native.
+                // collection arms either.
                 let elems = elems.clone();
                 let tuple_base = stack.function.stack(variable);
                 let owned = tuple_slot_owned(stack, variable);
@@ -5910,29 +5908,20 @@ impl State {
                 // `@FR-B-Ref-Intro` — the READ twin of the `&fn(…)` write.  A fn-ref is 20
                 // bytes on the stack, so neither `OpGetStackRef` (12) nor `OpGetStackText`
                 // (16) can carry it; reading it as either put the closure half of the slot
-                // somewhere it did not belong.  Reaching this list at all needs the link to
-                // EXIST, which is why this site could only be found once loft#1454 installed
-                // it — the fix moved the failure one step later rather than causing it
-                // (loft#1455).
+                // somewhere it did not belong.
                 Type::Function(..) => {
                     stack.add_op("OpGetStackFnRef", self);
                     stack.grow(stack.fnref_signature_gap());
                 }
                 // ⚠ The arm below is DERIVED from `vectors::is_collection` rather than
-                // listing the keyed kinds again.  loft#1455 arrived carrying the
-                // hand-spelled list (`Vector | Reference | Enum | Sorted | Hash | Index`),
-                // which is the form loft#1445's rework replaced precisely because `trie`
-                // and `spatial` were missing from it; taking it would have reopened that.
-                // @P305 — a keyed collection passed by `&` is DbRef-backed just like a
-                // vector or a reference; reaching one (e.g. as the `coll` argument of
-                // `OpSetKeyed` for `h[k] = v` on a `&hash` parameter) needs the same
-                // stack-ref deref.  @FR-Col-Store defines the store-backed set as
-                // `Vector` plus the five keyed kinds, so `vectors::is_collection` is the
-                // one home for that half and this arm derives from it rather than
-                // listing the kinds again — the list spelled out is exactly how `trie`
-                // and `spatial` came to be missing while their three siblings worked
-                // (loft#1445, the fourth instance of the class after loft#1291,
-                // loft#1292 and loft#1433).
+                // listing the keyed kinds again.  A keyed collection passed by `&` is
+                // DbRef-backed just like a vector or a reference; reaching one (e.g. as the
+                // `coll` argument of `OpSetKeyed` for `h[k] = v` on a `&hash` parameter)
+                // needs the same stack-ref deref.  @FR-Col-Store defines the store-backed set
+                // as `Vector` plus the five keyed kinds, so `vectors::is_collection` is the
+                // one home for that half and this arm derives from it rather than listing
+                // the kinds again — the list spelled out is exactly how `trie` and `spatial`
+                // came to be missing while their three siblings worked.
                 //
                 // The `_ =>` below is a `panic!`, so a kind missing here is an ICE and
                 // not a lost optimisation: the cost of an omission is the whole program.

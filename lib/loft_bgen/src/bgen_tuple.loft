@@ -259,7 +259,8 @@ pub fn read(g: bgen::Gen, v: integer) -> ir::TypeT {
   tp
 }
 
-// A link to a tuple read whole: each member through the link.
+// A link to a tuple read whole: each member through the link, the reads a member read already
+// is (`@FR-B-Ref-Uniform`).
 pub fn read_link(g: bgen::Gen, v: integer, inner: ir::TypeT) -> ir::TypeT {
   items: vector<ir::Node> = [];
   for e in elems_of(inner) {
