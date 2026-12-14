@@ -39,7 +39,7 @@ pub fn promote_work_buffers(e: el::El) {
       promoted += [d#index];
     }
   }
-  // `@FR-R-WorkBuffer`'s result clause (`result_buffer.rs`): a call's vector result only read
+  // `@FR-R-WorkBuffer`'s result clause: a call's vector result only read
   // where it stands is filled into the caller's buffer, in a function that runs again.
   any_ref = false;
   for d in e.b.data.definitions {
@@ -330,7 +330,7 @@ fn admit(e: el::El, code: ir::Node, vars: el_vars::Vars, v: integer, db: integer
   true
 }
 
-// `Walk` (src/parser/work_buffer.rs): one round over the body, the trio `v`/`db`, the
+// `Walk`: one round over the body, the trio `v`/`db`, the
 // variables tracked so far and the aliases this round finds.
 struct Walk {
   v: integer,
@@ -1028,7 +1028,7 @@ fn callees(e: el::El, n: ir::Node) -> vector<integer> {
   out
 }
 
-// ── the result clause (src/parser/result_buffer.rs) ──
+// ── the result clause ──
 
 // `result_refs`: each `__ref_N` a definition mints for a call's hidden plain-vector buffer and
 // owns outright — no argument, inline ref, skip-free ref or view.

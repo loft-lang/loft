@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // `@C184`, `@C185`, `@C186`, `@FR-F-ParamRef`, `@FR-L-CapHeap`, `@FR-L-CapOwn`, `@FR-Col-Assign` —
-// `src/scopes/nested_ref_args.rs` transcribed:
+// the `&` arguments a call is refused (`nested_ref_refusals`):
 // 1. Two `&` arguments, one place strictly inside the other, handed to a callee that writes the
 //    outer parameter whole (`@C184`).
 // 2. A closure-captured record local handed to a `&` record parameter the callee swaps or installs

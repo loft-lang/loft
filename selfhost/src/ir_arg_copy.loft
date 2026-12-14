@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I64 — the analyses every backend asks.
-// @PLN91 — `src/opt/arg_copy.rs` transcribed (`@FR-F-ParamText`): a store-viewing `text` argument
+// @PLN91 — `@FR-F-ParamText`: a store-viewing `text` argument
 // is copied only where the call can move it.  The parser spells every such argument as a copy
 // into a work text; a call that cannot write any store — not its callee at any depth, not one of
 // its arguments — cannot move the bytes either, and the copy is dropped.  `writes_store` is the
@@ -105,7 +105,7 @@ fn has_copy(n: ir::Node) -> boolean {
   false
 }
 
-// port: arg_copy.rs fn rewrite_program — the argument copies no store write can need dropped.
+// The argument copies no store write can need dropped.
 pub fn rewrite_program(b: ir::Bundle) {
   if (env_variable("LOFT_KEEP_ARG_COPY") ?? "0") != "0" {
     return;

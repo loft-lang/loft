@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I64 — the analyses every backend asks.
-// @PLN91 — `src/opt/quiet_log.rs` transcribed (`@FR-R-QuietLog`): a log call whose message has
+// @PLN91 — `@FR-R-QuietLog`: a log call whose message has
 // no effect — a `Formatted string` block that sets only its own work text and the buffers its
 // calls answer into, and calls only quiet operators and quiet functions (each sets only its own
 // locals and text buffers, applies only those operators — so it claims no store —, has no loop
@@ -21,7 +21,7 @@ QUIET = ["OpFormat", "OpAppendText", "OpAppendStack", "OpCreateStack", "OpAppend
 
 struct Count { n: integer }
 
-// port: quiet_log.rs struct Callees — the quiet functions, computed the first time a message
+// The quiet functions, computed the first time a message
 // calls a function.
 struct Callees { done: boolean, quiet: vector<boolean> }
 
@@ -36,7 +36,7 @@ fn nonzero_literal(v: ir::Node) -> boolean {
   }
 }
 
-// port: quiet_log.rs fn quiet_op — an operator that cannot raise and writes nothing past its
+// An operator that cannot raise and writes nothing past its
 // own operand.
 fn quiet_op(b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) -> boolean {
   name = ir_pass_tree::def_name(b, def_nr);
@@ -51,7 +51,7 @@ fn quiet_op(b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) -> boolean {
   false
 }
 
-// port: quiet_log.rs fn buffer_var — the variable a buffer argument names, -1 for none.
+// The variable a buffer argument names, -1 for none.
 fn buffer_var(v: ir::Node) -> integer {
   match scope_fn::unspan(v) {
     NdVar { n } => n,
@@ -129,7 +129,7 @@ fn body_loud(b: ir::Bundle, n: ir::Node, params: vector<integer>, quiet: vector<
   false
 }
 
-// port: quiet_log.rs fn quiet_functions — the least fixed point: a function joins once everything
+// The least fixed point: a function joins once everything
 // it calls is in, so a recursive one never does.
 fn quiet_functions(b: ir::Bundle) -> vector<boolean> {
   quiet: vector<boolean> = [for _ in b.data.definitions { false }];
@@ -148,7 +148,6 @@ fn quiet_functions(b: ir::Bundle) -> vector<boolean> {
   quiet
 }
 
-// port: quiet_log.rs Callees::quiet
 fn callee_quiet(b: ir::Bundle, cs: Callees, def_nr: integer, args: vector<ir::Node>) -> boolean {
   if def_nr < 0 || def_nr >= len(b.data.definitions) {
     return false;
@@ -207,7 +206,7 @@ fn loud(b: ir::Bundle, cs: Callees, n: ir::Node, own: vector<integer>) -> boolea
   false
 }
 
-// port: quiet_log.rs fn quiet — a message without effect.
+// A message without effect.
 fn quiet(b: ir::Bundle, cs: Callees, msg: ir::Node) -> boolean {
   bl = match scope_fn::unspan(msg) { NdBlock { block } => block[0]!, _ => return false };
   if bl.name != "Formatted string" {
@@ -262,7 +261,7 @@ fn has_log(n: ir::Node, logs: vector<integer>) -> boolean {
   false
 }
 
-// port: quiet_log.rs fn rewrite_program — every quiet log call tests the level first; answers
+// Every quiet log call tests the level first; answers
 // how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_QUIET_LOG") ?? "0") != "0" {

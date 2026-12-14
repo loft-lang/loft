@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I64 — the analyses every backend asks.
-// @PLN91 — `src/opt/tail_self.rs` transcribed (`@FR-R-TailSelf`): a SELF-call in tail position
+// @PLN91 — `@FR-R-TailSelf`: a SELF-call in tail position
 // becomes a jump to the function's entry.  The body is wrapped in a loop; every self-call in
 // tail position binds its arguments to fresh temporaries, runs the frame's releases, binds the
 // parameters from the temporaries and continues the loop.  The predicate is `ir_tail_frame`'s.
@@ -469,7 +469,7 @@ fn rewrite_body(b: ir::Bundle, code: ir::Node, voids: boolean, cx: Cx) -> ir::No
   }
 }
 
-// port: tail_self.rs fn rewrite_program — every admitted function rewritten; answers the
+// Every admitted function rewritten; answers the
 // functions refused by name, so a tail self-call that is no jump is never silently a call
 // (@C155).
 pub fn rewrite_program(b: ir::Bundle) -> vector<text> {

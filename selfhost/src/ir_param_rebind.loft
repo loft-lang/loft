@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I60 — the deps tracker: a guard whose answer the compiler knows.
-// @PLN91 / @PLN239 P4 S2 (`@FR-O-Buffer`) — `src/opt/param_rebind.rs` transcribed: a rebound
+// @PLN91 / @PLN239 P4 S2 (`@FR-O-Buffer`) — a rebound
 // buffer parameter's store owned by its witness slot `w`, replacing runtime `OpFreeRefIfDistinct`
 // guards with compile-time `OpFreeRef(w)`.
 

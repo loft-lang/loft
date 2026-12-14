@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/backings.rs` transcribed: the hidden backings a value lives in — the
+// @PLN91 — the hidden backings a value lives in — the
 // work-ref a construction builds into, the one a call hands back whole, a vector literal's
 // `__vdb_N` and a vector call's `__ref_N` buffer.  Read by `scan_set`, the phase and the sweep.
 
@@ -10,7 +10,6 @@ use ir;
 use scope_fn;
 use scope_scan;
 
-// port: backings.rs fn block_tail_var
 pub fn block_tail_var(v: ir::Node) -> integer {
   match scope_fn::unspan(v) {
     NdVar { n } => n,
@@ -31,7 +30,7 @@ fn work_ref_name(f: ir::Function, v: integer) -> boolean {
   n.starts_with("__ref_") || n.starts_with("__rref_")
 }
 
-// port: backings.rs fn construction_work_ref — -1 for none.
+// -1 for none.
 pub fn construction_work_ref(rhs: ir::Node, f: ir::Function) -> integer {
   u = scope_fn::unspan(rhs);
   if !(u is NdBlock) && !(u is NdInsert) {
@@ -56,7 +55,7 @@ fn other_return(n: ir::Node, returned: integer) -> boolean {
   false
 }
 
-// port: backings.rs fn delivered_work_ref — the work-ref whose record `rhs` delivers: a
+// The work-ref whose record `rhs` delivers: a
 // construction bound directly, or one handed to a callee that hands that parameter back whole
 // (`s = me(Bx { … })`), so the binding and the work-ref name one record (loft#1575); -1 for none.
 pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> integer {
@@ -152,7 +151,7 @@ pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> inte
   -1
 }
 
-// port: backings.rs fn delivered_lift — loft#2697: the `__lift_N` argument a call whose hidden
+// Loft#2697: the `__lift_N` argument a call whose hidden
 // buffer is `v` hands back whole on every return, or -1; `v` then names the lift's store as the
 // lift does (`@FR-O-Move`).
 pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer) -> integer {
@@ -246,7 +245,7 @@ pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer)
   -1
 }
 
-// port: backings.rs fn construction_work_refs — every arm's construction work-ref of a join,
+// Every arm's construction work-ref of a join,
 // else `delivered_work_ref`'s single answer.  Each may be handed off and disarmed after the join
 // whichever arm ran: an arm that did not run left its work-ref holding nothing (`@FR-O-Complete`).
 pub fn construction_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> vector<integer> {
@@ -273,7 +272,7 @@ pub fn construction_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> 
   if w >= 0 { [w] } else { [] }
 }
 
-// port: backings.rs fn literal_backing_of — `OpGetField(__vdb_N, …)`'s backing, -1 for none.
+// `OpGetField(__vdb_N, …)`'s backing, -1 for none.
 pub fn literal_backing_of(rhs: ir::Node, f: ir::Function, get_field: integer) -> integer {
   match scope_fn::unspan(rhs) {
     NdCall { def_nr, args } => {
@@ -289,7 +288,7 @@ pub fn literal_backing_of(rhs: ir::Node, f: ir::Function, get_field: integer) ->
   }
 }
 
-// port: backings.rs fn call_buffer_of — the vector `__ref_N` a call is handed, -1 for none.
+// The vector `__ref_N` a call is handed, -1 for none.
 pub fn call_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
   match scope_fn::unspan(rhs) {
     NdCall { args } => {
@@ -307,7 +306,7 @@ pub fn call_buffer_of(rhs: ir::Node, f: ir::Function) -> integer {
   }
 }
 
-// port: backings.rs fn vector_literal_backings — the literal backings (`__vdb_N`) each vector
+// The literal backings (`__vdb_N`) each vector
 // local is bound to anywhere in `code`, by the id the body names it with.
 pub fn vector_literal_backings(code: ir::Node, f: ir::Function, get_field: integer) -> vector<scope_scan::VarList> {
   out: vector<scope_scan::VarList> = [];
@@ -315,7 +314,7 @@ pub fn vector_literal_backings(code: ir::Node, f: ir::Function, get_field: integ
   out
 }
 
-// port: backings.rs fn vector_call_buffers — the call buffers (`__ref_N`) each vector local is
+// The call buffers (`__ref_N`) each vector local is
 // bound through anywhere in `code`.
 pub fn vector_call_buffers(code: ir::Node, f: ir::Function) -> vector<scope_scan::VarList> {
   out: vector<scope_scan::VarList> = [];
@@ -340,13 +339,13 @@ fn backings_walk(n: ir::Node, f: ir::Function, get_field: integer, literal: bool
   }
 }
 
-// port: backings.rs fn is_backing_name — a vector local's `__vdb_N` or a call's `__ref_N`.
+// A vector local's `__vdb_N` or a call's `__ref_N`.
 fn is_backing_name(f: ir::Function, bv: integer) -> boolean {
   nm = scope_fn::fn_label(f, bv);
   nm.starts_with("__vdb_") || nm.starts_with("__ref_")
 }
 
-// port: backings.rs fn member_backing — the backing a tuple member's value lives in, where that
+// The backing a tuple member's value lives in, where that
 // is one `__vdb_N` or `__ref_N`: named in the member's type, or through the compiler temp a
 // whole-tuple bind copied a vector member into (`_tupcopy_N`, loft#1361); -1 for none.
 pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
@@ -375,7 +374,7 @@ pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
   -1
 }
 
-// port: backings.rs fn outer_collection_backing — the backing of vector local `v` that lives in
+// The backing of vector local `v` that lives in
 // a scope other than the ones being left (`exited`), -1 for none.  `on_this_path` is the backing
 // the latest bind on this path filled (`bind_backing`, loft#1607), -1 for none.
 pub fn outer_collection_backing(f: ir::Function, v: integer, exited: vector<integer>, on_this_path: integer) -> integer {
@@ -393,7 +392,7 @@ pub fn outer_collection_backing(f: ir::Function, v: integer, exited: vector<inte
   if is_backing_name(f, bv) && !scope_fn::has(exited, bv) && !scope_fn::is_argument(f, bv) { bv } else { -1 }
 }
 
-// port: backings.rs fn bind_backing_of — the backing a vector bind fills (`OpGetField(<backing>,
+// The backing a vector bind fills (`OpGetField(<backing>,
 // …)`), -1 for none.
 pub fn bind_backing_of(value: ir::Node, f: ir::Function, get_field: integer) -> integer {
   match scope_fn::unspan(value) {

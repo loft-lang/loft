@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/rebound_captures.rs` transcribed (`@FR-L-CapKeep`, `@FR-L-CapOwn`,
-// `@FR-L-CapRebind`, loft#2357 / loft#2459): a closure built in a loop over a local the loop
+// @PLN91 — `@FR-L-CapKeep`, `@FR-L-CapOwn`, `@FR-L-CapRebind`, loft#2357 / loft#2459: a closure built in a loop over a local the loop
 // re-assigns lets go of its captured store by store identity (`OpDistinctStore`) at each let-go
 // point (`release_rebound_captures` before `mark_borrowed_captures`, and
 // `detach_staying_record_backings` once borrow verdicts settle in the cascades).  Part of the
@@ -182,7 +181,6 @@ fn owner_of(list: vector<OwnerSlot>, record: integer, c: integer) -> integer? {
   null
 }
 
-// port: rebound_captures.rs fn assigned_outside_loops
 pub fn assigned_outside_loops(code: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   assigned_outside_loops_walk(code, out);
@@ -207,7 +205,6 @@ fn assigned_outside_loops_walk(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: rebound_captures.rs fn built_backing
 fn built_backing(rhs: ir::Node, database: integer, get_field: integer) -> integer {
   u = scope_fn::unspan(rhs);
   match u {
@@ -235,7 +232,6 @@ fn built_backing(rhs: ir::Node, database: integer, get_field: integer) -> intege
   -1
 }
 
-// port: rebound_captures.rs fn rebound_facts
 fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> Rebound? {
   rebound: vector<integer> = [];
   scope_capture_builds::captures_rebound_in_a_loop(code, ops.set_dbref, -1, rebound);
@@ -368,7 +364,6 @@ fn slot_read(s: Slot, rb: Rebound) -> ir::Node {
   ir::NdCall { def_nr: rb.op_get_dbref, args: [ir::NdVar { n: s.record }, ir::NdInt { n: s.off }] }
 }
 
-// port: rebound_captures.rs fn remint_of
 fn remint_of(op: ir::Node, database: integer, is_null: integer) -> integer {
   u = scope_fn::unspan(op);
   match u {
@@ -395,7 +390,6 @@ fn remint_of(op: ir::Node, database: integer, is_null: integer) -> integer {
   -1
 }
 
-// port: rebound_captures.rs fn detach_if_held
 fn detach_if_held(bk: integer, s: Slot, c: integer, rb: Rebound) -> ir::Node {
   same = ir::NdCall { def_nr: rb.op_distinct, args: [ir::NdVar { n: bk }, slot_read(s, rb)] };
   detach: ir::Node = ir::NdSet { var: bk, inner: ir::NdCall { def_nr: rb.op_null_sentinel, args: [] } };
@@ -407,7 +401,7 @@ fn detach_if_held(bk: integer, s: Slot, c: integer, rb: Rebound) -> ir::Node {
   v_if(record_live(s.record, rb), v_if(same, ir::NdNull, detach), ir::NdNull)
 }
 
-// port: rebound_captures.rs fn detach_held_backing (let-go point 1) — at the re-mint of a backing
+// Let-go point 1: at the re-mint of a backing
 // in a loop, a record whose capture slot holds the backing's store keeps it and the backing is
 // detached first, so the mint makes a fresh store (`@FR-O-Latest`), as `@FR-G-Arg-Rebind`'s
 // `detach_if_frame_held` does.
@@ -498,7 +492,6 @@ fn expand_detach_ops(ops: vector<ir::Node>, rb: Rebound, held_by: vector<HeldBac
   out
 }
 
-// port: rebound_captures.rs fn slots_written_by
 fn slots_written_by(op: ir::Node, rb: Rebound) -> vector<SlotLocal> {
   u = scope_fn::unspan(op);
   build: ir::Node? = null;
@@ -575,7 +568,6 @@ fn collect_written_slots(n: ir::Node, rb: Rebound, released: vector<integer>, ou
   }
 }
 
-// port: rebound_captures.rs fn release_unless_named
 fn release_unless_named(s: Slot, c: integer, rb: Rebound) -> ir::Node {
   old = slot_read(s, rb);
   others: vector<ir::Node> = [ir::NdVar { n: c }];
@@ -612,7 +604,7 @@ fn release_unless_named(s: Slot, c: integer, rb: Rebound) -> ir::Node {
   v_if(record_live(s.record, rb), v_if(present, test, ir::NdNull), ir::NdNull)
 }
 
-// port: rebound_captures.rs fn release_on_rebuild (let-go point 2)
+// Let-go point 2.
 fn release_on_rebuild(n: ir::Node, in_loop: boolean, rb: Rebound) -> ir::Node {
   match n {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: release_on_rebuild(inner, in_loop, rb) },
@@ -651,7 +643,7 @@ fn expand_rebuild_ops(ops: vector<ir::Node>, rb: Rebound) -> vector<ir::Node> {
   out
 }
 
-// port: rebound_captures.rs fn release_confined_at_end (let-go point 4): the record's cascade
+// Let-go point 4: the record's cascade
 // stays the statement right before its free and the releases follow it, so the cascade placed
 // before a record's free is found there and runs once (`@FR-L-CapOwn`, `@FR-H-FreeTwice`).
 fn release_confined_at_end(code: ir::Node, rb: Rebound, b: ir::Bundle, ops: scope_scan::Ops) -> ir::Node {
@@ -711,7 +703,6 @@ fn wrap_outside_confined(n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_sc
   ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(ch, rb, b, sops) }])
 }
 
-// port: rebound_captures.rs fn leaving_records
 fn leaving_records(code: ir::Node, f: ir::Function, rb: Rebound) -> vector<integer> {
   holders: vector<HolderPair> = [];
   returned: vector<integer> = [];
@@ -782,7 +773,6 @@ fn leaving_fnref_walk(n: ir::Node, f: ir::Function, g: integer, holders: vector<
   }
 }
 
-// port: rebound_captures.rs fn released_local
 fn released_local(op: ir::Node, rb: Rebound) -> integer {
   u = scope_fn::unspan(op);
   match u {
@@ -797,7 +787,7 @@ fn released_local(op: ir::Node, rb: Rebound) -> integer {
   -1
 }
 
-// port: rebound_captures.rs fn keep_leaving_captures (let-go point 3)
+// Let-go point 3.
 fn keep_leaving_captures(code: ir::Node, rb: Rebound, leaving: vector<integer>) -> ir::Node {
   kept_by: vector<KeptSlots> = [];
   for entry in rb.slots {
@@ -902,7 +892,6 @@ fn wrap_leaving_op(op: ir::Node, rb: Rebound, kept_by: vector<KeptSlots>, stand_
   release
 }
 
-// port: rebound_captures.rs fn cascade_frees_slot
 fn cascade_frees_slot(b: ir::Bundle, f: ir::Function, s: Slot, rb: Rebound) -> boolean {
   rec = match scope_fn::base(scope_fn::tp(f, s.record)) {
     TyReference { n: d } => d,
@@ -940,7 +929,7 @@ fn cascade_frees_walk(n: ir::Node, off: integer, rb: Rebound) -> boolean {
   false
 }
 
-// port: rebound_captures.rs fn detach_backings_at_loop_exit (let-go point 5)
+// Let-go point 5.
 fn detach_backings_at_loop_exit(b: ir::Bundle, code: ir::Node, rb: Rebound, leaving: vector<integer>, f: ir::Function) -> ir::Node {
   held: vector<BackingSlotLocal> = [];
   for entry in rb.slots {
@@ -1019,7 +1008,6 @@ fn loop_builds_slot(n: ir::Node, s: Slot, set_dbref: integer) -> boolean {
   false
 }
 
-// port: rebound_captures.rs fn release_rebound_captures
 pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
   if env_variable("LOFT_NO_REBOUND_CAPTURES") != null {
     return;
@@ -1046,7 +1034,6 @@ pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<bo
   }
 }
 
-// port: rebound_captures.rs fn detach_staying_record_backings
 pub fn detach_staying_record_backings(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
   if env_variable("LOFT_NO_STAYING_RECORD_TAKES_BACKING") != null || env_variable("LOFT_NO_REBOUND_CAPTURES") != null {
     return;

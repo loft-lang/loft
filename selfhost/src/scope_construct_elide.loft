@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/construct_elide.rs` transcribed: the construction move elisions
+// @PLN91 — the construction move elisions
 // `move_elide` runs — B1.3b `construct_move_rewrite` (`x.field += src`, the container already
 // built), B1.3c `construct_fresh_rewrite` (`a = Bag { items: base }`, `a`'s build hoisted) and
 // B1.3d `construct_replace_rewrite` (`a.field = base`, the clear moved ahead of the build) —
@@ -71,7 +71,7 @@ fn same(a: ir::Node, b: ir::Node) -> boolean {
   "{a}" == "{b}"
 }
 
-// port: move_elide.rs fn source_escapes — `src` named anywhere but its own build's first
+// `src` named anywhere but its own build's first
 // argument and the one append that moves it (a spanned call is met twice, as Rust's walk meets
 // it).
 pub fn source_escapes(n: ir::Node, src: integer, co: ConstructOps) -> boolean {
@@ -135,7 +135,7 @@ fn path_text(p: vector<integer>) -> text {
   "{p}"
 }
 
-// port: construct_elide.rs fn construct_prescan (the walk meets a spanned node twice).
+// The walk meets a spanned node twice.
 fn prescan(n: ir::Node, co: ConstructOps, con: vector<integer>, sc: Scan) {
   u = scope_fn::unspan(n);
   match u {
@@ -208,7 +208,7 @@ fn prescan(n: ir::Node, co: ConstructOps, con: vector<integer>, sc: Scan) {
   }
 }
 
-// port: construct_elide.rs fn get_field_base — `x` of `OpGetField(Var(x), …)`, -1 for none.
+// `x` of `OpGetField(Var(x), …)`, -1 for none.
 fn get_field_base(e: ir::Node, co: ConstructOps) -> integer {
   match scope_fn::unspan(e) {
     NdCall { def_nr: d, args } => if d == co.op_get_field { var_at(args, 0) } else { -1 },
@@ -216,7 +216,7 @@ fn get_field_base(e: ir::Node, co: ConstructOps) -> integer {
   }
 }
 
-// port: construct_elide.rs fn construct_move_rewrite — `skip` takes the moved backings,
+// `skip` takes the moved backings,
 // `moved_src` / `moved_into` the (source, container) pairs: where each source's records now live,
 // so its borrowers are re-pointed there (loft#1241).  Fires only where the source's backing and
 // the append sit on the same control-flow path, or the build would run a different number of
@@ -285,7 +285,6 @@ pub fn construct_move_rewrite(code: ir::Node, con: vector<integer>, co: Construc
   out
 }
 
-// port: construct_elide.rs fn construct_rewrite_ops
 fn rewrite_ops(n: ir::Node, ready: vector<integer>, vdbs: vector<integer>, dest: scope_move_elide::Dest, co: ConstructOps) -> ir::Node {
   match n {
     NdBlock { block } => {
@@ -329,7 +328,6 @@ fn with_first(n: ir::Node, first: ir::Node) -> ir::Node {
   }
 }
 
-// port: construct_elide.rs fn construct_drop
 fn construct_drop(s: ir::Node, ready: vector<integer>, vdbs: vector<integer>, co: ConstructOps) -> boolean {
   match scope_fn::unspan(s) {
     NdSet { var: v } => scope_fn::has(ready, v),
@@ -350,7 +348,6 @@ fn construct_drop(s: ir::Node, ready: vector<integer>, vdbs: vector<integer>, co
   }
 }
 
-// port: construct_elide.rs fn is_clear_of
 fn is_clear_of(op: ir::Node, field: ir::Node, co: ConstructOps) -> boolean {
   match scope_fn::unspan(op) {
     NdCall { def_nr: d, args } => d == co.op_clear && len(args) > 0 && same(scope_fn::unspan(args[0]!), scope_fn::unspan(field)),
@@ -358,7 +355,6 @@ fn is_clear_of(op: ir::Node, field: ir::Node, co: ConstructOps) -> boolean {
   }
 }
 
-// port: construct_elide.rs fn field_is_cleared
 fn field_is_cleared(n: ir::Node, field: ir::Node, co: ConstructOps) -> boolean {
   if is_clear_of(n, field, co) {
     return true;
@@ -373,7 +369,7 @@ fn field_is_cleared(n: ir::Node, field: ir::Node, co: ConstructOps) -> boolean {
 
 // ── B1.3c ──
 
-// port: construct_elide.rs fn construct_fresh_rewrite — every block, then its children.
+// Every block, then its children.
 pub fn construct_fresh_rewrite(code: ir::Node, con: vector<integer>, co: ConstructOps, f: ir::Function, written: vector<boolean>, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>) -> Rewritten {
   r = Rewritten { code: code, why: "" };
   r.code = fresh_walk(code, con, co, f, written, bad, escaping, skip, r);
@@ -397,7 +393,6 @@ fn fresh_walk(n: ir::Node, con: vector<integer>, co: ConstructOps, f: ir::Functi
   ir_pass_tree::with_children(m, [for c in kids { fresh_walk(c, con, co, f, written, bad, escaping, skip, r) }])
 }
 
-// port: construct_elide.rs fn fresh_rewrite_block
 fn fresh_block(start: vector<ir::Node>, con: vector<integer>, co: ConstructOps, f: ir::Function, written: vector<boolean>, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>, r: Rewritten) -> vector<ir::Node> {
   ops = start;
   failed: vector<integer> = [];
@@ -432,7 +427,7 @@ fn fresh_block(start: vector<ir::Node>, con: vector<integer>, co: ConstructOps, 
   ops
 }
 
-// port: construct_elide.rs fn try_fresh_one — the new statement list, or null for a decline.
+// The new statement list, or null for a decline.
 fn try_fresh_one(ops: vector<ir::Node>, src: integer, co: ConstructOps, f: ir::Function, written: vector<boolean>, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>, r: Rewritten) -> vector<ir::Node>? {
   if scope_fn::has(escaping, src) {
     return null;
@@ -517,7 +512,7 @@ fn try_fresh_one(ops: vector<ir::Node>, src: integer, co: ConstructOps, f: ir::F
   out
 }
 
-// port: construct_elide.rs fn append_copy_of — `dest` of `OpAppendVector(dest, Var(src), …)`.
+// `dest` of `OpAppendVector(dest, Var(src), …)`.
 fn append_copy_of(op: ir::Node, src: integer, co: ConstructOps) -> ir::Node? {
   match scope_fn::unspan(op) {
     NdCall { def_nr: d, args } => if d == co.op_append && var_at(args, 1) == src && len(args) > 0 { args[0]! } else { null },
@@ -525,7 +520,6 @@ fn append_copy_of(op: ir::Node, src: integer, co: ConstructOps) -> ir::Node? {
   }
 }
 
-// port: construct_elide.rs fn stmt_targets_var
 fn stmt_targets_var(s: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(s) {
     NdSet { var } => var == v,
@@ -534,7 +528,6 @@ fn stmt_targets_var(s: ir::Node, v: integer) -> boolean {
   }
 }
 
-// port: construct_elide.rs fn call_is
 fn call_is(s: ir::Node, op: integer, v: integer) -> boolean {
   match scope_fn::unspan(s) {
     NdCall { def_nr: d, args } => d == op && var_at(args, 0) == v,
@@ -542,7 +535,7 @@ fn call_is(s: ir::Node, op: integer, v: integer) -> boolean {
   }
 }
 
-// port: construct_elide.rs fn run_var_ok — every `Var` is `a` or a never-written parameter.
+// Every `Var` is `a` or a never-written parameter.
 fn run_var_ok(n: ir::Node, a: integer, f: ir::Function, written: vector<boolean>) -> boolean {
   match scope_fn::unspan(n) {
     NdVar { n: v } => if !(v == a || (scope_fn::is_argument(f, v) && !(written[v] ?? false))) { return false; },
@@ -556,7 +549,6 @@ fn run_var_ok(n: ir::Node, a: integer, f: ir::Function, written: vector<boolean>
   true
 }
 
-// port: construct_elide.rs fn fresh_drop
 fn fresh_drop(s: ir::Node, src: integer, vdb: integer, co: ConstructOps) -> boolean {
   match scope_fn::unspan(s) {
     NdSet { var } => var == src,
@@ -565,7 +557,6 @@ fn fresh_drop(s: ir::Node, src: integer, vdb: integer, co: ConstructOps) -> bool
   }
 }
 
-// port: construct_elide.rs fn fresh_retarget
 fn fresh_retarget(n: ir::Node, src: integer, dest: ir::Node, co: ConstructOps) -> ir::Node {
   m = n;
   match n {
@@ -583,12 +574,10 @@ fn fresh_retarget(n: ir::Node, src: integer, dest: ir::Node, co: ConstructOps) -
 
 // ── store viewers and touches_store ──
 
-// port: construct_elide.rs fn refs_var
 fn refs_var(n: ir::Node, v: integer) -> boolean {
   scope_move_elide::mentions_var(n, v)
 }
 
-// port: construct_elide.rs fn binds_var
 fn binds_var(n: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdSet { var } => if var == v { return true; },
@@ -602,7 +591,6 @@ fn binds_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: construct_elide.rs fn touches_store
 fn touches_store(op: ir::Node, a: integer, viewers: vector<integer>) -> boolean {
   if refs_var(op, a) || binds_var(op, a) {
     return true;
@@ -628,7 +616,7 @@ fn touches_region(ops: vector<ir::Node>, from: integer, to: integer, except: vec
 
 // ── B1.3d ──
 
-// port: construct_elide.rs fn construct_replace_rewrite — every block, then its children.
+// Every block, then its children.
 pub fn construct_replace_rewrite(code: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<integer>) -> Rewritten {
   r = Rewritten { code: code, why: "" };
   r.code = replace_walk(code, co, f, skip, r);
@@ -651,7 +639,6 @@ fn replace_walk(n: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<int
   ir_pass_tree::with_children(m, [for c in kids { replace_walk(c, co, f, skip, r) }])
 }
 
-// port: construct_elide.rs fn replace_rewrite_block
 fn replace_block(start: vector<ir::Node>, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) -> vector<ir::Node> {
   ops = start;
   failed: vector<integer> = [];
@@ -700,7 +687,6 @@ struct FieldTemp {
   rhs: integer
 }
 
-// port: construct_elide.rs fn append_field_temp
 fn append_field_temp(op: ir::Node, co: ConstructOps) -> FieldTemp? {
   match scope_fn::unspan(op) {
     NdCall { def_nr: d, args } => if d == co.op_append && len(args) > 1 && get_field_base(args[0]!, co) >= 0 && var_at(args, 1) >= 0 {
@@ -712,7 +698,7 @@ fn append_field_temp(op: ir::Node, co: ConstructOps) -> FieldTemp? {
   }
 }
 
-// port: construct_elide.rs fn append_temp_src — `base` of `OpAppendVector(Var(rhs), Var(base))`.
+// `base` of `OpAppendVector(Var(rhs), Var(base))`.
 fn append_temp_src(op: ir::Node, rhs: integer, co: ConstructOps) -> integer {
   match scope_fn::unspan(op) {
     NdCall { def_nr: d, args } => if d == co.op_append && var_at(args, 0) == rhs { var_at(args, 1) } else { -1 },
@@ -720,7 +706,7 @@ fn append_temp_src(op: ir::Node, rhs: integer, co: ConstructOps) -> integer {
   }
 }
 
-// port: construct_elide.rs fn try_replace_one — the new statement list, or null.
+// The new statement list, or null.
 fn try_replace_one(ops: vector<ir::Node>, c2: integer, field: ir::Node, rhs: integer, base: integer, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) -> vector<ir::Node>? {
   a = get_field_base(field, co);
   if a < 0 {

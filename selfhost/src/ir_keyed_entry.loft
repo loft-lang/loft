@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I64 — the analyses every backend asks.
-// @PLN91 — `src/opt/keyed_entry.rs` transcribed (`@FR-R-KeyedEntry`): `h += [T{k: key, …}]`
+// @PLN91 — `@FR-R-KeyedEntry`: `h += [T{k: key, …}]`
 // written into the entry the key names.  The literal's values are evaluated first (STAGED, in
 // program order), then `keyed_entry_ints` / `keyed_entry_text` answers the entry under the key —
 // the existing one, or a fresh one filed where the probe for it ended — and the staged values
@@ -324,7 +324,7 @@ fn no_site() -> Site {
   Site { coll: ir::NdNull, parent_tp: 0, field: 0, keys: [], text_key: false, writes: [], parts: [], last: -1 }
 }
 
-// port: keyed_entry.rs fn site — the insert headed by statement `at` of `ops`.
+// The insert headed by statement `at` of `ops`.
 #long "inherited"
 fn site(b: ir::Bundle, ops: vector<ir::Node>, at: integer, code: ir::Node) -> Site {
   buf = -1;
@@ -581,7 +581,7 @@ fn replacement(b: ir::Bundle, ops: vector<ir::Node>, at: integer, code: ir::Node
   stmts
 }
 
-// port: keyed_entry.rs fn subscript_replacement — `coll[k₁, …] = T{…}` on a hash whose integer key
+// `coll[k₁, …] = T{…}` on a hash whose integer key
 // parts `subscript_keys` admits; empty for none.
 fn subscript_replacement(b: ir::Bundle, stmt: ir::Node, d: integer, calls: Calls, scope: integer, temps: Temps) -> vector<ir::Node> {
   ks = ir_keyed_place::site(b, stmt, d);
@@ -685,7 +685,7 @@ fn splice(ops: vector<ir::Node>, from: integer, to: integer, with: vector<ir::No
   out
 }
 
-// port: keyed_entry.rs fn rewrite — every admitted insert in the blocks under `v`: the block
+// Every admitted insert in the blocks under `v`: the block
 // under `v`'s spans first, then `v`'s children.
 fn rewrite(b: ir::Bundle, v: ir::Node, code: ir::Node, d: integer, calls: Calls, temps: Temps, c: Count) -> ir::Node {
   v2 = in_block(b, v, code, d, calls, temps, c);
@@ -728,7 +728,7 @@ fn is_operator(d: ir::Definition) -> boolean {
   len(d.name) > 2 && d.name.starts_with("Op") && d.name[2] >= 'A' && d.name[2] <= 'Z'
 }
 
-// port: keyed_entry.rs fn rewrite_program — each admitted insert and subscript assignment
+// Each admitted insert and subscript assignment
 // written into its entry; answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if !enabled() {

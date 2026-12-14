@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @F16 — Functions & declarations, part: whom the coding standard's warnings reach
-// (`src/cs_census.rs`, @PLN244).  A package is held to the standard once its declared `loft` floor is
+// (@PLN244).  A package is held to the standard once its declared `loft` floor is
 // the loft that states it; a file in no package, or in one with no floor, always is.
 use el_definitions;
 use el_def_package;

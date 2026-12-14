@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I64 — the analyses every backend asks.
-// @PLN91 — `src/opt/complete_write.rs` transcribed (`@FR-R-CompleteWrite`), its IR half: each
+// @PLN91 — `@FR-R-CompleteWrite`, its IR half: each
 // record copy into a FIELD of an element a literal group builds (`CompleteWrites::fresh_fields`,
 // `opt::ret_adopt::collect_fresh_fields`) is flagged `COPY_FRESH_DEST`.  Its destination was just
 // created, so it releases nothing there and a null source writes the field type's defaults
@@ -174,7 +174,7 @@ fn join_ints(v: vector<integer>) -> text {
   r
 }
 
-// port: complete_write.rs fn rewrite_program — every function's no-prefill fact decided and its
+// Every function's no-prefill fact decided and its
 // fresh-field copies flagged.
 pub fn rewrite_program(b: ir::Bundle) {
   on = enabled();

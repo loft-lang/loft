@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I64 — the analyses every backend asks.
-// @PLN91 — `src/opt/keyed_place.rs` transcribed (`@FR-R-InPlaceLiteral`'s KEYED clause): the
+// @PLN91 — `@FR-R-InPlaceLiteral`'s KEYED clause: the
 // keyed literal assignment `h[k] = R { … }` — `OpSetKeyed(coll, { B = mint; set B.f…; B }, tp,
 // keys…)` — as the site `keyed_entry`'s subscript clause reads.
 
@@ -46,7 +46,7 @@ fn pure_key(v: ir::Node) -> boolean {
   u is NdVar || u is NdInt || u is NdLong || u is NdFloat || u is NdSingle
 }
 
-// port: keyed_place.rs fn site — the statement `stmt` of function `d_nr`, when it is a keyed
+// The statement `stmt` of function `d_nr`, when it is a keyed
 // literal assignment the clause admits.
 pub fn site(b: ir::Bundle, stmt: ir::Node, d_nr: integer) -> Site {
   u = scope_fn::unspan(stmt);
@@ -159,7 +159,7 @@ fn freed(b: ir::Bundle, n: ir::Node, buf: integer) -> integer {
 // One `(setter, byte offset)` of `Site::setters`.
 pub struct Setter { pub name: text, pub off: integer }
 
-// port: keyed_place.rs fn Site::setters — the literal's field writes, an offset that is not a
+// The literal's field writes, an offset that is not a
 // constant reading 65535.
 pub fn setters(b: ir::Bundle, s: Site) -> vector<Setter> {
   out: vector<Setter> = [];
@@ -174,7 +174,7 @@ pub fn setters(b: ir::Bundle, s: Site) -> vector<Setter> {
   out
 }
 
-// port: keyed_place.rs fn constant — a constant operand of a setter, which needs no staging.
+// A constant operand of a setter, which needs no staging.
 pub fn constant(v: ir::Node) -> boolean {
   u = scope_fn::unspan(v);
   u is NdInt || u is NdLong || u is NdFloat || u is NdSingle || u is NdBoolean

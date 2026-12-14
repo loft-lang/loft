@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes.rs` `check` transcribed (doc/claude/plans/91-self-host/scope-pass-port.md
+// @PLN91 — `check` (doc/claude/plans/91-self-host/scope-pass-port.md
 // step 1): the scope pass over every function, in the order Rust runs its parts — the
 // whole-program rewrites on the parser's bodies, then per function the join rewrites, the scan
 // phase (`scope_phase`), the confinement rescan, last-use freeing, the settled-IR rewrites
@@ -65,7 +65,7 @@ use scope_capture_builds;
 use scope_rebound_captures;
 use store_records;
 
-// port: scopes.rs fn check — every function not laid out yet (`d#index >= from`, after the
+// Every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
 #long "inherited"
 pub fn check(b: ir::Bundle, from: integer) -> vector<text> {

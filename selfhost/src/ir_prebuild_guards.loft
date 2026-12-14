@@ -3,7 +3,7 @@
 //
 // @I60 — the deps tracker: a guard whose answer the compiler knows; the guards are
 // `RUNTIME_LIFETIME.md` M3.
-// @PLN91 / @PLN239 P1c S4 — `src/opt/prebuild_guards.rs` transcribed: remove displaced-capture
+// @PLN91 / @PLN239 P1c S4 — remove displaced-capture
 // release guards ahead of a closure record build that runs at most once per frame (single mint
 // outside every loop, written elsewhere only with null).
 

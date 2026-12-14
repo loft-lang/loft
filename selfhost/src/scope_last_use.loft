@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/last_use.rs` transcribed (scope-pass-port.md step 4): Plan-57's last-use
+// @PLN91 — scope-pass-port.md step 4: Plan-57's last-use
 // reclaim — the vector stores (`__vdb_N`) whose data dies before their scope ends, their
 // null-init relocated down to the build and an early free before the next store's build.  The
 // store-identity tags (`tag_stores`) and the guards (`reclaim_unfreed_eligible`,
@@ -16,7 +16,7 @@ use ir_pass_tree;
 use opt_names;
 use own;
 
-// port: last_use.rs struct StoreLiveness — which store each local holds, and each store's
+// Which store each local holds, and each store's
 // allocation, rebind-away and last read, in walk order.  Maps are indexed by variable (-1: none).
 // Per path (`@FR-O-Complete`): a store rebound away under a branch or loop is `pinned`, with no
 // death point, since the paths that skip the rebind still hold it.
@@ -45,7 +45,7 @@ fn put(m: vector<integer>, v: integer, x: integer) {
   m[v] = x;
 }
 
-// port: last_use.rs fn binding_source — the store a `Set`'s value binds its local to, -1.
+// The store a `Set`'s value binds its local to, -1.
 fn binding_source(val: ir::Node, gf: integer, holds: vector<integer>) -> integer {
   match scope_fn::unspan(val) {
     NdCall { def_nr, args } => {
@@ -59,14 +59,13 @@ fn binding_source(val: ir::Node, gf: integer, holds: vector<integer>) -> integer
   }
 }
 
-// port: last_use.rs fn StoreLiveness::of
 fn liveness_of(code: ir::Node, db: integer, gf: integer, fr: integer) -> Liveness {
   l = Liveness { db: db, gf: gf, fr: fr, seq: 0, conditional: 0, holds: [], alloc: [], dead: [], last_read: [], pinned: [] };
   live_walk(l, code);
   l
 }
 
-// port: last_use.rs fn StoreLiveness::dead_at — -1 for none.
+// -1 for none.
 fn dead_at(l: Liveness, st: integer) -> integer {
   if scope_fn::has(l.pinned, st) {
     return -1;
@@ -81,7 +80,6 @@ fn conditional_walk(l: Liveness, node: ir::Node) {
   l.conditional -= 1;
 }
 
-// port: last_use.rs fn StoreLiveness::walk
 fn live_walk(l: Liveness, node: ir::Node) {
   l.seq += 1;
   s = l.seq;
@@ -173,7 +171,6 @@ fn is_alloc_of(n: ir::Node, store: integer, db: integer) -> boolean {
   }
 }
 
-// port: last_use.rs fn contains_alloc
 fn contains_alloc(node: ir::Node, store: integer, db: integer) -> boolean {
   if is_alloc_of(node, store, db) {
     return true;
@@ -186,7 +183,7 @@ fn contains_alloc(node: ir::Node, store: integer, db: integer) -> boolean {
   false
 }
 
-// port: last_use.rs fn contains_alloc_unconditional — the allocation is reached from the body
+// The allocation is reached from the body
 // outside every `if`, loop and fork.
 fn contains_alloc_unconditional(node: ir::Node, store: integer, db: integer) -> boolean {
   match scope_fn::unspan(node) {
@@ -221,7 +218,7 @@ fn any_unconditional(xs: vector<ir::Node>, store: integer, db: integer) -> boole
   false
 }
 
-// port: last_use.rs fn holder_retained — a holder in a value position that could keep the
+// A holder in a value position that could keep the
 // store's data reachable past the early free; a holder as a call's FIRST argument is a read.
 fn holder_retained(node: ir::Node, holders: vector<integer>) -> boolean {
   match node {
@@ -266,7 +263,7 @@ fn any_retained(xs: vector<ir::Node>, holders: vector<integer>) -> boolean {
   false
 }
 
-// port: last_use.rs fn transitive_depers — every variable reaching store `st` through the dep
+// Every variable reaching store `st` through the dep
 // graph, in variable order.
 fn transitive_depers(f: ir::Function, st: integer) -> vector<integer> {
   n = scope_fn::count(f);
@@ -294,7 +291,7 @@ fn transitive_depers(f: ir::Function, st: integer) -> vector<integer> {
   [for v in 0..n if reaches[v] ?? false { v }]
 }
 
-// port: last_use.rs fn reclaim_safe — store `st` may be freed early, relocated, and lose its
+// Store `st` may be freed early, relocated, and lose its
 // scope-exit free.
 fn reclaim_safe(code: ir::Node, f: ir::Function, st: integer) -> boolean {
   if !scope_fn::fn_label(f, st).starts_with("__vdb") {
@@ -341,7 +338,7 @@ fn reclaim_safe(code: ir::Node, f: ir::Function, st: integer) -> boolean {
   !holder_retained(code, holders)
 }
 
-// port: last_use.rs fn bound_to_a_captured_local — `Set(c, <call>(Var(st), …))` with `c` captured:
+// `Set(c, <call>(Var(st), …))` with `c` captured:
 // the closure keeps the store `c` named at its build past a rebind (`@FR-L-CapRebind`).
 fn bound_to_a_captured_local(code: ir::Node, f: ir::Function, st: integer) -> boolean {
   match code {
@@ -371,7 +368,6 @@ pub struct Plan {
   pub intent_later: vector<integer>
 }
 
-// port: last_use.rs fn reclaim_free_intent
 pub fn reclaim_free_intent(code: ir::Node, f: ir::Function, db: integer, gf: integer, fr: integer, drop_bearing: vector<integer>) -> Plan {
   plan = Plan { owning: [], intent_st: [], intent_later: [] };
   body_scope = match scope_fn::unspan(code) { NdBlock { block } => block[0].scope, _ => -1 };
@@ -408,7 +404,7 @@ pub fn reclaim_free_intent(code: ir::Node, f: ir::Function, db: integer, gf: int
   plan
 }
 
-// port: last_use.rs fn drop_bearing_stores — the locals whose record type has a drop cascade,
+// The locals whose record type has a drop cascade,
 // which reclaim leaves alone: the hook belongs to the store's death (`@FR-H-Drop`).
 pub fn drop_bearing_stores(b: ir::Bundle, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
@@ -433,7 +429,7 @@ fn freed_var(op: ir::Node, fr: integer) -> integer {
   }
 }
 
-// port: last_use.rs fn lastuse_reclaim — each relocatable store's null-init moved in front of
+// Each relocatable store's null-init moved in front of
 // its build, and each dead store freed before the next one is built (its scope-exit free
 // dropped).  Answers the rewritten body.
 #long "inherited"
@@ -541,7 +537,7 @@ pub fn lastuse_reclaim(code: ir::Node, f: ir::Function, db: integer, gf: integer
   }
 }
 
-// port: last_use.rs fn strip_frees_of — every free of a variable in `vars` dropped from each
+// Every free of a variable in `vars` dropped from each
 // early RETURN's scope-exit list inside `node`.
 fn strip_frees_of(node: ir::Node, vars: vector<integer>, fr: integer, if_distinct: integer) -> ir::Node {
   n = node;

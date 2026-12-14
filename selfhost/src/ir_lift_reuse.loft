@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I64 — the analyses every backend asks.
-// @PLN91 — `src/opt/lift_reuse.rs` transcribed (`@FR-R-LiftReuse`): lifted call results
+// @PLN91 — `@FR-R-LiftReuse`: lifted call results
 // (`__lift_N`) that are tuples of scalars and whose live ranges over the body's top-level
 // operators do not overlap share one variable.  In order of first mention a lift takes a
 // variable of its type whose last range ended before its own begins, or keeps its own; a
@@ -30,7 +30,7 @@ fn var_named_here(n: ir::Node) -> integer {
   }
 }
 
-// port: lift_reuse.rs fn count — how many nodes of `n` name variable `v`.
+// How many nodes of `n` name variable `v`.
 fn count(n: ir::Node, v: integer) -> integer {
   c = if var_named_here(n) == v { 1 } else { 0 };
   for k in scope_fn::children(n) {
@@ -65,7 +65,7 @@ fn names_or_calls(n: ir::Node) -> boolean {
   false
 }
 
-// port: lift_reuse.rs fn scalar_tuple — a tuple whose every element is a scalar.
+// A tuple whose every element is a scalar.
 fn scalar_tuple(t: ir::TypeT) -> boolean {
   match t {
     // A nullable tuple carries a presence the shared variable would hand from one lift to the
@@ -86,7 +86,7 @@ fn scalar_tuple(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: lift_reuse.rs fn entry_init — `v = <expression naming no variable and calling nothing>`.
+// `v = <expression naming no variable and calling nothing>`.
 fn entry_init(op: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(op) {
     NdSet { var, inner } => var == v && !names_or_calls(inner),
@@ -102,7 +102,7 @@ struct Range {
   inits: vector<integer>,
 }
 
-// port: lift_reuse.rs fn live_range — the top-level operators `v` is live over; null where the
+// The top-level operators `v` is live over; null where the
 // first mention does not write `v` before anything reads it, or `v` has no entry
 // initialisation.
 fn live_range(ops: vector<ir::Node>, v: integer) -> Range? {
@@ -137,7 +137,7 @@ fn live_range(ops: vector<ir::Node>, v: integer) -> Range? {
   Range { first: first, last: last, v: v, inits: mine }
 }
 
-// port: lift_reuse.rs fn dominated — is the first mention of `v` in `node` a `Set(v, rhs)` that
+// Is the first mention of `v` in `node` a `Set(v, rhs)` that
 // is a direct operator of an operator list holding all `total` of its mentions?
 fn dominated(node: ir::Node, v: integer, total: integer) -> boolean {
   match scope_fn::unspan(node) {
@@ -189,7 +189,7 @@ struct Shared {
   ends: vector<integer>,
 }
 
-// port: lift_reuse.rs fn plan — the plan for definition `d`, null where no lift takes another's
+// The plan for definition `d`, null where no lift takes another's
 // variable.
 fn plan(b: ir::Bundle, d: integer) -> Plan? {
   def = b.data.definitions[d]!;
@@ -297,7 +297,7 @@ fn has(list: vector<integer>, x: integer) -> boolean {
   false
 }
 
-// port: lift_reuse.rs fn rewrite_program — every function's lifts shared; answers how many
+// Every function's lifts shared; answers how many
 // lifts were renumbered onto another lift's variable.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_LIFT_REUSE") ?? "0") != "0" {

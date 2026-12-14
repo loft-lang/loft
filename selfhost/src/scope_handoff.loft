@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/handoff.rs` transcribed (doc/claude/plans/91-self-host/scope-pass-port.md
-// steps 14 and 15): which side of a copy keeps the DROP — a whole-value copy, a collection copy,
+// @PLN91 (doc/claude/plans/91-self-host/scope-pass-port.md steps 14 and 15) — which side of a copy keeps the DROP — a whole-value copy, a collection copy,
 // a copy into a container — and the per-path flags that record a hand-off made on only some
 // paths.  A pair `(destination, source)` is kept as `destination * 65536 + source`, and Rust's
 // `(u16::MAX, source)` of a copy into a container as `scope_fn::NONE * 65536 + source`.  One
@@ -30,7 +29,7 @@ pub fn pair(dst: integer, src: integer) -> integer {
   dst * 65536 + src
 }
 
-// port: handoff.rs fn copy_moves_drop_from — the side of `v = src` that stops dropping (the
+// The side of `v = src` that stops dropping (the
 // source), -1 where the copy moves nothing.  `@FR-H-Drop`: responsibility moves with a copy.
 pub fn copy_moves_drop_from(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, src: integer, buffer_dst: boolean) -> integer {
   if v == src
@@ -50,7 +49,7 @@ pub fn copy_moves_drop_from(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   src
 }
 
-// port: handoff.rs fn copy_carries_drop — the destination a heap record, the source copying as
+// The destination a heap record, the source copying as
 // that record (`copies_as`), the record's type with a cascade.
 pub fn copy_carries_drop(b: ir::Bundle, f: ir::Function, v: integer, src_tp: ir::TypeT) -> boolean {
   d = own::heap_def_nr(scope_fn::tp(f, v));
@@ -61,7 +60,7 @@ pub fn copy_carries_drop(b: ir::Bundle, f: ir::Function, v: integer, src_tp: ir:
   own::copies_as(b, d!, sd!) && opt_names::drop_cascade_nr(b, d!) != opt_names::NONE
 }
 
-// port: handoff.rs fn per_path_handoffs — the `(destination, source)` pairs of whole-value
+// The `(destination, source)` pairs of whole-value
 // copies written inside a branch ARM.
 pub fn per_path_handoffs(code: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
@@ -97,7 +96,7 @@ fn arm_copies(a: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: handoff.rs fn loop_self_stopping_copies — the whole-value copies written inside a LOOP
+// The whole-value copies written inside a LOOP
 // body that stop their DESTINATION (`per_path_stops`).
 pub fn loop_self_stopping_copies(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
@@ -134,13 +133,13 @@ fn self_stopping_in(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fu
   }
 }
 
-// port: handoff.rs fn per_path_stops — the side a whole-value copy written in a branch arm
+// The side a whole-value copy written in a branch arm
 // stops on the path that runs it, -1 for none.
 pub fn per_path_stops(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, dst: integer, src: integer) -> integer {
   copy_moves_drop_from(s, b, f, dst, src, false)
 }
 
-// port: handoff.rs fn collection_copy_handoff — the store whose elements' release a
+// The store whose elements' release a
 // whole-collection copy hands over, -1 for none.
 fn collection_copy_handoff(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
   ends = collection_copy_ends(s, b, d_nr, args, f);
@@ -162,7 +161,7 @@ fn collection_copy_handoff(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, 
   -1
 }
 
-// port: handoff.rs fn collection_copy_ends — the `(destination, source)` locals of a
+// The `(destination, source)` locals of a
 // whole-collection copy as a pair, -1 for none.
 fn collection_copy_ends(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
   nm = scope_args::def_name(b, d_nr);
@@ -190,7 +189,7 @@ fn collection_copy_ends(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, arg
   -1
 }
 
-// port: handoff.rs fn collection_copy_backings — every store a whole-collection copy may move
+// Every store a whole-collection copy may move
 // its elements out of.
 fn collection_copy_backings(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> vector<integer> {
   first = collection_copy_handoff(s, b, d_nr, args, f);
@@ -213,7 +212,7 @@ fn collection_copy_backings(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer,
   out
 }
 
-// port: handoff.rs fn collection_handoffs — every store `collection_copy_handoff` answers for a
+// Every store `collection_copy_handoff` answers for a
 // copy anywhere in `code`, sorted.
 pub fn collection_handoffs(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
@@ -234,7 +233,7 @@ fn collection_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Fun
   }
 }
 
-// port: handoff.rs fn arm_container_handoffs — the user variables a copy hands to a CONTAINER
+// The user variables a copy hands to a CONTAINER
 // inside a branch ARM, whose type owns a droppable; sorted.
 pub fn arm_container_handoffs(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
@@ -280,7 +279,7 @@ fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir
   }
 }
 
-// port: handoff.rs fn handle_handoff — the generator handle an `OpSetDbRef(host, pos, g)` MOVES
+// The generator handle an `OpSetDbRef(host, pos, g)` MOVES
 // into a field or an element (loft#1585), -1 for none.
 pub fn handle_handoff(s: scope_scan::Scopes, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> integer {
   if d_nr != s.ops.set_dbref || len(args) < 3 {
@@ -292,7 +291,7 @@ pub fn handle_handoff(s: scope_scan::Scopes, d_nr: integer, args: vector<ir::Nod
   }
 }
 
-// port: handoff.rs fn caller_record_locals — the locals that hold the CALLER's record on every
+// The locals that hold the CALLER's record on every
 // path: each assignment that binds a store a whole-value copy off a parameter or off another
 // such local, and nothing writes through it.  A fixpoint, in the order of the destinations.
 pub fn caller_record_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
@@ -388,7 +387,7 @@ fn caller_record_walk(b: ir::Bundle, n: ir::Node, copies: vector<integer>, disqu
   }
 }
 
-// port: handoff.rs fn local_copy_pairs — every whole-value copy `dst = src` between two locals
+// Every whole-value copy `dst = src` between two locals
 // whose destination can own a release; sorted.
 pub fn local_copy_pairs(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
@@ -415,7 +414,7 @@ fn local_copy_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<inte
   }
 }
 
-// port: handoff.rs fn assigns_a_self_stopping_copy — is `v` assigned, anywhere in `code`, a
+// Is `v` assigned, anywhere in `code`, a
 // whole-value copy that stops `v` itself (a copy off a PARAMETER)?
 pub fn assigns_a_self_stopping_copy(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, v: integer) -> boolean {
   u = scope_fn::unspan(n);
@@ -438,7 +437,7 @@ pub fn assigns_a_self_stopping_copy(s: scope_scan::Scopes, b: ir::Bundle, n: ir:
   false
 }
 
-// port: handoff.rs fn handoff_target — which side of a whole-value copy stops dropping: the
+// Which side of a whole-value copy stops dropping: the
 // DESTINATION for a per-path copy (a branch arm's lift), else `copy_moves_drop_from`'s; -1.
 fn handoff_target(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, dst: integer, src: integer, buffer_dst: boolean, per_path: boolean) -> integer {
   moved = copy_moves_drop_from(s, b, f, dst, src, buffer_dst);
@@ -448,7 +447,7 @@ fn handoff_target(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, dst: in
   if per_path { dst } else { moved }
 }
 
-// port: handoff.rs fn collect_drop_transferred — the vars that HANDED OFF what they hold, over
+// The vars that HANDED OFF what they hold, over
 // all of `code`.  No arm lift exists yet, so nothing here is per path.
 pub fn collect_drop_transferred(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
@@ -466,7 +465,7 @@ pub fn drop_handoff_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
   }
 }
 
-// port: handoff.rs fn copy_record_handoff — the variable whose RELEASE a whole-value
+// The variable whose RELEASE a whole-value
 // `OpCopyRecord(src, dst, tp)` hands over: -1 for none.  A copy into a return buffer (a
 // `__ref`, a lambda's `__retbuf`, a local promoted onto the buffer) is a move (`@FR-H-Move`), so
 // the release goes with the value instead of running at the function's end (@PLN163: a leased
@@ -492,14 +491,14 @@ pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir
   src
 }
 
-// port: handoff.rs fn copy_record_moves_source — the copy frees its source (`0x8000`), or lands
+// The copy frees its source (`0x8000`), or lands
 // in a container whose cascade releases what it holds.
 pub fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> boolean {
   bit = match scope_fn::unspan(args[2] ?? ir::NdNull) { NdInt { n } => (n / 32768) % 2 == 1, _ => false };
   bit || (len(args) > 1 && (scope_join_rewrite::copy_hands_off(b, args[1]!, f) || scope_join_rewrite::appends_to_element(b, args[1]!, f)))
 }
 
-// port: handoff.rs fn drop_handoff_node — the hand-offs ONE node makes, into `out`: a generator
+// The hand-offs ONE node makes, into `out`: a generator
 // handle placed into a container, an `OpCopyRecord` that hands its source's release over, a
 // construction delivered to the binding that owns it, a whole-value copy between locals.  A
 // copy written in a branch ARM (`per_path_pairs`) stops its side only on the path that ran it,
@@ -542,7 +541,7 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
   }
 }
 
-// port: handoff.rs fn arm_handoff_flags — the per-path flags a copy sets when it runs: an
+// The per-path flags a copy sets when it runs: an
 // `OpCopyRecord` written in a branch arm, a whole-collection copy of a collection the function
 // owns, a generator handle placed in an arm.
 pub fn arm_handoff_flags(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f: ir::Function) -> vector<integer> {
@@ -573,7 +572,7 @@ pub fn arm_handoff_flags(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, ar
   out
 }
 
-// port: handoff.rs fn mint_handoff_flag — `__hoff_<name>`, the per-path flag of `var`, minted
+// `__hoff_<name>`, the per-path flag of `var`, minted
 // once.
 pub fn mint_handoff_flag(s: scope_scan::Scopes, f: ir::Function, var: integer) -> integer {
   have = scope_scan::get(s.handed_off, var);
