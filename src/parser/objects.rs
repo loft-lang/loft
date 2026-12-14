@@ -3225,7 +3225,7 @@ impl Parser {
                 }
                 // Recover as the `::` road's unknown variant does (#493): a null value typed
                 // as the enum, so a read of it afterwards is an ordinary error — a `Never`
-                // here met the two-pass contract's refusal (loft#2171).
+                // here met the two-pass contract's refusal.
                 *code = Value::Null;
                 return self.data.def(template).returned().clone();
             }
@@ -7859,7 +7859,7 @@ impl Parser {
             }
             // An ENUM instance is registered as an enum and laid out through its variants;
             // handed to `fill_database` it took a record's row, and the end of the pass then
-            // stamped its variants onto a type that is no enum (loft#2547).
+            // stamped its variants onto a type that is no enum.
             if self.data.def_type(inst) == crate::data::DefType::Enum {
                 crate::typedef::lay_out_late_enum(&mut self.data, &mut self.database, inst);
                 return;
