@@ -588,7 +588,8 @@ fn names_hidden_attr(d: ir::Definition, nm: text) -> boolean {
 }
 
 // src/data.rs:4812 fn hidden_return_buffer_attr — the index of the hidden RETURN BUFFER
-// attribute, its type read BARE; null for `None`.
+// attribute, its type read BARE; null for `None`.  Bare because a nullable heap return is
+// loft#896's `__nullable<S>`, delivered on its own: a `τ?` attribute is no buffer.
 pub fn hidden_return_buffer_attr(d: ir::Definition) -> integer? {
   for a in d.attributes {
     if !a.hidden || a.work_buffer {

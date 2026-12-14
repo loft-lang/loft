@@ -223,7 +223,9 @@ fn int_min(spec: ir::IntegerSpec, width: integer, nullable: boolean) -> integer 
   if reserves && spec.min < 0 { spec.min + 1 } else { spec.min }
 }
 
-// `Type::same_element_storage` over two scalar element types.
+// `Type::same_element_storage` over two scalar element types: one storage when their bytes mean
+// the same values — the same nullability and width, and below 8 bytes the same encoding base.
+// Element identity is decided on this storage (`@FR-C-Refl`).
 fn same_storage(a: ir::TypeT, c: ir::TypeT) -> boolean {
   a_null = a is TyOptional;
   c_null = c is TyOptional;
