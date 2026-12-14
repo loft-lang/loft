@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-ValueLocal`, @PLN239 — A RECORD LOCAL AN OWNER WITNESS ALIASES STAYS A RECORD (plan 246,
+// `src/value_record.rs` "aliased by a witness that keeps its store").
+//
+// `pv` is bound to a parameter's element in one loop and to a call's fresh record in another, so
+// its assignments mix ownership and an owner witness keeps its store (`__own_pv =
+// OpRefAlias(pv)`), freeing it later.  Taken into the value form, the local would have no store
+// and the witness would read the tuple's words as one, so the value form declines it.  The port
+// took it, and its C writer refused its own IR ("n_g7: a reference expected, a Void found").
+//
+// Axes this file MOVES:  where `pv`'s record comes from (a borrowed element, a fresh record).
+// Axes it HOLDS FIXED:   a two-field record, read by a callee taking it by value, run twice.
+//
+// CHANNEL: the printed sums and the asserts; the C half's compile.
+// Hand-computed: wt(7/9) = 709, wt(8/10) = 810, wt(mk 0) = 4041, wt(mk 1) = 4142 -> 9702.
+
+struct Hx { h: integer, m: integer }
+
+fn mk(i: integer) -> Hx { Hx { h: 40 + i, m: 41 + i } }
+
+fn wt(p: Hx) -> integer { p.h * 100 + p.m }
+
+fn g7(one: vector<Hx>) -> integer {
+  t = 0;
+  for i in 0..2 { pv = one[i]; t += wt(pv); }
+  for j in 0..2 { pv = mk(j); t += wt(pv); }
+  t
+}
+
+fn main() {
+  one = [Hx { h: 7, m: 9 }, Hx { h: 8, m: 10 }];
+  a = g7(one);
+  b = g7(one);
+  println("{a} {b}");
+  assert(a == 9702 && b == 9702, "g7 {a} {b}");
+}

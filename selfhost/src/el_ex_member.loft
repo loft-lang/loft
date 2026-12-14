@@ -294,6 +294,11 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // The member an assignment writes: its struct, as the read found it (`validate_write`'s
+  // `parent_tp`, `set_field_check`'s `d_nr`).
+  if at == vars.field_place_at {
+    vars.field_place_host = d;
+  }
   // A computed field (`constant`) reads its expression with the receiver in `$`'s place
   // (`replace_record_ref`), typed as the field with the receiver's deps.
   if def.attributes[a]!.constant {
@@ -321,9 +326,6 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   if el_types::base(t) is TyFunction {
     if kept && !call && !e.first_pass && at != vars.field_place_at && el_ex_object::fn_field_split(e, d, name) {
       el::diag_error(e, -1, "the closure in field `{name}` can only be called where it is read (`.{name}(…)`): kept, returned, yielded or passed on, it would outlive the record the struct holds it in — call it here, or pass the struct itself");
-    }
-    if at == vars.field_place_at {
-      vars.field_place_host = d;
     }
     fpos = if e.first_pass { 0 } else { field_position(e, d, name) };
     half2 = if !e.first_pass && el_ex_object::fn_field_split(e, d, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [x.code, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };

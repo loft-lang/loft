@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Ref-Reshape`, @C79 — A KEY-FIELD WRITE THROUGH A `&` LINK INTO A KEYED LOCAL IS REFUSED
+// (plan 246 W47).
+//
+// A `&` link is an ownership decision, so it may not be quietly downgraded to a copy: writing
+// the key field `k` through `r = &s[1]` would leave the element reachable by no key, so the write
+// cannot reach `s` and is refused (members.rs `note_key_field_write`).  Without the `&` the view
+// is made independent and the write reaches a copy — the control.  The port made the `&` link
+// independent too, and said nothing.
+//
+// Axes this file MOVES:  the binding (`&` link, plain view).
+// Axes it HOLDS FIXED:   a `sorted` local, the key written with `=`.
+//
+// CHANNEL: the compile diagnostic.
+
+struct E { k: integer, v: integer }
+
+fn through_a_view() -> integer {
+  s: sorted<E[k]> = [E { k: 1, v: 1 }, E { k: 5, v: 2 }];
+  c = s[1];
+  c.k = 9;
+  c.k ?? -1
+}
+
+// @EXPECT_ERROR: cannot write the key field `k` through `r` — `k` is one of `s`'s keys, and changing it would leave the element reachable by no key, so the write cannot reach `s`. Re-insert with `s[key] = value`, or bind without `&` to work on a copy
+fn through_a_link() {
+  s: sorted<E[k]> = [E { k: 1, v: 1 }, E { k: 5, v: 2 }];
+  r = &s[1];
+  r.k = 9;
+  println("{s}");
+}
+
+fn main() {
+  println("{through_a_view()}");
+  through_a_link();
+}

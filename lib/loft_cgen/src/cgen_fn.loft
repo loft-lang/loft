@@ -1008,7 +1008,11 @@ fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
 // function whose ranged variant gains, and every integer argument is proven within `[-L, L]`
 // under this body's facts.
 fn ranged_call(x: Cx, w: W, d: integer, args: vector<ir::Node>, inv: boolean) -> boolean {
-  if w.gen_elem != "" || (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
+  // A twin is named by a mask beside the arguments, and a call of more than 63 arguments has
+  // no twin name (the call site refuses one), so the ranged twin, an optimisation, is not
+  // chosen there: the plain call is emitted instead of a refusal (a function of 300
+  // parameters, `tests/limits_full/the-counts-within-the-limit-compile.loft`).
+  if w.gen_elem != "" || len(args) > 63 || (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
     return false;
   }
   if !cgen_names::is_loft_defined(x.b, d) || !opt_ranged_call::variant_gains(x.b, x.p, x.c, x.gains, d, 0) {
@@ -4409,7 +4413,10 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   ordinal = 0;
   for v in d.variables.variables {
     if v.argument {
-      if twin.places & (1 << ordinal) != 0 || v.store_text_link {
+      // (A mask names parameters 0..62 only: `1 << 63` is integer's null, and a mask read
+      // past it answers every parameter a link; no twin names a place past 62, as the call
+      // site refuses one there.)
+      if ordinal < 63 && twin.places & (1 << ordinal) != 0 || v.store_text_link {
         seed += [v#index];
       }
       ordinal += 1;

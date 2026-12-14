@@ -1084,6 +1084,11 @@ pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: in
         why = "lent to a record parameter it cannot serve";
       } else if scope_fn::has(s.other, l) || (scope_fn::has(s.tests, l) && !l_layout.presence) {
         why = "a mention that is no read, hand-on, bind or free";
+      } else if scope_fn::has(s.al_b, l) && env_variable("LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE") == null {
+        // @PLN239 — an owner witness keeps the local's store (`__own_pv = OpRefAlias(pv)`, a
+        // witnessed mint released plainly) and frees it later: in the tuple form there is no
+        // store, and the witness would read the tuple's words as one (2045's `g7`).
+        why = "aliased by a witness that keeps its store";
       } else if (is_argument(vars, l) && own != l) || vars.variables[l]!.captured {
         why = "a parameter or a capture";
       } else if record_of_type(var_type(vars, l)) != ir_vr_shape::rec_of(record) {

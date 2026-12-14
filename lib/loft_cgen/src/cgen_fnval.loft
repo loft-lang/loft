@@ -148,7 +148,8 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
     if a.name == "__closure" {
       args += ["f.clos"];
     } else if !a.hidden {
-      if places[visible] ?? false {
+      // (`value_signature`'s bound: a mask names parameters 0..62, `1 << 63` being null.)
+      if a#index < 63 && (places[visible] ?? false) {
         mask = mask | (1 << a#index);
       }
       args += ["a{visible}"];
@@ -178,7 +179,7 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
   // place twin, asked for here.
   text_bits = 0;
   for a in def.attributes {
-    if mask & (1 << a#index) != 0 && (match binds::base(a.typedef[0] ?? ir::TyVoid) { TyRefVar { inner } => binds::base(inner) is TyText, _ => false }) {
+    if a#index < 63 && mask & (1 << a#index) != 0 && (match binds::base(a.typedef[0] ?? ir::TyVoid) { TyRefVar { inner } => binds::base(inner) is TyText, _ => false }) {
       text_bits = text_bits | (1 << a#index);
     }
   }

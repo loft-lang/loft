@@ -15,7 +15,6 @@ registered	@C139	The port marks a `-> const T` producer's value foreign where it
 registered	@C145	The port records the linked record a pointer field names where it lays the schema out (`note_stored_ref_targets`).	selfhost/src/el_schema.loft
 registered	@C192	The port's list-unlink refusal and `slot#remove` are kept beside the iterator attributes.	selfhost/src/el_ex_iter_attr.loft
 registered	@FR-B-Ref-AnnotationOnly	The port refuses a `&` outside a variable bind in its syntax diagnostics walk (`walk_fn_syn_diags`).	selfhost/src/el_diag.loft
-registered	@FR-B-Ref-Reshape	The port's scope pass declines a reshape under a live `&` link.	selfhost/src/scope_reshape_refusals.loft
 registered	@FR-B-View-Base	The port decides copy against view for a projection bind in `is_copyable_projection`.	lib/loft_ir/src/binds.loft
 registered	@FR-C-Int	The port's integer-to-integer conversion, width included, is `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-C-Num	The port's implicit numeric widening is `convert_store`.	selfhost/src/el_convert.loft
