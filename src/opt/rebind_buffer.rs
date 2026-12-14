@@ -118,6 +118,7 @@ fn chosen(code: &Value, data: &Data, d_nr: u32, function: &Function) -> HashSet<
         // or interior record is involved.  The handed bind's clear is guarded by the null.
         let null_only_stash = rb.free == DisplacedFree::Stash
             && rb.nullable_local
+            && !rb.rhs_reads_v
             && !rb.rhs_may_alias_v
             && !rb.witnessed
             && !rb.rhs_is_new_record
