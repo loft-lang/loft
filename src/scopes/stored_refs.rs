@@ -148,7 +148,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     // as `scopes::check` does: `Walk::call_writes` asks `params_written_through` at every
     // call site passing a local record, which otherwise re-walks the transitive call graph
     // from an empty memo per call.
-    let _written_params = crate::use_analysis::written_params_summary(data);
+    let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     let functions: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
@@ -161,7 +161,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     loop {
         let mut changed = false;
         for &d in &functions {
-            crate::timeout::checkpoint_def("parse/stored-reference-homes", data, d);
+            crate::data::checkpoint_def("parse/stored-reference-homes", data, d);
             let mut scratch = StoredRefs::default();
             let found = run(data, database, d, &pairs, &mut scratch);
             let entry = pairs.entry(d).or_default();
@@ -178,7 +178,7 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     }
     let mut out = StoredRefs::default();
     for &d in &functions {
-        crate::timeout::checkpoint_def("parse/stored-reference-homes", data, d);
+        crate::data::checkpoint_def("parse/stored-reference-homes", data, d);
         run(data, database, d, &pairs, &mut out);
     }
     one_host_per_own_record(&mut out);
@@ -931,7 +931,7 @@ impl Walk<'_> {
                         // begins at the call, once per pass in a loop.
                         for a in args {
                             if let Value::Var(w) = a.unspan()
-                                && self.function.name(*w).starts_with("__ref")
+                                && self.function.label(*w).starts_with("__ref")
                             {
                                 self.assigned(*w);
                             }
@@ -1298,9 +1298,12 @@ impl Walk<'_> {
                 | "OpGetVector"
                 | "OpGetVectorNullable"
                 | "OpNewRecord"
-                | "OpGetRecord"
-                // A `&` argument is spelled as a link to its place: its root is the place's.
-                | "OpCreateStack" => args.first().and_then(|a| self.root(a)),
+                | "OpGetRecord" => args.first().and_then(|a| self.root(a)),
+                // A `&` argument is spelled as a link to its place: its root is the place's
+                // (`LOFT_NO_HELPER_LINKS` leaves it unseen, as before loft#2859).
+                "OpCreateStack" if crate::keys::helper_links() => {
+                    args.first().and_then(|a| self.root(a))
+                }
                 _ => None,
             },
             Value::Block(b) => b.operators.last().and_then(|t| self.root(t)),
@@ -1346,7 +1349,7 @@ impl Walk<'_> {
         match value.unspan() {
             Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
                 args.iter().rev().find_map(|a| match a.unspan() {
-                    Value::Var(w) if self.function.name(*w).starts_with("__ref") => Some(*w),
+                    Value::Var(w) if self.function.label(*w).starts_with("__ref") => Some(*w),
                     _ => None,
                 })
             }
@@ -1469,7 +1472,12 @@ impl Walk<'_> {
     /// record is one of its variants (loft#2612).  A `&` link is the record it reaches
     /// (`@FR-B-Ref-Uniform`): `m.r = w` through a `&` parameter links as through a plain one.
     fn record_def(&self, tp: &Type) -> Option<u16> {
-        match tp.peel_link() {
+        let tp = if crate::keys::helper_links() {
+            tp.peel_link()
+        } else {
+            tp.base()
+        };
+        match tp {
             Type::Reference(d, _) | Type::Enum(d, true, _) => Some(self.data.def(*d).known_type()),
             _ => None,
         }
@@ -1808,6 +1816,10 @@ impl Walk<'_> {
     /// lists the arguments in order, and a local the parser added before a hidden parameter
     /// (a return buffer renamed onto it leaves one) numbers the variables apart from them.
     fn arg_at(&self, v: u16) -> Option<u16> {
+        // `LOFT_NO_HELPER_LINKS`: the variable number, as before loft#2859.
+        if !crate::keys::helper_links() {
+            return Some(v);
+        }
         let at = self.function.arguments().iter().position(|&a| a == v)?;
         u16::try_from(at).ok()
     }
@@ -2121,7 +2133,7 @@ impl Walk<'_> {
     }
 
     fn hidden(&self, v: u16) -> bool {
-        let name = self.function.name(v);
+        let name = self.function.label(v);
         name.starts_with("__") || name.starts_with("_elm")
     }
 }

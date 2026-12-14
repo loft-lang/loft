@@ -906,7 +906,7 @@ impl Parser {
             Value::Var(v)
                 if (*v as usize) < self.vars.count() as usize
                     && matches!(self.vars.tp(*v), Type::Optional(_))
-                    && !self.vars.name(*v).starts_with('_') =>
+                    && !self.vars.label(*v).starts_with('_') =>
             {
                 local = Some(*v);
                 true

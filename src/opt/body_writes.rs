@@ -54,7 +54,7 @@ pub(crate) fn rebound_vars(
                 call_named(n, data, "OpDatabase").or_else(|| call_named(n, data, "OpDatabaseNP"))
                 && let Some(Value::Var(b)) = args.first().map(Value::unspan)
                 && *b < vars.count()
-                && vars.name(*b).starts_with("__ref_p2_")
+                && vars.label(*b).starts_with("__ref_p2_")
             {
                 rebound.insert(*b);
             }
@@ -247,7 +247,7 @@ pub(crate) fn owned_local(vars: &crate::variables::Function, r: u16) -> bool {
             .tp(r)
             .depend()
             .iter()
-            .all(|d| vars.name(*d).starts_with("__vdb"))
+            .all(|d| vars.label(*d).starts_with("__vdb"))
 }
 
 /// What an in-place setter's target reaches.

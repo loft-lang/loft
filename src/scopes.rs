@@ -115,7 +115,6 @@ mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
 mod par_writes;
-mod param_handoff;
 mod phase;
 mod places;
 mod rebound_captures;
@@ -126,10 +125,12 @@ mod scan_set;
 mod stored_refs;
 mod text_replace;
 mod text_return_check;
+mod tuple_fn_mirror;
 mod tuple_members;
 mod value_struct;
 mod view_walk;
 mod witness;
+pub(crate) use witness::witnessed_mix_locals;
 
 pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
@@ -140,6 +141,7 @@ pub use closure_keep::{ClosureClass, closure_classes};
 use confinement::{relocate_null_init, rest_store_oracle, store_confinement, store_lifetime_guard};
 use disturbance::Disturbance;
 pub use disturbance::{DisturbedParams, ViewCause, disturbed_params_map};
+pub(crate) use disturbance::{body_grows, body_hands_place, calls_grow, walk_place, walked_body};
 pub(crate) use handles::handle_rhs_kinds;
 use handles::retain_shared_handles;
 pub(crate) use handoff::{
@@ -203,8 +205,9 @@ struct Scopes<'s> {
     /// `captured_record_stand_down`'s candidates — every `OpSetDbRef(___clos_R, off,
     /// OpFnRefClosure(h, …))` of the body being scanned, as `(R, off, h)` — found on the first
     /// scope exit that asks: the body is constant for the whole scan, and the walk per scope
-    /// exit made the sweep quadratic in the function's size (loft#2620).
-    captured_fnref_sets: Option<Vec<(u16, i32, u16)>>,
+    /// exit made the sweep quadratic in the function's size (loft#2620).  Beside them, per
+    /// function-typed local, the records its fn-refs were built over, from the same body.
+    captured_fnref_sets: Option<get_free_vars::CapturedFnRefs>,
     /// The next scope number that will be created.
     max_scope: u16,
     /// The current scope during traversal of the code. 0 is the scope of the function arguments.
@@ -321,6 +324,10 @@ struct Scopes<'s> {
     /// against that base — `ownership.md` D-own-16's route, no witness slot.  Read by
     /// `get_free_vars`, which frees the temp only where it is NOT the caller's store.
     lift_join_witness: HashMap<u16, u16>,
+    /// Per lift: the variables whose store each leaf of its value is — a variable, or the
+    /// container of a projection, a `??` temp resolved through its in-block assignment
+    /// ([`scan::lift_store_leaves`]).  `None` for a lift with a leaf that is anything else.
+    lift_store_leaves: HashMap<u16, Option<Vec<u16>>>,
     /// Per lifted temp, the further variables its value may be besides the one in
     /// `lift_join_witness` (`f() ?? dn ?? d`): the free is guarded against each (loft#2648).
     lift_extra_witnesses: HashMap<u16, Vec<u16>>,
@@ -412,6 +419,10 @@ struct Scopes<'s> {
     /// arm's `_ncr_N` temp whole: the temp is reset behind the bind (`OpInitRefSentinel`,
     /// freeing nothing), so the local owns the store on every path and releases it plainly.
     moved_temps: Vec<(u16, u16)>,
+    /// `@FR-H-Move` — the temps of an owned-join `??` a bind took (`moved_join_holders`): reset
+    /// behind the bind and null before it, so they hold no store at any exit and the exit sweep
+    /// releases nothing for them.
+    moved_join_vars: HashSet<u16>,
     /// The scope pass's SPLIT COPIES (`var_mapping`) — each copy to the variable it was split
     /// from — with how many source binds each copy took.  The whole-body counts above are
     /// keyed by the ORIGINAL variable, so a copy is never in them; a question about the copy's
@@ -716,6 +727,10 @@ struct Scopes<'s> {
     /// keeps this from going stale. A `Scopes` is built per scan phase, so a
     /// second phase re-derives it.
     fn_defs: Option<crate::use_analysis::Defs>,
+    /// Per witnessed local: the locals that may come to name a store derived from it
+    /// ([`Scopes::witness_reach_of`]), or `None` where the function makes a closure or calls a
+    /// fn value.  Memoised on the same terms as `fn_defs`: it reads `data.def(d_nr).code`.
+    witness_reach: HashMap<u16, Option<HashSet<u16>>>,
     /// The reassignments this scan writes out per arm, as (the address of the `Set`'s value node
     /// inside the code the scan was handed, the variable).  `run_scan_phase` returns them, and its
     /// caller rewrites exactly those before scanning again (`rewrite_written_out`).
@@ -744,26 +759,31 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // @PLN239 P4 S4 — a local stored back, `t = f(t)`, names `f`'s MOVED variant where the
     // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,
     // and the variants are checked with the rest.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     fresh.extend(crate::variants::rewrite_program(data, &fresh));
-    // `@C188` — a plain heap parameter handed to a `&` parameter its callee writes whole is
-    // rebound to a copy of its own first, on the parser's bodies before any fact is read.
-    param_handoff::rewrite_program(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);
     // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/bound-append");
     crate::bound_append::rewrite_program(data);
     // The parameter-write facts every rewrite below asks of a callee, once for the whole
     // program from these bodies (loft#2620): one answer per function for the whole pass.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/param-writes");
     let _param_writes = crate::parser::param_writes_summary(data);
     let _written_params = crate::use_analysis::written_params_summary(data);
     // `(H-Spent)` — the reads of a moved name, found while every body is still the parser's:
     // the scan below adds reads of its own (releases, hooks, snapshots) that are not the author's.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/spent");
     crate::spent::record_all(data);
     // @PLN94 — the CFG/dataflow completeness oracle, an OBSERVER reached only via
     // LOFT_OWN_ORACLE (SI-1: shipped codegen byte-identical; a no-op when unset).
+    crate::timeout::checkpoint_phase("scopes/pre-passes/observers");
     crate::ownership_cfg::oracle(data);
     // @PLN153 phase 0 — the `τ??` census, an OBSERVER gated on LOFT_NULL_CENSUS.
     crate::null_census::report(data);
+    // The coding standard's census (`crate::cs_census`), an OBSERVER gated on LOFT_CS_CENSUS.
+    crate::cs_census::report(data);
     // Behaviour-neutral USE-analysis dump (LOFT_MATERIALIZE_DUMP) — the
     // copy-vs-borrow verdict per binding, before any codegen consumes it.
     crate::use_analysis::dump_all(data);
@@ -777,6 +797,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // refuses to elide a `v` that another var borrows (its `deps` point at `v`),
     // which is the dogfood-found dangling-dep hazard. The copy mechanism stays the
     // substrate; the opt-out forces the always-correct copy (the A-B lever).
+    crate::timeout::checkpoint_phase("scopes/pre-passes/borrow-elide");
     if crate::env_once!(std::env::var_os("LOFT_NO_BORROW_ELIDE").is_none()) {
         elide_borrows(data, &fresh);
     }
@@ -784,9 +805,11 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // into its destination slot instead of copy-then-free. Gated on `LOFT_MOVE_ELIDE`; a no-op
     // off (byte-identical). Runs AFTER borrow elision — the two cover disjoint verdicts (borrow
     // vs owned copy), so ordering is safe, but move-elision assumes the copy still stands.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/move-elide");
     move_elide(data, database, &fresh);
     // @PLN101 — insert value-struct copies (BEFORE the ownership scan, so the emitted
     // OpDatabase makes each copied local classify Owned on its own).
+    crate::timeout::checkpoint_phase("scopes/pre-passes/value-struct-copy");
     value_struct_copy(data, &fresh);
     // Plan-57 store-identity gate (Phase 2.5): emit the verifying store ops only
     // when LOFT_STORE_TAG is set.  Counter is global so ids are unique across
@@ -811,6 +834,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // than re-derived at each call site: the question is asked once per CALL, and a callee body
     // would otherwise be re-walked once per call to it.  Built BEFORE the loop, so every
     // definition is read in the same pre-scope form the inline producers read `orig_code` in.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/disturbed-params");
     let disturbed =
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let disturbed = disturbed.as_ref();
@@ -818,9 +842,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
             continue;
         }
-        crate::timeout::checkpoint_def("scopes", data, d_nr);
+        crate::data::checkpoint_def("scopes", data, d_nr);
         let _census_body = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
         let free_ref_nr = data.def_nr("OpFreeRef");
+        crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
         // A join copied into a container is written out per arm before any analysis reads it,
@@ -828,6 +853,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
+        tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
+        crate::data::checkpoint_def("scopes/scan", data, d_nr);
         // Phase 1: the normal scan → apply → set-scope pass.
         let (written_out, mut late) = run_scan_phase(
             data,
@@ -841,6 +868,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             &HashSet::default(),
         );
         let sunk: HashSet<u16> = written_out.iter().map(|&(_, v)| v).collect();
+        crate::data::checkpoint_def("scopes/rescans", data, d_nr);
         // A reassignment the scan wrote out per arm was seen in its VALUE form by every analysis
         // that ran before the scan.  Rewrite exactly those and scan again, so those analyses read
         // the per-arm form; the confinement rescan below starts from the rewritten pair too.
@@ -927,6 +955,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // watermark.  Runs before compute_intervals so the moved first_def is
         // reflected.  `LASTUSE_RECLAIM_OFF` disables it for A/B measurement.
         // The stores reclaim must not move, for every pass below that reads the reclaim plan.
+        crate::data::checkpoint_def("scopes/reclaim", data, d_nr);
         let drop_bearing = drop_bearing_stores(data, d_nr);
         if !reclaim_off {
             let db_nr = data.def_nr("OpDatabase");
@@ -972,6 +1001,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // slot intervals are computed off the final IR.  One home for both backends.
         // `@FR-H-RefHome` — a call result built in a stored reference's holder's store is not
         // the caller's to free: decided on the settled IR, where the pass lifted the call.
+        crate::data::checkpoint_def("scopes/placements", data, d_nr);
         keep_placed_results(data, d_nr);
         // `@FR-H-RefHome` — a record a parameter's reference names is copied out before its
         // home's store is freed: decided on the settled IR, where the pass placed the frees.
@@ -1004,6 +1034,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::rebind_place::rewrite(data, database, d_nr);
         // `@FR-R-Const` — a call of a literal-bodied function whose result is only read
         // answers a view of the pre-built constant: decided on the same settled IR.
+        crate::data::checkpoint_def("scopes/settled-rewrites", data, d_nr);
         crate::const_fn::rewrite(data, database, d_nr);
         // `@FR-R-CopyView` — a read-only copy of a record nothing can disturb is a view of
         // it: decided on the same settled IR, after R-Const has turned its calls into views.
@@ -1074,6 +1105,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             let d = &data.definitions[d_nr as usize];
             store_lifetime_guard(&d.code, &d.variables, free_ref_nr, gf_nr, &d.name);
         }
+        crate::data::checkpoint_def("scopes/intervals", data, d_nr);
         // Compute live intervals so validate_slots can check for slot conflicts after codegen.
         compute_function_intervals(data, d_nr);
         // Plan-57 last-use freeing, Phase 1: definition-point liveness diagnostic
@@ -1086,6 +1118,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             let d = &data.definitions[d_nr as usize];
             last_use_guard(&d.code, &d.variables, db_nr, gf_nr, free_ref_nr, &d.name);
         }
+        crate::data::checkpoint_def("scopes/slots", data, d_nr);
         assign_function_slots(data, d_nr);
     }
     crate::timeout::checkpoint_phase("scopes/post-passes");

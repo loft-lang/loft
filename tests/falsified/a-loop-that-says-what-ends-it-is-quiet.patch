@@ -1,0 +1,12 @@
+diff --git a/src/parser/advice.rs b/src/parser/advice.rs
+--- a/src/parser/advice.rs
++++ b/src/parser/advice.rs
+@@ -190,7 +190,7 @@
+             return;
+         }
+         let detail = self.loop_mark_detail(at.line);
+-        let marked = !detail.is_empty();
++        let marked = false;
+         if crate::cs_census::on() {
+             crate::cs_census::note(&mut self.data, kind, self.context, at.line, detail);
+         }

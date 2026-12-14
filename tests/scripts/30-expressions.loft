@@ -6,11 +6,13 @@
 // @FR-F-Rec: `first`/`second` recurse mutually, each call in its own frame (12).
 
 // @EXPECT_WARNING: Division by constant zero
+#test
 fn test_div_by_const_zero() {
   r = 2 / 0 ?? null;
 }
 
 // @EXPECT_WARNING: Modulo by constant zero
+#test
 fn test_rem_by_const_zero() {
   r = 5 % 0 ?? null;
 }
@@ -19,6 +21,7 @@ fn append_ch(ch: character) -> text {
   "abc_de" + ch
 }
 
+#test
 fn test_append_fn() {
   // Uses text + character (workaround for #90: text first)
   assert(append_ch('x') == "abc_dex", "append fn");
@@ -30,6 +33,7 @@ fn append_str(ch: character) -> text {
   s
 }
 
+#test
 fn test_append_str() {
   assert(append_str('x') == "abc_dex", "append str");
 }
@@ -44,6 +48,7 @@ fn routine() -> integer {
   b
 }
 
+#test
 fn test_continue_loop() {
   assert(routine() == 13, "continue loop");
 }
@@ -62,6 +67,7 @@ fn void_routine(a: integer) {
 //
 // Labelling names a loop VARIABLE, so a `while` — which has none — cannot be named.
 // It can still be escaped: see the companion below.
+#test
 fn test_inner_loop() {
   s = "";
   for i in 0..10 {
@@ -77,12 +83,14 @@ fn test_inner_loop() {
   );
 }
 
+#test
 fn test_labelled_break_leaves_a_while() {
   // A `while` cannot be NAMED by a labelled form (it has no loop variable), but a
   // labelled break crosses one on its way out of the `for` that encloses it.
   found = "";
   for i in 1..=3 {
     k = 0;
+    #decreases 3 - k
     while k < 3 {
       k += 1;
       if i * k == 4 { found = "{i}x{k}"; i#break }
@@ -92,6 +100,7 @@ fn test_labelled_break_leaves_a_while() {
 
   // And a plain break / continue inside a `while` acts on that while.
   j = 0; t = 0;
+  #decreases 10 - j
   while j < 10 { j += 1; if j == 3 { continue }; if j == 6 { break }; t += j }
   assert(t == 12, "continue skipped 3 and break stopped at 6: {t}");
   assert(j == 6, "the while's own variable stops where break left it: {j}");
@@ -103,7 +112,8 @@ enum ExState {
   ExHalt,
 }
 
-fn first(s: ExState, c: integer) -> integer {
+fn first(s_in: ExState, c: integer) -> integer {
+  s = s_in;
   if s == ExStart { s = ExOngoing; } else if c > 10 { s = ExHalt; }
   second(s, c)
 }
@@ -112,6 +122,7 @@ fn second(s: ExState, c: integer) -> integer {
   if s != ExHalt { first(s, c + 1) } else { 1 + c }
 }
 
+#test
 fn test_recursion() {
   assert(first(ExStart, 0) == 12, "recursion");
 }

@@ -16,14 +16,14 @@ fn test() {
     assert(r == FileResult.Ok, "successful write == FileResult.Ok");
   }
   assert(content(file("h3_write_ok.txt")) == "hello", "written text reads back");
-  delete("h3_write_ok.txt");
+  _ = delete("h3_write_ok.txt");
 
   // discarding the result still compiles and writes
   {
     g = file("h3_write_discard.txt");
-    g.write("x");
+    _ = g.write("x");
   }
-  delete("h3_write_discard.txt");
+  _ = delete("h3_write_discard.txt");
 
   // failure (nonexistent parent directory) → NOT Ok, and observable
   {

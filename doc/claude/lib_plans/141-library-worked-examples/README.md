@@ -956,7 +956,7 @@ correction and a correction needs a test that can go red.
 | `integer` / `text` | — | lost; `&` → lands |
 | `vector` | **lands, `&` or not** | lost; `&` → lands |
 | `struct` | **lands, `&` or not** | lost; `&` → lands |
-| `value struct` | **lands, `&` or not** | lost; `&` → lands |
+| `value struct` | lost; `&` → lands (@C198) | lost; `&` → lands |
 
 So `&` buys a scalar write-back and whole-binding replacement, nothing else — and a
 closure capture splits the same way (`@FTR-004`): a scalar is a snapshot, a struct or

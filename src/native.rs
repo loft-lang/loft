@@ -393,6 +393,8 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("t_9JsonValue_keys", n_keys),
     ("t_9JsonValue_fields", n_fields),
     ("t_9JsonValue_has_field", n_has_field),
+    // @C203 — a loop marker's check: `assert`'s, under a name `@FR-WF-Pure` admits.
+    ("n___loop_check", n_assert),
 ];
 
 // ── lib/web natives — wasm-pack build only (TTT v3.5) ────────────────────
@@ -1594,35 +1596,18 @@ fn n_get_store_lock(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, locked);
 }
 
-/// Soft "don't free" marker for the fn-call deep-copy bracket.
-/// Sets `free_protected = true` so `OpCopyRecord`'s `0x8000` source-free
-/// cannot free a caller's argument if the callee returned a borrowed view;
-/// writes and claims from the callee remain legal (unlike `lock_store`, which makes a store
-/// read-only).
+/// `protect_store_frees` and `unprotect_store_frees` do nothing: no compiler emits them, and a
+/// copy's source-free is spared by a store compare the compiler places instead (`@FR-O-Move`).
+/// They stay declared only so the native numbering the self-host port (`selfhost/src/lower.loft`,
+/// `native_table.loft`) reads does not shift; they go with the port's own brackets.
 fn n_protect_store_frees(stores: &mut Stores, stack: &mut DbRef) {
-    let r = stores.get::<DbRef>(stack);
-    if r.rec != 0 && (r.store_nr as usize) < stores.allocations.len() {
-        // The origin names the bracket in a refusal or a `LOFT_LOG=locks` trace; format
-        // it only when tracing is enabled, since this runs on every call with a `const`
-        // collection argument.
-        let origin: std::borrow::Cow<'static, str> = if crate::log_config::lock_trace_enabled() {
-            std::borrow::Cow::Owned(format!(
-                "call_bracket(store_nr={}, rec={})",
-                r.store_nr, r.rec
-            ))
-        } else {
-            std::borrow::Cow::Borrowed("call_bracket")
-        };
-        stores.allocations[r.store_nr as usize].set_free_protected(origin);
-    }
+    // The reference argument is popped and dropped.
+    let _ = stores.get::<DbRef>(stack);
 }
 
-/// Clear the soft free-protection set by `n_protect_store_frees`.
+/// See [`n_protect_store_frees`].
 fn n_unprotect_store_frees(stores: &mut Stores, stack: &mut DbRef) {
-    let r = stores.get::<DbRef>(stack);
-    if r.rec != 0 && (r.store_nr as usize) < stores.allocations.len() {
-        stores.allocations[r.store_nr as usize].clear_free_protected();
-    }
+    let _ = stores.get::<DbRef>(stack);
 }
 
 /// Yield control back to the host frame loop.  Sets `frame_yield = true`,
@@ -3594,7 +3579,10 @@ pub(crate) fn populate_struct_from_jsonvalue(
             // the value the document supplied is dropped with no error at all (`u8?` 42
             // reads back `0`, `u16?` 300 reads back `null`).  The failure here is always
             // silent, which is why the set is spelled out rather than defaulted.
-            match unwrap_long(stores, &sub, item_discr, &struct_name, &field.name) {
+            // A number the width cannot hold is absent, as one that is no number is.
+            match unwrap_long(stores, &sub, item_discr, &struct_name, &field.name)
+                .filter(|n| stores.narrow_fits(content_kt, *n) != Some(false))
+            {
                 Some(n) => {
                     stores.write_narrow_value(content_kt, n, &slot);
                 }
@@ -3996,7 +3984,9 @@ fn populate_vector_from_jarray(
             // ⚠ Same silent-loss hazard, one level down: a width missing here leaves the
             // freshly-appended zero bytes, so `vector<u8?>` `[1,null,3]` reads back
             // `[0,0,0]` without an error.
-            match unwrap_long(stores, &item, item_discr, "vector", &elem_name) {
+            match unwrap_long(stores, &item, item_discr, "vector", &elem_name)
+                .filter(|n| stores.narrow_fits(elem_kt, *n) != Some(false))
+            {
                 Some(n) => {
                     stores.write_narrow_value(elem_kt, n, &elm);
                 }

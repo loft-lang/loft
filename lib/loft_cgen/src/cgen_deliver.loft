@@ -16,6 +16,7 @@ use cgen_tables;
 fn closure(b: ir::Bundle, root: integer) -> vector<boolean> {
   seen: vector<boolean> = [for _ in b.types { false }];
   stack = [root];
+  #ends "each type is expanded once (seen): a round pops one entry and pushes only unseen types of b.types"
   while len(stack) > 0 {
     kt = stack[len(stack) - 1]!;
     stack = stack[0..len(stack) - 1];

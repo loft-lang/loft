@@ -118,7 +118,7 @@ fn bind_tuple_operand(e: el::El, vars: el_vars::Vars, value: ir::Node, elems: ve
   tuple_tp = ir::TyTuple { elems: elems };
   tmp = el_vars::create_unique(vars, name, tuple_tp);
   el_vars::set_defined(vars, tmp);
-  el_vars::change_var_type(e, vars, tmp, tuple_tp);
+  _ = el_vars::change_var_type(e, vars, tmp, tuple_tp);
   prelude += [el_ir::v_set(tmp, value)];
   tmp
 }

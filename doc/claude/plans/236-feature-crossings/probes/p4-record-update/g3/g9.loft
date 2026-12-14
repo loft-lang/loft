@@ -1,0 +1,1 @@
+fn main() { t = ["aa", "bb", "cc"]; c = len(t) > 2; println("{for x in t[1..] { x }} | {if c { t[1..] } else { t[2..] }} | {t[1..]}"); }

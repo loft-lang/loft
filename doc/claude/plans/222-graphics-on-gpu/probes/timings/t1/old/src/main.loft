@@ -1,0 +1,60 @@
+// T1 baseline: graphics 0.13.3, named uniforms set on the shader, its own OpenGL C.
+use graphics;
+
+const LOOSE_V: text = `
+#version 330 core
+layout(location = 0) in vec3 pos;
+uniform vec4 color;
+uniform vec4 off;
+uniform vec4 scale;
+uniform float z;
+uniform float a;
+void main() {{ gl_Position = vec4(pos.xy * scale.xy + off.xy, z, 1.0); }}
+`;
+const LOOSE_F: text = `
+#version 330 core
+uniform vec4 color;
+uniform vec4 off;
+uniform vec4 scale;
+uniform float z;
+uniform float a;
+out vec4 frag;
+void main() {{ frag = vec4(color.rgb, color.a * a); }}
+`;
+
+const W = 64;
+const H = 48;
+const DRAWS = 10000;
+const WARM = 3;
+const FRAMES = 5;
+
+fn tri() -> vector<single> {
+  [-0.1f, -0.1f, 0.0f, 0.1f, -0.1f, 0.0f, 0.0f, 0.1f, 0.0f]
+}
+
+fn main() {
+  w = graphics::open_window(W, H, "t1old") ?? { println("no window"); return; };
+  s = w.shader(LOOSE_V, LOOSE_F) ?? { println("no shader"); return; };
+  q = w.upload(tri(), 3);
+  w.disable(graphics::GL_DEPTH_TEST);
+  start = 0;
+  for f in 0..WARM + FRAMES {
+    if f == WARM { w.finish(); start = ticks(); }
+    w.clear(0xff000000);
+    for d in 0..DRAWS {
+      c = (d % 256) as float / 255.0;
+      s.set_vec4("color", c, 1.0 - c, 0.5, 1.0);
+      s.set_vec4("off", c * 0.01, 0.0, 0.0, 0.0);
+      s.set_vec4("scale", 1.0, 1.0, 1.0, 1.0);
+      s.set_float("z", c * 0.5);
+      s.set_float("a", 1.0);
+      q.draw(s);
+    }
+    w.swap();
+  }
+  w.finish();
+  total = ticks() - start;
+  n = DRAWS * FRAMES;
+  what = "graphics 0.13, named uniforms (own GL)";
+  println("{what:44} {n:7} draws {total:9} us  {(total * 1000) / n:6} ns/draw");
+}

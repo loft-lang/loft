@@ -1,0 +1,13 @@
+diff --git a/src/scopes/rebound_captures.rs b/src/scopes/rebound_captures.rs
+index e7cce7ccdf..c52b967a5f 100644
+--- a/src/scopes/rebound_captures.rs
++++ b/src/scopes/rebound_captures.rs
+@@ -609,7 +609,7 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
+             let Some((w, mut out)) = releases(&list[at]) else {
+                 continue;
+             };
+-            if at > 0
++            if false
+                 && !crate::keys::release_after_cascade_off()
+                 && super::drops::scope_hook_var(&list[at - 1], data) == Some(w)
+             {

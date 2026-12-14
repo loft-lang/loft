@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 64d8df37b1..109f38bfbb 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -11504,7 +11504,7 @@ use a separate collection or add after the loop"
+     /// over the same record).  `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+     pub(crate) fn is_value_param(&self, tp: &Type) -> bool {
+         matches!(tp.base(), Type::Reference(d, _) if self.data.is_value_struct(*d))
+-            && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_VALUE_COPY").is_some())
++            && false
+     }
+ 
+     pub(crate) fn tuple_carries_heap(tp: &Type) -> bool {

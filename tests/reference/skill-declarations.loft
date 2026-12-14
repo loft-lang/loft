@@ -18,12 +18,14 @@ struct Point {
     note: text?,                 // append `?` to ALLOW null
 }
 
+#test
 fn test_the_field_modifiers_declare() {
   p = Point { id: 1, coord: Coord { q: 0, r: 0 }, x: 1.5, r: 200 };
   p.cells += [Cell { id: 9 }];
   assert(p.label == "default" and p.note == null and p.area == 3.0 and len(p.cells) == 1, "defaults, null, virtual, builder");
 }
 
+#test
 fn test_a_first_assignment_declares() {
   x = 5;
   s = "hello";
@@ -34,6 +36,7 @@ fn test_a_first_assignment_declares() {
   assert(x == 5 and s == "hello" and f == 3.14 and len(v) == 0 and n == null, "five declarations");
 }
 
+#test
 fn test_a_const_local_holds_any_type() {
   const x = 5;       // immutable local — reassignment is a compile error
   const t = "hello";  // works for any type
@@ -42,6 +45,7 @@ fn test_a_const_local_holds_any_type() {
 
 struct Item { name: text, count: integer }
 
+#test
 fn test_a_struct_literal_and_a_field_write() {
   item = Item { name: "foo", count: 0 };
   item.count += 1;
@@ -52,6 +56,7 @@ fn test_a_struct_literal_and_a_field_write() {
 
 enum Color { Red, Green, Blue }
 
+#test
 fn test_a_variant_is_qualified_when_it_defines_a_variable() {
   c = Color.Red;                 // qualify when DEFINING a new variable
   // ordering follows declaration order: Red < Green < Blue
@@ -65,6 +70,7 @@ enum Shape {
 fn area(self: Circle) -> float { 3.14159 * self.radius * self.radius }
 fn area(self: Rect)   -> float { self.w * self.h }
 
+#test
 fn test_a_variant_method_dispatches() {
   s = Circle { radius: 2.0 };
   a = area(s);   // dispatches to correct variant
@@ -75,6 +81,7 @@ fn test_a_variant_method_dispatches() {
 struct Entry  { key: text, value: integer }
 struct Table  { data: hash<Entry[key]> }
 
+#test
 fn test_a_hash_field_is_keyed_by_its_declaration() {
   seen = "";
   t = Table { data: [] };

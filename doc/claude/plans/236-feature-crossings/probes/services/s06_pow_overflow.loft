@@ -1,0 +1,5 @@
+// `pow(integer, integer) -> integer?`: an overflow is uncomputable and answers null (@FR-E-Uncomp).
+fn main() {
+  println("{pow(2, 62)} {pow(2, 64) == null} {pow(2.0, 0.5) ?? -1.0}");
+}
+// EXPECT: 4611686018427387904 true 1.4142135623730951

@@ -1,0 +1,75 @@
+// T3 baseline: stage 0.20 on graphics 0.13 (its own OpenGL C).  (@PLN222, from @PLN223's list): a whole `stage` frame — 1,000 instances in 4 scissored
+// views and the light pass — on graphics 0.16.1 and stage 0.23.0.  Each frame moves 50 nodes
+// and every camera, so the instances are re-packed and uploaded as a game's would be.  A time is
+// reported, never a gate; a frame that drew nothing, or no draw calls, fails.
+use graphics;
+use stage;
+
+const SW = 640;
+const SH = 360;
+const NODES = 1000;
+const WARM = 5;
+const FRAMES = 60;
+
+fn scene() -> stage::Stage {
+  st = stage::stage_new();
+  for i in 0..NODES {
+    layer = i % 3;
+    _ = st.node_add(-1, stage::Place { pl_w: 12.0, pl_h: 12.0, pl_x: ((i * 37) % 600) as float, pl_y: ((i * 53) % 330) as float,
+      pl_colour: (0x203040 + i * 2654435) as u32 & 0xffffff, pl_layer: layer, pl_depth: 0.0 - ((i * 53) % 330) as float });
+  }
+  st.set_view_rect(0, 0, 0, SW / 2, SH / 2);
+  _ = st.add_view(SW / 2, 0, SW / 2, SH / 2);
+  _ = st.add_view(0, SH / 2, SW / 2, SH / 2);
+  _ = st.add_view(SW / 2, SH / 2, SW / 2, SH / 2);
+  st.set_light_map(true);
+  st.set_ambient(0.4);
+  for l in 0..4 {
+    _ = st.add_light((80 + l * 150) as float, (60 + l * 70) as float, 120.0, 0xffe0c0, 1.0);
+  }
+  st.set_hud_layer(2);
+  st
+}
+
+fn frame_of(name: text) {
+  wo = graphics::open_window(SW, SH, "t3");
+  if wo == null { println("{name}: no window"); return; }
+  w = wo!;
+  go = stage::gl_stage(w);
+  if go == null { println("{name}: gl_stage answered null"); return; }
+  g = go!;
+  st = scene();
+  calls = 0;
+  start = 0;
+  t_cpu = 0;
+  t_render = 0;
+  t_present = 0;
+  for f in 0..WARM + FRAMES {
+    if f == WARM { _ = w.capture(); start = ticks(); }
+    t0 = ticks();
+    for k in 0..50 {
+      i = (f * 50 + k) % NODES;
+      st.set_prop(i, stage::X, ((i * 37 + f) % 600) as float);
+    }
+    for v in 0..4 { st.set_view_camera(v, (f % 40) as float, (v * 10) as float); }
+    st.compose();
+    t1 = ticks();
+    w.clear(0xff000000);
+    calls = st.gl_render(g, w, SW as float, SH as float);
+    t2 = ticks();
+    w.swap();
+    t3 = ticks();
+    if f >= WARM { t_cpu += t1 - t0; t_render += t2 - t1; t_present += t3 - t2; }
+  }
+  cv = w.capture();
+  total = ticks() - start;
+  lit = 0;
+  for p in cv.data { if p != 0xff000000 { lit += 1; } }
+  assert(calls > 0 && lit > 0, "{name}: drew nothing ({calls} calls, {lit} pixels)");
+  println("{name} (own GL): {FRAMES} frames {total} us  {total / FRAMES} us/frame  {calls} draw calls/frame  {lit} lit pixels");
+  println("    of which: move + compose {t_cpu / FRAMES} us, clear + gl_render {t_render / FRAMES} us, present {t_present / FRAMES} us");
+}
+
+fn main() {
+  frame_of("stage 0.20 frame on graphics 0.13");
+}

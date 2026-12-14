@@ -90,8 +90,14 @@ SRC = os.path.join(ROOT, "src")
 # a rule a template enforces is cited THERE, once, and nowhere in `src/`.  Scanning `src/`
 # alone read `@FR-H-WriteNull` as unannotated while its one home carried the tag (2026-09-25).
 DEFAULT = os.path.join(ROOT, "default")
+# The loft-in-loft port is code that enforces the same rules (@PLN246 P1): its citations are
+# sites like the Rust ones, so `sites` lists them and `check` resolves them.
+# A library's `tests/` are guards, read as such by `coverage`; its `src/` is the code.
+PORT = [os.path.join(ROOT, d) for d in ("selfhost/src", "lib/loft_syntax/src", "lib/loft_ir/src",
+                                        "lib/loft_opt/src", "lib/loft_bgen/src",
+                                        "lib/loft_vm/src", "lib/loft_cgen/src")]
 CITE_DIRS = (os.environ["CITE_DIRS"].split(":")
-             if os.environ.get("CITE_DIRS") else [SRC, DEFAULT])
+             if os.environ.get("CITE_DIRS") else [SRC, DEFAULT] + PORT)
 # `.h` is the C backend's runtime (`src/c/*.h`): code the C emitter pastes into every program,
 # whose rule citations a `.rs`-only scan read as absent.
 CITE_EXTS = os.environ.get("CITE_EXTS", ".rs,.loft,.h").split(",")
@@ -993,7 +999,9 @@ def fence_report(docs=None, pages=None):
                 # kept by that library's own testbed (its CI); listed, never gated here
                 rows.append((rel, line, "library", src, "kept by the library's testbed"))
                 continue
-            sp = os.path.join(ROOT, src)
+            # A suite cell is cited as `loft-suite/<path>`, as a guard is (`SUITE_PATH`).
+            sp = (os.path.join(SUITE_DIR, src[len("loft-suite/"):]) if src.startswith("loft-suite/")
+                  else os.path.join(ROOT, src))
             if not os.path.exists(sp):
                 rows.append((rel, line, "missing", src, "names a file that does not exist"))
                 continue

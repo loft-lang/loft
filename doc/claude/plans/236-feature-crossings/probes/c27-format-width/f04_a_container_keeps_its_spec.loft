@@ -1,0 +1,9 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md).
+// A container's spec is the container's: `{d:#}` on a struct holding a Table is the struct's spaced
+// form, and the Table inside is asked with "".
+struct Row { k: text }
+struct Table { rows: vector<Row> }
+operator to_text(self: Table, spec: text) -> text { if spec == "#" { "{len(self.rows)} rows" } else { "table<{spec}>" } }
+struct Db { t: Table }
+fn main() { d = Db { t: Table { rows: [Row { k: "a" }] } }; println("{d}"); }
+// EXPECT: {t:table<>}

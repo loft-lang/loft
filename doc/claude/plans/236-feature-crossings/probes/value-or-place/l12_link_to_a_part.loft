@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 8).
+// A link to a PART of a plain parameter and of a loop variable, written whole: a place of the
+// caller's, and the write reaches it.
+// TODAY: 9 9 | 9 9
+struct In { x: integer }
+struct Pos { inner: In }
+fn set(q: &In) { q = In { x: 9 }; }
+fn f(p: Pos) -> integer { l = &p.inner; set(l); p.inner.x }
+fn main() {
+  a = Pos { inner: In { x: 1 } }; r = f(a);
+  v = [Pos { inner: In { x: 1 } }, Pos { inner: In { x: 2 } }];
+  for u in v { l = &u.inner; l = In { x: 9 }; }
+  println("{r} {a.inner.x} | {v[0].inner.x} {v[1].inner.x}");
+}

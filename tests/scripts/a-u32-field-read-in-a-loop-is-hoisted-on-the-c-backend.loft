@@ -25,6 +25,7 @@ fn both(st: const St, n: integer) -> integer {
   t
 }
 
+#test
 fn test_a_u32_field_read_in_a_loop() {
   // 0xFF100000 >> 16 & 255 = 0x10 = 16, three passes.
   assert(layer(St { dark: 0xFF100000 }, 3) == 48, "one field");

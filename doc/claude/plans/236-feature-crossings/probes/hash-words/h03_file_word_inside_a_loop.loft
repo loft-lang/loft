@@ -1,0 +1,15 @@
+// `#index` and `#next` are both loop words (@FR-I-Item: the loop variable's position) and File
+// words (the offset of the last read, the position).  Here `r` is a File read inside a loop
+// over something else: the File's words are meant.  After two i16 reads: index 2, next 4.
+fn main() {
+  w = file("h03.bin");
+  w#format = LittleEndian;
+  w += 513 as i16;
+  w += 7 as i16;
+  r = file("h03.bin");
+  r#format = LittleEndian;
+  s = "";
+  for k in [10, 20] { x = r#read(2) as i16; s += " {x}@{r#index}/{r#next}"; }
+  println("{s.trim()}");
+}
+// EXPECT: 513@0/2 7@2/4

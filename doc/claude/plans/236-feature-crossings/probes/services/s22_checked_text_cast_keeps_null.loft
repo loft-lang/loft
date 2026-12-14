@@ -1,0 +1,10 @@
+// `as text?` is the CHECKED cast, (N-Cast?): the value, or null — and a null operand stays null
+// (N-Prop).  On a null `integer?` it answers the four characters `null` instead, a present text,
+// so `?? "-"` never takes its default; the refusal of `t as text` recommends this very cast.
+fn main() {
+  n: integer? = null;
+  x = n as text?;
+  println("{x == null} {x ?? "-"}");
+}
+// EXPECT: true -
+// TODAY, before (N-Cast?) holds for `as text?`: false null

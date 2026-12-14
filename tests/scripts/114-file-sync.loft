@@ -11,7 +11,7 @@
 // @PLN9: cwd-relative paths — this test does cwd-relative file I/O.
 #cwd
 fn cleanup() {
-  delete("test_loft_sync.txt"); delete("test_loft_sync.bin");
+  _ = delete("test_loft_sync.txt"); _ = delete("test_loft_sync.bin");
 }
 
 fn main() {

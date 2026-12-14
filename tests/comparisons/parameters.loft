@@ -45,6 +45,7 @@ add_to(n0, 4);
 assert(len(v0) == 2 and (v0[0] ?? -1) == 11 and count(v0) == 2 and n0 == 5, "the four parameter spellings, as the page shows them");
 fn append_plain(v: vector<integer>)               { v += [9]; }
 
+#test
 fn test_a_collection_parameter_is_already_shared() {
   v: vector<integer> = [];
   push_two(v);
@@ -52,6 +53,7 @@ fn test_a_collection_parameter_is_already_shared() {
   assert((v[0] ?? -1) == 1 and (v[1] ?? -1) == 2, "and in order");
 }
 
+#test
 fn test_a_plain_collection_parameter_shares_too() {
   // The half a Rust reader does NOT expect: no `&` is needed for the sharing itself.
   // `&` is about REBINDING the parameter, not about reaching the caller's elements.
@@ -60,17 +62,20 @@ fn test_a_plain_collection_parameter_shares_too() {
   assert(len(v) == 2, "a plain collection parameter still reaches the caller (C77)");
 }
 
+#test
 fn test_const_is_read_only_and_still_reads() {
   v: vector<integer> = [1, 2, 3];
   assert(count(v) == 3, "a const parameter reads without copying");
 }
 
+#test
 fn test_an_ampersand_scalar_writes_back() {
   n = 10;
   add_to(n, 5);
   assert(n == 15, "`&integer` is the explicit write-back for a scalar");
 }
 
+#test
 fn test_a_place_return_writes_into_the_argument() {
   v = [7, 8];
   first_slot(v) += 3;

@@ -1,0 +1,5 @@
+// STDLIB.md: `round` — "half rounds away from zero".
+fn main() {
+  println("{round(2.5)} {round(-2.5)} {round(0.49999999999999994)}");
+}
+// EXPECT: 3 -3 0

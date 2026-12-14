@@ -1,0 +1,13 @@
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index 9bc833720c..8f7f939d44 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -1864,7 +1864,7 @@ impl Parser {
+         // `@FR-C-Var`, `@FR-Op-Left`: a VARIANT with no conversion of its own converts through
+         // its enum's, as `a + b` reaches the enum's `plus` (@PLN236 P5-G5).
+         let widened = if from_tv.is_none() {
+-            self.op_left_enum(crate::data::Data::form_of_key(&form), from)
++            self.variant_parent_enum(from)
+         } else {
+             None
+         };

@@ -1,0 +1,11 @@
+// @FR-R-FormatAppend against @FR-E-Asgn: `s += "<{v[i] ?? break}>"` evaluates its right side,
+// then appends.  At i = 2 the hole breaks before the append, so nothing of that round lands:
+// "<1><2>".  The rewrite appends each piece to `s` directly, and the `<` before the hole is
+// in `s` when the loop leaves.  LOFT_NO_FORMAT_APPEND=1 gives the plain form's answer.
+fn main() {
+  v = [1, 2];
+  s = "";
+  for i in 0..3 { s += "<{v[i] ?? break}>"; }
+  println(s);
+}
+// EXPECT: <1><2>

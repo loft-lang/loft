@@ -142,6 +142,10 @@ impl Parser {
         if op == "=" && nr == self.declaring_const {
             return false;
         }
+        // `@FR-I-LoopWord` — a loop word is a look at the loop's state: no write reaches it.
+        if self.vars.is_loop_word(nr) {
+            return true;
+        }
         let binding = self.vars.is_const_binding(nr);
         let value = self.vars.is_value_const(nr);
         if !binding && !value {
@@ -172,7 +176,7 @@ impl Parser {
     /// binding and not of the route.  Held inside a route, the guard is only as complete as
     /// that route's target-shape test, and the shapes it declines fall through unchecked.
     pub(crate) fn guard_const_write(&mut self, nr: u16, op: &str) {
-        if !self.const_write_blocked(nr, op) {
+        if !self.const_write_blocked(nr, op) || self.binder_assign_refused(nr, op) {
             return;
         }
         self.report_const_write(nr);
@@ -185,6 +189,10 @@ impl Parser {
     /// the author wrote `const` on that, not on the view, and "const variable 'f'" would point at
     /// a declaration that does not exist.
     pub(crate) fn report_const_write(&mut self, nr: u16) {
+        if self.vars.is_loop_word(nr) {
+            self.refuse_loop_word_write(nr);
+            return;
+        }
         // `@FR-Const-Foreign` — a binding of foreign data, or a view of one: the author wrote no
         // `const`, so this is asked before the view wording below.
         if self.foreign_bound.contains(&(self.context, nr)) {
@@ -219,6 +227,41 @@ impl Parser {
             self.const_noun(report),
             self.vars.name(report)
         );
+    }
+
+    /// `@FR-I-LoopWord` — the refusal of a write to a loop word, by `=`, a `&` argument or a `&`
+    /// bind: the word is a value the loop answers, not a place the program holds.
+    pub(crate) fn refuse_loop_word_write(&mut self, nr: u16) {
+        let word = self.loop_word_spelling(nr);
+        self.refuse_loop_word(&word);
+    }
+
+    /// The one wording of `@FR-I-LoopWord`'s refusal, for the loop word `word` as written.
+    pub(crate) fn refuse_loop_word(&mut self, word: &str) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{word}` is the loop's own state, read and never written: it takes no `=`, no `&` \
+             argument and no `&` link — copy it into a local of your own (`i = {word}`); to jump \
+             through a vector, walk it with `while` and an index you keep"
+        );
+    }
+
+    /// The loop word behind `nr` as a program writes it: the binding number of a second loop of
+    /// one name is dropped (`i#1#index` → `i#index`), and a text loop's position, whose local
+    /// keeps its older name, reads `#after`.
+    pub(crate) fn loop_word_spelling(&self, nr: u16) -> String {
+        let name = self.vars.name(nr);
+        let (base, word) = name.rsplit_once('#').unwrap_or((name, ""));
+        let base = base.rsplit_once('#').map_or(base, |(b, n)| {
+            if n.bytes().all(|c| c.is_ascii_digit()) {
+                b
+            } else {
+                base
+            }
+        });
+        let word = if word == "next" { "after" } else { word };
+        format!("{base}#{word}")
     }
 
     /// The appends a text compound `place += code` makes on its work text `var_nr` — the
@@ -1572,13 +1615,16 @@ impl Parser {
         // without allocating, since every `<` and `+` in a program comes through here.
         // A struct literal's type carries the `Rewritten` marker (built in place); the operand
         // is the type under it, or `M { c: 5 } < b` misses `M`'s method.
+        // A `&` link is how an operand is BOUND, not what it holds: `p + d` on `p: &V2` is
+        // `V2`'s `plus` (`@FR-Op-Left`, `@FR-B-Ref-Uniform`, @PLN236 P5-G3), ranked on the type
+        // the link names on either side.
         if !matches!(
-            types[0].peel_rewritten().base(),
+            types[0].peel_link(),
             Type::Reference(_, _) | Type::Enum(_, _, _)
         ) {
             return None;
         }
-        let mut peeled: Vec<Type> = types.iter().map(Type::unrewritten).collect();
+        let mut peeled: Vec<Type> = types.iter().map(Self::operand_unlinked).collect();
         if let Some(e) = self.op_left_enum(form, &peeled[0]) {
             peeled[0] = e;
         }
@@ -1617,9 +1663,11 @@ impl Parser {
             key
         };
         // The LEFT operand's own method (`@FR-Op-Left`), not a member some conversion reached.
-        let own = self.data.visible_params(chosen).first().is_some_and(
-            |t| matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _) if *d == left),
-        );
+        let own = self
+            .data
+            .visible_params(chosen)
+            .first()
+            .is_some_and(|t| self.names_own_type(t, left));
         if !own || self.data.visible_params(chosen).len() != 2 {
             return None;
         }
@@ -1662,9 +1710,6 @@ impl Parser {
         None
     }
 
-    /// `@FR-Op-Back` for a UNARY form (`-x` is `x.negate()`): the operand's own `operator` method
-    /// of that name taking `self` alone, `Some(u32::MAX)` when only a plain method of the name
-    /// exists (`@FR-Op-Mark`, said here), `None` when the type has neither.
     /// `@FR-C-Var`, `@FR-Op-Left` — the type a VARIANT-typed left operand is read as when it
     /// declares no operator `form` of its own: its enum (`a = Num { v: 2 }; a + b`, `-a`,
     /// `a < b`).  `(Op-Left)` defines `a ⊕ b` by the method call of the left operand's type, and
@@ -1687,16 +1732,38 @@ impl Parser {
         })
     }
 
+    /// Does an `operator` member's `self` type `t` name the type `own`?  An instance of a
+    /// generic struct is minted wherever it is spelled, so a member written for the template
+    /// (`self: Pair<T>`) names one instance and the operand (`Pair<integer>`) another: both
+    /// are the template's, whose members they share (`Data::method_family`, @PLN236 P5-G1).
+    pub(crate) fn names_own_type(&self, t: &Type, own: u32) -> bool {
+        matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _)
+            if self.data.method_family(*d) == self.data.method_family(own))
+    }
+
+    /// An operand's type as the operator lookup ranks it: under its `Rewritten` marker and its
+    /// `&` link, its `τ?` kept (an absent right operand is honoured, `@FR-Op-Left`).
+    fn operand_unlinked(tp: &Type) -> Type {
+        let shape = tp.peel_link().clone();
+        if tp.link_nullable() {
+            Type::optional(shape)
+        } else {
+            shape
+        }
+    }
+
+    /// `@FR-Op-Back` for a UNARY form (`-x` is `x.negate()`): the operand's own `operator` method
+    /// of that name taking `self` alone, `Some(u32::MAX)` when only a plain method of the name
+    /// exists (`@FR-Op-Mark`, said here), `None` when the type has neither.
     pub(crate) fn operator_unary(&mut self, form: &str, symbol: &str, tp: &Type) -> Option<u32> {
         if self.default || tp.is_unknown() {
             return None;
         }
-        let operand = tp.peel_rewritten();
-        let (Type::Reference(own, _) | Type::Enum(own, _, _)) = operand.base() else {
+        let (Type::Reference(own, _) | Type::Enum(own, _, _)) = tp.peel_link() else {
             return None;
         };
         let mut own = *own;
-        let mut operand = operand.unrewritten();
+        let mut operand = Self::operand_unlinked(tp);
         if let Some(e) = self.op_left_enum(form, &operand) {
             if let Type::Enum(d, _, _) = e.base() {
                 own = *d;
@@ -1711,9 +1778,7 @@ impl Parser {
             }
         }
         let takes = self.data.visible_params(m);
-        let mine = takes.first().is_some_and(
-            |t| matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _) if *d == own),
-        );
+        let mine = takes.first().is_some_and(|t| self.names_own_type(t, own));
         if !mine || takes.len() != 1 {
             return None;
         }
@@ -1805,6 +1870,14 @@ impl Parser {
         {
             return None;
         }
+        // `@FR-C-Var`, `@FR-Op-Left`: a VARIANT with no conversion of its own converts through
+        // its enum's, as `a + b` reaches the enum's `plus` (@PLN236 P5-G5).
+        let widened = if from_tv.is_none() {
+            self.op_left_enum(crate::data::Data::form_of_key(&form), from)
+        } else {
+            None
+        };
+        let from = widened.as_ref().unwrap_or(from);
         let m = if let Some(tv) = from_tv {
             self.data.def_nr(&self.data.method_key(tv, &form, 1))
         } else {
@@ -2265,8 +2338,17 @@ impl Parser {
                         steps.push(v_set(tmp, code));
                         Value::Var(tmp)
                     };
-                    steps.push(self.cl("OpSeekFile", &[args[0].clone(), pos.clone()]));
-                    steps.push(self.cl("OpSetInt", &[args[0].clone(), args[1].clone(), pos]));
+                    // The operator is `seek`'s other spelling: a negative (or null) position
+                    // changes nothing, as `seek` answers false for it (loft#2874).
+                    let seek = vec![
+                        self.cl("OpSeekFile", &[args[0].clone(), pos.clone()]),
+                        self.cl("OpSetInt", &[args[0].clone(), args[1].clone(), pos.clone()]),
+                    ];
+                    steps.push(Value::If(
+                        Box::new(self.cl("OpLeInt", &[Value::Int(0), pos])),
+                        Box::new(v_block(seek, Type::Void, "seek")),
+                        Box::new(Value::Null),
+                    ));
                     return Value::Insert(steps);
                 }
                 self.cl("OpSetInt", &[args[0].clone(), args[1].clone(), code])
@@ -2467,6 +2549,10 @@ impl Parser {
 
     /// The operand of an expression: a prefix `&<place>` or whatever [`Self::parse_part`]
     /// reads: what every binary operator stands between.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per prefix form of an operand, read in the order the grammar tries them"
+    )]
     fn parse_primary(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
         // @C81 — `&` stays one token; its position decides reference or bitwise-and.
         // @PLN87 B-Ref-AnnotationOnly — the FIRST primary of a binding RHS (or of a
@@ -2574,6 +2660,13 @@ impl Parser {
                              parameter type); do not use `&` in an argument or sub-expression"
                     );
                     self.amp_pending = false;
+                } else if let Value::Var(v) = code.unspan()
+                    && self.vars.is_loop_word(*v)
+                {
+                    // `@FR-I-LoopWord` — a link to a loop word is a write past it.
+                    let v = *v;
+                    self.refuse_loop_word_write(v);
+                    self.amp_pending = false;
                 } else if let Some((want, got)) = self.amp_annotation_mismatch(var_tp, &t) {
                     // loft#1639 — `(B-Ref-Intro)` gives the bound variable `&(typeof a)`, so
                     // the link's type comes from the TARGET; `(C-Ref)` converts `τ ↔ &τ` at
@@ -2629,6 +2722,20 @@ impl Parser {
                              or call result)"
                     );
                     self.amp_pending = false;
+                } else if crate::vp_census::on() {
+                    // @PLN236 value-or-place census: a link made of a binder, a `&` stored.
+                    let source = match code.unspan() {
+                        Value::Var(v) => *v,
+                        _ => u16::MAX,
+                    };
+                    if at_head == AmpHead::StoredRefField {
+                        self.vp_report("amp-store", source, "reference field");
+                    }
+                    if let Some(binder) = self.vp_binder(source)
+                        && binder != "linkparam"
+                    {
+                        self.vp_report(&format!("link-of:{binder}"), source, "bind");
+                    }
                 }
             }
             return t;
@@ -3000,8 +3107,10 @@ impl Parser {
                 }
             }
             // Unwrap RefVar(Text) for the + text concatenation check
+            // `@FR-Op-Left` — a `&vector` on the left joins as the vector it names (`walls +
+            // [w]`, `@FR-Col-Concat`); the RefVar arm of the dispatch below reads it in place.
             let eff_type_for_plus = if let Type::RefVar(inner) = &current_type {
-                if matches!(**inner, Type::Text(_)) {
+                if matches!(**inner, Type::Text(_) | Type::Vector(_, _)) {
                     *inner.clone()
                 } else {
                     current_type.clone()
@@ -3767,12 +3876,21 @@ impl Parser {
         }
         // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
         // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
+        // A capture is a field of the closure record: on pass 1 its name is a placeholder
+        // variable, which steps here as its pass-2 field read does (`@FR-I-Cursor`).
         if self.lexer.peek_token("#")
             && self.lexer.peek_glued()
-            && !matches!(code.unspan(), Value::Var(_))
+            && !matches!(code.unspan(), Value::Var(v) if !self.vars.is_capture_placeholder(*v))
         {
             let link = self.lexer.link();
             self.lexer.has_token("#");
+            if self.lexer.peek_token("next")
+                || matches!(self.lexer.peek().has, crate::lexer::LexItem::Identifier(ref s) if s == "next")
+            {
+                // `@FR-I-Cursor` (C23-R9) — `h.g#next`, `v[i]#next`: the step of a cursor kept in
+                // a field or an element, the call `next(place)` lowers to on that same place.
+                return self.place_step(code, &t);
+            }
             if self.lexer.has_token("break") {
                 if !self.first_pass {
                     diagnostic!(
@@ -3789,6 +3907,35 @@ impl Parser {
             self.lexer.revert(link);
         }
         t
+    }
+
+    /// `@FR-I-Cursor` (C23-R9) — `place#next`, with the lexer on `next`: one step of the
+    /// cursor `place` holds (its type `tp`; a variable `c#next` too) — the type's
+    /// `operator next` or its bound's stub, or a generator's built-in step — with the place
+    /// itself as the receiver, so the cursor in the field or element is the one that moves.
+    pub(crate) fn place_step(&mut self, code: &mut Value, tp: &Type) -> Type {
+        let at = *self.lexer.peek_pos();
+        self.lexer.has_keyword("next");
+        let list = [code.clone()];
+        let types = [tp.clone()];
+        if let Some(stepped) = self.generator_step(code, &list, &types) {
+            return stepped;
+        }
+        if let Some(d) = self.cursor_step(tp) {
+            return self.call_nr(code, d, &list, &types, true, &[at], None);
+        }
+        if !self.first_pass && !tp.is_unknown() && !matches!(tp.base(), Type::Never) {
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Error,
+                "`#next` steps a cursor — a generator, or a type with `operator next` — and `{}` \
+                 is neither",
+                tp.base().source_name(&self.data)
+            );
+        }
+        *code = Value::Null;
+        Type::Unknown(0)
     }
 
     /// T1.5: parse a `.N` element index on a `&(T1, T2, ...)` reference-tuple.
@@ -5276,8 +5423,8 @@ impl Parser {
         // the MISS path hands back a store `mk()` freshly allocated.  A struct LITERAL
         // default was always clean for the opposite reason — `parse_object` allocates it
         // into a work-ref this frame already frees — and the compiler's refusal of a
-        // struct-valued constant PRESCRIBES the call spelling, so the leaking form is the
-        // one it tells you to write.  [`Self::materialise_owned_call`] has the model; the
+        // constant it cannot pre-build PRESCRIBES the call spelling, so the leaking form is
+        // the one it tells you to write.  [`Self::materialise_owned_call`] has the model; the
         // same join shape written as an `if` or a `match` is loft#1019.
         // loft#1506 — the RECORD view-model below makes the join's result a borrow too,
         // so the default arm needs its own owner for the same reason.  Decided here
@@ -6237,9 +6384,45 @@ impl Parser {
                 // does NOT fire on an explicit cast.  `as τ?` is the single CHECKED form: it
                 // lowers to a range guard yielding the value or the null sentinel, and (below)
                 // types as `Optional<τ>` so the laundering stays closed downstream.
+                // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer has no `to_` name,
+                // so `x as σ` of a user type into a narrowed integer σ (a regime file's
+                // `integer`, an `i32`, a `u8`, a `limit`) is its conversion to the 64-bit
+                // integer, narrowed as any 64-bit integer is: `as σ` is refused where the value
+                // may not fit, and `as σ?` and `as σ ?? v` are the checked forms.  The receiver
+                // is this file's integer, so a 64-bit callee's plain `integer` answer crosses at
+                // this file's width first (`@FR-W-Call`), as any call's does.
+                // `LOFT_NO_CONVERSION_NARROW=1` leaves the cast without a conversion.
+                if matches!(tp.base(), Type::Integer(_))
+                    && self.data.conversion_name(tp.base()).is_none()
+                    && matches!(ctp.base(), Type::Reference(..) | Type::Enum(..))
+                    && !crate::keys::conversion_narrow_off()
+                    && {
+                        // An explicit cast, as the conversion below is: not an implicit store.
+                        let outer_cast = self.in_explicit_cast;
+                        self.in_explicit_cast = true;
+                        let made = self.operator_conversion(code, ctp, &crate::data::I64);
+                        self.in_explicit_cast = outer_cast;
+                        made == Some(true)
+                    }
+                {
+                    let answer = self
+                        .conv_owned_result
+                        .take()
+                        .unwrap_or_else(|| crate::data::I64.clone());
+                    *ctp = self.width32_call_result(code, answer);
+                }
                 let src_base = ctp.base().clone();
                 let src_may_be_null = matches!(ctp, Type::Optional(_) | Type::Null);
-                let narrowing = Self::is_narrowing_int(&src_base, &tp);
+                // `@FR-I-Narrow-Opt` — the CHECKED forms (`as τ?`, `as τ ?? v`) ask the storage
+                // width too, the one pair range containment cannot see: `integer` → `i32`
+                // (`is_narrowing_int_store`), so `5000000000 as i32?` is null.  A bare `as i32`
+                // keeps the range test alone: it is the spellable cure other diagnostics name.
+                // `LOFT_NO_CHECKED_I32_CAST=1` checks the range alone in every form.
+                let checked_form = nullable_cast || self.lexer.peek_token("??");
+                let narrowing = Self::is_narrowing_int(&src_base, &tp)
+                    || (checked_form
+                        && !crate::keys::checked_i32_cast_off()
+                        && Self::is_narrowing_int_store(&src_base, &tp));
                 // `@FR-Op-Conv` — `x as text` of a non-text value FORMATS it, as `"{x}"` does,
                 // and a formatted text is never null (an absent value renders `null`), so the
                 // nullness refusal below has nothing to guard there.
@@ -6828,7 +7011,11 @@ impl Parser {
                         // (`@FR-B-View`), and writing through it reaches the element.
                         let spelled = cast_subject.and_then(|v| {
                             let n = self.vars.name(v).to_string();
-                            (self.vars.var(&n) == v).then_some(n)
+                            (self
+                                .vars
+                                .var(crate::variables::VarName::new(&n, self.vars.name_kind(v)))
+                                == v)
+                                .then_some(n)
                         });
                         if let Some(n) = spelled {
                             let vn = rt.source_name(&self.data);
@@ -6897,10 +7084,25 @@ impl Parser {
             );
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
-            let second_type =
+            let rhs_bracket = self.lexer.peek_token("[");
+            let mut second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, precedence + 1);
             if let Some(e) = outer_expected {
                 self.expected = e;
+            }
+            // `@FR-E-Eq` — `v == []`: an empty literal names no element type, so it takes the
+            // vector it is compared with, as an empty `if` arm takes its sibling's (loft#2407).
+            if is_eq
+                && rhs_bracket
+                && matches!(ctp.base(), Type::Vector(..))
+                && match second_code.unspan() {
+                    Value::Null => true,
+                    Value::Insert(items) => matches!(items.as_slice(), [Value::Null]),
+                    _ => false,
+                }
+            {
+                second_code = self.empty_vector_value(ctp);
+                second_type = ctp.without_deps();
             }
             self.eq_rhs_at = outer_rhs;
             self.known_var_or_type(&second_code, &second_pos);
@@ -7731,10 +7933,12 @@ impl Parser {
             {
                 continue;
             }
-            let var = self.vars.var(&a.name);
+            let var = self.vars.var(a.var_name());
+            let collection = self.vp_amp_collection(var); // @PLN236 census: counted only
             if var == u16::MAX
                 || self.vars.uses(var) == 0
-                || !matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _)))
+                || !(collection
+                    || matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _))))
                 || (self.data.def(self.context).returned_ref
                     && (self.data.def(self.context).returned_ref_param == var
                         || self.data.def_type(self.context) == crate::data::DefType::Generic))
@@ -7744,10 +7948,13 @@ impl Parser {
             // A `&(…)` with a heap element is a reference to a `__tuple<…>` record, and the
             // advice's premise does not hold for it: a by-value TUPLE parameter is a copy whose
             // writes stay in the callee, so the `&` is what makes them land (tuples.md T-Ref).
+            // A value struct likewise (`@FR-F-ParamValue`, @C198): a plain parameter is the argument's
+            // value, so its field writes stay in the callee and the `&` is what makes them land.
             if let Type::RefVar(inner) = self.vars.tp(var)
                 && let Type::Reference(d, _) = **inner
                 && (self.data.def(d).name().starts_with("__tuple<")
-                    || self.data.is_type_var_placeholder(d))
+                    || self.data.is_type_var_placeholder(d)
+                    || self.data.is_value_struct(d))
             {
                 continue;
             }
@@ -7768,8 +7975,7 @@ impl Parser {
             // whole write, so `callee_param_whole_writes` — not `callee_param_reassigns`, which
             // asks what a callee displaces — answers for the callees.
             let mut reassigned = false;
-            let mut cache: std::collections::HashMap<u32, Vec<bool>> =
-                std::collections::HashMap::new();
+            let mut cache = std::collections::HashMap::<u32, Vec<bool>>::new();
             let body = &self.data.definitions[self.context as usize].code;
             let data = &self.data;
             body.walk(&mut |node| {
@@ -7808,10 +8014,34 @@ impl Parser {
                     }
                 });
             }
+            // `@FR-B-Ref-Source` — a parameter linked whole or handed on to a `&` parameter
+            // keeps its `&`: dropped, the link or the hand-off is refused.
+            if !reassigned {
+                reassigned = !crate::parser::closures::whole_var_links(body, data, var).is_empty();
+            }
+            if !reassigned {
+                body.walk(&mut |node| {
+                    if let Value::Call(fn_nr, args) = node.unspan() {
+                        let params = data.def(*fn_nr).attributes();
+                        for (i, arg) in args.iter().enumerate() {
+                            if matches!(arg.unspan(), Value::Var(v) if *v == var)
+                                && params
+                                    .get(i)
+                                    .is_some_and(|a| matches!(a.typedef, Type::RefVar(_)))
+                            {
+                                reassigned = true;
+                            }
+                        }
+                    }
+                });
+            }
             if reassigned {
                 continue;
             }
             self.lexer.to(self.vars.var_source(var));
+            if self.vp_amp_same(var, collection) {
+                continue;
+            }
             diagnostic!(
                 self.lexer,
                 Level::Advice,

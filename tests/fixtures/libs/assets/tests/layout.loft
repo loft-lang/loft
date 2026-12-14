@@ -26,11 +26,13 @@ use assets::*;
 /// Measured identical on the interpreter and `--native`.
 LAYOUT_0_2_0 = 2433656147;
 
+#test
 fn test_the_layout_of_this_release_is_the_one_it_promises() {
   assert(layout_fingerprint() == LAYOUT_0_2_0,
          "the pack layout changed: {layout_fingerprint()} (was {LAYOUT_0_2_0}) — read the note on LAYOUT_0_2_0, and layout_descriptor() for the field that moved");
 }
 
+#test
 fn test_the_fingerprint_is_taken_over_real_content() {
   // A hash of nothing is a stable number too, so the pin above would survive a
   // descriptor that had gone empty.  2166136261 is FNV-1a's offset basis: the answer
@@ -39,6 +41,7 @@ fn test_the_fingerprint_is_taken_over_real_content() {
   assert(size(layout_descriptor()) > 1000, "the descriptor is a description");
 }
 
+#test
 fn test_every_pack_type_resolves() {
   d = layout_descriptor();
   // Reflection answering MISSING means a type was renamed out from under the
@@ -49,6 +52,7 @@ fn test_every_pack_type_resolves() {
   }
 }
 
+#test
 fn test_the_descriptor_carries_positions_not_declaration_order() {
   // The load-bearing property: a field's POSITION is what a stored pack is read at,
   // and it is not the order the field was written in.  `ce_key` is declared first

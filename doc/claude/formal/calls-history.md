@@ -1075,3 +1075,78 @@ that opened the entries (#1490), and only the register was left behind.
   `Void` statement, so `{ { 4 } - 1 }` answered -1.  Owner rulings that day: *"the -1 is a bug
   each block should return its last expression"*, and *"the `{ a + 10 } b = 5` is a syntax error
   so a `;` needs to be there"* — the `;` sentence in the rule records the second.
+
+## The heap reassign oracles while a parameter could be assigned
+
+Until @PLN236 VP step 3 refused `=` on a parameter (`(F-ParamNoAssign)`), `(F-ParamRebind)` said
+a whole-value reassignment of a heap parameter rebinds it locally.  calls.md's conformance list
+recorded its oracles so:
+
+- **Heap reassign is local (`F-ParamRebind`)** — `fn re(v){ v=[9,9] }` leaves the caller's
+  `o[0]==1`; only a `&`-param would write back. The rule names two spellings, so the oracle
+  crosses the RIGHT-HAND SIDE with the type: {struct, struct-enum} × {literal, call, another
+  local}, both backends, in
+  `loft-suite/attic/scripts/1290-a-heap-parameter-rebind-is-local-in-every-spelling.loft`, with a FIELD
+  write (`F-ParamHeap`), a `&` parameter (`F-ParamRef`) and a plain LOCAL as the controls.
+  The VECTOR kind's `p = other` spelling is in neither oracle (D-call-14): `loft-suite/rules/ownership/O-Proxy/a-vector-taken-from-another-variable-leaves-its-source.loft`
+  crosses it with a returned rebind, a rebind through a value branch, a double one, a loop and a
+  read ahead of the rebind, with the mutate-through, a self arm and a `&` parameter as the
+  controls.  The COLLECTION half is
+  `loft-suite/attic/scripts/1294-a-keyed-parameter-rebind-is-local.loft` — all five keyed kinds
+  (`hash`, `sorted`, `index`, `spatial`, `trie` are what `is_keyed` names) crossed with the
+  same right-hand sides plus the empty literal, a CONDITIONAL rebind and a double one, with
+  the vector kind and an append (`F-ParamGrow`) as its controls. Its whole row wrote back to
+  the caller: a keyed `=` lowers to `OpReplaceKeyed`, which deep-copies into the store the
+  target's slot names, and for a parameter that is the CALLER's (loft#1294).  The NULLABLE
+  row is `loft-suite/attic/scripts/1295-a-nullable-parameter-rebind-has-an-owner.loft`, and it moves a
+  different channel: the caller's VALUE was right there all along and the store the callee
+  minted had no owner, one orphaned record per call (loft#1295).  `τ?` and `τ` share sentinel
+  storage, so a nullable parameter is still a parameter.
+  ⚠ **That cross is what this line was missing, and `OPEN: 0` read green over it for a year.**
+  The one-cell oracle above asked only `p = [<literal>]`, which was the one spelling with a
+  lowering: `p = other` — named in the rule's own text — wrote back to the caller on BOTH
+  backends, `p = call()` on the interpreter, and three of the six cells DISAGREED between the
+  backends against `(O-NoDiverge)` (loft#1290). A register is only as strong as the oracle
+  under it; re-measure before trusting a zero.
+
+## The forwarder's copy of a plain parameter (@C188), until 2026-12-13
+
+Superseded by `binding.md` `(B-Ref-Source)`, which refuses the hand-off; the text `calls.md` held:
+
+**A plain parameter handed to a `&` parameter.** `(F-ParamNoAssign)` refuses the whole write in
+the body; a plain heap parameter handed to a `&` parameter is replaced by the CALLEE's
+write-back instead (`(F-ParamRebind)`) — the caller two frames up keeps its value, and the frame
+the write-back landed in sees the fresh one for the rest of its body.  Under
+`(F-ParamRef)`'s write-into (@C185) the callee writes INTO the record its link names, which for a
+plain parameter is the caller's, so the forwarder copies the parameter into a local of its own
+at the statement that holds its first such hand-off, and the write fills the copy (@C188).  The
+copy is the rule's answer only where nothing can tell it from the caller's record: the callee's
+whole write comes first on every path through it, and after the copy point no path that skipped
+the hand-off writes through the parameter, or reads it after a call that writes a record another
+name could share.  Every other such hand-off is refused at the call.
+
+    fn replace(b: &B)      { b = B { items: [9, 9] }; }
+    fn forward(b: B)       { replace(b); }              // b rebinds LOCALLY
+    fn main() { a = B { items: [1,2,3] }; forward(a); }  // a is still [1,2,3]
+
+That is also where the fresh store's owner is: `ownership.md` `(O-Latest)` puts ownership on the
+LATEST assignment to a binding, and the write-back IS one. Both halves were missing — the store
+the binding stopped naming was released by the callee, which cannot see that a plain heap
+parameter's store belongs to a frame below it, and the fresh one was owned by nobody (loft#1287,
+`heap.md` H-Free's fourth discipline).
+
+## `(F-ParamRebind)`, withdrawn
+
+The rule as calls.md carried it until @PLN236 VP step 11 withdrew it:
+
+> F-ParamRebind — a plain parameter is never replaced, by its body (F-ParamNoAssign) or by a
+> callee: it is not handed to a `&` parameter that can write it (binding.md B-Ref-Source,
+> which superseded @C188; below).
+
+Its first form said a whole write to a plain heap parameter REBINDS it locally: the callee's
+name took a store of its own and the caller kept its value, guarded at run time by the entry
+witness.  The value-or-place ruling (VP-R1) refused the write instead (`(F-ParamNoAssign)`,
+step 3) and the link that reached it (`(B-Ref-Source)`, step 8); what the rule still said was
+those two rules' sum, so it went.  The entry witness and its guards stay for the compiler's
+hidden return buffers, which ownership.md `(O-Buffer)` states.
+

@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 6).
+// The link spelling for a text: a `&text` parameter and a `&` bind of a text field both write
+// the place.
+// TODAY: a! | a!
+struct S { items: text }
+fn bang(t: &text) { t += "!"; }
+fn main() {
+  s = S { items: "a" }; bang(s.items);
+  r = S { items: "a" }; l = &r.items; l += "!";
+  println("{s.items} | {r.items}");
+}

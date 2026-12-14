@@ -99,6 +99,26 @@ fn main() {
     web_natives::sleep_ms(5);
   }
   println("WSBIN {got}");
+  w = web_natives::ws_connect("{ws}/ws");
+  web_natives::ws_client_send(w, "fifteen-chars!!");
+  fit = 0;
+  for i in 0..400 {
+    if web_natives::ws_client_recv(w) {
+      fit = web_natives::ws_client_message().len();
+      break;
+    }
+    web_natives::sleep_ms(5);
+  }
+  web_natives::ws_client_send(w, "sixteen-chars!!!");
+  over = false;
+  for i in 0..60 {
+    if web_natives::ws_client_recv(w) {
+      over = true;
+      break;
+    }
+    web_natives::sleep_ms(5);
+  }
+  println("WSCAP {fit} {over}");
   d = web_natives::ws_connect("{ws}/ws");
   web_natives::ws_client_send(d, "g");
   web_natives::ws_group_clear();
@@ -121,7 +141,7 @@ fn main() {
 "#;
 
 /// The lines the program prints, fixed by the server's answers.
-const WANT: [&str; 23] = [
+const WANT: [&str; 24] = [
     "BIN 200 5 65 0 255 66 10",
     "HDR true",
     "POST 200 POST hello v1",
@@ -154,6 +174,9 @@ const WANT: [&str; 23] = [
     "PACK2 3 7 255 -1 -1 0",
     "WS echo:hi 1",
     "WSBIN 2 8 255 2",
+    // The run's ceiling on a received WebSocket frame is 20 bytes (`LOFT_MAX_WS_FRAME`): the
+    // 20-byte echo arrives, and the 21-byte one drops the session instead.
+    "WSCAP 20 false",
     "GROUP true echo:g",
     "BAD -1",
     "DONE",
@@ -343,6 +366,7 @@ fn run(backend: &str, dir: &Path, port: u16, other: u16, tls: u16, hello: u16) -
         .env("SSL_CERT_FILE", format!("{TLS_FIXTURES}ca.pem"))
         .env_remove("SSL_CERT_DIR")
         .env("LOFT_MAX_DOWNLOAD", "2000")
+        .env("LOFT_MAX_WS_FRAME", "20")
         .output()
         .expect("loft runs");
     (

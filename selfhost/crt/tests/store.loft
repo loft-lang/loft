@@ -9,6 +9,7 @@ use crt;
 struct Held { n: integer, label: text }
 
 // P1: a 24-byte record (an integer at 0, an integer at 8, a text at 16) of type 100.
+#test
 fn test_a_record_is_claimed_written_read_and_freed() {
   before = crt::live_stores();
   r = crt::null_ref();
@@ -41,6 +42,7 @@ fn test_a_record_is_claimed_written_read_and_freed() {
 }
 
 // P1, the null reference: a read answers null, a write is dropped.
+#test
 fn test_the_null_reference_reads_null_and_drops_a_write() {
   crt::set_int(65535, 0, 0, 0, 5);
   assert(crt::get_int(65535, 0, 0, 0) == null, "null reference reads null");
@@ -49,6 +51,7 @@ fn test_the_null_reference_reads_null_and_drops_a_write() {
 
 // P2: each part survives the trip through `loft_ref` at its edge — store 65535 (u16), rec
 // 2^32 - 1 (u32), pos 2^32 - 1, and pos 70000, past 16 bits.
+#test
 fn test_a_reference_crosses_as_its_three_parts() {
   assert(crt::ref_part(65535, 1, 2, 0) == 65535, "store u16 max");
   assert(crt::ref_part(3, 4294967295, 2, 1) == 4294967295, "rec u32 max");
@@ -58,6 +61,7 @@ fn test_a_reference_crosses_as_its_three_parts() {
 
 // P4: the program's own records are not the shim's stores.  A program record is made before
 // and kept across the shim's claims and frees; the shim counts only its own stores.
+#test
 fn test_the_shims_stores_are_apart_from_the_programs() {
   keep = Held { n: 7, label: "kept" };
   others = [Held { n: 1, label: "a" }, Held { n: 2, label: "b" }];
@@ -101,6 +105,7 @@ fn fresh(tp: integer) -> vector<integer> {
 
 // P3: with the right row, `loft_copy_record` copies the text into a claim of the copy's own
 // store, and the copy reads it after the source's store is freed.
+#test
 fn test_a_copy_owns_its_text_by_the_loaded_row() {
   assert(crt::load_types(rows(1), 101) == 2, "two types loaded");
   p = fresh(100);
@@ -120,6 +125,7 @@ fn test_a_copy_owns_its_text_by_the_loaded_row() {
 // of the SOURCE store and does not read the source's text in its own.  The row is what decides.
 // The text is one no other cell writes: a freed store's slot is reused with its buffer, so the
 // copy's slot may hold an earlier cell's text, never this one.
+#test
 fn test_a_wrong_row_loses_the_text() {
   assert(crt::load_types(rows(0), 101) == 2, "two types loaded");
   p = fresh(100);
@@ -133,6 +139,7 @@ fn test_a_wrong_row_loses_the_text() {
 }
 
 // Rows that do not parse are refused, not half-loaded.
+#test
 fn test_malformed_rows_are_refused() {
   assert(crt::load_types([100, 2, 24, 0, 3, 1, 0, 0, 0, 0], 101) == -1, "a field list cut short");
   assert(crt::load_types([100, 4, 24, 0, 0, 1, 0, 2, 0, 101], 102) == -1, "a variant list cut short");
@@ -171,6 +178,7 @@ fn copied_variant(text_in: text, free_first: boolean) -> text? {
 
 // With its variants loaded, a struct enum's copy owns its variant's text, and reads it after the
 // source's store is freed.
+#test
 fn test_a_struct_enum_copy_owns_its_variants_text() {
   assert(crt::load_types(enum_rows([101]), 102) == 3, "three types loaded");
   got = copied_variant("vårïant", true);
@@ -180,6 +188,7 @@ fn test_a_struct_enum_copy_owns_its_variants_text() {
 
 // The control: without the variant list the runtime sees an enum of no variants and copies the
 // bytes only, so the copy does not hold the text in its own store.
+#test
 fn test_a_struct_enum_row_without_variants_loses_the_text() {
   assert(crt::load_types(enum_rows([]), 102) == 3, "three types loaded");
   got = copied_variant("only-the-enum-control-writes-this", false);
@@ -188,6 +197,7 @@ fn test_a_struct_enum_row_without_variants_loses_the_text() {
 
 // `OpDatabase` on a variable that already names a store makes that store again in place: the
 // same store number, the old field gone, no store more.
+#test
 fn test_a_database_on_a_live_variable_clears_its_own_store() {
   r = crt::null_ref();
   crt::database(r, 24, 100);
@@ -206,6 +216,7 @@ fn test_a_database_on_a_live_variable_clears_its_own_store() {
 }
 
 // `OpFreeRefIfDistinct(v, w)`: kept when `w` names v's store, freed and reset when not.
+#test
 fn test_a_distinct_free_keeps_the_witness_store() {
   before = crt::live_stores();
   v = crt::null_ref();
@@ -224,6 +235,7 @@ fn test_a_distinct_free_keeps_the_witness_store() {
 // `loft_bind_copy` with the right row: a store of the copy's own, the integer and the text
 // copied, and the two records independent afterwards.  A refill of the copy's text leaves the
 // source's.
+#test
 fn test_a_bind_copy_is_a_record_of_its_own() {
   assert(crt::load_types(rows(1), 101) == 2, "two types loaded");
   before = crt::live_stores();
@@ -247,6 +259,7 @@ fn test_a_bind_copy_is_a_record_of_its_own() {
 
 // The other field widths, each through its own runtime routine: a value round-trips, and a null
 // where the width has one.  A byte and a short are stored biased by their minimum.
+#test
 fn test_every_field_width_round_trips() {
   r = crt::null_ref();
   crt::database(r, 48, 100);
@@ -316,6 +329,7 @@ fn find(h: vector<integer>, name: text) -> integer? {
 // Built, searched and counted through the shim with the keys the loaded row carries: an equal
 // key replaces (`@FR-Col-Insert`), a miss is null, and a find pops exactly its own parts — a
 // part pushed before it (the outer half of a nested lookup) is still there for the next find.
+#test
 fn test_a_hash_is_built_and_searched_by_its_loaded_keys() {
   assert(crt::load_types(hash_rows(), 102) == 3, "three types loaded");
   h = crt::null_ref();
@@ -356,6 +370,7 @@ fn walk(x: vector<integer>, reverse: boolean) -> integer {
 // inserted, so the key-order snapshot visits 1 2 3 (123), in reverse 321; the slot-order
 // snapshot visits all three, whatever its order (their sum, 6).  Both snapshots freed, the store
 // is freed whole.
+#test
 fn test_a_hash_is_walked_through_its_snapshot() {
   assert(crt::load_types(hash_rows(), 102) == 3, "three types loaded");
   h = crt::null_ref();

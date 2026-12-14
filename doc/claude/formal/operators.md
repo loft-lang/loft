@@ -55,17 +55,31 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                (Op-Back) table are what the form does, never a spelling a program writes.  A
                written call of the name — `a.plus(b)`, `plus(a, b)`, `x.to_text()`, in a
                generic through a bound too — is refused naming the form to write (`a + b`,
-               `-a`, `a <=> b`, `x as T`).  `next` is the one whose form IS a call: `next(c)` /
-               `c.next()` steps a cursor ((I-Cursor)) — it has no symbol, and `for` is the walk.  The name is not taken: a plain `fn` of it on
+               `-a`, `a <=> b`, `x as T`).  `operator next`'s forms are `for x in c` and the step
+               `c#next` ((I-Cursor)); `next(c)` and `c.next()` are refused naming `c#next`.  The name is not taken: a plain `fn` of it on
                the same type and a free `fn` of it are ordinary functions beside the
                definition (Op-Mark, F-OneBody), the stdlib's operators on the built-in types
                included.  @C176.
+
+  (Op-Hook)    the three definitions the compiler calls on its own are operators, keyed by their
+               form as every operator is: `operator drop(self: T)` runs when the value's owner
+               ends ((H-Drop)), `operator copy(self: T)` on the new value a copy makes
+               ((H-Copy-Lease)), and `operator lit(self: T, s: text)` / `operator
+               hole_<kind>(self: T, v: τ)` with each piece of a format string aimed at `T`.  None
+               is called by name (Op-Name); `drop`, `copy`, `lit` and `hole_<kind>` stay free as
+               ordinary names beside them.  `T` is the type `self` names: a type of the same
+               name in another source has only its own hooks.  `fn OpDrop` and `fn OpCopy` on
+               `self` are no hooks: they are refused, naming the `operator` to write; a method
+               `fn lit` / `fn hole_<kind>` is an ordinary method (C23-R1).
 
   (Op-Left)    `a ⊕ b` calls the method of the LEFT operand's type, chosen among that name's
                members by the right operand's type as the call `a.m(b)` chooses (Disp-Select).
                The right operand's type is never asked and no form is commuted; each operand
                is evaluated once, left to right.  A VARIANT on the left is its enum's member as
                it is for `a.m(b)` (C-Var), unless the variant declares the operator itself.
+               An operand reached through a `&` link is the type the link names (B-Ref-Uniform):
+               the `&` says how it is bound, so `p + d`, `-p`, `p += d` and `p as T` on `p: &τ`
+               are τ's forms.
 
   (Op-Order)   `a <=> b` IS the `compare` call, its `Ordering`, at the precedence of the order
                forms and like them not chained; the four order forms read that ONE call:
@@ -78,8 +92,16 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                a nullable operand — and an operand of nullable type is discharged, and warned
                about, exactly as the same argument of `a.m(b)` is.
 
-  (Op-Compound) `a ⊕= b` for ⊕ in `+ - * / %` is `a = a.m(b)` for ⊕'s method m, on any place — a
-               variable, a field, an element — with the place read once.
+  (Op-Compound) `a ⊕= b` for ⊕ in `+ - * / %` composes `a.m(b)` for ⊕'s method m, with the place
+               read once, and writes the answer INTO the place `a` stands for — a local, a
+               field, an element, or the place a shared name was handed (a record parameter, a
+               loop variable, a pattern capture): it never rebinds that name, so the caller's
+               record takes the answer.  The place keeps its key fields: a record a collection
+               keys on is written under the key it holds (Col-Assign).  Through an absent name
+               it is no step: the operator is not called and the name stays absent
+               (H-WriteNull).  A place typed as one variant is not handed to a struct-enum
+               parameter written so: the answer may be another variant, which that place
+               cannot hold, and the call is refused as a `&` parameter refuses it.
 
   (Op-Eq)      `==` and `!=` are (E-Eq), structural, on every type at every depth, and no type
                defines them: `operator equals` is refused at the definition, naming the cure — a
@@ -91,11 +113,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                stdlib's own bodies reach no user `operator` definition.  The stdlib marks its own
                `operator to_text` on the built-in types; (Op-Home) binds the programs.  The
                internal names (`OpLt`, `OpAdd`, `OpIndex`, `OpConv…`) back an operator only as
-               the stdlib's own definitions: a program's `fn OpAdd` is an ordinary function,
-               callable by its name and reached by no operator, `[…]`, `as` or bound (@C132).  A
-               definition spelled so is said where it is written — a WARNING for `OpEq`, `OpNe`
-               and `OpNot`, whose forms keep answering (by the fields, and as the presence
-               test), an advice for the rest, whose every use is refused.  `[…]` belongs to the
+               the stdlib's own definitions (@C132).  A program's function name is lower case,
+               `Op…` included: `fn OpAdd` is refused for its capitals as `fn FooBar` is, and the
+               refusal names what to write where the name was meant for an operator (`operator
+               plus`, `operator to_<type>`, a named method for `OpEq`) (C23-R6).  `[…]` belongs to the
                built-in collections: a program's type is not subscripted, and an interface
                cannot require `op []`.
 
@@ -107,7 +128,12 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                `date_time`; an all-capital run is one word, `HTTPRequest` → `http_request`; a
                digit stays with the word before it, `Vec2` → `vec2`), and the definition answers
                exactly T.  T is one of the six base types or a non-generic struct or enum; a
-               generic instance and a narrowed integer have no `to_` name.  The one exception to
+               generic instance and a narrowed integer have no `to_` name.  `x as σ` into a
+               narrowed integer σ (a regime file's `integer`, an `i32`, a `u8`, a `limit`) is
+               `operator to_integer(x)`, the conversion to the 64-bit integer, crossing at the
+               file's width (W-Call), then narrowed as (I-Narrow) narrows any integer: a bare
+               `as σ` is refused where the value may not fit, `as σ?` and `as σ ?? v` are
+               checked.  A regime file declares that conversion `-> i64`.  The one exception to
                (Op-Home): a conversion INTO a type of this source may take a foreign `self`
                (`operator to_date_time(self: text) -> DateTime`), so no two packages claim one
                conversion.  `x as text` of a value that is not a text IS `"{x}"` — (F-Render), or
@@ -157,7 +183,7 @@ saying so.  `a <=> b` is the comparison itself, the `Ordering` a field-by-field 
 | Op-Fold | the `next` lookups (`parser/collections.rs`, `parser/control.rs`) and the format route (`try_bound_to_text_call`, the spec reader in `parser/objects.rs`) | `loft-suite/attic/scripts/a-programs-own-iterator-works-like-a-built-in-one.loft` and the format guards, migrated; refusals in `tests/parse_errors.rs` |
 | Op-Conv | `Data::conversion_name`, `Parser::check_conversion_definition`, `Parser::operator_conversion` (the `as` site) | `loft-suite/rules/operators/Op-Fold/operator-next-to-text-and-to-type-drive-for-format-and-as.loft`, `tests/parse_errors.rs` (`operator_conversion_*`, `a_plain_to_integer_does_not_drive_as`) |
 | Op-Iface | the interface body (`parser/definitions.rs`), `Parser::satisfaction_failures` | `tests/scripts/845-generic-format.loft` (Printable through a user type) |
-| Op-Std | `Parser::operator_member` (no lookup while `default/` is parsed), `Data::backs_operator` (the stdlib's `Op…` only: `user_op_method`, `call_op`, `re_resolve_call`, satisfaction, the conversion registry), `Parser::report_retired_operator_function`, the subscript refusal (`parser/fields.rs`) | `tests/frontend_counts.rs` (the cold stdlib parse holds its pin), `loft-suite/rules/operators/Op-Std/a-fn-named-for-an-operator-is-an-ordinary-function.loft`, `1580` / `1581` (the warning tier), `996-opindex-composite-subscript.loft` and `tests/parse_errors.rs` (`assigning_through_op_index_is_refused`, `an_interface_cannot_require_a_subscript`) |
+| Op-Std | `Parser::operator_member` (no lookup while `default/` is parsed), `Data::backs_operator` (the stdlib's `Op…` only: `user_op_method`, `call_op`, `re_resolve_call`, satisfaction, the conversion registry), `Parser::refuse_op_named_function`, the subscript refusal (`parser/fields.rs`) | `tests/frontend_counts.rs` (the cold stdlib parse holds its pin), `loft-suite/rules/operators/Op-Std/2554b-a-fn-named-for-an-operator-names-the-operator-refused.loft` and `2554-a-fn-op-not-or-op-ne-names-a-method-refused.loft` (the refusal), `a-named-function-beside-an-operator-is-reached-by-no-form.loft`, `996-opindex-composite-subscript.loft` and `tests/parse_errors.rs` (`assigning_through_op_index_is_refused`, `an_interface_cannot_require_a_subscript`) |
 
 ## Deviations
 

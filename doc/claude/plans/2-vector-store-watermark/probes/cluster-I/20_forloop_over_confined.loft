@@ -3,4 +3,5 @@ fn f(n: integer) -> integer {
   if n > 0 { a: vector<integer> = [1,2,3,4]; for x in a { t += x; } }
   t
 }
+#test
 fn test_p20() { assert(f(5) == 10, "for over confined"); }

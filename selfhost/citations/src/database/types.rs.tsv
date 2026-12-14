@@ -1,0 +1,7 @@
+uncarried	46
+port	lib/loft_ir/src/ir.loft
+port	lib/loft_ir/src/types.loft
+port	selfhost/src/el_schema.loft
+port	selfhost/src/report.loft
+port	selfhost/src/scope_handles.loft
+port	selfhost/src/scope_repeat_run.loft

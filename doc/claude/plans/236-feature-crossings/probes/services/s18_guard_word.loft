@@ -1,0 +1,9 @@
+// Under W, a missing number with a word of one's own: a guard; the `else` arm sees `n` as
+// present (the narrowing a statement `if` gives), so its own hole is a plain `integer`.
+fn count(k: text) -> integer? { if k == "a" { 3 } else { null } }
+fn main() {
+  n = count("b");
+  m = count("a");
+  println("{if n == null { "-" } else { "{n}" }} {if m == null { "-" } else { "{m}" }}");
+}
+// EXPECT: - 3

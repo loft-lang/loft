@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md), question C24.
+// What alternative A answers for b05, written today with a bind (B-Copy) in front of the operator.
+// EXPECT: true true 12oldret
+struct P { a: integer, t: text }
+operator plus(self: P, other: P) -> P { P { a: self.a + other.a, t: self.t + other.t } }
+fn wvo(v: &vector<integer>) -> vector<integer> { v[0] = 900; [1, 2, 3] }
+fn wvi(v: &vector<integer>) -> integer { v[0] = 900; 0 }
+fn rvi(v: vector<integer>) -> integer { len(v) - 3 }
+fn wpo(p: &P) -> P { p.a = 900; P { a: 7, t: "old" } }
+fn wpp(p: &P) -> P { p.a = 900; P { a: 5, t: "ret" } }
+fn wto(s: &text) -> text { s = "new"; "old" }
+fn wxo(x: &integer) -> integer { x = 900; 7 }
+fn eqv(a: vector<integer>, b: vector<integer>) -> boolean { a == b }
+fn step(g: &vector<integer>) -> vector<integer> { g[0] += 1; [g[0], g[1]] }
+fn main() { v = [1, 2, 3]; k = v; a = k == wvo(v); p = P { a: 7, t: "old" }; kp = p; b = kp == wpo(p); q = P { a: 7, t: "old" }; kq = q; c = kq + wpp(q); println("{a} {b} {c.a}{c.t}"); }

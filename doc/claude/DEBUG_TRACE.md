@@ -58,6 +58,15 @@ answer the ownership question in the same line: `arg`, `def`, `skipfree`, `inlin
 and `OWNS` (the `Function::owns_store` verdict — the ONE predicate every consumer
 reads; an element or a match binding must NOT show it).
 
+`LOFT_NAME_KIND=1` reports a name met on the wrong side of its kind (`@FR-B-Name`): a
+lookup of a name the program writes that only a compiler-made definition or variable
+answers, or the reverse, and in the self-hosted front end a compiler family name
+(`__lambda_…`, `__closure_…`, `__dflt_…`, …) minted as a written definition.  Each line
+is `[name-kind] …` with the name; the Rust side adds the calling site.  It changes no
+answer, so a missed `made_nr` reads as a silently different path until it is switched
+on: run it over the corpus after any change to where the compiler makes or finds its own
+definitions, and expect no line.
+
 `LOFT_TRACE_WORKREF=1` is the var table's other half — the ORDER the `__ref_N` names were
 claimed in, one line per mint, naming the site that asked:
 
@@ -172,6 +181,7 @@ the scope pass), so a wrong one is seen where it is made rather than as a fault 
 | `LOFT_REPORT_CONTRACT=1` | one `[contract]` line per program function: the buffer the result is delivered through, a bufferless text answer, a result that views a parameter, a fn-ref answered, a result the caller adopts fresh, a store-text instance, one of several arguments answered, a store forwarded that it does not own, whether every exit fills the buffer, the operator a one-op wrapper forwards to, the parameters rebound with an owned store | `src/parser/contract.rs`, beside `LOFT_EMIT_PARSED` | `selfhost/src/el_contract.loft`; `?` = not derived yet |
 | `LOFT_REPORT_STATE=1` | `[state]` lines: per function its purity, result promises, 32-bit regime, closure captures; per parameter a `const` read and a default; per variable the flags the scope pass and the emitters read; on an image written after the scope pass (`LOFT_EMIT_SCOPED`), per store what it does in the source's terms (STORE_GRAPHS.md, the stores' facts) | `defs` (`selfhost/compare/defs.loft`) on the parser image | `elab`, from its own image |
 | `LOFT_TRACE_VARFLAGS=<name>\|*` | a `[varflag] <flag> <var> (var=N) in <fn> @ <rule>` line at each set of an image flag (`skip_free`, `value_const`, `inline_ref`, `captured`, `user_named`, `user_appended`, `copy_bound`) on the variables named `<name>`, or all | the setter call's `file:line`; the enclosing function is the rule | the name of the Rust rule the site mirrors |
+| `LOFT_REPORT_STDLIB=1` | nothing of its own: `report.loft`'s `ir`, `types` and `slots` reports and its `[state]` lines list the standard library's functions beside the program's, for a difference inside one of them | — | `selfhost/compare/reports.loft`, `defs`; `lil_diff.py --stdlib` ([DEBUG_LOFT_IN_LOFT.md](DEBUG_LOFT_IN_LOFT.md)) |
 
 When a `[state]` flag differs, the varflag trace names the rule to port, found in one run.
 Trace the run the image comes from: `LOFT_EMIT_PARSED=<img> loft prog.loft` with

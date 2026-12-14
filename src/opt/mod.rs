@@ -40,6 +40,7 @@ pub mod names;
 pub mod native_key;
 pub mod non_sentinel;
 pub mod param_rebind;
+pub mod param_value_copy;
 pub mod prebuild_guards;
 pub mod push_window;
 pub mod quiet_log;
@@ -53,6 +54,8 @@ pub mod tail_self;
 pub mod text_borrow;
 pub mod value_records;
 pub mod version;
+pub mod viewer_let_go;
+pub mod witness_null;
 pub mod writes;
 
 /// Forget every analysis memo: the range analysis's call memo (keyed by a definition's

@@ -226,7 +226,7 @@ impl Scopes<'_> {
         let want = function.tp(v).base().without_deps();
         let buffers: Vec<u16> = (0..function.count())
             .filter(|&b| {
-                function.name(b).starts_with("__ref_")
+                function.label(b).starts_with("__ref_")
                     && self.var_scope.contains_key(&b)
                     && function.tp(b).base().without_deps() == want
             })
@@ -400,7 +400,7 @@ impl Scopes<'_> {
             // pass's call clears and refills.
             let holders: Vec<u16> = match builds.backing.get(x) {
                 Some(&b) => {
-                    if function.name(b).starts_with("__vdb_")
+                    if function.label(b).starts_with("__vdb_")
                         && owning_record_locals(data, function, self.d_nr, builds, b).contains(rec)
                     {
                         vec![b]
@@ -647,7 +647,7 @@ impl Scopes<'_> {
         // (loft#1606: `()` on native, a garbage fn-ref on the interpreter).  Every other snapshot
         // keeps its statement's scope: homed at the function, a generator's would become a heap
         // temp its TAIL releases when a `match` drains it.
-        let closure_record = function.name(v).starts_with("___clos_");
+        let closure_record = function.label(v).starts_with("___clos_");
         self.var_scope
             .insert(disp, if closure_record { 1 } else { self.scope });
         self.var_order.push(disp);
@@ -824,7 +824,7 @@ pub(super) fn delivered_binding(function: &Function, buffer: u16) -> Option<u16>
     // A hidden RETURN buffer only (`__ref_N`).  A local's own `__vdb_N` backing already
     // releases through itself, and redirecting THAT onto a binding that borrows it releases
     // twice — measured on `d = mkv(); e = d`, the shape D-heap-13 warns is not a control.
-    if !function.name(buffer).starts_with("__ref") {
+    if !function.label(buffer).starts_with("__ref") {
         return None;
     }
     let mut found = None;
@@ -860,7 +860,7 @@ fn rebuild_releases_displaced(function: &Function, data: &Data, v: u16) -> bool 
         return false;
     };
     data.drop_cascade_nr(d) != u32::MAX
-        && (!function.name(v).starts_with("___clos_") || closure_cascade_has_hooks(data, d))
+        && (!function.label(v).starts_with("___clos_") || closure_cascade_has_hooks(data, d))
 }
 
 /// Does closure record `d`'s cascade do more than release captured stores — run a hook, walk a

@@ -13,6 +13,12 @@ backend and running on the C runtime (`src/c/`), with no rustc dependency at all
 runtime is the one part that is not loft.  **Self-hosting is the first objective, so 1a
 goes first again:** the lexer and the parser in loft, now; 1b's open items wait behind them.
 
+**What to port next:** [holdout-worklist.md](holdout-worklist.md), the work order over every
+program `lil_check.py` still holds (`selfhost/bench/loft_in_loft.fails.tsv`): wrong answers and
+lifetime defects first, then the refusal topics, the diagnostics the port does not give, and
+the single-program refusals, each with its port or Rust site.  It is generated:
+`python3 selfhost/bench/holdout_worklist.py` after each `lil_check.py --write`.
+
 The path, in order, with the gate each stage passes before the next starts, is
 [§ The path](#the-path--stages-and-gates); the plan that takes it to a `loft` built with no
 Rust in its path, phase by phase from where each part stands, is [main-switch.md](main-switch.md).  **Where it stands:** 1a's lexer and parser pass
@@ -346,16 +352,25 @@ Three stages, in order:
    the matching `selfhost/src/` modules and reads CI's `loft-in-loft-<sha>-*` shard artefacts
    rather than debugging affected corpus programs one by one
    ([scope-pass-port.md § The loft-in-loft gate](scope-pass-port.md#the-loft-in-loft-gate)).
-2. **At parity** — every loft change is also tested on loft-in-loft: its legs become a required
-   check and a release-gate leg, and a new difference is a red the change itself fixes.
+   The porter ports against a base; a difference a language change brings in while the port
+   is under way is that change's, not the porter's.  The PR that joins the change records each
+   such program in the holdout list and raises `MAX_LIL_FAILS` by exactly those rows, in a
+   commit that names the change (the list itself is rewritten by `lil_check.py --write`, so it
+   carries no comments), so the list stays complete and attributed.
+2. **In force now** (owner) — the port is no longer under way, and nothing new lands on the
+   Rust side without the matching loft-in-loft code: a change is complete only when
+   `selfhost/` (and the `lib/loft_*` libraries it consumes) answers it too, checked with
+   `lil_check.py` on the programs the change touches.  A difference the change brings in is a
+   red the change itself fixes, never a new holdout row: the holdout list only shrinks, so the
+   port resumes from where it stood, never behind.  Its legs are to become a required check and
+   a release-gate leg.
 3. **Once the tooling is ported too** — about a month after parity, because the Rust compiler
    carries much more than the compiler: the checkers, censuses, the test runner and the rest
    of loft-main's tooling are ported to loft-in-loft in that month.  Then a change is made in
    loft-in-loft FIRST and the Rust compiler catches up: the Rust writer's differences become
    the reds.
 
-The porter's report of parity starts stage 2; the CLAUDE.md and DEVELOPMENT.md rules, the
-required check and the gate leg change then.
+Stage 2's rule is in CLAUDE.md § Dogfood loop; the required check and the gate leg are still owed.
 
 ## Honest floors + costs (do not design these away)
 

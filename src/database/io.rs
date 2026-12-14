@@ -448,8 +448,10 @@ impl Stores {
                         offset += self.binary_size(f.content);
                     }
                 }
-                Parts::Enum(_) => {
-                    store.set_byte(r.rec, r.pos, 0, i32::from(data[0]));
+                // A byte that names no variant reads as null: 1 to the variant count name one.
+                Parts::Enum(values) => {
+                    let named = usize::from(data[0]) <= values.len();
+                    store.set_byte(r.rec, r.pos, 0, if named { i32::from(data[0]) } else { 0 });
                 }
                 // @FR-L-Narrow-Decode — the file bytes are the VALUE modulo the width; the one
                 // value in the declared range `[min, min + 2^bits)` they name is the one stored.
@@ -915,7 +917,8 @@ impl Stores {
     /// mapping the store owns until the handle is freed — no copy into a store, and every
     /// read op serves the vector as it serves any `vector<u8>`.  A missing or unreadable
     /// file answers null, as `read_bytes` does; an empty file is the empty vector (an empty
-    /// mapping is an error to the OS), and a target without a mapping takes the copy.
+    /// mapping is an error to the OS), and a target without a mapping takes the copy.  The
+    /// mapping trusts other programs not to change the file while the vector lives (@C197).
     #[must_use]
     pub fn fs_file_map(&mut self, path: &str) -> DbRef {
         #[cfg(all(feature = "mmap", not(host_fs)))]

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — port of `src/script.rs` (`@F48`, `@PLN13`, `doc/claude/plans/91-self-host/test-runner.md`
+// @PLN91 — port of `src/script.rs` (`@F48`, `doc/claude/plans/91-self-host/test-runner.md`
 // Sub-arc B): classify a beginner-style `.loft` script (loose top-level statements and no explicit
 // `fn main`) and desugar it to hoisted definitions plus one run-once `fn main()`, recording the
 // 1-based generated-line -> original-line table (`Desugared.line_map`).
@@ -107,6 +107,7 @@ pub fn statement_incomplete(input: text) -> boolean {
   esc = false;
   last = 0;
   i = 0;
+  #decreases n - i
   while i < n {
     c = input.byte_at(i);
     if in_str {
@@ -161,6 +162,7 @@ pub fn statement_incomplete(input: text) -> boolean {
 fn skip_trivia(src: text, pos: integer) -> integer {
   n = src.size();
   i = pos;
+  #ends "a round that goes around has consumed a // or /* comment, so i grows; the first round at neither returns i"
   while true {
     while i < n && is_ascii_ws(src.byte_at(i)) {
       i += 1;
@@ -173,6 +175,7 @@ fn skip_trivia(src: text, pos: integer) -> integer {
     }
     if i + 1 < n && src.byte_at(i) == 47 && src.byte_at(i + 1) == 42 {
       i += 2;
+      #decreases n - (i + 1)
       while i + 1 < n && !(src.byte_at(i) == 42 && src.byte_at(i + 1) == 47) {
         i += 1;
       }
@@ -189,6 +192,7 @@ fn scan_string_end(src: text, open: integer) -> integer {
   n = src.size();
   ctx: vector<boolean> = [true];
   i = open + 1;
+  #decreases n - i
   while i < n {
     b = src.byte_at(i);
     if b == 92 {
@@ -226,6 +230,7 @@ fn scan_string_end(src: text, open: integer) -> integer {
       } else if b == 39 || b == 96 {
         close = b;
         i += 1;
+        #decreases n - i
         while i < n && src.byte_at(i) != close {
           i += if src.byte_at(i) == 92 { 2 } else { 1 };
         }
@@ -263,6 +268,7 @@ fn file_directive_prefix(item: text) -> integer {
   n = item.size();
   end = 0;
   i = skip_trivia(item, 0);
+  #decreases n - i
   while i < n && item.byte_at(i) == 35 {
     name_end = word_end(item, i + 1);
     nm = item[i + 1..name_end];
@@ -293,18 +299,30 @@ fn file_directive_prefix(item: text) -> integer {
 fn strip_leading_annotations(item: text) -> text {
   n = item.size();
   i = skip_trivia(item, file_directive_prefix(item));
+  #decreases n - i
   while i < n && item.byte_at(i) == 35 {
     i += 1;
+    word = i;
     while i < n && is_ident_cont(item.byte_at(i)) {
       i += 1;
     }
+    word_end = i;
     while i < n && (item.byte_at(i) == 32 || item.byte_at(i) == 9) {
       i += 1;
     }
+    // @FR-F-Mark — `#recursive unbounded "<why>"` carries one bare word before its text
+    if item[word..word_end] == "recursive" && item[i..].starts_with("unbounded") {
+      i += 9;
+      while i < n && (item.byte_at(i) == 32 || item.byte_at(i) == 9) {
+        i += 1;
+      }
+    }
+    #decreases n - i
     while i < n {
       b = item.byte_at(i);
       if b == 34 {
         i += 1;
+        #decreases n - i
         while i < n && item.byte_at(i) != 34 {
           i += if item.byte_at(i) == 92 { 2 } else { 1 };
         }
@@ -313,6 +331,7 @@ fn strip_leading_annotations(item: text) -> text {
         }
       } else if b == 40 {
         d = 0;
+        #decreases n - i
         while i < n {
           ch = item.byte_at(i);
           if ch == 40 {
@@ -363,13 +382,52 @@ fn is_top_level_const(core: text) -> boolean {
   i < n && (core.byte_at(i) == 61 || core.byte_at(i) == 58)
 }
 
-fn is_def_item(item: text) -> boolean {
-  core = strip_leading_annotations(item);
-  core == "" || starts_top_level_def(core) || is_top_level_const(core)
+// `@FR-F-Mark` — an item that starts with a loop marker (`#ends`, `#bound`, `#endless`) is a
+// loose statement: the marker speaks for the loop below it, which runs in the script's `main`.
+fn starts_loop_mark(item: text) -> boolean {
+  i = skip_trivia(item, 0);
+  if i >= item.size() || item.byte_at(i) != 35 {
+    return false;
+  }
+  j = i + 1;
+  #ends "the word ends"
+  while j < item.size() && (is_ascii_alpha(item.byte_at(j)) || item.byte_at(j) == 95) {
+    j += 1;
+  }
+  word = item[i + 1..j];
+  word == "ends" || word == "bound" || word == "decreases" || word == "endless"
 }
 
-fn item_at_is_def(src: text, start: integer) -> boolean {
-  is_def_item(src[start..src.size()])
+// Where the statement a loop marker at `start` speaks for begins: past the marker's word and its
+// text, or its expression to the end of the line (`#bound e`); -1 when no loop marker starts there.
+fn loop_mark_end(src: text, start: integer) -> integer {
+  if !starts_loop_mark(src[start..src.size()]) {
+    return -1;
+  }
+  n = src.size();
+  i = skip_trivia(src, start) + 1;
+  while i < n && (is_ascii_alpha(src.byte_at(i)) || src.byte_at(i) == 95) {
+    i += 1;
+  }
+  while i < n && (src.byte_at(i) == 32 || src.byte_at(i) == 9) {
+    i += 1;
+  }
+  if i < n && src.byte_at(i) == 34 {
+    i = scan_string_end(src, i);
+  } else {
+    while i < n && src.byte_at(i) != 10 {
+      i += 1;
+    }
+  }
+  skip_trivia(src, i)
+}
+
+fn is_def_item(item: text) -> boolean {
+  if starts_loop_mark(item) {
+    return false;
+  }
+  core = strip_leading_annotations(item);
+  core == "" || starts_top_level_def(core) || is_top_level_const(core)
 }
 
 fn is_def_shaped(item: text) -> boolean {
@@ -416,10 +474,13 @@ fn is_fn_main(item: text) -> boolean {
   !is_ident_cont_utf8(core.byte_at(i + 4))
 }
 
-fn scan_item_end(src: text, start: integer, stmt_boundary: boolean) -> integer {
+// A top-level constant (`to_semi`) ends only at its `;`: its value may be a struct literal
+// (`ORIGIN = V2 { x: 0, y: 0 };`, `@FR-H-ConstRecord`), whose `}` is not the item's end.
+fn scan_item_end(src: text, start: integer, stmt_boundary: boolean, to_semi: boolean) -> integer {
   n = src.size();
   i = start;
   depth = 0;
+  #decreases n - i
   while i < n {
     b = src.byte_at(i);
     if b == 34 {
@@ -442,6 +503,7 @@ fn scan_item_end(src: text, start: integer, stmt_boundary: boolean) -> integer {
     }
     if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
       i += 2;
+      #decreases n - (i + 1)
       while i + 1 < n && !(src.byte_at(i) == 42 && src.byte_at(i + 1) == 47) {
         i += 1;
       }
@@ -454,7 +516,7 @@ fn scan_item_end(src: text, start: integer, stmt_boundary: boolean) -> integer {
       depth -= 1;
     } else if b == 125 {
       depth -= 1;
-      if depth <= 0 && !continues_with_else(src, i + 1) {
+      if depth <= 0 && !to_semi && !continues_with_else(src, i + 1) {
         return i + 1;
       }
     } else if b == 59 && depth == 0 {
@@ -477,9 +539,14 @@ pub fn split_top_level(src: text) -> vector<TopItem> {
     }
   }
   i = skip_trivia(src, i);
+  #decreases n - i
   while i < n {
     start = i;
-    i = scan_item_end(src, start, !item_at_is_def(src, start));
+    rest = src[start..n];
+    // A loop marker and the loop below it are ONE item: the statement scan starts at the
+    // loop, or the newline after the marker would end the item there.
+    from = loop_mark_end(src, start);
+    i = scan_item_end(src, if from < 0 { start } else { from }, !is_def_item(rest), is_top_level_const(strip_leading_annotations(rest)));
     if i <= start {
       break;
     }

@@ -80,10 +80,10 @@ fn lazy_fetch_label(n: integer) -> text { return "label-{n}"; }
 
 fn main() {
   w = LddWorld { };
-  store_bind_lazy(w.people, "postgres://db/people");
-  store_bind_lazy(w.orders, "duckdb:orders.db");
-  store_bind_lazy(w.tickets, "maria://db/tickets");
-  store_bind_lazy(w.orphans, "postgres://db/orphans");
+  _ = store_bind_lazy(w.people, "postgres://db/people");
+  _ = store_bind_lazy(w.orders, "duckdb:orders.db");
+  _ = store_bind_lazy(w.tickets, "maria://db/tickets");
+  _ = store_bind_lazy(w.orphans, "postgres://db/orphans");
 
   // --- each collection reaches ITS OWN driver -------------------------------
   //

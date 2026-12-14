@@ -137,7 +137,8 @@ holding a bug fix (same rule as `lint_comments.sh` — advisory, never fails CI)
 ### API surface quality — `[auto]` + `[review]` (see [API_SURFACE.md](API_SURFACE.md); tool: `scripts/api_lint.py --check <lib>`)
 - [ ] `[auto]` No accidental duplicates (same name **and** signature), no confusable-name clusters, no asymmetric overload sets.
 - [ ] `[auto]` Every `pub fn` / `pub struct` documented; naming consistent (one spelling per concept).
-- [ ] `[review]` No redundant "two ways to do one job"; no same-type-param swap footguns; names express intent.
+- [ ] `[auto]` No swap footgun outside the baseline: no new `pub fn` with two adjacent parameters of one primitive type, or a bare `boolean` flag (`S4`, `S4f`); a signature that stays has a misuse cell (`scripts/misuse_census.py`).
+- [ ] `[review]` No redundant "two ways to do one job"; names express intent.
 - [ ] `[review]` No brittle setup / hidden state: no usage sequence whose violation is silent — a setup-order contract is encoded in the types, eliminated, or a loud error (never silent-wrong).
 
 ### Documentation structure & section review — `[auto]` + `[review]` (tool: `scripts/doc_review.py <lib>`)

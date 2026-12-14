@@ -53,6 +53,7 @@ shifted = map(nums, fn(x: integer) -> integer { x + offset });
 assert("{doubled}" == "[2,4,6]" and "{shifted}" == "[11,12,13]", "both lambda forms ran");
 fn apply(f: fn(integer) -> integer, v: integer) -> integer { f(v) }
 
+#test
 fn test_capture_is_copy_at_definition() {
   a = 10;
   add_a = fn(b: integer) -> integer { a + b };
@@ -61,6 +62,7 @@ fn test_capture_is_copy_at_definition() {
   assert(a == 100, "and the variable itself moved on");
 }
 
+#test
 fn test_same_scope_capture_works() {
   base = 5;
   scale = 3;
@@ -88,6 +90,7 @@ fn test_same_scope_capture_works() {
 // the `??` discharges a RECORD and the fn-ref never has to be nullable.
 //
 // So do NOT restore the `??` here when loft#1642 lands — it is refused by design.
+#test
 fn test_a_plain_fn_ref_is_what_a_collection_holds() {
   fs: vector<fn(integer) -> integer> = [double, flip_sign];
   got: vector<integer> = [];

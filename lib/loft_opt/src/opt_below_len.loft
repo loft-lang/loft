@@ -260,6 +260,7 @@ fn copy(live: Live) -> Live {
 }
 
 // `visit`, writing the node again with each guarded index slot marked.
+#long "inherited"
 fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
   match node {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: visit(cx, inner, live) },
@@ -280,6 +281,7 @@ fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
       ops = block[0].operators;
       out: vector<ir::Node> = [];
       at = 0;
+      #decreases len(ops) - at
       while at < len(ops) && (loop_shape::unspan(ops[at]!) is NdLine) {
         out += [visit(cx, ops[at]!, inner)];
         at += 1;
@@ -302,6 +304,7 @@ fn visit(cx: Ctx, node: ir::Node, live: Live) -> ir::Node {
         }
         at += 1;
       }
+      #decreases len(ops) - at
       while at < len(ops) {
         out += [visit(cx, ops[at]!, inner)];
         kill(cx, inner, ops[at]!);

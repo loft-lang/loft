@@ -1,0 +1,14 @@
+cell	function	rung	answer	report	why
+width_before_open	width	4	0 0	-	0 is no screen's size
+poll_before_open	poll	4	false	-	the answer that ends a loop: no screen is open
+show_before_open	show	4	-1	-	nothing is shown, and reading a pixel back answers -1, which is no colour
+open_no_size	open	4	false	-	the result says so
+open_negative_size	open	4	false	-	the result says so
+open_scale_zero	open	4	false 0	-	the result says so
+ctl_open	open	ok	true 2 2	-	the right call
+ctl_shown	shown	ok	4	-	the right call: the last pixel of the frame shown
+shown_outside	shown	4	-1	-	-1 is no colour
+show_too_few_pixels	show	5	1 4	-	a frame with too few values shows nothing and the frame before it stays; documented
+show_another_shape	show	5	2 3 0 0	-	a frame of 4 by 1 on a screen of 2 by 2 shows part of it and clears the rest
+open_while_open	open	5	true 4	-	a second `open` takes the place of the first
+shown_after_close	width	5	-1 4	-	after `close` the screen still answers the size it had

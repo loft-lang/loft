@@ -58,6 +58,7 @@ fn check_hash(set: text, layout: text) {
   assert(!store_load_key(none, img(set, "hash-{layout}"), -999) && len(none) == 0, "hash-{layout}: an absent key loads nothing");
 }
 
+#test
 fn test_the_hash_layouts() {
   for set in sets() {
     check_hash(set, "inline");
@@ -66,6 +67,7 @@ fn test_the_hash_layouts() {
   }
 }
 
+#test
 fn test_a_text_keyed_hash() {
   for set in sets() {
     names: vector<text> = [];
@@ -81,6 +83,7 @@ fn test_a_text_keyed_hash() {
   }
 }
 
+#test
 fn test_a_narrow_keyed_hash() {
   for set in sets() {
     keys: vector<integer> = [];
@@ -95,6 +98,7 @@ fn test_a_narrow_keyed_hash() {
   }
 }
 
+#test
 fn test_a_sorted_range() {
   for set in sets() {
     s: sorted<GRec[k]> = [];
@@ -108,6 +112,7 @@ fn test_a_sorted_range() {
   }
 }
 
+#test
 fn test_a_spatial_box() {
   for set in sets() {
     sp: spatial<GPin[x, y]> = [];
@@ -138,6 +143,7 @@ fn prefix(set: text, pre: text) -> integer {
   got
 }
 
+#test
 fn test_a_trie_prefix() {
   for set in sets() {
     a = prefix(set, "kerk");

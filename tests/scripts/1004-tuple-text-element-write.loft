@@ -44,6 +44,7 @@ fn t1004_3(a: text, b: text, c: text) -> text { "{a}{b}{c}" }
 fn opt1004_val() -> (text?, integer) { ("o0", 1) }
 fn opt1004_nul() -> (text?, integer) { (null, 2) }
 
+#test
 fn test_a_nullable_text_tuple_element_is_an_owned_slot() {
   a = opt1004_val();
   assert((a.0 ?? "N") == "o0", "a nullable text element carries its value, got {a.0 ?? "N"}");

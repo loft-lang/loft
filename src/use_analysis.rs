@@ -190,7 +190,8 @@ impl<'a> AccessCx<'a> {
             copy_record: data.def_nr("OpCopyRecord"),
             database: data.def_nr("OpDatabase"),
             value_struct_copies: (0..func.count())
-                .filter_map(|v| func.name(v).strip_prefix("__vs_src_")?.parse::<u16>().ok())
+                .filter_map(|v| func.label(v).strip_prefix("__vs_src_")?.parse::<u16>().ok())
+                .chain((0..func.count()).filter(|&v| func.param_copy_of(v, data).is_some()))
                 .collect(),
         }
     }
@@ -235,7 +236,8 @@ struct AccessCx<'a> {
     /// The locals `scopes::value_struct_copy` rewrote into a copy of the view they were bound
     /// from: it names its source temp `__vs_src_<N>` after the destination `N`, and allocates `N`
     /// with `OpDatabase` before copying into it.  That allocation defines the copy, so it is not a
-    /// read.  Any other `OpDatabase` keeps its read: a record literal is built into its variable
+    /// read.  A value-struct parameter's entry copy (`@FR-F-ParamValue`,
+    /// `Function::param_copy_of`) is allocated the same way.  Any other `OpDatabase` keeps its read: a record literal is built into its variable
     /// the same way, and a fresh record is not a lost copy.
     value_struct_copies: HashSet<u16>,
 }
@@ -347,9 +349,18 @@ fn classify_access(node: &Value, cx: &AccessCx, acc: &mut [(u16, u16)]) {
         // clear are definitional/bulk fills (the `d = s.f` copy-fill lands here) and are neither
         // a read nor the dead-store mutation signal. The remaining args are ordinary reads.
         Value::Call(op, args) if cx.writes.contains(op) && !args.is_empty() => {
-            classify_write_base(&args[0], cx, acc, is_setter(*op, cx.data));
-            for a in &args[1..] {
-                classify_access(a, cx, acc);
+            let setter = is_setter(*op, cx.data);
+            classify_write_base(&args[0], cx, acc, setter);
+            // `@FR-F-ParamValue` — a parameter's entry copy written back from its own field
+            // (`p.x += 1`) is a write the caller never sees.
+            let param_copy = matches!(place_root(&args[0], cx.data),
+                Some(v) if cx.func.param_copy_of(v, cx.data).is_some());
+            for (i, a) in args.iter().enumerate().skip(1) {
+                if setter && param_copy && i >= 2 && args.len() >= 3 {
+                    classify_written_back(a, &args[0], &args[1], cx, acc);
+                } else {
+                    classify_access(a, cx, acc);
+                }
             }
         }
         // `OpCopyRecord(source, dest, type)` — the destination is arg 1.  It counts as a
@@ -367,6 +378,37 @@ fn classify_access(node: &Value, cx: &AccessCx, acc: &mut [(u16, u16)]) {
             }
         }
         other => other.for_each_child(&mut |c| classify_access(c, cx, acc)),
+    }
+}
+
+/// The value a setter writes into field `off` of a parameter's entry copy `base`: a read of
+/// that same field inside it (`p.x += 1`, `OpSetInt(p, 0, OpAddInt(OpGetInt(p, 0), 1))`)
+/// observes nothing but the write's own input, so it is no read of the copy; every other read
+/// in the value counts as one.
+fn classify_written_back(
+    node: &Value,
+    base: &Value,
+    off: &Value,
+    cx: &AccessCx,
+    acc: &mut [(u16, u16)],
+) {
+    if let Value::Call(get, gargs) = node.unspan()
+        && gargs.len() == 2
+        && cx.data.def(*get).name().starts_with("OpGet")
+        && gargs[0].unspan() == base.unspan()
+        && gargs[1].unspan() == off.unspan()
+    {
+        return;
+    }
+    match node.unspan() {
+        Value::Call(op, args)
+            if cx.data.def(*op).name().starts_with("Op") && !cx.writes.contains(op) =>
+        {
+            for a in args {
+                classify_written_back(a, base, off, cx, acc);
+            }
+        }
+        other => classify_access(other, cx, acc),
     }
 }
 
@@ -1184,7 +1226,7 @@ fn caller_stores_stable(
             .attributes()
             .iter()
             .filter(|a| a.hidden)
-            .map(|a| function.var(&a.name))
+            .map(|a| function.var(a.var_name()))
             .filter(|&v| v != u16::MAX)
             .collect()
     };
@@ -1198,7 +1240,7 @@ fn caller_stores_stable(
                 continue;
             }
             if function.is_argument(d)
-                && !function.name(d).starts_with("__")
+                && !function.label(d).starts_with("__")
                 && !hidden.contains(&d)
             {
                 return true;
@@ -1209,7 +1251,7 @@ fn caller_stores_stable(
     };
     !(0..function.next_var()).any(|v| {
         if function.is_argument(v) {
-            !function.name(v).starts_with("__")
+            !function.label(v).starts_with("__")
                 && !hidden.contains(&v)
                 && !crate::data::is_scalar(function.tp(v).base())
                 && written.contains(&v)
@@ -3020,7 +3062,7 @@ impl<'a> Ownership<'a> {
         // the attribute space `caller_arg_base` indexes into: measured on the closure this
         // fix is about, `__closure` is variable 3 and attribute 2, so an attr-indexed test
         // reads out of range and answers "not the closure" for the one case it exists for.
-        if self.data.def(callee_d).variables().name(callee_base) != "__closure" {
+        if self.data.def(callee_d).variables().label(callee_base) != "__closure" {
             return u16::MAX;
         }
         let Some(captures) = defs.fnref_captures.get(&fn_var) else {
@@ -3299,7 +3341,7 @@ pub(crate) fn structural_arg_base<'a>(
     if callee_base == u16::MAX || (callee_base as usize) >= attrs.len() {
         return Ok(u16::MAX);
     }
-    if attrs[callee_base as usize].hidden && !is_synth_buffer(&attrs[callee_base as usize].name) {
+    if attrs[callee_base as usize].hidden && !is_synth_buffer(attrs[callee_base as usize].label()) {
         return Ok(u16::MAX);
     }
     // The caller's args align with the callee's VISIBLE params, in order.
@@ -3357,24 +3399,22 @@ pub enum HeapDelivery {
     View,
 }
 
-/// loft#981 / loft#982 — the @P290 call-bracket's COVERAGE question, in one place so
-/// the emit that PROTECTS a call's arguments and the gate that decides whether the
-/// returned store may be source-freed cannot drift apart (they are two reads of one
-/// fact, at opposite ends of the same emitted sequence).
+/// loft#981 / loft#982 — the copy's COVERAGE question, in one place so the compare that
+/// spares a call's arguments and the gate that decides whether the returned store may be
+/// source-freed cannot drift apart (they are two reads of one fact).
 ///
-/// Answers, for one call site: which ref-typed arguments can be bracketed with
-/// `protect_store_frees`, and do they cover EVERY ref-typed argument?
+/// Answers, for one call site: which ref-typed arguments a copy's source-free compares the
+/// answer's store against, and do they cover EVERY ref-typed argument?
 ///
 /// Coverage is what makes a BORROWED-VIEW return's source-free safe. A callee whose
 /// return dep names a visible parameter may hand back either that parameter's store
 /// (the borrow arm — the caller must not free it) or a store it minted itself (the
-/// owned arm — the caller must free it, or it leaks one store per call). No static
-/// bit can carry that split, so the decision is made at RUNTIME by the bracket: a
-/// returned store belonging to a protected argument is refused the free by
-/// `do_copy_record` / `OpCopyRecord`, and a callee-minted one is not protected and
-/// so is freed.
+/// owned arm — the caller must free it, or it leaks one store per call). The copy
+/// compares the returned store with each witness's (`OpDistinctStore`, the trailing
+/// operands of `OpReplaceKeyed`): one an argument holds is not freed, and a callee-minted
+/// one is.
 ///
-/// The bracket needs a SLOT to name. A bare `Var` is one; so is any argument that
+/// The compare needs a SLOT to name. A bare `Var` is one; so is any argument that
 /// only DERIVES a view of one — `b.s`, `w[0]`, `vb.v`, `o ?? q` — because the store
 /// it names is the root variable's store and that variable already holds its `DbRef`
 /// before the call ([`view_root_slots`]). When an argument is neither, the witness
@@ -3569,11 +3609,11 @@ fn tuple_member_roots(data: &Data, arg: &Value, tp: &Type) -> Option<Vec<u16>> {
     Some(roots)
 }
 
-/// Can the @P290 bracket mark the store behind an argument of this type?
+/// Can the copy's store compare name the store behind an argument of this type?
 ///
 /// True for every type whose value IS a `DbRef` into a store the caller can still reach —
-/// a reference, a vector, a struct-enum, and each keyed collection.  `protect_store_frees`
-/// marks `allocations[r.store_nr]`, so all it needs is that `DbRef`.
+/// a reference, a vector, a struct-enum, and each keyed collection.  The compare reads the
+/// argument's `store_nr`, so all it needs is that `DbRef`.
 ///
 /// Keep this in step with the `heap_dep` question the caller asks first: a type that
 /// carries a store and is NOT here leaves the witness set incomplete and the caller keeps
@@ -3840,6 +3880,42 @@ pub fn projection_container_var(data: &Data, value: &Value) -> Option<u16> {
     projection_container_place(data, value).map(|(v, _)| v)
 }
 
+/// Is `value` a projection a record COPY can be read from: a chain rooted at a variable
+/// ([`projection_container_var`]), or one rooted at a top-level constant
+/// ([`projection_of_constant`])?  Both are places a plain bind views (`@FR-B-View-Base`), so
+/// where the scope pass stripped the bind's deps both copy.  The arms that take that copy
+/// (`bind_lowering`, the C writer's `element_copy`) ask here, so the two roots cannot drift
+/// apart.
+#[must_use]
+pub fn is_copyable_projection(data: &Data, value: &Value) -> bool {
+    projection_container_var(data, value).is_some() || projection_of_constant(data, value)
+}
+
+/// Is `value` a projection read out of a top-level constant (`PTS[0]`, `PTS[1].x`)?  Its root
+/// is the `OpConstRef` call, which names no variable, so [`projection_container_var`] cannot
+/// answer for it; it is the same place to every rule all the same (`@FR-B-View-Base`, and
+/// heap.md `(H-WriteLocked-Static)`: a part of a constant handed to a writing parameter is a
+/// copy, as the whole is).
+///
+/// Fallback (`false`): the whole constant (no projection) is `Parser::is_const_view`'s
+/// question, and any other root is not a constant.
+#[must_use]
+pub fn projection_of_constant(data: &Data, value: &Value) -> bool {
+    let const_ref = data.def_nr("OpConstRef");
+    let mut cur = value.unspan();
+    let mut projected = false;
+    loop {
+        match cur {
+            Value::Call(d, _) if *d == const_ref => return projected,
+            Value::Call(d, args) if is_projection_op(data, *d) && !args.is_empty() => {
+                projected = true;
+                cur = args[0].unspan();
+            }
+            _ => return false,
+        }
+    }
+}
+
 /// The offset [`projection_container_place`] reports for a chain that projects through no
 /// field, so the place is the variable itself.
 pub const ANY_FIELD: u32 = u32::MAX;
@@ -4072,6 +4148,23 @@ fn projection_walk_depth(
                 cur = inner_rhs;
                 continue;
             }
+        }
+        // `@FR-B-Copy` — a TUPLE local's member is a place inside the tuple, as a field is
+        // inside a record: a chain that reaches `t.i` projects off `t` (`classify`'s `TupleGet`
+        // arm answers the same `Borrowed { base: t }`).  Unanswered, `h = t.0` and
+        // `c = t.0.v` named no container, so no write through them took the copy and the
+        // binding stayed an alias of the member (loft#2880).  The member index is not added:
+        // two members of one tuple read as one place, which can only take a copy more.
+        if let Value::TupleGet(t, _) = cur.unspan()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_MEMBER_PLACE").is_some())
+        {
+            return Some((
+                *t,
+                field,
+                elems,
+                root_index.map(|i| (run_since_elem, i)),
+                nearest,
+            ));
         }
         let Value::Call(d, args) = cur.unspan() else {
             return None;
@@ -4694,6 +4787,56 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
         }
     });
     direct && answers_a_parameter(data, def, &def.code)
+}
+
+/// Does `fn_nr` answer its hidden return buffer on every exit, writing that slot only by
+/// `OpDatabase(buffer, …)`?  Then a caller that hands a local as that buffer (the S1 shape,
+/// `nrvo_collapse_tail_set`) gets back the store the local held, re-initialised in place, or
+/// the one minted into it when it was null — never another store.  Every exit, the `return`s
+/// and the body's tail through `if` arms and block tails, is the buffer variable itself; any
+/// other write of its slot (a `Set`, a free, a `&` argument, an unknown write through a function
+/// value) answers no, as does a body that is not loft code (@PLN239 P3 S5).
+/// `LOFT_NO_S1_STASH=1` answers no.
+#[must_use]
+pub fn answers_its_buffer(data: &Data, fn_nr: u32) -> bool {
+    if crate::keys::env_set("LOFT_NO_S1_STASH") {
+        return false;
+    }
+    let def = data.def(fn_nr);
+    let Some(b) = def.hidden_return_buffer_attr() else {
+        return false;
+    };
+    if !def.is_loft_defined() || matches!(def.code, Value::Null) {
+        return false;
+    }
+    let b = b as u16;
+    let database = data.def_nr("OpDatabase");
+    let mut holds = ends_in_var(&def.code, b);
+    def.code.walk(&mut |n| {
+        if let Value::Return(x) = n {
+            holds = holds && ends_in_var(x, b);
+        }
+        let mints_it = matches!(n, Value::Call(d, a) if *d == database
+            && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == b));
+        if !mints_it {
+            slots_written_here(n, data, false, &mut |w| {
+                holds = holds && w.is_some_and(|x| x != b)
+            });
+        }
+    });
+    holds
+}
+
+/// Is every value `x` can answer the variable `b` — through a `return`, the arms of an `if` and
+/// the tail of a block?  Any other shape answers no: it may be another store.
+fn ends_in_var(x: &Value, b: u16) -> bool {
+    match x.unspan() {
+        Value::Var(v) => *v == b,
+        Value::Return(r) => ends_in_var(r, b),
+        Value::Block(bl) => bl.operators.last().is_some_and(|l| ends_in_var(l, b)),
+        Value::If(_, t, f) => ends_in_var(t, b) && ends_in_var(f, b),
+        _ => false,
+    }
 }
 
 /// Is `x`, an exit's value, a visible parameter the body never writes, a projection of one, or
@@ -5413,7 +5556,7 @@ pub fn binds_the_callees_minted_store(
     // The compiler's BUFFER names.  An inline container's `__ref_p2_N` shares the prefix and
     // is not one: it is the plain owner of the call's result (`Parser::bind_inline_container`),
     // and declined here it kept no pairing, so nothing released the store it adopted.
-    let name = function.name(v);
+    let name = function.label(v);
     let buffer_name = (name.starts_with("__ref_") && !name.starts_with("__ref_p2_"))
         || name.starts_with("__rref_")
         || name.starts_with("__retbuf");
@@ -5501,9 +5644,8 @@ pub fn view_elision_bind(
     // An ARGUMENT outlives every local of the frame, so it can stand witness at the
     // local's scope exit; a value-const one is never written through in this frame
     // (`Const-Value`), so the view reads what the copy would have.  One that is
-    // ASSIGNED at all is rebound after entry — its only bind is the call — and would
-    // name a different store at the free (`v = other` copies into a fresh buffer), so
-    // it is declined outright rather than snapshotted.
+    // ASSIGNED at all would name a different store at the free, so it is declined
+    // outright rather than snapshotted (none is by `=`, which a parameter never takes).
     if base == u16::MAX
         || !function.is_argument(base)
         || !function.is_value_const(base)
@@ -5636,7 +5778,7 @@ pub fn capture_return_offsets(data: &Data, callee_d: u32) -> Vec<i32> {
         let (Value::Var(base), Value::Int(off)) = (args[0].unspan(), args[1].unspan()) else {
             return None;
         };
-        (vars.name(*base) == "__closure").then_some(*off)
+        (vars.label(*base) == "__closure").then_some(*off)
     };
     fn walk(
         node: &Value,
@@ -5695,7 +5837,7 @@ pub fn callref_capture_blocks(data: &Data, d_nr: u32, call: &Value) -> bool {
     let closure_attr = def
         .attributes()
         .iter()
-        .position(|a| a.name == "__closure")
+        .position(|a| a.label() == "__closure")
         .map_or(u16::MAX, |i| i as u16);
     if !def.returned().depend().contains(&closure_attr) {
         return false;
@@ -5734,7 +5876,7 @@ pub fn capture_can_be_returned(data: &Data, d_nr: u32, call: &Value) -> bool {
     let closure_attr = def
         .attributes()
         .iter()
-        .position(|a| a.name == "__closure")
+        .position(|a| a.label() == "__closure")
         .map_or(u16::MAX, |i| i as u16);
     def.returned().depend().contains(&closure_attr)
 }
@@ -5876,9 +6018,21 @@ pub fn heap_return_delivery(data: &Data, d_nr: u32) -> HeapDelivery {
         return HeapDelivery::Owned;
     }
     let vars = &def.variables;
+    // A parameter's variable carries its attribute's name; a function placed from a header
+    // (@PLN249) has only the attributes, and the attribute says whether the compiler made it.
+    let label = |d: u16| {
+        if usize::from(d) < usize::from(vars.count()) {
+            vars.label(d)
+        } else {
+            def.attributes
+                .get(usize::from(d))
+                .filter(|a| a.name_made)
+                .map_or("", |a| a.name.as_str())
+        }
+    };
     if deps
         .iter()
-        .any(|&d| d != u16::MAX && is_synth_buffer(vars.name(d)))
+        .any(|&d| d != u16::MAX && is_synth_buffer(label(d)))
     {
         HeapDelivery::RetBuf
     } else {
@@ -6041,7 +6195,24 @@ pub(crate) type DefsMemo = (
     u32,
     Option<std::sync::Arc<Defs>>,
     Option<std::sync::Arc<Vec<(u16, u16)>>>,
+    Option<std::sync::Arc<std::collections::HashSet<u16>>>,
+    Option<std::sync::Arc<std::collections::HashMap<u16, SoleUse>>>,
+    Option<std::sync::Arc<ReleasedBinds>>,
 );
+
+/// Per local, each bind with whether its slot holds no live store there
+/// (`bind_lowering::released_binds`).
+pub(crate) type ReleasedBinds = std::collections::HashMap<u16, Vec<(Value, bool)>>;
+
+/// Where a local's store leaves its slot (`bind_lowering::sole_uses`): how many places, and for
+/// the first, the `Set` that holds it, that `Set`'s value and whether a loop encloses it.
+#[derive(Clone)]
+pub(crate) struct SoleUse {
+    pub count: u32,
+    pub bind: Option<u16>,
+    pub value: Value,
+    pub in_loop: bool,
+}
 
 /// A span in which ONE function's body cannot change, so its [`function_defs`] is computed on
 /// the first [`ownership_of`] about it and reused for every later one (loft#1697).
@@ -6056,7 +6227,8 @@ pub(crate) type DefsMemo = (
 pub(crate) type DefsMemoScope = crate::data::ScopedSpan;
 
 pub(crate) fn defs_memo_scope(data: &Data, d_nr: u32) -> DefsMemoScope {
-    data.defs_memo.open::<DefsMemo>((d_nr, None, None))
+    data.defs_memo
+        .open::<DefsMemo>((d_nr, None, None, None, None, None))
 }
 
 /// The callee facts every ownership question in one span shares: per function, the round's
@@ -6124,7 +6296,7 @@ fn span_round_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
 /// `Data` and this function is open; `None` otherwise.
 fn memoised_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
     let open = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, got, _)) if *n == d_nr => Some(got.clone()),
+        Some((n, got, _, _, _, _)) if *n == d_nr => Some(got.clone()),
         _ => None,
     })?;
     if let Some(defs) = open {
@@ -6132,13 +6304,98 @@ fn memoised_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
     }
     let defs = std::sync::Arc::new(function_defs(data, d_nr));
     data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-        if let Some((n, got, _)) = m
+        if let Some((n, got, _, _, _, _)) = m
             && *n == d_nr
         {
             *got = Some(defs.clone());
         }
     });
     Some(defs)
+}
+
+/// Each local's binds with whether its slot is released there (`bind_lowering::released_binds`),
+/// memoised as [`view_binds`] is.
+pub(crate) fn released_binds(
+    data: &Data,
+    d_nr: u32,
+    collect: impl FnOnce() -> ReleasedBinds,
+) -> std::sync::Arc<ReleasedBinds> {
+    let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
+        Some((n, _, _, _, _, rel)) if *n == d_nr => Some(rel.clone()),
+        _ => None,
+    });
+    match held {
+        Some(Some(rel)) => rel,
+        Some(None) => {
+            let rel = std::sync::Arc::new(collect());
+            data.defs_memo.with(|m: Option<&mut DefsMemo>| {
+                if let Some((n, _, _, _, _, held)) = m
+                    && *n == d_nr
+                {
+                    *held = Some(rel.clone());
+                }
+            });
+            rel
+        }
+        None => std::sync::Arc::new(collect()),
+    }
+}
+
+/// Where each local of `d_nr`'s store leaves its slot (`bind_lowering::sole_uses`), memoised as
+/// [`view_binds`] is: once per [`DefsMemoScope`] over this function, on every call outside one.
+pub(crate) fn sole_uses(
+    data: &Data,
+    d_nr: u32,
+    collect: impl FnOnce() -> std::collections::HashMap<u16, SoleUse>,
+) -> std::sync::Arc<std::collections::HashMap<u16, SoleUse>> {
+    let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
+        Some((n, _, _, _, uses, _)) if *n == d_nr => Some(uses.clone()),
+        _ => None,
+    });
+    match held {
+        Some(Some(uses)) => uses,
+        Some(None) => {
+            let uses = std::sync::Arc::new(collect());
+            data.defs_memo.with(|m: Option<&mut DefsMemo>| {
+                if let Some((n, _, _, _, held, _)) = m
+                    && *n == d_nr
+                {
+                    *held = Some(uses.clone());
+                }
+            });
+            uses
+        }
+        None => std::sync::Arc::new(collect()),
+    }
+}
+
+/// The locals of `d_nr` whose slot receives ONE store in the body ([`bound_once_locals`]),
+/// memoised as [`view_binds`] is: once per [`DefsMemoScope`] over this function, on every call
+/// outside one.
+pub(crate) fn bound_once(
+    data: &Data,
+    d_nr: u32,
+    collect: impl FnOnce() -> std::collections::HashSet<u16>,
+) -> std::sync::Arc<std::collections::HashSet<u16>> {
+    let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
+        Some((n, _, _, once, _, _)) if *n == d_nr => Some(once.clone()),
+        _ => None,
+    });
+    match held {
+        Some(Some(once)) => once,
+        Some(None) => {
+            let once = std::sync::Arc::new(collect());
+            data.defs_memo.with(|m: Option<&mut DefsMemo>| {
+                if let Some((n, _, _, held, _, _)) = m
+                    && *n == d_nr
+                {
+                    *held = Some(once.clone());
+                }
+            });
+            once
+        }
+        None => std::sync::Arc::new(collect()),
+    }
 }
 
 /// The binds `w = <projection of root>` in `d_nr`'s body, as `(w, root)`: `collect` walks the
@@ -6152,7 +6409,7 @@ pub(crate) fn view_binds(
     collect: impl FnOnce() -> Vec<(u16, u16)>,
 ) -> std::sync::Arc<Vec<(u16, u16)>> {
     let held = data.defs_memo.with(|m: Option<&mut DefsMemo>| match m {
-        Some((n, _, binds)) if *n == d_nr => Some(binds.clone()),
+        Some((n, _, binds, _, _, _)) if *n == d_nr => Some(binds.clone()),
         _ => None,
     });
     match held {
@@ -6160,7 +6417,7 @@ pub(crate) fn view_binds(
         Some(None) => {
             let binds = std::sync::Arc::new(collect());
             data.defs_memo.with(|m: Option<&mut DefsMemo>| {
-                if let Some((n, _, held)) = m
+                if let Some((n, _, held, _, _, _)) = m
                     && *n == d_nr
                 {
                     *held = Some(binds.clone());
@@ -6231,7 +6488,7 @@ pub(crate) fn ownership_evidence_with(
         OwnEvidence::Minted
     } else if data.def(d_nr).variables.is_argument(v) {
         OwnEvidence::Parameter
-    } else if is_synth_buffer(data.def(d_nr).variables.name(v)) {
+    } else if is_synth_buffer(data.def(d_nr).variables.label(v)) {
         // Asked AFTER the parameter test on purpose: a promoted `__retbuf` is an argument and
         // the caller owns that store, so the parameter answer must win.  Only a frame-local
         // delivery buffer reaches here.
@@ -6476,7 +6733,7 @@ pub fn render_own(own: Own, func: &Function, v: u16) -> String {
         Own::Owned => "Owned".to_string(),
         Own::Unknown => "Unknown".to_string(),
         Own::Borrowed { base: b } if b == v => "Borrowed(caller-arg)".to_string(),
-        Own::Borrowed { base: b } if b != u16::MAX && is_synth_buffer(func.name(b)) => {
+        Own::Borrowed { base: b } if b != u16::MAX && is_synth_buffer(func.label(b)) => {
             format!("Owned (backing={})", name(b))
         }
         Own::Borrowed { base: b } => format!("Borrowed(base={})", name(b)),
@@ -6619,8 +6876,8 @@ pub fn post_scope_lints(
     }
     // `data` is borrowed shared for every lint: the callee facts each one asks are computed once
     // for the program (loft#2620) — the copy lint's survival walk asked them per function.
-    let _param_writes = crate::parser::param_writes_summary(data);
-    let _written_params = written_params_summary(data);
+    let _param_writes = crate::parser::param_writes_summary_lazy(data);
+    let _written_params = written_params_summary_lazy(data);
     let _own_memo = ownership_memo_scope(data);
     // @PLN90 W5 — the enforced copy lint (gated `LOFT_WARN_COPIES`).
     crate::timeout::checkpoint_phase("lints/copies");
@@ -6714,7 +6971,7 @@ pub fn drop_copy_census(
             if !matches!(def.def_type, DefType::Function) {
                 continue;
             }
-            crate::timeout::checkpoint_def("lints/drop-copy-census", data, d_nr);
+            crate::data::checkpoint_def("lints/drop-copy-census", data, d_nr);
             let mut cx = Census {
                 data,
                 d_nr,
@@ -7145,14 +7402,15 @@ impl Census<'_> {
                 let (kind, into) = match args[1].unspan() {
                     Value::Var(v) => {
                         let name = self.func.name(*v);
+                        let label = self.func.label(*v);
                         // `__disp_N` is the scope pass's snapshot of a record a reassignment
                         // displaces (`Scopes::displaced_drop`): a copy made so the hook can run
                         // after the statement, not one the author's program asks for.
-                        let kind = if name.starts_with("__disp_") {
+                        let kind = if label.starts_with("__disp_") {
                             "snapshot"
-                        } else if name.starts_with("__ref") {
+                        } else if label.starts_with("__ref") {
                             "buffer"
-                        } else if name.starts_with("_elm_") {
+                        } else if label.starts_with("_elm_") {
                             "element"
                         } else {
                             "record"
@@ -7289,7 +7547,7 @@ impl Census<'_> {
                 let into = self.func.name(*v).to_string();
                 let tp = self.data.display_type_name(self.func.tp(*v));
                 let dest_deps = self.func.tp(*v).depend();
-                let placement = if into.starts_with("__ret_") {
+                let placement = if self.func.label(*v).starts_with("__ret_") {
                     Placement::Return
                 } else {
                     self.placement
@@ -7461,7 +7719,7 @@ impl Census<'_> {
             || from.is_empty()
             || from
                 .iter()
-                .all(|&v| self.func.name(v).starts_with("__lift_"));
+                .all(|&v| self.func.label(v).starts_with("__lift_"));
         if matches!(lease, Some(crate::lease::Lease::Move)) && !fresh {
             let unleased =
                 |d: u32| crate::lease::leases_whole(self.data, d) && !self.data.owns_droppable(d);
@@ -7856,7 +8114,7 @@ impl VariantWatch<'_> {
                 // table that records which field each one projects (`mv_field_origin`) is
                 // cleared when the two passes are joined, so the name is the fact that
                 // survives to here — the same one `Variables::is_overwritten_view` reads.
-                if self.function.name(*v).starts_with("_mv_") {
+                if self.function.label(*v).starts_with("_mv_") {
                     // Re-bound after the overwrite: it names the new variant's payload, which
                     // is what the program asked for.
                     self.bound.insert(*v);
@@ -8259,7 +8517,7 @@ pub fn warn_dead_stores(
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
-        crate::timeout::checkpoint_def("lints/dead-stores", data, d_nr);
+        crate::data::checkpoint_def("lints/dead-stores", data, d_nr);
         // `var_source` gives a line in the file THIS definition was parsed from, so the
         // file must come from the definition too — the same pairing that put the copy
         // notice on the consumer's entry file (loft#781). It bites harder here: this is a
@@ -8280,7 +8538,17 @@ pub fn warn_dead_stores(
         );
         for i in 0..n {
             let v = i as u16;
+            // `@FR-F-ParamValue` — a value-struct parameter's entry copy holds what the body
+            // does with the parameter: written and never read, the write stays in the callee.
+            if let Some(param) = func.param_copy_of(v, data) {
+                let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
+                if reads == 0 && write_targets > 0 {
+                    report_lost_parameter_write(func, param, def_file, diags);
+                }
+                continue;
+            }
             let name = func.name(v);
+            // C23-R12 — a `_` name is unused on purpose; the lint reads the spelling.
             if name.starts_with('_')
                 || name.contains('#')
                 || func.is_argument(v)
@@ -8357,7 +8625,7 @@ pub fn warn_dead_stores(
                     Own::Borrowed { base } | Own::Join { base } => {
                         base == v
                             || (base != u16::MAX
-                                && is_synth_buffer(func.name(base))
+                                && is_synth_buffer(func.label(base))
                                 && !is_shared_backing(data, d_nr, func, v, base))
                             || copies_a_parameter(func, v, base)
                     }
@@ -8412,6 +8680,39 @@ pub fn warn_dead_stores(
     }
 }
 
+/// `lost-write` for a value-struct PARAMETER the body writes and never reads
+/// (`@FR-F-ParamValue`, @C198): the parameter is the argument's value, so the write ends with the call.
+/// `&` is the way to change the caller's value, as for a scalar parameter.
+fn report_lost_parameter_write(
+    func: &crate::variables::Function,
+    param: u16,
+    def_file: &str,
+    diags: &mut crate::diagnostics::Diagnostics,
+) {
+    let name = func.name(param);
+    let (line, col) = func.var_source(param);
+    diags.add_at_coded(
+        crate::diagnostics::Level::Warning,
+        Some("lost-write"),
+        &format!(
+            "'{name}' is written but never read — the write is LOST. A value-struct parameter is \
+             the argument's value, so the write stays in this function and the caller's value \
+             does not change."
+        ),
+        def_file,
+        line,
+        col,
+    );
+    diags.fix_last(crate::diagnostics::Fix {
+        kind: crate::diagnostics::FixKind::Conditional,
+        title: format!("declare the parameter `&`: `{name}: &…`"),
+        condition: Some(format!("the write is meant to reach the caller's `{name}`")),
+        edit: None,
+        concept: "reference",
+        concept_ref: "@F21",
+    });
+}
+
 /// `lost-write` per FIELD (`@FR-B-Copy`, `@FR-F-Ret`): a struct local bound to a COPY of a
 /// place — a place the parser marked copied, a value struct, or a call returning a projection
 /// of an argument the caller named — whose field is written and never read, while the local
@@ -8420,10 +8721,6 @@ pub fn warn_dead_stores(
 ///
 /// Order-insensitive, so an under-approximation: a field read anywhere in the body, before
 /// the write or in a later loop pass, keeps it quiet.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "shares call-graph confinement and answer-apart memos across warn_dead_stores"
-)]
 fn report_lost_field_writes(
     data: &Data,
     def: &crate::data::Definition,
@@ -8585,7 +8882,7 @@ fn report_writes_dead_after(
         def.code.walk(&mut |n| {
             if let Value::Set(to, rhs) = n
                 && !group.contains(to)
-                && !func.name(*to).starts_with("__own_")
+                && !func.label(*to).starts_with("__own_")
                 // `@FR-B-Copy` — a projection bind the scope pass materialised is a copy of
                 // its own: a write through it never reaches `v`.
                 && !(func.is_materialised(*to) && place_root(rhs, data).is_some())
@@ -8942,7 +9239,7 @@ impl PathLive<'_> {
             Value::Break(n) => Self::jump(&self.breaks, *n),
             Value::Continue(n) => Self::jump(&self.continues, *n),
             Value::Return(val) => self.stmt(val, false, false),
-            Value::Set(to, _) if self.func.name(*to).starts_with("__own_") => out,
+            Value::Set(to, _) if self.func.label(*to).starts_with("__own_") => out,
             Value::Iter(..) | Value::Parallel(_) | Value::Yield(_) => {
                 out || mentions_any(node, self.group)
             }
@@ -9212,7 +9509,7 @@ fn binds_a_returned_place(data: &Data, func: &Function, code: &Value, v: u16) ->
 /// (`w = u`, `(B-Copy)`), or a call that returns a projection of an argument the caller named
 /// ([`copies_a_reachable_place`], `(F-Ret)`).
 fn copies_a_place(data: &Data, func: &Function, rhs: &Value, v: u16) -> bool {
-    matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.name(*x).starts_with('_') && !func.is_loop_step_view(*x))
+    matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.label(*x).starts_with('_') && !func.is_loop_step_view(*x))
         || copies_a_reachable_place(data, func, rhs)
 }
 
@@ -9601,7 +9898,7 @@ impl DoubleMove<'_> {
         }
         if let (Value::Var(src), Value::Var(dst)) = (args[0].unspan(), args[1].unspan())
             && (*dst as usize) < self.func.count() as usize
-            && self.func.name(*dst).starts_with("__disp_")
+            && self.func.label(*dst).starts_with("__disp_")
         {
             self.report_projection(*src);
             return;
@@ -9638,7 +9935,7 @@ impl DoubleMove<'_> {
             && ((self.func.is_argument(v) && !self.ret_bufs.contains(&v))
                 || self.func.holds_caller_record(v))
             && !self.func.is_captured(v)
-            && !self.func.name(v).starts_with('_')
+            && !self.func.label(v).starts_with('_')
             && !self.func.name(v).contains('#')
     }
 
@@ -9706,7 +10003,7 @@ impl DoubleMove<'_> {
             }
         }
         if (root as usize) >= self.func.count() as usize
-            || !self.func.name(root).starts_with("__tp_")
+            || !self.func.label(root).starts_with("__tp_")
         {
             return root;
         }
@@ -9741,7 +10038,7 @@ impl DoubleMove<'_> {
                 || crate::scopes::appends_to_element(&args[1], self.func, self.data))
             && (root as usize) < self.func.count() as usize
             && !self.func.is_captured(root)
-            && !self.func.name(root).starts_with('_')
+            && !self.func.label(root).starts_with('_')
             && !self.func.name(root).contains('#')
             && copied_record_releases(self.data, &args[2])
             && self.member_released_elsewhere(root, 0)
@@ -9757,7 +10054,7 @@ impl DoubleMove<'_> {
         // A whole-value copy into a compiler buffer (a materialised branch arm, a return
         // buffer) moves the drop the way `t = s` does — the same arm the collector reads.
         if let (Value::Var(src), Value::Var(dst)) = (args[0].unspan(), args[1].unspan())
-            && self.func.name(*dst).starts_with("__ref")
+            && self.func.label(*dst).starts_with("__ref")
             && crate::scopes::copy_moves_drop_from(self.func, self.data, *dst, *src, true)
                 == Some(*src)
         {
@@ -9782,8 +10079,7 @@ impl DoubleMove<'_> {
         // Only a variable the AUTHOR wrote can be acted on. A compiler temp handed off twice
         // (`__lift_N`, `__ref_N`, `_elm_N`) is either impossible or our own bug, and either
         // way names nothing the reader can edit.
-        let name = self.func.name(src);
-        if name.starts_with('_') || name.contains('#') {
+        if self.func.label(src).starts_with('_') || self.func.name(src).contains('#') {
             return;
         }
         let Some(at) = self.cur else { return };
@@ -9961,7 +10257,7 @@ pub fn warn_double_move(
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
-        crate::timeout::checkpoint_def("lints/double-move", data, d_nr);
+        crate::data::checkpoint_def("lints/double-move", data, d_nr);
         // The file must come from the DEFINITION, not the entry file: this is a warning, and
         // a warning gates a library's CI, so a dependency's line number paired with the
         // consumer's path would fail a consumer on a line it cannot see (loft#781).
@@ -10504,7 +10800,7 @@ fn lambda_written_fields(
         return w.clone();
     }
     let def = data.def(d_nr);
-    let Some(cp) = (0..def.variables.count()).find(|v| def.variables.name(*v) == "__closure")
+    let Some(cp) = (0..def.variables.count()).find(|v| def.variables.label(*v) == "__closure")
     else {
         return HashSet::default();
     };
@@ -10840,18 +11136,17 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     written.retain(|&v| {
         func.is_argument(v)
             && !matches!(func.tp(v), Type::RefVar(_))
-            && !func.name(v).starts_with("__")
+            && !func.label(v).starts_with("__")
             && (func.rebind_orig(v).is_none()
                 || written_before_rebind(&def.code, data, v, &mut false))
     });
     written
 }
 
-/// Does the body write through parameter `p` BEFORE it first rebinds `p` (`(F-ParamRebind)`)?
+/// Does the body write through buffer parameter `p` BEFORE it first rebinds `p` (`(O-Buffer)`)?
 /// After a rebind the binding may name a store of the callee's own, so a field write there
-/// is not a write-through — `fn bump(p: S) -> S { p = S { x: p.x + 1 }; p }` builds its
-/// literal by field writes into the fresh store, and read as writes through `p` they made
-/// `bump(bump(a))` a lost write.  A rebind counts only where EVERY path rebinds first: an `if`
+/// is not a write-through — a literal built by field writes into the fresh store, read as
+/// writes through `p`, made a lost write.  A rebind counts only where EVERY path rebinds first: an `if`
 /// whose one arm rebinds leaves the other path writing through.  Walked in program order, a
 /// `Set`'s value before the `Set`.
 fn written_before_rebind(code: &Value, data: &Data, p: u16, rebound: &mut bool) -> bool {
@@ -10954,9 +11249,9 @@ fn copied_place_callee(data: &Data, func: &Function, arg: &Value) -> Option<u32>
     // variant's return names none of the parameters it answers a copy of: its mask does.
     let copied = data.twins.copied_params(*fn_nr);
     let author_arg = |j: usize| {
-        inner_args
-            .get(j)
-            .is_some_and(|a| matches!(a.unspan(), Value::Var(v) if !func.name(*v).starts_with('_')))
+        inner_args.get(j).is_some_and(
+            |a| matches!(a.unspan(), Value::Var(v) if !func.label(*v).starts_with('_')),
+        )
     };
     (def.returned()
         .depend()
@@ -10988,7 +11283,7 @@ fn lifted_call_results(
         } else if let Value::Set(v, rhs) = n
             // `__place_N` is a compound assignment's place, bound once (`s.first().hp -= 10`):
             // bound to a call, it is that call's result as a `__lift_N` is.
-            && (func.name(*v).starts_with("__lift_") || func.name(*v).starts_with("__place_"))
+            && (func.label(*v).starts_with("__lift_") || func.label(*v).starts_with("__place_"))
             && let Value::Call(d, _) = rhs.unspan()
             && !data.def(*d).name().starts_with("Op")
         {
@@ -11058,7 +11353,7 @@ pub fn warn_lost_temp_writes(
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
-        crate::timeout::checkpoint_def("lints/lost-temp-writes", data, d_nr);
+        crate::data::checkpoint_def("lints/lost-temp-writes", data, d_nr);
         // The file comes from the DEFINITION, not the entry file: this is a warning, and a
         // warning gates a library's CI, so a dependency's line paired with the consumer's
         // path would fail a consumer on a line it cannot see (loft#781).
@@ -11566,7 +11861,7 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
-        crate::timeout::checkpoint_def("lints/copies", data, d_nr);
+        crate::data::checkpoint_def("lints/copies", data, d_nr);
         let mut lease_frame: Option<crate::lease::Frame> = None;
         for r in analyze_fn_survival(d_nr, &def.code, &def.variables, data, env_tier(), true).0 {
             // Only survival-split (source-duplicating) copies are user-facing, and only the
@@ -12257,7 +12552,7 @@ fn work_ref_args(rhs: &Value, vars: &Function, out: &mut Vec<u16>) {
             _ => continue,
         };
         if av < vars.count() {
-            let n = vars.name(av);
+            let n = vars.label(av);
             if n.starts_with("__ref_") || n.starts_with("__rref_") {
                 out.push(av);
             }
@@ -12717,9 +13012,10 @@ mod ref_param_publish_tests {
 /// Runs at the end of the scope pass, over `fresh`, the functions that pass is checking.  Also
 /// idempotent: a copy already followed by its call is left alone.
 pub fn lease_calls(data: &mut Data, fresh: &[u32]) {
-    if !(0..data.definitions())
-        .any(|d| data.def(d).def_type == DefType::Function && data.def(d).name.ends_with("_OpCopy"))
-    {
+    if !(0..data.definitions()).any(|d| {
+        data.def(d).def_type == DefType::Function
+            && data.def(d).name.ends_with(crate::data::Data::COPY_SUFFIX)
+    }) {
         return;
     }
     let copy_d = data.def_nr("OpCopyRecord");
@@ -12817,6 +13113,28 @@ pub(crate) type WrittenParamsSummary = crate::data::ScopedSpan;
 pub(crate) type WrittenParams = HashMap<u32, HashSet<u16>>;
 
 pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
+    data.written_params
+        .open(crate::data::Lazy::Ready(written_params_of(data)))
+}
+
+/// [`written_params_summary`], computed on the span's first read: for a span whose code holds
+/// the `Data` shared, where a phase that never asks should not pay for it.
+pub(crate) fn written_params_summary_lazy(data: &Data) -> WrittenParamsSummary {
+    data.written_params
+        .open(crate::data::Lazy::<WrittenParams>::Pending)
+}
+
+/// Compute a lazy [`written_params_summary_lazy`] span now, if it is still pending: a pass that
+/// changes bodies calls it before its first change, so the summary describes the bodies the
+/// pass found, as an eager one would.
+pub(crate) fn settle_written_params(data: &Data) {
+    data.written_params.with_lazy(
+        || written_params_of(data),
+        |_: Option<&mut WrittenParams>| (),
+    );
+}
+
+fn written_params_of(data: &Data) -> WrittenParams {
     // Per function: its own write-through parameters, and the (callee, position, parameter)
     // hand-ons — both read from its body once.
     let mut base: HashMap<u32, HashSet<u16>> = HashMap::default();
@@ -12866,12 +13184,13 @@ pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
             break;
         }
     }
-    data.written_params.open(cur)
+    cur
 }
 
 fn summarised_written_params(data: &Data, callee: u32) -> Option<HashSet<u16>> {
-    data.written_params
-        .with(|m: Option<&mut WrittenParams>| match m {
+    data.written_params.with_lazy(
+        || written_params_of(data),
+        |m: Option<&mut WrittenParams>| match m {
             Some(map) => match map.get(&callee) {
                 Some(w) => Some(w.clone()),
                 // A native (no loft body) writes nothing a walk could read: `callee_written_params`
@@ -12881,32 +13200,54 @@ fn summarised_written_params(data: &Data, callee: u32) -> Option<HashSet<u16>> {
                 None => None,
             },
             _ => None,
-        })
+        },
+    )
 }
 
 /// May evaluating this one node — not its children — write variable `slot`'s SLOT (see
-/// `opt::buffer_guards::writes_slot`)?
+/// `opt::buffer_guards::writes_slot`)?  The query form of [`slots_written_here`], which holds
+/// the rule.
 pub(crate) fn writes_slot_here(node: &Value, slot: u16, data: &Data, fresh: bool) -> bool {
-    let is_v = |arg: &Value| matches!(arg.unspan(), Value::Var(x) if *x == slot);
+    let mut hit = false;
+    slots_written_here(node, data, fresh, &mut |w| {
+        hit |= w.is_none_or(|x| x == slot);
+    });
+    hit
+}
+
+/// Every slot evaluating this one node — not its children — may write, each handed to `out`:
+/// `Some(slot)`, or `None` for every slot at once (a call through a function value).  A `Set`
+/// (unless `fresh`: then only one of a non-null value); an operator taking the slot as its
+/// first argument and destination (an init, a clear, an append, a create, a put, and — unless
+/// `fresh` — a mint or a free); a user call handing it to a `&` parameter; an iterator, tuple
+/// or function-value use.  One walk with this answers [`writes_slot_here`] for every slot.
+pub(crate) fn slots_written_here(
+    node: &Value,
+    data: &Data,
+    fresh: bool,
+    out: &mut dyn FnMut(Option<u16>),
+) {
     match node {
         Value::Set(target, val) => {
-            *target == slot
-                && !(fresh
-                    && (matches!(val.unspan(), Value::Null)
-                        || matches!(val.unspan(), Value::Call(d, a) if a.is_empty()
-                            && data.def(*d).name() == "OpNullRefSentinel")))
+            if !(fresh
+                && (matches!(val.unspan(), Value::Null)
+                    || matches!(val.unspan(), Value::Call(d, a) if a.is_empty()
+                        && data.def(*d).name() == "OpNullRefSentinel")))
+            {
+                out(Some(*target));
+            }
         }
-        Value::CallRef(..) => true,
+        Value::CallRef(..) => out(None),
         Value::Iter(x, _, _, _)
         | Value::TupleGet(x, _)
         | Value::TuplePut(x, _, _)
         | Value::FnRef(_, x, _)
-        | Value::FnRefDnr(x) => *x == slot,
-        Value::Call(d, args) if args.iter().any(is_v) => {
+        | Value::FnRefDnr(x) => out(Some(*x)),
+        Value::Call(d, args) => {
             let def = data.def(*d);
             let name = def.name();
             if name.starts_with("Op") {
-                is_v(&args[0])
+                if let Some(Value::Var(x)) = args.first().map(Value::unspan)
                     && (name.starts_with("OpInit")
                         || name.starts_with("OpClear")
                         || name.starts_with("OpAppend")
@@ -12914,16 +13255,22 @@ pub(crate) fn writes_slot_here(node: &Value, slot: u16, data: &Data, fresh: bool
                         || name.starts_with("OpPut")
                         || (!fresh
                             && (name.starts_with("OpDatabase") || name.starts_with("OpFree"))))
+                {
+                    out(Some(*x));
+                }
             } else {
-                args.iter().enumerate().any(|(k, a)| {
-                    is_v(a)
+                for (k, a) in args.iter().enumerate() {
+                    if let Value::Var(x) = a.unspan()
                         && def
                             .attributes
                             .get(k)
                             .is_none_or(|p| matches!(p.typedef.base(), Type::RefVar(_)))
-                })
+                    {
+                        out(Some(*x));
+                    }
+                }
             }
         }
-        _ => false,
+        _ => {}
     }
 }

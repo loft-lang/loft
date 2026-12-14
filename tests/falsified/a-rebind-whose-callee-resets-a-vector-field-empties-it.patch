@@ -1,0 +1,11 @@
+--- a/src/parser/control.rs	2026-12-09 17:37:09.138434444 +0100
++++ b/src/parser/control.rs	2026-12-09 17:40:07.907034937 +0100
+@@ -5274,7 +5274,7 @@
+                 continue;
+             };
+             let field = self.get_field(td, aid, Value::Var(buf_var));
+-            *op = self.cl("OpClearVector", &[field]);
++            *op = self.cl("OpLengthVector", &[field]);
+         }
+     }
+ 

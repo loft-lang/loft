@@ -251,6 +251,7 @@ fn closure(f: ir::Function, start: integer) -> vector<boolean> {
   n = len(f.variables);
   seen: vector<boolean> = [for _ in 0..n { false }];
   stack = [start];
+  #ends "each d is pushed once: seen marks it, and only d below n are pushed"
   while len(stack) > 0 {
     v = stack[len(stack) - 1]!;
     stack = stack[0..len(stack) - 1];
@@ -361,7 +362,10 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
     return;
   }
   c = p!.v;
-  if scope_fn::is_compiler_generated(f, c) && !((cgen_types::base(tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) {
+  // `@FR-B-Copy` — a TUPLE the lowering made for the author's own (a destructure's copy, a
+  // parameter's shadow): a member read off it is the author's projection (loft#2880).
+  made_tuple = (cgen_types::base(tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
+  if scope_fn::is_compiler_generated(f, c) && !((cgen_types::base(tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
     return;
   }
   for o in out {
@@ -377,6 +381,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
 
 fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   k = len(ops) - 1;
+  #decreases k
   while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
     k -= 1;
   }
@@ -587,7 +592,7 @@ fn count_sets(b: ir::Bundle, n: ir::Node, f: ir::Function, counts: vector<intege
         NdNull => true,
         NdCall { def_nr, args } => {
           w = arg_var(args, 0);
-          def_name(b, def_nr) == "OpGetField" && w >= 0 && w < len(f.variables) && f.variables[w]!.name.starts_with("__vdb")
+          def_name(b, def_nr) == "OpGetField" && w >= 0 && w < len(f.variables) && own::label_of(f.variables[w]!).starts_with("__vdb")
         },
         _ => false,
       };
@@ -708,6 +713,7 @@ fn reads_view(v: ir::Node, moved: vector<boolean>, elms: vector<integer>) -> boo
 
 // `group_at`: one append group — (reservation +) mint + field writes + finish — starting at `k`
 // of `list`; null for none.
+#long "inherited"
 fn group_at(b: ir::Bundle, cx: Cx, list: vector<ir::Node>, idx: vector<integer>, k: integer) -> AppendGroup? {
   j = idx[k]!;
   mint_k = 0;
@@ -899,6 +905,7 @@ fn sorted_appends(g: AppendGroup) -> vector<text> {
   keys = [for t in g.app_tmp { "{t:>8}:{g.app_off[t#index]!:>8}" }];
   for i in 1..len(keys) {
     j = i;
+    #decreases j
     while j > 0 && keys[j - 1]! > keys[j]! {
       t = keys[j - 1]!;
       keys[j - 1] = keys[j]!;
@@ -910,6 +917,7 @@ fn sorted_appends(g: AppendGroup) -> vector<text> {
 }
 
 // The pairs of one statement list (the body of `element_first`'s block walk).
+#long "inherited"
 fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap) {
   f = cx.f;
   ci = code_idx(ops);
@@ -920,7 +928,7 @@ fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap)
     da = call_named(b, ops[j]!, "OpDatabase");
     if da != null {
       vdb = arg_var(da!, 0);
-      if vdb >= 0 && f.variables[vdb]!.name.starts_with("__vdb") && k + 2 < len(ci) {
+      if vdb >= 0 && own::label_of(f.variables[vdb]!).starts_with("__vdb") && k + 2 < len(ci) {
         match scope_fn::unspan(ops[ci[k + 1]!]!) {
           NdSet { var, inner } => {
             ga = call_named(b, inner, "OpGetField");
@@ -1092,6 +1100,7 @@ fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap)
     order = [for x in bind_k { x#index }];
     for i in 1..len(order) {
       y = i;
+      #decreases y
       while y > 0 && bind_k[order[y - 1]!]! > bind_k[order[y]!]! {
         t = order[y - 1]!;
         order[y - 1] = order[y]!;
@@ -1236,7 +1245,7 @@ fn comprehension_block(b: ir::Bundle, f: ir::Function, value: ir::Node) -> RowBl
   }
   dargs = call_named(b, code[di]!, "OpDatabase") ?? call_named(b, code[di]!, "OpDatabaseNP") ?? return null;
   vdb = arg_var(dargs, 0);
-  if vdb < 0 || !f.variables[vdb]!.name.starts_with("__vdb") || di + 1 >= len(code) {
+  if vdb < 0 || !own::label_of(f.variables[vdb]!).starts_with("__vdb") || di + 1 >= len(code) {
     return null;
   }
   vtp = -1;

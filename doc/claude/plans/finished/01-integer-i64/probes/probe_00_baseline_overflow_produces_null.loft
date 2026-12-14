@@ -3,6 +3,7 @@
 // This verifies that the sentinel mechanism is indeed live in the
 // release interpreter (the `checked_int!` macro's release branch).
 
+#test
 fn test_probe_00_baseline_overflow() {
   p00_max = 2147483647;     // i32::MAX
   p00_result = p00_max + 1;  // overflow

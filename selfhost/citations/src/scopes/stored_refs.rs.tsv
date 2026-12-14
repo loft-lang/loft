@@ -1,0 +1,4 @@
+uncarried	8
+port	selfhost/src/el_refhome.loft
+port	selfhost/src/scope_literal_host.loft
+port	selfhost/src/scope_stored_refs.loft

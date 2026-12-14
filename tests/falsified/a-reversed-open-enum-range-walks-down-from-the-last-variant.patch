@@ -1,0 +1,70 @@
+diff --git b/src/parser/convert.rs a/src/parser/convert.rs
+index 9fc422d292..da29595ab1 100644
+--- b/src/parser/convert.rs
++++ a/src/parser/convert.rs
+@@ -973,11 +973,7 @@ impl Parser {
+             *code = Value::Null;
+             return Some(false);
+         };
+-        let snippet = if spec.open_end && spec.rev {
+-            // Only a plain enum's reversed open range gets here (`@FR-I-Enum`); over integers
+-            // the parse refused it.
+-            "(a: __cursor_source) -> iterator<__cursor_item> { for e in rev(a..) { yield e; } }"
+-        } else if spec.open_end {
++        let snippet = if spec.open_end {
+             "(a: __cursor_source) -> iterator<__cursor_item> { for e in a.. { yield e; } }"
+         } else if spec.rev && spec.inclusive {
+             "(a: __cursor_source, b: __cursor_till) -> iterator<__cursor_item> { for e in rev(a..=b) { yield e; } }"
+diff --git b/src/parser/objects.rs a/src/parser/objects.rs
+index 00de5b5d32..a8d1f1e452 100644
+--- b/src/parser/objects.rs
++++ a/src/parser/objects.rs
+@@ -5277,14 +5277,19 @@ impl Parser {
+                 open_end_tp = Some(in_type.base().clone());
+             }
+         }
+-        // `rev(a..)`: the `)` closing the `rev(` ends the range, so its end is OPEN — read as
+-        // an expression, that `)` gave a null end.  `@FR-I-Enum` — a plain enum's open end is
+-        // its last variant, so `rev(Gr..)` walks down from it (the enum lowering below sets the
+-        // end).  `@FR-I-RangeFrom` — over integers or characters there is no last value to
+-        // start from, so it is refused, in the words the cursor spelling uses.  A slice's open
+-        // end is the subject's length, read below.
+-        if reverse && *data == Value::Null && !incl && !open_end && self.lexer.peek_token(")") {
+-            if !self.first_pass && !matches!(in_type.base(), Type::Enum(..)) {
++        // `@FR-I-RangeFrom` — `rev(a..)` over integers or characters has no last value to
++        // start from, so it is refused, in the words the cursor spelling uses.  Read as an
++        // expression, the `)` closing the `rev(` gave a null end and a misleading "a range bound
++        // is `null`".  An enum's open range ends at its last variant, and a slice's at the
++        // subject's length: neither is refused here.
++        if reverse
++            && *data == Value::Null
++            && !incl
++            && !open_end
++            && self.lexer.peek_token(")")
++            && !matches!(in_type.base(), Type::Enum(..))
++        {
++            if !self.first_pass {
+                 diagnostic!(self.lexer, Level::Error, "{REV_OPEN_RANGE}");
+             }
+             open_end = true;
+@@ -5968,10 +5973,7 @@ impl Parser {
+             };
+             self.reverse_iterator = outer_rev;
+             self.lexer.token(")");
+-            // `@FR-I-Enum` — a plain enum's open end is its last variant, so its reversed
+-            // cursor walks down from it; over integers or characters it is refused
+-            // (`@FR-I-RangeFrom`).
+-            if open_end && !matches!(tp.base(), Type::Enum(..)) {
++            if open_end {
+                 if !self.first_pass {
+                     diagnostic!(self.lexer, Level::Error, "{REV_OPEN_RANGE}");
+                 }
+@@ -5985,7 +5987,7 @@ impl Parser {
+                 till,
+                 till_tp,
+                 inclusive: incl,
+-                open_end,
++                open_end: false,
+                 rev: true,
+                 whole_enum: None,
+             });

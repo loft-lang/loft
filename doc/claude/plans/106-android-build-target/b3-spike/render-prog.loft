@@ -1,7 +1,7 @@
 use graphics;
 
 fn main() {
-  graphics::gl_create_window(320, 480, "loft b3");
+  _ = graphics::gl_create_window(320, 480, "loft b3");
   i = 0;
   while graphics::gl_poll_events() {
     graphics::gl_clear(graphics::rgb(255, 128, 0));

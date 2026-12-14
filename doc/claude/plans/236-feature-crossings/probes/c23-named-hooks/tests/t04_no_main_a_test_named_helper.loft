@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what the name `test_…` means (c23-named-hooks.md § test_).
+// no mark: the name still picks test_data this release, on both backends (C23-D1); t05 is the marked form
+// EXPECT: ran test_data (a helper by intent)
+#test
+fn test_data() { println("ran test_data (a helper by intent)"); }
+fn check() { test_data(); println("ran check"); }

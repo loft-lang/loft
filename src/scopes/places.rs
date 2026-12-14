@@ -313,6 +313,14 @@ fn view_place_in<'a>(
                             ))
                         || (matches!(function.tp(*c).base(), crate::data::Type::Vector(..))
                             && !function.tp(*c).depend().is_empty())
+                        // `@FR-B-Copy` — a TUPLE the lowering made for the author's own: a
+                        // destructure's copy of the tuple (`(d, x) = t`) or a parameter's
+                        // shadow.  A member read off it is the author's projection, so a write
+                        // through the binding takes the copy (loft#2880).
+                        || (matches!(function.tp(*c).base(), crate::data::Type::Tuple(_))
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_NO_TUPLE_MEMBER_PLACE").is_some()
+                            ))
                 })
             {
                 match out.iter_mut().find(|(p, _)| *p == place) {

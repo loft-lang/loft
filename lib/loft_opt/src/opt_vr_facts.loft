@@ -105,7 +105,7 @@ fn var_named(f: ir::Function, nm: text) -> integer {
 }
 
 fn ctx(b: ir::Bundle, ops: own::Ops, vr: opt_vr_layout::ValueRecords, d: integer, locals: vector<integer>) -> opt_vr_shape::Ctx {
-  opt_vr_shape::Ctx { b: b, ops: ops, d: d, admitted: vr.fns, params: vr.params, locals: locals, own: if opt_vr_shape::at(vr.fns, d) >= 0 { d } else { -1 }, sites: vr.sites, sp: vr.sp }
+  opt_vr_shape::Ctx { b: b, ops: ops, d: d, admitted: vr.fns, params: vr.params, locals: locals, own: if opt_vr_shape::at(vr.fns, d) >= 0 { d } else { -1 }, sites: vr.sites, sp: vr.sp, binds: opt_vr_shape::binds_of_body(b, d) }
 }
 
 // `forward_sites`: per node number, the buffer a forward call writes (-1 none).

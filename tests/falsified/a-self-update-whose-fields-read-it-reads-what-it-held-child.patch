@@ -1,0 +1,11 @@
+--- a/src/scopes/view_walk.rs	2026-12-09 15:49:52.429901076 +0100
++++ b/src/scopes/view_walk.rs	2026-12-09 15:49:52.445900969 +0100
+@@ -410,7 +410,7 @@
+ /// Not a `&` link, a loop variable (`@FR-I-Item`), a match capture (`@FR-P-Cap-View`) or
+ /// anything else the lowering bound for itself.
+ pub(super) fn plain_bind(f: &Function, v: u16, rhs: &Value) -> bool {
+-    (f.author_binds.contains(&v) || !f.name(v).starts_with('_') && !f.is_compiler_generated(v))
++    (!f.name(v).starts_with('_') && !f.is_compiler_generated(v))
+         && !matches!(f.tp(v).base(), Type::RefVar(_))
+         && !is_place_link(f, v)
+         && !f.is_amp_link(v)

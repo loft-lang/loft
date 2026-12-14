@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 2).
+// A text capture written with `+=`: the subject changes for an enum variant's payload and not
+// for a struct's field.  A vector capture changes the subject in both.
+// TODAY: ay [1,2] | a [1,2]
+enum E { Holder { items: text, list: vector<integer> }, Nil }
+struct S { items: text, list: vector<integer> }
+fn main() {
+  e = Holder { items: "a", list: [1] };
+  match e { Holder { items, list } => { items += "y"; list += [2]; }, _ => { } }
+  r = match e { Holder { items, list } => "{items} {list}", _ => "" };
+  s = S { items: "a", list: [1] };
+  match s { S { items, list } => { items += "y"; list += [2]; } }
+  println("{r} | {s.items} {s.list}");
+}

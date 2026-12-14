@@ -1,0 +1,6 @@
+uncarried	20
+port	lib/loft_cgen/src/cgen_value.loft
+port	selfhost/src/ir_value_record.loft
+port	selfhost/src/ir_vr_plan.loft
+port	selfhost/src/ir_vr_rewrite.loft
+port	selfhost/src/ir_vr_shape.loft

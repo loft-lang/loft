@@ -39,6 +39,7 @@ struct Person {
 struct Grown { gid: integer, label: text, memo: text? }
 struct Moved { mid: integer, tag: text? }
 
+#long "inherited"
 fn main() {
   if !sqlite_available() {
     println("SKIP schema_live — libsqlite3 is not installed here");

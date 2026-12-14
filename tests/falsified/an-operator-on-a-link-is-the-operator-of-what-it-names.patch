@@ -1,0 +1,56 @@
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+index 131f2dc18b..28d80981e4 100644
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -2299,7 +2299,7 @@ impl Parser {
+                 Type::Enum(_, true, _) | Type::Reference(_, _)
+             )
+             && match to.unspan() {
+-                Value::Var(v) => self.vars.is_amp_link(*v),
++                Value::Var(_) => false,
+                 _ => true,
+             }
+         {
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index 4eb3f477ec..20c403bf7f 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -1619,12 +1619,12 @@ impl Parser {
+         // `V2`'s `plus` (`@FR-Op-Left`, `@FR-B-Ref-Uniform`, @PLN236 P5-G3), ranked on the type
+         // the link names on either side.
+         if !matches!(
+-            types[0].peel_link(),
++            types[0].peel_rewritten().base(),
+             Type::Reference(_, _) | Type::Enum(_, _, _)
+         ) {
+             return None;
+         }
+-        let mut peeled: Vec<Type> = types.iter().map(Self::operand_unlinked).collect();
++        let mut peeled: Vec<Type> = types.iter().map(Type::unrewritten).collect();
+         if let Some(e) = self.op_left_enum(form, &peeled[0]) {
+             peeled[0] = e;
+         }
+@@ -1748,11 +1748,11 @@ impl Parser {
+         if self.default || tp.is_unknown() {
+             return None;
+         }
+-        let (Type::Reference(own, _) | Type::Enum(own, _, _)) = tp.peel_link() else {
++        let (Type::Reference(own, _) | Type::Enum(own, _, _)) = tp.peel_rewritten().base() else {
+             return None;
+         };
+         let mut own = *own;
+-        let mut operand = Self::operand_unlinked(tp);
++        let mut operand = tp.unrewritten();
+         if let Some(e) = self.op_left_enum(form, &operand) {
+             if let Type::Enum(d, _, _) = e.base() {
+                 own = *d;
+@@ -1843,6 +1843,9 @@ impl Parser {
+         // to_version`) without setting the flag, and the flag is not in a warm stdlib cache,
+         // so a cast must not depend on whether the stdlib was parsed or loaded.
+         let from = &from.unrewritten();
++        if matches!(from, Type::RefVar(_)) {
++            return None;
++        }
+         let from_tv = match from.base() {
+             Type::Reference(tv, _) if self.data.is_type_var_placeholder(*tv) => Some(*tv),
+             _ => None,

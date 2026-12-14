@@ -1,0 +1,8 @@
+#width 32
+// The float side keys the same way: `to_single` answers `single`, which a regime file's `float`
+// is; `to_float` answers the 64-bit float, written `f64` there.
+struct K { d: integer }
+operator to_single(self: K) -> single { self.d as single }
+operator to_float(self: K) -> f64 { self.d as f64 }
+fn main() { k = K { d: 3 }; println("{k as single} {k as f64} {k as float}"); }
+// EXPECT: 3 3 3

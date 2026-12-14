@@ -5,4 +5,5 @@ fn f() -> integer {
   a[0] = 99;
   b.items[0]
 }
+#test
 fn test_u1() { assert(f() == 1, "struct field is an independent copy of a (not 99)"); }

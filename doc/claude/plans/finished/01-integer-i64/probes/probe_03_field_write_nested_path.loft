@@ -9,6 +9,7 @@ struct P03A {
   b: P03B,
 }
 
+#test
 fn test_probe_03_field_write_nested_path() {
   p03 = P03A { b: P03B { v: 1 } };
   p03_a = 2147483647;

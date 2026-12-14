@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// The caller assigns the vector in a later argument: the parameter keeps the old one, where b07's `&` replacement and a struct's assignment are seen.
+// TODAY: [1,2,3]/1 900NEW/1
+struct P { a: integer, t: text }
+fn see(r: vector<integer>, w: integer) -> text { "{r}/{w}" }
+fn seep(r: P, w: integer) -> text { "{r.a}{r.t}/{w}" }
+fn main() { v = [1, 2, 3]; a = see(v, { v = [9, 9]; 1 }); p = P { a: 7, t: "old" }; b = seep(p, { p = P { a: 900, t: "NEW" }; 1 }); println("{a} {b}"); }

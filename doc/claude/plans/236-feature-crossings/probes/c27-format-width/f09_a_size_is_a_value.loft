@@ -1,0 +1,7 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md).
+// A size is another value, not a rendering: an ordinary method gives it its own hole.
+struct Row { k: text }
+struct Table { rows: vector<Row> }
+fn len(self: Table) -> integer { len(self.rows) }
+fn main() { t = Table { rows: [Row { k: "a" }, Row { k: "b" }] }; println("[{len(t)} rows] [{t.len():>8}]"); }
+// EXPECT: [2 rows] [       2]

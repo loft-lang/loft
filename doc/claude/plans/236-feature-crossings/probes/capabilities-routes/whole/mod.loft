@@ -1,0 +1,22 @@
+// Run: loft --lib .
+// @FR-Cap-Deny with the mod's FILE designated: every function here is sandboxed, so the gate
+// must be traced from each route to the host's `peek` — a direct call, a helper, an operator
+// on the mod's own type, a generator, a format hole that calls `operator to_text`.
+use host::*;
+
+fn helper(x: integer) -> integer { peek(x) }
+struct V { n: integer }
+operator plus(self: V, o: V) -> V { V { n: peek(self.n + o.n) } }
+operator to_text(self: V) -> text { "v{peek(self.n)}" }
+fn gen(n: integer) -> iterator<integer> { for i in 0..n { yield peek(i); } }
+
+fn via_direct() -> integer { peek(1) }
+fn via_helper() -> integer { helper(1) }
+fn via_operator() -> integer { (V { n: 1 } + V { n: 2 }).n }
+fn via_generator() -> integer { s = 0; for x in gen(2) { s += x; } s }
+fn via_format() -> text { "{V { n: 3 }}" }
+
+fn main() {
+  println("{via_direct()} {via_helper()} {via_operator()} {via_generator()} {via_format()}");
+}
+// EXPECT: error: sandboxed code rejected — 5 admission violation(s)

@@ -3,4 +3,5 @@
 // @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
 // a helper already named with `__` is callable too.
 // TODAY: a
+// AFTER C23-R6: error: Unknown function __cursor_text
 fn main() { it = __cursor_text("ab"); println("{next(it)}"); }

@@ -4,7 +4,7 @@
 // @PLN91 — the first test runner of loft in loft: a test program is elaborated over the standard
 // library from their sources (`frontend`), laid out by the scope pass (`scope`) and run by the
 // loft interpreter (`lower`, `run`), with no Rust code in the path.  Each function of the program
-// named `test_…` that takes no parameters is a test: it passes when it answers `true`, leaves no
+// marked `#test` (or, in a file that marks none, named `test_…`) that takes no parameters is a test: it passes when it answers `true`, leaves no
 // store live and gives back every stack byte it took.
 
 use ir;
@@ -34,12 +34,20 @@ pub fn run_file(dir: text, f: text) -> Report {
   }
   // A function the scope pass cannot lay out fails the test that reaches it, with this reason.
   laid_out = scope::scope_bundle(e.b);
+  cands: vector<integer> = [];
   for d in e.b.data.definitions {
-    if d.def_type != 1 || d.source != 1 || !d.name.starts_with("n_test_") || len(d.attributes) > 0 {
+    if d.def_type == 1 && d.source == 1 && d.name.starts_with("n_") && len(d.attributes) == 0 {
+      cands += [d#index];
+    }
+  }
+  // @FR-F-Test (C23-R10) — the tests, as `loft --tests` narrows to them; a file with none runs
+  // nothing here, where a test answers `true`
+  for t in ir::narrow_to_tests(e.b.data, cands) {
+    if !e.b.data.definitions[t]!.test_mark && !e.b.data.definitions[t]!.name.starts_with("n_test_") {
       continue;
     }
-    name = d.name[2..];
-    o = run::run(e.b, d#index, []);
+    name = e.b.data.definitions[t]!.name[2..];
+    o = run::run(e.b, t, []);
     if o.refused != "" {
       why = "{o.refused} in {o.refused_in}";
       for w in laid_out {

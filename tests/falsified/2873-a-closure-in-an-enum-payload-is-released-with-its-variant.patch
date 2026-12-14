@@ -1,0 +1,250 @@
+diff --git b/src/lexer.rs a/src/lexer.rs
+index 2cb55ce224..cf309f05c1 100644
+--- b/src/lexer.rs
++++ a/src/lexer.rs
+@@ -3673,19 +3673,6 @@ impl Lexer {
+     /// Peek two tokens ahead to detect `identifier :` (named argument syntax).
+     /// Returns `Some(name)` if the pattern matches, without consuming any tokens.
+     /// Returns `None` if the current token is not an identifier followed by `:`.
+-    /// Is the next token a `)` that a `(` follows — the close of a parenthesised callee,
+-    /// `(c.cb)()`?  Nothing is consumed.
+-    pub fn peek_call_after_close(&mut self) -> bool {
+-        if !self.peek_token(")") {
+-            return false;
+-        }
+-        let saved = self.link();
+-        self.cont();
+-        let call = self.peek_token("(");
+-        self.revert(saved);
+-        call
+-    }
+-
+     pub fn peek_named_arg(&mut self) -> Option<String> {
+         if let LexItem::Identifier(ref name) = self.peek.has {
+             let name = name.clone();
+diff --git b/src/parser/closures.rs a/src/parser/closures.rs
+index 49384e9803..e3054add34 100644
+--- b/src/parser/closures.rs
++++ a/src/parser/closures.rs
+@@ -326,10 +326,20 @@ pub(super) fn emit_fn_ref_field_write(
+             // different arms of the same program.  The two spellings that WERE enumerated
+             // got a diagnostic; the ones nobody thought of got the crash, which is the
+             // difference this arm removes.
++            // loft#1869 — a closure record relaying a captured fn-ref from the record of the
++            // lambda it is built in: the d_nr half of that record's read lands here, and the
++            // closure half fills the `<name>__clos` capture beside it.
++            let relays_fn_ref = (d_nr as usize) < p.data.definitions.len()
++                && f_nr < p.data.def(d_nr).attributes().len()
++                && p.data
++                    .attr(d_nr, &format!("{}__clos", p.data.attr_name(d_nr, f_nr)))
++                    != usize::MAX;
+             let d_nr_only = match other {
+-                // A fn read out of another struct's field: a plain one is four bytes, and one
+-                // that can hold a closure was refused where it was read (`@FR-L-FieldCall`).
+-                Value::Block(bl) if bl.name == "fn_ref_field_read" && !bl.operators.is_empty() => {
++                Value::Block(bl)
++                    if relays_fn_ref
++                        && bl.name == "fn_ref_field_read"
++                        && !bl.operators.is_empty() =>
++                {
+                     bl.operators[0].clone()
+                 }
+                 Value::FnRef(d, _, tp) => return p.fn_number_write(ref_code, pos_val, d, &tp),
+diff --git b/src/parser/definitions.rs a/src/parser/definitions.rs
+index cf143e5211..9b1b90ea50 100644
+--- b/src/parser/definitions.rs
++++ a/src/parser/definitions.rs
+@@ -9966,7 +9966,15 @@ impl Parser {
+             let wanted = match self.data.def_type(d_nr) {
+                 // A STRUCT, and an enum VARIANT, both release their own droppable fields —
+                 // a variant is a record whose attributes are its payload.
+-                DefType::Struct | DefType::EnumValue => self.record_releases_members(d_nr),
++                DefType::Struct | DefType::EnumValue => {
++                    self.data.def(d_nr).known_type() != u16::MAX
++                        && (!self.cascade_fields(d_nr).is_empty()
++                            || !self.cascade_vectors(d_nr).is_empty()
++                            || !self.cascade_shared_vectors(d_nr).is_empty()
++                            || !self.cascade_keyed(d_nr).is_empty()
++                            || !self.cascade_captures(d_nr).is_empty()
++                            || !self.cascade_fn_fields(d_nr).is_empty())
++                }
+                 // An ENUM releases through whichever variant it currently holds.
+                 DefType::Enum => !self.cascade_variants(d_nr).is_empty(),
+                 // `@FR-H-Drop` / D-heap-13 (loft#1551) — a bare `vector<T>` gets a cascade of its own, for
+@@ -10565,20 +10573,6 @@ impl Parser {
+         self.cascade_variants_for(Hook::Drop, e_nr)
+     }
+ 
+-    /// `@FR-H-Drop`, `@FR-L-CapOwn` — does a struct or an enum variant own something its drop
+-    /// cascade releases: a droppable field, a vector, a shared or keyed collection, a capture
+-    /// slot, or a fn field's closure record?  The one test both for giving the record a
+-    /// cascade and for an enum dispatching to the variant's (loft#2873).
+-    fn record_releases_members(&self, d_nr: u32) -> bool {
+-        self.data.def(d_nr).known_type() != u16::MAX
+-            && (!self.cascade_fields(d_nr).is_empty()
+-                || !self.cascade_vectors(d_nr).is_empty()
+-                || !self.cascade_shared_vectors(d_nr).is_empty()
+-                || !self.cascade_keyed(d_nr).is_empty()
+-                || !self.cascade_captures(d_nr).is_empty()
+-                || !self.cascade_fn_fields(d_nr).is_empty())
+-    }
+-
+     /// [`Self::cascade_variants`] for either hook.
+     fn cascade_variants_for(&self, hook: Hook, e_nr: u32) -> Vec<(u32, i32)> {
+         let mut out = Vec::new();
+@@ -10588,17 +10582,9 @@ impl Parser {
+             {
+                 continue;
+             }
+-            // A variant is dispatched to exactly when it has a cascade of its own: for a drop,
+-            // the test that selects the variant's cascade (a fn field's closure record counts
+-            // as a droppable field does, loft#2873).
+-            let releases = match hook {
+-                Hook::Drop => self.record_releases_members(v),
+-                Hook::Copy => {
+-                    !self.cascade_fields_for(hook, v).is_empty()
+-                        || !self.cascade_vectors_for(hook, v).is_empty()
+-                }
+-            };
+-            if !releases {
++            if self.cascade_fields_for(hook, v).is_empty()
++                && self.cascade_vectors_for(hook, v).is_empty()
++            {
+                 continue;
+             }
+             let vname = self.data.def(v).name().to_string();
+diff --git b/src/parser/fields.rs a/src/parser/fields.rs
+index e1890744b4..1aedbebcd2 100644
+--- b/src/parser/fields.rs
++++ a/src/parser/fields.rs
+@@ -134,34 +134,6 @@ impl Parser {
+         }
+     }
+ 
+-    /// `@FR-L-FieldCall` — a closure read out of a struct field that can hold one is CALLED
+-    /// where it is read, and nothing else: kept in a local, returned, yielded, passed on or
+-    /// stored, it names the struct's record, which a rebind or an overwrite of the field
+-    /// releases under it.  A field that only ever holds plain fns has no record and is free
+-    /// to read; the field as an assignment target, and a test against `null`, keep nothing,
+-    /// and `(h.f)(…)` is a call.
+-    fn refuse_kept_field_closure(&mut self, d_nr: u32, f_nr: usize, tp: &Type) {
+-        if self.first_pass
+-            || f_nr == usize::MAX
+-            || !matches!(tp.base(), Type::Function(..))
+-            || !self.fn_ref_field_is_split(d_nr, f_nr)
+-            || ["(", "=", "==", "!="]
+-                .iter()
+-                .any(|t| self.lexer.peek_token(t))
+-            || self.lexer.peek_call_after_close()
+-        {
+-            return;
+-        }
+-        let field = self.data.attr_name(d_nr, f_nr).clone();
+-        diagnostic!(
+-            self.lexer,
+-            Level::Error,
+-            "the closure in field `{field}` can only be called where it is read (`.{field}(…)`): \
+-             kept, returned, yielded or passed on, it would outlive the record the struct holds \
+-             it in — call it here, or pass the struct itself"
+-        );
+-    }
+-
+     /// `@FR-E-Field`: `code` is the receiver, already parsed, and stays ONE node of the
+     /// result — the field read wraps it and never copies it, so the receiver is reduced once.
+     #[expect(clippy::too_many_lines, reason = "inherited")]
+@@ -787,7 +759,6 @@ impl Parser {
+                         Some(getter) => getter,
+                         None => self.get_field(found_d_nr, found_fnr, recv),
+                     };
+-                    self.refuse_kept_field_closure(found_d_nr, found_fnr, &t);
+                     self.data.attr_used(found_d_nr, found_fnr);
+                     self.check_visibility("field", found_d_nr, found_fnr);
+                     self.produced = Some(self.attr_fact_of(found_d_nr, found_fnr));
+@@ -1158,7 +1129,6 @@ impl Parser {
+                 t = t.depending(*nr);
+             }
+             *code = self.get_field(dnr, fnr, code.clone());
+-            self.refuse_kept_field_closure(dnr, fnr, &t);
+             // Plan-07 phase 4h — count this read for the
+             // `not null` field-reminder hint.  Skip stdlib (the
+             // suggestion target is user code), skip first pass
+diff --git b/src/parser/match_expr.rs a/src/parser/match_expr.rs
+index 3fd47b6a2f..fa68448395 100644
+--- b/src/parser/match_expr.rs
++++ a/src/parser/match_expr.rs
+@@ -2355,21 +2355,6 @@ impl Parser {
+     /// the tag) and an absent payload tested present, on both backends.  Any other field
+     /// reads as `get_field` has it.
+     pub(super) fn pattern_field_value(&mut self, d_nr: u32, attr: usize, subject: Value) -> Value {
+-        // `@FR-L-FieldCall` — a pattern binding of a closure field is a second name for the
+-        // record the struct or variant holds, as `g = h.f` is.
+-        if !self.first_pass
+-            && matches!(self.data.attr_type(d_nr, attr).base(), Type::Function(..))
+-            && self.fn_ref_field_is_split(d_nr, attr)
+-        {
+-            let field = self.data.attr_name(d_nr, attr).clone();
+-            diagnostic!(
+-                self.lexer,
+-                Level::Error,
+-                "the closure in field `{field}` cannot be bound by a pattern: a binding would \
+-                 outlive the record that holds it — match the field as `{field}: _` and call it \
+-                 as `.{field}(…)` on the matched value"
+-            );
+-        }
+         let mut read = self.get_field(d_nr, attr, subject);
+         let mut slot_tp = self.data.attr_type(d_nr, attr);
+         self.read_through_tag(&mut read, &mut slot_tp);
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index b6a89d38b1..e749e45b60 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -7916,10 +7916,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+     /// names by the callee-frame note (`Deps::callee_frame_seen`): `g = mkf()` builds nothing
+     /// here, yet `g` holds `mkf`'s record.  A copy of a fn PARAMETER carries an ordinary dep on
+     /// the parameter and no note: whether the caller's value captures is checked at the call
+-    /// (`check_closure_keeps`).  A dep on a TUPLE local `v` was read out of may carry a
+-    /// closure the member type does not note, so it counts; a dep on another fn local asks
+-    /// that local.  A fn read out of a struct is plain or refused at the read
+-    /// (`@FR-L-FieldCall`).
++    /// (`check_closure_keeps`).  A dep on any other local — a tuple or struct `v` was read out
++    /// of — may carry a closure the type no longer notes, so it counts; a dep on another fn
++    /// local asks that local.
+     pub(crate) fn fn_local_captures(&self, v: u16) -> bool {
+         self.fn_local_captures_at(v, 0)
+     }
+@@ -7937,10 +7936,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+                 d != v
+                     && d < self.vars.count()
+                     && !self.vars.is_argument(d)
+-                    && (matches!(self.vars.tp(d).base(), Type::Tuple(_))
+-                        || (matches!(self.vars.tp(d).base(), Type::Function(..))
+-                            && depth < 8
+-                            && self.fn_local_captures_at(d, depth + 1)))
++                    && (!matches!(self.vars.tp(d).base(), Type::Function(..))
++                        || (depth < 8 && self.fn_local_captures_at(d, depth + 1)))
+             }
+         })
+     }
+@@ -7952,9 +7949,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+         match p.unspan() {
+             Value::FnRef(_, clos_var, _) => *clos_var != u16::MAX,
+             Value::Var(v) => self.fn_local_captures(*v),
+-            // A fn read out of a struct field that can hold a closure is refused where it is
+-            // read unless it is called there (`@FR-L-FieldCall`), so it reaches no consumer
+-            // that asks this; one that only ever holds plain fns brings no record.
++            // `@FR-L-Escape` (@C116) — a fn read out of a struct field: its closure half is the
++            // null sentinel where the field holds a plain fn (four bytes, no closure record
++            // beside it), and a read of that record where the field can hold a capture.  The
++            // read is the field's layout, so it answers exactly, for `h.f` as for `get().f`.
++            Value::Block(bl) if bl.name == "fn_ref_field_base" => bl
++                .operators
++                .last()
++                .is_some_and(|r| self.fn_ref_source_captures(r)),
++            Value::Block(bl) if bl.name == "fn_ref_field_read" => {
++                let sentinel = self.data.def_nr("OpNullRefSentinel");
++                !matches!(bl.operators.get(1).map(Value::unspan),
++                    Some(Value::Call(d, a)) if *d == sentinel && a.is_empty())
++            }
+             Value::Call(d_nr, _) => matches!(
+                 self.data.def(*d_nr).returned(),
+                 Type::Function(_, _, deps, ..) if !deps.is_empty()

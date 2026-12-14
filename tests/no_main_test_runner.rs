@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Running a file with no `fn main()` invokes the auto fallback, which runs every
-// zero-param void user function (the #358 contract — see
+// Running a file with no `fn main()` invokes the auto fallback, which runs the
+// program's tests (`@FR-F-Test`, the same set on both backends: C23-D1) and, in a
+// file with no test, every zero-param user function (the #358 contract — see
 // `tests/arc_e_program_cache.rs`). It must:
-//   1. run a plain zero-param function (e.g. `helper()`), NOT only `test_*` — a
-//      name gate here would silently break #358, and
+//   1. run a plain zero-param function (e.g. `helper()`) in a file with no test —
+//      a name gate there would silently break #358, and
 //   2. never PANIC — in particular it must not collect a used library's
 //      `#native` zero-param host imports (e.g. graphics' `gl_swap_buffers`) and
 //      try to execute them, which hit a `def(u32::MAX)` "Unknown definition"
@@ -33,14 +34,14 @@ fn no_main_runs_zero_param_fns_and_never_panics() {
     let src = dir.join("t.loft");
     // A `#native` zero-param void fn (host-import shape, no body) that must be
     // SKIPPED (no crash), alongside two plain zero-param fns that must BOTH run
-    // (the #358 contract — the fallback is not `test_`-gated).
+    // (the #358 contract — a file with no test runs every zero-param function).
     fa::write(
         &src,
         "fn host_thing();\n\
          #native \"loft_test_host_thing\"\n\
          \n\
          fn helper() { print(\"HELPER_RAN\"); }\n\
-         fn test_ok() { print(\"TEST_RAN\"); }\n",
+         fn other() { print(\"TEST_RAN\"); }\n",
     )
     .expect("write source");
 
@@ -61,7 +62,7 @@ fn no_main_runs_zero_param_fns_and_never_panics() {
     // Both plain zero-param fns run — the fallback is name-agnostic (#358).
     assert!(
         stdout.contains("TEST_RAN") || stderr.contains("TEST_RAN"),
-        "the `test_ok` function did not run.\nstdout: {stdout}\nstderr: {stderr}"
+        "the `other` function did not run.\nstdout: {stdout}\nstderr: {stderr}"
     );
     assert!(
         stdout.contains("HELPER_RAN") || stderr.contains("HELPER_RAN"),

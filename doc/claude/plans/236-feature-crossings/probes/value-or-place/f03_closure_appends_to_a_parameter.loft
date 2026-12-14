@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 9).
+// A closure that appends to a vector parameter it captures: the caller's vector.
+// TODAY: 3 [1,7,7]
+fn f(v: vector<integer>) -> integer { c = fn() { v += [7]; }; c(); c(); len(v) }
+fn main() { a = [1]; r = f(a); println("{r} {a}"); }

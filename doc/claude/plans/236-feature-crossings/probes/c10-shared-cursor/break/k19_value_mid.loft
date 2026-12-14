@@ -1,4 +1,6 @@
-// EXPECT: 5:7 4:7 3: | c.n 2
+// EXPECT: 5:7 4:7 3 | c.n 2
+// TODAY, before R-FormatAppend keeps a hole that can leave the statement: 5:7 4:7 3: | c.n 2
+// (I-Break): the caller leaves the loop right after the call, so the `+=` around it never lands.
 struct Cd { n: integer }
 operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
 fn inner(c: Cd, x: integer) { if x == 3 { c#break; } }

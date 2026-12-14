@@ -7,6 +7,7 @@
 struct Node { val: integer, kids: vector<Node> }
 fn children(self: Node) -> vector<Node> { return self.kids; }
 
+#test
 fn test_tree_walk_visits_every_node_breadth_first() {
   root = Node { val: 1, kids: [Node { val: 2, kids: [Node { val: 4 }] }, Node { val: 3 }] };
   seen = "";

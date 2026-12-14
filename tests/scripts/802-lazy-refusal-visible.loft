@@ -35,6 +35,7 @@ struct RfPt { const x: integer, const y: integer, v: integer }
 struct RfRow { const id: integer, v: integer }
 struct RfBig { const id: integer, tags: vector<text> }
 
+#long "inherited"
 fn main() {
   base = env_variable("LOFT_PERSIST_TEST_PATH") ?? "";
   if base == "" { return }
@@ -156,7 +157,7 @@ fn main() {
   poison: hash<RfBig[id]> = [];
   println("direct_refused={store_load_key(poison, big_img, 7)}");
   clean: hash<RfRow[id]> = [];
-  store_bind_lazy(clean, hash_img);
+  _ = store_bind_lazy(clean, hash_img);
   c = clean[42];
   println("clean_hit={c.v} clean_quiet={store_lazy_error(clean) == ""}");
 

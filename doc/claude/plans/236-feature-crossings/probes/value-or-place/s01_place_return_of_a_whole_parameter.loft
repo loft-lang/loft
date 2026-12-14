@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § The other uses of the link).
+// A place-returning function that returns its plain parameter whole, assigned at the call: the
+// caller's record is replaced through a parameter with no `&`.
+// TODAY: 9
+struct Pos { x: integer }
+fn whole(p: Pos) -> &Pos { p }
+fn main() { a = Pos { x: 1 }; whole(a) = Pos { x: 9 }; println("{a.x}"); }

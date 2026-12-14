@@ -1,0 +1,28 @@
+// @PLN236 P4-D28 probe — a range over a `&` bound walks its value (`@FR-I-Range`, `@FR-I-For`); want.txt holds the hand values.
+enum C { Ra, Gr, Bl, Ye }
+fn s1(a: &integer) -> integer { a += 0; n = 0; for i in a..a + 2 { n += i; } n }
+fn s2(a: &integer) -> integer { a += 0; n = 0; for i in a..6 { n += i; } n }
+fn s3(a: &integer) -> integer { a += 0; n = 0; for i in a..=5 { n += i; } n }
+fn s4(a: &integer) -> integer { a += 0; n = 0; for i in rev(a..6) { n = n * 10 + i; } n }
+fn s5(a: &integer) -> integer { a += 0; n = 0; c = 0; for i in a.. { n += i; c += 1; if c == 2 { break; } } n }
+fn s6(a: &integer) -> integer { n = 0; for i in 4..a + 3 { a += 1; n += i; } n }
+fn s7(a: &integer) -> integer { n = 0; for i in 2..a { a -= 1; n += i; } n }
+fn s8(a: &u8) -> integer { a += 0; n = 0; for i in a..=a + 1 { n += i; } n }
+fn s9(a: &integer) -> text { a += 0; v = [for i in a..6 { i }]; "{v}" }
+fn s10(c: &character) -> text { c = 'x'; s = ""; for x in c..='z' { s += x; } s }
+fn s11(e: &C) -> text { e = Gr; s = ""; for x in e.. { s += "{x} "; } s }
+fn s12(a: &integer) -> integer { n = 0; for i in a..6 { a = 100; n += i; } n }
+fn main() {
+  k = 4; r1 = s1(k); println("s1 {r1} k={k}");
+  k = 4; r2 = s2(k); println("s2 {r2} k={k}");
+  k = 4; r3 = s3(k); println("s3 {r3} k={k}");
+  k = 4; r4 = s4(k); println("s4 {r4} k={k}");
+  k = 4; r5 = s5(k); println("s5 {r5} k={k}");
+  k = 4; r6 = s6(k); println("s6 {r6} k={k}");
+  k = 4; r7 = s7(k); println("s7 {r7} k={k}");
+  b: u8 = 4; r8 = s8(b); println("s8 {r8} b={b}");
+  k = 4; r9 = s9(k); println("s9 {r9} k={k}");
+  ch = 'x'; r10 = s10(ch); println("s10 {r10} ch={ch}");
+  e = Gr; r11 = s11(e); println("s11 {r11}e={e}");
+  k = 4; r12 = s12(k); println("s12 {r12} k={k}");
+}

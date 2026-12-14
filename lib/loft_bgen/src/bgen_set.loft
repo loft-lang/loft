@@ -42,6 +42,17 @@ fn free_stashed(g: bgen::Gen, v: integer, rb: binds::ReBind) {
   }
 }
 
+// `free_stashed_after_copy`: a copy arm (`R2c`, `R2d`) lands `v` in a store minted while the
+// stashed one is held, or leaves it null, and frees no source, so with no keep-witness the free
+// of the stash is plain (@PLN239 P3 S5).
+fn free_stashed_after_copy(g: bgen::Gen, v: integer, rb: binds::ReBind) {
+  if rb.entry_w == null && rb.buffer_w == null && env_variable("LOFT_NO_FRESH_STASH_FREE") == null {
+    bgen::add_op(g, "OpFreeRef");
+  } else {
+    free_stashed(g, v, rb);
+  }
+}
+
 // `State::generate_set_inner` for a local that holds a value and is no scalar and no text:
 // the displaced store released before the value (`pre`) or kept under it and released after
 // (`stash`), then the arm.
@@ -71,7 +82,7 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
   if rb.arm == "R2c" {
     bgen::var_copy(g, v, rb.src, rb.rec);
     if stash {
-      free_stashed(g, v, rb);
+      free_stashed_after_copy(g, v, rb);
     }
     return;
   }
@@ -100,7 +111,7 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
   if rb.arm == "R2d" {
     bgen::elem_copy(g, v, value, rb.rec, binds::value_can_exit(value) || rb.reads_v);
     if stash {
-      free_stashed(g, v, rb);
+      free_stashed_after_copy(g, v, rb);
     }
     return;
   }
@@ -109,7 +120,10 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
     return;
   }
   set_var(g, v, value);
-  if stash {
+  if stash && binds::stash_distinct(g.b, g.ops, g.d, v, value, rb) {
+    // The value cannot name the stashed store (`binds::stash_distinct`): no test.
+    bgen::add_op(g, "OpFreeRef");
+  } else if stash {
     free_stashed(g, v, rb);
   }
 }
@@ -144,7 +158,7 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
   if function {
     before = g.position;
     if null_value {
-      bgen::generate(g, value, false);
+      _ = bgen::generate(g, value, false);
     } else {
       bgen::fn_ref_value(g, value);
     }
@@ -179,7 +193,7 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
     return;
   }
   before = g.position;
-  bgen::generate(g, value, false);
+  _ = bgen::generate(g, value, false);
   if g.position == before && null_value {
     bgen::push_sentinel(g);
   }
@@ -188,6 +202,7 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
 
 // `set_var` for a link: the value written through the reference its slot holds — unless the
 // set re-points it (`@FR-B-Ref-Repoint`), when the reference goes into the slot itself.
+#long "inherited"
 fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
   f = g.b.data.definitions[g.d]!.variables;
   var = f.variables[v]!;
@@ -214,7 +229,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     _ => false,
   };
   if repoints {
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
     bgen::init_slot(g, v, "OpPutRef");
     return;
   }
@@ -235,7 +250,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
       return;
     }
     bgen::init_slot(g, v, "OpClearStackText");
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
     bgen::init_slot(g, v, "OpAppendStackText");
     return;
   }
@@ -290,7 +305,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     src = binds::slot_self_step(g.b, value, v);
     if src != null {
       bgen::init_slot(g, v, "OpVarRef");
-      bgen::generate(g, src!, false);
+      _ = bgen::generate(g, src!, false);
       bgen::add_op(g, "OpMoveSlotRef");
       bgen::put_u16(g.o, g.b.data.definitions[slot_def!]!.known_type);
       // A tagged link's record and payload position (`@C182`, C18 step 5b); this port lays every
@@ -301,7 +316,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     }
   }
   bgen::init_slot(g, v, "OpVarRef");
-  bgen::generate(g, value, false);
+  _ = bgen::generate(g, value, false);
   if slot_def != null {
     bgen::add_op(g, "OpSetSlotRef");
     bgen::put_u16(g.o, g.b.data.definitions[slot_def!]!.known_type | if owned_writeback { 32768 } else { 0 });
@@ -352,7 +367,7 @@ fn call_copy(g: bgen::Gen, v: integer, value: ir::Node, rb: binds::ReBind, stash
     prot_stash = g.position;
     bgen::init_slot(g, v, "OpVarRef");
   }
-  bgen::generate(g, value, false);
+  _ = bgen::generate(g, value, false);
   if rb.fresh {
     bgen::init_slot(g, v, "OpInitRef");
   }

@@ -4,7 +4,7 @@
 //! @PLN139 stage A — the drop cascade's one query, landed INERT.
 //!
 //! [`Data::owns_droppable`] answers *"does the death of a value of this type mean any work
-//! at all"*: the type declares `OpDrop` itself, or it transitively OWNS a member that does.
+//! at all"*: the type declares `operator drop` itself, or it transitively OWNS a member that does.
 //! It is deliberately a different fact from `drop_hook_nr`, which answers only *"does this
 //! type run code of its own"* — a wrapper with no hook around a type that has one answers
 //! `false` there and `true` here, and that combination IS loft#849.
@@ -49,7 +49,7 @@ fn owns(data: &Data, type_name: &str) -> bool {
 /// differs from its twin in exactly one axis.
 const PRELUDE: &str = "
 struct H { id: integer }
-fn OpDrop(self: H) { if self.id != 0 { } }
+operator drop(self: H) { if self.id != 0 { } }
 struct P { id: integer }
 ";
 
@@ -172,7 +172,7 @@ fn main() {{ }}"
 
 #[test]
 fn a_plain_program_answers_false_everywhere() {
-    // The inertness anchor: a program with no `OpDrop` at all must answer `false` for every
+    // The inertness anchor: a program with no `operator drop` at all must answer `false` for every
     // one of its types, so stage B's cascade cannot fire where nothing asked for it.
     let data = parse(
         "struct Leaf { n: integer }

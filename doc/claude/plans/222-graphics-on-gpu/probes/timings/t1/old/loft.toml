@@ -1,0 +1,6 @@
+[package]
+name = "t1old"
+version = "0.0.1"
+loft = ">=0.8"
+[dependencies]
+graphics = "=0.13.3"

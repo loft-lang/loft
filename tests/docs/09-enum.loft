@@ -86,6 +86,7 @@ fn opposite(self: Direction) -> Direction {
   }
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // Plain enum values are ordered by declaration position.
   // North comes first (smallest), West comes last (greatest).

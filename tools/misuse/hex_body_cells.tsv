@@ -1,0 +1,27 @@
+cell	function	rung	answer	report	why
+ctl_joint_new	joint_new	ok	false 0.25 true	-	the right call: 0.4 does not fit a joint of -0.25 to 0.25, and the offer of 0.25 does
+joint_new_limits_swapped	joint_new	5	false 0.25 false	-	low and high limit the wrong way round: no value fits, and the offer made for 0.0 is 0.25, which does not fit either
+ctl_pose_of	pose_of	ok	0.707 0.707	-	the right call: an eighth of a turn
+pose_of_given_radians	pose_of	5	0.221 -0.975	-	pi / 4 radians given as turns is 0.785 of a turn: the point is posed at 283 degrees where 45 was meant
+ctl_wheel_value	wheel_value	ok	0.955	-	the right call: 3 units of travel on a wheel of radius 0.5
+wheel_value_travel_radius_swapped	wheel_value	5	0.027	-	travel and radius the wrong way round answer the turns of another wheel
+wheel_value_radius_zero	wheel_value	5	0	-	a wheel of radius 0 answers 0 turns, as a wheel that has not moved does
+ctl_wheel_skid	wheel_skid	ok	true	-	the right call: a value made by `wheel_value` does not skid
+wheel_skid_in_the_order_of_wheel_value	wheel_skid	5	false 8.470	-	`wheel_skid` takes (radius, value, travel) and `wheel_value` (travel, radius, slip): given in that order a true roll answers a skid of 8.47
+ctl_rig_world_seg	rig_world_seg	ok	true 1.414 1.414 1.414 2.414	-	the right call: the forearm with both joints an eighth of a turn
+rig_world_seg_values_too_few	rig_world_seg	5	1.414 1.414 2.121 2.121	-	one value for two joints: the second is posed at 0, as a straight elbow is
+rig_world_seg_bone_past_the_last	rig_world_seg	5	0.000 0.000 0.000 0.000	-	a bone that is not in the rig answers a segment of no length at the origin, as a root bone of length 0 does
+rig_world_seg_value_past_the_limit	rig_world_seg	5	1.414 1.414 0.414 1.414	-	a joint value of 0.375 past its limit of 0.25 is posed as given
+rig_world_seg_parent_absent	rig_world_seg	5	2.000 0.000 2.707 0.707	-	a bone whose parent is not in the rig, which `rig_admissible` refuses, is posed as hanging from an unturned bone at the origin
+rig_world_seg_of_a_spatial_rig	rig_world_seg	5	true 1.414 1.414 1.414 2.414	-	a forearm hinged about +y in an admissible rig answers the same segment as one hinged about +z; documented
+rig_bone_limits_swapped	rig_bone	4	false	-	low and high limit the wrong way round: `rig_admissible` answers false
+ctl_rig_bone3	rig_bone3	ok	true 2.707 0.707 0.000	-	the right call: the tip of a forearm at (2, 0, 0) hinged about +z
+rig_bone3_offset_axis_swapped	rig_bone3	5	true 1.000 0.000 1.000	-	offset and axis the wrong way round: an admissible rig whose forearm sits at (0, 0, 1) and turns about +x
+ctl_rig_text	rig_read	ok	2	-	the right calls: written and read back
+rig_read_of_a_name_with_a_space	rig_read	4	0	-	the text `rig_write` made of a name of two words is refused: a rig of no bones
+ctl_bone_obb	bone_obb	ok	true	-	the right call: the middle of the bone is in its box
+bone_obb_negative_width	bone_obb	5	false	-	a negative half-width answers a box that holds no point, not the middle of its own bone
+ctl_bone_shape_has	bone_shape_has	ok	true	-	the right call: a point 0.1 from the bone is within 0.5
+bone_shape_has_width_given_last	bone_shape_has	5	false	-	the width given after the point, `(px, py, w)`: another point against another width answers false
+ctl_seg_dist	seg_dist	ok	3	-	the right call
+seg_dist_xs_then_ys	seg_dist	5	2	-	both x and then both y, `(x0, x1, y0, y1)`: the distance to another segment

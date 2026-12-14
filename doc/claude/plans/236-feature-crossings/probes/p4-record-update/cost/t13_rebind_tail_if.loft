@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a rebind costs when its callee answers the parameter on one arm and an update of it on the other (p4-record-update.md § U4, `s02`).
+// Timing: the tail-if spelling, the `return` per arm spelling and the early-return spelling over a state that holds 10,000 integers, 8,000 steps each.  The line before the last is the three times in ms.
+// EXPECT: 4000 4000 4000
+struct State { tick: integer, log: vector<integer> }
+fn tail_if(s: State, c: boolean) -> State { if c { s } else { State { tick: s.tick + 1, ..s } } }
+fn per_arm(s: State, c: boolean) -> State { if c { return s; } else { return State { tick: s.tick + 1, ..s }; } }
+fn early(s: State, c: boolean) -> State { if c { return s; } State { tick: s.tick + 1, ..s } }
+fn big() -> State { s = State { tick: 0, log: [] }; for i in 0..10000 { s.log += [i]; } s }
+fn main() {
+  a = big(); b = big(); c = big();
+  t0 = ticks();
+  for k in 0..8000 { a = tail_if(a, k % 2 == 0); }
+  t1 = ticks();
+  for k in 0..8000 { b = per_arm(b, k % 2 == 0); }
+  t2 = ticks();
+  for k in 0..8000 { c = early(c, k % 2 == 0); }
+  t3 = ticks();
+  println("tail if {(t1 - t0) / 1000}  per arm {(t2 - t1) / 1000}  early {(t3 - t2) / 1000}");
+  println("{a.tick} {b.tick} {c.tick}");
+}

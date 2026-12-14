@@ -27,6 +27,7 @@ struct Wrap<T> { g: Grid<T>, tag: text }
 fn first_of<T>(g: Grid<T>) -> T? { g.cells[0] }
 fn wrap<T>(g: Grid<T>) -> Wrap<T> { Wrap { g: g, tag: "w" } }
 
+#test
 fn test_a_consumer_instantiates_at_its_own_type() {
   g = grid([1, 2, 3, 4], 2);
   m = Grid { cells: [Mine { n: 5 }], w: 1 };
@@ -37,6 +38,7 @@ fn test_a_consumer_instantiates_at_its_own_type() {
   assert(q.at(5) == 6 && q.height() == 3, "{q.at(5)}");
 }
 
+#test
 fn test_a_librarys_generic_enum() {
   v: vector<Slot<integer>> = [Full { v: 1 }, Hole, Full { v: 3 }];
   c: Slot<Mine> = Full { v: Mine { n: 7 } };
@@ -44,12 +46,14 @@ fn test_a_librarys_generic_enum() {
   assert(full_count(v) == 2 && a == 7, "{full_count(v)} {a}");
 }
 
+#test
 fn test_a_librarys_field_check_and_default() {
   a = tally("x", 3);
   b = Tally { v: Mine { n: 2 }, n: 7 };
   assert(a.n == 3 && a.m == 4 && b.n == 7 && b.m == 8, "{a.m} {b.m}");
 }
 
+#test
 fn test_a_librarys_self_reference_and_two_variables() {
   n = Node { v: 1, next: Node { v: 2, next: Node { v: 3, next: null } } };
   m = Node { v: Mine { n: 4 }, next: null };
@@ -59,6 +63,7 @@ fn test_a_librarys_self_reference_and_two_variables() {
   assert(p.k == "a" && p.v == 1 && q.k.n == 5 && q.v == "t", "{p.k} {q.v}");
 }
 
+#test
 fn test_the_consumers_generics_take_the_librarys() {
   m = grid([Mine { n: 9 }], 1);
   t = Grid { cells: ["b"], w: 1 };

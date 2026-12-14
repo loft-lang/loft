@@ -5,6 +5,7 @@
 
 use bgen_natives;
 
+#test
 fn test_bgen_dest_natives_and_opcode_width() {
   assert(bgen_natives::text_dest_native("t_4text_replace"), "replace writes into dest");
   assert(!bgen_natives::text_dest_native("n_panic"), "n_panic is not a text dest native");

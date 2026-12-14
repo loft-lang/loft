@@ -74,6 +74,7 @@ fn span(self: Pt) -> integer {
   d * 2
 }
 
+#test
 fn test_a_block_in_a_test_body() {
   n = 3;
   parallel { check(n, 3); }
@@ -82,6 +83,7 @@ fn test_a_block_in_a_test_body() {
   assert(len(v) == 3, "len {len(v)}");
 }
 
+#test
 fn test_a_void_function_with_a_parameter() {
   void_with_param(7);
   v: vector<integer> = [];
@@ -89,29 +91,35 @@ fn test_a_void_function_with_a_parameter() {
   assert(v[2] == 4, "v[2] = {v[2]}");
 }
 
+#test
 fn test_a_function_returning_a_value_with_two_arms() {
   assert(returns_value(9) == 19, "returns_value(9) = {returns_value(9)}");
 }
 
+#test
 fn test_a_function_without_parameters() {
   assert(no_params() == 15, "no_params() = {no_params()}");
 }
 
+#test
 fn test_two_calls_deep() {
   // inner_block(5, 6) = 11, times 10
   assert(outer_call(5) == 110, "outer_call(5) = {outer_call(5)}");
 }
 
+#test
 fn test_a_text_parameter() {
   r = with_text("ab");
   assert(r == "<ab>!", "with_text = {r}");
 }
 
+#test
 fn test_a_method() {
   p = Pt { x: 3, y: 7 };
   assert(p.span() == 8, "span = {p.span()}");
 }
 
+#test
 fn test_a_lambda() {
   f = fn(x: integer) -> integer {
     m = x + 1;
@@ -121,6 +129,7 @@ fn test_a_lambda() {
   assert(f(5) == 12, "f(5) = {f(5)}");
 }
 
+#test
 fn test_a_loop_that_joins_several_times() {
   // four calls of no_params(), each 15 after its own join
   total = 0;

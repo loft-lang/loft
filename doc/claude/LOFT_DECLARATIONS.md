@@ -188,10 +188,11 @@ operand must be **addressable** (a variable, struct field, or vector element —
 | `a = &b` | ✅ | `&b` as the whole assignment RHS — bind a reference to `b`. |
 | `a: &T = b` | ✅ | the declared type says reference; `b` is the referent. |
 | `fn f(s: S) -> &T` | ✅ | the return type says place; the body returns a place in one parameter `s` (`@FR-B-RefType-Return`). |
-| `a = &first(s)` where `first` is `-> &T` | ✅ | `first(s)` is an addressable place in `s`. |
+| `a = &first(s)` where `first` is `-> &T` | ✅ | The call answers an addressable place in `s`. |
 | `a = &(1 + 2)`, `a = &f()` (`f` is `-> T`) | ❌ error | operand is a temporary, not addressable. |
 | `f(&x)`, `&x + 1`, `[&a]`, `return &x` | ❌ error | `&` used as a general operator / sub-expression. |
 | `f(x)` where the param is `&T` | ✅ | the reference comes from the parameter's TYPE — call without `&`. |
+| `f(1)`, `f("lit")`, `f(g())`, `f(C)` (`C` a constant), `f(g().field)` where the param is `&T` | ❌ error | the argument is a temporary or a constant, not a place of the caller — a `&text` one included; assign it to a variable first (`@FR-F-ParamRef`). |
 | `&a = 4` (`&` on the assignment TARGET) | ❌ error | `&` is a bind-site marker, not an lvalue. |
 
 So a `&` parameter is called by passing the variable directly (`f(x)`), a `&` return writes the
@@ -255,14 +256,20 @@ declared value. Its elements are built from their fields, so they must be
 A field value may be computed from things already known at compile time, and is folded
 before the element is built: `[BASE + 1, BASE * 2]`, `[-5]`, `["a" + "b"]` all work.
 
-Three limits on what an initialiser may be, each rejected with the working idiom named:
-a **struct-valued** constant (`P = Point { … }`), because a record cannot be
-materialised at each use site; a vector constant whose element holds a **nested
-record** — an inner collection, or a struct/enum field (`NEST = [[7], [8]]`,
-`WS = [W { v: [2, 3] }]`) — because that data lives in a store of its own that no
-field write describes; and a vector constant with an element value that is only known
-at **run time** (`[seven(), 42]`), because there is nothing to pre-build. Wrap any of
-them in a zero-argument function.
+A **struct** constant (`ORIGIN = Point { x: 0, y: 0 }`, a `value struct` too) is built
+the same way, as the one element of a constant vector.  A read such as `ORIGIN.x` reads
+it in place.  Binding it to a local, handing it to a function that writes its parameter,
+returning it or storing it in a field makes a **copy**, so `ORIGIN` keeps its declared
+value (`p = ORIGIN; p.x = 5` leaves `ORIGIN.x` at 0).  Its fields follow the element
+rules below.
+
+Two limits on what an initialiser may be, each rejected with the working idiom named:
+an element, or a struct constant, that holds a **nested record** — an inner collection,
+or a struct/enum field (`NEST = [[7], [8]]`, `WS = [W { v: [2, 3] }]`,
+`L = Line { a: Point { … }, b: 5 }`) — because that data lives in a store of its own that
+no field write describes; and a value that is only known at **run time** (`[seven(), 42]`,
+`Point { x: seven(), y: 1 }`), because there is nothing to pre-build. Wrap either in a
+zero-argument function.
 
 Text initialisers such as `A = "x" + "y";` and `A = "p{1 + 1}q";` are fine. An
 all-literal one is folded to a single literal, so it is not rebuilt per use.
@@ -532,6 +539,69 @@ A function may be called above the line that declares it, and its position chang
 program can observe: the values, and the order release hooks run, are those of the caller's own
 locals (@C168; guard `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`).
 The numbers the compiler gives definitions and hidden stores do follow the position.
+
+## Deviation markers (`#recursive`, `#ends`, …)
+
+A routine or a loop that departs from the coding standard on purpose says so, with its reason,
+on the line above it (`@FR-F-Mark`, @C199).  The markers change no answer, except a `#bound` a
+loop runs past and a `#decreases` measure that does not fall.  A shipped build (`--ship`) checks
+none of them and pays nothing for them (@C202).
+
+<!-- from tests/reference/deviation-markers.loft -->
+```loft
+#recursive "depth: n, one less on every call"
+fn count_down(n: integer) -> integer {
+  if n <= 0 { 0 } else { count_down(n - 1) + 1 }
+}
+
+fn drain(work: vector<integer>) -> integer {
+  done = 0;
+  #bound len(work)
+  while done < len(work) { done += 1; }
+  done
+}
+```
+
+| Marker | Above | Says |
+|---|---|---|
+| `#recursive "<what bounds the depth>"` | a function | it may call itself, directly or through others |
+| `#recursive unbounded "<why>"` | a function | the same, and nothing bounds the depth |
+| `#long "<why>"` | a function | it is over 100 lines on purpose |
+| `#unmeasured "<why>"` | a function | it is outside the measured set on purpose |
+| `#allocates "<what keeps that safe>"` | a function | it reaches the heap once warm, and was measured to |
+| `#ends "<what ends it>"` | a `for` or `while` | why a loop with no end of its own terminates |
+| `#decreases <expression>` | a `for` or `while` | a measure that is at least 0 and falls every round, checked |
+| `#bound <expression>` | a `for` or `while` | at most that many rounds, checked |
+| `#endless "<why>"` | a `for` or `while` | it runs until something outside stops it |
+
+A function's markers stand before or after `pub` and on either side of `#test`.  A marker with
+no text, a function's marker above anything but a function and a loop's above anything but a
+`for` or `while` are refused.  A function over 100 lines, from its `fn` line to its `}`, that
+does not say `#long` is warned, and so is a `#long` on one within the bar (`@FR-F-Long`); a
+package is measured once its `loft` floor is a loft that reads the marker.
+
+A loop with no end of its own — a `while`, a `for` over an open range (`0..`), over the
+program's own generator or over a type with its own `operator next` — that carries none of
+`#decreases`, `#ends`, `#bound`, `#endless` is warned (`@FR-F-Ends`).  A `for` over a closed
+range or a collection ends of its own and needs nothing, and so does a `while` that steps one
+integer counter toward a fixed bound by a constant every round, the bound a literal or a
+variable the body never writes (`@FR-F-Counted`, @C203): `while i < 10 { …; i += 1; }`.  A
+`continue` in the body, or a step inside a branch, defeats that proof.  A marker over a loop
+that ends of its own is warned stale.
+
+`#decreases e` is a progress assertion (`@FR-F-Decreases`, @C203).  `e`, an integer, is read
+where each round starts; below 0, or not below its value the round before, the round fails as
+`assert(false, …)` does, at the loop's line.  It proves the loop ends, where `#ends` only says
+why: `#decreases len(v) - i` above `while i < len(v)`.  A loop's invariant is an `assert` that
+starts its body, checked every round.
+
+`#bound e` is checked (`@FR-F-Bound`).  `e`, an integer, is read once, before the loop, and
+every time the body is entered counts a round.  The round past `e` fails as
+`assert(false, …)` does, at the loop's line: a development run stops with *"this loop ran past
+its `#bound`"*, and `--production` logs it and goes on.  A `--ship` build has no check.
+Guards: `loft-suite/rules/calls/F-Mark/`, `…/F-Long/`, `…/F-Ends/`, `…/F-Bound/`,
+`…/F-Decreases/`, `…/F-Counted/`.  The standard itself:
+[plans/244 coding-standard.md](plans/244-steady-state-allocation-reuse/coding-standard.md).
 
 ## External function annotations (`#rust`, `#iterator`)
 

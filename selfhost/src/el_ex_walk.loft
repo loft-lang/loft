@@ -48,6 +48,7 @@ pub fn after_call_paren(e: el::El, from: integer) -> ir::Position {
   i = from;
   depth = 0;
   started = false;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     if e.p.src[i] is LParen {
       depth += 1;
@@ -195,6 +196,7 @@ fn scalar_data_type(t: ir::TypeT) -> boolean {
 pub fn type_may_hold(e: el::El, from: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
   seen: vector<integer> = [];
   work: vector<ir::TypeT> = [from];
+  #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
   while len(work) > 0 {
     cur = work[len(work) - 1]!;
     work = work[..-1];
@@ -349,7 +351,7 @@ fn disturbance_walk(e: el::El, vars: el_vars::Vars, node: ir::Node, concrete: bo
 fn mint_loop_step_var(vars: el_vars::Vars, for_var: integer, pos: ir::Position) -> integer {
   tp = el_vars::tp(vars, for_var);
   name = "__cur_{el_vars::name_of(vars, for_var)}#@{pos.line}:{pos.pos}";
-  step = el_vars::add_variable(vars, name, tp);
+  step = el_vars::add_variable(vars, name, tp, el_vars::Made);
   el_vars::set_defined(vars, step);
   el_vars::set_skip_free(vars, step, "apply_loop_item_split");
   if !vars.loop_vars.contains(step) {
@@ -462,7 +464,7 @@ pub fn resume_by_key_step(
   ops += [keys, ir::NdInt { n: len(f_nrs) }];
   for fnr in f_nrs {
     ktp = tps[fnr#index]!;
-    v = el_vars::add_variable(vars, "{base}#at{fnr#index}@{pos.line}:{pos.pos}", ktp);
+    v = el_vars::add_variable(vars, "{base}#at{fnr#index}@{pos.line}:{pos.pos}", ktp, el_vars::Made);
     el_vars::set_defined(vars, v);
     init = el_convert::null_of(e, el_types::base(ktp)) ?? ir::NdNull;
     setup += [el_ir::v_set(v, init)];
@@ -535,7 +537,7 @@ pub fn resume_range(
       return plain;
     }
     ftp = el::def(e, el_d).attributes[fa]!.typedef[0]!;
-    v = el_vars::add_variable(vars, "{base}#end{i}@{pos.line}:{pos.pos}", ftp);
+    v = el_vars::add_variable(vars, "{base}#end{i}@{pos.line}:{pos.pos}", ftp, el_vars::Made);
     el_vars::set_defined(vars, v);
     setup += [el_ir::v_set(v, new_args[end_from + i]!)];
     new_args[end_from + i] = ir::NdVar { n: v };
@@ -625,6 +627,7 @@ pub fn prepend_to_filter(fc: ir::Node, reads: vector<ir::Node>) -> ir::Node {
 // `Parser::item_absent`: the loop-end absence test for variable `lv` of type `tp`.
 pub fn item_absent_node(e: el::El, lv: integer, tp: ir::TypeT) -> ir::Node {
   cur = tp;
+  #ends "cur loses one TyRefVar wrapper per round, and a type is a finite tree"
   while cur is TyRefVar {
     cur = match cur { TyRefVar { inner } => inner, _ => ir::TyVoid };
   }

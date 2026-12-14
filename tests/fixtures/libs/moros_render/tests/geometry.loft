@@ -1,6 +1,7 @@
 // Tests for moros_render hex geometry generation.
 use moros_render::*;
 
+#test
 fn test_hex_to_world_origin() {
   w = hex_to_world(0, 0, 0);
   assert(w.x == 0.0, "origin x {w.x}");
@@ -8,12 +9,14 @@ fn test_hex_to_world_origin() {
   assert(w.z == 0.0, "origin z {w.z}");
 }
 
+#test
 fn test_hex_to_world_q1() {
   w = hex_to_world(1, 0, 0);
   assert(w.x == HEX_WIDTH, "q=1 x");
   assert(w.z == 0.0, "q=1 z");
 }
 
+#test
 fn test_hex_to_world_r1() {
   w = hex_to_world(0, 1, 0);
   // Odd row offset: x = hex_width / 2
@@ -21,11 +24,13 @@ fn test_hex_to_world_r1() {
   assert(w.z == HEX_ROW_HEIGHT, "r=1 z");
 }
 
+#test
 fn test_hex_to_world_height() {
   w = hex_to_world(0, 0, 10);
   assert(w.y == 10.0 * HEIGHT_SCALE, "height 10 y");
 }
 
+#test
 fn test_dev_art_color_grass() {
   c = dev_art_color(0);
   assert(color_r(c) == 128, "grass r");
@@ -33,11 +38,13 @@ fn test_dev_art_color_grass() {
   assert(color_b(c) == 80, "grass b");
 }
 
+#test
 fn test_dev_art_color_default() {
   c = dev_art_color(999);   // unmapped → light grey
   assert(color_r(c) == 200, "default r");
 }
 
+#test
 fn test_emit_hex_surface_vertex_count() {
   m = mesh("test");
   emit_hex_surface(m, 0, 0, 0);
@@ -45,6 +52,7 @@ fn test_emit_hex_surface_vertex_count() {
   assert(len(m.triangles) == 6, "6 triangles (hex fan)");
 }
 
+#test
 fn test_emit_hex_surface_centre_position() {
   m = mesh("test");
   emit_hex_surface(m, 3, 2, 5);
@@ -55,6 +63,7 @@ fn test_emit_hex_surface_centre_position() {
   assert(centre.z == expected.z, "centre z");
 }
 
+#test
 fn test_emit_hex_surface_normal_up() {
   m = mesh("test");
   emit_hex_surface(m, 0, 0, 0);
@@ -64,6 +73,7 @@ fn test_emit_hex_surface_normal_up() {
   }
 }
 
+#test
 fn test_emit_wall_quad() {
   m = mesh("wall");
   c1 = vec3(0.0, 0.0, 0.0);
@@ -77,6 +87,7 @@ fn test_emit_wall_quad() {
   assert(tr.y == 2.0, "top-right y");
 }
 
+#test
 fn test_emit_slope_face() {
   m = mesh("slope");
   c1 = vec3(0.0, 0.0, 0.0);
@@ -87,6 +98,7 @@ fn test_emit_slope_face() {
   assert(m.vertices[3].pos.y == 3.0, "high-left y");
 }
 
+#test
 fn test_hex_corner_world() {
   // Corner 0 (top) should be at centre + (0, 1)
   c = hex_corner_world(0, 0, 0, 0);
@@ -95,12 +107,14 @@ fn test_hex_corner_world() {
   assert(c.y == 0.0, "corner0 y");
 }
 
+#test
 fn test_build_hex_meshes_empty_map() {
   map = map_empty();
   meshes = build_hex_meshes(map);
   assert(len(meshes) == 0, "empty map → no meshes");
 }
 
+#test
 fn test_build_hex_meshes_painted_map() {
   map = map_empty();
   map_paint_material(map, 0, 0, 0, 1);
@@ -113,6 +127,7 @@ fn test_build_hex_meshes_painted_map() {
   assert(total_t > 0, "has triangles");
 }
 
+#test
 fn test_build_hex_meshes_with_walls() {
   map = map_empty();
   map_set_wall(map, 0, 0, 0, 0, 1);   // N wall on hex (0,0)
@@ -131,6 +146,7 @@ fn test_build_hex_meshes_with_walls() {
 
 // ── Cylinder post tests (Phase 6a.8) ──────────────────────────────
 
+#test
 fn test_emit_cylinder_post_vertex_count() {
   cp_mesh = mesh("cp_count");
   // 8-segment cylinder: 8 × 4 = 32 verts, 8 × 2 = 16 tris.
@@ -139,6 +155,7 @@ fn test_emit_cylinder_post_vertex_count() {
   assert(len(cp_mesh.triangles) == 16, "expected 16 tris, got {len(cp_mesh.triangles)}");
 }
 
+#test
 fn test_emit_cylinder_post_radial_normals() {
   cp_mesh = mesh("cp_n");
   // 4 segments: normals should be at 0°, 90°, 180°, 270° + the same
@@ -150,12 +167,14 @@ fn test_emit_cylinder_post_radial_normals() {
   }
 }
 
+#test
 fn test_emit_cylinder_post_too_few_segments() {
   cp_mesh = mesh("cp_few");
   emit_cylinder_post(cp_mesh, vec3(0.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), 1.0, 2);
   assert(len(cp_mesh.vertices) == 0, "< 3 segs → no geometry");
 }
 
+#test
 fn test_emit_cylinder_post_zero_radius() {
   cp_mesh = mesh("cp_zr");
   emit_cylinder_post(cp_mesh, vec3(0.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), 0.0, 8);
@@ -164,22 +183,26 @@ fn test_emit_cylinder_post_zero_radius() {
 
 // ── Linear stair tests (MO.8a) ────────────────────────────────────
 
+#test
 fn test_stair_step_count_basic() {
   // 2.0 world-units of climb at HEIGHT_SCALE=0.25 → 8 steps.
   assert(stair_step_count(0.0, 2.0) == 8, "2.0 climb = 8 steps");
 }
 
+#test
 fn test_stair_step_count_minimum() {
   // Zero climb still yields a 1-step minimum (keeps downstream
   // arithmetic safe against divide-by-zero).
   assert(stair_step_count(0.0, 0.0) == 1, "0 climb = 1 step (min)");
 }
 
+#test
 fn test_stair_step_count_descending() {
   // Descending stair counts the same as ascending — sign is dropped.
   assert(stair_step_count(5.0, 3.0) == 8, "descend 2.0 = 8 steps");
 }
 
+#test
 fn test_emit_linear_stair_vertex_and_triangle_count() {
   ls_mesh = mesh("ls_count");
   ls_lo = vec3(0.0, 0.0, 0.0);
@@ -191,6 +214,7 @@ fn test_emit_linear_stair_vertex_and_triangle_count() {
   assert(len(ls_mesh.triangles) == 16, "expected 16 tris, got {len(ls_mesh.triangles)}");
 }
 
+#test
 fn test_emit_linear_stair_step_heights() {
   ls_mesh = mesh("ls_heights");
   // 2 steps × 1.0 rise each → 2.0 total climb.
@@ -204,6 +228,7 @@ fn test_emit_linear_stair_step_heights() {
   assert(ls_mesh.vertices[12].pos.y == 2.0, "second tread y = 2.0");
 }
 
+#test
 fn test_emit_linear_stair_zero_horizontal() {
   // Degenerate: no horizontal travel → no geometry emitted.
   ls_mesh = mesh("ls_zero_h");
@@ -211,6 +236,7 @@ fn test_emit_linear_stair_zero_horizontal() {
   assert(len(ls_mesh.vertices) == 0, "zero horizontal → no verts");
 }
 
+#test
 fn test_emit_linear_stair_zero_steps() {
   // Non-positive step count is a no-op.
   ls_mesh = mesh("ls_zero_s");
@@ -220,6 +246,7 @@ fn test_emit_linear_stair_zero_steps() {
 
 // ── Spiral stair tests (MO.8b) ────────────────────────────────────
 
+#test
 fn test_emit_spiral_stair_vertex_and_triangle_count() {
   ss_mesh = mesh("ss_count");
   // 12 steps × 30° = 360° (one full revolution).
@@ -228,6 +255,7 @@ fn test_emit_spiral_stair_vertex_and_triangle_count() {
   assert(len(ss_mesh.triangles) == 24, "expected 24 tris, got {len(ss_mesh.triangles)}");
 }
 
+#test
 fn test_emit_spiral_stair_rise() {
   ss_mesh = mesh("ss_rise");
   // 4 steps of 0.5 rise each → final tread at y = 2.0.
@@ -239,12 +267,14 @@ fn test_emit_spiral_stair_rise() {
   assert(ss_mesh.vertices[12].pos.y == 2.0, "step 3 tread y = 2.0");
 }
 
+#test
 fn test_emit_spiral_stair_zero_steps() {
   ss_mesh = mesh("ss_zs");
   emit_spiral_stair(ss_mesh, vec3(0.0, 0.0, 0.0), 0.5, 1.0, 0.25, 0, 30.0);
   assert(len(ss_mesh.vertices) == 0, "0 steps → no geometry");
 }
 
+#test
 fn test_emit_spiral_stair_degenerate_radii() {
   ss_mesh = mesh("ss_dr");
   // inner_r == outer_r is treated as degenerate.
@@ -252,6 +282,7 @@ fn test_emit_spiral_stair_degenerate_radii() {
   assert(len(ss_mesh.vertices) == 0, "inner_r == outer_r → no geometry");
 }
 
+#test
 fn test_emit_spiral_stair_normals_up() {
   ss_mesh = mesh("ss_n");
   emit_spiral_stair(ss_mesh, vec3(0.0, 0.0, 0.0), 0.5, 1.0, 0.25, 4, 90.0);
@@ -263,6 +294,7 @@ fn test_emit_spiral_stair_normals_up() {
 
 // ── Grand arc stair tests (Phase 6a.11) ───────────────────────────
 
+#test
 fn test_emit_grand_arc_stair_vertex_count() {
   ga_mesh = mesh("ga_count");
   // 6 steps × 15° = 90° arc, arc_radius=5, width=1.
@@ -271,6 +303,7 @@ fn test_emit_grand_arc_stair_vertex_count() {
   assert(len(ga_mesh.triangles) == 12, "6 × 2 = 12 tris");
 }
 
+#test
 fn test_emit_grand_arc_stair_start_angle() {
   ga_mesh = mesh("ga_start");
   // Single step at 45° start, 10 unit arc radius, 1 unit width.
@@ -280,12 +313,14 @@ fn test_emit_grand_arc_stair_start_angle() {
   assert(ga_mesh.vertices[0].pos.z > 6.0, "i_front z > 6");
 }
 
+#test
 fn test_emit_grand_arc_stair_zero_steps() {
   ga_mesh = mesh("ga_zs");
   emit_grand_arc_stair(ga_mesh, vec3(0.0, 0.0, 0.0), 5.0, 1.0, 0.25, 0, 0.0, 15.0);
   assert(len(ga_mesh.vertices) == 0, "zero steps → no geometry");
 }
 
+#test
 fn test_emit_grand_arc_stair_narrow_arc() {
   // arc_radius < stair_width/2 → negative inner radius → no-op.
   ga_mesh = mesh("ga_narrow");
@@ -293,6 +328,7 @@ fn test_emit_grand_arc_stair_narrow_arc() {
   assert(len(ga_mesh.vertices) == 0, "arc too narrow for width → no geometry");
 }
 
+#test
 fn test_emit_grand_arc_stair_rise_accumulation() {
   ga_mesh = mesh("ga_rise");
   // 4 steps × 0.5 rise → final tread at y = 2.0.
@@ -303,6 +339,7 @@ fn test_emit_grand_arc_stair_rise_accumulation() {
 
 // ── Camera tests (Phase 6a.15 / MO.9a) ────────────────────────────
 
+#test
 fn test_camera_default_values() {
   cam = camera_default();
   assert(cam.azimuth == 45.0, "default azimuth");
@@ -312,6 +349,7 @@ fn test_camera_default_values() {
   assert(cam.up.y == 1.0, "world up is +Y");
 }
 
+#test
 fn test_camera_eye_basic_orientation() {
   // At azimuth=0, elevation=0: eye is at target + (distance, 0, 0).
   cam = camera_default();
@@ -326,6 +364,7 @@ fn test_camera_eye_basic_orientation() {
   assert(eye.z == 0.0, "eye z = 0");
 }
 
+#test
 fn test_camera_eye_elevation_90() {
   // Elevation 90° → eye directly above target.
   cam = camera_default();
@@ -343,6 +382,7 @@ fn test_camera_eye_elevation_90() {
   assert(eye.z > -0.001, "z close to 0 neg");
 }
 
+#test
 fn test_camera_orbit_adjusts_azimuth() {
   cam = camera_default();
   cam.azimuth = 10.0;
@@ -350,6 +390,7 @@ fn test_camera_orbit_adjusts_azimuth() {
   assert(cam.azimuth == 30.0, "azimuth += 20");
 }
 
+#test
 fn test_camera_orbit_clamps_elevation_high() {
   cam = camera_default();
   cam.elevation = 80.0;
@@ -357,6 +398,7 @@ fn test_camera_orbit_clamps_elevation_high() {
   assert(cam.elevation == 89.0, "elevation clamped at 89");
 }
 
+#test
 fn test_camera_orbit_clamps_elevation_low() {
   cam = camera_default();
   cam.elevation = -80.0;
@@ -364,6 +406,7 @@ fn test_camera_orbit_clamps_elevation_low() {
   assert(cam.elevation == -89.0, "elevation clamped at -89");
 }
 
+#test
 fn test_camera_zoom_clamps_min() {
   cam = camera_default();
   cam.distance = 0.5;
@@ -371,6 +414,7 @@ fn test_camera_zoom_clamps_min() {
   assert(cam.distance == 0.1, "zoom clamped at 0.1");
 }
 
+#test
 fn test_camera_zoom_normal() {
   cam = camera_default();
   cam.distance = 10.0;
@@ -378,6 +422,7 @@ fn test_camera_zoom_normal() {
   assert(cam.distance == 15.0, "zoom += 5");
 }
 
+#test
 fn test_camera_pan() {
   cam = camera_default();
   cam.target = vec3(1.0, 2.0, 3.0);
@@ -387,6 +432,7 @@ fn test_camera_pan() {
   assert(cam.target.z == 9.0, "target z shifted");
 }
 
+#test
 fn test_camera_view_matrix_shape() {
   cam = camera_default();
   vm = camera_view_matrix(cam);
@@ -395,6 +441,7 @@ fn test_camera_view_matrix_shape() {
   assert(vm.m[15] == 1.0, "[3,3] = 1.0 for view");
 }
 
+#test
 fn test_camera_projection_matrix_shape() {
   cam = camera_default();
   pm = camera_projection_matrix(cam, 16.0 / 9.0);
@@ -407,6 +454,7 @@ fn test_camera_projection_matrix_shape() {
 
 // ── Picker tests (Phase 6a.16 / MO.9b) ────────────────────────────
 
+#test
 fn test_world_to_hex_origin() {
   h = world_to_hex(0.0, 0.0);
   assert(h.ha_q == 0, "origin q");
@@ -414,6 +462,7 @@ fn test_world_to_hex_origin() {
   assert(h.ha_cy == 0, "cy defaults to 0");
 }
 
+#test
 fn test_world_to_hex_column_one() {
   // (HEX_WIDTH, 0) should snap to (1, 0).
   h = world_to_hex(HEX_WIDTH, 0.0);
@@ -421,6 +470,7 @@ fn test_world_to_hex_column_one() {
   assert(h.ha_r == 0, "r = 0");
 }
 
+#test
 fn test_world_to_hex_row_one() {
   // At r=1 the odd-row offset applies: world x = HEX_WIDTH/2, z = HEX_ROW_HEIGHT.
   h = world_to_hex(HEX_WIDTH / 2.0, HEX_ROW_HEIGHT);
@@ -428,6 +478,7 @@ fn test_world_to_hex_row_one() {
   assert(h.ha_r == 1, "r = 1");
 }
 
+#test
 fn test_world_to_hex_inverse_of_hex_to_world() {
   // Round-trip a range of (q, r) through hex_to_world then world_to_hex.
   wh_test_q = 3;
@@ -438,6 +489,7 @@ fn test_world_to_hex_inverse_of_hex_to_world() {
   assert(h.ha_r == wh_test_r, "r round-trip");
 }
 
+#test
 fn test_ray_plane_y_intersect_basic() {
   // Ray from (0,5,0) straight down (0,-1,0), plane y=0 → (0,0,0).
   origin = vec3(0.0, 5.0, 0.0);
@@ -448,6 +500,7 @@ fn test_ray_plane_y_intersect_basic() {
   assert(hit.z == 0.0, "hit z = 0");
 }
 
+#test
 fn test_ray_plane_y_intersect_parallel() {
   // Ray parallel to plane → returns the null sentinel (0,0,0).
   origin = vec3(0.0, 5.0, 0.0);
@@ -458,6 +511,7 @@ fn test_ray_plane_y_intersect_parallel() {
   assert(hit.y == 0.0, "parallel sentinel y");
 }
 
+#test
 fn test_ray_plane_y_intersect_behind() {
   // Plane is behind the camera (looking up but plane below).
   origin = vec3(0.0, 5.0, 0.0);
@@ -467,6 +521,7 @@ fn test_ray_plane_y_intersect_behind() {
   assert(hit.x == 0.0, "behind sentinel");
 }
 
+#test
 fn test_camera_ray_dir_centre_of_view() {
   // ndc=(0,0) should give the forward direction (camera → target).
   cam = camera_default();
@@ -481,6 +536,7 @@ fn test_camera_ray_dir_centre_of_view() {
   assert(dir.y > -0.01, "ray y ≈ 0");
 }
 
+#test
 fn test_pick_hex_centre_of_screen_looks_at_origin() {
   // Camera looks at origin from above-and-aside; clicking the
   // screen centre (w/2, h/2) should pick hex (0, 0).
@@ -496,6 +552,7 @@ fn test_pick_hex_centre_of_screen_looks_at_origin() {
 
 // ── Box primitive tests (Phase 6a.12 prereq) ──────────────────────
 
+#test
 fn test_emit_box_vertex_and_triangle_count() {
   bx_mesh = mesh("box_count");
   emit_box(bx_mesh, vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0));
@@ -504,6 +561,7 @@ fn test_emit_box_vertex_and_triangle_count() {
   assert(len(bx_mesh.triangles) == 12, "12 tris, got {len(bx_mesh.triangles)}");
 }
 
+#test
 fn test_emit_box_face_normals() {
   bx_mesh = mesh("box_n");
   emit_box(bx_mesh, vec3(0.0, 0.0, 0.0), vec3(2.0, 2.0, 2.0));
@@ -517,6 +575,7 @@ fn test_emit_box_face_normals() {
   assert(bx_mesh.vertices[8].normal.y == 1.0, "+Y face normal");
 }
 
+#test
 fn test_emit_box_degenerate() {
   bx_mesh = mesh("box_deg");
   // max <= min on X → no geometry.
@@ -529,6 +588,7 @@ fn test_emit_box_degenerate() {
 
 // ── Item placeholder tests (Phase 6a.12) ──────────────────────────
 
+#test
 fn test_emit_item_placeholder_pillar_is_cylinder() {
   ip_mesh = mesh("ip_pillar");
   emit_item_placeholder(ip_mesh, "PILLAR", vec3(0.0, 0.0, 0.0), 1.0);
@@ -537,12 +597,14 @@ fn test_emit_item_placeholder_pillar_is_cylinder() {
   assert(len(ip_mesh.triangles) == 16, "pillar tris");
 }
 
+#test
 fn test_emit_item_placeholder_tree_is_cylinder() {
   ip_mesh = mesh("ip_tree");
   emit_item_placeholder(ip_mesh, "TREE", vec3(5.0, 0.0, 5.0), 1.5);
   assert(len(ip_mesh.vertices) == 32, "tree → 8-seg cylinder");
 }
 
+#test
 fn test_emit_item_placeholder_container_is_box() {
   ip_mesh = mesh("ip_box");
   emit_item_placeholder(ip_mesh, "CONTAINER", vec3(0.0, 0.0, 0.0), 1.0);
@@ -551,6 +613,7 @@ fn test_emit_item_placeholder_container_is_box() {
   assert(len(ip_mesh.triangles) == 12, "container tris");
 }
 
+#test
 fn test_emit_item_placeholder_zero_scale() {
   ip_mesh = mesh("ip_zero");
   emit_item_placeholder(ip_mesh, "PILLAR", vec3(0.0, 0.0, 0.0), 0.0);
@@ -559,6 +622,7 @@ fn test_emit_item_placeholder_zero_scale() {
 
 // ── Thick flat wall tests (Phase 6a.6) ────────────────────────────
 
+#test
 fn test_emit_thick_flat_wall_vertex_count() {
   tw_mesh = mesh("tw_count");
   // Wall from origin to (4, 0, 0), thickness 0.5, height 2, posts
@@ -569,6 +633,7 @@ fn test_emit_thick_flat_wall_vertex_count() {
   assert(len(tw_mesh.triangles) == 38, "6 + 32 = 38 tris");
 }
 
+#test
 fn test_emit_thick_flat_wall_no_posts() {
   tw_mesh = mesh("tw_no_post");
   // post_radius = 0 → no posts.
@@ -577,6 +642,7 @@ fn test_emit_thick_flat_wall_no_posts() {
   assert(len(tw_mesh.triangles) == 6, "6 tris");
 }
 
+#test
 fn test_emit_thick_flat_wall_front_normal() {
   tw_mesh = mesh("tw_n_front");
   // Wall along +X with forward = (+1,0,0), perpendicular = (0,0,1).
@@ -591,6 +657,7 @@ fn test_emit_thick_flat_wall_front_normal() {
   assert(tw_mesh.vertices[8].normal.y == 1.0, "top normal +Y");
 }
 
+#test
 fn test_emit_thick_flat_wall_coincident_endpoints() {
   tw_mesh = mesh("tw_coinc");
   // p1 == p2 → no geometry (zero-length wall).
@@ -598,6 +665,7 @@ fn test_emit_thick_flat_wall_coincident_endpoints() {
   assert(len(tw_mesh.vertices) == 0, "zero-length wall → no geometry");
 }
 
+#test
 fn test_emit_thick_flat_wall_zero_thickness() {
   tw_mesh = mesh("tw_zt");
   emit_thick_flat_wall(tw_mesh, vec3(0.0, 0.0, 0.0), vec3(4.0, 0.0, 0.0), 0.0, 2.0, 0.3, 8);
@@ -606,6 +674,7 @@ fn test_emit_thick_flat_wall_zero_thickness() {
 
 // ── Thick curved wall tests (Phase 6a.7) ──────────────────────────
 
+#test
 fn test_emit_thick_curved_wall_vertex_count() {
   tcw_mesh = mesh("tcw_count");
   // 8 segments × 3 quads × 4 verts = 96 verts, × 2 tris = 48.
@@ -614,6 +683,7 @@ fn test_emit_thick_curved_wall_vertex_count() {
   assert(len(tcw_mesh.triangles) == 48, "8 segs × 6 tris = 48");
 }
 
+#test
 fn test_emit_thick_curved_wall_top_y() {
   tcw_mesh = mesh("tcw_top");
   emit_thick_curved_wall(tcw_mesh, vec3(0.0, 0.0, 0.0), 1.0, 2.0, 0.0, 3.0, 0.0, 90.0, 1);
@@ -624,18 +694,21 @@ fn test_emit_thick_curved_wall_top_y() {
   assert(tcw_mesh.vertices[9].pos.y == 3.0, "top face y (2)");
 }
 
+#test
 fn test_emit_thick_curved_wall_zero_segs() {
   tcw_mesh = mesh("tcw_zs");
   emit_thick_curved_wall(tcw_mesh, vec3(0.0, 0.0, 0.0), 1.0, 2.0, 0.0, 3.0, 0.0, 90.0, 0);
   assert(len(tcw_mesh.vertices) == 0, "zero segs → no geometry");
 }
 
+#test
 fn test_emit_thick_curved_wall_degenerate_radii() {
   tcw_mesh = mesh("tcw_dr");
   emit_thick_curved_wall(tcw_mesh, vec3(0.0, 0.0, 0.0), 2.0, 2.0, 0.0, 3.0, 0.0, 90.0, 8);
   assert(len(tcw_mesh.vertices) == 0, "inner_r == outer_r → no geometry");
 }
 
+#test
 fn test_emit_thick_curved_wall_full_loop() {
   tcw_mesh = mesh("tcw_full");
   // Full 360° with 16 segments — closed ring of walls.
@@ -646,6 +719,7 @@ fn test_emit_thick_curved_wall_full_loop() {
 
 // ── GLB export / scene-building tests (Phase 6a.14) ───────────────
 
+#test
 fn test_map_build_scene_empty() {
   em = map_empty();
   sc = map_build_scene(em);
@@ -656,6 +730,7 @@ fn test_map_build_scene_empty() {
   assert(len(sc.nodes) == 0, "no nodes for empty map");
 }
 
+#test
 fn test_map_build_scene_painted() {
   pm = map_empty();
   map_paint_material(pm, 0, 0, 0, 1);
@@ -666,6 +741,7 @@ fn test_map_build_scene_painted() {
   assert(len(sc.nodes) >= 2, "painted map has nodes");
 }
 
+#test
 fn test_map_build_scene_walls() {
   wm = map_empty();
   map_set_wall(wm, 0, 0, 0, 0, 1);
@@ -678,6 +754,7 @@ fn test_map_build_scene_walls() {
   assert(has_walls_node, "walls node present in scene");
 }
 
+#test
 fn test_map_build_scene_default_camera() {
   dcm = map_empty();
   dcs = map_build_scene(dcm);
@@ -688,6 +765,7 @@ fn test_map_build_scene_default_camera() {
   assert(dcs.cameras[0].target.x == 0.0, "camera targets origin");
 }
 
+#test
 fn test_map_build_scene_default_sun_light() {
   dsm = map_empty();
   dss = map_build_scene(dsm);
@@ -697,6 +775,7 @@ fn test_map_build_scene_default_sun_light() {
   assert(dss.lights[0].direction.y < 0.0, "sun points downward");
 }
 
+#test
 fn test_map_export_glb_creates_file() {
   xm = map_empty();
   map_paint_material(xm, 0, 0, 0, 1);
@@ -713,6 +792,7 @@ fn test_map_export_glb_creates_file() {
 }
 
 // Verify the 12-byte GLB header: magic 'glTF', version 2, total length.
+#test
 fn test_map_export_glb_header() {
   hm = map_empty();
   map_paint_material(hm, 0, 0, 0, 1);
@@ -732,6 +812,7 @@ fn test_map_export_glb_header() {
 
 // Verify the JSON chunk type tag — confirms the first chunk past
 // the header is the glTF JSON chunk (0x4E4F534A = 'JSON' LE).
+#test
 fn test_map_export_glb_json_chunk() {
   cm = map_empty();
   map_paint_material(cm, 0, 0, 0, 1);
@@ -751,6 +832,7 @@ fn test_map_export_glb_json_chunk() {
 
 // ── Material swatch tests (Phase 6a.17) ───────────────────────────
 
+#test
 fn test_material_swatch_size() {
   ms_mat = MaterialDef {
     md_name: "stone", md_category: "terrain", md_stair_kind: "",
@@ -763,6 +845,7 @@ fn test_material_swatch_size() {
   assert(ms_sw.height == 32, "swatch height");
 }
 
+#test
 fn test_material_swatch_tint_interior() {
   ms_mat2 = MaterialDef {
     md_name: "grass", md_category: "terrain", md_stair_kind: "",
@@ -777,6 +860,7 @@ fn test_material_swatch_tint_interior() {
   assert(ms_centre == ms_expected_tint, "centre tinted");
 }
 
+#test
 fn test_material_swatch_border_darker() {
   ms_mat3 = MaterialDef {
     md_name: "brick", md_category: "floor", md_stair_kind: "",
@@ -791,6 +875,7 @@ fn test_material_swatch_border_darker() {
   assert(ms_corner == ms_expected_border, "corner is darker border");
 }
 
+#test
 fn test_material_swatch_stair_has_stripes() {
   ms_mat4 = MaterialDef {
     md_name: "wood_stair", md_category: "stair", md_stair_kind: "linear",
@@ -807,6 +892,7 @@ fn test_material_swatch_stair_has_stripes() {
   assert(ms_stripe_px != ms_tint4, "stair stripe visible");
 }
 
+#test
 fn test_material_swatch_degenerate_size() {
   ms_mat5 = MaterialDef {
     md_name: "x", md_category: "void", md_stair_kind: "",
@@ -830,6 +916,7 @@ fn wd_new(dw_body: text, dw_thickness: float) -> WallDef {
   }
 }
 
+#test
 fn test_wall_dispatch_solid() {
   dm = map_empty();
   dm.m_wall_palette += [wd_new("SOLID", 0.0)];
@@ -844,6 +931,7 @@ fn test_wall_dispatch_solid() {
   }
 }
 
+#test
 fn test_wall_dispatch_fence_is_half_height() {
   dfm = map_empty();
   dfm.m_wall_palette += [wd_new("FENCE", 0.0)];
@@ -858,6 +946,7 @@ fn test_wall_dispatch_fence_is_half_height() {
   }
 }
 
+#test
 fn test_wall_dispatch_battlement_is_three_quarter() {
   dbm = map_empty();
   dbm.m_wall_palette += [wd_new("BATTLEMENT", 0.0)];
@@ -870,6 +959,7 @@ fn test_wall_dispatch_battlement_is_three_quarter() {
   }
 }
 
+#test
 fn test_wall_dispatch_thick_flat_adds_volume() {
   dtm = map_empty();
   dtm.m_wall_palette += [wd_new("THICK_FLAT", 0.2)];
@@ -884,6 +974,7 @@ fn test_wall_dispatch_thick_flat_adds_volume() {
   }
 }
 
+#test
 fn test_wall_dispatch_unknown_body_falls_back() {
   dum = map_empty();
   dum.m_wall_palette += [wd_new("MYSTERY_BODY", 0.0)];
@@ -897,6 +988,7 @@ fn test_wall_dispatch_unknown_body_falls_back() {
   }
 }
 
+#test
 fn test_wall_dispatch_out_of_range_ref_falls_back() {
   dxm = map_empty();
   // Palette is empty; h_wall_n = 5 points nowhere.
@@ -919,6 +1011,7 @@ fn id_new(dk: text) -> ItemDef {
   }
 }
 
+#test
 fn test_item_dispatch_none_no_items_mesh() {
   dim = map_empty();
   map_paint_material(dim, 0, 0, 0, 1);
@@ -930,6 +1023,7 @@ fn test_item_dispatch_none_no_items_mesh() {
   assert(!dih_has_items, "no items placed → no items mesh");
 }
 
+#test
 fn test_item_dispatch_pillar_is_cylinder() {
   dip = map_empty();
   dip.m_item_palette += [id_new("PILLAR")];
@@ -943,6 +1037,7 @@ fn test_item_dispatch_pillar_is_cylinder() {
   assert(dp_items_verts == 32, "pillar → 32-vert cylinder, got {dp_items_verts}");
 }
 
+#test
 fn test_item_dispatch_container_is_box() {
   dic = map_empty();
   dic.m_item_palette += [id_new("CONTAINER")];
@@ -956,6 +1051,7 @@ fn test_item_dispatch_container_is_box() {
   assert(dc_items_verts == 24, "container → 24-vert box, got {dc_items_verts}");
 }
 
+#test
 fn test_item_dispatch_out_of_range_ref() {
   dix = map_empty();
   // Palette is empty; setting h_item to 5 points nowhere.
@@ -970,6 +1066,7 @@ fn test_item_dispatch_out_of_range_ref() {
 
 // ── Spawn / waypoint marker tests ─────────────────────────────────
 
+#test
 fn test_spawn_marker_single() {
   sm = map_empty();
   // Ensure the chunk exists so the spawn's hex has a real height.
@@ -989,6 +1086,7 @@ fn test_spawn_marker_single() {
   assert(sm_verts == 24, "spawn marker → 24 verts, got {sm_verts}");
 }
 
+#test
 fn test_spawn_marker_none_no_mesh() {
   sn = map_empty();
   map_paint_material(sn, 0, 0, 0, 1);
@@ -1000,6 +1098,7 @@ fn test_spawn_marker_none_no_mesh() {
   assert(!sn_has, "no spawns → no spawn_markers mesh");
 }
 
+#test
 fn test_waypoint_marker_single() {
   wm = map_empty();
   map_paint_material(wm, 0, 0, 0, 1);
@@ -1022,6 +1121,7 @@ fn test_waypoint_marker_single() {
   assert(wm_verts == 24, "waypoint marker → 24 verts, got {wm_verts}");
 }
 
+#test
 fn test_spawn_and_waypoint_separate_meshes() {
   swm = map_empty();
   map_paint_material(swm, 0, 0, 0, 1);
@@ -1074,6 +1174,7 @@ fn md_stair(n: text) -> MaterialDef {
   }
 }
 
+#test
 fn test_stair_dispatch_no_taller_neighbor_default_rise() {
   stn_m = map_empty();
   stn_m.m_material_palette += [md_stair("s")];
@@ -1090,6 +1191,7 @@ fn test_stair_dispatch_no_taller_neighbor_default_rise() {
   assert(stn_verts == 96, "default-rise stair (12 steps × 8 verts = 96), got {stn_verts}");
 }
 
+#test
 fn test_stair_dispatch_taller_neighbor_emits_stair() {
   stt_m = map_empty();
   stt_m.m_material_palette += [md_stair("s")];        // index 1 (stair)
@@ -1109,6 +1211,7 @@ fn test_stair_dispatch_taller_neighbor_emits_stair() {
   assert(stt_stair_verts == 32, "stair → 32 verts (4 steps), got {stt_stair_verts}");
 }
 
+#test
 fn test_stair_dispatch_leaves_terrain_flat() {
   stf_m = map_empty();
   stf_m.m_material_palette += [md_terrain("floor")];
@@ -1125,6 +1228,7 @@ fn test_stair_dispatch_leaves_terrain_flat() {
   assert(stf_terrain_verts == 14, "terrain → 2 × 7 = 14 verts, got {stf_terrain_verts}");
 }
 
+#test
 fn test_stair_dispatch_mixed_map() {
   stx_m = map_empty();
   stx_m.m_material_palette += [md_stair("s")];        // 1
@@ -1144,6 +1248,7 @@ fn test_stair_dispatch_mixed_map() {
   assert(stx_t_verts == 7, "terrain material → 7 verts (one hex)");
 }
 
+#test
 fn test_scene_stats() {
   map = map_empty();
   map_paint_material(map, 0, 0, 0, 1);

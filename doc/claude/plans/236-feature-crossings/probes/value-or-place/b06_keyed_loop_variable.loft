@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 2).
+// e01 over a keyed collection: the replaced unit's counter is lost.
+// TODAY: 1 0 0
+struct Unit { name: text, hp: integer, turns: integer }
+struct World { units: hash<Unit[name]> }
+fn main() {
+  w = World { units: [Unit { name: "a", hp: 5, turns: 0 }, Unit { name: "b", hp: 0, turns: 0 }] };
+  for u in w.units { if u.hp == 0 { u = Unit { name: u.name, hp: 10, turns: u.turns }; } u.turns += 1; }
+  println("{w.units["a"].turns} {w.units["b"].turns} {w.units["b"].hp}");
+}

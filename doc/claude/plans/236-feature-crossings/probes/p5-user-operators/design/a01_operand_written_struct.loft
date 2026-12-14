@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
-// an operator that WRITES its left operand: `s = a + b` changes `a`.  Today's answer; what it should be is P5-Q2.
-// EXPECT: 11 11 1 10
+// an operator that WRITES its left operand: `s = a + b` changes `a`.  Refused by P5-R3.
+// EXPECT: error:
+// TODAY, before P5-R3 is built: 11 11 1 10
 struct M { c: integer, log: vector<integer> }
 operator plus(self: M, o: M) -> M { self.c += o.c; self.log += [o.c]; self }
 fn main() { a = M { c: 1, log: [] }; b = M { c: 10, log: [] }; s = a + b; println("{s.c} {a.c} {len(a.log)} {b.c}"); }

@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md).
+// `nudge` moves a position in place and answers the correction it made.  The same two operands
+// in four forms: an operator, a function, a function with `const` parameters, and a comparison.
+// "contents" reads the position before the nudge (x = 1), "store" after it (x = 901).
+// TODAY: 901 901 901 false
+struct Pos { x: integer }
+operator plus(self: Pos, o: Pos) -> Pos { Pos { x: self.x + o.x } }
+fn add(a: Pos, b: Pos) -> Pos { Pos { x: a.x + b.x } }
+fn add_const(a: const Pos, b: const Pos) -> Pos { Pos { x: a.x + b.x } }
+fn nudge(p: Pos) -> Pos { p.x += 900; Pos { x: 0 } }
+fn moved(p: Pos) -> Pos { p.x += 900; p }
+fn main() {
+  p = Pos { x: 1 }; a = p + nudge(p);
+  p = Pos { x: 1 }; b = add(p, nudge(p));
+  p = Pos { x: 1 }; c = add_const(p, nudge(p));
+  p = Pos { x: 1 }; changed = p != moved(p);
+  println("{a.x} {b.x} {c.x} {changed}");
+}

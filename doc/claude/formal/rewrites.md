@@ -262,7 +262,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-GuardedChain)` | `R-GuardedChain` c · `/operators` c · `/versions` c |
 | `(R-HandOver)` | `/rotate` c |
 | `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c |
-| `(R-HostStore)` | `R-HostStore` ir |
+| `(R-HostStore)` | `R-HostStore` ir · `/static` parse |
 | `(R-HotInline)` | not counted — executor: #hot operators inlined into the lean loop |
 | `(R-InPlace)` | not counted — condition: the write test the header hoists ask; counted under them |
 | `(R-InPlaceLiteral)` | `R-InPlaceLiteral` parse · `/child` parse |
@@ -279,7 +279,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-LiteralAppend)` | `R-LiteralAppend` ir |
 | `(R-LiteralWalk)` | `R-LiteralWalk` parse |
 | `(R-LoopBuffer)` | `R-LoopBuffer` ir |
-| `(R-LoopRecord)` | `R-LoopRecord` ir · `/refill` ir |
+| `(R-LoopRecord)` | `R-LoopRecord` ir · `/literal` ir · `/refill` ir |
 | `(R-LoopSlot)` | `R-LoopSlot` interp |
 | `(R-MaskRange)` | `R-MaskRange` parse |
 | `(R-Mint)` | `R-Mint` c |
@@ -1055,7 +1055,7 @@ elements (cells s1–s4).  So does a `File` parameter the body names only as the
 scalar read (`(R-InPlace)`'s read clause, `hoist::names_beside_file_reads`), while every root
 is a vector of scalars: the read writes the File record's own cursor fields in place, never a
 vector's length, and claims nothing, and a record is never an element of such a vector.  Any
-other mention — `bf#next`, `bf` handed to a call — keeps the header (cells f1–f4; the
+other mention — `bf#after`, `bf` handed to a call — keeps the header (cells f1–f4; the
 crawler's `binary_read` −29.4 %).
 Sites: `hoist::range_counters`, `hoist::plain_for_body`, `hoist::push_loop`,
 `hoist::push_window_ok`, `Output::push_reserve` / `push_window_close` /
@@ -1656,12 +1656,12 @@ frees only a store the frame replaced it with.  Switch `LOFT_NO_EXIT_RELEASE`; c
 `writes::exit_tail_frees`, `writes::blocks_header_hoist`.
 
 **The read clause**.  `OpReadFile(f, OpCreateStack(t), n, tp)` with a
-scalar `t` sets `t` and the File record's `#next` and `#pos` (and its handle number on the
+scalar `t` sets `t` and the File record's `#after` and `#pos` (and its handle number on the
 first read), each in place; nothing is claimed, grown or freed, so no header, base or record
 address can go stale across it.  `OpCreateStack(t)` of a scalar local is on the list with it:
 taking the address writes nothing, and whatever writes through it is judged on its own.  The
 scalar tier gets no exemption — `body_writes` still answers "untyped" for the read, because
-it advances `f#next`, which is a field a loop may hoist: typing it as writing nothing reads
+it advances `f#after`, which is a field a loop may hoist: typing it as writing nothing reads
 `[2,2,2,2]` for `[2,4,6,8]` in cell r3 (the patch receipt).  A text read builds a text and a
 vector or record read fills a value in a store; each stays a writer.  Switch `LOFT_NO_WRITE_HOIST` (the tier); cells
 `tests/scripts/158-scalar-file-read.loft`; pin `tests/scalar_file_read.rs`.  Sites:
@@ -3170,7 +3170,11 @@ locals as arena structs (`lt_<group>`, one member per `(offset, kind)` the twins
 vectors of records as arena vectors; a producer answers a record or a `vector` of records (the
 latter through its `main_vector` record, whose field 0 the twin answers).  A ROOT SITE binds a
 local from a producer whose twin can be written.  The frame takes ONE arena mark at entry and
-gives it back at every root's bind and free: sound because each root is bound once, every read
+gives it back at every root's bind and free.  The IR frees a root's backing store, not the
+root, and a loft local lives until its function returns, so the free a site's writer sees is
+its RETURN: the epilogue of a site that marked gives the mark back, after its answer is held
+(guard `tests/c_emit.rs::a_site_gives_its_arena_back_when_it_returns`); a twin keeps it, its
+answer being built after its own mark.  Sound because each root is bound once, every read
 of it — and of a local derived from it, `v[i]?` included, whose miss reads a zero record nothing
 writes — lies in the block of its bind and after it, and the roots' spans from bind to last read
 are apart; a site that fails this keeps the store form.  A buffer the caller handed the
@@ -3364,9 +3368,9 @@ fields, which (R-DecodeView) answers with a span, not this rule.
 
 ```
   (R-CharWalk)   in `for c in T { … }` where T is a text VARIABLE, the walk's step — bind
-                 `c` to the character at `c#next` and advance `c#next` by its width —
+                 `c` to the character at `c#after` and advance `c#after` by its width —
                  takes an ASCII byte other than NUL in ONE move: `c` is that byte and
-                 `c#next` steps by one, which is exactly what the character read, the
+                 `c#after` steps by one, which is exactly what the character read, the
                  width and the checked add answer for such a byte; every other byte (a
                  multi-byte lead, a continuation, a NUL — whose read notes a fault — or
                  an index at or past the end) takes the step as written.  And where no
@@ -3593,9 +3597,9 @@ exactly as the append copies them.  No guard is needed: the conditions are all s
   (R-TypedRead)  `OpReadFile(f, OpCreateStack(t), n, τ)` into an `integer` local t, where
                  τ is a fixed-width integer and n its width — `integer` / `long` 8 signed,
                  a byte or short type 1 or 2 with the sign its range gives, a 4-byte type
-                 signed — reads through the same format test, `#next` and handle as the
+                 signed — reads through the same format test, `#after` and handle as the
                  generic read, decoding W = n bytes at sign S fixed at the site, the bytes
-                 taken by value.  A short read leaves t unchanged and `#next` where it
+                 taken by value.  A short read leaves t unchanged and `#after` where it
                  was, as the generic read does.  `boolean`, `character`, text, a
                  float, a collection, an n that is not τ's width and a slot that is not an
                  `i64` local keep the generic read.  Native only; the interpreter's read is
@@ -3612,7 +3616,7 @@ generic one's, arm for arm, so the answer cannot differ; what moved is when it i
 
 **The float clause** (C, @PLN219).  `OpReadFile(f, OpCreateStack(t), 8, float)` into a float
 local `t` is typed the same way: the eight bytes in the file's byte order, decoded as the
-generic read decodes a `float` (`loft_f64`), a short read leaving `t` and `#next` as they were.
+generic read decodes a `float` (`loft_f64`), a short read leaving `t` and `#after` as they were.
 So `(R-FileHold)` admits a loop of float reads, which read through the held cursor
 (`loft_fcur_readf`).  A `single`, and a float into a slot that is not a float local, keep the
 generic read.  Measured: hex_field `doc_read` 8.64× → 3.84× Rust (C) — the per-value `fread`
@@ -3628,10 +3632,10 @@ with its lock and `ferror` was half the routine.  Guard
                  an iterator, a struct-enum — and every mention of f in L is the file
                  operand of an `(R-TypedRead)` read, and L holds no call through a function
                  value, no function value built, no `yield` and no parallel body, then the
-                 reads of f in L move `#index` and `#next` in two locals, and f's record is
+                 reads of f in L move `#offset` and `#after` in two locals, and f's record is
                  given both when L is left: at its end, a `break`, a `return` out of it and
                  an unwinding panic alike.  Each read decodes as `(R-TypedRead)` does; a
-                 short read leaves its local unchanged and `#next` where it was.  While f's
+                 short read leaves its local unchanged and `#after` where it was.  While f's
                  record names no open handle or no position — a file not read yet, an
                  absent one, a directory — nothing is held: the read goes through the
                  record, which opens the handle, and the hold begins after it.  A loop
@@ -3639,7 +3643,7 @@ with its lock and `ferror` was half the routine.  Guard
 ```
 
 **In words.**  A read moves the cursor in the `File` record: it resolves the record's store,
-reads its format, handle and `#next`, and writes `#index` and `#next` back, per value.  What
+reads its format, handle and `#after`, and writes `#offset` and `#after` back, per value.  What
 makes those writes necessary is somebody else looking at the record between two reads, and
 that is a question about TYPES: a `File` record is reached through a value whose type holds a
 `File`, and a call reaches only what its arguments reach.  So when f is the only such value the
@@ -4343,8 +4347,7 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  value — because a by-value heap parameter is a view for the call's
                  duration (F-ParamHeap) that no store of the callee's retains by
                  identity: a bind or a field store copies (B-Copy), a link cannot be
-                 stored, and a rebind (F-ParamRebind) is the callee's own store,
-                 released at its exit.  Declines, keeping the mint: a hand-off to a `&`
+                 stored, and the parameter is never rebound (F-ParamNoAssign).  Declines, keeping the mint: a hand-off to a `&`
                  parameter (a rebind through it repoints the caller's variable), to a
                  callee answering a view or a function value, to a native or a parallel
                  builtin, or through a function value; a local copied WHOLE into any
@@ -5087,8 +5090,12 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  reference LIVE after it (`lease::Frame`'s per-path liveness) moves to the
                  same position in the copy (`loft_dc_remap`), each address held for one is
                  derived again (`@FR-R-RecPtr`), and a point after which the local and its
-                 views are dead is not emitted; no header is held for a path rooted at
-                 either.  A static rule: one flag per local, no registry of views.  The copy
+                 views are dead is not emitted — a point inside a guarded release included,
+                 which reads nothing, so it is as live as the statement after it
+                 (`LOFT_NO_SCAFFOLD_SITE=1` reads it as reached nowhere, and a copy taken
+                 there, after the local's witness was released at exit, is never freed;
+                 guard `loft-suite/rules/rewrites/R-DeferredCopy/no-deferred-copy-is-taken-in-an-exit-release-after-the-local-is-dead.loft`);
+                 no header is held for a path rooted at either.  A static rule: one flag per local, no registry of views.  The copy
                  happens once per changed place instead of once per bind — in an
                  interpreter's call loop, once per function lowered instead of once per call
                  — and in the self-host's `run` not at all, since `prog` is bound again
@@ -5191,8 +5198,10 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  `LOFT_NO_MOVE_CHILD=1`; guard
                  `loft-suite/rules/binding/B-OutOfLine/an-unlink-moves-and-a-literal-is-built-in-its-child.loft`.
 
-  (R-NoThreads)  a C unit that runs no `par` loop on threads (`loft_par_run`) and reaches no
-                 engine kernel — the two ways loft code runs on a second thread — is
+  (R-NoThreads)  a C unit that runs no `par` loop on threads (`loft_par_run`), reaches no
+                 engine kernel, and renders or typed-reads no type that nests (a deep walk
+                 continues on a fresh thread stack, `loft_deep_call`) — the three ways loft
+                 code runs on a second thread — is
                  compiled with `LOFT_NO_THREADS`: it starts no thread and links no thread
                  library (`LOFT_THREADS` stays undefined, `loft_cc.h`).  Its loft code runs on
                  one thread either way, so nothing observable changes.  Switch
@@ -5896,8 +5905,11 @@ answered here rather than decided in the code.
 
 ```
   (R-Rebind)     `x = f(x, …)` — a whole-value bind to a plain OWNED local x (O-Owner:
-                 never a parameter, a view, a `&` link or a witnessed local, nor a `τ?`
-                 that may be absent) — or to the frame's OWN return buffer promoted onto
+                 never a parameter, a view, a `&` link or a witnessed local; a `τ?` only
+                 where the parameter receiving it is a `τ?` too: on its null path the
+                 callee is handed a null buffer, every literal exit mints, and x adopts
+                 the minted store as it adopted the call's own) — or to the frame's OWN
+                 return buffer promoted onto
                  a named local (`fn build() -> Doc { d = …; d = step(d, …); d }`), the
                  record the caller handed this frame to fill, which shares no store with
                  a sibling parameter because every road that hands a buffer in refuses
@@ -5918,7 +5930,36 @@ answered here rather than decided in the code.
                  R-MoveLast delivers it — a relocation where the stores are one, the
                  deep copy where they are not — after the old field's owned heap is
                  released (H-ClearRelease); an exit `return d` answers the buffer
-                 itself and moves nothing.  The call site binds nothing and frees
+                 itself and moves nothing.  A branch exit is judged arm by arm, each arm
+                 one of these exits, however it is spelled: a tail `if c { d } else
+                 { Doc { …, ..d } }`, `return if …`, a `return` in each arm, or `if c
+                 { return d; }` before a tail literal (F-Ret: the literal arm builds
+                 into the buffer as a lone literal exit does).  A CHAIN exit `g(…, a, …,
+                 B)` answers what g writes into the buffer B: admitted where g is safe
+                 with its parameter as its buffer and a is the parameter, or the result
+                 of an inner call `f(…, d, …)` that is handed B too and is safe for d.
+                 That inner hand-off — the COMPOSITION, `tick(score(d))` — holds at every
+                 call, rebind or not: where f answers its buffer on every exit, g is safe
+                 with its parameter as its buffer and its result is no view of a
+                 parameter (a view the caller copies out leaves f's result, which is the
+                 caller's store, to its own free — O-Buffer), nothing before f names B and no other
+                 argument of f or g reads B or f's result, f fills B and g updates it in
+                 place, one copy of the record where there were two.  The CHILD clause
+                 holds at every call too: inside a literal built into B, a call whose
+                 result the out-of-line child field `off` takes and gives up
+                 (`Tree { left: ins(t.left, k), ..t }`) is handed B's child at `off` as
+                 its buffer, where it answers its buffer on every exit and its result
+                 is named nowhere else, no free included: the field write then finds
+                 its own child and leaves it, and an absent child reads null, so the
+                 call mints and the write takes that store.  At a rebind B's child is
+                 the parameter's, so a literal holding such a call is admitted only
+                 where the call comes before every write to B but the base copy, no
+                 other argument reads
+                 d, and the argument at the same field, `d.off`, is received by a
+                 parameter the callee is safe for — the child's own rebind, judged by
+                 this rule; the frame's own recursion on the same parameter is the
+                 question being answered and is assumed, since every call that runs
+                 ends.  So a persistent insert writes its path in place.  The call site binds nothing and frees
                  nothing: x's store stays x's, freed at x's scope exit as before, and
                  the call's own hidden buffer is never minted (O-LazyBuffer);
                  O-Buffer's destination clause is what makes this buffer no store of
@@ -5927,12 +5968,18 @@ answered here rather than decided in the code.
                  does; a local promoted onto the buffer and filled BEFORE the parameter
                  is read (`mat4_mul` builds its result at entry and reads `mb` after)
                  declines, because the fill would overwrite the argument it is about
-                 to read.  Declines also, keeping the call's own buffer and the copy: a
+                 to read; so does a view exit materialised into the buffer behind a bare
+                 mint (`match t { …, _ => t }` over a struct enum), whose mint empties
+                 the record the copied value then reads — only the guarded mint, which
+                 does nothing where a record was handed in, and a copy of the parameter
+                 onto itself (H-CopySelf) write the buffer whole outside a literal.
+                 Declines also, keeping the call's own buffer and the copy: a
                  callee that on some exit answers a store other than the buffer
                  (R-Place); a callee that MINTS into its buffer (a returned vector
                  literal); a callee that stores or returns a view of a field of d into
                  a place that outlives the call while an exit overwrites that field; a
-                 recursive call; a `?`/`??` discharge on the result; and the field form
+                 rebind of x inside f itself (the callee is the caller); a `?`/`??`
+                 discharge on the result; and the field form
                  `o.f = f(o.f, …)` exactly as R-Place admits or declines the place.
   (R-Compact)    `V = t` — a whole-value bind of a plain vector place V (a local, a
                  field, an element) from a local t that was declared `[]`, filled ONLY
@@ -6113,17 +6160,24 @@ to bisect to.
   whose runtime self-test is `(H-CopySelf)` and whose clear releases (`(H-ClearRelease)`,
   `Stores::vector_replace`), and its zeroing default is dropped; a SCALAR field expression
   that reads a by-value parameter of the buffer's type is staged into a temp ahead of the
-  first write (native's value-record tuple emits those temps ahead of the tuple); and a body whose LAST statement is an explicit `return` takes the buffer road as well as a bare tail.  `return <by-value
+  first write, when every value the literal writes is a plain computation (`(E-Record)`:
+  a value with an effect keeps its place after the base, and the site declines) (native's value-record tuple emits those temps ahead of the tuple); and a body whose LAST statement is an explicit `return` takes the buffer road as well as a bare tail.  `return <by-value
   parameter>` is admitted as an exit beside the literals.  The scope pass
   (`src/rebind_place.rs`, after `place_result`): at `x = f(x, …)` the hidden buffer
   argument becomes `x` — the one IR change; the `Set` stays, since the bind's identity
   test already frees nothing when the result is its argument.  Admission reads the
   callee's IR (the parser lowered it first): every exit answers the parameter or a literal
   into `__retbuf` whose writes consult the parameter only through the staged temps or the
-  same-field self-view replace, and no vector field keeps a zeroing default.  DECLINES,
+  same-field self-view replace, and no vector field keeps a zeroing default; an update of
+  that parameter, `S { f: e, ..p }`, is such a literal, its base copy ahead of every write a
+  record copied onto itself at the site (left as it is on both backends), so a reducer
+  `s = step(s)` writes its fields into `s` (@PLN236 C17 U4, guard
+  `a-rebind-whose-callee-updates-its-parameter-writes-the-fields-in-place`).  DECLINES,
   measured on the cells: a text or reference field read off the parameter (not staged),
   a vector read at another of the parameter's fields (the two-vector swap), a vector
-  field built from a literal list or omitted, a chain exit, a promoted buffer, the local
+  field of texts built from a literal list (an empty, omitted or scalar-list vector field
+  is cleared with `OpClearVector`, which releases the old vector at the site — guard
+  `a-rebind-whose-callee-resets-a-vector-field-empties-it`), a chain exit, a promoted buffer, the local
   handed in twice, a view local, a witnessed local, recursion.  21 sites admitted across 6 corpus files; the cells
   `a-rebind-from-a-call-taking-the-same-local-keeps-its-values` c1–c20 pass on both
   backends under the falsifiers, and a build with the staging and the consults-the-
@@ -7055,9 +7109,8 @@ call that passes it through — itself, a sibling parameter, a projection of one
 pointer exactly as the call would, and a swap of two such parameters is two pointer moves.
 What stays a call is what a call does not do either: an argument the frame MAKES (a call's
 result, a literal, an operator result) would have to be handed into the frame's ownership; a
-local as the argument is released by the jump under its own pointer; a parameter the body
-rebinds (`(F-ParamRebind)`) holds a store this frame owns, which the epilogue frees after the
-temporary read it; a text parameter handed another text has no pointer move (a text's
+local as the argument is released by the jump under its own pointer (a parameter is never
+rebound, `(F-ParamNoAssign)`, so none holds a store this frame owns); a text parameter handed another text has no pointer move (a text's
 assignment owns), so a swap of two text parameters (`pick<text>`) stays a call where `pick<S>`
 jumps — the one clause left (loft-lang/plans#202 P5b).  Those shapes stay ordinary calls and
 are WARNED (@C155): the warning in the parser — for a generic at each instance, since the
@@ -7918,7 +7971,7 @@ build is checked by `tests/leaf_inline.rs`.  Built: gridmesh `emit_segment` 17.5
 statement), `file_uses` (nothing but reads), `appender_site` (the call) and `expand` (the
 file in place).  Why it pays: behind a call the file is an argument, and a loop that hands
 its file to a call cannot hold the cursor (`(R-FileHold)`); inlined, the read is the loop's
-own.  A leaf that asks its file for anything else — `bf#next`, a seek, a text read — keeps
+own.  A leaf that asks its file for anything else — `bf#after`, a seek, a text read — keeps
 its call.  The call-site restriction is the appender clause's, for the same reason.
 `LOFT_NO_INLINE_READER=1` keeps every reader's calls.  Guard:
 `tests/scripts/a-file-read-loop-holds-its-cursor.loft`, pins `tests/leaf_inline.rs`.

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md), P5-Q2 / C20.
+// A's accumulator written as a literal over the `const` operand; the same answers as a07.
+// EXPECT: 16000 16000 15999 | 0 1 1 [] [1] [2]
+struct Path { pts: vector<integer>, n: integer }
+operator plus(self: const Path, p: integer) -> Path { Path { pts: self.pts + [p], n: self.n + 1 } }
+fn main() {
+  a = Path { pts: [], n: 0 }; for i in 0..16000 { a += i; }
+  b = Path { pts: [], n: 0 }; c = b + 1; d = b + 2;
+  println("{a.n} {len(a.pts)} {a.pts[15999]} | {b.n} {c.n} {d.n} {b.pts} {c.pts} {d.pts}");
+}

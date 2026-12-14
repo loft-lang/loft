@@ -1,0 +1,150 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The standard library called wrongly on purpose: one line per cell, `cell|answer`.  What each
+// answer means, and the rung it lands on, is in `stdlib.tsv` beside this file; the census that
+// runs both is `scripts/misuse_census.py` (API_SURFACE.md § Open work).
+//
+// A cell is a call the compiler accepts.  It is no test of what the answer SHOULD be: the
+// table records what the library answers today and how loudly.  A `ctl_` cell is a RIGHT call
+// beside the wrong ones, so an answer that looks like a failure is known not to be the only
+// answer the program can give.
+struct Tile {
+  id: integer,
+  name: text,
+}
+
+struct Word {
+  w: text,
+  hits: integer,
+}
+
+fn main() {
+  absent = env_variable("LOFT_MISUSE_NO_SUCH_VARIABLE");
+  z = 0;
+  fz = 0.0;
+
+  // Numbers.
+  println("ctl_clamp|{clamp(5, 0, 10)}");
+  println("clamp_bounds_swapped|{clamp(5, 10, 0)}");
+  println("approx_negative_eps|{approx(1.0, 1.0, -0.1)}");
+  println("ctl_sqrt|{sqrt(9.0)}");
+  println("sqrt_negative|{sqrt(-1.0)}");
+  println("ln_zero|{ln(0.0)}");
+  println("log_base_one|{log(8.0, 1.0)}");
+  println("pow_zero_negative|{pow(0.0, -1.0)}");
+  println("pow_integer_negative|{pow(2, -1)}");
+  println("pow_integer_too_big|{pow(10, 30)}");
+  println("acos_out_of_domain|{acos(2.0)}");
+  println("floor_mod_zero|{floor_mod(5, z)}");
+  println("divide_by_zero|{5 / z}");
+  println("float_divide_by_zero|{1.0 / fz}");
+
+  // Text.
+  println("replace_args_swapped|{"a-b-c".replace("+", "-")}");
+  println("char_slice_ends_swapped|[{"hello".char_slice(4, 1)}]");
+  println("text_slice_reversed|[{"abc"[2..1]}]");
+  println("text_index_past_end|[{"abc"[9]}]");
+  println("ctl_byte_at|{"abc".byte_at(1)}");
+  println("byte_at_past_end|{"abc".byte_at(9)}");
+  println("chr_negative|[{chr(-1)}]");
+  println("chr_past_unicode|[{chr(1114112)}]");
+  println("parse_trailing_text|{"12abc" as integer?}");
+  println("days_ago_negative|{ymd_days_ago(-1) == ymd_days_ago(0)}");
+  bytes: vector<u8> = [104, 101, 108, 108, 111];
+  println("ctl_byte_range|[{text_from_byte_range(bytes, 1, 4)}]");
+  println("byte_range_ends_swapped|[{text_from_byte_range(bytes, 4, 1)}]");
+
+  // Vectors.
+  v = [1, 2, 3];
+  println("ctl_vector_index|{v[1]}");
+  println("vector_index_past_end|{v[9]}");
+  println("vector_slice_reversed|{v[2..1]}");
+  println("type_named_missing|{type_named("NoSuchType") == null}");
+
+  // Files.
+  println("mtime_missing_file|{mtime("no-such-file.txt")}");
+  println("mtime_absent_path|{mtime(absent) > 0}");
+  println("exists_empty_path|{exists("")}");
+  println("move_missing_file|{move("no-such-file.txt", "other.txt")}");
+  println("delete_missing_file|{delete("no-such-file.txt")}");
+  out = file("no-such-dir/deeper/out.txt");
+  println("write_missing_dir|{out.write("data")}");
+  gone = file("no-such-file.txt");
+  println("content_missing_file|{gone.content()}");
+  println("lines_missing_file|{len(gone.lines())}");
+  println("read_bytes_missing_file|{read_bytes("no-such-file.bin") == null}");
+  println("path_inside_swapped|{path_inside("a/b.txt", "root")}");
+  println("ctl_mkdir|{mkdir("made")}");
+  println("mkdir_existing|{mkdir("made")}");
+  println("mkdir_parent_missing|{mkdir("no-such-dir/deeper")}");
+  println("ctl_list_dir_empty|{list_dir("made") == null}");
+  println("list_dir_missing|{list_dir("no-such-dir") == null}");
+  println("rmdir_missing|{rmdir("no-such-dir")}");
+  first = file("made/a.txt");
+  println("ctl_write|{first.write("abc")}");
+  println("rmdir_not_empty|{rmdir("made")}");
+  println("delete_a_directory|{delete("made")}");
+  folder = file("made");
+  println("write_to_a_directory|{folder.write("x")}");
+  println("content_of_a_directory|{folder.content()}");
+  println("lines_of_a_directory|{len(folder.lines())}");
+  second = file("made/b.txt");
+  println("ctl_write_second|{second.write("other")}");
+  println("move_onto_existing|{move("made/a.txt", "made/b.txt")}");
+  println("ctl_move_kept_target|{file("made/b.txt").content()}");
+  println("set_file_size_negative|{file("made/b.txt").set_file_size(-1)}");
+  // A handle made before its file is there, then written through.
+  early = file("made/late.txt");
+  println("ctl_handle_write|{early.write("abcdef")}");
+  println("handle_exists_after_own_write|{early.exists()}");
+  println("handle_content_after_own_write|{early.content()}");
+  println("ctl_fresh_handle_content|{file("made/late.txt").content()}");
+  late = file("made/late.txt");
+  println("ctl_delete|{delete("made/late.txt")}");
+  println("handle_exists_after_delete|{late.exists()}");
+
+  // JSON.
+  println("ctl_json|{json_parse("{{\"a\": 1}}").field("a").as_long()}");
+  println("ctl_json_null|{json_parse("null").kind()}");
+  broken = json_parse("{{bad");
+  println("json_bad_input|{broken.kind()}");
+  println("ctl_json_errors|{len(json_errors()) > 0}");
+  number = json_parse("12");
+  println("json_errors_read_late|{len(json_errors()) > 0}");
+  println("json_field_missing|{json_parse("{{\"a\": 1}}").field("b").kind()}");
+  println("json_as_long_of_text|{json_parse("\"abc\"").as_long()}");
+  println("json_as_long_of_fraction|{json_parse("1.5").as_long()}");
+  println("json_as_text_of_number|{number.as_text()}");
+
+  // Stores read back from a file.
+  tiles: sorted<Tile[id]> = [];
+  tiles += Tile { id: 42, name: "forty-two" };
+  tiles += Tile { id: 7, name: "seven" };
+  tiles += Tile { id: 13, name: "thirteen" };
+  tiles += Tile { id: 20, name: "twenty" };
+  println("ctl_persist|{store_persist_copy(tiles, "tiles.store")}");
+  range: sorted<Tile[id]> = [];
+  println("ctl_load_range|{store_load_range(range, "tiles.store", 13, 42)}");
+  reversed: sorted<Tile[id]> = [];
+  println("load_range_reversed|{store_load_range(reversed, "tiles.store", 42, 13)}");
+  nowhere: sorted<Tile[id]> = [];
+  println("load_range_missing_file|{store_load_range(nowhere, "no-such.store", 13, 42)}");
+  whole: sorted<Tile[id]> = [];
+  println("load_missing_file|{store_load(whole, "no-such.store")}");
+  other: sorted<Tile[id]> = [];
+  println("load_not_a_store|{store_load(other, "made/b.txt")}");
+  words: trie<Word[w]> = [];
+  words += Word { w: "kerk", hits: 11 };
+  words += Word { w: "kerkweg", hits: 5 };
+  words += Word { w: "lonneker", hits: 7 };
+  println("ctl_persist_words|{store_persist_copy(words, "words.store")}");
+  one: trie<Word[w]> = [];
+  println("ctl_load_key_text|{store_load_key_text(one, "words.store", "kerkweg")}");
+  swapped: trie<Word[w]> = [];
+  println("load_key_text_swapped|{store_load_key_text(swapped, "kerkweg", "words.store")}");
+  some: trie<Word[w]> = [];
+  println("ctl_load_prefix|{store_load_prefix(some, "words.store", "kerk", -1)}");
+  none: trie<Word[w]> = [];
+  println("load_prefix_swapped|{store_load_prefix(none, "kerk", "words.store", -1)}");
+}

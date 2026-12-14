@@ -575,6 +575,7 @@ fn slot_present_test(r: Run, arg: ir::Node, st: State) -> ArmPair? {
   }
 }
 
+#long "inherited"
 pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
   u = binds::unspan_node(cond);
   match u {

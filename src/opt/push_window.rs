@@ -107,7 +107,7 @@ impl StoreFacts<'_> {
         {
             return false;
         }
-        if vars.name(t).starts_with("__vdb") {
+        if vars.label(t).starts_with("__vdb") {
             return true;
         }
         !vars.is_argument(t)

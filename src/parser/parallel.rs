@@ -254,7 +254,8 @@ impl Parser {
     ///     marks them defined in pass 1, but the loop's own advance of its var
     ///     must not read as an enclosing write.
     fn is_user_var(&self, v: u16) -> bool {
-        let n = self.vars.name(v);
-        !n.starts_with('_') && !n.contains('#') && !self.vars.was_loop_var(v)
+        !self.vars.label(v).starts_with('_')
+            && !self.vars.name(v).contains('#')
+            && !self.vars.was_loop_var(v)
     }
 }

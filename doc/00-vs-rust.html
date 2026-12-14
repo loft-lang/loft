@@ -129,8 +129,10 @@ let xor  = a ^ b;          // bitwise XOR</code></pre>
 <div class="compare">
 <div>
   <p class="lang-label loft-label">Loft</p>
-  <pre><code><span class="kw">while</span> !<span class="fn-call">done</span>() { <span class="fn-call">step</span>(); }  <span class="cm">// while works</span>
+  <pre><code><span class="kw">#ends</span> <span class="st">"done() says so"</span>
+<span class="kw">while</span> !<span class="fn-call">done</span>() { <span class="fn-call">step</span>(); }  <span class="cm">// while works</span>
 
+<span class="kw">#ends</span> <span class="st">"should_exit() breaks out"</span>
 <span class="kw">while</span> <span class="kw">true</span> {           <span class="cm">// infinite until a break</span>
     <span class="kw">if</span> <span class="fn-call">should_exit</span>() { <span class="kw">break</span>; }
     <span class="fn-call">step</span>();
@@ -228,8 +230,8 @@ loop {           // truly infinite — no bound needed
 <span class="kw">fn</span> <span class="fn-call">name_len</span>(self: <span class="kw">const</span> <span class="en">Person</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
     <span class="bi"><a href="stdlib-collections.html">len</a></span>(self.name)  <span class="cm">// const: read-only access guaranteed</span>
 }
-p.<span class="fn-call">greet</span>();     <span class="cm">// dot syntax</span>
-<span class="fn-call">greet</span>(p);      <span class="cm">// free-function call — identical</span></code></pre>
+_ = p.<span class="fn-call">greet</span>();     <span class="cm">// dot syntax</span>
+_ = <span class="fn-call">greet</span>(p);      <span class="cm">// free-function call — identical</span></code></pre>
 </div>
 <div>
   <p class="lang-label rust-label">Rust</p>
@@ -260,7 +262,7 @@ p.greet();     // only dot syntax</code></pre>
 <span class="kw">fn</span> <span class="fn-call">area</span>(self: <span class="en">Circle</span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> { <span class="en"><a href="stdlib-math.html">PI</a></span> * <span class="bi"><a href="stdlib-math.html">pow</a></span>(self.r, <span class="nm">2.0</span>) }
 <span class="kw">fn</span> <span class="fn-call">area</span>(self: <span class="en">Rect</span>)   -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span> { self.w * self.h }
 
-s.<span class="fn-call">area</span>();   <span class="cm">// dispatches on the runtime variant</span></code></pre>
+_ = s.<span class="fn-call">area</span>();   <span class="cm">// dispatches on the runtime variant</span></code></pre>
 </div>
 <div>
   <p class="lang-label rust-label">Rust</p>
@@ -328,13 +330,13 @@ fn make_adder(n: i32) -&gt; impl Fn(i32) -&gt; i32 {
   <p class="lang-label loft-label">Loft</p>
   <pre><code><span class="cm">// Pass-through generics work:</span>
 <span class="kw">fn</span> identity&lt;<span class="en">T</span>&gt;(x: <span class="en">T</span>) -&gt; <span class="en">T</span> { x }
-<span class="fn-call">identity</span>(<span class="nm">42</span>);          <span class="cm">// integer</span>
-<span class="fn-call">identity</span>(<span class="st">"hello"</span>);     <span class="cm">// text</span>
+_ = <span class="fn-call">identity</span>(<span class="nm">42</span>);          <span class="cm">// integer</span>
+_ = <span class="fn-call">identity</span>(<span class="st">"hello"</span>);     <span class="cm">// text</span>
 
 <span class="cm">// Interface bounds work, and are satisfied structurally:</span>
 <span class="kw">fn</span> largest&lt;<span class="en">T</span>: <span class="en">Ordered</span>&gt;(a: <span class="en">T</span>, b: <span class="en">T</span>) -&gt; <span class="en">T</span> { <span class="kw">if</span> a &gt; b { a } <span class="kw">else</span> { b } }
-<span class="fn-call">largest</span>(<span class="nm">3</span>, <span class="nm">9</span>);         <span class="cm">// 9</span>
-<span class="fn-call">largest</span>(<span class="st">"ada"</span>, <span class="st">"bob"</span>); <span class="cm">// "bob" — same function</span>
+_ = <span class="fn-call">largest</span>(<span class="nm">3</span>, <span class="nm">9</span>);         <span class="cm">// 9</span>
+_ = <span class="fn-call">largest</span>(<span class="st">"ada"</span>, <span class="st">"bob"</span>); <span class="cm">// "bob" — same function</span>
 
 <span class="cm">// A per-type version is still what you write when the bound does not fit:</span>
 <span class="kw">fn</span> <span class="fn-call">max_int</span>(a: <span class="ty"><a href="stdlib-types.html">integer</a></span>, b: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
@@ -422,6 +424,7 @@ let sum: i32 = scores.par_iter()
 
 <span class="cm">// remove the smallest key below a slot and answer it</span>
 <span class="kw">fn</span> <span class="fn-call">take_min</span>(slot: &amp;<span class="en">Tree</span>?) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
+    <span class="kw">#ends</span> <span class="st">"the left chain ends at a leaf"</span>
     <span class="kw">while</span> slot.left != <span class="kw">null</span> { slot = &amp;slot.left; }   <span class="cm">// walk: `&amp;`</span>
     k = slot.k!;
     slot = slot.right;                                <span class="cm">// write: unlinks the node</span>

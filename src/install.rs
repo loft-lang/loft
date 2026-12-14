@@ -1162,16 +1162,13 @@ fn resolve_declared(
         registry_index::api_line_floor(constraint_str)
     };
     let resolved = match &line {
-        Some(l) => registry_index::Resolution {
-            best: registry_index::find_in_api_line(
-                pkg,
-                constraint_str,
-                opts.allow_prerelease,
-                Some(l),
-            ),
-            withheld: Vec::new(),
-            dragging: Vec::new(),
-        },
+        Some(l) => registry_index::find_in_api_line(
+            pkg,
+            constraint_str,
+            opts.allow_prerelease,
+            Some(l),
+            &|dep| kept_version(index, graph, held, dep, opts.allow_prerelease),
+        ),
         None => registry_index::find_compatible_version_kept(
             pkg,
             constraint_str,
@@ -1350,6 +1347,36 @@ pub struct AutoInstallFailure {
     /// The index the refusal was decided on was fetched in that call: the registry was
     /// reached and holds nothing that fits, as opposed to being unreachable.
     pub registry_answered: bool,
+}
+
+/// The versions a published library's declared ranges resolve to TOGETHER (@C166): the
+/// library at exactly `version`, then each of its dependencies as `loft install` resolves them
+/// for it, a release in a held API line passed over where it needs past what the set keeps.
+///
+/// The library's own declarations alone decide it — no project lock and no project ranges —
+/// because a `use` inside the library has to land where its sibling `use`s did: resolved one by
+/// one, `use gpu` was held on gpu 0.5 while `use gpu_gl` took the newest gpu_gl, which needs
+/// gpu 0.6 (loft#2866).
+///
+/// # Errors
+/// When the index cannot be read or the ranges do not resolve; the caller then resolves the
+/// `use` on its own, as before.
+pub fn declared_set(
+    package: &str,
+    version: &str,
+    opts: &InstallOptions,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let alone = InstallOptions {
+        lock_path: None,
+        skip_lockfile: true,
+        ..opts.clone()
+    };
+    let index = load_index(&alone)?;
+    let graph = resolve_named(&index, package, Some(version), &alone, false, None)?;
+    Ok(graph
+        .into_iter()
+        .map(|r| (r.name, r.version.semver))
+        .collect())
 }
 
 /// Auto-install fallback fired by the parser's `use X;` resolution

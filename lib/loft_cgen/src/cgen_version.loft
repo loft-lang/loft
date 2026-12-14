@@ -612,6 +612,7 @@ fn site_decline(x: Cx, w: W, d: integer, why: text) {
 
 // `version_site`: one call site, at the loop's prelude — its flag decided and the held inputs
 // its precondition read, recorded in the loop's frame; nothing where it is not versioned.
+#long "inherited"
 fn site(x: Cx, w: W, levels: vector<Level>, rebound: vector<boolean>, s: Site, ind: integer) {
   d = s.d;
   args = s.args;

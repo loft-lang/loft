@@ -1095,7 +1095,7 @@ impl<'a> FnWriter<'a> {
             wr_call: None,
             cold_on: false,
             cold_arms: std::collections::HashMap::new(),
-            undeclared: std::collections::HashSet::new(),
+            undeclared: unused_texts(def),
             cold_pending: Vec::new(),
             chain_guards: 0,
             rec_ptrs: Vec::new(),
@@ -1169,6 +1169,30 @@ impl<'a> FnWriter<'a> {
         cx.facts.borrow_mut().enter_fn();
         w
     }
+}
+
+/// The text locals of `def` nothing uses: never placed in a scope by the scope pass and never
+/// named in the body (a text is named only by `Var` and `Set`; the other carriers of a
+/// variable number are a tuple's, a function value's and an iterator's).  A shipped build
+/// leaves such a local behind for each assertion it strips (`@FR-E-Assert`, @C202): the work text
+/// its condition or message was formatted into.  Declared, held and freed, it is a cost with
+/// nothing to show for it, so it is not declared at all.
+fn unused_texts(def: &crate::data::Definition) -> std::collections::HashSet<u16> {
+    let vars = def.variables();
+    let mut named = std::collections::HashSet::new();
+    def.code().walk(&mut |n| {
+        if let Value::Var(x) | Value::Set(x, _) = n {
+            named.insert(*x);
+        }
+    });
+    (0..vars.count())
+        .filter(|&v| {
+            !vars.is_argument(v)
+                && vars.scope(v) == u16::MAX
+                && matches!(vars.tp(v).base(), crate::data::Type::Text(_))
+                && !named.contains(&v)
+        })
+        .collect()
 }
 
 impl Drop for FnWriter<'_> {
@@ -1824,6 +1848,9 @@ impl FnWriter<'_> {
         let tabs: Vec<u16> = self.split_tabs.keys().copied().collect();
         for v in tabs {
             self.line(ind, &format!("loft_stab_free(cx, &st{v});"));
+        }
+        if self.tr_frame_marked() {
+            self.line(ind, "loft_ta_back(cx, loft_tmf);");
         }
         self.line(ind, EPILOGUE_MARK);
     }
@@ -6729,9 +6756,22 @@ impl FnWriter<'_> {
     /// `v = c[i]` binding an owning record variable to an element of a container: the
     /// element is copied out (the bytecode writer's `gen_set_first_ref_elem_copy` test — no
     /// dependency, no owner witness, a projection of a container).  The store type.
-    fn element_copy(&self, v: u16, x: &Value) -> Option<u16> {
+    fn element_copy(&self, v: u16, x: &Value, first: bool) -> Option<u16> {
         let tp = self.vars.tp(v);
         let d = tp.base().heap_def_nr()?;
+        // `@FR-O-NoDiverge` — a rebind copies only where `bind_lowering` decides the copy (`R2d`),
+        // as the bytecode writer does.  The step of a walker into its own record
+        // (`cur = cur.next`) is `R3`, a view: a copy there is a fresh store per step that no
+        // free names (loft#2896).  `LOFT_C_OWN_ELEMENT_COPY=1` copies on the test below alone.
+        if !first
+            && !crate::keys::c_own_element_copy()
+            && !matches!(
+                crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, v, x).arm,
+                crate::bind_lowering::ReArm::ElementCopy { .. }
+            )
+        {
+            return None;
+        }
         // Not into a local the frame never frees (`skip_free`: a literal field's temporary,
         // `__ref_N = __lift.code`, which the bytecode writer binds as the view it is): the copy
         // had no owner and leaked one record per bind (the self-hosted elaborator's
@@ -6742,7 +6782,7 @@ impl FnWriter<'_> {
             && (self.vars.owner_witness(v).is_none() || self.vars.copies_captured_projection(v))
             && (!self.vars.is_skip_free(v)
                 || crate::env_once!(std::env::var_os("LOFT_C_SKIPFREE_ELEMENT_COPY").is_some()))
-            && crate::use_analysis::projection_container_var(self.cx.data, x).is_some())
+            && crate::use_analysis::is_copyable_projection(self.cx.data, x))
         .then(|| self.cx.data.def(d).known_type())
     }
 
@@ -6752,7 +6792,7 @@ impl FnWriter<'_> {
         let d = self.vars.tp(var).base().heap_def_nr()?;
         (x.reads_var(var)
             && self.vars.owns_displaced_store(var, x, self.cx.data)
-            && crate::bind_lowering::answers_a_view_to_copy(self.cx.data, self.d, x))
+            && crate::bind_lowering::answers_a_view_to_copy(self.cx.data, self.d, self.vars, x))
         .then(|| self.cx.data.def(d).known_type())
     }
 
@@ -6949,8 +6989,7 @@ impl FnWriter<'_> {
         // `@FR-F-ParamRef` — a RECORD written back from a borrowed value displaces the caller's
         // store as an owned one does: released unless the new value lives in it (a drain's last
         // `slot = slot.right` reads null).
-        // Not through a link to a plain parameter, whose store is the caller's
-        // (`@FR-F-ParamRebind`, `link_write_releases`).
+        // Only where the place the link names owns its store (`link_write_releases`).
         let releases = self.vars.link_write_releases(var);
         let iter_displaces = matches!(inner.base(), Type::Iterator(..)) && releases;
         let displaces = (owned
@@ -7342,6 +7381,9 @@ impl FnWriter<'_> {
         self.bind_arm.push("");
         let r = self.set_stmt_arms(var, x, ind);
         let arm = self.bind_arm.pop().unwrap_or("");
+        if r.is_ok() && !first && arm == "element-copy" {
+            self.copy_beside_decision(var, x, line);
+        }
         if r.is_ok() && crate::bind_lowering::trace_enabled("LOFT_TRACE_BIND_C") {
             // Beside the arm this writer took, the one `bind_lowering` decides for the same
             // assignment (`lowering=`), so a row shows its own disagreement (@PLN220).
@@ -7362,6 +7404,27 @@ impl FnWriter<'_> {
             );
         }
         r
+    }
+
+    /// `@FR-O-NoDiverge` — under the store-records checker (`LOFT_OWN_ORACLE=check-records`), a
+    /// rebind this writer copied into a fresh store where `bind_lowering` decides no copy is a
+    /// finding: the records follow the IR's decision, so a copy only the C program makes is a
+    /// store they never see (loft#2896, the copied step of a walker).  `own_sweep.py --native`
+    /// reads it.
+    fn copy_beside_decision(&self, var: u16, x: &Value, line: u32) {
+        if !std::env::var("LOFT_OWN_ORACLE").is_ok_and(|m| m == "check-records") {
+            return;
+        }
+        let (data, d) = (self.cx.data, self.d);
+        let rb = crate::bind_lowering::re_bind(data, d, self.vars, var, x);
+        if !matches!(rb.arm, crate::bind_lowering::ReArm::ElementCopy { .. }) {
+            self.cx.bind_finding(format!(
+                "RED {}: store-diverge {} (v{var}) copied at line {line} where the bytecode binds {} (@FR-O-NoDiverge)",
+                data.def(d).name(),
+                self.vars.name(var),
+                rb.arm.trace_name(),
+            ));
+        }
     }
 
     /// Name the arm the innermost open `set_stmt` takes.
@@ -7515,8 +7578,8 @@ impl FnWriter<'_> {
                 _ => String::new(),
             };
             if frees {
-                // The stores of the call's reference arguments are protected, as the bytecode
-                // writer protects them (`protectable_ref_args`): a result that is a view into
+                // The stores of the call's reference arguments are compared, as the bytecode
+                // writer compares them (`protectable_ref_args`): a result that is a view into
                 // one of them is not the callee's to give away.
                 // The store the destination held is compared only where the value reads it: an
                 // answer that does not reach the destination cannot be its store, and its number
@@ -7594,7 +7657,7 @@ impl FnWriter<'_> {
         } else {
             None
         };
-        if let Some(tp) = tuple_member.or_else(|| self.element_copy(var, x)) {
+        if let Some(tp) = tuple_member.or_else(|| self.element_copy(var, x, first)) {
             self.set_arm("element-copy");
             let bytes = self.copyable(tp)?;
             let e = self.expr(x, ind)?;
@@ -11069,13 +11132,15 @@ impl FnWriter<'_> {
                 };
                 let tp = u16::try_from(Self::literal(tp, "type")?)
                     .map_err(|_| "a type out of range".to_string())?;
+                // A byte past the last variant (one read from a file or an image) has no name:
+                // it renders as null, as the interpreter's `enum_val` answers.
                 let names = self.cx.enum_names(tp);
                 let v = self.expr(v, ind)?;
                 let t = self.temp(CType::Enum);
                 self.line(ind, &format!("{t} = {};", as_enum(v)?));
                 Ok(E::new(
                     format!(
-                        "({t} == 0 || {t} == 255 ? loft_null_text(cx) : loft_lit(cx, {names}[{t}], strlen({names}[{t}])))"
+                        "({t} == 0 || {t} >= sizeof {names} / sizeof *{names} ? loft_null_text(cx) : loft_lit(cx, {names}[{t}], strlen({names}[{t}])))"
                     ),
                     K::View,
                 ))
@@ -13179,7 +13244,6 @@ const OP_REF: &[&str] = &[
     "OpStoreBufOnly",
     "OpChildRecInPlace",
     "OpChildRec",
-    "OpCopyClosure",
     "OpCoroutineRetain",
     "OpWalkVec",
 ];

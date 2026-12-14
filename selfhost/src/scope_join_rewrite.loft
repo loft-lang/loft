@@ -159,6 +159,7 @@ fn arm_block(arm: ir::Node) -> ir::Node {
 // port: handoff.rs fn copy_hands_off
 fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   cur = dest;
+  #ends "cur steps into the first argument of a field or element read each round; the IR is a finite tree"
   while true {
     match scope_fn::unspan(cur) {
       NdCall { def_nr, args } => {
@@ -182,7 +183,7 @@ fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
 fn appends_to_element(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(dest) {
     NdVar { n: dv } => {
-      if !scope_fn::name(f, dv).starts_with("_elm_") {
+      if !scope_fn::fn_label(f, dv).starts_with("_elm_") {
         return false;
       }
       ed = match scope_fn::base(scope_fn::tp(f, dv)) {

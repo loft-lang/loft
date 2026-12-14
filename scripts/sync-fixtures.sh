@@ -253,6 +253,54 @@ shapes/src/shapes.loft
 # their libraries' own @PLN187 republish (assets 0.4.2, graphics 0.9.10) made `pub`.  The
 # gallery's page read "field `pages` of `Pack` is not `pub`" once C140 held on every build.
 assets/src/assets.loft
+# --- C23 (@PLN236) a test is marked, a hook is an operator, a File's position is #after
+# The pinned tags predate C23: R10 marks each test `#test`, R1 spells `OpDrop` as
+# `operator drop`, R9 moves a File's `f#next = pos` to `seek(pos)`.  Drop these lines and
+# re-pin when each library ships a release carrying them.
+arguments/tests/01-arguments.loft
+assets/tests/layout.loft
+assets/tests/pack.loft
+assets/tests/proxy.loft
+assets/tests/scene.loft
+dropscope/src/dropscope.loft
+game_protocol/tests/protocol.loft
+graphics/tests/canvas.loft
+graphics/tests/font_ascent.loft
+graphics/tests/glb.loft
+graphics/tests/kerning.loft
+graphics/tests/math.loft
+graphics/tests/mesh.loft
+graphics/tests/scene.loft
+graphics/tests/scene_glb.loft
+graphics/tests/text_height.loft
+gridmesh/tests/chunkfield.loft
+gridmesh/tests/chunkinput.loft
+gridmesh/tests/rendergroup.loft
+gridmesh/tests/segmesh.loft
+gridmesh/tests/worked-examples.loft
+hex_world/tests/02-persist.loft
+moros_editor/tests/editkind.loft
+moros_editor/tests/lifecycle.loft
+moros_editor/tests/slope.loft
+moros_editor/tests/stencil.loft
+moros_editor/tests/undo.loft
+moros_map/tests/address.loft
+moros_map/tests/edit.loft
+moros_map/tests/negative_coords.loft
+moros_map/tests/serial.loft
+moros_map/tests/slope.loft
+moros_map/tests/smoke.loft
+moros_map/tests/spawn.loft
+moros_map/tests/types.loft
+moros_render/tests/adversarial.loft
+moros_render/tests/avatar.loft
+moros_render/tests/camera_modes.loft
+moros_render/tests/geometry.loft
+moros_render/tests/occlusion.loft
+shapes/tests/shapes.loft
+time/tests/01-basics.loft
+web/tests-network/http.loft
+web/tests/byte_at.loft
 EOF
 )
 

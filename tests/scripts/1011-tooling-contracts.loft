@@ -39,6 +39,7 @@ fn field1011(line: text, key: text) -> text {
 
 // @FTR-057 — the debugger's scripted NDJSON: what a stop, a frame, an eval and an edit
 // actually put on the wire
+#test
 fn test_the_debugger_rpc_shape() {
   // Captured from:
   //   printf '{"id":3,"req":"run","entry":"main"}\n…' | loft debug t.loft:3 --rpc
@@ -84,6 +85,7 @@ fn test_the_debugger_rpc_shape() {
 
 // @FTR-058 — the scripted REPL: session variables persist across evaluations, and each answer
 // says which context it was evaluated in
+#test
 fn test_the_repl_session_shape() {
   // Captured from three `replEval` requests in one session:
   //   x = 21   →   y = x * 2   →   y      (which printed 42)
@@ -100,6 +102,7 @@ fn test_the_repl_session_shape() {
 }
 
 // @FTR-059 — the build phase's three built-in targets, and the toolchain each one names
+#test
 fn test_the_built_in_build_targets() {
   // `native` needs no cross toolchain; `html` and `wasi` each name the rustup target they
   // require, and those two triples are the whole of loft's browser and WASI story.
@@ -120,6 +123,7 @@ fn test_the_built_in_build_targets() {
 }
 
 // @FTR-060 — the CLI's machine-readable stop report: which phase, which function, which entry
+#test
 fn test_the_cli_timeout_report() {
   // Verbatim from `LOFT_TIMEOUT=4 loft --interpret p.loft` on a program that does not finish.
   // This line is the reason to prefer loft's own `--timeout` over a shell `timeout`, which
@@ -138,6 +142,7 @@ fn test_the_cli_timeout_report() {
 
 // @FTR-061 — the Android packaging contract: one flag, one ABI setting, and the output shape
 // chosen by the file name
+#test
 fn test_the_android_packaging_contract() {
   // `loft --native-android app.apk game.loft` packages; naming `out.so` emits the bare
   // library instead.  The output SHAPE is read off the extension, which is the whole rule.
@@ -156,6 +161,7 @@ fn test_the_android_packaging_contract() {
 }
 
 // @FTR-062 — live reload is one setting, and it is opt-in
+#test
 fn test_live_reload_is_opt_in() {
   // `LOFT_LIVE_RELOAD=1 loft game.loft` watches the source and swaps edited functions into
   // the running program.  The name is the contract: unset means off, and `0` means off too,
@@ -169,6 +175,7 @@ fn test_live_reload_is_opt_in() {
 
 // @FTR-084 — the sandbox policy: which functions are admitted, and what a profile lets them
 // reach
+#test
 fn test_the_sandbox_policy_shape() {
   // A host declares the policy in its own `loft.toml`; a designated function is admitted or
   // the program is refused AT LOAD, before anything runs.  Verbatim from the policy the
@@ -190,6 +197,7 @@ fn test_the_sandbox_policy_shape() {
 }
 
 // @FTR-085 — the startup cache is keyed by CONTENT, so a stale entry cannot be served
+#test
 fn test_the_startup_cache_key() {
   // The cache index is one line per parsed source: a 32-hex content hash and the path it was
   // read from.  A file whose hash no longer matches is simply not used — the check is per
@@ -207,6 +215,7 @@ fn test_the_startup_cache_key() {
 }
 
 // @FTR-086 — auto-use triggers are DERIVED from a library's public source, never hand-listed
+#test
 fn test_the_auto_use_trigger_surface() {
   // A library opts in with one manifest line; the trigger surface is then read off its own
   // `pub` declarations at publish time and written into the registry index, so the resolver
@@ -240,6 +249,7 @@ fn test_the_auto_use_trigger_surface() {
 }
 
 // @FTR-087 — where a library runs is one manifest line, and the call site cannot tell
+#test
 fn test_the_placement_declaration() {
   // The library's own manifest, not the consumer's, and the consumer's source is unchanged
   // across all three.

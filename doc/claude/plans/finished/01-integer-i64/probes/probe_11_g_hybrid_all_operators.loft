@@ -7,12 +7,14 @@
 
 // ── add: bare traps, ?? discharges ────────────────────────────────────
 
+#test
 fn test_add_int_discharge() {
   p_max_i: integer = 2147483647;
   p_r = (p_max_i + 1) ?? -1;
   assert(p_r == -1, "int add overflow discharged");
 }
 
+#test
 fn test_add_long_discharge() {
   p_max_l: long = 9223372036854775807l;
   p_r = (p_max_l + 1l) ?? -1l;
@@ -21,12 +23,14 @@ fn test_add_long_discharge() {
 
 // ── sub: bare traps, ?? discharges ────────────────────────────────────
 
+#test
 fn test_sub_int_discharge() {
   p_min_i: integer = -2147483647;
   p_r = (p_min_i - 2) ?? 0;
   assert(p_r == 0, "int sub underflow discharged");
 }
 
+#test
 fn test_sub_long_discharge() {
   p_min_l: long = -9223372036854775807l;
   p_r = (p_min_l - 2l) ?? 0l;
@@ -35,12 +39,14 @@ fn test_sub_long_discharge() {
 
 // ── mul: bare traps, ?? discharges ────────────────────────────────────
 
+#test
 fn test_mul_int_discharge() {
   p_big_i: integer = 2147483647;
   p_r = (p_big_i * 2) ?? 999;
   assert(p_r == 999, "int mul overflow discharged");
 }
 
+#test
 fn test_mul_long_discharge() {
   p_big_l: long = 4611686018427387904l;
   p_r = (p_big_l * 3l) ?? 999l;
@@ -49,12 +55,14 @@ fn test_mul_long_discharge() {
 
 // ── div: bare traps on 0, ?? discharges ───────────────────────────────
 
+#test
 fn test_div_int_discharge() {
   p_d: integer = 100;
   p_r = (p_d / 0) ?? -99;
   assert(p_r == -99, "int div zero discharged");
 }
 
+#test
 fn test_div_long_discharge() {
   p_d_l: long = 100l;
   p_r = (p_d_l / 0l) ?? -99l;
@@ -63,12 +71,14 @@ fn test_div_long_discharge() {
 
 // ── rem: bare traps on 0, ?? discharges ───────────────────────────────
 
+#test
 fn test_rem_int_discharge() {
   p_rm: integer = 100;
   p_r = (p_rm % 0) ?? 7;
   assert(p_r == 7, "int rem zero discharged");
 }
 
+#test
 fn test_rem_long_discharge() {
   p_rm_l: long = 100l;
   p_r = (p_rm_l % 0l) ?? 7l;
@@ -77,6 +87,7 @@ fn test_rem_long_discharge() {
 
 // ── non-?? contexts: ensure normal arithmetic still works ────────────
 
+#test
 fn test_normal_int() {
   assert(2 + 3 == 5, "normal add");
   assert(10 - 3 == 7, "normal sub");
@@ -85,6 +96,7 @@ fn test_normal_int() {
   assert(20 % 7 == 6, "normal rem");
 }
 
+#test
 fn test_normal_long() {
   assert(2l + 3l == 5l, "normal long add");
   assert(10l - 3l == 7l, "normal long sub");

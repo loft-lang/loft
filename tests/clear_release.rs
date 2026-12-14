@@ -12,21 +12,56 @@
 use std::path::PathBuf;
 
 const SHAPE: &str = "tests/scripts/157-clear-release.loft";
+/// The by-reference buffer: an `array<T>` whose slots name records in the buffer's store.
+const ARRAY_SHAPE: &str = "tests/scripts/244-array-clear-release.loft";
 
 fn run(release_off: bool) -> std::process::Output {
+    run_shape(SHAPE, release_off.then_some("LOFT_NO_CLEAR_RELEASE"))
+}
+
+fn run_shape(shape: &str, switch_off: Option<&str>) -> std::process::Output {
     let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
     // The interpreter lane: its store-heap ceiling is what SEES this leak (the native
     // `--tests` ceiling does not track the generated program's stores), and the fix is
     // one function both backends call, so the interpreter proves the contract for both.
     cmd.arg("--interpret")
         .arg("--tests")
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(SHAPE))
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(shape))
         .env("LOFT_MEMORY_LIMIT", "64M")
         .env("LOFT_TIMEOUT", "300");
-    if release_off {
-        cmd.env("LOFT_NO_CLEAR_RELEASE", "1");
+    if let Some(switch) = switch_off {
+        cmd.env(switch, "1");
     }
     cmd.output().expect("spawn loft --tests")
+}
+
+fn joined(out: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// `@FR-H-ClearRelease` for a by-reference vector: a buffer of an element a keyed collection
+/// links is an `array<T>`, and its clear releases the records its slots name — the clear had
+/// taken it for a vector of plain values and reset its length alone, stranding a full set of
+/// records per call.  Same two halves: the release passes under the ceiling, and
+/// `LOFT_NO_ARRAY_CLEAR_RELEASE=1` (the length reset for this shape alone) trips it.  The C
+/// runtime's arm (`loft_vec_clear_release_body`) is the same code under
+/// `-DLOFT_NO_ARRAY_CLEAR_RELEASE`; the shape runs on both backends through the corpus.
+#[test]
+fn a_reused_array_buffer_releases_its_records() {
+    let on = joined(&run_shape(ARRAY_SHAPE, None));
+    assert!(
+        on.contains("1 passed") && !on.contains("store memory limit"),
+        "release ON must pass under the 64M ceiling — got:\n{on}"
+    );
+    let off = joined(&run_shape(ARRAY_SHAPE, Some("LOFT_NO_ARRAY_CLEAR_RELEASE")));
+    assert!(
+        off.contains("store memory limit"),
+        "release OFF must strand the records and trip the ceiling (the falsifier) — got:\n{off}"
+    );
 }
 
 #[test]

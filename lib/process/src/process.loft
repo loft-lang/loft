@@ -96,7 +96,7 @@ fn value(self: Command, v: text) {
 }
 
 /// The author's own bytes: split into words on whitespace, a quoted span kept whole.
-pub fn lit(self: Command, s: text) {
+pub operator lit(self: Command, s: text) {
   for c in s {
     if self.quote != "" {
       if "{c}" == self.quote { self.quote = ""; } else { self.grow("{c}"); }
@@ -114,33 +114,33 @@ pub fn lit(self: Command, s: text) {
 }
 
 /// A text hole: one word or part of one; `null` drops the word it sits in.
-pub fn hole_text(self: Command, v: text?) {
+pub operator hole_text(self: Command, v: text?) {
   if v == null { self.drop_word(); } else { self.value(v); }
 }
 
 /// An integer hole: its decimal digits, one word or part of one.
-pub fn hole_int(self: Command, v: integer) {
+pub operator hole_int(self: Command, v: integer) {
   self.value("{v}");
 }
 
 /// A float hole: the digits `"{v}"` writes, so `1.0e20` is twenty-one digits, not `1e20`.
-pub fn hole_float(self: Command, v: float) {
+pub operator hole_float(self: Command, v: float) {
   self.value("{v}");
 }
 
 /// A boolean hole: `true` or `false`.
-pub fn hole_boolean(self: Command, v: boolean) {
+pub operator hole_boolean(self: Command, v: boolean) {
   self.value("{v}");
 }
 
 /// An option the author vouched for, `{flag("--x")}`: the one way a `-` may start a word.
-pub fn hole_flag(self: Command, v: Flag) {
+pub operator hole_flag(self: Command, v: Flag) {
   self.grow(v.word);
 }
 
 /// A path hole: the path in the host's spelling, one word or part of one.  A name some
 /// platform cannot hold refuses the command, as it refuses the path anywhere else.
-pub fn hole_path(self: Command, v: Path) {
+pub operator hole_path(self: Command, v: Path) {
   if self.skip { return; }
   out = "";
   err = "";
@@ -154,7 +154,7 @@ pub fn hole_path(self: Command, v: Path) {
 
 /// A list spliced as words: the first joins the word in progress, the rest are words of
 /// their own.  An empty list drops the word it sits in, as a null hole does.
-pub fn hole_args(self: Command, v: Args) {
+pub operator hole_args(self: Command, v: Args) {
   if len(v.words) == 0 {
     self.drop_word();
     return;

@@ -598,3 +598,120 @@ fn a_generic_librarys_baseline_round_trips() {
     );
     assert_ne!(code, 0, "a second type variable is a break:\n{out}");
 }
+
+/// Write each `(path, text)` under a fresh directory for `old` and for `new`, then run
+/// `loft api-surface --diff old/<entry> new/<entry>`; return (stdout, exit code).
+fn diff_trees(old: &[(&str, &str)], new: &[(&str, &str)], entry: &str) -> (String, i32) {
+    let dir = std::env::temp_dir().join(format!(
+        "loft_apitree_{}_{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    for (side, files) in [("old", old), ("new", new)] {
+        for (path, text) in files {
+            let file = dir.join(side).join(path);
+            fa::create_dir_all(file.parent().unwrap()).unwrap();
+            fa::write(&file, text).unwrap();
+        }
+    }
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("api-surface")
+        .arg("--diff")
+        .arg(dir.join("old").join(entry))
+        .arg(dir.join("new").join(entry))
+        .output()
+        .expect("run loft api-surface --diff");
+    let _ = fa::remove_dir_all(&dir);
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        out.status.code().unwrap_or(-1),
+    )
+}
+
+const THING: &str = "pub struct Thing { pub a: integer, pub b: text }\n\
+                     pub fn make(a: integer) -> Thing { Thing { a: a, b: \"x\" } }\n\
+                     pub fn doubled(self: const Thing) -> integer { self.a * 2 }\n";
+const OTHER: &str = "pub fn other() -> integer { 7 }\n";
+
+/// loft#2864, @C98: a name a library hands on with `pub use` is its surface — a consumer's
+/// `front::Thing` still resolves — so moving the definitions out behind one is no break, and
+/// a plain `use`, which passes nothing on, still is.
+#[test]
+fn a_name_handed_on_with_pub_use_stays_in_the_surface() {
+    let old = [("front.loft", format!("{THING}{OTHER}"))];
+    let old: Vec<(&str, &str)> = old.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    for (what, front, extra) in [
+        ("a whole pub use", "pub use base::*;\n", None),
+        (
+            "pub use by name",
+            "pub use base::Thing;\npub use base::make;\n",
+            None,
+        ),
+        (
+            "a pub use of a pub use",
+            "pub use mid::*;\n",
+            Some(("mid.loft", "pub use base::*;\n")),
+        ),
+    ] {
+        let front = format!("{front}{OTHER}");
+        let mut new = vec![("base.loft", THING), ("front.loft", front.as_str())];
+        new.extend(extra);
+        let (out, code) = diff_trees(&old, &new, "front.loft");
+        assert_eq!(code, 0, "{what}: moving the names out is no break:\n{out}");
+        assert!(out.contains("Layout: stable"), "{what}:\n{out}");
+    }
+    let front = format!("use base::*;\n{OTHER}");
+    let (out, code) = diff_trees(
+        &old,
+        &[("base.loft", THING), ("front.loft", &front)],
+        "front.loft",
+    );
+    assert_ne!(code, 0, "a plain use passes nothing on:\n{out}");
+    assert!(
+        out.contains("removed struct `Thing`") && out.contains("removed fn `make`"),
+        "{out}"
+    );
+    let front = format!("pub use base::Thing as Item;\npub use base::make;\n{OTHER}");
+    let (out, code) = diff_trees(
+        &old,
+        &[("base.loft", THING), ("front.loft", &front)],
+        "front.loft",
+    );
+    assert_ne!(
+        code, 0,
+        "a renamed name is a removal of the old one:\n{out}"
+    );
+    assert!(
+        out.contains("removed struct `Thing`") && !out.contains("removed fn `make`"),
+        "{out}"
+    );
+}
+
+/// loft#2864: a record handed on from another PACKAGE is a root of this one's layout, so its
+/// reshape there reads as a layout change here, as an own record's would.
+#[test]
+fn a_record_handed_on_from_another_package_is_in_its_layout() {
+    let base_toml = "[package]\nname = \"base\"\nversion = \"0.1.0\"\n";
+    let front_toml = "[package]\nname = \"front\"\nversion = \"0.1.0\"\n\n[dependencies]\nbase = { path = \"../base\" }\n";
+    let front = format!("pub use base::*;\n{OTHER}");
+    let wider = THING
+        .replace("pub b: text }", "pub b: text, pub c: float }")
+        .replace("b: \"x\" }", "b: \"x\", c: 1.0 }");
+    let tree = |base: &str| -> Vec<(String, String)> {
+        vec![
+            ("base/loft.toml".into(), base_toml.into()),
+            ("base/src/base.loft".into(), base.into()),
+            ("front/loft.toml".into(), front_toml.into()),
+            ("front/src/front.loft".into(), front.clone()),
+        ]
+    };
+    let (old, new) = (tree(THING), tree(&wider));
+    let old: Vec<(&str, &str)> = old.iter().map(|(p, x)| (p.as_str(), x.as_str())).collect();
+    let new: Vec<(&str, &str)> = new.iter().map(|(p, x)| (p.as_str(), x.as_str())).collect();
+    let (out, code) = diff_trees(&old, &new, "front/src/front.loft");
+    assert_ne!(code, 0, "{out}");
+    assert!(
+        out.contains("Layout: CHANGED") && out.contains("Thing"),
+        "{out}"
+    );
+}

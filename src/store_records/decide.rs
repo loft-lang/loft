@@ -303,7 +303,7 @@ impl Run<'_> {
 
     /// A closure record variable (`___clos_N`): its capture slots hold stores.
     pub(super) fn is_closure_record(&self, w: u16) -> bool {
-        is_record_name(self.data.def(self.d_nr).variables.name(w))
+        is_record_name(self.data.def(self.d_nr).variables.label(w))
     }
 
     /// On a path where the record closure record `x` names is not live, its slots hold nothing:

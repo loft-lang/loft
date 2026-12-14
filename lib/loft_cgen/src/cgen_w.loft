@@ -567,6 +567,12 @@ fn epilogue(w: W, ind: integer) {
   for t in w.split_tabs {
     line(w, ind, "loft_stab_free(cx, &st{t.var});");
   }
+  // `@FR-R-Transient`: a site that marked the arena gives the mark back when it returns — the
+  // root's free, which the IR spells as its backing store's (`tr_frame_marked`).  A twin's
+  // answer is built after its own mark, so a twin keeps it.
+  if w.tr.any && !w.tr.builds && cgen_transient::has_roots(w.tr) {
+    line(w, ind, "loft_ta_back(cx, loft_tmf);");
+  }
   line(w, ind, EPILOGUE_MARK);
 }
 
@@ -627,7 +633,7 @@ pub struct Written {
   pub ret: text,
   pub list: text,
   pub storage: text,
-  // `(R-CSplit)`: the body is over its budget — written whole, its MSVC parts not carried.
+  // `@FR-R-CSplit`: the body is over its budget — written whole, its MSVC parts not carried.
   pub split: boolean,
   // `@FR-R-Transient`: the body without its frame wrapper, which a transient twin is.
   pub inner: text,
@@ -654,7 +660,7 @@ fn refuse(w: W, why: text) {
 pub fn number_refused(x: Cx, w: W) {
   for t in w.temps {
     if t#index >= w.numbered_temps && t#index < w.why_temps && is_tuple(t.shape) {
-      tuple_id(x, t.shape);
+      _ = tuple_id(x, t.shape);
     }
   }
   n = if w.why_body < len(w.lines) { w.why_body } else { len(w.lines) };
@@ -662,7 +668,7 @@ pub fn number_refused(x: Cx, w: W) {
   for i in from..n {
     ln = w.lines[i]!;
     if ln.contains("loft_tup@") || ln.contains("lt_@") {
-      resolve_tuples(x, ln);
+      _ = resolve_tuples(x, ln);
     }
   }
 }
@@ -784,7 +790,7 @@ fn tuple_id(x: Cx, shape: text) -> integer {
   }
   for m in tuple_members(shape) {
     if is_tuple(m) {
-      tuple_id(x, m);
+      _ = tuple_id(x, m);
     }
   }
   x.tuples += [shape];
@@ -798,7 +804,7 @@ pub fn number_pending(x: Cx, w: W) {
   // A temporary's shape is asked as it is made, before the line that writes it.
   for t in w.temps {
     if t#index >= w.numbered_temps && is_tuple(t.shape) {
-      tuple_id(x, t.shape);
+      _ = tuple_id(x, t.shape);
     }
   }
   w.numbered_temps = len(w.temps);
@@ -807,7 +813,7 @@ pub fn number_pending(x: Cx, w: W) {
   for i in from..n {
     ln = w.lines[i]!;
     if ln.contains("loft_tup@") || ln.contains("lt_@") {
-      resolve_tuples(x, ln);
+      _ = resolve_tuples(x, ln);
     }
   }
   w.numbered = n;
@@ -1190,7 +1196,7 @@ fn sticky_flag(w: W, v: integer) -> text {
   ""
 }
 
-// `range_proves`: does `(R-Range)` prove the integer operator `name` over `args` cannot fault,
+// `range_proves`: does `@FR-R-Range` prove the integer operator `name` over `args` cannot fault,
 // under the facts the code being written runs under?
 fn range_proves(x: Cx, w: W, name: text, args: vector<ir::Node>) -> boolean {
   if opt_range::plain_form(name, len(args)) == "" || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
@@ -1247,13 +1253,16 @@ fn as_int(w: W, e: E) -> text {
     "loft_w64(cx, {e.code})"
   } else if e.kind == K_BOOL || e.kind == K_CHAR {
     "((int64_t) ({e.code}))"
+  } else if e.kind == K_FN {
+    // The slot the bytecode writes is the integer's: a function value's definition number.
+    "(({e.code}).d)"
   } else {
     refuse(w, "an integer expected, a {kind_name(e.kind)} found");
     ""
   }
 }
 
-// @PLN204 — a value as a 32-bit integer: a 32-bit one as it is, any other narrowed
+// WIDTH32.md — a value as a 32-bit integer: a 32-bit one as it is, any other narrowed
 // (`loft_n32`, a value that does not fit reading null).
 fn as_int32(w: W, e: E) -> text {
   if e.kind == K_INT32 { e.code } else { "loft_n32(cx, {as_int(w, e)})" }

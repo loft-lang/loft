@@ -7,7 +7,7 @@
 
 use super::Scopes;
 use super::backings::{construction_work_ref, construction_work_refs};
-use super::handoff::copy_moves_drop_from;
+use super::handoff::{copy_carries_drop, copy_moves_drop_from};
 use super::join_rewrite::branch_tail_vars;
 use crate::data::{Block, Data, Deps, Type, Value, v_set};
 use crate::variables::Function;
@@ -20,7 +20,7 @@ use crate::variables::Function;
 /// ([`Scopes::lift_arm_tails_into`]), and whether that arm needs a store of its own
 /// ([`Scopes::arm_bind`]) — and one home keeps them from drifting apart.
 pub(super) fn is_discharge_hoist(function: &Function, v: u16) -> bool {
-    crate::variables::is_discharge_hoist_name(function.name(v))
+    crate::variables::is_discharge_hoist_name(function.label(v))
 }
 
 /// The call a `join-arm-owner` block binds — `{ buf = call; buf }`, exactly as
@@ -472,7 +472,19 @@ impl Scopes<'_> {
             // where it names a lift (`note_lift_viewers`); the lift releases its copy.
             // `LOFT_NO_LIFT_VIEW_GUARD=1` restores the double free.
             let lifts: Vec<u16> = copied.iter().map(|&(_, tmp)| tmp).collect();
-            self.note_lift_viewers(bound, &lifts);
+            // @PLN239 P3 S5 — `@FR-O-Witness`, `@FR-H-FreeTwice`: the lift's copy was made FOR
+            // this binding, so it MOVES into it — reset behind the bind, as S3 moves a `?? return`
+            // arm's chain temp — and the binding owns on every path: its frees do not ask
+            // whether it names the lift.  A witnessed binding keeps the view (its witness
+            // releases), a captured one its capture's let-go, and a collection lives inside its
+            // buffer's record, which cannot move.  `LOFT_NO_LIFT_ARM_MOVE=1` keeps the view.
+            if lift_arm_moves(self, bound, function) {
+                for &t in &lifts {
+                    self.moved_temps.push((bound, t));
+                }
+            } else {
+                self.note_lift_viewers(bound, &lifts);
+            }
             return materialised;
         }
         // From here the binding BORROWS its per-arm temps and releases nothing, so an arm it was
@@ -969,11 +981,22 @@ impl Scopes<'_> {
                 // of a variable's store would let its next rebind release that variable's — the
                 // caller's record for a parameter arm (`@FR-B-Copy`, loft#2398).  The lift copies
                 // the arm as the bare `at = a` copies it, and `lift_join_arm_tails` keeps the
-                // binding's own fact for a multi-assigned binding.  Not for a WITNESSED binding
-                // (`@FR-O-Witness`): its witness already names the store it holds on each path.
+                // binding's own fact for a multi-assigned binding.  A WITNESSED binding lifts on
+                // every assignment (`@FR-O-Witness`, `@FR-B-Copy`): no runtime join bind copies
+                // into it, and its witness releases what it owns without copying anything, so
+                // without the lift the binding ALIASED the local and a write through it changed
+                // that local (`x = alt(n) ?? d; x.k = 9` wrote `d.k`).  Not where the copy carries
+                // a drop hook: there it is a MOVE (`@FR-H-Move`), the source is not read again
+                // (`read-after-move`), and the binding takes the record whose hook runs at its
+                // displacement (`@FR-H-Drop`), which a lift's own release would run late.
+                // `LOFT_NO_WITNESSED_ARM_LIFT=1` leaves a witnessed binding unlifted.
+                let witnessed_lifts = self.owner_witness.contains_key(&bound)
+                    && !copy_carries_drop(function, data, bound, function.tp(*x))
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESSED_ARM_LIFT").is_some());
                 if self.multi_assigned.contains(&bound)
                     && !self.views_to_materialise.contains_key(&bound)
                     && !whole_into_view
+                    && !witnessed_lifts
                     && (self.first_set != bound || self.owner_witness.contains_key(&bound))
                 {
                     return None;
@@ -1116,4 +1139,25 @@ impl Scopes<'_> {
         };
         Some(Self::reopt(opt, tp))
     }
+}
+
+/// May the arm lifts of `bound`, a binding assigned elsewhere too, move into it
+/// ([`Scopes::lift_join_arm_tails`])?  Only a record binding that no owner witness and no
+/// closure capture holds and that borrows nothing: a witness or a capture keeps a release of
+/// its own that a move would double, a borrower releases nothing, and a collection's lift is a buffer whose record the binding's handle lives in.  The fallback
+/// (`false`) keeps the lift's own release and the binding's guarded frees, which is the lowering
+/// every other binding already has.
+fn lift_arm_moves(s: &Scopes<'_>, bound: u16, function: &Function) -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_LIFT_ARM_MOVE").is_some())
+        && !s.owner_witness.contains_key(&bound)
+        && !function.is_captured(bound)
+        // @FR-O-Proxy asks free — the binding releases what moves in.  A borrower (a dep list:
+        // `x = alt(p) ?? p` views its `??` temps) releases nothing of its own, and neither does
+        // an @FR-O-Override binding, so a store moved into either would be released by no one.
+        && function.tp(bound).depend().is_empty()
+        && !function.is_skip_free(bound)
+        && matches!(
+            function.tp(bound).base(),
+            Type::Reference(_, _) | Type::Enum(_, true, _)
+        )
 }

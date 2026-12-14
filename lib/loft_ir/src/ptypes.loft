@@ -352,6 +352,7 @@ fn record_row(ts: vector<ir::DbType>, tp: integer, fields: vector<ir::DbField>, 
         gheld = false;
         gnull = false;
         gk = 0;
+        #decreases len(gm!) - (gk + 2)
         while gk + 2 < len(gm!) {
           gheld = gheld || (gm![gk + 1] ?? -1) == 0;
           gnull = gnull || types::nullable_element(ts, gm![gk + 2] ?? 0);

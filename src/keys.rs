@@ -1935,6 +1935,15 @@ pub fn rebind_place_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_REBIND_PLACE"))
 }
 
+/// `LOFT_NO_COMPOSE_VIEW_DECLINE=1` (parse time) — `(R-Rebind)`'s composition admits an outer
+/// callee that answers a view of a parameter again, so the inner result, filled in the
+/// caller's buffer, is freed against the caller's copy of the answer: the defect the decline
+/// cures, re-created for the static checker's sweep (`scripts/own_sweep.py --switch`).
+pub fn compose_view_decline_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_COMPOSE_VIEW_DECLINE"))
+}
+
 /// `LOFT_TRACE_REBIND=1` — name each `(R-Rebind)` site admitted and each declined, with the
 /// reason.
 pub fn trace_rebind() -> bool {
@@ -3384,15 +3393,6 @@ pub fn host_node_store_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_HOST_NODE_STORE"))
 }
 
-/// `LOFT_LINK_PARAM_RELEASES=1` — a whole write through a link to a plain parameter releases
-/// what it displaces again (`Function::link_write_releases`): the wrong end, a free of the
-/// caller's store, the store records must then report.
-#[must_use]
-pub fn link_param_releases() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_LINK_PARAM_RELEASES"))
-}
-
 /// `LOFT_NO_FKEEP_REBUILD_DETACH=1` — a rebuild that releases the record it overwrites leaves the
 /// rebound fn-ref's `__fkeep_N` snapshot naming that record (`scan_set`): its post-build check
 /// releases the record a second time.
@@ -3725,6 +3725,61 @@ pub fn borrowed_displaced_strip() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_BORROWED_DISPLACED_STRIP"))
 }
 
+/// `LOFT_NO_FIELD_WRITE_RELEASE=1` — a capturing lambda written into a fn field binds no
+/// `___oldrec` for the record it replaces, so nothing releases what that record owned
+/// (`parser::closures`, loft#2884).
+#[must_use]
+pub fn field_write_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_FIELD_WRITE_RELEASE"))
+}
+
+/// loft#2889, `@FR-L-CapOwn` — a fn field's reset compares the record it displaces with the
+/// frame's own builds of its type, by identity, and leaves an own build's captures to the
+/// frame.  A build in a field of a struct the frame hands to a call is left out of that
+/// comparison: the callee may have freed the record and minted another at its place.
+/// `LOFT_NO_HANDED_BUILD_IDENTITY=1` compares them all, and the callee's captures leak.
+#[must_use]
+pub fn handed_build_identity() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_BUILD_IDENTITY").is_some())
+}
+
+/// loft#2889, `@FR-L-CapOwn` — does a frame that hands a struct it returns (or was handed) to a
+/// call keep the stores its fn-field closure captured, and at their release hand each to the
+/// `<capture>__exit` slot of the record the field holds then?  `LOFT_NO_EXIT_CAPTURE_HANDOVER=1`
+/// lets the record built in the field adopt them: a callee that writes the field again frees a
+/// store the frame still reads.
+#[must_use]
+pub fn exit_capture_handover() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_EXIT_CAPTURE_HANDOVER").is_some())
+}
+
+/// loft#2886, `@FR-L-CapOwn` — does a fn field's union closure record give each frame that
+/// writes a lambda into the field slots of its own?  `LOFT_NO_FRAME_CAPTURE_SLOTS=1` shares a
+/// slot by name across frames: one frame's borrow verdict then holds for every frame, and a
+/// local the other frame owns leaks or is read after its release.
+#[must_use]
+pub fn frame_capture_slots() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_CAPTURE_SLOTS").is_some())
+}
+
+/// loft#2885, `@FR-L-CapOwn` — does a closure record built in a fn field of a struct the frame
+/// hands to a call BORROW its captures?  `LOFT_NO_HANDED_HOST_BORROW=1` lets it adopt them: the
+/// callee that writes the field again then frees a store the frame still reads.
+#[must_use]
+pub fn handed_host_borrows() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
+}
+
+/// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
+/// or a parameter as it is, which its signature reads as a store the call made: the caller
+/// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883).
+#[must_use]
+pub fn lambda_instance_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LAMBDA_INSTANCE_COPY"))
+}
+
 /// `LOFT_NO_HELD_FN_SKIP_FREE=1` — a closure record's cascade releases a captured fn-ref's record
 /// through `__held_fn` and again at that local's scope end, as it did before (`definitions.rs`).
 #[must_use]
@@ -3864,6 +3919,15 @@ pub fn moved_variant_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_MOVED_VARIANT"))
 }
 
+/// `@FR-O-Witness` — `LOFT_NO_WITNESS_MOVE_DECLINE=1` lets the moved variant take a local whose
+/// binds mix ownership (`variants::SiteCx::mixes_ownership`): the callee frees a view's record,
+/// or a store the local's witness releases again.  A bisect switch that re-creates the defect.
+#[must_use]
+pub fn witness_move_decline_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_WITNESS_MOVE_DECLINE"))
+}
+
 /// `LOFT_NO_BOUND_MOVE=1` — `u = f(t)` keeps the shared callee and its run-time join
 /// (`OpBindOrCopy`) where `t` is not read after the call; by default the call names `f`'s moved
 /// variant and the caller lets `t` go (`variants::decide_bound`, @PLN239 P4 S5).
@@ -3937,6 +4001,14 @@ pub fn c_own_tuple_member_bind() -> bool {
     *ON.get_or_init(|| env_set("LOFT_C_OWN_TUPLE_MEMBER_BIND"))
 }
 
+/// `LOFT_C_OWN_ELEMENT_COPY=1` — the C writer copies a projection into a rebound record local on
+/// its own test again, not only where `bind_lowering::re_bind` decides the copy (`R2d`).
+#[must_use]
+pub fn c_own_element_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_C_OWN_ELEMENT_COPY"))
+}
+
 /// `LOFT_NO_STASHED_JOIN=1` — a reassignment whose displaced free is stashed (a nullable local,
 /// or a value that reads it) deep-copies a join call's answer again instead of joining it at run
 /// time (`bind_lowering`'s R1 arm; @PLN220's A/B).
@@ -3960,6 +4032,59 @@ pub fn discharge_block_join() -> bool {
 pub fn tail_jump_frees_buffer() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_TAIL_JUMP_FREES_BUFFER"))
+}
+
+/// `LOFT_NO_VALUE_CAPTURE_COPY=1` — a value-struct capture the closure does not write is shared
+/// with the variable again, as every heap capture is, instead of copied into the closure record
+/// at its creation (`Parser::capture_storage`, `@FR-L-CapScalar`).
+#[must_use]
+pub fn value_capture_copy_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_VALUE_CAPTURE_COPY"))
+}
+
+/// `LOFT_NO_RELEASE_AFTER_CASCADE=1` — the frame end's releases of a pass-confined record go
+/// between its cascade and its free again (`rebound_captures::release_confined_at_end`), so the
+/// cascade placed before the free runs a second time.  The `@FR-L-CapOwn` defect's switch.
+#[must_use]
+pub fn release_after_cascade_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_RELEASE_AFTER_CASCADE"))
+}
+
+/// `LOFT_NO_CHECKED_I32_CAST=1` — `as i32?` and `as i32 ?? v` of a 64-bit integer check the
+/// range alone, which `integer` shares with `i32`, so they never answer null
+/// (`Parser::handle_operator`'s `as`, `@FR-I-Narrow-Opt`).
+#[must_use]
+pub fn checked_i32_cast_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CHECKED_I32_CAST"))
+}
+
+/// `LOFT_NO_CONVERSION_NARROW=1` — `x as σ` of a user type into a narrowed integer finds no
+/// conversion, as before C26 (`Parser::handle_operator`'s `as`, `@FR-Op-Conv`).
+#[must_use]
+pub fn conversion_narrow_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CONVERSION_NARROW"))
+}
+
+/// `LOFT_NO_CAPTURED_RETURN_COPY=1` — a returned record local a closure captures is still
+/// renamed onto the return buffer (`Parser::classify_ret_promotion`,
+/// `@FR-O-Buffer`).
+#[must_use]
+pub fn captured_return_copy_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_RETURN_COPY"))
+}
+
+/// `LOFT_NO_VALUE_CAPTURE_SHARE=1` — every value-struct capture no closure writes keeps the
+/// copy the build takes, even where nothing can change the variable after it
+/// (`Parser::share_unchanged_value_captures`).
+#[must_use]
+pub fn value_capture_share_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_VALUE_CAPTURE_SHARE"))
 }
 
 /// `LOFT_NO_LIFT_TEMP_VIEW=1` — a bind of a value a freeing `__lift_N` temporary holds is read as
@@ -4005,6 +4130,17 @@ pub fn nullable_join_source() -> bool {
 pub fn join_backing_disarm() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_BACKING_DISARM"))
+}
+
+/// `LOFT_NO_ARM_TAIL_STORES=1` — the stores a captured local's join may hold stop at a branch
+/// arm whose tail is a block or a temp, as before loft#2877: the default arm's owner of a `??`
+/// inside the arm (`if p { f() ?? g() } else { h() }`) is not among them, so it is released
+/// plainly beside the closure record that adopted the same store
+/// (`scopes::capture_builds::branch_arm_stores`).
+#[must_use]
+pub fn arm_tail_stores() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ARM_TAIL_STORES"))
 }
 
 /// `LOFT_NO_LIFT_VIEW_CAPTURE=1` — a temp a captured local VIEWS on one path (a `?? return`
@@ -4191,14 +4327,6 @@ pub fn c_own_call_copy() -> bool {
     *ON.get_or_init(|| env_set("LOFT_C_OWN_CALL_COPY"))
 }
 
-/// `LOFT_NO_NULL_VECTOR_PARAM_DETACH=1` — a vector parameter rebound to `null` keeps the bare
-/// bind instead of `Parser::rebind_local_heap_param`'s detach (loft#2774, `@FR-F-ParamRebind`).
-#[must_use]
-pub fn null_vector_param_detach() -> bool {
-    static OFF: OnceLock<bool> = OnceLock::new();
-    !*OFF.get_or_init(|| env_set("LOFT_NO_NULL_VECTOR_PARAM_DETACH"))
-}
-
 /// `LOFT_ARG_DISPLACED_FREE=1` — a rebound argument without an entry witness frees the store it
 /// displaces again in `bind_lowering::re_bind` (a free on the sentinel the scope pass's detach
 /// left; @PLN220's A/B).
@@ -4267,6 +4395,16 @@ pub fn c_own_vector_null() -> bool {
 pub fn fresh_protects_old_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_FRESH_PROTECTS_OLD"))
+}
+
+/// `LOFT_NO_HELPER_LINKS=1` — the stored-reference summaries see a link a callee makes as they did
+/// before loft#2859 (`scopes::stored_refs`): a parameter's VARIABLE number read as its argument
+/// position, and a `&` parameter's link not followed, so a record linked into a holder through a
+/// helper ends at its own block while the holder still uses it.
+#[must_use]
+pub fn helper_links() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_HELPER_LINKS"))
 }
 
 /// `LOFT_NO_STASH_FRESH=1` — the interpreter's reassignment copy with a stashed displaced free
@@ -5548,14 +5686,4 @@ pub fn hosted_planted() -> bool {
 #[must_use]
 pub fn no_handover() -> bool {
     std::env::var("LOFT_NO_HANDOVER").is_ok_and(|v| v != "0")
-}
-
-/// `LOFT_NO_AMP_PARAM_WITNESS=1` — leave a plain heap parameter handed to a `&` callee whose
-/// write-back body was not yet resolved at parse time (an interface method stub in a bounded
-/// generic, a callee declared below its caller) without its entry witness (`@FR-F-ParamRebind`,
-/// `@FR-G-Mono`, loft#2702).
-#[must_use]
-pub fn amp_param_rebind_witness() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !env_set("LOFT_NO_AMP_PARAM_WITNESS"))
 }

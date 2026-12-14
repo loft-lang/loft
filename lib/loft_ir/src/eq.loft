@@ -91,6 +91,7 @@ pub fn eq_content(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer)
   if !walk(ts, x, y, tp, st) {
     return false;
   }
+  #ends "a round pops one pair; walk pushes only the nested parts of that pair, and stored values nest finitely"
   while len(st.kids) > 0 {
     last = len(st.kids) - 1;
     k = st.kids[last]!;
@@ -99,6 +100,17 @@ pub fn eq_content(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer)
       return false;
     }
   }
+  true
+}
+
+// A nested pair: a base value compared at once, any other left to `eq_content`'s loop, so data
+// of any depth takes no stack per level (`@FR-F-Render-Child`).  Equality has no order, so the
+// pairs may be compared in any.
+fn nested(x: crt::Pos, y: crt::Pos, tp: integer, st: EqState) -> boolean {
+  if tp <= 6 && x.r != 0 && y.r != 0 && x != y {
+    return base(x, y, tp);
+  }
+  st.kids += [Pair { x: x, y: y, tp: tp }];
   true
 }
 
@@ -126,6 +138,7 @@ fn keyed(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, on: integer, arg: int
   sb = crt::keyed_iterate(y.s, y.r, y.p, on, arg, 0, 0);
   oa: vector<integer> = [0, 0, 0, 0];
   ob: vector<integer> = [0, 0, 0, 0];
+  #ends "keyed_step visits each element of both collections once; an end position (r == 0) on either side returns"
   while true {
     crt::keyed_step(oa, sa, x.s, x.r, x.p, on, arg);
     crt::keyed_step(ob, sb, y.s, y.r, y.p, on, arg);
@@ -136,7 +149,7 @@ fn keyed(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, on: integer, arg: int
     if ea.r == 0 || eb.r == 0 {
       return ea.r == 0 && eb.r == 0;
     }
-    if !walk(ts, ea, eb, content, st) {
+    if !nested(ea, eb, content, st) {
       return false;
     }
   }
@@ -164,6 +177,7 @@ fn radix(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, content: integer, st:
   ia = crt::scratch_iterate(sx.s, sx.r, sx.p);
   ib = crt::scratch_iterate(sy.s, sy.r, sy.p);
   going = true;
+  #ends "scratch_step visits each element of both collections once; an end (r == 0) on either side or an unequal pair clears going"
   while going {
     crt::scratch_step(oa, ia, sx.s, sx.r, sx.p, false);
     crt::scratch_step(ob, ib, sy.s, sy.r, sy.p, false);
@@ -263,7 +277,7 @@ fn walk(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer, st: EqSta
       }
       size = ts[content]!.size;
       for i in 0..n {
-        if !walk(ts, element(x, size, i), element(y, size, i), content, st) {
+        if !nested(element(x, size, i), element(y, size, i), content, st) {
           return false;
         }
       }
@@ -289,7 +303,7 @@ fn walk(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer, st: EqSta
         return false;
       }
       for i in 0..len(xa) / 3 {
-        if !walk(ts, listed(xa, i), listed(xb, i), content, st) {
+        if !nested(listed(xa, i), listed(xb, i), content, st) {
           return false;
         }
       }
@@ -338,7 +352,7 @@ fn fields_eq(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, fields: vector<ir
       if !reference(ts, a, c, f.target, st) {
         return false;
       }
-    } else if !walk(ts, a, c, f.content, st) {
+    } else if !nested(a, c, f.content, st) {
       return false;
     }
   }
@@ -358,5 +372,5 @@ fn reference(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, target: integer, 
     }
   }
   st.pairs += [Pair { x: a, y: c, tp: target }];
-  walk(ts, a, c, target, st)
+  nested(a, c, target, st)
 }

@@ -1,0 +1,11 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md).
+// Inside a generic the spec does not reach the type's own `to_text`: `{x:#}` asks it with "".
+// (G-Mono) makes the instance the concrete program and (F-Spec) hands the spec over, so the
+// instance owes "2 rows".  A vector in the same generic keeps its spaced form.
+struct Row { k: text }
+struct Table { rows: vector<Row> }
+operator to_text(self: Table, spec: text) -> text { if spec == "#" { "{len(self.rows)} rows" } else { "table<{spec}>" } }
+fn show<T: Printable>(x: T) -> text { "{x:#}" }
+fn main() { println("{show(Table { rows: [Row { k: "a" }, Row { k: "b" }] })} | {show(255)} | {show([1, 2])}"); }
+// EXPECT: 2 rows | 255 | [ 1, 2 ]
+// TODAY, before (F-Spec) holds in a generic instance: table<> | 255 | [ 1, 2 ]

@@ -69,10 +69,10 @@ lowers to method calls instead, and the template's value is that type rather tha
 
 ```
   (F-Target)     when a template is CHECKED AGAINST a type τ that opts in, it does NOT build text:
-                 it lowers to a fresh τ and, in source order, calls  τ.lit(s)  for each literal run
-                 and  τ.hole_<kind>(v)  for each interpolation.  The template's value is the τ.
-                 A type opts in by DEFINING those methods (structural, like an interface — there is
-                 no annotation).  The kind is DERIVED from the hole's type, never chosen:
+                 it lowers to a fresh τ and, in source order, runs τ's  operator lit(s)  for each
+                 literal run and  operator hole_<kind>(v)  for each interpolation (Op-Hook).  The
+                 template's value is the τ.  A type opts in by DEFINING those operators
+                 (structural, like an interface — there is no annotation).  The kind is DERIVED from the hole's type, never chosen:
                    text/text? → hole_text · integer → hole_int · float → hole_float ·
                    single → hole_single · boolean → hole_boolean · character → hole_character ·
                    a struct/enum → hole_<type name in method case> (`SqlIdent` → hole_sql_ident,
@@ -85,7 +85,7 @@ lowers to method calls instead, and the template's value is that type rather tha
                  it, so a literal in a hole is a value handed to `hole_text` — while a call
                  written in the hole targets its own parameter as it does outside one.
   (F-Target-Kind) a hole whose kind the target does not define is a STATIC error — "Query has no
-                 `fn hole_int(self: Query, v: integer)` — declare one to accept this hole".
+                 `operator hole_int(self: Query, v: integer)` — declare one to accept this hole".
   (F-Target-Spec) a format SPEC on a hole of a target template is a STATIC error — "a format spec
                  has no meaning on a Query hole — the value is handed to the type, not rendered".
                  F-Spec applies to text templates only.
@@ -122,13 +122,20 @@ against.
                 character           the single codepoint      null (0)         → ""  (nothing)
                 enum                the variant name          null (0xFF disc) → "null"
                 struct-enum         "V {field:value,…}"  — the variant's name, then its fields
-                vector              "[e₀,e₁,…]"  (compact, elements rendered by F-Render)
+                vector              "[e₀,e₁,…]"  (compact, elements rendered by F-Render); a
+                                    slice `v[a..b]` is the vector it makes (Slice-Value), so
+                                    `"{v[a..b]}"` reads as `s = v[a..b]; "{s}"` does, a spec
+                                    applying to the whole
                 hash, sorted, index, spatial, trie
                                     "[r₀,r₁,…]"  — the list of its records, as a vector renders: a
                                     sorted / index in its key order, a hash in key order, a spatial
                                     or trie in its tree's order; the same as a struct's field of
                                     that type, and under every spec a vector takes (`:j`, `:#`)
                 struct              "{field:value,…}"  (compact loft form; the `:j` spec → JSON)
+              A text or character held INSIDE a vector, a collection or a struct renders
+              quoted — `"bb"`, `'b'` — so `["a","b"]` and `["a,b"]` read apart; the quotes only
+              delimit, and nothing inside them is escaped (the `:j` form escapes).  At the top
+              of a hole it renders as-is, by the rows above.
               A struct-enum value renders by the value, never by the type it is held as: a
               variant held as itself (`c = NdInt { n: 7 }`, a `-> NdInt` result) renders as it
               does held as its enum (`NdInt {n:7}`), and it takes its enum's own
@@ -189,9 +196,14 @@ two forms are the same text.  Inside a record or a vector a null of every type i
 ```
   (F-Render-Child) an out-of-line field (layout.md `L-OutOfLine`) renders as the value it
               holds — the nested record or variant, or `null` — in every mode, and the text
-              parse reads that form back into a fresh child.  No walk is deeper than the data's
-              nesting: a record's LAST field's child is rendered, copied, compared and released
-              as a loop, so a list of any length takes no stack per link.
+              parse reads that form back into a fresh child.  Data of any depth is read,
+              rendered, copied, compared and released, whatever it nests through: a record's
+              LAST field's child is walked as a loop, so a list of any length takes no stack per
+              link, and so are a collection's elements when == or a copy meets them; a render
+              and a typed read, which go one call deeper per other level, take no more of one
+              stack than a bounded number of levels — past it the interpreter walks again on a
+              stack sized to the data, and C continues on a fresh stack every segment.  The
+              depth of a document read is the input's to choose, so no depth is refused.
 ```
 
 ### A reference renders as a pointer to its target

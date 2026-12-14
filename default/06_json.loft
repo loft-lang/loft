@@ -227,7 +227,7 @@ pub fn json_object(fields: const vector<JsonField>) -> JsonValue;
 /// `parse_type_parse` overrides the type to `reference[T]` for the
 /// caller while the stack accounting remains correct.
 /// Example: @STD-009
-pub fn struct_from_jsonvalue(v: const JsonValue, struct_kt: integer) -> JsonValue;
+fn struct_from_jsonvalue(v: const JsonValue, struct_kt: integer) -> JsonValue;
 #impure(host_io)
 
 // @C148 — what `record#errors` reads: the errors of the `Type.parse(…)` call that built the
@@ -241,8 +241,8 @@ fn parse_errors_of(r: const reference) -> vector<text>;
 /// calls.  Text fields are escaped (`"` / `\` / control bytes); nested structs and
 /// vectors recurse; a `JsonValue`-typed field renders its subtree as it is.
 /// Example: @STD-009
-pub fn struct_to_json(self_ref: const JsonValue, struct_kt: integer) -> text;
+fn struct_to_json(self_ref: const JsonValue, struct_kt: integer) -> text;
 
 /// As `struct_to_json` but produces a pretty (2-space-indent, one
 /// element per line) form.  Same field-type matrix.
-pub fn struct_to_json_pretty(self_ref: const JsonValue, struct_kt: integer) -> text;
+fn struct_to_json_pretty(self_ref: const JsonValue, struct_kt: integer) -> text;

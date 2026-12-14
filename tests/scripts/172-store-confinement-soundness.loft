@@ -20,6 +20,7 @@
 
 // @FTR-071 — the store-lifetime boundary itself: which shapes may free a store at a block
 // exit and which may not, on both backends
+#test
 fn test_conf_dead_at_block_exit() {
   total = 0;
   if true {
@@ -31,6 +32,7 @@ fn test_conf_dead_at_block_exit() {
   assert(total == (1 + 3)+5, "dead-at-block-exit sums");
 }
 
+#test
 fn test_conf_grow_in_block() {
   t = 0;
   if 5 > 0 {
@@ -39,6 +41,7 @@ fn test_conf_grow_in_block() {
   assert(t == 4, "confined += grow in block");
 }
 
+#test
 fn test_conf_loop_reuse() {
   total = 0;
   for i in 0..5 {
@@ -56,6 +59,7 @@ fn esc_after(n: integer) -> integer {
   for x in v { t += x; }
   t
 }
+#test
 fn test_esc_after_block() {
   assert(esc_after(5) == 6, "escape: v=[1,2,3] read after block");
   assert(esc_after(-1) == 0, "escape: branch skipped, v stays [0]");
@@ -68,6 +72,7 @@ fn esc_both(n: integer) -> integer {
   for x in v { t += x; }
   t
 }
+#test
 fn test_esc_both_branch() {
   assert(esc_both(5) == 6 && esc_both(-1) == 15, "both-branch escape");
 }
@@ -79,6 +84,7 @@ fn esc_outer(n: integer) -> integer {
   }
   out[0] + out.len()
 }
+#test
 fn test_esc_outer_assign() {
   assert(esc_outer(5) == 4, "escape via outer assign");
 }
@@ -87,6 +93,7 @@ fn esc_block_result(n: integer) -> integer {
   x: vector<integer> = if n > 0 { a: vector<integer> = [1, 2, 3]; a } else { [9] };
   x[0] + x.len()
 }
+#test
 fn test_esc_block_result() {
   assert(esc_block_result(5) == 4, "U3 block-result vec escapes to x");
 }
@@ -98,6 +105,7 @@ fn esc_block_result_alias(n: integer) -> integer {
   }
   out[0] + out.len()
 }
+#test
 fn test_esc_block_result_alias() {
   assert(esc_block_result_alias(5) == 4, "block-result aliased to outer");
 }
@@ -112,6 +120,7 @@ fn esc_struct_field(n: integer) -> integer {
   }
   b.items[0] + b.items.len()
 }
+#test
 fn test_esc_struct_field() {
   assert(esc_struct_field(5) == 4, "vec escapes into struct field");
 }

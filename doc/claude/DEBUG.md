@@ -18,7 +18,7 @@ LOFT_LOG=full cargo test -- my_test 2>&1
 ## Contents
 
 - [Interactive debugging (`loft debug`)](#interactive-debugging-loft-debug)
-- Moved to their own guides: [`LOFT_LOG` presets and traces](DEBUG_TRACE.md) · [probe matrices](DEBUG_PROBES.md) · [introspection CLI](DEBUG_INTROSPECT.md) · [store faults](DEBUG_STORES.md) · [index and viewer](DEBUG_VIEW.md) · [who may drive a session](DEBUG_CHANNELS.md)
+- Moved to their own guides: [`LOFT_LOG` presets and traces](DEBUG_TRACE.md) · [probe matrices](DEBUG_PROBES.md) · [introspection CLI](DEBUG_INTROSPECT.md) · [store faults](DEBUG_STORES.md) · [index and viewer](DEBUG_VIEW.md) · [who may drive a session](DEBUG_CHANNELS.md) · [loft in loft against Rust, layer by layer](DEBUG_LOFT_IN_LOFT.md)
 - [Debugging a Parse Error or Wrong IR](#debugging-a-parse-error-or-wrong-ir)
 - [Debugging a Runtime Crash or Wrong Result](#debugging-a-runtime-crash-or-wrong-result)
 - [When it fails in CI but passes locally](#when-it-fails-in-ci-but-passes-locally)

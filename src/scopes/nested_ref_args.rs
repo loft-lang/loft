@@ -608,7 +608,10 @@ fn dead_at_swap(data: &Data, callee: u32, k: usize, j: usize) -> bool {
     let (Some(pk), Some(pj)) = (def.attributes().get(k), def.attributes().get(j)) else {
         return false;
     };
-    let (pk, pj) = (def.variables.var(&pk.name), def.variables.var(&pj.name));
+    let (pk, pj) = (
+        def.variables.var(pk.var_name()),
+        def.variables.var(pj.var_name()),
+    );
     let Value::Block(bl) = def.code.unspan() else {
         return false;
     };

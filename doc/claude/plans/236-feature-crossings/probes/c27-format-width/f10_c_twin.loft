@@ -1,0 +1,40 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md § A full example).
+// The example's body as an ordinary function, called with the spec and width each hole would hand
+// it under C and padded as the hole pads: `{t:40}` is `"{layout(t, "", 40):40}"`.  The lines are the
+// example's expected output.
+struct Row { name: text, count: integer }
+struct Table { title: text, rows: vector<Row> }
+
+fn natural(self: Table) -> integer {
+  w = len(self.title);
+  for r in self.rows { if len(r.name) + 9 > w { w = len(r.name) + 9; } }
+  w
+}
+
+fn layout(self: Table, spec: text, width: integer) -> text {
+  w = if width > 0 { width } else { natural(self) };
+  name_w = w - 9;
+  out = "";
+  if spec != "compact" {
+    rule = "";
+    for _ in 0..w { rule += "-"; }
+    out = "{self.title:^w}\n{rule}\n";
+  }
+  for r in self.rows {
+    n = if len(r.name) > name_w { r.name.char_slice(0, name_w - 1) + "~" } else { r.name };
+    out += "{n:<name_w} {r.count:>8}\n";
+  }
+  out[..len(out) - 1]
+}
+
+fn main() {
+  t = Table { title: "stores", rows: [Row { name: "main", count: 1204 },
+      Row { name: "textures and meshes", count: 88 }, Row { name: "log", count: 7 }] };
+  cols = 40;
+  println(layout(t, "", 0));                  // {t}
+  println("{layout(t, "", 40):40}");          // {t:40}
+  println("{layout(t, "", cols):cols}");      // {t:cols}
+  println("{layout(t, "", 20):20}");          // {t:20}
+  println("{layout(t, "compact", 30):30}");   // {t:30compact}
+}
+// EXPECT: log                          7

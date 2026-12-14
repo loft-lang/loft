@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (E-Left): a scalar read through a link, then an operand that writes the linked place by its own name.
+// The interpreter answers `8 8 8 true`; the compiled build reads the link after the write.
+// EXPECT: 8 8 8 true
+struct P { a: integer }
+fn wi(x: &integer) -> integer { x += 100; 1 }
+fn wpf(p: &P) -> integer { p.a = 900; 1 }
+fn main() { x = 7; r = &x; a = r + wi(x); y = 7; s = &y; b = s + { y += 100; 1 }; p = P { a: 7 }; f = &p.a; c = f + wpf(p); z = 7; u = &z; d = u == wi(z) * 7; println("{a} {b} {c} {d}"); }

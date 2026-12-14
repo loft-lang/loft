@@ -3,6 +3,7 @@
 // Tests for the graphics library canvas and pixel operations.
 use graphics;
 
+#test
 fn test_rgba_pack_unpack() {
   c = graphics::rgba(255, 128, 0, 200);
   assert(graphics::color_r(c) == 255, "r={graphics::color_r(c)}");
@@ -11,6 +12,7 @@ fn test_rgba_pack_unpack() {
   assert(graphics::color_a(c) == 200, "a={graphics::color_a(c)}");
 }
 
+#test
 fn test_rgb_shorthand() {
   c = graphics::rgb(10, 20, 30);
   assert(graphics::color_a(c) == 255, "rgb alpha is 255");
@@ -19,6 +21,7 @@ fn test_rgb_shorthand() {
   assert(graphics::color_b(c) == 30, "rgb b");
 }
 
+#test
 fn test_canvas_create() {
   cv = graphics::canvas(10, 8, graphics::rgb(0, 0, 0));
   assert(cv.width == 10, "width");
@@ -28,6 +31,7 @@ fn test_canvas_create() {
   assert(cv.data[79] == graphics::rgb(0, 0, 0), "last pixel");
 }
 
+#test
 fn test_set_get_pixel() {
   cv = graphics::canvas(4, 4, 0);
   red = graphics::rgb(255, 0, 0);
@@ -38,6 +42,7 @@ fn test_set_get_pixel() {
   assert(cv.get_pixel(4, 0) == 0, "out of bounds right");
 }
 
+#test
 fn test_clear() {
   cv = graphics::canvas(3, 3, graphics::rgb(1, 2, 3));
   white = graphics::rgb(255, 255, 255);
@@ -46,6 +51,7 @@ fn test_clear() {
   assert(cv.data[8] == white, "cleared last");
 }
 
+#test
 fn test_blend_opaque() {
   dst = graphics::rgb(100, 100, 100);
   src = graphics::rgb(200, 50, 50);
@@ -53,6 +59,7 @@ fn test_blend_opaque() {
   assert(result == src, "opaque src replaces dst");
 }
 
+#test
 fn test_blend_transparent() {
   dst = graphics::rgb(100, 100, 100);
   src = graphics::rgba(200, 50, 50, 0);
@@ -60,6 +67,7 @@ fn test_blend_transparent() {
   assert(result == dst, "transparent src leaves dst unchanged");
 }
 
+#test
 fn test_blend_semi() {
   dst = graphics::rgb(0, 0, 0);
   src = graphics::rgba(255, 0, 0, 128);
@@ -70,6 +78,7 @@ fn test_blend_semi() {
   assert(graphics::color_g(result) == 0, "semi-blend g");
 }
 
+#test
 fn test_fill_rect() {
   cv = graphics::canvas(10, 10, 0);
   blue = graphics::rgb(0, 0, 255);
@@ -81,6 +90,7 @@ fn test_fill_rect() {
   assert(cv.get_pixel(2, 5) == 0, "below rect");
 }
 
+#test
 fn test_hline() {
   cv = graphics::canvas(8, 8, 0);
   green = graphics::rgb(0, 255, 0);
@@ -90,6 +100,7 @@ fn test_hline() {
   assert(cv.data[3 * 8 + 0] == 0, "hline before");
 }
 
+#test
 fn test_vline() {
   vv = graphics::canvas(8, 8, 0);
   green = graphics::rgb(0, 255, 0);
@@ -98,6 +109,7 @@ fn test_vline() {
   assert(vv.data[5 * 8 + 4] == green, "vline end");
 }
 
+#test
 fn test_draw_rect() {
   cv = graphics::canvas(10, 10, 0);
   red = graphics::rgb(255, 0, 0);
@@ -112,6 +124,7 @@ fn test_draw_rect() {
   assert(cv.get_pixel(3, 2) == 0, "interior empty");
 }
 
+#test
 fn test_fill_rect_clipped() {
   cv = graphics::canvas(5, 5, 0);
   c = graphics::rgb(1, 1, 1);
@@ -123,6 +136,7 @@ fn test_fill_rect_clipped() {
 
 // --- GL2.2: Bresenham line ---
 
+#test
 fn test_draw_line_horizontal() {
   cv = graphics::canvas(10, 10, 0);
   red = graphics::rgb(255, 0, 0);
@@ -132,6 +146,7 @@ fn test_draw_line_horizontal() {
   assert(cv.data[3 * 10 + 0] == 0, "before line");
 }
 
+#test
 fn test_draw_line_vertical() {
   cv = graphics::canvas(10, 10, 0);
   blue = graphics::rgb(0, 0, 255);
@@ -141,6 +156,7 @@ fn test_draw_line_vertical() {
   assert(cv.data[0 * 10 + 4] == 0, "above line");
 }
 
+#test
 fn test_draw_line_diagonal() {
   cv = graphics::canvas(10, 10, 0);
   green = graphics::rgb(0, 255, 0);
@@ -150,6 +166,7 @@ fn test_draw_line_diagonal() {
   assert(cv.data[2 * 10 + 2] == green, "diagonal mid");
 }
 
+#test
 fn test_draw_line_reverse() {
   cv = graphics::canvas(10, 10, 0);
   white = graphics::rgb(255, 255, 255);
@@ -160,6 +177,7 @@ fn test_draw_line_reverse() {
 
 // --- GL2.3: Circle and ellipse ---
 
+#test
 fn test_draw_circle() {
   cv = graphics::canvas(20, 20, 0);
   red = graphics::rgb(255, 0, 0);
@@ -176,6 +194,7 @@ fn test_draw_circle() {
   assert(cv.data[10 * 20 + 10] == 0, "circle center empty");
 }
 
+#test
 fn test_fill_circle() {
   cv = graphics::canvas(20, 20, 0);
   blue = graphics::rgb(0, 0, 255);
@@ -188,6 +207,7 @@ fn test_fill_circle() {
   assert(cv.data[10 * 20 + 16] == 0, "outside circle");
 }
 
+#test
 fn test_draw_ellipse() {
   cv = graphics::canvas(30, 20, 0);
   green = graphics::rgb(0, 255, 0);
@@ -200,6 +220,7 @@ fn test_draw_ellipse() {
   assert(cv.data[10 * 30 + 15] == 0, "ellipse center empty");
 }
 
+#test
 fn test_fill_ellipse() {
   fev = graphics::canvas(30, 20, 0);
   fe_col = graphics::rgb(0, 128, 255);
@@ -214,6 +235,7 @@ fn test_fill_ellipse() {
 
 // --- GL2.4: Bezier curves ---
 
+#test
 fn test_bezier_straight() {
   bv = graphics::canvas(20, 20, 0);
   bc = graphics::rgb(255, 0, 128);
@@ -224,6 +246,7 @@ fn test_bezier_straight() {
   assert(bv.get_pixel(10, 10) == bc, "bezier mid");
 }
 
+#test
 fn test_bezier_curve() {
   bv2 = graphics::canvas(30, 30, 0);
   bc2 = graphics::rgb(0, 200, 100);
@@ -241,6 +264,7 @@ fn test_bezier_curve() {
   assert(bz_has_top, "bezier has pixels near top");
 }
 
+#test
 fn test_bezier_point() {
   bv3 = graphics::canvas(10, 10, 0);
   bc3 = graphics::rgb(255, 255, 0);
@@ -251,6 +275,7 @@ fn test_bezier_point() {
 
 // --- GL2.6: Anti-aliased line ---
 
+#test
 fn test_aa_line_horizontal() {
   av = graphics::canvas(20, 10, 0);
   ac = graphics::rgb(255, 255, 255);
@@ -260,6 +285,7 @@ fn test_aa_line_horizontal() {
   assert(av.get_pixel(0, 5) == 0, "aa hline before");
 }
 
+#test
 fn test_aa_line_diagonal() {
   av2 = graphics::canvas(20, 20, 0);
   ac2 = graphics::rgb(255, 0, 0);
@@ -271,6 +297,7 @@ fn test_aa_line_diagonal() {
   assert(av2.get_pixel(10, 10) != 0, "aa diag mid");
 }
 
+#test
 fn test_aa_line_steep() {
   av3 = graphics::canvas(10, 30, 0);
   ac3 = graphics::rgb(0, 255, 0);
@@ -281,6 +308,7 @@ fn test_aa_line_steep() {
 
 // --- GL2.5: Triangle fill ---
 
+#test
 fn test_fill_triangle() {
   tv = graphics::canvas(20, 20, 0);
   tc = graphics::rgb(128, 0, 255);
@@ -295,6 +323,7 @@ fn test_fill_triangle() {
   assert(tv.get_pixel(0, 0) == 0, "triangle outside");
 }
 
+#test
 fn test_fill_triangle_flat_top() {
   tv2 = graphics::canvas(20, 20, 0);
   tc2 = graphics::rgb(255, 128, 0);
@@ -305,6 +334,7 @@ fn test_fill_triangle_flat_top() {
   assert(tv2.get_pixel(15, 5) == tc2, "flat-top right");
 }
 
+#test
 fn test_fill_triangle_degenerate() {
   tv3 = graphics::canvas(10, 10, 0);
   tc3 = graphics::rgb(100, 100, 100);

@@ -335,9 +335,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) version_pres: std::cell::RefCell<std::collections::HashSet<u32>>,
     /// `@FR-R-Transient`'s twins and the structs they use (`body::transient`).
     pub(crate) tr: std::cell::RefCell<body::transient::TrState>,
-    /// The `LOFT_TRACE_BIND_C` rows of the writer attempts in progress, innermost last
-    /// ([`Cx::trace_attempt`]).
-    bind_trace_pending: std::cell::RefCell<Vec<Vec<(String, String, bool, u32, String)>>>,
+    /// The `LOFT_TRACE_BIND_C` rows and the bind findings of the writer attempts in progress,
+    /// innermost last ([`Cx::trace_attempt`]).
+    bind_trace_pending: std::cell::RefCell<Vec<Vec<BindNote>>>,
     /// `@FR-R-AppendTwin`'s window clause: per function, the element size its append twin's
     /// window carries, or `None` where the twin finds its buffer through the store.
     ap_windows: std::cell::RefCell<std::collections::HashMap<u32, Option<u32>>>,
@@ -443,6 +443,23 @@ pub(crate) enum Keyed {
     Trie,
 }
 
+/// A plain enum's variant count, which a loaded image's bytes are held to; 0 for any other type.
+fn plain_enum_top(parts: &crate::database::Parts) -> usize {
+    match parts {
+        crate::database::Parts::Enum(values) if values.iter().all(|(v, _)| *v == u16::MAX) => {
+            values.len()
+        }
+        _ => 0,
+    }
+}
+
+/// What a writer attempt holds until it is kept or declined ([`Cx::trace_attempt`]): a
+/// `LOFT_TRACE_BIND_C` row (function, variable, first bind, line, arm), or a checker finding.
+enum BindNote {
+    Row(String, String, bool, u32, String),
+    Finding(String),
+}
+
 impl<'a> Cx<'a> {
     /// Run one ATTEMPT of the writer — a form it may decline and then write the function again
     /// without (a transient twin or site, a positional consumer, a cold-exit plan) — so the
@@ -461,11 +478,27 @@ impl<'a> Cx<'a> {
             .pop()
             .unwrap_or_default();
         if r.is_ok() {
-            for (function, var, first, line, arm) in rows {
-                self.trace_bind_row(&function, &var, first, line, &arm);
+            for note in rows {
+                match note {
+                    BindNote::Row(function, var, first, line, arm) => {
+                        self.trace_bind_row(&function, &var, first, line, &arm);
+                    }
+                    BindNote::Finding(text) => self.bind_finding(text),
+                }
             }
         }
         r
+    }
+
+    /// One checker finding about a bind the writer lowered (a `RED` line under
+    /// `LOFT_OWN_ORACLE=check-records`): held while an attempt is open, printed otherwise, so a
+    /// declined attempt reports nothing it did not emit.
+    pub(crate) fn bind_finding(&self, text: String) {
+        if let Some(rows) = self.bind_trace_pending.borrow_mut().last_mut() {
+            rows.push(BindNote::Finding(text));
+            return;
+        }
+        eprintln!("{text}");
     }
 
     /// One `LOFT_TRACE_BIND_C` row: held while an attempt is open, written otherwise.
@@ -478,7 +511,7 @@ impl<'a> Cx<'a> {
         arm: &str,
     ) {
         if let Some(rows) = self.bind_trace_pending.borrow_mut().last_mut() {
-            rows.push((
+            rows.push(BindNote::Row(
                 function.to_string(),
                 var.to_string(),
                 first,
@@ -1537,8 +1570,9 @@ impl<'a> Cx<'a> {
             } else {
                 u8::from(self.stores.type_holds_file(tp))
             };
+            let enum_top = plain_enum_top(&t.parts);
             let row = format!(
-                "{}, {}, {keys}, {}, {file} }}",
+                "{}, {}, {keys}, {}, {file}, {enum_top} }}",
                 row.strip_suffix(" }").unwrap_or(&row),
                 u8::from(self.stores.type_owns_heap(tp)),
                 u8::from(self.stores.is_linked(tp))
@@ -2120,14 +2154,13 @@ pub(crate) fn cx_params(params: &[String]) -> String {
 )]
 pub(crate) fn native_c(name: &str) -> Option<&'static str> {
     match name {
-        "n_assert" => Some("loft_assert"),
+        "n_assert" | "n___loop_check" => Some("loft_assert"),
         "n_panic" => Some("loft_panic"),
         "n_exit" => Some("loft_exit"),
         // The test ledger's instrumented operators (`loft_ledger.h`).
         "n___ledger" => Some("loft_ledger"),
         "n___log_on" => Some("loft_log_on"),
         "n___ledger_div" => Some("loft_ledger_div"),
-        "n_protect_store_frees" => Some("loft_protect"),
         "t_4text_to_lowercase" | "t_4text_to_uppercase" => Some("loft_unicode"),
         "t_9character_is_lowercase"
         | "t_9character_is_uppercase"
@@ -2136,7 +2169,6 @@ pub(crate) fn native_c(name: &str) -> Option<&'static str> {
         | "t_9character_is_alphabetic"
         | "t_9character_is_whitespace"
         | "t_9character_is_control" => Some("loft_unicode"),
-        "n_unprotect_store_frees" => Some("loft_unprotect"),
         "n_ticks" => Some("loft_ticks"),
         "n_host_input" => Some("loft_host_input"),
         "n_host_output" => Some("loft_host_output"),
@@ -2555,7 +2587,7 @@ fn emit_unit_with(
     let split = split_units_asked(hosted.is_some() || shape.browser || shape.wasm);
     cx.split_units.set(split);
     for &d in &fns {
-        crate::timeout::checkpoint_def("codegen-c", data, d);
+        crate::data::checkpoint_def("codegen-c", data, d);
         let (sig, body) =
             function(&cx, &crate::twins::TwinKey::plain(d)).map_err(|why| Refusal {
                 function: data.def(d).original_name().clone(),
@@ -3325,8 +3357,18 @@ fn unit_defines(
                 || r.starts_with("loft_rebuild_")
                 || r == "loft_live_flip"
         });
+    // `@FR-F-Render-Child` — a render or a typed read of a type that nests continues on a
+    // fresh thread stack every `LOFT_DEEP_SEGMENT` levels (`loft_deep_call`): the third way
+    // loft code runs on a second thread.
+    let deep = cx
+        .show_types
+        .borrow()
+        .iter()
+        .chain(cx.parse_types.borrow().iter())
+        .any(|&tp| type_nests(stores, tp));
     if !cx.threads.get()
         && !engine
+        && !deep
         && !crate::env_once!(std::env::var("LOFT_NO_THREAD_FACT").is_ok_and(|v| v != "0"))
     {
         out.push_str("#define LOFT_NO_THREADS 1\n");
@@ -4638,9 +4680,13 @@ fn c_binding(cx: &Cx, d: u32) -> Result<(String, String), String> {
         match arg {
             CArg::Scalar => args.push(format!("({ct}) a{i}")),
             CArg::TextPointer => {
-                let _ = writeln!(body, "    char *s{i} = loft_cstr_own(cx, a{i});");
+                // Up to 512 bytes in the call's frame (plans/244 C1, `loft_cstr_in`).
+                let _ = writeln!(
+                    body,
+                    "    char r{i}[512];\n    char *s{i} = loft_cstr_in(cx, a{i}, r{i}, sizeof r{i});"
+                );
                 args.push(format!("s{i}"));
-                frees.push(format!("    free(s{i});"));
+                frees.push(format!("    loft_cstr_end(cx, s{i}, r{i}, a{i});"));
             }
             // A vector crosses as its element pointer, and a count where the C signature has
             // one (@C107), exactly as the interpreter's `c_call` hands them.
@@ -6100,27 +6146,10 @@ pub fn has_entry(data: &Data) -> bool {
     data.def_nr("n_main") < data.definitions() || !test_functions(data).is_empty()
 }
 
-/// The program's tests, the way `loft --tests` picks them: its own zero-parameter functions,
-/// only the `test_*` ones when it names any.
+/// The program's tests, the way `loft --tests` picks them (@FR-F-Test, C23-D1: the
+/// interpreter's run of a program without `main` asks the same question).
 fn test_functions(data: &Data) -> Vec<u32> {
-    let mut fns: Vec<u32> = (0..data.definitions())
-        .filter(|&d| {
-            let def = data.def(d);
-            matches!(def.def_type(), DefType::Function)
-                && def.source == crate::data::MAIN_SOURCE
-                && def.name().starts_with("n_")
-                && !def.is_compiler_written_fn()
-                && def.attributes().is_empty()
-                && !matches!(def.returned().base(), Type::Iterator(..))
-        })
-        .collect();
-    if fns
-        .iter()
-        .any(|&d| data.def(d).name().starts_with("n_test_"))
-    {
-        fns.retain(|&d| data.def(d).name().starts_with("n_test_"));
-    }
-    fns
+    data.program_tests()
 }
 
 /// A program without `main` is run as its tests: a C `main` that runs each, catches a failed
@@ -6240,4 +6269,51 @@ fn emit_tests_shaped(
     // What nothing names is not written; then the split build's units, cut last (B1).
     let out = tidy::drop_unnamed(&out, RUNTIME_END);
     Ok(units::into_units(&out, RUNTIME_END))
+}
+
+/// Does a value of type `tp` hold, at some depth, another value of its own type?  Such data
+/// nests as deep as it is built or read, so walking it recursively needs more than one stack.
+/// A stored `reference<T>` is not followed: a render writes a marker for it, not its target.
+fn type_nests(stores: &crate::database::Stores, tp: u16) -> bool {
+    fn reaches(
+        stores: &crate::database::Stores,
+        tp: u16,
+        target: u16,
+        seen: &mut Vec<u16>,
+    ) -> bool {
+        use crate::database::Parts;
+        let Some(t) = stores.types.get(tp as usize) else {
+            return false;
+        };
+        let mut next: Vec<u16> = match &t.parts {
+            Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
+                fields.iter().map(|f| f.content).collect()
+            }
+            Parts::Enum(variants) => variants.iter().map(|(v, _)| *v).collect(),
+            Parts::Vector(c)
+            | Parts::Array(c)
+            | Parts::Sorted(c, _)
+            | Parts::Ordered(c, _)
+            | Parts::Hash(c, _)
+            | Parts::Index(c, _)
+            | Parts::Radix(c, _)
+            | Parts::Trie(c, _)
+            | Parts::ChildRec(c) => vec![*c],
+            _ => Vec::new(),
+        };
+        next.retain(|&c| c != u16::MAX);
+        for c in next {
+            if c == target {
+                return true;
+            }
+            if !seen.contains(&c) {
+                seen.push(c);
+                if reaches(stores, c, target, seen) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    reaches(stores, tp, tp, &mut Vec::new())
 }

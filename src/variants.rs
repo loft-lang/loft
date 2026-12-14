@@ -35,6 +35,7 @@
 
 use crate::data::{Data, DefType, Type, Value};
 use crate::fxhash::FxHashMap as HashMap;
+use crate::fxhash::FxHashSet as HashSet;
 use crate::use_analysis::Own;
 use crate::variables::Function;
 
@@ -58,14 +59,24 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         at += 1;
         let mut decisions: Vec<Option<Moved>> = Vec::new();
         {
+            // The deciding walk only reads `data`, so the caller's body cannot change under
+            // it: its definitions are walked once here instead of once per call site that
+            // asks `ownership_of` (`decide_copy`), which made the pass quadratic in the
+            // statements of one function.  No body changes under it either, so each callee's
+            // return class is derived once for the walk (`ownership_memo_scope`) rather than
+            // once per call site asking `bracketed_ref_args` or `ownership_of`.
+            let _defs = crate::use_analysis::defs_memo_scope(data, caller);
+            let _own = crate::use_analysis::ownership_memo_scope(data);
             let function = &data.def(caller).variables;
-            sites(
+            let kept = loop_kept(data, caller);
+            let cx = SiteCx {
                 data,
                 caller,
                 function,
-                data.def(caller).code(),
-                &mut decisions,
-            );
+                loop_kept: &kept,
+                mixed: std::cell::OnceCell::new(),
+            };
+            sites(&cx, data.def(caller).code(), &mut decisions);
         }
         if decisions.iter().all(Option::is_none) {
             continue;
@@ -113,6 +124,8 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
 /// The block a bound move places after its statement: the local it handed the callee lets
 /// its store go with a null, which releases nothing.  The store records read it as the store
 /// handed on, as they read the escape move's (`capture_takeover::ESCAPE_MOVE`).
+/// The refusal of a local whose binds mix ownership ([`SiteCx::mixes_ownership`]).
+const MIXED: &str = "a bind of the local views other storage (@FR-O-Witness)";
 pub(crate) const LET_GO: &str = "bound move let-go";
 
 /// A call that takes a moved variant: the callee, the mask of the parameters moved, and the
@@ -127,13 +140,100 @@ struct Moved {
 
 /// One decision per `Set` node, in the order [`retarget`] meets them: the callee and the mask
 /// of the parameter moved, or none.
-fn sites(
-    data: &Data,
+/// `@FR-R-LoopRecord`'s candidates on the parser's body, before the scope pass declares
+/// anything: each record local (`ir_shape::record_candidate`) every mention of which lies
+/// inside one outermost loop, minted in place by a record literal (`ir_shape::
+/// mint_type_of`) or bound once from a constructor `@FR-R-CtorLiteral` turns into its literal
+/// (`ctor_shape::is_constructor`) — the mint the loop's refill keeps.  A record bound from any
+/// other call is the callee's to build every pass, and the move stays the cheaper form there.
+/// A body that yields or runs `par` keeps nothing.
+fn loop_kept(data: &Data, caller: u32) -> HashSet<u16> {
+    let def = data.def(caller);
+    let vars = def.variables();
+    let body = def.code();
+    let mut kept = HashSet::default();
+    if body.any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_))) {
+        return kept;
+    }
+    // Per local, the outermost loop around each of its mentions; `None` for one outside all.
+    let mut at: HashMap<u16, Option<usize>> = HashMap::default();
+    fn walk(n: &Value, outer: Option<usize>, at: &mut HashMap<u16, Option<usize>>) {
+        let n = n.unspan();
+        let mention = match n {
+            Value::Var(v) | Value::Set(v, _) => Some(*v),
+            _ => None,
+        };
+        if let Some(v) = mention {
+            let e = at.entry(v).or_insert(outer);
+            if *e != outer {
+                *e = None;
+            }
+        }
+        let outer = match n {
+            Value::Loop(lp) if outer.is_none() && lp.name != "tail_self" => {
+                Some(std::ptr::from_ref(n) as usize)
+            }
+            _ => outer,
+        };
+        n.for_each_child(&mut |c| walk(c, outer, at));
+    }
+    walk(body, None, &mut at);
+    // The calls that bind each local, by the definition they call.
+    let mut binds: HashMap<u16, Vec<u32>> = HashMap::default();
+    body.walk(&mut |n| {
+        if let Value::Set(v, rhs) = n
+            && let Value::Call(d, _) = rhs.unspan()
+        {
+            binds.entry(*v).or_default().push(*d);
+        }
+    });
+    for (v, outer) in at {
+        if outer.is_none() || crate::ir_shape::record_candidate(data, vars, v).is_none() {
+            continue;
+        }
+        let built = match binds.get(&v).map(Vec::as_slice) {
+            Some([d]) => crate::ctor_shape::is_constructor(data, *d),
+            Some(_) => false,
+            None => crate::ir_shape::mint_type_of(data, caller, v).is_some(),
+        };
+        if built {
+            kept.insert(v);
+        }
+    }
+    kept
+}
+
+/// What every site of one caller is decided against.
+struct SiteCx<'a> {
+    data: &'a Data,
     caller: u32,
-    function: &Function,
-    node: &Value,
-    out: &mut Vec<Option<Moved>>,
-) {
+    function: &'a Function,
+    /// The records a loop of the caller may keep across its passes ([`loop_kept`]).
+    loop_kept: &'a HashSet<u16>,
+    /// The caller's locals whose binds mix ownership, read once, by the first site that asks
+    /// ([`SiteCx::mixes_ownership`]).
+    mixed: std::cell::OnceCell<HashSet<u16>>,
+}
+
+impl SiteCx<'_> {
+    /// `@FR-O-Witness` — some bind of `v` hands it a store of its own and another a view of
+    /// other storage, so its store is not always the frame's to hand over: a callee that took
+    /// it would free a view (another place's record), or a store the local's witness releases
+    /// again.  The move is declined; the shared body's after-call test is right for both.
+    fn mixes_ownership(&self, v: u16) -> bool {
+        !crate::keys::witness_move_decline_off()
+            && self
+                .mixed
+                .get_or_init(|| {
+                    let code = self.data.def(self.caller).code();
+                    crate::scopes::witnessed_mix_locals(code, self.function, self.data, self.caller)
+                })
+                .contains(&v)
+    }
+}
+
+fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
+    let (data, caller, function) = (cx.data, cx.caller, cx.function);
     // `@FR-O-Move` — the parser's `return_source` block binds a call's answer and copies it
     // into the buffer it handed that call (re-minted first), having read from the shared
     // callee that the answer is never that buffer (`copy_source_may_be_buffer`).  A variant
@@ -152,7 +252,7 @@ fn sites(
         let stored_back = matches!(val.unspan(), Value::Call(_, args)
             if args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if x == v)));
         let d = if stored_back || !matches!(val.unspan(), Value::Call(..)) {
-            decide(data, caller, function, *v, val)
+            decide(cx, *v, val)
                 .map(|(callee, mask)| Moved {
                     callee,
                     mask,
@@ -174,7 +274,7 @@ fn sites(
                     })
                 })
         } else {
-            decide_bound(data, caller, function, *v, val, node).or_else(|moved| {
+            decide_bound(cx, *v, val, node).or_else(|moved| {
                 decide_copy(data, caller, function, Some(*v), val, false).map_err(|copied| {
                     if copied == "not a join" {
                         moved
@@ -223,7 +323,7 @@ fn sites(
             }
         }
     }
-    node.for_each_child(&mut |c| sites(data, caller, function, c, out));
+    node.for_each_child(&mut |c| sites(cx, c, out));
 }
 
 /// A call or operator whose answer holds no store: a scalar.  A call answer it reads is a
@@ -354,13 +454,8 @@ fn is_fn_ref(tp: &Type) -> bool {
 /// ([`answers_param_whole`]).  Everything else stays shared, which is right whatever the call.
 const REBIND_SITE: &str = "@FR-R-Rebind's site: the local's record can be the buffer";
 
-fn decide(
-    data: &Data,
-    caller: u32,
-    function: &Function,
-    v: u16,
-    val: &Value,
-) -> Result<(u32, u64), &'static str> {
+fn decide(cx: &SiteCx, v: u16, val: &Value) -> Result<(u32, u64), &'static str> {
+    let (data, caller, function) = (cx.data, cx.caller, cx.function);
     let Value::Call(f, args) = val.unspan() else {
         return Err("not a call");
     };
@@ -375,12 +470,25 @@ fn decide(
         && data
             .def(caller)
             .hidden_return_buffer_attr()
-            .is_some_and(|i| function.var(&data.def(caller).attributes()[i].name) == v);
+            .is_some_and(|i| function.var(data.def(caller).attributes()[i].var_name()) == v);
     if own_buffer && fills_plain_retbuf(data, function, v, *f) {
         return Err(REBIND_SITE);
     }
     if function.is_argument(v) || !(is_record(function.tp(v)) || fn_ref) {
         return Err("not a record local");
+    }
+    // `@FR-R-Rebind` takes a dense local handed to a callee that fills an unpromoted
+    // `__retbuf`: the local's own record is the buffer, written in place, which costs no store
+    // where the move frees one and mints another, and no copy where the copy variant makes
+    // one (`d = delete_range(d, …)`).  Its other conditions are read only on the settled IR —
+    // the ownership the questions below ask included: on the parser's body a local first bound
+    // from a call that may answer its argument still names that argument, and the bind's copy
+    // settles it — so every such site is left to it, asked before anything that would decline
+    // the site and hand it to the copy variant instead.  A variant is made only where that
+    // rewrite cannot take the call (a nullable local, a callee with no such buffer), so no
+    // variant is left that nothing calls.
+    if !fn_ref && fills_plain_retbuf(data, function, v, *f) {
+        return Err(REBIND_SITE);
     }
     // A fn-ref another local of the frame may share (`g = f`, a closure record the frame
     // built) is P5's (`(L-CapKeep)`): the move is taken only where `v` is the closure's one name.
@@ -390,12 +498,11 @@ fn decide(
     if !owns_store(function, v, fn_ref) {
         return Err("the local does not own its store");
     }
-    // `@FR-R-Rebind` takes a dense local handed to a callee that fills an unpromoted
-    // `__retbuf`: the local's own record is the buffer, written in place, which costs no store
-    // where the move frees one and mints another.  Its other conditions are read only on the
-    // settled IR, so every such site is left to it, and a variant is made only where that
-    // rewrite cannot take the call (a nullable local, a callee with no such buffer) — so no
-    // variant is left that nothing calls.
+    if cx.mixes_ownership(v) {
+        return Err(MIXED);
+    }
+    // A fn-ref local handed to such a callee is left as a record local is, once it owns its
+    // closure.
     if fills_plain_retbuf(data, function, v, *f) {
         return Err(REBIND_SITE);
     }
@@ -412,7 +519,7 @@ fn fills_plain_retbuf(data: &Data, function: &Function, v: u16, f: u32) -> bool 
         && data
             .def(f)
             .hidden_return_buffer_attr()
-            .is_some_and(|b| attrs[b].name == "__retbuf")
+            .is_some_and(|b| attrs[b].label() == "__retbuf")
 }
 
 /// An owner, read as the emitted bind will read it (`Function::owns_its_binding`): its deps
@@ -501,14 +608,8 @@ fn handed_at(
 /// (`OpBindOrCopy`).  Declined: a type that owns a droppable, whose hook the callee's exit
 /// would run before the caller's later statements (`(H-Drop)`: at `t`'s block end); a view of
 /// `t` held by another local; and the store-back's own refusals.
-fn decide_bound(
-    data: &Data,
-    caller: u32,
-    function: &Function,
-    u: u16,
-    val: &Value,
-    at: &Value,
-) -> Result<Moved, &'static str> {
+fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &'static str> {
+    let (data, caller, function) = (cx.data, cx.caller, cx.function);
     if crate::keys::bound_move_off() {
         return Err("LOFT_NO_BOUND_MOVE");
     }
@@ -534,6 +635,18 @@ fn decide_bound(
     };
     if !owns_store(function, t, false) {
         return Err("the local does not own its store");
+    }
+    if cx.mixes_ownership(t) {
+        return Err(MIXED);
+    }
+    // `@FR-R-LoopRecord` keeps a record a loop declares afresh on every pass, minted once and
+    // refilled: the moved parameter would own it from the call on and free it, so every pass
+    // mints the record and its vectors again — more than the join's test the move removes
+    // (`forms_upto`'s `cf = form_canon(ef)`).  A variant takes a site only where it costs less
+    // than what it displaces, and whether the loop keeps the record is read only on the settled
+    // IR, so every candidate is left to it.
+    if cx.loop_kept.contains(&t) {
+        return Err("a record the loop may keep across its passes");
     }
     if data.type_owns_droppable_anywhere(function.tp(t).base()) {
         return Err("the store owns a droppable: its hook runs at the local's end");
@@ -800,7 +913,7 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
             if mask & (1u64 << i) == 0 {
                 continue;
             }
-            let p = def.variables.var(&def.attributes[i].name);
+            let p = def.variables.var(def.attributes[i].var_name());
             if let Some(td) = copied_record(def.variables.tp(p)) {
                 params.push((p, td, data.def(td).known_type()));
             }
@@ -833,7 +946,7 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         if def.returned_ref_param != u16::MAX
             && def
                 .variables
-                .var(&def.attributes[usize::from(def.returned_ref_param)].name)
+                .var(def.attributes[usize::from(def.returned_ref_param)].var_name())
                 == p
         {
             def.returned_ref_param = u16::MAX;
@@ -848,7 +961,7 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
 fn retbuf_var(data: &Data, f: u32) -> Option<u16> {
     let def = data.def(f);
     let attr = def.hidden_return_buffer_attr()?;
-    let v = def.variables.var(&def.attributes[attr].name);
+    let v = def.variables.var(def.attributes[attr].var_name());
     (v != u16::MAX).then_some(v)
 }
 
@@ -1061,7 +1174,7 @@ fn answers_params_whole(
         return Err("the return may answer another parameter");
     }
     let masked = masked_params(data, f, mask);
-    let p = def.variables.var(&attrs[i].name);
+    let p = def.variables.var(attrs[i].var_name());
     if def
         .code
         .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, p, data, false))
@@ -1099,7 +1212,7 @@ fn masked_params(data: &Data, f: u32, mask: u64) -> Vec<u16> {
     let def = data.def(f);
     (0..def.attributes.len().min(64))
         .filter(|&i| mask & (1u64 << i) != 0)
-        .map(|i| def.variables.var(&def.attributes[i].name))
+        .map(|i| def.variables.var(def.attributes[i].var_name()))
         .collect()
 }
 
@@ -1288,7 +1401,7 @@ fn answers_param_whole_in(
 ) -> Result<(), &'static str> {
     let def = data.def(f);
     let attrs = def.attributes();
-    let p = def.variables.var(&attrs[i].name);
+    let p = def.variables.var(attrs[i].var_name());
     if def.returned().depend().iter().any(|&d| {
         d != u16::MAX
             && usize::from(d) != i
@@ -1297,9 +1410,9 @@ fn answers_param_whole_in(
     }) {
         return Err("the return may answer another parameter");
     }
-    // `(F-ParamRebind)`: the parser lowers a rebind of a parameter so that its entry store is
-    // never freed (an entry witness guards the release), which in a body owning that store
-    // keeps it forever.  A callee that writes the parameter's slot stays shared.
+    // A parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a callee whose body still
+    // writes the parameter's slot (`writes_slot_here`, a lowering of the compiler's) stays
+    // shared.
     // A call through a fn-ref counts as a write of every slot (a closure may write what it
     // captured, `(L-CapWrite)`); a parameter no closure of the callee captured is not reached
     // that way.  Asked for a fn-ref parameter only, so a record's decision is unchanged.
@@ -1408,7 +1521,7 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         if mask & (1u64 << i) == 0 || i >= def.attributes.len() {
             continue;
         }
-        let p = def.variables.var(&def.attributes[i].name);
+        let p = def.variables.var(def.attributes[i].var_name());
         let tp = def.variables.tp(p).clone();
         let own = def.variables.add_unique("mv", &tp, scope);
         // The local is read wherever the parameter was, so it carries the parameter's count:
@@ -1447,7 +1560,7 @@ fn variant(data: &mut Data, f: u32, mask: u64) -> u32 {
 fn fnref_shared(function: &Function, v: u16) -> bool {
     (0..function.count()).any(|u| {
         u != v
-            && (function.name(u).starts_with("___clos_")
+            && (function.label(u).starts_with("___clos_")
                 || (is_fn_ref(function.tp(u)) && function.tp(u).depend().contains(&v)))
     })
 }

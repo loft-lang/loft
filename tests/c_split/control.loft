@@ -48,6 +48,7 @@ fn main() {
   assert(chosen([Add { a: 2 }, Mul { m: 5 }, Skip]) == 31, "chosen");
   assert(chosen([Mul { m: 600 }]) == -1, "early return");
   g = 0;
+  #ends "evens(7) yields once per even i in 0..7: four values"
   for e in evens(7) {
     g += e;
   }

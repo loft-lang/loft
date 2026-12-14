@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what the language keeps in a program's namespaces (c23-internal-names.md).
+// the same on a struct field.
+// EXPECT: 2 9
+struct P { a: integer }
+struct O { p: P }
+fn main() { o = O { p: P { a: 2 } }; _e = o.p; _e.a = 9; println("{o.p.a} {_e.a}"); }

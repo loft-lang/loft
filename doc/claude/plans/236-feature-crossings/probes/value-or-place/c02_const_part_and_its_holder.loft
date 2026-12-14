@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 5).
+// A part handed to a `const` parameter and its holder to a writable one.
+// TODAY: 9 9
+struct Pos { x: integer }
+struct W { items: vector<Pos> }
+fn peek(a: const Pos, w: W) -> integer { w.items[0].x = 9; a.x }
+fn main() {
+  w = W { items: [Pos { x: 1 }] };
+  r = peek(w.items[0], w);
+  println("{r} {w.items[0].x}");
+}

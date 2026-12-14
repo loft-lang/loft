@@ -188,12 +188,22 @@ common ones, which nothing writes while it runs.  The guard is
 `tests/par_contexts.rs::no_state_is_a_thread_local`, which fails on any thread-local spelling
 in `src/` — Rust's `thread_local!`, or C thread storage in the runtime or the C it emits.
 
+**Why — cost belongs where parallelism is chosen.**  Runtime structures (stores, frames, pools)
+are retrieved on nearly every operation.  Holding them in thread-local storage adds a lookup tax
+to every retrieval across the whole program, spreading the cost of `par` onto sequential code
+that never uses it — the opposite of what parallelism is for, which is gaining speed and
+measuring that gain cleanly.  For the same reason, the initiating thread builds each worker's
+context up front before the worker starts, never lazily inside the worker: worker-creation
+overhead lands on the caller that asked for `par`, where a profile or timing probe sees it
+directly, instead of hiding inside the workers' already-expensive algorithms where it cannot be
+separated from the work.
+
 **Every implementation reaches its context as an argument.**
 
 | Implementation | Its context | A worker's |
 |---|---|---|
 | Interpreter | the `State` and the `Stores` it holds | `Stores::clone_for_light_worker`, made before the worker starts: the parent's stores borrowed read-only, a few scratch stores its own |
-| C runtime | `loft_cx *cx`, first argument of every runtime and emitted function ([C_BACKEND.md](C_BACKEND.md), the store context) | `loft_par_job_init` makes it before the thread starts; `loft_cx_end` releases what it holds |
+| C runtime | `loft_cx *cx`, first argument of every runtime and emitted function ([C_BACKEND.md](C_BACKEND.md), the store context) | `loft_par_job_init` makes it before the thread starts; `loft_cx_end` releases what it holds, except the memory it allocates from, which the starter keeps for the worker in its place next loop (`loft_cx_alloc`) |
 
 `cx` is written at every call and in every signature, never supplied by a macro,
 which would hide the argument the way a thread-local hides the state.

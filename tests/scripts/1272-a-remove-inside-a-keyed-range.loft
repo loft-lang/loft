@@ -57,6 +57,7 @@ struct Ord  { m: sorted<Rec[nr]> }
 struct Solo { snr: integer }
 
 // A single removal inside a range: the element goes, the rest stay, in order.
+#test
 fn test_1272_a_single_removal_inside_a_range() {
   a = Asc { m: [Rec{nr:1}, Rec{nr:2}, Rec{nr:3}, Rec{nr:4}, Rec{nr:5}] };
   for r in a.m[1..4] if r.nr == 2 { r#remove; }
@@ -76,6 +77,7 @@ fn test_1272_a_single_removal_inside_a_range() {
 
 // The row defect 2 was hiding in: every element of the range, so each removal's successor is
 // the next removal's subject and the last one IS `finish`.
+#test
 fn test_1272_removes_every_element_in_the_range() {
   a = Asc { m: [Rec{nr:1}, Rec{nr:2}, Rec{nr:3}, Rec{nr:4}, Rec{nr:5}] };
   seen = "";
@@ -94,6 +96,7 @@ fn test_1272_removes_every_element_in_the_range() {
 }
 
 // The walk must not run PAST the range because the node it stopped at was removed.
+#test
 fn test_1272_removing_the_last_in_range_does_not_walk_on() {
   a = Asc { m: [Rec{nr:1}, Rec{nr:2}, Rec{nr:3}, Rec{nr:4}, Rec{nr:5}] };
   seen = "";
@@ -105,6 +108,7 @@ fn test_1272_removing_the_last_in_range_does_not_walk_on() {
 
 // A descending primary key reverses which end the bounds name, and `#remove` rewinds with
 // `next` instead of `previous` there -- both halves have to be right at once.
+#test
 fn test_1272_a_descending_range_removes_correctly() {
   d = Desc { m: [Rec{nr:1}, Rec{nr:2}, Rec{nr:3}, Rec{nr:4}, Rec{nr:5}] };
   seen = "";
@@ -120,6 +124,7 @@ fn test_1272_a_descending_range_removes_correctly() {
 }
 
 // The open and reversed forms take the same cursor path.
+#test
 fn test_1272_open_and_reversed_ranges() {
   a = Asc { m: [Rec{nr:1}, Rec{nr:2}, Rec{nr:3}, Rec{nr:4}, Rec{nr:5}] };
   for r in a.m[3..] if r.nr == 4 { r#remove; }
@@ -138,6 +143,7 @@ fn test_1272_open_and_reversed_ranges() {
 }
 
 // The other keyed kinds reach the same code by their own lowerings.
+#test
 fn test_1272_the_other_ordered_kinds() {
   o1 = Ord { m: [Rec{nr:1}, Rec{nr:2}, Rec{nr:3}, Rec{nr:4}, Rec{nr:5}] };
   for r in o1.m[1..4] if r.nr == 2 { r#remove; }
@@ -153,6 +159,7 @@ fn test_1272_the_other_ordered_kinds() {
 // THE CONTROL.  An unbounded walk was correct before either fix and must stay correct: its
 // `finish` is 0, so the comparison defect 2 lived in could never fire there.  Without this
 // row, "the ranged rows pass" is equally satisfied by a rewind that changed for everyone.
+#test
 fn test_1272_an_unbounded_walk_is_unchanged() {
   a = Asc { m: [Rec{nr:1}, Rec{nr:2}, Rec{nr:3}, Rec{nr:4}, Rec{nr:5}] };
   seen = "";

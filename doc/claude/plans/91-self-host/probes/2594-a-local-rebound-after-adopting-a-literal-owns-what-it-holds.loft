@@ -46,22 +46,36 @@ fn many() -> integer { cs = caps(); t = 0; { ft = TyVoid; for i in 0..200 { ft =
 fn fn_scope() -> integer { cs = caps(); ft = TyVoid; ft = join(ft, cs[1].ft); ft = join(ft, cs[2].ft); code(ft) }
 fn first_bind() -> integer { cs = caps(); r = 0; { f0 = TyVoid; ft = join(f0, cs[0].ft); r = code(ft); } r }
 
+#test
 fn test_ans_b() { assert(ans_b() == 102, "ans_b {ans_b()}"); }
+#test
 fn test_ans_fresh() { assert(ans_fresh() == 1005, "ans_fresh {ans_fresh()}"); }
+#test
 fn test_ans_a() { assert(ans_a() == 202, "ans_a {ans_a()}"); }
+#test
 fn test_b_field() { assert(b_field() == 1122, "b_field {b_field()}"); }
+#test
 fn test_b_local() { assert(b_local() == 202202, "b_local {b_local()}"); }
+#test
 fn test_b_unit() { assert(b_unit() == 1, "b_unit {b_unit()}"); }
+#test
 fn test_loop_vec() { assert(loop_vec() == 1005, "loop_vec {loop_vec()}"); }
+#test
 fn test_nested() { assert(nested() == 1005, "nested {nested()}"); }
+#test
 fn test_many() { assert(many() == 140968, "many {many()}"); }
+#test
 fn test_fn_scope() { assert(fn_scope() == 1005, "fn_scope {fn_scope()}"); }
+#test
 fn test_first_bind() { assert(first_bind() == 102, "first_bind {first_bind()}"); }
 
 pub struct KS { n: integer, tags: vector<integer> }
 fn id(u: KS) -> KS { u }
 fn mk(n: integer) -> KS { KS { n: n, tags: [n] } }
 fn pick(a: KS, b: KS) -> KS { if a.n > 100 { mk(a.n) } else { b } }
+#test
 fn test_kept_noread_loop() { u = mk(7); r = 0; { x = KS { n: 1, tags: [] }; for i in 0..50 { x = id(u); r += x.n; } } assert(r == 350, "r {r}"); }
+#test
 fn test_kept_noread_mint_loop() { r = 0; { x = KS { n: 1, tags: [] }; for i in 0..50 { x = mk(i); r += x.n; } } assert(r == 1225, "r {r}"); }
+#test
 fn test_kept_read_loop() { u = mk(7); r = 0; { x = KS { n: 1, tags: [] }; for i in 0..50 { x = pick(x, u); r += x.n; } } assert(r == 350, "r {r}"); }

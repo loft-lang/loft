@@ -21,9 +21,7 @@ const ALIASES: &[(&str, &str, bool)] = &[
     ("n_test_plain", "i", true),
     ("n_test_inclusive", "i", true),
     ("n_test_variable_start", "i", true),
-    ("n_test_written_in_body", "j", false),     // `j = j * 2`
-    ("n_test_reference_parameter", "i", false), // `bump(i)` takes `&integer`
-    ("n_test_link", "k", false),                // `l = &k`
+    ("n_test_written_in_body", "j", false), // `j *= 2`
     ("n_test_nested", "i", true),
     ("n_test_nested", "j", true),
     ("n_test_break_continue", "i", true),

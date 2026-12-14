@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 3).
+// The walked field given a whole new vector inside the walk: the walk goes on over the old one
+// (I-Replace), the variable is a copy for the whole body, and no write lands anywhere that is
+// kept (warning loop-source-written, advice view-copied).
+// TODAY: [11,111,211] | 1 7
+struct U { n: integer }
+struct W { v: vector<U> }
+fn main() {
+  w = W { v: [U { n: 0 }, U { n: 100 }, U { n: 200 }] };
+  seen = [];
+  for u in w.v { u.n += 1; if u.n == 101 { w.v = [U { n: 7 }]; } u.n += 10; seen += [u.n]; }
+  println("{seen} | {len(w.v)} {w.v[0].n}");
+}

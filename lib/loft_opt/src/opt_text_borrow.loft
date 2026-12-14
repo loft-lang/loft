@@ -7,6 +7,7 @@
 // body writes no store and reads `p` only as a text value.
 
 use ir;
+use own;
 use loop_shape;
 use opt_iteration;
 use opt_lazy_split;
@@ -287,7 +288,7 @@ pub fn borrowed_discharge_temps(b: ir::Bundle, d: integer, tables: vector<opt_sp
       continue;
     }
     var = def.variables.variables[v]!;
-    if var.name.starts_with("__ncc_") && is_text(var.type_def[0]!) && !text_escapes_with(b, body, v, piece) {
+    if own::label_of(var).starts_with("__ncc_") && is_text(var.type_def[0]!) && !text_escapes_with(b, body, v, piece) {
       out[v] = true;
     }
   }

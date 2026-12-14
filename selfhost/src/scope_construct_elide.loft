@@ -392,6 +392,7 @@ fn fresh_walk(n: ir::Node, con: vector<integer>, co: ConstructOps, f: ir::Functi
 fn fresh_block(start: vector<ir::Node>, con: vector<integer>, co: ConstructOps, f: ir::Function, written: vector<boolean>, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>, r: Rewritten) -> vector<ir::Node> {
   ops = start;
   failed: vector<integer> = [];
+  #ends "each round either adds best to failed, which later rounds skip, or drops best's first append copy from ops; it breaks when no unfailed construct has one left"
   while true {
     best = -1;
     best_ci = -1;
@@ -460,6 +461,7 @@ fn try_fresh_one(ops: vector<ir::Node>, src: integer, co: ConstructOps, f: ir::F
     return null;
   }
   ps = ci;
+  #decreases ps
   while ps > 0 && stmt_targets_var(ops[ps - 1]!, a) {
     ps -= 1;
   }
@@ -644,6 +646,7 @@ fn replace_walk(n: ir::Node, co: ConstructOps, f: ir::Function, skip: vector<int
 fn replace_block(start: vector<ir::Node>, co: ConstructOps, f: ir::Function, skip: vector<integer>, r: Rewritten) -> vector<ir::Node> {
   ops = start;
   failed: vector<integer> = [];
+  #ends "each round either adds hit to failed, which later rounds skip, or shortens ops by the append and its chain; it breaks when no candidate is left"
   while true {
     hit = -1;
     field = ir::NdNull;

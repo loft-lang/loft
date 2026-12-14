@@ -1,5 +1,8 @@
 # @PLN91 — the refusals, ranked: the porter's worklist
 
+**The order to work in** is [holdout-worklist.md](holdout-worklist.md), generated from the
+current holdout list; this page keeps the Rust routine behind each refusal topic.
+
 **Where this starts:** parity holds (parity-worklist.md): every program that agrees on its IR
 agrees on its contract, state and reasons too, and an `agree` requires all four.  What is left
 is the refusals.

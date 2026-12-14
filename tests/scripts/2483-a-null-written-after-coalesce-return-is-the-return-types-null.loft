@@ -31,6 +31,7 @@ fn r_enum(p: text) -> E? { at = k(p) ?? return null; if at > 0 { B } else { A } 
 fn r_bare(p: text) -> text? { at = k(p) ?? return; "t{at}" }
 fn r_plain(p: text) -> text? { at = k(p); if at == null { return null; } "t{at}" }
 
+#test
 fn test_text_is_null() {
   assert(r_text("n") == null, "absent: [{r_text("n") ?? "NULL"}]");
   assert(r_text("ak") == "t1", "present: {r_text("ak") ?? "NULL"}");
@@ -38,6 +39,7 @@ fn test_text_is_null() {
   assert(r_text_later("ak") == "ak", "present: {r_text_later("ak") ?? "NULL"}");
 }
 
+#test
 fn test_every_return_type_is_null() {
   assert(r_int("n") == null && (r_int("ak") ?? -1) == 11, "integer: {r_int("n") ?? -1} {r_int("ak") ?? -1}");
   assert(r_float("n") == null && (r_float("ak") ?? -1.0) == 1.5, "float: {r_float("ak") ?? -1.0}");
@@ -48,12 +50,14 @@ fn test_every_return_type_is_null() {
   assert(r_enum("n") == null && (r_enum("ak") ?? A) == B, "enum");
 }
 
+#test
 fn test_the_controls_agree() {
   assert(r_bare("n") == null && r_bare("ak") == "t1", "a bare `?? return`");
   assert(r_plain("n") == null && r_plain("ak") == "t1", "a plain `return null`");
 }
 
 // What a caller does with the absent answer: hand-computed, the middle text has no `k`.
+#test
 fn test_a_caller_skips_defaults_and_tests_the_null() {
   skipped = "";
   defaulted = "";

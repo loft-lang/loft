@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 9).
+// A closure that counts in a `&integer` parameter it captures: refused.
+// TODAY: error: Cannot write to the `&` parameter 'n' from a closure — a closure captures a scalar BY VALUE, so the write would not reach the caller. Capture a local copy and write it back after the closure runs: `local = n; …; n = local;`
+fn g(n: &integer) -> integer { c = fn() { n += 1; }; c(); c(); n }
+fn main() { b = 1; s = g(b); println("{s} {b}"); }

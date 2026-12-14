@@ -270,6 +270,10 @@ fn every_stdlib_native_has_a_c_arm_or_a_named_refusal() {
     let refused: &[&str] = &[
         // A retired panic stub: the parser lowers a `par` loop to the queue natives.
         "n_parallel_for",
+        // No-ops no compiler emits, declared only so the self-host port's native numbering
+        // stays put (@PLN239 P4 S6e); they go with the port's own call brackets.
+        "n_protect_store_frees",
+        "n_unprotect_store_frees",
     ];
     let mut want: Vec<String> = refused.iter().map(|s| (*s).to_string()).collect();
     want.sort();
@@ -752,8 +756,8 @@ fn main() {
   for v in grid(3, 3) { s += v; }
   println("{s}");
   it = words("x", 5);
-  a = next(it);
-  b = next(it);
+  a = it#next;
+  b = it#next;
   println("{a} {b}");
 }
 "#;
@@ -6753,7 +6757,10 @@ fn run_asan(
 /// stack under AddressSanitizer with gcc 15, two C frames a level), a tuple's texts, and a lazy driver's CONTAINED fault, twenty
 /// times, under a caller whose own text must survive each one.  Beside them a passing test whose
 /// generic loop moves a callback's `(integer, text)` into one local per pass: on the build before
-/// the fix every pass but the last left the old tuple's text allocated.
+/// the fix every pass but the last left the old tuple's text allocated.  And a halt after a
+/// call of a function whose answer is written into the caller's buffer (its `__wr` twin): the
+/// twin's held texts must leave the held list as it returns, or the halt frees through a
+/// frame that has ended (AddressSanitizer: stack-use-after-scope in `loft_release_held`).
 const HALTS: &str = r#"
 fn down(n: integer) -> text {
   own = "level {n}";
@@ -6803,6 +6810,16 @@ fn test_a_contained_fault_keeps_the_callers_texts() {
   assert(after == "caller 42 still 9", "got {after}");
   two = w.people[2];
   assert(two != null && two.nm == "ok-2", "the next fetch inserts");
+}
+
+fn quoted(t: text) -> text {
+  t.replace("'", "\"").replace("<", "{{").replace(">", "}}")
+}
+
+// @EXPECT_FAIL: after quoted {"k":5}
+fn test_a_halt_after_an_answer_written_into_the_callers_buffer() {
+  q = quoted("<'k':5>");
+  assert(len(q) < 0, "after quoted {q}");
 }
 
 fn test_after_them() {
@@ -6865,6 +6882,131 @@ fn a_halted_c_test_releases_the_texts_its_frames_hold() {
         (code, out.trim_end()),
         (0, format!("dir {want}").as_str()),
         "{err}"
+    );
+}
+
+/// `@FR-L-Null-Text` — the null text is a view with NO pointer, and the C library declares the
+/// pointer of `fwrite`, `memchr` and `memcpy` never null whatever the length (CERT C `EXP34-C`,
+/// [CERT_C.md](../doc/claude/CERT_C.md)).  So a text of no bytes is not handed to them: printed,
+/// written to standard error, given to the host, named as an environment variable, or carried
+/// by a panic or a failed assertion, an absent text reaches no C library call.  The answers are
+/// the interpreter's: `print` writes a text's bytes (none), `println` formats it (`null`).
+///
+/// @falsified-at a6bdeea0b with `loft_print`'s early return and `loft_fput`'s and
+/// `loft_env_variable`'s length tests removed: the first program's standard error opens with
+/// `writes.c:3669:9: runtime error: null pointer passed as argument 1, which is declared to
+/// never be null`.
+#[test]
+fn an_absent_text_reaches_no_c_library_call() {
+    let dir = scratch("null-text-libc");
+    if !have_asan(&dir) {
+        eprintln!("skipped: no AddressSanitizer runtime for cc here");
+        return;
+    }
+    let absent = "env_variable(\"LOFT_GUARD_NO_SUCH_VARIABLE\")";
+    let run = |name: &str, body: &str| {
+        let prog = dir.join(format!("{name}.loft"));
+        fa::write(&prog, format!("fn main() {{\n  n = {absent};\n{body}}}\n")).expect("write");
+        run_asan(&dir, &prog, &dir)
+    };
+    let (code, out, err) = run(
+        "writes",
+        "  print(n);\n  println(n);\n  eprint(n);\n  eprintln(n);\n  host_output(n);\n  \
+         e = env_variable(n);\n  println(\"env [{e}]\");\n",
+    );
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (0, "null\nenv [null]\n", "null\n\n")
+    );
+    for (name, body, says) in [
+        ("panics", "  panic(n);\n", "error: panic: \n"),
+        (
+            "asserts",
+            "  assert(n != null, n);\n",
+            "error: assertion failed: \n",
+        ),
+    ] {
+        let (code, _, err) = run(name, body);
+        assert!(
+            code == 1 && err.starts_with(says) && !err.contains("runtime error:"),
+            "{name}: exit {code}\n{err}"
+        );
+    }
+}
+
+/// `@C196` — a test that halts leaves its frames by `longjmp`, past every scope-exit free; the
+/// test main releases, at that test's end, every store the test made and did not free:
+/// teardown, as a process exit is, with no owner chosen.  A test expected to fail passes by
+/// halting, so the exit leak report runs after it; on a build without the release the store
+/// its frame held is still live there.  The emitted unit compiles the expected failure in;
+/// `loft test --native` skips one, so this guard builds the unit itself.
+///
+/// @falsified-at fb0a76340e + this change and `loft_release_stores_since`'s free loop
+/// disabled: `Warning: 1 stores not freed at program exit: kt=… Big×1`.
+#[test]
+fn a_halted_c_test_releases_the_stores_its_frames_made() {
+    if !have_cc() {
+        eprintln!("skipped: no cc here");
+        return;
+    }
+    let dir = scratch("halt-stores");
+    let prog = dir.join("halt_stores.loft");
+    fa::write(
+        &prog,
+        r#"
+struct Big { v: vector<integer> }
+// @EXPECT_FAIL: halts holding
+fn test_halts_holding_a_store() {
+  b = Big { v: [for i in 0..100 { i }] };
+  t = "text {len(b.v)}";
+  assert(false, "halts holding {t}");
+}
+fn test_after() {
+  c = Big { v: [1, 2, 3] };
+  assert(len(c.v) == 3, "after");
+}
+"#,
+    )
+    .expect("write halt_stores.loft");
+    let c = dir.join("halt_stores.c");
+    let exe = dir.join("halt_stores");
+    let emit = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&prog)
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let inc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/c");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O1"])
+        .arg(format!("-I{}", inc.display()))
+        .arg(&c)
+        .args(unit_links(&c))
+        .arg("-o")
+        .arg(&exe)
+        .arg("-lm")
+        .args(loft::platform::c_thread_link_args())
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let run = loft::platform::process::harness_command(&exe)
+        .env("LOFT_NATIVE_LEAK_CHECK", "1")
+        .output()
+        .expect("run the test unit");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run.status.success() && err.contains("halts holding") && !err.contains("not freed"),
+        "exit {:?}\nstderr: {err}",
+        run.status.code()
     );
 }
 
@@ -10008,4 +10150,469 @@ fn a_declined_writer_attempt_leaves_no_bind_trace_rows() {
         repeated.is_empty(),
         "a declined attempt's rows stayed in the trace: {repeated:?}"
     );
+}
+
+/// `--emit-c-lines` writes the unit `--emit-c` writes, with a `#line` before each statement
+/// that has a loft line: the code is the same text, so a build of either is the same program,
+/// and only the marked one's debug information names the loft source.
+#[test]
+fn a_unit_with_loft_lines_is_the_plain_unit_plus_its_line_markers() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("emit-lines");
+    let file = dir.join("lines.loft");
+    fa::write(
+        &file,
+        "fn twice(t: text) -> text {\n  \"{t}{t}\"\n}\n\
+         fn main() {\n  v = [for i in 0..3 { twice(\"{i}\") }];\n  \
+         for s in v {\n    println(s);\n  }\n}\n",
+    )
+    .expect("write program");
+    let emit = |out: &std::path::Path, lines: bool| {
+        let mut cmd = loft::platform::process::harness_command(loft);
+        cmd.arg("--emit-c").arg(out);
+        if lines {
+            cmd.arg("--emit-c-lines");
+        }
+        let run = cmd.arg(&file).output().expect("run loft --emit-c");
+        assert!(
+            run.status.success(),
+            "the program is carried: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        fa::read_to_string(out).expect("read the unit")
+    };
+    let plain = emit(&dir.join("plain.c"), false);
+    let marked = emit(&dir.join("marked.c"), true);
+    assert!(
+        marked
+            .lines()
+            .any(|l| l.starts_with("#line 2 ") && l.contains("lines.loft")),
+        "the marked unit names line 2 of the program"
+    );
+    assert!(
+        !plain.lines().any(|l| l.starts_with("#line ")),
+        "the plain unit carries no line marker"
+    );
+    let unmarked: String = marked
+        .lines()
+        .filter(|l| !l.starts_with("#line "))
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    assert_eq!(
+        unmarked, plain,
+        "without its markers the marked unit is the plain unit"
+    );
+    // The flag marks a unit `--emit-c` writes: alone it is refused, and writes nothing.
+    let alone = loft::platform::process::harness_command(loft)
+        .arg("--emit-c-lines")
+        .arg(&file)
+        .output()
+        .expect("run loft --emit-c-lines");
+    assert_eq!(alone.status.code(), Some(2), "the flag alone is refused");
+    assert!(
+        String::from_utf8_lossy(&alone.stderr).contains("--emit-c <out.c>"),
+        "the refusal names the flag it belongs to"
+    );
+}
+
+/// Emit `src` as C, compile it with `flags` and run it with `args`: its standard output.
+fn c_run(name: &str, src: &str, flags: &[&str], args: &[&str]) -> (String, String) {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch(name);
+    let file = dir.join(format!("{name}.loft"));
+    fa::write(&file, src).expect("write program");
+    let c = dir.join(format!("{name}.c"));
+    let emit = loft::platform::process::harness_command(loft)
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&file)
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emit.status.success(),
+        "{name} is carried: {}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let exe = dir.join(format!("{name}-{}", flags.len()));
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=gnu11", "-O2"])
+        .args(flags)
+        .arg(&c)
+        .arg("-o")
+        .arg(&exe)
+        .arg("-lm")
+        .args(loft::platform::c_thread_link_args())
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{name}: cc rejected the C:\n{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let out = loft::platform::process::harness_command(&exe)
+        .args(args)
+        .current_dir(&dir)
+        .output()
+        .expect("run the C program");
+    assert!(out.status.success(), "{name}: the C program failed");
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        fa::read_to_string(&c).expect("read the unit"),
+    )
+}
+
+/// plans/244 C2's sanitizer clause: the context's kept blocks (`loft_keep_take` /
+/// `loft_keep_give`, `loft_text.h`) are off wherever a read of a freed buffer must be reported —
+/// under AddressSanitizer, `-DLOFT_POISON`, `-DLOFT_NO_TEXT_POOL` and `-DLOFT_NO_KEEP` — so a
+/// block given back is freed, not held for the next taker.  The plain build is the positive
+/// control: there the block is kept and the next take is served by it.  Under ASan a read of
+/// the given-back block must be reported as a heap use after free.
+///
+/// @falsified-at: 5dd6a246bd + this change — by hand: with `LOFT_KEEP_OFF` no longer defined
+/// under `LOFT_TP_OFF` (the sanitizer and poison builds), the test fails at its first switched
+/// build: `-DLOFT_POISON: kept 1 same 1`.
+#[test]
+fn a_kept_block_is_freed_where_a_read_after_free_must_be_reported() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let mut c = String::new();
+    for part in [
+        include_str!("../src/c/loft_os.h"),
+        include_str!("../src/c/loft_width.h"),
+        include_str!("../src/c/loft_cc.h"),
+        include_str!("../src/c/loft_cx.h"),
+        include_str!("../src/c/loft_text.h"),
+        include_str!("../src/c/loft_store.h"),
+        include_str!("../src/c/loft_rt.h"),
+    ] {
+        c.push_str(part);
+    }
+    c.push_str(
+        r#"
+static void loft_init(loft_cx *cx) { (void) cx; }
+
+int main(int argc, char **argv) {
+    (void) argv;
+    loft_cx *cx = &loft_main_cx;
+    size_t got = 0;
+    char *a = (char *) loft_keep_take(cx, 8192, &got);
+    memset(a, 'x', got);
+    loft_keep_give(cx, a, got);
+    unsigned kept = cx->keep_n;
+    if (argc > 1) {
+        /* the read a sanitizer build must report */
+        volatile char ch = a[100];
+        printf("read %d\n", (int) ch);
+        return 0;
+    }
+    char *b = (char *) loft_keep_take(cx, 8192, &got);
+    printf("kept %u same %d\n", kept, b == a);
+    loft_keep_give(cx, b, got);
+    loft_keep_end(cx);
+    return 0;
+}
+"#,
+    );
+    let dir = scratch("keep-off");
+    let src = dir.join("keep.c");
+    fa::write(&src, &c).expect("write C");
+    let build = |name: &str, flags: &[&str]| {
+        let exe = dir.join(name);
+        let cc = loft::platform::process::harness_command("cc")
+            .args(["-std=c11", "-O1", "-g", "-Wno-unused-function", "-pthread"])
+            .args(flags)
+            .arg(&src)
+            .arg("-o")
+            .arg(&exe)
+            .arg("-lm")
+            .output()
+            .expect("run cc");
+        assert!(
+            cc.status.success(),
+            "cc rejected the {name} build:\n{}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        exe
+    };
+    let answer = |exe: &std::path::Path| {
+        let run = loft::platform::process::harness_command(exe)
+            .output()
+            .expect("run");
+        assert!(run.status.success(), "{}", exe.display());
+        String::from_utf8_lossy(&run.stdout).trim().to_string()
+    };
+    assert_eq!(answer(&build("plain", &[])), "kept 1 same 1", "the control");
+    for (name, flag) in [
+        ("poison", "-DLOFT_POISON"),
+        ("nopool", "-DLOFT_NO_TEXT_POOL"),
+        ("nokeep", "-DLOFT_NO_KEEP"),
+    ] {
+        let out = answer(&build(name, &[flag]));
+        assert!(out.starts_with("kept 0 "), "{flag}: {out}");
+    }
+    if have_asan(&dir) {
+        let exe = build("asan", &["-fsanitize=address", "-fno-omit-frame-pointer"]);
+        let run = loft::platform::process::harness_command(&exe)
+            .arg("read")
+            .env("ASAN_OPTIONS", "detect_leaks=0")
+            .output()
+            .expect("run asan");
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            !run.status.success() && err.contains("heap-use-after-free"),
+            "ASan did not report the read of a given-back block:\n{err}"
+        );
+    }
+}
+
+/// plans/244 C3: a `par` loop's parts are kept by the context that starts it, and a row's text
+/// result is a view of a slab its worker filled, given back when the rows' buffer is dropped
+/// (`loft_par_text_in`, `loft_slab_back`).  The program crosses what the slab must survive: a
+/// `par` loop nested in the reading loop of another (its drop gives back only its own texts),
+/// a `par` inside each worker (`@FR-C-Nest`), texts past the text pool's 4 KiB, empty texts,
+/// one thread and four, three rounds so every kept part is reused — and each answer is the
+/// sequential one (`@FR-C-Det`).  Run plain, under AddressSanitizer (the kept blocks off, so a
+/// text read after its slab went back is reported), ThreadSanitizer and `-DLOFT_POISON`.
+///
+/// Hand-computed: of `0..40`, the 8 multiples of 5 are empty, the 11 other multiples of 3 are
+/// `4100 + i` bytes (45,328 together) and the other 21 are `w{i + salt}`, 58 bytes together at
+/// salts 0 and 1 and 59 at 2 — `one` is 45,386, 45,386, 45,387; `total` adds the 40 rows again
+/// at salt 100 twice over and the `nested` texts, `n{inner}:` before each row.
+///
+/// @falsified-at: cbc69223c0 + this change — by hand: with `loft_slab_back` giving back every
+/// block, not only those above the mark, the inner loop's drop gives back the outer rows' texts,
+/// the next loop's slab reuses the block, and the plain build already answers `0 181829 …`.
+#[test]
+fn a_par_loops_text_results_outlive_a_nested_loop_and_its_parts_are_kept() {
+    if !have_cc() {
+        return;
+    }
+    let src = "fn word(i: integer, salt: integer) -> text {\n\
+        \x20 if i % 5 == 0 { return \"\"; }\n\
+        \x20 if i % 3 == 0 {\n    r = \"\";\n    for _ in 0..(4100 + i) { r += \"x\"; }\n    return r;\n  }\n\
+        \x20 \"w{i + salt}\"\n}\n\
+        fn inner(i: integer) -> integer {\n  v = [1, 2, 3, 4];\n  acc = 0;\n  \
+          for x in v par(s = word(x, i), 2) { acc += len(s); }\n  acc\n}\n\
+        fn nested(i: integer, salt: integer) -> text { \"n{inner(i)}:{word(i, salt)}\" }\n\
+        fn main() {\n  vals: vector<integer> = [];\n  for k in 0..40 { vals += [k]; }\n  \
+          for round in 0..3 {\n    total = 0;\n    seen = 0;\n    firsts = \"\";\n    \
+            for x in vals par(t = word(x, round), 4) {\n      total += len(t);\n      \
+              if seen < 3 { firsts += \"{t}|\"; }\n      seen += 1;\n      \
+              if seen == 10 { for y in vals par(w = word(y, 100), 3) { total += len(w) * 2; } }\n    }\n    \
+            for x in vals par(t = nested(x, round), 4) { total += len(t); }\n    \
+            one = 0;\n    for x in vals par(t = word(x, round), 1) { one += len(t); }\n    \
+            println(\"{round} {total} {one} {firsts}\");\n  }\n}\n";
+    let want = "0 181836 45386 |w1|w2|\n1 181836 45386 |w2|w3|\n2 181838 45387 |w3|w4|\n";
+    let (out, unit) = c_run("par-slab", src, &[], &[]);
+    assert_eq!(out, want, "plain");
+    assert!(
+        unit.contains("loft_par_text_in(cx, "),
+        "a text result goes through the slab"
+    );
+    let dir = scratch("par-slab-probe");
+    let mut builds: Vec<(&str, Vec<&str>)> = vec![("poison", vec!["-DLOFT_POISON"])];
+    if have_asan(&dir) {
+        builds.push((
+            "asan",
+            vec!["-fsanitize=address", "-fno-omit-frame-pointer"],
+        ));
+    }
+    fa::write(dir.join("tsan.c"), "int main(void) { return 0; }\n").expect("write probe");
+    if loft::platform::process::harness_command("cc")
+        .arg("-fsanitize=thread")
+        .arg(dir.join("tsan.c"))
+        .arg("-o")
+        .arg(dir.join("tsan"))
+        .output()
+        .is_ok_and(|o| o.status.success())
+        && loft::platform::process::harness_command(dir.join("tsan"))
+            .output()
+            .is_ok_and(|o| o.status.success())
+    {
+        builds.push(("tsan", vec!["-fsanitize=thread"]));
+    }
+    for (name, flags) in builds {
+        let (out, _) = c_run(&format!("par-slab-{name}"), src, &flags, &[]);
+        assert_eq!(out, want, "{name}");
+    }
+}
+
+/// plans/244 C1 and C2: a call's scratch is in its frame up to a bound — a split table's 32
+/// pieces, a struct parse's 8 frames, a prepend's 256 bytes, a `#c` text argument's 512 — and a
+/// buffer past it comes from the context's kept blocks, at the block's real size.  Each case
+/// runs just below, at and past its bound, three times over, so the later rounds are served by
+/// blocks the first ones gave back; the answers are hand-computed, with the kept blocks on and
+/// with them off (`-DLOFT_POISON` turns them off, as it turns off the text pool).
+#[test]
+fn a_scratch_past_its_frame_room_and_a_kept_block_answer_as_the_heap_did() {
+    if !have_cc() {
+        return;
+    }
+    let src = "pub fn c_strlen(s: text) -> integer;   #c \"strlen\" \"size_t(const char*)\"\n\
+        struct N1 { x: integer, n: N2 }\n struct N2 { x: integer, n: N3 }\n\
+        struct N3 { x: integer, n: N4 }\n struct N4 { x: integer, n: N5 }\n\
+        struct N5 { x: integer, n: N6 }\n struct N6 { x: integer, n: N7 }\n\
+        struct N7 { x: integer, n: N8 }\n struct N8 { x: integer, n: N9 }\n\
+        struct N9 { x: integer, n: N10 }\n struct N10 { x: integer }\n\
+        pub enum Op { Ins { pub at: integer, pub str: text }, Del { pub from: integer } }\n\
+        fn reps(k: integer) -> text {\n  r = \"\";\n  for _ in 0..k { r += \"a\"; }\n  return r;\n}\n\
+        fn pieces(k: integer) -> text {\n  r = \"\";\n  for i in 0..k {\n    if i > 0 { r += \",\"; }\n    r += \"p{i}\";\n  }\n  return r;\n}\n\
+        fn split_ends(t: text) -> text {\n  parts = t.split(',');\n  return \"{len(parts)}:{parts[0]}:{parts[-1]}\";\n}\n\
+        fn grp(k: integer, base: integer) -> vector<Op> {\n  ops: vector<Op> = [];\n  \
+          for i in 0..k { ops += [Ins { at: base + i, str: \"s{base + i}\" }]; }\n  ops\n}\n\
+        fn at_of(o: Op) -> integer {\n  if o is Ins { at } { return at; }\n  -1\n}\n\
+        fn prepend(k: integer) -> text {\n  result: vector<Op> = [];\n  for round in 0..2 {\n    \
+          g = grp(if round == 0 { 3 } else { k }, if round == 0 { 1000 } else { 0 });\n    \
+          tmp: vector<Op> = [];\n    tmp += g;\n    tmp += result;\n    result = tmp;\n  }\n  \
+          return \"{len(result)}:{at_of(result[0])}:{at_of(result[k - 1])}:{at_of(result[k])}:{at_of(result[-1])}\";\n}\n\
+        fn nest(depth: integer, k: integer) -> text {\n  \
+          if k == depth { return \"{{\\\"x\\\":{k}}}\"; }\n  \
+          return \"{{\\\"x\\\":{k},\\\"n\\\":\" + nest(depth, k + 1) + \"}}\";\n}\n\
+        fn main() {\n  for _ in 0..3 {\n    \
+          for k in [0, 511, 512, 513, 9000] { println(\"strlen {k} {c_strlen(reps(k))}\"); }\n    \
+          for k in [31, 32, 33, 65, 700] { println(\"split {k} {split_ends(pieces(k))}\"); }\n    \
+          for k in [1, 33, 200] { println(\"prepend {k} {prepend(k)}\"); }\n    \
+          v = N1.parse(nest(10, 1));\n    \
+          println(\"nest {v.x} {v.n.x} {v.n.n.n.n.n.n.n.n.x} {v.n.n.n.n.n.n.n.n.n.x}\");\n  }\n}\n";
+    let mut want = String::new();
+    for _ in 0..3 {
+        for k in [0, 511, 512, 513, 9000] {
+            let _ = writeln!(want, "strlen {k} {k}");
+        }
+        for k in [31, 32, 33, 65, 700] {
+            let _ = writeln!(want, "split {k} {k}:p0:p{}", k - 1);
+        }
+        for k in [1, 33, 200] {
+            let _ = writeln!(want, "prepend {k} {}:0:{}:1000:1002", k + 3, k - 1);
+        }
+        want.push_str("nest 1 2 9 10\n");
+    }
+    for flags in [&[][..], &["-DLOFT_POISON"][..]] {
+        let (out, unit) = c_run("frame-scratch", src, flags, &[]);
+        assert_eq!(out, want, "{flags:?}");
+        // Each bound is reached through the path it guards, or the case proves nothing.
+        for path in [
+            "loft_cstr_in(cx",
+            "loft_stab_fill(cx",
+            "loft_vec_prepend(cx",
+            "loft_record_from_text(cx",
+        ] {
+            assert!(unit.contains(path), "the unit reaches {path}");
+        }
+    }
+}
+
+/// `(R-Transient)`: a site that marks the arena gives the mark back when it returns.  The IR
+/// frees a root's backing store, not the root, so the release at the root's free never came,
+/// and every call left its runs in the arena: a function called once per frame grew the
+/// process by a block each call.  Read from the written C: in a function that takes the mark,
+/// every `return` follows the give-back.  The blocks themselves are counted by the allocation
+/// census (`bench/portal/alloc_steady.py`, its `L` column, gated on Linux), where the in-repo
+/// `catalog_churn` and `truncate_to` left blocks behind until the fix.  Hand-computed:
+/// `straight` answers 3000 and `in_if` 3000 + 2999, so 8999 a round.
+#[test]
+fn a_site_gives_its_arena_back_when_it_returns() {
+    if !have_cc() {
+        return;
+    }
+    let src = "struct Run { str: text, style: integer }\n\
+        fn runs(k: integer) -> vector<Run> {\n  out: vector<Run> = [];\n  \
+          for i in 0..k { out += [Run { str: \"r{i}\", style: i }]; }\n  return out;\n}\n\
+        fn straight(k: integer) -> integer {\n  r = runs(k);\n  return len(r);\n}\n\
+        fn in_if(k: integer) -> integer {\n  t = 0;\n  if k > 0 {\n    r = runs(k);\n    \
+          t = len(r) + (r[k - 1]?).style;\n  }\n  return t;\n}\n\
+        fn main(args: vector<text>) {\n  n = (args[0] as integer?) ?? 0;\n  s = 0;\n  \
+          for _ in 0..n { s += straight(3000) + in_if(3000); }\n  println(\"{s}\");\n}\n";
+    let (out, unit) = c_run("arena-back", src, &[], &["10"]);
+    assert_eq!(out, format!("{}\n", 8999 * 10));
+    // The `return`s of each function that takes the mark, and whether each follows the
+    // give-back.  A function's body is the lines up to its closing `}` at column 0.
+    let returns = |unit: &str| -> Vec<bool> {
+        let mut seen = Vec::new();
+        let mut marked = false;
+        let mut prev = "";
+        for line in unit.lines() {
+            let t = line.trim();
+            if line == "}" {
+                marked = false;
+            } else if t == "loft_ta_mark_t loft_tmf = loft_ta_mark(cx);" {
+                marked = true;
+            } else if marked && t.starts_with("return") {
+                seen.push(prev == "loft_ta_back(cx, loft_tmf);");
+            }
+            if !t.is_empty() {
+                prev = t;
+            }
+        }
+        seen
+    };
+    let now = returns(&unit);
+    assert_eq!(
+        unit.matches("loft_ta_mark_t loft_tmf").count(),
+        2,
+        "both sites read their runs from the arena"
+    );
+    assert!(
+        !now.is_empty() && now.iter().all(|b| *b),
+        "a marking site returns without giving the mark back: {now:?}"
+    );
+    // The check fails on the unit as it was written before the fix.
+    let before = unit.replace("loft_ta_back(cx, loft_tmf);\n    return", "return");
+    assert!(
+        returns(&before).contains(&false),
+        "the check cannot see a missing give-back"
+    );
+}
+
+/// plans/244 F9: a resolved path is built in a block the text pool keeps, and the resolver's
+/// scratch — the names, their offsets, the Windows prefix, the case-clash walk — is in its frame
+/// up to a bound (`loft_normalize`, `loft_case_clash`).  Each bound is crossed: a relative path of
+/// `305` characters (past the `256 B` name room and the `96` offsets), a path past the `4 KiB`
+/// room (its own heap block, and a case-clash walk past `512 B`), a second spelling of a
+/// directory (the walk's missing name), a refused name (a result released before anything was
+/// written into it) and a mapped read (its owner from the pool).  Three rounds, so the later ones
+/// take the blocks the first gave back; the answers are hand-computed, plain, with the pool off
+/// (`-DLOFT_POISON`) and under ASan.
+///
+/// @falsified-at: 37ba8196fd + this change — by hand: `loft_normalize`'s name scratch told
+/// `loft_scratch` its room was `1024` bytes (it is `256`); the plain and poison builds still
+/// answer right, the ASan build fails (`path-room-asan`).
+#[test]
+fn a_resolved_paths_scratch_and_block_answer_as_the_heap_did() {
+    if !have_cc() {
+        return;
+    }
+    let src = "fn rep(s: text, n: integer) -> text { r = \"\"; for _ in 0..n { r += s; } r }\n\
+        fn main() {\n  d = \"a4p\";\n  deep = \"{d}/{rep(\"abcdefghi/\", 30)}z\";\n  \
+          huge = rep(\"q/\", 2100);\n  for round in 0..3 {\n    m = mkdir_all(deep).ok();\n    \
+            f = file(\"{deep}/x.txt\");\n    f.write(\"r{round}\");\n    \
+            g = file(\"{d}/./{rep(\"abcdefghi/\", 30)}z/y/../x.txt\");\n    \
+            s = file(\"{deep}/x.txt\").size;\n    \
+            println(\"{round} {m} {g.content()} {s} {exists(deep)} {is_dir(deep)} {exists(huge)} \
+            {exists(\"{d}/{huge}\")} {exists(\"{d}/Abcdefghi\")}\");\n    \
+            mp = file_map(\"{deep}/x.txt\");\n    ml = -1;\n    if mp != null { ml = len(mp); }\n    \
+            println(\"  {ml} {exists(\"{d}/a<b\")}\");\n    delete(\"{deep}/x.txt\");\n  }\n}\n";
+    let want = "0 true r0 2 true true false false false\n  2 false\n\
+                1 true r1 2 true true false false false\n  2 false\n\
+                2 true r2 2 true true false false false\n  2 false\n";
+    let (out, unit) = c_run("path-room", src, &[], &[]);
+    assert_eq!(out, want, "plain");
+    assert!(
+        unit.contains("loft_path_take("),
+        "the unit carries the path block"
+    );
+    let dir = scratch("path-room-probe");
+    let mut builds: Vec<(&str, Vec<&str>)> = vec![("poison", vec!["-DLOFT_POISON"])];
+    if have_asan(&dir) {
+        builds.push((
+            "asan",
+            vec!["-fsanitize=address", "-fno-omit-frame-pointer"],
+        ));
+    }
+    for (name, flags) in builds {
+        let (out, _) = c_run(&format!("path-room-{name}"), src, &flags, &[]);
+        assert_eq!(out, want, "{name}");
+    }
 }

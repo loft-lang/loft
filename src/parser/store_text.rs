@@ -192,12 +192,13 @@ impl Parser {
             crate::twins::Assumptions::one(crate::twins::Assumption::StoreText(mask)),
             nd,
         );
-        let params: HashSet<u16> = self.data.definitions[nd as usize]
+        let nd_def = &self.data.definitions[nd as usize];
+        let params: HashSet<u16> = nd_def
             .attributes
             .iter()
             .enumerate()
             .filter(|(i, _)| *i < 64 && mask & (1 << i) != 0)
-            .map(|(_, a)| self.data.definitions[nd as usize].variables.var(&a.name))
+            .map(|(_, a)| nd_def.variables.var(a.var_name()))
             .filter(|v| *v != u16::MAX)
             .collect();
         let saved_ctx = self.context;

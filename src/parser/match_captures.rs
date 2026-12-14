@@ -269,6 +269,18 @@ impl Parser {
         0
     }
 
+    /// The variant a pattern names after its first name `first`: `V`, `Enum::V`, `lib::V` or
+    /// `lib::Enum::V` — the last name of the path, which the arm resolves within the matched
+    /// enum (`@FR-F-Surface`: a library's enum is reached by either spelling, loft#2863).  None
+    /// when a `::` is not followed by a name.
+    pub(super) fn pattern_path_tail(&mut self, first: &str) -> Option<String> {
+        let mut last = first.to_string();
+        while self.lexer.has_token("::") {
+            last = self.lexer.has_identifier()?;
+        }
+        Some(last)
+    }
+
     /// The enum whose VARIANTS a pattern names when it is written against a value of type
     /// `tp` — `@FR-M-Unit` / `@FR-M-Variant` asked of a SLOT type rather than of a value.  The
     /// second half of the answer says whether it is a struct-enum, which is what the branches
@@ -480,7 +492,10 @@ impl Parser {
                     if !self.lexer.peek_token("(") && !self.lexer.peek_token("{") {
                         // Not marked defined: pass 2 binds the name to a variable of its own
                         // pattern, and this one stays unknown and unread.
-                        let v = self.create_var(&name, &Type::Unknown(0));
+                        let v = self.create_var(
+                            crate::variables::VarName::written(&name),
+                            &Type::Unknown(0),
+                        );
                         if v != u16::MAX {
                             let before = self.name_capture(&name, v);
                             self.pattern_binds_pending.push((name, before));
@@ -1101,7 +1116,7 @@ impl Parser {
                     self.lexer.cont(); // variant name
                 }
             }
-            if self.lexer.peek_token("::") {
+            while self.lexer.peek_token("::") {
                 self.lexer.cont();
                 if matches!(self.lexer.peek().has, LexItem::Identifier(_)) {
                     self.lexer.cont();
@@ -1299,12 +1314,23 @@ impl Parser {
 
     fn resolve_is_variant_ref(&mut self, first_ident: &str, e_nr: u32) -> Option<String> {
         if self.lexer.has_token("::") {
-            let Some(vname) = self.lexer.has_identifier() else {
+            let Some(mut vname) = self.lexer.has_identifier() else {
                 if !self.first_pass {
                     diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
                 }
                 return None;
             };
+            // `lib::Enum::V` (`@FR-F-Surface`, loft#2863): the middle name is the library's enum.
+            let mut via_enum: Option<String> = None;
+            if self.lexer.has_token("::") {
+                let Some(v) = self.lexer.has_identifier() else {
+                    if !self.first_pass {
+                        diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
+                    }
+                    return None;
+                };
+                via_enum = Some(std::mem::replace(&mut vname, v));
+            }
             let mut source = self.data.get_source(first_ident);
             if source == u16::MAX && self.own_lib.as_deref() == Some(first_ident) {
                 source = self.data.source;
@@ -1315,22 +1341,37 @@ impl Parser {
                     && let Some(msg) = self.data.qualified_refusal(
                         source,
                         first_ident,
-                        &vname,
+                        via_enum.as_deref().unwrap_or(&vname),
                         &self.lexer.pos().file,
                     )
                 {
                     diagnostic!(self.lexer, Level::Error, "{msg}");
                 }
-                if !self.first_pass && e_nr != u32::MAX && self.data.def(e_nr).source != source {
+                let other_enum = via_enum.as_deref().is_some_and(|q| {
+                    e_nr != u32::MAX
+                        && q != self.data.def(e_nr).name().split('<').next().unwrap_or("")
+                });
+                if !self.first_pass
+                    && e_nr != u32::MAX
+                    && (self.data.def(e_nr).source != source || other_enum)
+                {
+                    let written = via_enum.as_deref().map_or_else(
+                        || format!("{first_ident}::{vname}"),
+                        |q| format!("{first_ident}::{q}::{vname}"),
+                    );
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "'{first_ident}::{vname}' is not a variant of {}",
+                        "'{written}' is not a variant of {}",
                         self.data.def(e_nr).name()
                     );
                     let _ = self.scan_forward_capture_names(true);
                     return None;
                 }
+            } else if !self.first_pass && via_enum.is_some() {
+                diagnostic!(self.lexer, Level::Error, "Unknown library '{first_ident}'");
+                let _ = self.scan_forward_capture_names(true);
+                return None;
             } else if !self.first_pass && e_nr != u32::MAX {
                 let enum_name = self.data.def(e_nr).name().to_string();
                 let base_enum = enum_name.split('<').next().unwrap_or(&enum_name);
@@ -1374,7 +1415,7 @@ impl Parser {
     }
 
     fn skip_is_qualifier_tail(&mut self) {
-        if self.lexer.has_token("::") || self.lexer.has_token(".") {
+        while self.lexer.has_token("::") || self.lexer.has_token(".") {
             let _ = self.lexer.has_identifier();
         }
     }
@@ -1569,6 +1610,7 @@ impl Parser {
                 continue;
             }
             self.vars.defined(v_nr);
+            self.vars.is_captures.insert(v_nr);
             self.vars.mv_field_origin.insert(
                 v_nr,
                 (
@@ -1612,6 +1654,7 @@ impl Parser {
                 continue;
             }
             self.vars.defined(v_nr);
+            self.vars.is_captures.insert(v_nr);
             if !matches!(field_type.base(), Type::Text(_)) {
                 self.vars.set_skip_free(v_nr);
             }
@@ -1743,7 +1786,7 @@ impl Parser {
             .any(|op| self.lexer.peek_token(op))
         {
             let subject = match stable_subject.unspan() {
-                Value::Var(v) if !self.vars.name(*v).starts_with('_') => {
+                Value::Var(v) if !self.vars.label(*v).starts_with('_') => {
                     self.vars.name(*v).to_string()
                 }
                 _ => "…".to_string(),

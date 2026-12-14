@@ -47,15 +47,18 @@ fn extract_loft(body: text) -> text {
   after[0..cl].trim()
 }
 
-// Truncate-then-write: create-or-replace with exactly `content`.
+// Truncate-then-write: create-or-replace with exactly `content`.  A file not there yet
+// answers `NotFound` to the truncation, and the write creates it.
 fn write_file(path: text, content: text) {
   f = file(path);
-  f.set_file_size(0);
+  t = f.set_file_size(0);
+  assert(t.ok() || t == FileResult.NotFound, "cannot truncate {path}: {t}");
   f += content;
 }
 
 // @FTR-067 — the catalogue mirror generated deterministically and OFFLINE from the
 // committed snapshot, so the shadow can be rebuilt and compared without the network
+#long "inherited"
 fn main() {
   // `content()` answers `text?`, and handing that straight to `json_parse` turns a
   // missing snapshot into an empty parse — no entries, and a shadow wiped by the
@@ -66,8 +69,7 @@ fn main() {
     return;
   }
   root = json_parse(snapshot);
-  mkdir_all("doc/features");
-  mkdir_all("tests/docs/features");
+  assert(mkdir_all("doc/features").ok() && mkdir_all("tests/docs/features").ok(), "cannot make the feature directories");
 
   mirrors = 0;
   feats = 0;

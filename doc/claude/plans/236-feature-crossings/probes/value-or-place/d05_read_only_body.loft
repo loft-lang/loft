@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 3).
+// A body that only reads its loop variable while a call grows the collection: nothing is said,
+// and the walk visits the element that was added.
+// TODAY: [0,1,2,500] 4
+struct U { n: integer, grow: boolean }
+struct W { v: vector<U> }
+fn grow(w: W) { w.v += [U { n: 500, grow: false }]; }
+fn main() {
+  w = W { v: [U { n: 0, grow: false }, U { n: 1, grow: true }, U { n: 2, grow: false }] };
+  seen = [];
+  for u in w.v { if u.grow && len(w.v) < 4 { grow(w); } seen += [u.n]; }
+  println("{seen} {len(w.v)}");
+}

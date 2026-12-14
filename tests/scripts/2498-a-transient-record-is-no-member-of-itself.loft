@@ -50,6 +50,7 @@ fn total(count: integer) -> integer {
   r = range_vars(count);
   len(r.vars) + r.vars[1].lo
 }
+#test
 fn test_a_transient_record_is_no_member_of_itself() {
   assert(total(3) == 8, "the ranges, built and read: {total(3)}");
   assert(mark_n(6) == 6, "the joined variant: {mark_n(6)}");

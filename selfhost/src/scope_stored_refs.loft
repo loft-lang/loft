@@ -106,7 +106,7 @@ pub fn insert_evacuations(b: ir::Bundle, code: ir::Node, evs: vector<integer>) -
     evacuate: scope_fn::def_nr(b, "OpEvacuate"),
     get_db_ref: scope_fn::def_nr(b, "OpGetDbRef"),
     distinct: scope_fn::def_nr(b, "OpDistinctStore"),
-    drops: [for d in b.data.definitions if d.def_type == 1 && (d.name.ends_with("_OpDrop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) { d#index }]
+    drops: [for d in b.data.definitions if d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) { d#index }]
   };
   visit_evacuations(code, evs, ops)
 }
@@ -137,6 +137,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
   if stmts != null {
     operators = [for o in stmts! { o }];
     i = 0;
+    #decreases len(operators) - i
     while i < len(operators) {
       operators[i] = visit_evacuations(operators[i]!, evs, ops);
       owner = match scope_fn::unspan(operators[i]!) {
@@ -151,6 +152,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
       if owner >= 0 {
         mine: vector<integer> = [];
         k = 0;
+        #decreases len(evs) - (k + 3)
         while k + 3 < len(evs) {
           if evs[k + 2]! == owner {
             mine += [evs[k]!, evs[k + 1]!, evs[k + 2]!, evs[k + 3]!];
@@ -158,6 +160,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
           k += 4;
         }
         m = 0;
+        #decreases len(mine) - (m + 3)
         while m + 3 < len(mine) {
           before += [ir::NdCall { def_nr: ops.evacuate, args: [ir::NdVar { n: mine[m]! }, ir::NdInt { n: mine[m + 1]! }, ir::NdVar { n: mine[m + 2]! }, ir::NdInt { n: mine[m + 3]! }] }];
           m += 4;
@@ -167,6 +170,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
         if len(mine) > 0 && i > 0 && drops_var(operators[i - 1]!, owner, ops.drops) {
           stmt = operators[i - 1]!;
           m = 0;
+          #decreases len(mine) - (m + 3)
           while m + 3 < len(mine) {
             stmt = not_evacuated(stmt, mine[m]!, mine[m + 1]!, mine[m + 2]!, ops);
             m += 4;

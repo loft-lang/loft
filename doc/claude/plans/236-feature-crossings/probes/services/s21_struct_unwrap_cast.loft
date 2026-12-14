@@ -1,0 +1,9 @@
+// `P? as P`, the same cast on a struct: accepted, and a non-null `P` reads null.
+struct P { x: integer }
+fn main() {
+  n: P? = null;
+  x = n as P;
+  println("{x == null} {x.x}");
+}
+// EXPECT: error: cannot cast a possibly-null `P?` to the non-null `P`
+// TODAY, before (N-Cast) holds for a struct: true null

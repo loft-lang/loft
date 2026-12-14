@@ -17,18 +17,21 @@ enum Direction {
   West,
 }
 
+#test
 fn test_plain_all_arms() {
   d = Direction.South;
   r = match d { North => "N", East => "E", South => "S", West => "W" };
   assert(r == "S", "all arms");
 }
 
+#test
 fn test_plain_wildcard() {
   d = Direction.West;
   r = match d { North => "north", _ => "other" };
   assert(r == "other", "wildcard");
 }
 
+#test
 fn test_plain_wildcard_first() {
   d = Direction.North;
   r = match d { South => "south", _ => "not south" };
@@ -43,6 +46,7 @@ fn label(d: Direction) -> text {
   result
 }
 
+#test
 fn test_plain_as_statement() {
   assert(label(East) == "E", "as statement");
 }
@@ -53,6 +57,7 @@ enum Priority {
   High,
 }
 
+#test
 fn test_plain_as_integer_value() {
   p = Priority.High;
   v = match p { Low => 1, Medium => 5, High => 10 };
@@ -63,6 +68,7 @@ fn label2(d: Direction) -> text {
   match d { North => "N", East => "E", South => "S", West => "W" }
 }
 
+#test
 fn test_plain_in_function() {
   assert(label2(West) == "W", "in function");
 }
@@ -75,12 +81,14 @@ enum Shape {
   Square { side: float },
 }
 
+#test
 fn test_struct_no_binding() {
   s = Circle { radius: 3.0 };
   r = match s { Circle => true, _ => false };
   assert(r, "no binding");
 }
 
+#test
 fn test_struct_single_field() {
   s = Circle { radius: 2.0 };
   r = match s {
@@ -91,6 +99,7 @@ fn test_struct_single_field() {
   assert(r == 4.0, "single field");
 }
 
+#test
 fn test_struct_multi_field() {
   s = Rect { width: 4.0, height: 5.0 };
   r = match s {
@@ -109,6 +118,7 @@ fn area(s: Shape) -> float {
   }
 }
 
+#test
 fn test_struct_all_variants() {
   c = area(Circle { radius: 1.0 });
   r = area(Rect { width: 3.0, height: 4.0 });
@@ -127,6 +137,7 @@ enum NY {
   NQ,
 }
 
+#test
 fn test_match_nested() {
   x = NX.NA;
   y = NY.NQ;
@@ -141,6 +152,7 @@ enum Flag {
   Off,
 }
 
+#test
 fn test_match_in_call() {
   f = Flag.On;
   r = len(match f { On => "enabled", Off => "disabled" });
@@ -149,6 +161,7 @@ fn test_match_in_call() {
 
 // ── Scalar and error cases ──────────────────────────────────────────────────
 
+#test
 fn test_match_non_enum() {
   v = [1, 2, 3];
   r = match v { _ => 0 };
@@ -160,6 +173,7 @@ struct MPoint {
   y: float,
 }
 
+#test
 fn test_match_struct_destructure() {
   p = MPoint { x: 3.0, y: 4.0 };
   r = match p {
@@ -168,30 +182,35 @@ fn test_match_struct_destructure() {
   assert(r == 7.0, "r: {r}");
 }
 
+#test
 fn test_match_struct_no_fields() {
   p = MPoint { x: 1.0, y: 2.0 };
   r = match p { MPoint => 42 };
   assert(r == 42, "r: {r}");
 }
 
+#test
 fn test_match_scalar_integer() {
   x = 42;
   r = match x { 1 => "one", 42 => "forty-two", _ => "other" };
   assert(r == "forty-two", "r");
 }
 
+#test
 fn test_match_scalar_text() {
   cmd = "help";
   r = match cmd { "quit" => 0, "help" => 1, _ => -1 };
   assert(r == 1, "r: {r}");
 }
 
+#test
 fn test_match_scalar_boolean() {
   flag = true;
   r = match flag { true => "on", false => "off" };
   assert(r == "on", "r");
 }
 
+#test
 fn test_match_with_commas() {
   d = Direction.East;
   r = match d { North => "N", East => "E", South => "S", West => "W", };
@@ -199,6 +218,7 @@ fn test_match_with_commas() {
 }
 
 // @EXPECT_WARNING: selects no arm
+#test
 fn test_match_scalar_no_match() {
   x = 99;
   r = match x { 1 => 10, 2 => 20 };
@@ -206,12 +226,14 @@ fn test_match_scalar_no_match() {
 }
 
 // @EXPECT_WARNING: selects no arm
+#test
 fn test_match_scalar_single_arm() {
   x = 5;
   r = match x { 5 => "five" };
   assert(r == "five", "r");
 }
 
+#test
 fn test_match_scalar_negative() {
   x = -1;
   r = match x { -1 => "neg", 0 => "zero", 1 => "pos", _ => "other" };
@@ -220,18 +242,21 @@ fn test_match_scalar_negative() {
 
 // ── Range patterns ──────────────────────────────────────────────────────────
 
+#test
 fn test_match_range_inclusive() {
   x = 5;
   r = match x { 1..=3 => "low", 4..=6 => "mid", 7..=9 => "high", _ => "other" };
   assert(r == "mid", "r");
 }
 
+#test
 fn test_match_range_exclusive() {
   x = 10;
   r = match x { 0..10 => "single", 10..100 => "double", _ => "large" };
   assert(r == "double", "r");
 }
 
+#test
 fn test_match_range_boundary() {
   assert(match 0 { 0..=0 => true, _ => false }, "zero");
   assert(match 10 { 0..10 => false, _ => true }, "exclusive end");
@@ -240,6 +265,7 @@ fn test_match_range_boundary() {
 
 // ── Guard clauses ───────────────────────────────────────────────────────────
 
+#test
 fn test_guard_basic() {
   p = Priority.High;
   r = match p { High if false => 99, High => 10, _ => 0 };
@@ -262,6 +288,7 @@ fn score(l: Level, x: integer) -> text {
   }
 }
 
+#test
 fn test_guard_multiple() {
   assert(score(LA, 95) == "excellent", "multiple guards");
 }
@@ -279,6 +306,7 @@ fn garea(s: GShape) -> float {
   }
 }
 
+#test
 fn test_guard_with_binding() {
   assert(garea(GCircle { radius: -1.0 }) == 0.0, "guard with binding");
 }
@@ -292,16 +320,19 @@ fn glabel(d: GDir) -> text {
   match d { GNorth if false => "never", GNorth => "N", GSouth => "S" }
 }
 
+#test
 fn test_guard_exhaustive() {
   assert(glabel(GNorth) == "N", "exhaustive guard");
 }
 
+#test
 fn test_guard_scalar() {
   x = 5;
   r = match x { 5 if x > 10 => "big five", 5 => "five", _ => "other" };
   assert(r == "five", "r: {r}");
 }
 
+#test
 fn test_guard_scalar_wildcard() {
   x = 42;
   r = match x { _ if x > 100 => "big", _ if x > 10 => "medium", _ => "small" };
@@ -310,6 +341,7 @@ fn test_guard_scalar_wildcard() {
 
 // ── Block body and special patterns ─────────────────────────────────────────
 
+#test
 fn test_match_arm_block_body() {
   x = 2;
   r = match x {
@@ -322,6 +354,7 @@ fn classify_null(n: integer) -> text {
   match n { null => "absent", 0 => "zero", _ => "other" }
 }
 
+#test
 fn test_scalar_null_pattern() {
   assert(classify_null(0) == "zero", "null pattern");
 }
@@ -330,6 +363,7 @@ fn describe_char(c: character) -> text {
   match c { 'a' => "vowel a", 'e' => "vowel e", _ => "other" }
 }
 
+#test
 fn test_scalar_char_pattern() {
   assert(describe_char('a') == "vowel a", "char pattern");
 }
@@ -345,6 +379,7 @@ fn axis(d: Dir) -> text {
   match d { DNorth|DSouth => "vertical", DEast|DWest => "horizontal" }
 }
 
+#test
 fn test_or_pattern_plain_enum() {
   assert(axis(DSouth) == "vertical", "or pattern");
 }
@@ -353,30 +388,35 @@ fn classify_or(n: integer) -> text {
   match n { 1|2|3 => "low", 10|20 => "high", _ => "other" }
 }
 
+#test
 fn test_or_pattern_scalar() {
   assert(classify_or(2) == "low", "or scalar");
 }
 
 // ── Vector patterns ─────────────────────────────────────────────────────────
 
+#test
 fn test_vector_match_exact() {
   v = [10, 20, 30];
   r = match v { [a, b] => a + b, [a, b, c] => a + b + c, _ => 0 };
   assert(r == 60, "exact 3-elem match {r}");
 }
 
+#test
 fn test_vector_match_head_rest() {
   v = [5, 6, 7];
   r = match v { [x, ..] => x, _ => 0 };
   assert(r == 5, "head rest {r}");
 }
 
+#test
 fn test_vector_match_tail() {
   v = [5, 6, 7];
   r = match v { [.., x] => x, _ => 0 };
   assert(r == 7, "tail {r}");
 }
 
+#test
 fn test_vector_match_empty() {
   v = [1];
   clear(v);
@@ -390,6 +430,7 @@ fn classify_bind(x: integer) -> integer {
   match x { 1 => 100, n => n * 10 }
 }
 
+#test
 fn test_scalar_binding_wildcard() {
   assert(classify_bind(5) == 50, "wildcard bind");
 }
@@ -398,6 +439,7 @@ fn describe_at(x: integer) -> text {
   match x { v@1 => "{v} is one", _ => "other" }
 }
 
+#test
 fn test_scalar_binding_at() {
   assert(describe_at(1) == "1 is one", "at bind");
 }

@@ -82,6 +82,7 @@ R-Header/narrow	c	25	0	0	0	295
 R-Header/rebind	c	6	0	0	0	32
 R-Header/text	c	1	0	0	0	5
 R-HostStore	ir	2	0	7	0	0
+R-HostStore/static	parse	1	4	0	0	0
 R-InPlaceLiteral	parse	14	108	0	0	0
 R-InPlaceLiteral/child	parse	1	1	0	0	0
 R-InRange	parse	12	87	0	0	0
@@ -101,6 +102,7 @@ R-LiteralAppend	ir	1	0	1	0	0
 R-LiteralWalk	parse	10	17	0	0	0
 R-LoopBuffer	ir	21	0	318	0	0
 R-LoopRecord	ir	4	0	6	0	0
+R-LoopRecord/literal	ir	3	0	3	0	0
 R-LoopRecord/refill	ir	2	0	6	0	0
 R-LoopSlot	interp	61	0	0	4316	0
 R-MaskRange	parse	9	47	0	0	0

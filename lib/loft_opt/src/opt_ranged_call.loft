@@ -8,6 +8,7 @@
 // (`guard_plan`) is carried for its variable clause; a hoisted record field is not a leaf yet.
 
 use ir;
+use own;
 use binds;
 use loop_shape;
 use opt_non_sentinel;
@@ -313,7 +314,7 @@ fn variable_leaves(b: ir::Bundle, f: integer, known: opt_range::Ranges, block: i
       NdSet { var, inner } => {
         if var < count {
           written[var] = true;
-          if vars[var]!.name.starts_with("_range_start") || vars[var]!.name.starts_with("_range_end") {
+          if own::label_of(vars[var]!).starts_with("_range_start") || own::label_of(vars[var]!).starts_with("_range_end") {
             bounds += [inner];
           }
         }

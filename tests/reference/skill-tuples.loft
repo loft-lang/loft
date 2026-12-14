@@ -19,6 +19,7 @@ fn classify(t: (integer, text)) -> text {
     }
 }
 
+#test
 fn test_the_tuple_forms() {
   values = [4, 9, 1];
   // Type notation — two or more element types (single-element tuples

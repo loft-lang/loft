@@ -217,7 +217,7 @@ fn row_store(name: text, call: text, shape: text, threaded: boolean, why: &text)
     return "loft_b[loft_i] = ({dense}) {call};";
   }
   if shape == "text" {
-    return "loft_b[loft_i].t = {call};";
+    return "loft_b[loft_i].t = loft_par_text_in(cx, {call});";
   }
   if shape == "ref" {
     return "{{ uint64_t loft_s = cx->stores_allocated; loft_b[loft_i].r = {call}; loft_b[loft_i].adopted = (uint8_t) loft_fnref_minted(cx, loft_b[loft_i].r, loft_s, loft_ref_null(cx)); }}";
@@ -272,6 +272,7 @@ pub fn par_native(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer)
 }
 
 // `par_queue(input, esz, _, threads, func, extras…, count)`.
+#long "inherited"
 fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   esz = cgen_fn::literal(w, args[1], "element size") ?? return none();
   d = cgen_fn::literal(w, args[4], "worker") ?? return none();

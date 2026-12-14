@@ -47,6 +47,7 @@ fn main() {
   // for-loop result must match index-apply (the @P214 path)
   idx_total = 0;
   i = 0;
+  #decreases len(fs) - i
   while i < len(fs) {
     idx_total += apply(fs[i]); i += 1;
   }

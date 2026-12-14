@@ -87,18 +87,21 @@ fn mk_dense(i: integer) -> S { S { x: i } }
 fn mk_enum(i: integer) -> E? { A { n: i } }
 fn mk_maybe(i: integer) -> S? { if i % 2 == 0 { S { x: i } } else { null } }
 
+#test
 fn test_a_nullable_struct_local_reassigned_in_a_loop() {
   c: S? = S { x: 5 };
   for i in 0..10 { c = mk(i); }
   assert((c?.x ?? -1) == 9, "the last value survives: got {c?.x ?? -1}");
 }
 
+#test
 fn test_a_nullable_record_enum_local_reassigned_in_a_loop() {
   e: E? = A { n: 5 };
   for i in 0..10 { e = mk_enum(i); }
   assert((e?.n ?? -1) == 9, "enum, last value: got {e?.n ?? -1}");
 }
 
+#test
 fn test_the_source_return_may_be_dense() {
   // The CALLEE's spelling is not the axis — a `-> S` call assigned into an `S?` local
   // displaces just the same.  The issue was filed with a nullable callee, which reads as
@@ -108,6 +111,7 @@ fn test_the_source_return_may_be_dense() {
   assert((c?.x ?? -1) == 9, "dense callee, last value: got {c?.x ?? -1}");
 }
 
+#test
 fn test_the_loop_is_not_the_axis_either() {
   // Straight-line reassignment displaces two stores and leaked them both.  A loop only
   // makes it unbounded.
@@ -118,6 +122,7 @@ fn test_the_loop_is_not_the_axis_either() {
   assert((c?.x ?? -1) == 3, "straight-line, last value: got {c?.x ?? -1}");
 }
 
+#test
 fn test_a_callee_that_actually_withholds_a_value() {
   // The absent arm is a real value of the type, and the store displaced by a `null` must be
   // released like any other.
@@ -126,6 +131,7 @@ fn test_a_callee_that_actually_withholds_a_value() {
   assert(c == null, "the odd last call withheld a value");
 }
 
+#test
 fn test_a_conditional_reassignment() {
   // The free rides the assignment, so it must not run on the path that does not assign.
   c: S? = S { x: 5 };
@@ -133,6 +139,7 @@ fn test_a_conditional_reassignment() {
   assert((c?.x ?? -1) == 8, "conditional, last value: got {c?.x ?? -1}");
 }
 
+#test
 fn test_two_arms_that_both_assign() {
   c: S? = S { x: 5 };
   for i in 0..10 {
@@ -141,6 +148,7 @@ fn test_two_arms_that_both_assign() {
   assert((c?.x ?? -1) == 900, "two arms, last value: got {c?.x ?? -1}");
 }
 
+#test
 fn test_nested_loops() {
   c: S? = S { x: 5 };
   for i in 0..4 {
@@ -149,6 +157,7 @@ fn test_nested_loops() {
   assert((c?.x ?? -1) == 33, "nested, last value: got {c?.x ?? -1}");
 }
 
+#test
 fn test_the_local_is_read_between_reassignments() {
   // The free is emitted before the assignment, so a read EARLIER in the same iteration must
   // still see the previous store.
@@ -168,6 +177,7 @@ fn build_and_return() -> S? {
   c
 }
 
+#test
 fn test_the_surviving_store_is_still_returned() {
   // THE control the repair had to keep: the store the LAST assignment left must reach the
   // caller.  Freeing one store too many here is a use-after-free rather than a leak, so this
@@ -176,6 +186,7 @@ fn test_the_surviving_store_is_still_returned() {
   assert((r?.x ?? -1) == 9, "the returned value: got {r?.x ?? -1}");
 }
 
+#test
 fn test_a_single_assignment_frees_nothing() {
   // Nothing is displaced by a local's FIRST assignment, and a free there would release a
   // store that was never allocated.
@@ -183,6 +194,7 @@ fn test_a_single_assignment_frees_nothing() {
   assert((c?.x ?? -1) == 7, "single assignment: got {c?.x ?? -1}");
 }
 
+#test
 fn test_the_other_nullable_formers_are_unchanged() {
   // These are clean for the same reason the dense record is — they reuse ONE store.
   // `vector<T>?` peels to a real `__retbuf` and `text?` takes a work buffer, which is why
@@ -198,6 +210,7 @@ fn test_the_other_nullable_formers_are_unchanged() {
 fn mk_vector(i: integer) -> vector<integer>? { [i, i + 1] }
 fn mk_text(i: integer) -> text? { "n{i}" }
 
+#test
 fn test_a_dense_local_is_unchanged() {
   c: S = S { x: 5 };
   for i in 0..10 { c = mk_dense(i); }
@@ -208,6 +221,7 @@ fn build_from_a_literal_only() -> S? { c: S? = S { x: 5 }; c }
 fn build_from_a_literal_then_reassign() -> S? { c: S? = S { x: 5 }; c = mk(7); c }
 fn build_an_enum_from_a_literal_only() -> E? { e: E? = A { n: 5 }; e }
 
+#test
 fn test_a_literal_initialised_local_is_returned_whole() {
   // The SAME control one displacement earlier, and the shape that showed the release is not
   // about displacement at all.  `c: S? = S { x: 5 }` mints into a `__ref_N` work-ref and

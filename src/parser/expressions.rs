@@ -1002,7 +1002,7 @@ impl Parser {
                     if self.vars.tp(v_nr).is_unknown()
                         && !self.vars.is_argument(v_nr)
                         && self.vars.is_defined(v_nr)
-                        && !self.vars.name(v_nr).starts_with('_')
+                        && !self.vars.label(v_nr).starts_with('_')
                     {
                         diagnostic!(
                             self.lexer,
@@ -1300,7 +1300,7 @@ impl Parser {
         let buf = args.iter().rev().find_map(|a| match a.unspan() {
             Value::Var(w)
                 if self.vars.is_caller_hidden_buf(*w)
-                    && self.vars.name(*w).starts_with("__ref_") =>
+                    && self.vars.label(*w).starts_with("__ref_") =>
             {
                 Some(*w)
             }
@@ -1451,11 +1451,47 @@ impl Parser {
         // expression (e.g. a single call argument) must point here, not at the
         // cursor that has drifted to the closing `)` / `;` by detection time.
         let expr_pos = *self.lexer.peek_pos();
+        // `@FR-F-Mark` — a marker read at this statement's start belongs to this loop; taken
+        // whatever the context, so it never reaches a later one.
+        let mut bound_before = None;
+        if let Some(kind) = self.pending_loop_mark.take()
+            && self.context != u32::MAX
+        {
+            // `@FR-F-Bound`, `@FR-F-Decreases` — checked outside a shipped build; in one, the
+            // marker's expression is an assertion's, which `ship_assertions` strips (@C202).
+            let shipped = crate::ship_tier::shipped_units();
+            match &kind {
+                crate::data::LoopMarkKind::Bound(b) if shipped => {
+                    bound_before = Some(vec![self.loop_mark_shipped(b.clone(), &expr_pos)]);
+                }
+                crate::data::LoopMarkKind::Bound(b) => {
+                    let (before, round) = self.loop_bound_check(b.clone(), &expr_pos);
+                    self.loop_round = Some(round);
+                    bound_before = Some(before);
+                }
+                crate::data::LoopMarkKind::Decreases(m) if shipped => {
+                    self.loop_round = Some(self.loop_mark_shipped(m.clone(), &expr_pos));
+                }
+                crate::data::LoopMarkKind::Decreases(m) => {
+                    let (before, round) = self.loop_decreases_check(m.clone(), &expr_pos);
+                    self.loop_round = Some(round);
+                    bound_before = Some(before);
+                }
+                _ => {}
+            }
+            self.data.definitions[self.context as usize]
+                .loop_marks
+                .push(crate::data::LoopMark { at: expr_pos, kind });
+        }
         if self.lexer.has_token("for") {
+            self.loop_keyword_pos = Some(expr_pos);
             self.parse_for(val);
+            Self::add_bound_before(val, bound_before);
             Type::Void
         } else if self.lexer.has_token("while") {
+            self.loop_keyword_pos = Some(expr_pos);
             self.parse_while(val);
+            Self::add_bound_before(val, bound_before);
             Type::Void
         // @F31 — break / continue (+ labelled forms)
         } else if self.lexer.has_token("continue") {
@@ -1832,7 +1868,19 @@ impl Parser {
     ///
     /// `@FR-I-While`: the condition is reduced before every round, the last one included —
     /// the desugaring writes it once, inside the loop, and nothing hoists it out.
+    /// `@FR-F-Bound` — the statements a `#bound` reads before its loop, in one block with it.
+    fn add_bound_before(code: &mut Value, before: Option<Vec<Value>>) {
+        if let Some(mut ops) = before
+            && !matches!(code, Value::Null)
+        {
+            ops.push(std::mem::replace(code, Value::Null));
+            *code = v_block(ops, Type::Void, "bound");
+        }
+    }
+
     pub(crate) fn parse_while(&mut self, code: &mut Value) {
+        let round = self.loop_round.take();
+        let keyword_pos = self.loop_keyword_pos.take().unwrap_or(*self.lexer.pos());
         // @PLN86 3.1 — the `while`'s position, taken before the condition so an
         // unbounded-loop diagnostic points at the `while` itself.
         let while_pos = *self.lexer.peek_pos();
@@ -1851,12 +1899,12 @@ impl Parser {
             diagnostic!(self.lexer, Level::Error, "Expected condition after 'while'");
             return;
         }
-        // @PLN86 3.1 — keep the raw condition (pass 2 only) to check for a
-        // decreasing variant once the body is parsed; the bound check needs both.
-        let sandbox_cond = if self.in_sandbox && !self.first_pass {
-            cond.clone()
-        } else {
+        // @PLN86 3.1, `@FR-F-Counted` — keep the raw condition (pass 2 only) to check for a
+        // decreasing variant once the body is parsed; the proof needs both.
+        let raw_cond = if self.first_pass {
             Value::Null
+        } else {
+            cond.clone()
         };
         // @PLN25 DN3 — a `while` body is the condition's THEN branch: it runs only while the
         // condition holds, so a non-null proof narrows the proven var inside it exactly as
@@ -1903,6 +1951,7 @@ impl Parser {
         let mut body = Value::Null;
         let loop_write_state = self.vars.save_and_clear_write_state();
         self.parse_block("while", &mut body, &Type::Void);
+        Self::add_loop_round(&mut body, round);
         if !while_is_bindings.is_empty()
             && let Value::Block(bl) = &mut body
         {
@@ -1911,24 +1960,38 @@ impl Parser {
         }
         for (name, old) in &while_is_aliases {
             if let Some(old_nr) = old {
-                self.vars.set_name(name, *old_nr);
+                self.vars
+                    .set_name(crate::variables::VarName::written(name), *old_nr);
             } else {
-                self.vars.remove_name(name);
+                self.vars
+                    .remove_name(crate::variables::VarName::written(name));
             }
         }
         self.forget_facts(while_facts);
         self.vars.restore_write_state(&loop_write_state);
         self.in_loop = in_loop;
         self.vars.finish_loop(loop_nr);
+        // `@FR-F-Ends`, `@FR-F-Counted` (@C203) — a `while` has no end of its own unless the compiler
+        // proves one: it says what ends it (and the coding standard's census counts it), and a
+        // proved one says nothing.
+        let counted =
+            !self.first_pass && crate::sandbox::while_is_bounded(&self.data, &raw_cond, &body);
+        if counted {
+            self.check_counted_loop(&keyword_pos);
+        } else if !self.first_pass {
+            let kind = if matches!(raw_cond.unspan(), Value::Boolean(true)) {
+                "while-true"
+            } else {
+                "while"
+            };
+            self.check_loop_end(kind, &keyword_pos);
+        }
         // @PLN86 3.1 — on pass 2 (complete IR), a sandboxed `while` is admitted only
         // if it carries a compiler-checked decreasing variant; otherwise it is an
         // unbounded loop, recorded for the totality admission.  The parser uniquely
         // knows this is a `while` (the IR can't tell it from a bounded comprehension
         // `Loop`).  Keyed by def; the bound result is stable so re-entry is safe.
-        if self.in_sandbox
-            && !self.first_pass
-            && !crate::sandbox::while_is_bounded(&self.data, &sandbox_cond, &body)
-        {
+        if self.in_sandbox && !self.first_pass && !counted {
             self.sandbox_unbounded_loops
                 .entry(self.context)
                 .or_insert(while_pos);
@@ -2601,30 +2664,14 @@ use a separate collection or add after the loop"
 
     /// Does the copy refill a FRESH store of the local's own, rather than the one the local
     /// holds?  `@FR-O-Proxy` answers by ownership (`vector_needs_db`: a local with no deps owns
-    /// the store it holds, so that store is cleared and refilled), and two places cannot ask
-    /// the proxy:
-    ///
-    ///   * an ARM of a value branch, where the local carries the branch's JOIN deps and so
-    ///     reads as a borrower of a store it may not hold at all — a nullable local's
-    ///     sentinel, or the other arm's source — so refilling it in place cleared through a
-    ///     null or into a variable the other arm names;
-    ///   * a PARAMETER's first rebind (calls.md `@FR-F-ParamRebind`): the store it holds is
-    ///     the CALLER's, and a whole-value reassignment rebinds locally rather than writing
-    ///     back — the carve-out that keeps a parameter from allocating a store exists to
-    ///     avoid an allocation, not to let a refill reach the caller.  Once rebound the
-    ///     local names its own `__vdb_N` and the proxy answers again.  A promoted return
-    ///     buffer is the one argument that IS filled in place (F-Ret hands the value up
-    ///     through it), and keeps the carve-out.
+    /// the store it holds, so that store is cleared and refilled), and one place cannot ask the
+    /// proxy: an ARM of a value branch, where the local carries the branch's JOIN deps and so
+    /// reads as a borrower of a store it may not hold at all — a nullable local's sentinel, or
+    /// the other arm's source — so refilling it in place cleared through a null or into a
+    /// variable the other arm names.  A by-value parameter is never the destination: it is not
+    /// the target of `=` (`@FR-F-ParamNoAssign`).
     fn vec_copy_needs_db(&self, var_nr: u16, elm_tp: &Type, in_arm: bool) -> bool {
-        in_arm
-            || self.vector_needs_db(var_nr, elm_tp, true)
-            // @FR-O-Proxy asks alloc — a parameter with no deps still holds the caller's
-            // store; the empty list here decides that its first rebind ALLOCATES, never
-            // that anything is released.
-            || (self.vars.is_argument(var_nr)
-                && !self.is_hidden_param(var_nr)
-                && !matches!(self.vars.tp(var_nr), Type::RefVar(_))
-                && self.vars.tp(var_nr).depend().is_empty())
+        in_arm || self.vector_needs_db(var_nr, elm_tp, true)
     }
 
     /// Is `src`, the source of a whole-value bind, a PLACE — a variable, or a projection
@@ -2967,7 +3014,7 @@ use a separate collection or add after the loop"
                         if let Some(b) = args.iter().find_map(|a| match a.unspan() {
                             Value::Var(b)
                                 if self.vars.is_compiler_generated(*b)
-                                    && self.vars.name(*b).starts_with("__ref_")
+                                    && self.vars.label(*b).starts_with("__ref_")
                                     && matches!(self.vars.tp(*b).base(), Type::Vector(_, _)) =>
                             {
                                 Some(*b)
@@ -4742,6 +4789,11 @@ use a separate collection or add after the loop"
             self.slot_links.note(self.context, *v, self.vars.name(*v));
             let link = self.vars.name(*v).to_string();
             self.head_links.push((self.context, link, *src));
+            if matches!(self.vars.tp(*v).base(), Type::Unknown(0))
+                && matches!(self.vars.tp(*src).base(), Type::Unknown(0))
+            {
+                self.late_link_binds.push((self.context, *v, *src));
+            }
             return;
         }
         // `(F-Order)` — a field read off a node type declared below is judged once it is known.
@@ -5391,33 +5443,7 @@ use a separate collection or add after the loop"
         skip_validate: bool,
     ) -> Type {
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
-        self.mark_vector_replace(code, op, f_type, var_nr);
         tp
-    }
-
-    /// `@C188` — a whole write of a `&vector` parameter is held in a block named
-    /// [`Self::VECTOR_REPLACE`], so a forwarder that hands a plain parameter on to it can tell
-    /// it from a clear.  The vector's backing type is minted here, where the parser can, for
-    /// the copy that forwarder makes (`scopes::param_handoff`).
-    fn mark_vector_replace(&mut self, code: &mut Value, op: &str, f_type: &Type, var_nr: u16) {
-        if self.first_pass
-            || op != "="
-            || var_nr == u16::MAX
-            || !self.vars.is_argument(var_nr)
-            || matches!(code, Value::Null)
-        {
-            return;
-        }
-        let Type::RefVar(inner) = f_type.base() else {
-            return;
-        };
-        let Type::Vector(elm, _) = inner.base() else {
-            return;
-        };
-        let elm = (**elm).clone();
-        self.data.vector_def(&mut self.lexer, &elm);
-        let write = std::mem::replace(code, Value::Null);
-        *code = crate::data::v_block(vec![write], Type::Void, Self::VECTOR_REPLACE);
     }
 
     #[allow(clippy::too_many_arguments)] // the inner fn's parameter list, forwarded
@@ -5507,7 +5533,6 @@ use a separate collection or add after the loop"
         let f_type = declared_face.as_ref().unwrap_or(f_type);
         let group_parent = parent_tp.clone();
         let group_to = to.clone();
-        let already = std::mem::replace(&mut self.rebind_lowered, u16::MAX);
         let target = self.assign_target(to, op, var_nr);
         // Only a mention that was COUNTED can be taken back.
         let counted = target != u16::MAX && self.vars.reads(target) > 0;
@@ -5561,9 +5586,6 @@ use a separate collection or add after the loop"
             self.note_forward_bind(to, rhs);
         }
         self.note_late_call_join(op, to);
-        self.rebind_local_heap_param(code, op, to, var_nr);
-        self.rebind_param_through_link(code, op, to, var_nr);
-        self.rebind_lowered = already;
         self.group_reindex_after_vector_write(code, &group_to, &group_parent);
         // @C118 — `r = null` on a vector LOCAL is a whole-value write of the ABSENT
         // collection, so it takes the whole-value route `r = []` takes — a fresh backing —
@@ -5690,209 +5712,6 @@ use a separate collection or add after the loop"
         }
     }
 
-    /// `(F-ParamRebind)` — a WHOLE-VALUE reassignment of a user-visible heap PARAMETER
-    /// rebinds LOCALLY, and the rule is about the BINDING, not about the right-hand side's
-    /// spelling: `p = other` is named in the rule's own text beside `p = [..]`.
-    ///
-    /// Only the struct-literal spelling had a lowering (@PLN87 P2.1, inside `parse_object`,
-    /// where a literal that builds IN PLACE needs its detach between the construction's own
-    /// ops).  Every other right-hand side reached codegen as a bare `Set`, which the
-    /// interpreter lowers to a deep copy INTO the record the parameter's slot names — the
-    /// caller's store — while `--native` reassigns its own by-value `DbRef` local.  So five
-    /// of six spellings wrote back to the caller on at least one backend, and three of them
-    /// disagreed between the two, against `ownership.md` `(O-NoDiverge)` (loft#1290).
-    ///
-    /// The lowering is P2.1's, wrapped around the finished statement: free a PRIOR rebind
-    /// store (never the caller's original — that is what the entry witness is for), detach
-    /// the slot WITHOUT freeing, and let the assignment mint into the emptied slot.
-    ///
-    /// A `&`/`RefVar` parameter is the opposite rule (`F-ParamRef` — write-back is what it
-    /// is FOR), a compiler-generated or hidden parameter is a return buffer whose in-place
-    /// write IS its purpose, and a field or element write is not a whole-binding
-    /// reassignment.  Vectors keep their own P2.4 route, which gives a rebound vector parameter
-    /// a fresh backing for a literal, a variable or a call (`vector_db_init`), but has nothing to
-    /// build for `null`: a vector parameter rebound to null takes this lowering, or the stashed
-    /// displaced free of a nullable bind released the caller's store (loft#2774).
-    ///
-    /// The shape test reads through `Optional`, because `τ?` and `τ` share sentinel storage
-    /// and a rebind of `p: St?` displaces a store exactly as `p: St` does.  It kept the
-    /// caller's VALUE either way — which is what made the gap easy to read as covered — while
-    /// the store the callee minted had no owner: forty calls, forty leaked records.  A
-    /// nullable parameter is still a parameter (loft#1295).
-    /// Is `code` the bind `var_nr = null` (the bare value or the null sentinel it lowers to)?
-    fn assigns_null(&self, code: &Value, var_nr: u16) -> bool {
-        matches!(code.unspan(), Value::Set(dst, rhs) if *dst == var_nr && match rhs.unspan() {
-            Value::Null => true,
-            Value::Call(d, a) => a.is_empty() && self.data.def(*d).name() == "OpNullRefSentinel",
-            _ => false,
-        })
-    }
-
-    fn rebind_local_heap_param(&mut self, code: &mut Value, op: &str, to: &Value, var_nr: u16) {
-        if self.first_pass
-            || op != "="
-            || var_nr == u16::MAX
-            || self.rebind_lowered == var_nr
-            || !matches!(to.unspan(), Value::Var(v) if *v == var_nr)
-            || !(matches!(
-                self.vars.tp(var_nr).base(),
-                Type::Reference(_, _) | Type::Enum(_, true, _)
-            ) || crate::parser::vectors::is_keyed(self.vars.tp(var_nr))
-                || (matches!(self.vars.tp(var_nr).base(), Type::Vector(..))
-                    && crate::keys::null_vector_param_detach()
-                    && self.assigns_null(code, var_nr)))
-            || !self.vars.is_argument(var_nr)
-            || self.vars.is_compiler_generated(var_nr)
-            || self.is_hidden_param(var_nr)
-        {
-            return;
-        }
-        // `p = p` is the identity (#330): the statement was erased and assigns nothing, so it
-        // displaces no store either.  Detaching the slot around it would leave the parameter
-        // holding the sentinel with no value put back — every later read answered `null`.
-        if matches!(code, Value::Insert(items) if items.is_empty()) {
-            return;
-        }
-        let orig = self.ensure_rebind_witness(var_nr);
-        let detach = self.cl("OpInitRefSentinel", &[Value::Var(var_nr)]);
-        let assign = std::mem::replace(code, Value::Null);
-        // Enforces @FR-O-Detach — the detach is sequenced AFTER every read of the binding by
-        // the value being assigned to it.  `free, detach, assign` is only correct while the
-        // RHS does not read `var_nr`: the detach sentinels the slot, so a RHS that reads it
-        // reads `null`.  Measured on `p = mk(p.a + 1)`, which answered `null` on BOTH backends
-        // with no diagnostic while `p = Big{a: p.a + 1, …}` answered correctly — the literal
-        // lowering in `objects.rs` is this same rule's other copy and hoists its field reads
-        // into temporaries before detaching (loft#1312).
-        //
-        // The hoist is what that copy does, spelled for an arbitrary RHS: evaluate into a temp
-        // while the binding is still intact, then detach, then adopt.  It is the compiler
-        // applying the workaround a user would write by hand (`t = mk(p.a + 1); p = t`), which
-        // is what makes the target shape a proven artifact rather than a guess.
-        //
-        // A read of the binding is also a read of a VIEW of it (`bl = match p { V { b } => b[0],
-        // … }; p = V { b: [bl] }`): the value copies through `bl` from the store the free is
-        // about to release, so the free-then-build order read freed bytes — a wrong answer on
-        // the interpreter.  `LOFT_NO_DETACH_VIEW_READS=1` asks the name alone.
-        if let Value::Set(dst, rhs) = &assign
-            && *dst == var_nr
-            && (rhs.reads_var(var_nr)
-                || (!crate::env_once!(std::env::var_os("LOFT_NO_DETACH_VIEW_READS").is_some())
-                    && self
-                        .vars
-                        .views_of(&[var_nr])
-                        .iter()
-                        .any(|w| rhs.reads_var(*w))))
-        {
-            // The hoisted value can itself be a view of the store: `cur = cur.next` hoists a
-            // reference INTO it, and the adopt copies through that reference — after the free,
-            // so a walk of a by-value parameter copied each node out of the one the previous
-            // turn had freed.  The hoist covers the reads of the binding, not the reads of its
-            // store; so the release is deferred past the assignment, as the rule allows: a keep
-            // names the store the binding held, and the release reads the keep once the binding
-            // names its copy.  `LOFT_NO_DEFERRED_REBIND_FREE=1` frees first.
-            let tp = self.vars.tp(var_nr).clone();
-            let hoisted = self.vars.work_refs(&tp, &mut self.lexer);
-            // The temporary owns or views what the value does: a view of the parameter's store
-            // (`cur.next!`) is not freed with the temporary, a fresh record (`bump(cur.next)`) is,
-            // once the adopt has copied it.  The parameter's own type said neither: its deps are
-            // whatever the last assignment parsed gave it — a view taken for an owner was freed
-            // twice, a fresh record taken for a view leaked.  `LOFT_NO_HOIST_VALUE_DEPS=1`.
-            if let Some(deps) = self.assign_value_deps.take()
-                && !crate::env_once!(std::env::var_os("LOFT_NO_HOIST_VALUE_DEPS").is_some())
-            {
-                let own = self.vars.tp(hoisted).without_deps();
-                self.vars.set_type(hoisted, own);
-                for d in deps {
-                    self.vars.depend(hoisted, d);
-                }
-            }
-            let eval = Value::Set(hoisted, rhs.clone());
-            let adopt = Value::Set(var_nr, Box::new(Value::Var(hoisted)));
-            if !crate::env_once!(std::env::var_os("LOFT_NO_DEFERRED_REBIND_FREE").is_some()) {
-                let keep = self.vars.work_refs(&tp, &mut self.lexer);
-                // The keep owns nothing: its init is the sentinel, its value the raw reference.
-                self.vars.set_skip_free(keep);
-                self.vars.mark_inline_ref(keep);
-                let init = Value::Set(keep, Box::new(Value::Null));
-                let stash = self.cl("OpPutRef", &[Value::Var(keep), Value::Var(var_nr)]);
-                // The rebind's one witness free, read through the keep after the adopt.
-                let release = self.rebind_free(keep, orig);
-                *code = Value::Insert(vec![eval, init, stash, detach, adopt, release]);
-                return;
-            }
-            let free = self.rebind_free(var_nr, orig);
-            *code = Value::Insert(vec![eval, free, detach, adopt]);
-            return;
-        }
-        let free = self.rebind_free(var_nr, orig);
-        *code = Value::Insert(vec![free, detach, assign]);
-    }
-
-    /// `@FR-O-Detach` — the free a rebind of a plain heap parameter performs: release the store
-    /// `held` names unless it is still the caller's, which the witness `orig` names.  One site
-    /// for both orders (before the assignment, or deferred past it through a keep), so the rebind
-    /// carries one witness test whichever it takes (@PLN239's parameter-rebind variant;
-    /// `opt::param_rebind` turns it into the owner form).
-    fn rebind_free(&mut self, held: u16, orig: u16) -> Value {
-        self.cl("OpFreeRefIfDistinct", &[Value::Var(held), Value::Var(orig)])
-    }
-
-    /// `@FR-F-ParamRebind`, `@FR-O-Complete` — a whole write through a `&` link to a PLAIN heap
-    /// parameter (`cur = &n; cur = N { … }`) rebinds the parameter as `n = N { … }` does: the
-    /// record lands in the parameter's slot, and the caller's store stays the caller's
-    /// (`Function::link_write_releases` declines that free — f6e294a27's use-after-free).  So
-    /// it takes [`Self::rebind_local_heap_param`]'s witness: the exit frees what the parameter
-    /// names unless it is still the caller's store, and a later write frees the earlier one
-    /// first.  Left out, every written record leaked.  A re-point of the link (`cur = &x`,
-    /// `cur = &cur.next`) writes nothing.  `LOFT_NO_LINK_PARAM_REBIND=1`.
-    fn rebind_param_through_link(&mut self, code: &mut Value, op: &str, to: &Value, var_nr: u16) {
-        if self.first_pass
-            || op != "="
-            || var_nr == u16::MAX
-            || !matches!(to.unspan(), Value::Var(v) if *v == var_nr)
-            || crate::env_once!(std::env::var_os("LOFT_NO_LINK_PARAM_REBIND").is_some())
-        {
-            return;
-        }
-        let Type::RefVar(_) = self.vars.tp(var_nr).base() else {
-            return;
-        };
-        let [param] = self.vars.link_targets(var_nr)[..] else {
-            return;
-        };
-        if !self.vars.is_argument(param)
-            || matches!(self.vars.tp(param).base(), Type::RefVar(_))
-            || !matches!(
-                self.vars.tp(param).base(),
-                Type::Reference(_, _) | Type::Enum(_, true, _)
-            )
-            || self.vars.is_compiler_generated(param)
-            || self.is_hidden_param(param)
-        {
-            return;
-        }
-        let Some(rhs) = bound_rhs(code, var_nr) else {
-            return;
-        };
-        if matches!(rhs.unspan(), Value::Call(d, _)
-            if matches!(self.data.def(*d).name(),
-                "OpCreateStack" | "OpVarRef" | "OpGetField" | "OpGetVector" | "OpVectorRef"))
-        {
-            return;
-        }
-        let reads = rhs.reads_var(var_nr) || rhs.reads_var(param);
-        let orig = self.ensure_rebind_witness(param);
-        if reads {
-            return;
-        }
-        let free = self.cl(
-            "OpFreeRefIfDistinct",
-            &[Value::Var(param), Value::Var(orig)],
-        );
-        let assign = std::mem::replace(code, Value::Null);
-        *code = Value::Insert(vec![free, assign]);
-    }
-
     /// Record that this lambda rebinds a captured name whole-value.
     ///
     /// Only the FACT is recorded here; whether it is legal depends on what the name is
@@ -5975,7 +5794,30 @@ use a separate collection or add after the loop"
         mut var_nr: u16,
         skip_validate: bool,
     ) -> Type {
-        self.assign_value_deps = None;
+        // @PLN236 value-or-place census: `=` / `⊕=` on a binder.  A `&` parameter's `=` is
+        // counted after its value is read, which says whether it re-points; one on a
+        // closure's captured name at the lambda's exit.
+        self.vp_note_capture_assign(to, var_nr, op);
+        if self.first_pass
+            && op != "="
+            && let Value::Var(tv) = to.unspan()
+        {
+            self.note_compound_param(*tv, op);
+        }
+        if !self.first_pass
+            && crate::vp_census::on()
+            && let Value::Var(tv) = to.unspan()
+            && let Some(binder) = self.vp_binder(*tv)
+            && !(binder == "linkparam" && op == "=")
+        {
+            let tv = *tv;
+            let kind = format!(
+                "assign:{binder}:{}",
+                if op == "=" { "set" } else { "compound" }
+            );
+            let tp = self.vars.tp(self.vp_declared(tv)).source_name(&self.data);
+            self.vp_report(&kind, tv, &tp);
+        }
         // loft#2441 — a field the variants lay out at different offsets is READ through the
         // tag-switching getter (`variant_field_getter`); a write has no such route, so it is
         // refused rather than landing in another field's bytes.
@@ -6434,28 +6276,6 @@ use a separate collection or add after the loop"
         // the symmetry of `f += s.field` (which already takes the field's
         // declared width).  Restored to Unknown after the RHS parse so
         // it doesn't leak into unrelated sub-expressions.
-        // @PLN87 P2.4 — a `v = [..]` whole-binding REPLACE on a visible vector
-        // PARAM rebinds LOCALLY.  Detect it BEFORE the RHS parse — the literal
-        // materialises in parse_vector, which never reaches this fn's tail — by
-        // peeking for the `[`: mark the param as a rebind so the RHS parse's
-        // `vector_db` hands it a FRESH backing (instead of appending to the
-        // caller's store), and the witness frees that backing at exit (the P2.1
-        // rebind infra).  `+=` (op != "="), and `v = v + [..]` / `v = other` (RHS
-        // is not a bare literal), keep the caller backing.  A `&`/RefVar vector
-        // param is handled earlier by `assign_refvar_vector`.
-        // Through `base()` (`@FR-N-Shape`): a `vector<T>?` parameter rebinds locally too —
-        // asked bare it built the literal into the CALLER's store (loft#1836).
-        if !self.first_pass
-            && op == "="
-            && var_nr != u16::MAX
-            && matches!(f_type.base(), Type::Vector(_, _))
-            && self.vars.is_argument(var_nr)
-            && !self.vars.is_compiler_generated(var_nr)
-            && !self.is_hidden_param(var_nr)
-            && self.lexer.peek_token("[")
-        {
-            self.ensure_rebind_witness(var_nr);
-        }
         // @PLN87 P2.4 — `v = [..]` whole-binding REPLACE on a `&`-vector param
         // WRITES BACK to the caller.  A `&`-vector ref shares the caller's backing
         // in place (it cannot repoint at a fresh store), so the write-back is a
@@ -6614,6 +6434,31 @@ use a separate collection or add after the loop"
         // reads it to tell a re-point of a `&` link from a write through it.
         let rhs_link = op == "=" && self.amp_pending;
         self.assign_rhs_link = rhs_link;
+        // `@FR-B-Ref-Source` — a local bound as a link (`l = &p`, `l: &T = p`) is not made a
+        // link of a binder whole.  Asked at the bind and not at the `&`: a `&` feeding a
+        // reference field (`d.r = &o`, `D { r: &o }`) stores the record, as `d.r = o` does.
+        if rhs_link
+            && matches!(to.unspan(), Value::Var(_))
+            && let Value::Var(v) = code.unspan()
+        {
+            let at = rhs_at.unwrap_or(*self.lexer.pos());
+            self.refuse_binder_link(*v, &crate::parser::binder_assign::LinkOf::Bind, &at);
+        }
+        if !self.first_pass
+            && op == "="
+            && crate::vp_census::on()
+            && let Value::Var(tv) = to.unspan()
+            && self.vp_binder(*tv) == Some("linkparam")
+        {
+            let tv = *tv;
+            let kind = if rhs_link {
+                "repoint:linkparam"
+            } else {
+                "assign:linkparam:set"
+            };
+            let tp = self.vars.tp(tv).source_name(&self.data);
+            self.vp_report(kind, tv, &tp);
+        }
         if self.first_pass
             && op == "="
             && !rhs_link
@@ -6824,8 +6669,6 @@ use a separate collection or add after the loop"
             && let Value::Var(v) = to
         {
             self.check_bind_spelling(*v, &s_type);
-            // @C194 — a loop variable rebound to a record of its own: built apart.
-            self.rebind_loop_var_apart(*v, code, &mut s_type);
         }
         // `@FR-O-Detach` — a tuple LITERAL rebinding the tuple it reads (`t = (t.1, t.0)`,
         // `t = ([for x in t.0 { x + 1 }], t.1)`) reads a snapshot taken first.  Each member's
@@ -7610,30 +7453,15 @@ use a separate collection or add after the loop"
         // the CALLER's record; the next `k.cb` read hit poisoned memory
         // (d_nr = 0xDEADBEEF, the issue_313 cross-fn shape).  `skip_free` is
         // the established borrowed-fn-ref carrier (the vector-element read
-        // path marks its `__fn_ref_tmp` the same way).
-        //
-        // `@FR-B-Copy`, `@FR-L-CapKeep` — and where the field holds a closure record, the bind
-        // is a COPY of it instead (loft#2273): the local owns its own record, released by its
-        // own scope end, and an overwrite of the field or a release of the host leaves it alone.
+        // path marks its `__fn_ref_tmp` the same way).  Only a field that holds no closure
+        // record reaches here: a bind of one that does is refused at the read
+        // (`@FR-L-FieldCall`).
         if op == "="
             && var_nr != u16::MAX
             && matches!(&s_type, Type::Function(..))
             && matches!(code.unspan(), Value::Block(b) if b.name == "fn_ref_field_read")
         {
-            if let Some(copy) = self.fn_ref_field_copy(code) {
-                *code.unspan_mut() = copy;
-                // Pass 1 has no layout to tell a split field by, and marked the view there.
-                self.vars.clear_skip_free(var_nr);
-                // …and the copy depends on nothing: the host's dep the read carried would make
-                // the local a view of it, which a rebind then declines to release.  Pass 1 left
-                // that dep on the slot, and a bind only ever adds deps, so the slot is cleared
-                // here as `rebuild_call_deps` clears a call result's.
-                s_type = s_type.without_deps();
-                let own = self.vars.tp(var_nr).without_deps();
-                self.vars.set_type(var_nr, own);
-            } else {
-                self.vars.set_skip_free(var_nr);
-            }
+            self.vars.set_skip_free(var_nr);
         }
         // loft#1585 — the same for a generator handle read out of a field or an element
         // (`h = t.g`, `h = tasks[i]`): a VIEW of a member (`(B-View)`, `(H-View-Drop)`), so
@@ -7654,6 +7482,10 @@ use a separate collection or add after the loop"
                 || (matches!(code, Value::Block(_))
                     && self.value_writes_into(code, &Value::Var(var_nr))))
         {
+            // An operand after the literal that reads the destination (`walls = [9] + walls`)
+            // is read into a copy ahead of the clear (`@FR-B-Ref-Write`): read after it,
+            // `[9] + walls` gave `[9, 9]`.
+            let copies = self.copy_out_destination_reads(code, f_type, var_nr);
             let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
             // After the build's snapshot of the destination, when it took one
             // (`build_snapshot_len`): the clear is the detach the snapshot must precede, as
@@ -7667,6 +7499,11 @@ use a separate collection or add after the loop"
                 }
                 _ => Value::Insert(vec![clear, code.clone()]),
             };
+            if !copies.is_empty()
+                && let Value::Insert(ls) = code
+            {
+                ls.splice(0..0, copies);
+            }
         }
         // @P376 — POISON an errored whole-RHS that resolves to `Unknown` (pass 2)
         // so the assigned variable doesn't cascade.  In the final pass an Unknown
@@ -7703,7 +7540,6 @@ use a separate collection or add after the loop"
         if let Type::Rewritten(tp) = s_type {
             s_type = *tp;
         }
-        self.assign_value_deps = Some(s_type.depend());
         // @FR-N-Store / @FR-N-Join — a bare `null` written to a LOCAL is the same store a `τ?`
         // is, and takes the same two arms the `τ?` takes further down: a DECLARED local keeps
         // its type and asks the store face (a warning at full width, the local then holds the
@@ -7815,8 +7651,15 @@ use a separate collection or add after the loop"
         // `break` belongs to — an internal compiler error on both backends (loft#2084; the
         // `if`-arm spelling was loft#1941).  Materialised through the one home for the
         // coercion, it binds as any vector does.
+        // `@FR-B-Ref-Uniform` — a `&vector` destination takes a bare slice the same way: its `=`
+        // is a whole-value write-back (below), so the slice is first the fresh vector it binds.
+        // The bare-slice routes below admit only a vector-typed destination, and `v = v[1..3]`
+        // through a `&vector<T>` parameter, the cure a parameter's refusal prints, was refused
+        // as a type change to `iterator<T>`.
+        let link_dest = matches!(f_type.base(), Type::RefVar(_))
+            && matches!(f_type.peel_link(), Type::Vector(..));
         if op == "="
-            && !matches!(code, Value::Iter(..))
+            && (!matches!(code, Value::Iter(..)) || link_dest)
             && Self::slice_shaped(code)
             && let Type::Iterator(elm, ..) = s_type.base().clone()
         {
@@ -7923,6 +7766,39 @@ use a separate collection or add after the loop"
                 &[Value::Var(var_nr), Value::Var(tmp), rec_tp],
             ));
             *code = Value::Insert(ls);
+            return Type::Void;
+        }
+        // `@FR-F-ParamRef`, `@FR-Slice-Value` — a slice written whole through a `&vector`
+        // (`v = o[1..3]`, `v = v[1..]`) replaces the vector the link names: the elements are
+        // materialised into a temporary first, which also reads a slice of `v` itself before
+        // anything clears it, then `v` is emptied and refilled in place, as a field is below.
+        // Left to the plain bind, the link was asked to take the ITERATOR's type (loft#2900).
+        if materialisable_iter_shape
+            && let Some(elm_tp) = iter_elm_tp.clone()
+            && var_nr != u16::MAX
+            && op == "="
+            && matches!(f_type.base(), Type::RefVar(_))
+            && matches!(f_type.peel_link(), Type::Vector(_, _))
+        {
+            if self.first_pass {
+                return Type::Void;
+            }
+            let iter_tp = Type::Iterator(
+                Box::new(elm_tp.clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+            let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
+            let tmp = self.create_unique("__slice_tmp", &vec_tp);
+            self.vars.defined(tmp);
+            self.materialize_iterator(code, &iter_tp, &Value::Var(tmp), &lhs_parent_tp, tmp, op);
+            let row = Value::Int(self.append_elem_tp(&elm_tp));
+            let clear = self.cl("OpClearVector", &[Value::Var(var_nr)]);
+            let append = self.cl(
+                "OpAppendVector",
+                &[Value::Var(var_nr), Value::Var(tmp), row],
+            );
+            *code = Value::Insert(vec![code.clone(), clear, append]);
             return Type::Void;
         }
         // A `&vector` parameter appends a slice as a local does (`@FR-Slice-Value`); its `=`
@@ -8032,7 +7908,7 @@ use a separate collection or add after the loop"
             )
             && !matches!(code.unspan(), Value::Block(bl) if bl.name != "reduce")
             && self.vars.tp(var_nr).depend().iter().any(|&d| {
-                let nm = self.vars.name(d);
+                let nm = self.vars.label(d);
                 nm.starts_with("__vdb_") || nm.starts_with("__ref_")
             }) {
             Some((**elm).clone())
@@ -8768,9 +8644,12 @@ use a separate collection or add after the loop"
             // identifier, so the prefix before `#b` is exactly what the program wrote.
             let bound = self.vars.name(var_nr).to_string();
             let name = bound.split("#b").next().unwrap_or(&bound).to_string();
-            var_nr = self
-                .vars
-                .body_local_binding(&name, var_nr, &s_type, &mut self.lexer);
+            var_nr = self.vars.body_local_binding(
+                crate::variables::VarName::new(&name, self.vars.name_kind(var_nr)),
+                var_nr,
+                &s_type,
+                &mut self.lexer,
+            );
             // Bound HERE, in this loop's body (`@FR-B-Scope`): without the record the new
             // binding never ended, and a later loop could not take the spelling for its
             // variable ("shadows a local still in scope").
@@ -9097,7 +8976,7 @@ use a separate collection or add after the loop"
                 .tp(v_nr)
                 .depend()
                 .into_iter()
-                .filter(|&d| self.vars.name(d).starts_with("__vdb_"))
+                .filter(|&d| self.vars.label(d).starts_with("__vdb_"))
                 .collect();
             let cleared = self
                 .vars
@@ -9979,12 +9858,10 @@ use a separate collection or add after the loop"
             // literal's `_vec_1`), whose scope ends inside it.  A buffer the value only
             // pre-initialises (`Set(__kvb_N, Null)` before its `OpDatabase`, an empty keyed
             // literal) is declared ahead of the statement and stays: dropping it re-freed that
-            // store (G-Mono's `addi([], 4)`).  `LOFT_KEYED_BRACKET_NAMES_INNER=1` keeps them all.
-            if !crate::env_once!(std::env::var_os("LOFT_KEYED_BRACKET_NAMES_INNER").is_some()) {
-                let mut inner = Vec::new();
-                bound_to_a_value_in(code, &mut inner);
-                guarded.retain(|v| !inner.contains(v));
-            }
+            // store (G-Mono's `addi([], 4)`).
+            let mut inner = Vec::new();
+            bound_to_a_value_in(code, &mut inner);
+            guarded.retain(|v| !inner.contains(v));
             // `@FR-O-Move` — the source-free spares a store a guarded argument holds AFTER the
             // call: each rides on the replace as a trailing operand, read once the destination
             // is evaluated, and both writers compare the answer's store against it.
@@ -10997,6 +10874,7 @@ use a separate collection or add after the loop"
         for (i, constant) in constants.iter().enumerate().take(members) {
             let mut target = Value::Null;
             let mut parent_tp = Type::Unknown(0);
+            let member_at = *self.lexer.pos();
             let f_type = self.parse_operators(&Type::Unknown(0), &mut target, &mut parent_tp, 0);
             let (read, elem_tp) =
                 self.place_destructure_read(tmp, i, &elems, ref_def_nr, constant.as_ref());
@@ -11009,6 +10887,7 @@ use a separate collection or add after the loop"
                 self.vars.defined(v);
             }
             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
+            self.refuse_binder_assign(&to, &member_at);
             self.preset_rhs = Some((read, elem_tp));
             self.parse_assign_op(&mut target, "=", &f_type, &to, parent_tp, var_nr, false);
             self.preset_rhs = None;
@@ -11312,7 +11191,7 @@ use a separate collection or add after the loop"
     pub(crate) fn promote_text_param(&mut self, var_nr: u16) -> u16 {
         let name = self.vars.name(var_nr).to_string();
         let shadow = self.vars.add_variable(
-            &format!("__tp_{name}"),
+            crate::variables::VarName::made(&format!("__tp_{name}")),
             &Type::Text(Deps::none()),
             &mut self.lexer,
         );
@@ -11327,7 +11206,10 @@ use a separate collection or add after the loop"
         if self.vars.is_const_binding(var_nr) {
             self.vars.set_const_binding(shadow);
         }
-        self.vars.remap_name(&name, shadow);
+        self.vars.remap_name(
+            crate::variables::VarName::new(&name, self.vars.name_kind(var_nr)),
+            shadow,
+        );
         shadow
     }
 
@@ -11348,9 +11230,11 @@ use a separate collection or add after the loop"
         }
         let name = self.vars.name(root).to_string();
         let tp = self.vars.tp(root).clone();
-        let shadow = self
-            .vars
-            .add_variable(&format!("__tp_{name}"), &tp, &mut self.lexer);
+        let shadow = self.vars.add_variable(
+            crate::variables::VarName::made(&format!("__tp_{name}")),
+            &tp,
+            &mut self.lexer,
+        );
         self.vars.set_promoted_from(shadow, root);
         // The promoted local inherits the const axis, so the const guard still
         // fires on it — the same pairing the text promotion keeps (@PLN40).
@@ -11360,7 +11244,10 @@ use a separate collection or add after the loop"
         if self.vars.is_const_binding(root) {
             self.vars.set_const_binding(shadow);
         }
-        self.vars.remap_name(&name, shadow);
+        self.vars.remap_name(
+            crate::variables::VarName::new(&name, self.vars.name_kind(root)),
+            shadow,
+        );
         Some(shadow)
     }
 
@@ -11398,7 +11285,44 @@ use a separate collection or add after the loop"
         crate::parser::vectors::boxed_cell_def(&shadow_tp, &self.data)
             .and_then(|cell| self.boxed_cell_alloc_and_set(shadow, cell, Value::Var(original)))
             .or_else(|| self.tuple_param_seed(ops, shadow, original))
+            .or_else(|| self.value_param_seed(shadow, original))
             .unwrap_or_else(|| v_set(shadow, Value::Var(original)))
+    }
+
+    /// `@FR-F-ParamValue` (@C198) — the entry seed of a value-struct parameter's shadow: its
+    /// own record, a copy of the argument's (`shadow = null; OpDatabase; OpCopyRecord`), so a
+    /// write through the parameter stays in the callee and a write to the argument's place by
+    /// another route leaves it.  A `V?` parameter's copy is made only where the argument is
+    /// present: a copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`, loft#1472).
+    /// `opt::param_value_copy` drops the copy where no call of the function can write a store.
+    pub(super) fn value_param_seed(&mut self, shadow: u16, original: u16) -> Option<Value> {
+        let tp = self.vars.tp(original).clone();
+        if !self.is_value_param(&tp) {
+            return None;
+        }
+        let Type::Reference(d, _) = *tp.base() else {
+            return None;
+        };
+        let kt = i32::from(self.data.def(d).known_type());
+        let mint = self.cl("OpDatabase", &[Value::Var(shadow), Value::Int(kt)]);
+        let copy = self.cl(
+            "OpCopyRecord",
+            &[Value::Var(original), Value::Var(shadow), Value::Int(kt)],
+        );
+        let fill = if tp.peel_optional().1 {
+            vec![v_if(
+                self.cl("OpConvBoolFromRef", &[Value::Var(original)]),
+                Value::Insert(vec![mint, copy]),
+                Value::Null,
+            )]
+        } else {
+            vec![mint, copy]
+        };
+        Some(Value::Insert(
+            std::iter::once(v_set(shadow, Value::Null))
+                .chain(fill)
+                .collect(),
+        ))
     }
 
     /// `@FR-F-ParamTuple` — the entry seed of tuple shadow `shadow` of parameter `original`,
@@ -11446,6 +11370,14 @@ use a separate collection or add after the loop"
     /// Does a by-value tuple of this type hold a member a write can reach THROUGH — a record,
     /// a collection, at any tuple depth?  A `text` member is the tuple's own value
     /// (`promote_written_tuple_param`), and a scalar one is copied with the slot.
+    /// `@FR-F-ParamValue` (@C198) — is a by-value parameter of this type the callee's own value
+    /// record: a plain value struct, present or `V?` (`@FR-N-Shape`: the `?` is a presence bit
+    /// over the same record).  `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+    pub(crate) fn is_value_param(&self, tp: &Type) -> bool {
+        matches!(tp.base(), Type::Reference(d, _) if self.data.is_value_struct(*d))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_VALUE_COPY").is_some())
+    }
+
     pub(crate) fn tuple_carries_heap(tp: &Type) -> bool {
         match tp.base() {
             Type::Tuple(members) => members.iter().any(|m| {
@@ -11546,11 +11478,144 @@ use a separate collection or add after the loop"
         found
     }
 
+    /// `@FR-H-Move` — a `??` whose join borrows nothing (an OWNED join: the subject is an owned
+    /// call's store and every default a store this frame mints) is a FRESH value, and a bind
+    /// MOVES it: the local owns that store, as it owns an `if` of fresh arms.  So the local names
+    /// none of the join's temps — its rebinds, its release and its return treat it as the owner
+    /// it is — and the temps are marked as taken, for the scope pass to reset behind the bind
+    /// (`scopes::scan_set`).  Read as a view of the temps, a rebind released nothing it
+    /// displaced and the buffer a promoted local is renamed onto was rebuilt over a record
+    /// whose hook never ran.  Both passes decide it from the same marks.  A declared parameter
+    /// is the caller's and keeps its view; the hidden return buffer a local was renamed onto is
+    /// that local.  `LOFT_NO_OWNED_JOIN_BIND=1` keeps every such local a view of the temps.
+    fn bind_moves_owned_join(&mut self, code: &Value) {
+        let Value::Set(v, rhs) = code.unspan() else {
+            return;
+        };
+        let v = *v;
+        if v >= self.vars.count()
+            || self.vars.is_compiler_generated(v)
+            || !matches!(
+                self.vars.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            || crate::env_once!(std::env::var_os("LOFT_NO_OWNED_JOIN_BIND").is_some())
+        {
+            return;
+        }
+        if self.vars.is_argument(v) {
+            let def = self.data.def(self.context);
+            let hidden = def
+                .attr_names
+                .get(self.vars.name(v))
+                .is_some_and(|&a| def.attributes()[a].hidden);
+            if !hidden {
+                return;
+            }
+        }
+        let Some(temps) = self.owned_join_temps(rhs) else {
+            return;
+        };
+        let tp = self.vars.tp(v).clone();
+        // A local an earlier bind left VIEWING a store it does not own (`x = alt(p) ?? p;
+        // x = alt(p) ?? P { … }`) is mixed: the moved store is its owner witness's to release
+        // (`@FR-O-Witness`), and its earlier views stay in its deps, so the return promotion
+        // never renames it onto the buffer every bind would have to build into.
+        let mut kept: Vec<u16> = tp
+            .depend()
+            .into_iter()
+            .filter(|d| !temps.contains(d))
+            .collect();
+        for d in self
+            .earlier_views
+            .get(&(self.first_pass, self.context, v))
+            .cloned()
+            .unwrap_or_default()
+        {
+            if !kept.contains(&d) {
+                kept.push(d);
+            }
+        }
+        self.vars
+            .set_type(v, tp.with_deps(&crate::data::Deps::frame(kept)));
+        for t in temps {
+            self.vars.set_join_moved(t);
+        }
+    }
+
+    /// Record the stores this bind left a local viewing that it does not own — an argument, a
+    /// user's local, a `??` temp that kept its store, an arm-lift copy — for a later moved bind
+    /// of the same local to keep (`bind_moves_owned_join`).  A call's work-ref the local adopted
+    /// is its own store, and a moved join's temps were reset behind the bind: neither is kept.
+    fn note_earlier_views(&mut self, code: &Value) {
+        let Value::Set(v, _) = code.unspan() else {
+            return;
+        };
+        let v = *v;
+        if v >= self.vars.count() || self.vars.is_compiler_generated(v) {
+            return;
+        }
+        let views: Vec<u16> = self
+            .vars
+            .tp(v)
+            .depend()
+            .into_iter()
+            .filter(|&d| {
+                d != u16::MAX
+                    && d < self.vars.count()
+                    && (self.vars.is_argument(d)
+                        || !self.vars.is_compiler_generated(d)
+                        || self.vars.name(d).starts_with("__lift_")
+                        || (self.vars.name(d).starts_with("__ncc_") && !self.vars.is_join_moved(d)))
+            })
+            .collect();
+        if views.is_empty() {
+            return;
+        }
+        let seen = self
+            .earlier_views
+            .entry((self.first_pass, self.context, v))
+            .or_default();
+        for d in views {
+            if !seen.contains(&d) {
+                seen.push(d);
+            }
+        }
+    }
+
+    /// The temps of an owned-join `??` (`bind_moves_owned_join`): the block's own, and those of
+    /// a `??` its default arm is (`f() ?? g() ?? P { … }`), whose store the local may hold too.
+    /// `None` when any temp's join borrows: the value is then a view of what it borrows.
+    fn owned_join_temps(&self, rhs: &Value) -> Option<Vec<u16>> {
+        let Value::Block(bl) = rhs.unspan() else {
+            return None;
+        };
+        if bl.name != "ncc" {
+            return None;
+        }
+        let mut out = bl.result.depend();
+        if out.is_empty() || !out.iter().all(|&d| self.vars.is_owned_join(d)) {
+            return None;
+        }
+        if let Some(Value::If(_, _, dflt)) = bl.operators.last().map(Value::unspan)
+            && let Value::Block(inner) = dflt.unspan()
+            && inner.name == "ncc"
+        {
+            out.extend(self.owned_join_temps(dflt)?);
+        }
+        Some(out)
+    }
+
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {
         let outer_discharge = self.last_place_discharge;
         let outer_read = self.length_local_read.replace(false);
         let at = *self.lexer.peek_pos();
+        let outer_discard = self.discard_slot.take();
         let tp = self.parse_assign_inner(code);
+        let made = self.discard_slot.take();
+        self.discard_slot = outer_discard;
+        self.bind_moves_owned_join(code);
+        self.note_earlier_views(code);
         // `@FR-H-Move` — a `??` whose join borrows nothing makes its local an owner only when
         // it is that local's ONLY binding.  A local bound again (`x = mk(3); x = f() ?? d`,
         // `x = f() ?? d; x = mk(5)`, a loop's `x = f(x) ?? d` handing its store to the next
@@ -11604,6 +11669,23 @@ use a separate collection or add after the loop"
         }
         self.length_local_read
             .set(outer_read || self.length_local_read.get());
+        // `@FR-H-Drop` — `_ = value` is the discard written out (@C201): a fresh value it takes
+        // dies at the end of its statement, as `value;` does, not at the end of the function
+        // the `_` slot would otherwise be homed in.  The same block the statement discard
+        // builds (`Parser::parse_block`): the slot marked as a name the user wrote, so the
+        // passes after this one scope it to that block.
+        if !self.first_pass
+            && let Value::Set(v, rhs) = code.unspan()
+            && made == Some(*v)
+            && self
+                .data
+                .type_owns_droppable_anywhere(&self.vars.tp(*v).clone())
+            && crate::parser::control::discards_a_fresh_value(rhs, &self.data)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_DISCARD_SCOPE").is_some())
+        {
+            self.vars.mark_user_named(*v);
+            *code = v_block(vec![code.clone()], Type::Void, "discard");
+        }
         tp
     }
 
@@ -11911,6 +11993,18 @@ use a separate collection or add after the loop"
                     Level::Error,
                     "Tuple destructuring requires plain variable names"
                 );
+            }
+            // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
+            for nr in &var_nrs {
+                self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos);
+                if !self.first_pass
+                    && crate::vp_census::on()
+                    && let Some(binder) = self.vp_binder(*nr)
+                    && binder != "linkparam"
+                {
+                    let tp = self.vars.tp(*nr).source_name(&self.data);
+                    self.vp_report_at(&format!("assign:{binder}:set"), *nr, &stmt_start_pos, &tp);
+                }
             }
             let mut rhs = Value::Null;
             let destr_rhs_pos = *self.lexer.pos();
@@ -12895,6 +12989,9 @@ use a separate collection or add after the loop"
                 } else {
                     false
                 };
+                if op == "=" {
+                    self.refuse_binder_assign(&to, &stmt_start_pos);
+                }
                 let forms_before = self.lexer.call_forms;
                 let result =
                     self.parse_assign_op(code, op, &f_type, &to, parent_tp, var_nr, f2_hoisted);
@@ -14721,9 +14818,8 @@ use a separate collection or add after the loop"
 
     /// Is `var_nr` a keyed PLACE — a `&` link to a collection (`d = &x.h`) or a `&` keyed
     /// parameter — whose whole write replaces the place's contents, as a `&vector`'s does
-    /// (`@FR-F-ParamRef`, `@FR-F-ParamHeap`)?  A plain parameter handed on to a `&` is copied
-    /// first where the callee writes it (@C188), so the write reaches only the frame that
-    /// owns the place (`@FR-F-ParamRebind`).
+    /// (`@FR-F-ParamRef`, `@FR-F-ParamHeap`)?  A plain parameter is never handed on to a `&`
+    /// whole (`@FR-B-Ref-Source`), so the place is one the writing frame may replace.
     pub(crate) fn keyed_place(&self, var_nr: u16, f_type: &Type) -> bool {
         self.vars.is_amp_container_link(var_nr)
             || (var_nr != u16::MAX
@@ -14990,6 +15086,13 @@ use a separate collection or add after the loop"
         {
             return;
         }
+        // `@FR-I-LoopWord` — a link to a loop word is refused where it is made; it is no view.
+        if let (_, Some(root)) = self.const_view_root(source, bare_var_views)
+            && self.vars.exists(root)
+            && self.vars.is_loop_word(root)
+        {
+            return;
+        }
         let Some(place) = self.const_view_place(source, bare_var_views) else {
             return;
         };
@@ -15039,6 +15142,16 @@ use a separate collection or add after the loop"
     /// reads none — see [`Self::mark_const_view`] for which shapes count.
     pub(crate) fn const_view_place(&self, source: &Value, bare_var_views: bool) -> Option<String> {
         let (node, root) = self.const_view_root(source, bare_var_views);
+        // `@FR-I-LoopWord` — a loop word handed to a `&` parameter or linked is a write too.
+        if let Some(root) = root
+            && self.vars.exists(root)
+            && self.vars.is_loop_word(root)
+        {
+            return Some(format!(
+                "`{}` (the loop's own state)",
+                self.loop_word_spelling(root)
+            ));
+        }
         // `@FR-Const-Foreign` — data the program does not own: the author wrote no `const`.
         if let Some(root) = root
             && self.foreign_bound.contains(&(self.context, root))
@@ -15493,7 +15606,7 @@ use a separate collection or add after the loop"
             return false;
         }
         let deps = self.vars.tp(var).depend();
-        deps.len() == 1 && self.vars.name(deps[0]).starts_with("__vdb_")
+        deps.len() == 1 && self.vars.label(deps[0]).starts_with("__vdb_")
     }
 
     /// Append one element `src` to the vector `var_nr` as a fresh record `elm_var`: the
@@ -15746,7 +15859,7 @@ pub(crate) fn buffer_exits(
     let buf = callee
         .hidden_return_buffer_attr()
         .and_then(|i| callee.attributes().get(i))
-        .map(|a| cvars.var(&a.name))
+        .map(|a| cvars.var(a.var_name()))
         .filter(|&v| v != u16::MAX)?;
     let Value::Block(body) = callee.code.unspan() else {
         return None;

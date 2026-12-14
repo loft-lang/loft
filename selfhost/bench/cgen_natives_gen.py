@@ -44,6 +44,7 @@ def render():
         "// standard-library native (`native_c` with `host_native_c` and `json_native_c`), or null",
         "// for a name the runtime carries no function for.",
         "",
+        '#long "generated: one arm per native the C runtime implements"',
         "pub fn native_c(name: text) -> text? {",
         "  match name {",
     ]

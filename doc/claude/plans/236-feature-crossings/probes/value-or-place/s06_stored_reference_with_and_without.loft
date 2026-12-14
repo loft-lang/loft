@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § The other uses of the link).
+// A `reference<T>` field stored with `&` and without: the same pointer.
+// TODAY: 111 12 | 111 12
+struct Node { v: integer }
+struct Pool { nodes: vector<Node> }
+struct Linked { link: reference<Node> }
+fn main() {
+  p = Pool { nodes: [Node { v: 1 }, Node { v: 2 }] };
+  a = Linked { link: &p.nodes[0] }; b = Linked { link: p.nodes[1] };
+  a.link.v += 10; b.link.v += 10;
+  p.nodes[0].v += 100;
+  println("{p.nodes[0].v} {p.nodes[1].v} | {a.link.v} {b.link.v}");
+}

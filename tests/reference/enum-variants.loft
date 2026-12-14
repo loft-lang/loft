@@ -8,6 +8,7 @@
 enum Color { Red, Green }
 enum Light { Red, Amber }
 
+#test
 fn test_a_qualified_or_typed_variant_resolves() {
   x = Color.Red;      // ok
   c: Color = Red;     // ok — the declared type supplies the context
@@ -17,6 +18,7 @@ fn test_a_qualified_or_typed_variant_resolves() {
   assert("{x}" == "Red" and "{l}" == "Red", "each prints its own name");
 }
 
+#test
 fn test_a_bare_variant_takes_the_enum_that_owns_it() {
   n = 1;
   g = Green;          // ok — only Color has Green

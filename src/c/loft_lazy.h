@@ -168,7 +168,7 @@ static uint8_t loft_lazy_bind_coll(loft_cx *cx, loft_ref coll, loft_str source, 
             *b = loft_lazy_binds[--loft_nlazy];
         }
         fputs("store_bind_lazy: refusing `", stderr);
-        fwrite(source.p, 1, source.len, stderr);
+        loft_fput(cx, source, stderr);
         fprintf(stderr, "` — %s\n", unservable);
         loft_lazy_refuse(cx, coll, loft_lit(cx, unservable, strlen(unservable)));
         return 0;
@@ -751,8 +751,8 @@ static int loft_lazy_miss(loft_cx *cx, loft_ref coll, const loft_kv *key, int n)
 #endif
         } else {
             /* The driver faulted: the stores its abandoned frames made are freed (the teardown
-             * the fault skipped, `lazy_watch_end`) — their texts went before the jump — and the
-             * fault is the collection's failure. */
+             * the fault skipped, `lazy_watch_end`, @C196) — their texts went before the jump —
+             * and the fault is the collection's failure. */
             cx->lazy_jmp = outer;
 #if defined(LOFT_HALT_RELEASE)
             cx->lazy_held_floor = held_outer;

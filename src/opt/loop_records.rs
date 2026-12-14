@@ -5,9 +5,10 @@
 //! `@FR-R-LoopRecord` — the record locals a loop builds afresh on every pass, which a rewrite
 //! may build once and refill: asked by the IR pass `ctor_literal` and by the native generator.
 
-use crate::data::{Data, DefType, Type, Value};
+use crate::data::{Data, Type, Value};
 use crate::database::Stores;
 use crate::ir_shape::call_named;
+use crate::ir_shape::{mint_type_of, record_candidate};
 use std::collections::{HashMap, HashSet};
 
 /// The scalar in-place setters (@PLN157 P4a): each writes one fixed-width value through
@@ -677,20 +678,6 @@ pub(crate) fn refillable_plain(stores: &Stores, tp: u16) -> bool {
         })
 }
 
-/// The type `buf`'s mint names in `def_nr` — the first `OpDatabase(buf, tp)` found.
-pub fn mint_type_of(data: &Data, def_nr: u32, buf: u16) -> Option<u16> {
-    let mut tp = None;
-    data.def(def_nr).code().any_node(&mut |n| {
-        if let Some([b, Value::Int(t)]) = call_named(n, data, "OpDatabase")
-            && is_var(b, buf)
-        {
-            tp = u16::try_from(*t).ok();
-        }
-        tp.is_some()
-    });
-    tp
-}
-
 pub(crate) fn is_var(v: &Value, var: u16) -> bool {
     matches!(v.unspan(), Value::Var(x) if *x == var)
 }
@@ -931,16 +918,12 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
         if let Value::Set(v, rhs) = n
             && matches!(rhs.unspan(), Value::Null)
             && let (Some(loop_scope), Some(decl_block)) = (ls, bs)
-            && !vars.name(*v).starts_with("__")
-            && !vars.is_captured(*v)
-            && !matches!(vars.tp(*v), Type::Optional(_))
-            && let Type::Reference(d, _) = vars.tp(*v).peel_link()
-            && data.def_type(*d) == DefType::Struct
+            && let Some(d) = record_candidate(data, vars, *v)
         {
             decls.entry(*v).or_insert(LoopRecord {
                 loop_scope,
                 decl_block,
-                refill: !all_scalar_record(data, *d),
+                refill: !all_scalar_record(data, d),
             });
         }
     });
@@ -953,6 +936,9 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
         }
         false
     });
+    // `call_bind_owns_store` per `Set` node: it reads the node, not the candidate, so each
+    // candidate's walk below asks the cache instead of the bind lowering again.
+    let owns: std::cell::RefCell<HashMap<*const Value, bool>> = std::cell::RefCell::default();
     for (v, mut rec) in decls {
         let mut minted = false;
         let mut declined: Option<&'static str> = None;
@@ -989,12 +975,13 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                 u32,
                 &crate::variables::Function,
                 &HashMap<u16, usize>,
+                &std::cell::RefCell<HashMap<*const Value, bool>>,
             ),
             minted: &mut bool,
             declined: &mut Option<&'static str>,
         ) {
             let (vec_offs, vec_nrs, rec_tp) = vec;
-            let (data, def_nr, vars, non_null_sets) = ctx;
+            let (data, def_nr, vars, non_null_sets, owns) = ctx;
             let n = n.unspan();
             // A MOVED parameter (`@PLN239` P4 S4/S5, `<key>@mv<mask>`) is the third way a
             // callee keeps a caller's record: it owns the store from the call on and frees it
@@ -1033,8 +1020,16 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                     return;
                 }
                 Value::Set(dst, rhs)
-                    if *dst != v
-                        && call_bind_owns_store(data, def_nr, vars, non_null_sets, *dst, rhs) =>
+                    if *dst != v && {
+                        let key: *const Value = n;
+                        let known = owns.borrow().get(&key).copied();
+                        known.unwrap_or_else(|| {
+                            let o =
+                                call_bind_owns_store(data, def_nr, vars, non_null_sets, *dst, rhs);
+                            owns.borrow_mut().insert(key, o);
+                            o
+                        })
+                    } =>
                 {
                     if let Value::Call(_, args) = rhs.unspan() {
                         for a in args {
@@ -1134,7 +1129,7 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
             body,
             v,
             (&vec_offs, &vec_nrs, rec_tp),
-            (data, def_nr, vars, &non_null_sets),
+            (data, def_nr, vars, &non_null_sets, &owns),
             &mut minted,
             &mut declined,
         );

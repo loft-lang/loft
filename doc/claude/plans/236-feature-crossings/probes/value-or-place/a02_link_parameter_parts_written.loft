@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 12).
+// A `&` parameter whose parts are written and which is never replaced: accepted, with the advice
+// slow-reference-parameter.
+// TODAY: 5 [1]
+struct Pos { x: integer, tags: vector<integer> }
+fn fw(p: &Pos) { p.x = 5; p.tags += [1]; }
+fn main() { a = Pos { x: 1, tags: [] }; fw(a); println("{a.x} {a.tags}"); }

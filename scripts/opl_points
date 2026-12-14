@@ -18,11 +18,13 @@ fn unescape(s: text) -> text {
   out = "";
   i = 0;
   n = s.size();
+  #ends "i reaches n"
   while i < n {
     c = s[i];
     if c == '%' {
       j = i + 1;
       hex = "";
+      #ends "the hex digits or the text run out"
       while j < n && j - i <= 6 && is_hex(s[j]) { hex += "{s[j]}"; j += 1; }
       if hex != "" && j < n && s[j] == '%' {
         out += "{hex_to_char(hex)}";

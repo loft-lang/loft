@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PAGE: LOFT_DECLARATIONS.md § Deviation markers — a routine or a loop that departs from the
+// coding standard says so on the line above it, with its reason, and the marker changes no
+// answer (`@FR-F-Mark`, @C199).
+
+#recursive "depth: n, one less on every call"
+fn count_down(n: integer) -> integer {
+  if n <= 0 { 0 } else { count_down(n - 1) + 1 }
+}
+
+fn drain(work: vector<integer>) -> integer {
+  done = 0;
+  #bound len(work)
+  while done < len(work) { done += 1; }
+  done
+}
+
+#test
+fn test_a_marked_routine_and_loop_answer_as_unmarked_ones() {
+  assert(count_down(3) == 3, "count_down");
+  assert(drain([4, 5, 6]) == 3, "drain");
+}

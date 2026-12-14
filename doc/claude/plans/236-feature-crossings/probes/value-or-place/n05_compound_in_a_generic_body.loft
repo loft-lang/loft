@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Crossings the rules already settle).
+// A compound write on a generic parameter: refused, so no generic body means two things by its type.
+// TODAY: error: generic type T: operator '+=' requires a concrete type
+struct Path { steps: vector<integer> }
+operator plus(self: Path, o: Path) -> Path { r = Path { steps: [] }; for s in self.steps { r.steps += [s]; } for s in o.steps { r.steps += [s]; } r }
+fn acc<T>(total: T, x: T) { total += x; }
+fn main() {
+  a = 1; acc(a, 2);
+  v = [1]; acc(v, [2]);
+  p = Path { steps: [1] }; acc(p, Path { steps: [2] });
+  println("{a} {v} {len(p.steps)}");
+}

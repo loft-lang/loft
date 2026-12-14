@@ -7,6 +7,7 @@
 struct Tile { k: integer, n: text }
 struct Level { tiles: vector<Tile>, by_key: hash<Tile[k]> }
 
+#test
 fn test_two_members_of_one_type_share_the_records() {
   lvl = Level { };
   lvl.tiles += [Tile { k: 7, n: "gate" }];
@@ -20,6 +21,7 @@ fn to_chosen(t: Tile) -> Chosen { Chosen { k: t.k, n: t.n } }
 
 struct Picks { by_key: hash<Tile[k]>, picked: vector<Chosen> }
 
+#test
 fn test_a_second_type_keeps_a_selection_apart() {
   p = Picks { };
   p.by_key += [Tile { k: 1, n: "a" }, Tile { k: 2, n: "b" }];

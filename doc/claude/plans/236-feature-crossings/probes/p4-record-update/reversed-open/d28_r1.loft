@@ -1,0 +1,3 @@
+// @PLN236 P4-D28 probe — a range starting at a `&integer` walks its value, never the caller's variable (`@FR-I-Range`).
+fn w(a: &integer) -> integer { a += 0; n = 0; for i in a..a + 2 { n += i; } n }
+fn main() { k = 4; println("{w(k)} k={k}"); }

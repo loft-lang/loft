@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The crypto library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `crypto_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use crypto;
+
+fn main() {
+  key = crypto::base64_encode("0123456789abcdef0123456789abcdef");
+  nonce = crypto::base64_encode("abcdefghijkl");
+  aad = crypto::base64_encode("header-v1");
+  msg = crypto::base64_encode("attack at dawn");
+
+  // Sealing and opening.
+  sealed = crypto::aes256gcm_seal(key, nonce, aad, msg);
+  println("ctl_seal_opens|{crypto::base64_decode(crypto::aes256gcm_open(key, nonce, aad, sealed))}");
+  println("seal_key_nonce_swapped|[{crypto::aes256gcm_seal(nonce, key, aad, msg)}]");
+  wrong = crypto::aes256gcm_seal(key, nonce, msg, aad);
+  println("seal_aad_message_swapped|{len(wrong)} {crypto::base64_decode(crypto::aes256gcm_open(key, nonce, msg, wrong))}");
+  println("seal_key_not_base64|[{crypto::aes256gcm_seal("not base64 !!", nonce, aad, msg)}]");
+  println("seal_message_not_base64|[{crypto::aes256gcm_seal(key, nonce, aad, "attack at dawn")}]");
+  println("ctl_open_empty_message|[{crypto::aes256gcm_open(key, nonce, aad, crypto::aes256gcm_seal(key, nonce, aad, ""))}]");
+  println("open_forged|[{crypto::aes256gcm_open(key, nonce, aad, crypto::base64_encode("0123456789abcdef0123456789"))}]");
+  println("open_aad_differs|[{crypto::aes256gcm_open(key, nonce, msg, sealed)}]");
+
+  // Message codes.
+  mac = crypto::hmac_sha256("secret-key", "the data");
+  println("ctl_hmac_verify|{crypto::hmac_sha256_verify("secret-key", "the data", mac)}");
+  println("hmac_key_data_swapped|{len(crypto::hmac_sha256("the data", "secret-key"))} {crypto::hmac_sha256("the data", "secret-key") == mac}");
+  println("hmac_verify_data_mac_swapped|{crypto::hmac_sha256_verify("secret-key", mac, "the data")}");
+  println("hmac_verify_key_data_swapped|{crypto::hmac_sha256_verify("the data", "secret-key", mac)}");
+
+  // Signatures.
+  sk = crypto::base64_encode("0123456789abcdef0123456789abcdef");
+  pk = crypto::ed25519_public_key(sk);
+  sig = crypto::ed25519_sign(sk, msg);
+  println("ctl_ed25519_verify|{crypto::ed25519_verify(pk, msg, sig)}");
+  println("ed25519_verify_message_signature_swapped|{crypto::ed25519_verify(pk, sig, msg)}");
+  println("ed25519_sign_args_swapped|[{crypto::ed25519_sign(msg, sk)}]");
+  bypublic = crypto::ed25519_sign(pk, msg);
+  println("ed25519_sign_with_public_key|{len(bypublic) == len(sig)} {crypto::ed25519_verify(pk, msg, bypublic)}");
+  println("ed25519_public_key_not_base64|[{crypto::ed25519_public_key("not base64 !!")}]");
+  println("ed25519_sign_message_not_base64|[{crypto::ed25519_sign(sk, "attack at dawn")}]");
+
+  // Key agreement and derivation.
+  mine = crypto::x25519_dh(sk, pk);
+  println("x25519_args_swapped|{len(crypto::x25519_dh(pk, sk)) == len(mine)} {crypto::x25519_dh(pk, sk) == mine}");
+  derived = crypto::hkdf_sha256(nonce, key, aad, 32);
+  println("ctl_hkdf|{len(derived)}");
+  println("base64_decode_of_bytes|[{crypto::base64_decode(derived)}]");
+  println("hkdf_salt_ikm_swapped|{len(crypto::hkdf_sha256(key, nonce, aad, 32)) == len(derived)} {crypto::hkdf_sha256(key, nonce, aad, 32) == derived}");
+  println("hkdf_length_zero|[{crypto::hkdf_sha256(nonce, key, aad, 0)}]");
+  println("hkdf_length_negative|[{crypto::hkdf_sha256(nonce, key, aad, -1)}]");
+  println("hkdf_length_too_long|[{crypto::hkdf_sha256(nonce, key, aad, 100000)}]");
+
+  // Passwords, encodings, random bytes.
+  stored = crypto::password_hash("correct horse");
+  println("ctl_password_verify|{crypto::password_verify("correct horse", stored)}");
+  println("password_verify_args_swapped|{crypto::password_verify(stored, "correct horse")}");
+  println("password_verify_stored_is_plain|{crypto::password_verify("correct horse", "correct horse")}");
+  println("ctl_base64_decode_empty|[{crypto::base64_decode("")}]");
+  println("base64_decode_not_base64|[{crypto::base64_decode("not base64 !!")}]");
+  println("sha256_b64_not_base64|[{crypto::sha256_b64("not base64 !!")}]");
+  println("ctl_random_bytes|{len(crypto::random_bytes(16))}");
+  println("random_bytes_zero|[{crypto::random_bytes(0)}]");
+  println("random_bytes_negative|[{crypto::random_bytes(-1)}]");
+}

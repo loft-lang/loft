@@ -110,9 +110,12 @@ N_CHAR_PREDICATE = 31;
 N_FILE_MAP = 225;
 N_GET_STORE_LOCK = 226;
 
+#long "inherited"
 pub fn native_handler(name: text) -> integer {
   match name {
     "n_assert" => N_ASSERT,
+    // @C203 — a loop marker's check: `assert`'s, under a name `@FR-WF-Pure` admits.
+    "n___loop_check" => N_ASSERT,
     "n_stack_trace" => N_STACK_TRACE,
     "n_kernel_listen" => N_KERNEL + 0,
     "n_kernel_pump" => N_KERNEL + 1,
@@ -996,6 +999,7 @@ pub fn par_start(pk: integer, img: ir::RunImage, stk: integer, regs: vector<inte
 // in released), a function reference's 20 bytes, a fold's accumulator — then the next worker
 // called (true, `regs` updated), or after the last the job's buffer pushed and its count
 // answered, a fold its result (false).
+#long "inherited"
 pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pbufs: vector<ParBuf>, io: vector<integer>, tb: vector<u8>) -> boolean {
   sp = regs[0] ?? 0;
   k = len(pjobs) - 1;
@@ -1018,6 +1022,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
     }
     h = pjobs[k]!.held;
     j = 0;
+    #decreases len(h) - (j + 2)
     while j + 2 < len(h) {
       if (kind == PAR_DISCARD || (h[j] ?? -1) != rs) && crt::store_live(h[j] ?? NULL_STORE) {
         crt::free_ref(h[j] ?? NULL_STORE, h[j + 1] ?? 0, h[j + 2] ?? 0);
@@ -1082,6 +1087,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
   if kind == PAR_QUEUE_REF {
     r = pjobs[k]!.refs;
     j = 0;
+    #decreases len(r) - (j + 2)
     while j + 2 < len(r) {
       st = r[j] ?? NULL_STORE;
       seen = false;
@@ -1111,6 +1117,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
 // The topmost buffer of a kind.
 fn par_top(pbufs: vector<ParBuf>, kind: integer) -> integer {
   i = len(pbufs) - 1;
+  #decreases i
   while i >= 0 && (pbufs[i]?.kind ?? -1) != kind {
     i -= 1;
   }
@@ -1430,7 +1437,7 @@ fn native_os_temp_dir_dest(_nh: integer, stk: integer, sp0: integer, io: vector<
   sp = sp0;
   crt::slot_ref(io, stk, sp - 16);
   sp -= 16;
-  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, os_temp_dir());
+  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, temp_dir() ?? "");
   sp
 }
 
@@ -1850,7 +1857,7 @@ fn native_program_directory_dest(nh: integer, stk: integer, sp0: integer, io: ve
 
 fn native_os_cache_dir_dest(_nh: integer, stk: integer, sp0: integer, io: vector<integer>, _tb: vector<u8>) -> integer {
   crt::slot_ref(io, stk, sp0 - 16);
-  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, os_cache_dir());
+  crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, cache_dir() ?? "");
   sp0 - 16
 }
 

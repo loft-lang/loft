@@ -451,8 +451,8 @@ pub struct ReshapeRefusal {
 /// @C79 — ownership stays internal: a reshape under a live `&` is refused, never silently copied.
 #[must_use]
 pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<ReshapeRefusal> {
-    let _param_writes = crate::parser::param_writes_summary(data);
-    let _written_params = crate::use_analysis::written_params_summary(data);
+    let _param_writes = crate::parser::param_writes_summary_lazy(data);
+    let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     let removed = removed_params_map(data);
     // @FR-B-Ref-Reshape — *"The disturbance may be in this frame or in anything the frame
     // CALLS"*, and `(B-Disturb)` states the same for all four events: *"an event disturbs
@@ -485,19 +485,13 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
     // `@C184` — two `&` arguments, one place inside the other, to a callee that writes the
     // outer whole.
     let written = super::nested_ref_args::whole_written_ref_params(data);
-    let mut handoff_memo = super::param_handoff::Memo::default();
     for d_nr in 0..data.definitions() {
-        crate::timeout::checkpoint_def("parse/reshape-refusals", data, d_nr);
+        crate::data::checkpoint_def("parse/reshape-refusals", data, d_nr);
         out.extend(def_reshape_refusals(
             data, d_nr, &removed, disturbed, database,
         ));
         out.extend(super::nested_ref_args::nested_ref_arg_refusals(
             data, d_nr, &written,
-        ));
-        out.extend(super::param_handoff::handoff_refusals(
-            data,
-            d_nr,
-            &mut handoff_memo,
         ));
     }
     out
@@ -721,8 +715,8 @@ pub(super) fn def_reshape_hazards(
         // rules' answer.  A PLAIN collection bind off a borrowed base aliases identically and
         // is NOT in this set: `(B-View)` says that one materialises, which is why the marker
         // exists at all.
-        let amp = !function.name(view).starts_with("_plink")
-            && !function.name(view).starts_with("__vplace")
+        let amp = !function.label(view).starts_with("_plink")
+            && !function.label(view).starts_with("__vplace")
             && (function.is_amp_link(view)
                 || is_place_link(function, view)
                 || function.is_amp_container_link(view));
@@ -1169,7 +1163,7 @@ pub(super) fn def_reshape_hazards(
                     (Some(fv), c) => {
                         let g = function.written_name(fv);
                         let held = match c {
-                            Some(c) if c.name().starts_with("n___lambda_") => {
+                            Some(c) if c.label().starts_with("n___lambda_") => {
                                 format!("the lambda `{g}` holds")
                             }
                             Some(c) => format!("`{}`, which `{g}` holds,", c.original_name()),

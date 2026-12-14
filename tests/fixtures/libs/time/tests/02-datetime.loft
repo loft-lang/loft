@@ -6,6 +6,7 @@
 // interpreter and --native (and wasm).
 use time::*;
 
+#test
 fn test_construct_and_epoch() {
     // absolute anchors — catch a systematic offset the round-trips would hide
     e0 = time::datetime(1970, 1, 1, 0, 0, 0);
@@ -15,6 +16,7 @@ fn test_construct_and_epoch() {
     assert((time::date(2000, 1, 1) as integer) == 946684800000, "date() midnight matches");
 }
 
+#test
 fn test_fields() {
     d = time::datetime(2026, 7, 8, 13, 30, 7);
     assert(d.year() == 2026,  "year {d.year()}");
@@ -30,6 +32,7 @@ fn test_fields() {
     assert(mon.month_name() == "May", "mname {mon.month_name()}");
 }
 
+#test
 fn test_format() {
     d = time::datetime(2026, 7, 8, 13, 30, 7);
     assert("{d:date}" == "2026-07-08", "date {d:date}");
@@ -40,6 +43,7 @@ fn test_format() {
     assert("{d:month}" == "Jul", "month spec {d:month}");
 }
 
+#test
 fn test_compare() {
     d1 = time::datetime(2026, 7, 8, 12, 0, 0);
     d2 = time::datetime(2026, 7, 8, 13, 30, 0);
@@ -51,6 +55,7 @@ fn test_compare() {
     assert(d1 != d2, "op !=");
 }
 
+#test
 fn test_arithmetic() {
     d1 = time::datetime(2026, 7, 8, 12, 0, 0);
     d2 = time::datetime(2026, 7, 8, 13, 30, 0);
@@ -64,6 +69,7 @@ fn test_arithmetic() {
     assert(back == time::datetime(2026, 7, 8, 10, 30, 0), "minus a duration");
 }
 
+#test
 fn test_duration() {
     assert(time::hours(1) < time::hours(2), "duration compare");
     assert((time::hours(1) + time::minutes(30)).total_minutes() == 90, "add durations");
@@ -75,6 +81,7 @@ fn test_duration() {
     assert("{time::minutes(-90)}" == "-1:30:00", "negative dur fmt");
 }
 
+#test
 fn test_conversions() {
     d1 = time::datetime(2026, 7, 8, 12, 0, 0);
     epoch = d1 as integer;              // DateTime -> integer
@@ -86,6 +93,7 @@ fn test_conversions() {
     assert(parsed2 == time::datetime(2026, 7, 8, 13, 30, 0), "parse-on-cast datetime");
 }
 
+#test
 fn test_now_and_vector() {
     // now() is a real wall-clock DateTime (via the total int->DateTime cast)
     cur = now() as DateTime;
@@ -102,6 +110,7 @@ fn test_now_and_vector() {
     assert(events[0].day() == 1, "value-struct copy: source element unchanged");
 }
 
+#test
 fn test_iso_and_millis() {
     d = time::datetime(2026, 5, 25, 8, 0, 0);   // Monday
     // the value-struct methods delegate to the integer API — cross-check on the
@@ -112,6 +121,7 @@ fn test_iso_and_millis() {
     assert(d.to_millis() == (d as integer), "to_millis == as integer");
 }
 
+#test
 fn test_duration_full() {
     assert((time::hours(2) - time::minutes(30)) == time::minutes(90), "duration subtract");
     assert(time::hours(1) <= time::hours(1), "dur <=");
@@ -121,6 +131,7 @@ fn test_duration_full() {
     assert(time::minutes(90).total_millis() == 5400000, "total_millis");
 }
 
+#test
 fn test_format_aliases() {
     mon = time::date(2026, 5, 25);   // Monday
     assert("{mon:wday}" == "Mon", "wday spec {mon:wday}");
@@ -129,6 +140,7 @@ fn test_format_aliases() {
     assert("{d:secs}" == "13:30:07", "secs alias {d:secs}");
 }
 
+#test
 fn test_edge_cases() {
     // pre-1970 (negative epoch ms) still fields + formats correctly
     old = time::datetime(1960, 6, 15, 12, 0, 0);

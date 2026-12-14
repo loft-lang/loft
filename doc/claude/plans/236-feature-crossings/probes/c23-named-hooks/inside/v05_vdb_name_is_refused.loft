@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what the language keeps in a program's namespaces (c23-internal-names.md).
+// a vector variable named as a compiler's vector temporary is refused with a type no program wrote.
+// EXPECT: s13 15 3 4
+struct P { a: integer }
+struct R { v: vector<integer> }
+struct H { p: P, v: vector<integer> }
+enum E { A { x: integer }, B }
+fn mk(a: integer) -> P { P { a: a } }
+fn s13() { __vdb_1 = [3, 1, 2]; __vdb_1 += [9]; t = 0; for e in __vdb_1 { t += e; } println("s13 {t} {__vdb_1[0]} {len(__vdb_1)}"); }
+fn main() { s13(); }

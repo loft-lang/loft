@@ -93,7 +93,9 @@ def red_identity(line):
 ANSWERS = {"uaf": {"use-after-end", "wrong-end", "re-free", "double-end"},
            "wrong": {"out-of-scope", "use-after-end", "copied-lease", "reset-read"},
            "re-free": {"re-free", "double-end", "wrong-end", "unwritten-free"},
-           "leak": {"leak", "reset-read"},
+           # A bind the C writer lowered unlike the IR's decision (`store-diverge`,
+           # @FR-O-NoDiverge): a store the records never see, so a leak or a free of it.
+           "leak": {"leak", "reset-read", "diverge"},
            # A refusal the switch lifted: any store finding answers it (a refusal cell's
            # switched run is compiled only, so no run names the fault's kind).
            "unrefused": {"use-after-end", "wrong-end", "re-free", "double-end", "leak",

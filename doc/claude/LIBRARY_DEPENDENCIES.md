@@ -33,8 +33,10 @@ whether the value can live somewhere that is not a public record.
    (`gpu = ">=0.4.1"`) and takes a patch release. A dependent that still asks for the older
    line is HELD on it by the resolver: it keeps working, and it never receives the change.
 3. **A dependent whose surface names a reshaped type** (it answers the base's record, takes
-   one, or holds one in a public record of its own) has changed layout too. It raises its
-   own `data_compatible_with` to its new release.
+   one, holds one in a public record of its own, or hands it on with `pub use`) has changed
+   layout too. It raises its own `data_compatible_with` to its new release.  A name handed on
+   with `pub use` is the dependent's surface (@C98): moving definitions out behind one is no
+   API change, and `loft compat` reads it so.
 4. **Unpublished releases on the same branch** take the new requirement before they go out,
    so they are not released twice.
 

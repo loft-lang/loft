@@ -1,0 +1,15 @@
+uncarried	125
+port	lib/loft_ir/src/binds.loft
+port	lib/loft_ir/src/lower.loft
+port	lib/loft_ir/src/own.loft
+port	selfhost/src/ir_buffer_guards.loft
+port	selfhost/src/post_scope_lints.loft
+port	selfhost/src/scope_args.loft
+port	selfhost/src/scope_const_fn.loft
+port	selfhost/src/scope_inline_returns.loft
+port	selfhost/src/scope_lease_calls.loft
+port	selfhost/src/scope_scan.loft
+port	selfhost/src/scope_scan_set.loft
+port	selfhost/src/scope_text_replace.loft
+port	selfhost/src/scope_use_analysis.loft
+port	selfhost/src/scope_witness.loft

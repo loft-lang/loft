@@ -8,6 +8,7 @@
 
 use ir;
 use binds;
+use own;
 use opt_names;
 
 const FUNCTION = 1;
@@ -132,6 +133,11 @@ pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
   for i in 0..file.size() {
     h = h ^ file.byte_at(i);
     h = (h * 16777619) & 4294967295;
+  }
+  // C23-R7 — a function the compiler made beside a program's function of the same name is told
+  // apart by its kind, not its file.
+  if def.made && own::def_nr(b, def.name) != own::UMAX {
+    return rust_fn_ident("{def.name}_made_m{h:08x}");
   }
   rust_fn_ident("{def.name}_m{h:08x}")
 }
@@ -269,6 +275,7 @@ pub fn program_dir(main_file: text) -> text {
 // `file` below directory `dir`: the rest after `dir/`, null when it is not below it.
 fn beneath(file: text, dir: text) -> text? {
   d = dir;
+  #decreases d.size()
   while d.ends_with("/") {
     d = d[0..d.size() - 1];
   }
@@ -292,6 +299,7 @@ pub fn name_from(file: text, main_dir: text, std_dir: text) -> text {
     return main_rest;
   }
   cur = parent_of(file);
+  #ends "cur climbs one directory per round (parent_of) until it is empty or the root; a loft.toml returns or breaks"
   while cur != "" && cur != "/" {
     if exists("{cur}/loft.toml") {
       holder = parent_of(cur);

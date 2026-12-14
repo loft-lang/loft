@@ -298,7 +298,7 @@ fn admit(
             );
         }
     };
-    if !vars.name(wit).starts_with("__vdb_") || src == dst {
+    if !vars.label(wit).starts_with("__vdb_") || src == dst {
         return None;
     }
     // `y` owns its store through its own witness, minted earlier in this list.
@@ -306,7 +306,7 @@ fn admit(
         trace("declined — the source is no local owning its store");
         return None;
     };
-    if wy == wit || !vars.name(wy).starts_with("__vdb_") {
+    if wy == wit || !vars.label(wy).starts_with("__vdb_") {
         trace("declined — the source's witness is not its own");
         return None;
     }

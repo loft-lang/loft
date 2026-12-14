@@ -76,6 +76,66 @@ All notable changes to the loft language and interpreter.
   `rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft`,
   `rules/iteration/I-Index/2852-a-walk-over-a-keyed-lookup-follows-a-move-through-the-same-lookup.loft`.
 
+### A call's scratch in its frame, settled buffers kept by their context (@PLN244)
+
+- A split table holds its first `32` pieces in itself, a struct parse its first `8` frames in
+  its own frame, a prepend `256 B` and a `#c` text argument `512 B` in the call's frame
+  (`loft_scratch` in `loft_text.h`; the `#c` argument through `loft_cstr_in`/`loft_cstr_end`,
+  emitted by both writers).
+- A context keeps the buffers its ops grow and give back — texts past the pool's `4 KiB`, arena
+  spill blocks, the sorted hash walk's scratch, frame-local record arrays, a scratch past its
+  frame room — at most `16` blocks and `16 MiB`, the smallest kept block that is large enough
+  handed out and its real size adopted (`loft_keep_take`/`loft_keep_give`).  Off where the text
+  pool is off, and under `-DLOFT_NO_KEEP`.
+- `(R-Transient)`: a site gives its arena mark back when it returns.  It never did, so a
+  function called once per op grew the process by a spill block per call; guard
+  `tests/c_emit.rs::a_site_gives_its_arena_back_when_it_returns`.
+- A `par` loop's job array, thread ids, worker tables and rows' buffer come from its starter's
+  kept blocks; a worker's text pool, kept blocks and arena block go back to the starter at the
+  job's end and to the worker in the same place next loop (outermost loop only); a row's text
+  result is copied into a slab its worker fills (`loft_par_text_in`, both writers), given back
+  when the rows' buffer is dropped.  `@FR-C-Adopt` names the memory that outlives a worker's
+  context.  Guard `tests/c_emit.rs::a_par_loops_text_results_outlive_a_nested_loop_and_its_parts_are_kept`.
+- `alloc_steady.py --horizon N`: a loop that holds more bytes after `N` ops than after `2` fails,
+  where the block count alone misses a kept block that grows.  `M-perf-pass` runs it.
+- A resolved file path is built in a `4 KiB` block the text pool keeps (`loft_path_take` /
+  `loft_path_free`), its normalising scratch in the call's frame.  Guard
+  `tests/c_emit.rs::a_resolved_paths_scratch_and_block_answer_as_the_heap_did`.
+- A reused buffer of an element a keyed collection links — an `array<T>` / `ordered<T[k]>`,
+  laid out by reference — kept a full set of records per call: its clear reset the length
+  alone, as for a vector of plain values.  It is now released like a heap-owning vector
+  (`@FR-H-ClearRelease`, both runtimes; `LOFT_NO_ARRAY_CLEAR_RELEASE=1`,
+  `-DLOFT_NO_ARRAY_CLEAR_RELEASE`).  `gridmesh/collect_dirty_inputs` went from `17` to `568 MB`
+  over `100` to `4000` calls.  Guard `tests/clear_release.rs::a_reused_array_buffer_releases_its_records`.
+- A text pool class deepens past its `32` blocks, at a give that finds it full, up to
+  `16 KiB` of blocks (`loft_tp_deepen`): a recursion that holds more texts of one size at once
+  stops asking the OS heap for them once it has been that deep (`22_expr/expr_render`,
+  `19.5` calls per op).
+- `alloc_steady.py` counts a routine as warm after `6` ops, not `2`: `S`, `L`, `kB/op` and the
+  horizon are measured from there, and a routine still warming at op `2` is marked.  A claim
+  at a new high-water mark is what rule 3 allows (`hex_field/stencil_rotate` settles its
+  recycled stores by op `3`).
+- Over the benches: all `229` routines make no OS heap call once warm (from `188`), and none
+  leaves a block behind (from `4`).
+- A walk over a fresh keyed collection, left by a `return` or run inside a format string, freed
+  the collection before the walk's snapshot, whose release then read the freed store (a
+  `LOFT_STRICT_STORES` C build reported it; the answer was right).  The scope sweep releases every
+  snapshot first (`LOFT_NO_SCRATCH_FIRST=1` keeps the old order), and the store records count the
+  release as a use.  Guard `tests/heap_sound.rs::a_walks_snapshot_is_released_before_the_collection_it_walks`.
+
+### The allocation census holds what a routine asks of the OS heap (@PLN244)
+
+- `bench/portal/alloc_steady.py` (`make alloc-census`, a step of the Linux corpus leg and of
+  `make ci`): each bench is built as the ship lane builds it with a probe between the unit
+  and libc, and per routine the OS heap calls made on every op once warm (`S`) and the blocks
+  left behind (`L`) are compared with `bench/portal/alloc_steady.tsv`.  On a PR that table
+  may not ask more than the base branch's: a higher `S` or `L`, or a new routine that is not
+  clean, fails unless `bench/portal/alloc_steady.raised.tsv` gives the row and a reason.
+- A library PR holds its package's `bench/bench.loft` against the same bench on its base
+  (`library-ci-reusable.yml`); its reasons go in the package's `bench/alloc_raised.tsv`.
+- `loft --emit-c <out.c> --emit-c-lines` writes the unit with `#line` markers, so a C-level
+  tool names the loft line; the unit is otherwise the same.
+
 ### The walk census holds the loops that step plainly (@PLN241)
 
 - `scripts/walk_census.py` (`make walk-census`, a step of the Linux corpus leg): each

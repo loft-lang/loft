@@ -6,7 +6,10 @@
  * function as its first argument `cx`, as the rustc writer hands its `Stores` cell.  The main
  * thread's is `loft_main_cx`; a `par` worker's is made by the thread that starts it
  * (`loft_par_job_init`), and a worker reaches the stores it shares with that thread only through
- * its own table.  Nothing here is a thread-local: `@FR-C-Own`, `@FR-C-Shared`.
+ * its own table.  Nothing here is a thread-local (`@FR-C-Own`, `@FR-C-Shared`): a thread-local
+ * taxes every store retrieval across sequential code on `par`'s behalf, and building the worker's
+ * context on the starter keeps worker-creation cost measurable on the initiator rather than buried
+ * inside the workers' own algorithms.
  *
  * It comes right after `loft_cc.h` in every unit (and after `loft_width.h`, whose `loft_word` it
  * names), and holds by value only the types defined here; a field that points to a runtime type
@@ -68,7 +71,14 @@ typedef struct { int unused; } loft_no_jmp_buf;
 #endif
 
 #define LOFT_TP_CLASSES 9
+/* A class's pool holds LOFT_TP_DEPTH blocks, and deepens past that (`loft_tp_deepen`) while its
+ * blocks stay within LOFT_TP_GROW_BYTES: a small class may keep as many blocks as a recursion
+ * holds at once. */
 #define LOFT_TP_DEPTH 32
+#define LOFT_TP_GROW_BYTES ((size_t) 16 << 10)
+/* The kept blocks (`loft_keep_take`): at most this many, of at most this many bytes together. */
+#define LOFT_KEEP_SLOTS 16
+#define LOFT_KEEP_BYTES ((size_t) 16 << 20)
 
 #define LOFT_TA_BASE 65536
 
@@ -105,10 +115,32 @@ typedef struct {
 
 typedef void (*loft_show1_fn)(loft_cx *, loft_text *, loft_ref, int, int);
 
+/* A block of the `par` text slab (`loft_par_text_in`): its bytes follow the header. */
+typedef struct loft_slab_blk { struct loft_slab_blk *prev; size_t cap, used; } loft_slab_blk;
+
+/* What a `par` worker's context allocates from — its text pool, its kept blocks, its arena's
+ * base block — handed back to the context that started it at the job's end and handed to the
+ * worker in the same place of the next loop (plans/244 C3, `loft_cx_alloc_out`): free memory,
+ * no value, read by the starter only after the join (`@FR-C-Own`, `@FR-C-Adopt`). */
+typedef struct loft_cx_alloc {
+    char **tp_blocks[LOFT_TP_CLASSES];
+    unsigned tp_n[LOFT_TP_CLASSES], tp_cap[LOFT_TP_CLASSES];
+    void *keep_p[LOFT_KEEP_SLOTS + 1];
+    size_t keep_size[LOFT_KEEP_SLOTS + 1];
+    unsigned keep_n;
+    size_t keep_bytes;
+    uint64_t *ta_base;
+} loft_cx_alloc;
+
 struct loft_cx {
-    /* the text pool (`loft_text.h`) */
-    char *tp_blocks[LOFT_TP_CLASSES][LOFT_TP_DEPTH];
-    unsigned char tp_n[LOFT_TP_CLASSES];
+    /* the text pool (`loft_text.h`): per class, a heap array of `tp_cap` slots, `tp_n` used */
+    char **tp_blocks[LOFT_TP_CLASSES];
+    unsigned tp_n[LOFT_TP_CLASSES], tp_cap[LOFT_TP_CLASSES];
+    /* the kept blocks (`loft_text.h`); one slot more than the bound while a give settles */
+    void *keep_p[LOFT_KEEP_SLOTS + 1];
+    size_t keep_size[LOFT_KEEP_SLOTS + 1];
+    unsigned keep_n;
+    size_t keep_bytes;
     int no_park;
     /* the store table (`loft_store.h`) */
     struct loft_store_t *stores;
@@ -191,6 +223,11 @@ struct loft_cx {
     size_t child_njobs;
     size_t child_cap;
     int child_depth;
+    /* `@FR-F-Render-Child` — how many nesting levels a walk that recurses per level is in
+     * (`loft_deep_call`). */
+    uint32_t deep_level;
+    /* How many records with group views a copy is inside (`loft_copy_element`). */
+    int copy_eager;
     struct loft_show_closer *closers;
     size_t nclosers;
     size_t closers_cap;
@@ -240,6 +277,14 @@ struct loft_cx {
     struct loft_par_buf *par_bufs;
     int npar;
     int par_cap;
+    /* the text results of `par` rows this context computed, by block, newest on top; given
+     * back to a buffer's mark when the buffer is dropped (`loft_par_text_in`) */
+    loft_slab_blk *slab;
+    /* the most slab bytes one job filled: the block a worker starts its next loop with */
+    size_t par_slab_hw;
+    /* each worker's allocators between two loops this context started (`loft_cx_alloc`) */
+    loft_cx_alloc *par_wsave;
+    int par_wsave_n;
 #if (defined(LOFT_THREADS) || defined(LOFT_FFI))
     int par_sharing;
 #endif

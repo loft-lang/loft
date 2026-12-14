@@ -123,6 +123,102 @@ Kept, by reason (`LOFT_LIVE_BUFFER_MISSES=1`): the buffer is not live at the cal
 that may be null keeps its guard), an unguarded mint 62, an exit that answers another store 26,
 a rebind to another store 24, other 3.  The 606 row (a call returning a parameter) is next.
 
+*S1b, the null answer, built (2026-12-09).*  The live-buffer rule's largest miss over
+`tests/scripts`, `tests/docs` and `examples` was "an exit answers another store" (51 of 115
+kept guards).  Read per callee, those exits answer a parameter, a field of a local of the
+callee's, or null.  Null is decidable for the ANSWER's guard only: `OpFreeRefIfDistinct(v, b)`
+over a null `v` frees nothing (`@FR-H-FreeNull`), while `(b, v)` frees the buffer.  So the
+summary gains a mode that admits a null exit, asked for the answer's guard
+(`LOFT_NO_NULL_ANSWER_GUARDS=1` keeps the strict one).  The null must be the exit's own value: a
+local's null init is followed by a mint into the slot (`OpDatabase`, not a `Set`), and reading
+it as a null answer dropped the free of a record the callee built — the first build leaked one
+store per call, and that mistake is the cell's falsifier.  Reach: 4 guards in 4 programs (IR M3
+519 → 514 with the 5th from a chain).  A coinductive reading of recursion (a cycle taken to
+answer as claimed) and a tail-self loop read as no exit were built beside it, reached nothing
+in that corpus, and were taken out again.  The other misses are the variant work's (a callee
+answering a parameter) and P3's (a field of an owned local).  Cell:
+`rules/ownership/O-Buffer/a-call-answering-its-live-buffer-or-null-…`.
+
+*Probe (2026-12-09) — do (L)'s answers decide the lift witnesses?  No.*  A `__lift_N` is the
+temporary that owns an inline call's result where the call is itself an argument or a read
+(`scopes/scan.rs` `new_lift_var`), not a snapshot around a `&` argument.  Over `tests/scripts`,
+`tests/docs` and `examples`, after S2c and S1b: 127 lift guards, none handed to a `&` parameter
+(the detector finds the 45 `&` calls of the q5 cell, which has no lift guard of its own).  77
+guard a lift only read (`OpGetInt`, `OpGetField`, `OpGetEnum`) against the lift's own call
+buffer, and most of the 50 handed on by value do too: that is S1's live-buffer family, kept for
+S1's miss reasons (an exit answering another store, an unguarded mint, a buffer not live).  18
+guard the lift against the outer call's answer; the callee's return type may answer that
+argument in 14 (`fn id2(p: S) -> S["p"]`), which the per-use borrowing body (D2, S3/S5) decides,
+and in 2 it cannot.  So the lifts are P4's, not P3 S5's: inventory.md's attribution by name
+counted them there.
+
+*Probe (2026-12-09) — why S3 keeps the read-only lifts.*  40 lift guards are only read and
+guarded against their own call buffer (the 77 of the probe above counted every lift not handed
+to a call, whatever its witness).  S3 reports a reason for 26: the callee answers another store
+(13), rebinds its buffer (6), mints into it without the null guard (4), frees it (3).  It never
+reaches 14, in three shapes of the walk, not of the callee: the lift bound in a loop's
+condition (`while self.peek() is Star`) — its break-arm guard has no earlier statement in its
+own list, and its body-end guard sees the break arm's guard as a second write of the lift
+(`binding_call` counts `OpFree*`); a guard in a `match` arm's exit block below the binding's
+list; the lift of `&&`'s or `||`'s second operand, bound in an arm (null on the path that skips
+the call, so its guard frees nothing there).  8 of the 14 sit on callees that fail the summary
+anyway, 6 of them on `peek` for its unguarded mint.  That refusal is wider than the runtime:
+`OpDatabase` over a live store remakes it in place on both backends (`alloc_record_at`,
+`loft_database`), so the callee still answers the caller's store — except a store a live
+generator frame holds, which gets a fresh one (`@FR-G-Arg-Rebind`).  Dropping the refusal
+decides 12 more guards (6 lifts) in 6 programs; `peek`'s other 6 also need the walk's fixes.
+
+*S1c, the unguarded mint, built (2026-12-09).*  The summary refused a callee that mints its
+buffer's record without the null guard (an element copied into the buffer,
+`fn peek(self) -> Tok { t = self.toks[self.pos] ?? End; t }`), reading the mint as a fresh
+store.  It is not: `OpDatabase` over a live store makes that store again in place on both
+backends (`alloc_record_at`, `loft_database`).  The exception is a store a live generator frame
+holds, which mints fresh (`@FR-G-Arg-Rebind`); a frame holds the stores of the arguments it is
+handed, so `remint_keeps_store` asks that neither the buffer nor any heap local assigned from it
+(the entry witness, the answer local) is handed to a call — but the buffer as a chain call's
+own buffer — a function value or an iterator.  No program found reaches that exception: the
+buffer is not nameable in source.  Reach: 12 guards (6 lifts) in 6 programs, the parser
+example's `peek` among them (`LOFT_NO_REMINT_BUFFER_GUARDS=1`).  Cell:
+`rules/ownership/O-Buffer/a-call-that-copies-into-its-live-buffer-…`, falsified on the
+interpreter by a mint that makes a fresh store while the caller keeps the old one.
+
+*S3b, the walk's three shapes, built (2026-12-09) — as one rule.*  The three shapes the list
+walk misses (a loop's condition, `||`'s right side, a `match` arm's early exit) share one
+fact, so one function-wide rule replaces three walk patches: `answer_slots` proves a slot
+only ever holds null or its buffer's store — every write of it a null or a call handed the
+live buffer (its state read at the `Set`, through a first collecting walk) whose callee answers
+its buffer or null; every write of the buffer a mint, a clear, a release, or a null among the
+body's opening statements — and every guard `OpFreeRefIfDistinct(v, b)` over such a pair goes,
+on any path and any pass.  The answer-first order only: `(b, v)` frees the buffer when `v` is
+null.  Reach: 11 pairs (6 of lifts) in 7 programs, the parser example's 6 loop-condition guards
+among them (`LOFT_NO_ANSWER_SLOT_GUARDS=1`); `n_flag_num` stays, correctly — `dec` rebinds its
+buffer.  Cell: `rules/ownership/O-Buffer/a-call-read-on-any-path-answering-only-its-buffer-…`
+(9 guards decided, a keeping twin), falsified on the interpreter by dropping the callee clause.
+
+*The pass's compile time (2026-12-09).*  `opt::buffer_guards` took 328 s of the self-host
+stage `lil_elab`'s 390 s `close_program`: each body-wide question was asked per guard — the
+always-null test per pair, the minted pair's slot writes per pair, `decide_list`'s search for
+the binding statement re-walking every earlier statement per guard, `answer_slots` walking the
+body twice per binding.  Each is now gathered in one walk per function and read per guard
+(`Writes`, `always_null_slots`, `SlotWrites`; the write rule has one home,
+`use_analysis::slots_written_here`).  5.7 s; the optimised IR of 2867 programs (the corpus and
+the suite) byte-identical.  `opt::loop_record` took the next 41 s, all in `loop_records`: each
+candidate's walk lowered every `Set(dst, call)` again (`call_bind_owns_store` →
+`bind_lowering::first_arm`), an answer that reads the node, not the candidate.  Asked once per
+node now: 5.4 s, the same 2867 programs byte-identical; `close_program` 390 s → 31 s, its
+largest part `value_record` (12 s).  `LOFT_TIMING` splits `loop_record` by step.
+
+*Record (2026-12-12) — the element guard, tried and backed out.*  `vectors.rs` `new_record`
+(M2-D) builds a call's answer in the element it creates (`@FR-R-ElemFirst`), then `if
+OpDistinctStore(r, e) OpCopyRecord(r, e, …)`: 209 corpus sites, 116 in bench 20's setup, all
+answering "same" at run time.  Decided in `opt::buffer_guards` by `answers_live_buffer`
+(−207), it failed 10 suite cells on C only: the C writer's value-record plan, computed after
+this pass and only there, makes the callee return a tuple and lands its fields through this
+copy (`vr_copy`), so without it the element keeps its default (I-Comp 2678 `record: [0]`, under
+`--tests`; the same tests called from `main` pass).  The guard hands the answer from the buffer
+convention to the value convention, so it stays until the IR owns the value-record plan for
+element sites.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
@@ -199,6 +295,22 @@ parameter) is the kept case.  Gate (S2 against S2b, one binary with a temporary 
 M3 −78 IR, −78 bytecode, −78 C, M2 −78 bytecode, nothing up; the emission diff in 18 of 3822
 programs is only the guard turned plain free and the save moved (and an unused struct
 declaration in 1312's C).
+
+**S2c — a parameter never rebound (XS), built (2026-12-09).**  The scope pass takes an entry
+witness for every heap parameter a release may name, and guards each release
+`if OpDistinctStore(c, w) OpFreeRefIfDistinct(c, res) else null`.  A callee that only hands its
+return buffer on (`fn chain(i) -> V { make(i) }`) never rebinds it, so the compare is false at
+every release after the entry put — the store records already answered it "same"
+(`decide.rs`), the IR still asked.  `param_rebind::fold_kept_params` folds it where
+`rebinds_slot` sees no write of `c` once those releases are taken out (`@FR-O-Buffer`'s new
+sentence; `LOFT_NO_KEPT_PARAM_GUARDS=1` keeps them).  Measured over `tests/scripts`,
+`tests/docs` and `examples`: 102 of the 123 rebind-witness guards were of this kind, and the
+IR's M2 and M3 each fall by 51 (273 → 222, 570 → 519); bytecode M2 700 → 598, M3 1351 → 1300.
+The C writer then drops the witness itself.  The other 21 parameters are rebound (a mint into
+a promoted local, a building chain) and keep the compare.  Cell:
+`rules/ownership/O-Buffer/a-callee-that-never-rebinds-its-buffer-…`, falsified on both
+backends by the fold without its rebind check (`c3`'s minted store leaks); the
+`tests/scripts` programs 1990 and 2016 catch the same patch.
 
 **S3 — read use: the caller frees its buffer unconditionally (S).** Where the call's result is
 only read (no bind, no store, no return), every G1 leg that frees the buffer unless it is the
@@ -686,6 +798,46 @@ The sub-steps, each gated alone:
   became an `OpReplaceKeyed` into the place, as its concrete twin's.  The three emitters are
   gone; the runtime half (the count, `free_displaced`'s test) is S6e's.  Meaning change: e1's
   `k_opt` is refused (`freeze:broken`, CHANGELOG); `k_fn` compiles and answers as before.
+  *The port of the refusals — stages 1–3 and producer 1 built.*  `opt_vr_disturb::params_map`
+  carries each place's cause, deepest depth and opaque bit, merged as `ParamDisturbance::merge`
+  does, with the four routes Rust's map has beyond the direct call:
+  - a callee that calls a function value: the definitions a function parameter can hold
+    (`opt_vr_fnvalue::targets_of`, `fn_param_targets`) forward their places;
+  - a callee that hands a place to a function value it cannot see into: an opaque removal;
+  - a closure capture: the closure's body read on its capture view (`capture_view`);
+  - a null written into a tagged slot whose payload is a record of its own: Released.  The
+    bundle's schema says which payload that is (its `payload` field is a `PtChildRec`).
+
+  `scope_reshape_refusals` holds both producers of `def_reshape_hazards`.  Producer 2, the call
+  handed a container and a reference into it, covers direct calls and calls through a function
+  value (`CallRef`).  Producer 1, the in-frame `&` link, reads `scope_view_walk::view_ends`: the
+  port's walk now records each disturbance as Rust's `Disturbance` (act, line, callee, flags) in
+  `record_cause`'s order.  That walk spares less than Rust's, so the full gate is the check that
+  it refuses nothing Rust compiles; the one program it did (a link to a whole variable,
+  B-Ref-Read) brought Rust's `variable_links` sparing into the walk.  On the gate, 15 refusal
+  cells pass that did not, and no passing program broke.
+
+  Three more walk pieces came over with three more cells, on a gate that broke nothing:
+  - a growth below an element read keeps the root's field it went through (`grown_containers`
+    adds the grown field's offset only at depth 0);
+  - a whole write through a link to an out-of-line field is a use of the link
+    (`link_relink`, with the `slots_set` it reads);
+  - `t = null` on a nullable record local that owns its record ends the links into it
+    (`null_released`).
+
+  The copy rule's second walk came over with the H-View-Drop cell that needs it: a droppable
+  plain bind written through, or read after its place is written, is refused with Rust's
+  wording, and the type keeps its `?`.  The walk names a bind by the name its author wrote
+  (`e#900028` is `e`), and leaves a pattern's capture out by the fact Rust leaves it out by:
+  `pattern_capture`, a flag of the IR variable record, which the `#` in the capture's name
+  had stood in for.  The gate broke nothing.
+
+  Still held, with what each needs:
+  - B-Ref-Reshape link across a vector's growth or removal: `hh`'s cause.  Rust follows the
+    link across the append (the walk-cursor follow), so its event is the later new value; the
+    port names the growth;
+  - H-View-Drop view of a droppable member, B-Ref-Write 2433, and the two `& argument that is
+    not a local` cells: front-end gaps, before the refusals run.
 - **S6d — text (q14, q16): settled by `(F-ParamText)`, built.**  A `text` parameter is the
   argument's value at the call, so q14 answers `old+fresh` and q16 `[old]` — the (V) column.
   The q5 analysis's sentence "a `const text` that may share a `&text` place reads through the
@@ -698,11 +850,98 @@ The sub-steps, each gated alone:
   `loft_protect`/`loft_unprotect`/`loft_free_protected` and their readers in `loft_rt.h` and
   `loft_keyed.h` (S10's M8 lines), `free_displaced`'s test, the store records' `protected` set,
   `protectable_ref_args`' bracket half.  `runtime_lifetime.py --against` reads M8 at 0.
+  *Built, after the port's mirror.*  No compiler, stdlib or library emitted either native
+  after S6c, and the self-host port dropped its own brackets and its shim's `loft_crt_protect`
+  (c55d6e4ec0, which mirrors S6a–S6d), so nothing set the count, and each reader went without
+  changing an answer: `Store::free_protect_depth` and C's `loft_store_t.protect` (with the
+  layout check's row), `free_displaced`'s test, the copy's, the keyed writes' and the scratch
+  release's tests on both backends, the content swap's, the leak-site report's column, the
+  store records' `protected` set and its two filters, `frame_calls::is_store_bracket`, and the
+  `LOFT_KEYED_BRACKET_NAMES_INNER` switch (its filter now always on).  `protectable_ref_args`
+  had no bracket half left: its witnesses feed only the copy's store compare.  The two natives
+  stay DECLARED, as no-ops that pop their argument, because the port numbers natives by
+  position (`lib/loft_vm/src/native_names.loft`); nothing calls them.  `(H-Free)`'s prose states
+  the discipline the compiler enforces; the marker's text is in `formal/heap-history.md`.
 - **S6f — the rule.**  `(F-ParamHeap)` gains (L)'s sentence; the q5 cells become suite cells.
 
 Found on the way: loft#2839 — a plain parameter handed to `&` and on to a function value that
 writes it whole changed the caller's record (@C188 read the hand-on as no write); refused now,
 with @C188's two cures (`c88699f7cb`).
+
+*The variants against the portal (2026-12-10, `tuxedo-performance` @ 783ccd1ffc against the
+laptop row of 2026-12-05, c914b28fbc).*  Two routines doubled, each from one variant decision
+that does not weigh what it displaces; every answer hash is unchanged.
+- `zttext/delete_range` 2.1x (cship 551k -> 1204k ns): `d = delete_range(d, a, b)` took the copy
+  variant (`decide_copy`'s `relax`, a stored-back rebind).  The call used to hand `d` as its own
+  return buffer, so `Doc { buf: d.buf, … }` replaced the 100 000-character vector with itself;
+  the variant's caller hands a buffer of its own and the vector is copied each call.
+  `LOFT_NO_COPY_VARIANT=1`: +118 % -> +35 %, the rest gcc code shape (clang +2 %).  `relax`'s
+  ground — the variant removes a protect bracket — went with S6e: no bracket is left to remove.
+- `hex_recover/forms_upto` 1.9x (262k -> 456k): `cf = form_canon(ef)` took the moved variant, so
+  `loop_records` declines `ef` ("handed to a moved parameter") and the record and its two
+  vectors are minted and freed per pass of a six-deep nest instead of refilled.
+  `LOFT_NO_MOVED_VARIANT=1`: +74 % -> -0 %.
+- *Not the compiler:* `stage/*` and `graphics/blend_pixel` (the library's u32 colours, #135:
+  the 12-05 source on today's compiler matches the row); `record_append` +46 %,
+  `insert_text`, `enum_match` (identical C for the routine; gcc emits other code for unchanged
+  runtime lines — under clang the new unit is as fast or faster); `text2d/*` +18 % on the ship
+  lane only, the checked lane unchanged (gcc shape, unconfirmed).
+
+**S5c — a variant takes a site only where it costs less than what it displaces (S) — BUILT.**
+Both rewrites a variant displaced are decided after it, on the settled IR, so the variant pass
+asks each one's own admission in the form the parser's bodies already answer:
+- *`@FR-R-Rebind`:* `decide` answers a stored-back rebind into a callee that fills a plain
+  `__retbuf` as R-Rebind's site BEFORE its ownership questions.  On the parser's body a local
+  first bound from a call that may answer its argument (`do_d = delete_range(d, 0, 0)`) still
+  names that argument, so `owns_store` declined the site and handed it to `decide_copy`.
+- *`@FR-R-LoopRecord`:* `decide_bound` leaves a record the loop keeps (`variants::loop_kept`):
+  an author's dense struct local (`loop_records::record_candidate`, the clause loop_records
+  asks too) mentioned only inside one outermost loop, minted there by a literal or bound once
+  from a constructor `@FR-R-CtorLiteral` turns into its literal.  `ctor_literal::is_constructor`
+  answers on the parser's body: a scalar leaf's call in a field value is the `Inline` block
+  `@FR-R-InlineLeaf` makes of it (`leaf_inline::is_scalar_leaf`), and the rewrite's own gate
+  (`runs`: not under the test runner, not an open world) holds.  A record bound from any other
+  call is the callee's to build every pass, and the move stays.
+*Cells:* `tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft`, its decisions
+pinned by `answer_guards::a_variant_leaves_a_rebind_and_a_loop_record` (falsified at
+5eaddd59b3, each half); S5's own pin moved for m2/m4/m5, whose `fm_new` loop records are kept
+when the program compiles whole and moved under `--tests` (no `@FR-R-CtorLiteral` there) —
+unobservable, `answer_guards::a_loop_record_left_shared_answers_as_the_move_does` runs them
+whole on both backends under `LOFT_STRICT_STORES=1` and `LOFT_POISON=1`, the corpus under
+`--tests`.  *Measured* (2026-12-10): `forms_upto` 250k ns on the portal's `--ship` lane, 6 %
+under the 12-05 row.  `delete_range` 714k there, under the no-copy-variant build (778k) and
+26 % over the row; the zttext bench unit (`-O3`, median of 7, µs per run) splits that by
+compiler:
+
+| `delete_range` | 12-05 unit | before S5c | S5c |
+|---|---|---|---|
+| gcc | 14 365 | 25 016 (+74 %) | 16 506 (+15 %) |
+| clang | 19 092 | 26 688 (+40 %) | 18 284 (−4 %) |
+
+So the red line holds under clang, and gcc's +15 % is the code shape gcc gives the unchanged
+runtime lines (the same split `insert_text` shows: gcc 20 592 → 21 834, clang 20 404 → 19 954),
+not a variant decision.  No answer moved.
+*The self-host port (S4–S5c).*  `selfhost/src/scope_variants.loft` ports `variants.rs` and runs
+first in `scope_check::check`, as Rust's runs before the scope pass.  The readers of a moved
+variant come with it:
+- `binds::moves_in`, which makes the bind free nothing (`re_bind_of`);
+- the moved exit in `scope_free_vars`;
+- `rhs_moves` in both fn-ref rebinds;
+- the `LET_GO` arm in `scope_scan`;
+- the moved-parameter decline in `ir_loop_records`.
+
+The port deviates from Rust in three ways:
+- it marks a candidate by an offset;
+- a mask holds 63 bits;
+- it keeps no twin table.
+
+Over the 12 `239-*` programs and the five variant cells, its `LOFT_MOVED_VARIANT=report` lines
+take the same sites as Rust's: 50 copied and 33 moved.  The remaining differences are all
+declines:
+- Rust also reports 7 declines in standard-library functions the port does not visit.
+- `n_shape_tails` and the rebound-parameter sites (`t = mk(k)`) give a different reason.  In
+  both, the port's front end shapes the bind differently, and the elab gate already reports
+  those programs as differing.
 
 **S7 — function values answer their buffer by type (S).** A function value's code pointer names
 a body whose every exit answers an owned value in the caller's buffer (the copy body, made for

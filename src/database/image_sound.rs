@@ -371,13 +371,20 @@ impl Stores {
                 step(Seg::Child, &at(r, 8), *ct, problems);
             }
             Parts::Enum(values) => {
-                // Mirrors `copy_claims`' Enum arm (direct index, no -1 shift).
-                let e_nr = i32::from(store.read::<u8>(rec.rec, rec.pos)) - 1;
+                // Mirrors `copy_claims`' Enum arm (direct index, no -1 shift).  A byte names a
+                // variant (1 to their count) or is null (0, 255).
+                let byte = store.read::<u8>(rec.rec, rec.pos);
+                let e_nr = i32::from(byte) - 1;
                 if e_nr >= 0 && (e_nr as usize) < values.len() {
                     let etp = values[e_nr as usize].0;
                     if etp != u16::MAX {
                         self.claims_walk(rec, etp, path, problems, depth + 1, own, targets);
                     }
+                } else if byte != 0 && byte != 255 {
+                    bad(
+                        problems,
+                        format!("enum byte {byte} at record {} names no variant", rec.rec),
+                    );
                 }
             }
             Parts::Hash(v, _) => {

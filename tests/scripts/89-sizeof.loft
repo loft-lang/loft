@@ -9,11 +9,13 @@
 // @FR-L-Ref: a collection field is a 4-byte pointer, a `reference<T>` field 12 bytes.
 
 // @FTR-035 — `sizeof` over primitives, enums, structs and collections
+#test
 fn test_sizeof_integer() {
   a = 1;
   assert(sizeof(1 + 2 + 3)+sizeof(integer)+10 * sizeof(a) == 96, "int sizes");
 }
 
+#test
 fn test_sizeof_float() {
   a = 1.1;
   assert(sizeof(float)+10 * sizeof(a) == 88, "float sizes");
@@ -25,6 +27,7 @@ enum SzEn {
   V3,
 }
 
+#test
 fn test_sizeof_enum() {
   v: SzEn = V1;
   assert(sizeof(SzEn)+10 * sizeof(v) == 11, "enum sizes");
@@ -39,6 +42,7 @@ fn get_sz_size(v: SzVal) -> integer {
   sizeof(v)
 }
 
+#test
 fn test_sizeof_enum_structs() {
   assert(
     get_sz_size(Small { n: 1 }) != get_sz_size(Large { n: 42 }),
@@ -46,6 +50,7 @@ fn test_sizeof_enum_structs() {
   );
 }
 
+#test
 fn test_sizeof_packed_integer_types() {
   assert(sizeof(u8)+10 * sizeof(u16)+100 * sizeof(i32) == 421, "packed sizes");
 }
@@ -60,6 +65,7 @@ struct SzS {
   c: SzEn2,
 }
 
+#test
 fn test_sizeof_struct() {
   // 8 + 8 + 1 = 17, padded to 24: a multiple of the 8-byte alignment (@C138).
   assert(sizeof(SzS) == 24, "struct size");
@@ -74,6 +80,7 @@ struct SzHMain {
   s: hash<SzHS[b]>,
 }
 
+#test
 fn test_sizeof_hash_member() {
   assert(sizeof(SzHS)+100 * sizeof(SzHMain) == 424, "hash member sizes");
 }
@@ -87,6 +94,7 @@ struct SzIMain {
   s: index<SzIS[a, -c]>,
 }
 
+#test
 fn test_sizeof_index_member() {
   m = SzIMain {};
   // Three integers and nothing the index adds — its B+tree keeps its nodes apart
@@ -104,6 +112,7 @@ struct SzRMain {
   biggest: reference < SzRS >,
 }
 
+#test
 fn test_sizeof_reference_field() {
   // #328: `biggest: reference<SzRS>` is a 12-byte DbRef pointer field
   // (4B vector header + 12B ref = 16B SzRMain), not SzRS's inline bytes.
@@ -122,6 +131,7 @@ struct SzVMain {
   s: vector<SzVS>,
 }
 
+#test
 fn test_sizeof_vector() {
   m = SzVMain {};
   assert(

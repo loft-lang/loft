@@ -71,6 +71,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
       }
     }
     moved = true;
+    #ends "a fixpoint: each round that goes on turns one more ro.ok entry false, and none turns back"
     while moved {
       moved = false;
       for k in 0..len(ro.alias_w) {
@@ -134,6 +135,7 @@ fn step(path: text, i: integer) -> text {
 fn unspan_path(n: ir::Node, path: text) -> text {
   p = path;
   u = n;
+  #ends "u unwraps one NdSpan layer each round; the IR is a finite tree"
   while u is NdSpan {
     p = step(p, 0);
     u = match u { NdSpan { inner } => inner, _ => u };

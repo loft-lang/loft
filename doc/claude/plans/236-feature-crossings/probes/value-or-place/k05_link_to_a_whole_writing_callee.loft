@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 7).
+// A link to a keyed element handed to a callee that writes it whole: refused (@C186).
+// TODAY: error: cannot pass `l` to the `&` parameter `u` of `swap` — `l` names an element of a keyed collection, and `swap` may write `u` whole, key fields included, so the collection would hold a record its key no longer finds. Write the record through `l` here, which keeps its key, or store it with `collection[key] = …`
+struct Unit { name: text, hp: integer }
+struct World { units: hash<Unit[name]> }
+fn show(w: World) -> text { a = w.units["a"]; z = w.units["z"]; r = ""; for u in w.units { r += "[{u.name} {u.hp}]"; } "under a: {a.name} {a.hp} | under z: {z.name} {z.hp} | walk {r}" }
+fn swap(u: &Unit) { u = Unit { name: "z", hp: 2 }; }
+fn main() { w = World { units: [Unit { name: "a", hp: 1 }] }; l = &w.units["a"]; swap(l); println("{show(w)}"); }

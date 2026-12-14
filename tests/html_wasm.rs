@@ -573,16 +573,16 @@ const CURSOR_SRC: &str = r#"fn main() {
     f = file("cur.txt");
     f += "abcde";
     g = file("cur.txt");
-    g#next = 1;
+    g#after = 1;
     s: text = g#read(3);
     s2: text = g#read(1);
-    println("seek={s ?? "<null>"} continue={s2 ?? "<null>"} next={g#next}");
+    println("seek={s ?? "<null>"} continue={s2 ?? "<null>"} next={g#after}");
     h = file("cur.txt");
-    h#next = 3;
+    h#after = 3;
     short: text = h#read(99);
     println("short={short ?? "<null>"}");
     w = file("cur.txt");
-    w#next = 0;
+    w#after = 0;
     w += "XY";
     println("overwrite={file("cur.txt").content() ?? "<null>"}");
     t = file("cur.txt");
@@ -633,7 +633,7 @@ fn html_page_has_a_filesystem() {
 }
 
 /// loft#851 — the cursor.  A page has no OS file handle, so the HOST keeps the
-/// read/write position per path; `f#next` and a sized `f#read(n)` have to mean
+/// read/write position per path; `f#after` and a sized `f#read(n)` have to mean
 /// the same thing there as they do over a real handle.
 ///
 /// Worth its own test because the first round of this work passed every
@@ -1107,8 +1107,12 @@ fn wasm_library_suite() {
             Ok(s) => s,
             Err(_) => continue,
         };
-        // Opt-in: only main()-bearing lib tests have a wasm entry point.
-        if !source.contains("fn main(") {
+        // Opt-in: only main()-bearing lib tests have a wasm entry point.  A definition starts
+        // its line, so `fn main(` inside a string or a comment does not count.
+        if !source
+            .lines()
+            .any(|l| l.starts_with("fn main(") || l.starts_with("pub fn main("))
+        {
             println!("skip {pkg}/{file} (no fn main — no wasm entry)");
             continue;
         }

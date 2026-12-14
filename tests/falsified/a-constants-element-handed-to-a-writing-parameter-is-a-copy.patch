@@ -1,0 +1,13 @@
+diff --git a/src/parser/calls.rs b/src/parser/calls.rs
+index e1aac0855c..ce2a238ffa 100644
+--- a/src/parser/calls.rs
++++ b/src/parser/calls.rs
+@@ -845,7 +845,7 @@ impl Parser {
+         }
+         let copies = match param.base() {
+             Type::Vector(_, _) => whole,
+-            other => other.heap_def_nr().is_some(),
++            _ => false,
+         };
+         if !copies || self.context == u32::MAX {
+             return false;

@@ -1,0 +1,11 @@
+// `"a" + t` with `t` null is null — (E-NullArg), a null operand is contagious — and (N-Prop)
+// types it `text?`.  It is typed `text`: the store into a `text` local and the call of `println`
+// say nothing, where `println(t)` warns (s11) and `s += t` makes `s` a `text?`.
+fn lookup(k: text) -> text? { if k == "HOME" { "/h" } else { null } }
+fn main() {
+  t = lookup("MISSING");
+  x: text = "a" + t;
+  println("[{x ?? "-"}]");
+}
+// EXPECT: warning: a nullable `text?` is stored into the local `x`
+// TODAY, before (N-Prop) holds for a text concatenation: [-]

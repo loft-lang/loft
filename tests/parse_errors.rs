@@ -435,7 +435,8 @@ fn cross_type_eq_bool_float() {
 #[test]
 fn cross_type_eq_enum_int() {
     code!("enum Color { Red, Green, Blue }\nfn test() { c = Color.Green; b = c == 1; }")
-        .error("No matching operator '==' on 'Color' and 'integer' at cross_type_eq_enum_int:2:40");
+        .error("No matching operator '==' on 'Color' and 'integer' at cross_type_eq_enum_int:2:40")
+        .warning("Variable b is never read at cross_type_eq_enum_int:2:33");
 }
 
 #[test]
@@ -562,8 +563,8 @@ fn wrong_assign() {
 
 #[test]
 fn mixed_enums() {
-    code!("enum E1 { V1 }\nenum E2 { V2 }\nfn a(v: E2) -> E2 { v }\nfn test() { a(E1.V1) }")
-        .error("expected E2, got E1 on argument 1 of call to a at mixed_enums:4:15");
+    code!("enum E1 { V1 }\nenum E2 { V2 }\nfn a(v: E2) -> E2 { v }\nfn test() { _ = a(E1.V1) }")
+        .error("expected E2, got E1 on argument 1 of call to a at mixed_enums:4:19");
 }
 
 #[test]
@@ -687,7 +688,7 @@ fn a_method_one_variant_has_says_nothing_until_called_through_the_enum() {
     // harness fails on any diagnostic the fixture does not assert, so the old warning coming
     // back goes red here.
     code!(
-        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { c = Circle { r: 2.0 }; c.area(); }"
+        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { c = Circle { r: 2.0 }; _ = c.area(); }"
     );
 }
 
@@ -698,10 +699,10 @@ fn a_call_through_the_enum_missing_a_variant_is_refused() {
     // `M-Exhaust`'s shape, on both spellings.  It compiled with a warning and answered the
     // return type's empty value at run time.
     code!(
-        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { s: Shape = Circle { r: 1.0 }; s.area(); area(s); }"
+        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { s: Shape = Circle { r: 1.0 }; _ = s.area(); _ = area(s); }"
     )
-    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:52")
-    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:61");
+    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:56")
+    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:69");
 }
 
 #[test]
@@ -716,9 +717,9 @@ fn nullable_receiver_implements_its_variant() {
     // STDLIB source, so a feature gated on `source != STD_SOURCE` is inert inside one
     // (TESTING.md § The `Test` struct).  The dispatcher scan is not one of those.
     code!(
-        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer },\n    Tr { t: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq?) -> integer { if self == null { 0 } else { self.s } }\nfn test() { s: Sh = Ci { r: 1 }; s.ar(); }"
+        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer },\n    Tr { t: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq?) -> integer { if self == null { 0 } else { self.s } }\nfn test() { s: Sh = Ci { r: 1 }; _ = s.ar(); }"
     )
-    .error("call of `ar` on `Sh` is not exhaustive — missing: Tr; add `fn ar(self: …)` for each missing variant, or a fallback `fn ar(self: Sh)` that every variant without one reaches at nullable_receiver_implements_its_variant:8:41");
+    .error("call of `ar` on `Sh` is not exhaustive — missing: Tr; add `fn ar(self: …)` for each missing variant, or a fallback `fn ar(self: Sh)` that every variant without one reaches at nullable_receiver_implements_its_variant:8:45");
 }
 
 #[test]
@@ -741,7 +742,11 @@ fn an_operator_no_overload_takes_is_refused() {
         "struct V { x: integer }\noperator minus(self: V, o: V) -> V { V { x: self.x - o.x } }\noperator minus(self: V, o: integer) -> V { V { x: self.x - o } }\nstruct W { x: integer }\noperator minus(self: W, o: integer) -> W { W { x: self.x - o } }\noperator minus(self: W, o: W) -> W { W { x: self.x - o.x } }\nfn test() { a = V { x: 1 }; b = a - \"t\"; c = W { x: 1 }; d = c - \"t\"; }"
     )
     .error("No matching operator '-' on 'V' and 'text'; declare `operator minus(self: V, other: text) -> …` at an_operator_no_overload_takes_is_refused:7:40")
-    .error("No matching operator '-' on 'W' and 'text'; declare `operator minus(self: W, other: text) -> …` at an_operator_no_overload_takes_is_refused:7:69");
+    .error("No matching operator '-' on 'W' and 'text'; declare `operator minus(self: W, other: text) -> …` at an_operator_no_overload_takes_is_refused:7:69")
+    // (A use on the program's own type is judged on the second pass, `@FR-Op-Back`, whose lints
+    // stand beside its errors.)
+    .warning("Variable b is never read at an_operator_no_overload_takes_is_refused:7:32")
+    .warning("Variable d is never read at an_operator_no_overload_takes_is_refused:7:61");
 }
 
 #[test]
@@ -753,7 +758,9 @@ fn an_operator_at_an_arity_its_type_lacks_is_refused() {
         "struct Un { x: integer }\nfn minus(self: Un) -> Un { Un { x: 0 - self.x } }\nstruct Bi { x: integer }\noperator minus(self: Bi, o: Bi) -> Bi { Bi { x: self.x - o.x } }\nfn test() { a = Un { x: 3 }; b = Un { x: 1 }; d = a - b; c = Bi { x: 2 }; e = -c; }"
     )
     .error("No matching operator '-' on 'Un' and 'Un'; declare `operator minus(self: Un, other: Un) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused:5:56")
-    .error("No matching operator '-' on 'Bi'; declare `operator negate(self: Bi) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused:5:81");
+    .error("No matching operator '-' on 'Bi'; declare `operator negate(self: Bi) -> …` at an_operator_at_an_arity_its_type_lacks_is_refused:5:81")
+    .warning("Variable d is never read at an_operator_at_an_arity_its_type_lacks_is_refused:5:50")
+    .warning("Variable e is never read at an_operator_at_an_arity_its_type_lacks_is_refused:5:78");
 }
 
 #[test]
@@ -794,9 +801,9 @@ fn a_second_method_gets_its_own_missing_variant_refusal() {
     // Measured against e9f45817 (as the warning it was then): FAILS there with *"Found ''
     // Expected 'Warning: no implementation of 'per' for variant 'Sq''"*.
     code!(
-        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq) -> integer { self.s }\nfn per(self: Ci) -> integer { self.r * 2 }\nfn test() { s: Sh = Ci { r: 1 }; s.ar(); s.per(); }"
+        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq) -> integer { self.s }\nfn per(self: Ci) -> integer { self.r * 2 }\nfn test() { s: Sh = Ci { r: 1 }; _ = s.ar(); _ = s.per(); }"
     )
-    .error("call of `per` on `Sh` is not exhaustive — missing: Sq; add `fn per(self: …)` for each missing variant, or a fallback `fn per(self: Sh)` that every variant without one reaches at a_second_method_gets_its_own_missing_variant_refusal:8:50");
+    .error("call of `per` on `Sh` is not exhaustive — missing: Sq; add `fn per(self: …)` for each missing variant, or a fallback `fn per(self: Sh)` that every variant without one reaches at a_second_method_gets_its_own_missing_variant_refusal:8:58");
 }
 
 #[test]
@@ -819,9 +826,9 @@ fn a_dispatch_whose_definitions_return_different_types_is_refused() {
     // `val(En) -> text` read the text through the integer's frame on the interpreter and did not
     // compile on `--native`.
     code!(
-        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(f: Fi) -> integer { f.n }\nfn val(e: En) -> text { \"e{e.n}\" }\nfn test() { e: En = Fi { n: 1 }; val(e); }"
+        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(f: Fi) -> integer { f.n }\nfn val(e: En) -> text { \"e{e.n}\" }\nfn test() { e: En = Fi { n: 1 }; _ = val(e); }"
     )
-    .error("`val(En)` is decided by the runtime variant, but its definitions return different types — val(Fi) -> integer and val(En) -> text; give them one return type, or call with a value held at the variant at a_dispatch_whose_definitions_return_different_types_is_refused:7:41");
+    .error("`val(En)` is decided by the runtime variant, but its definitions return different types — val(Fi) -> integer and val(En) -> text; give them one return type, or call with a value held at the variant at a_dispatch_whose_definitions_return_different_types_is_refused:7:45");
 }
 
 #[test]
@@ -829,9 +836,9 @@ fn a_variant_dispatch_whose_implementations_return_different_types_is_refused() 
     // The same question for @F20's synthesised dispatcher, which chose between `val(self: Fi)
     // -> integer` and `val(self: Cr) -> text` under the first implementation's return type.
     code!(
-        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(self: Fi) -> integer { self.n }\nfn val(self: Cr) -> text { \"c{self.n}\" }\nfn test() { e: En = Fi { n: 1 }; e.val(); }"
+        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(self: Fi) -> integer { self.n }\nfn val(self: Cr) -> text { \"c{self.n}\" }\nfn test() { e: En = Fi { n: 1 }; _ = e.val(); }"
     )
-    .error("call of `val` on `En` is decided by the runtime variant, but its implementations return different types — val(Fi) -> integer and val(Cr) -> text; give them one return type, or call it on a value held at the variant at a_variant_dispatch_whose_implementations_return_different_types_is_refused:7:42");
+    .error("call of `val` on `En` is decided by the runtime variant, but its implementations return different types — val(Fi) -> integer and val(Cr) -> text; give them one return type, or call it on a value held at the variant at a_variant_dispatch_whose_implementations_return_different_types_is_refused:7:46");
 }
 
 #[test]
@@ -839,7 +846,7 @@ fn static_overloads_may_return_different_types() {
     // The control: a static call reaches ONE definition, so overloads of a name that disagree on
     // their return type are not the dispatch question and compile without a report.
     code!(
-        "fn width(a: integer) -> integer { a }\nfn width(a: text) -> text { a }\nfn test() { width(3); width(\"x\"); }"
+        "fn width(a: integer) -> integer { a }\nfn width(a: text) -> text { a }\nfn test() { _ = width(3); _ = width(\"x\"); }"
     );
 }
 
@@ -849,9 +856,9 @@ fn index_on_a_programs_iterator_is_refused() {
     // without one.  The loop's `#index` companion exists for every loop, so reading it compiled
     // to an unset slot and the code generator panicked (*"Incorrect var x#index"*).
     code!(
-        "struct Ct { at: integer }\noperator next(self: Ct) -> integer? { if self.at > 2 { return null; } self.at += 1; self.at }\nfn test() { c = Ct { at: 0 }; for x in c { assert(x#index > 0, \"i\"); } }"
+        "struct Ct { at: integer }\noperator next(self: Ct) -> integer? { if self.at > 2 { return null; } self.at += 1; self.at }\nfn test() { c = Ct { at: 0 }; #bound 3 for x in c { assert(x#index > 0, \"i\"); } }"
     )
-    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_programs_iterator_is_refused:3:60");
+    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_programs_iterator_is_refused:3:69");
 }
 
 #[test]
@@ -859,9 +866,9 @@ fn index_on_a_generator_is_refused() {
     // The same question for a generator, whose loop panicked the code generator the same way —
     // COROUTINE.md claimed `#index` worked there.
     code!(
-        "fn gen() -> iterator<integer> { for i in 0..2 { yield i; } }\nfn test() { for x in gen() { assert(x#index > 0, \"i\"); } }"
+        "fn gen() -> iterator<integer> { for i in 0..2 { yield i; } }\nfn test() { #bound 2 for x in gen() { assert(x#index > 0, \"i\"); } }"
     )
-    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_generator_is_refused:2:46");
+    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_generator_is_refused:2:55");
 }
 
 #[test]
@@ -906,7 +913,7 @@ fn direct_call_to_stub() {
         "enum Shape { Circle { r: float }, Rect { w: float, h: float } }
 fn area(self: Circle) -> float { self.r * self.r }
 fn area(self: Rect) -> float { }
-fn test() { r = Rect { w: 3.0, h: 4.0 }; r.area(); }"
+fn test() { r = Rect { w: 3.0, h: 4.0 }; _ = r.area(); }"
     )
     .warning(
         "empty body on `area` implicitly returns the default `float` at direct_call_to_stub:3:23",
@@ -1267,7 +1274,7 @@ fn missing_return_not_null() {
         "fn classify(n: integer) -> text not null {
     if n > 0 { return \"pos\" };
 }
-fn test() { classify(1); }"
+fn test() { _ = classify(1); }"
     )
     .advice(
         "`not null` is deprecated and has no effect — a type is non-null by default now at missing_return_not_null:1:43",
@@ -1715,9 +1722,9 @@ fn closure_record_multi_capture() {
 fn generator_remove_rejected() {
     code!(
         "fn gen() -> iterator<integer> { yield 1; yield 2; }
-         fn test() { for n in gen() { n#remove; } }"
+         fn test() { #bound 2 for n in gen() { n#remove; } }"
     )
-    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:48");
+    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:57");
 }
 
 // ── Fix #91 — Circular init detection ────────────────────────────────────────
@@ -1764,8 +1771,8 @@ fn a_non_loop_variable_in_break_says_so() {
 /// is the plain form. A cell that only ever saw `for` would not have found that.
 #[test]
 fn a_non_loop_variable_in_continue_says_so() {
-    code!("fn test() { k = 0; while k < 3 { k#continue } }").error(
-        "`k` is not a loop variable — `k#continue` names the loop to continue by the variable that loop binds, and no enclosing loop binds `k`; write a plain `continue` at a_non_loop_variable_in_continue_says_so:1:46",
+    code!("fn test() { k = 0; #ends \"k < 3 stops holding\" while k < 3 { k#continue } }").error(
+        "`k` is not a loop variable — `k#continue` names the loop to continue by the variable that loop binds, and no enclosing loop binds `k`; write a plain `continue` at a_non_loop_variable_in_continue_says_so:1:74",
     );
 }
 
@@ -1790,12 +1797,12 @@ fn outside_a_loop_keeps_its_own_message() {
 
 /// loft#996, C132 — a SLICE on a program's type is ONE refusal, never `Expect token ]` at the
 /// `..`: the refusal reads the rest of the bracket so the caller's `]` still matches.  A
-/// function named `OpIndex` beside it is an ordinary function and changes nothing.
+/// method `at` beside it is an ordinary method and changes nothing.
 #[test]
 fn opindex_slice_says_what_to_write() {
     code!(
         "struct Ring996 { data: vector<integer> }
-fn OpIndex(self: Ring996, i: integer) -> integer { return self.data[i] ?? 0; }
+fn at(self: Ring996, i: integer) -> integer { return self.data[i] ?? 0; }
 fn test() { r = Ring996 { data: [7, 8, 9] }; _x = r[0..2]; }"
     )
     .error(
@@ -1966,9 +1973,9 @@ fn satisfaction_check_fails_missing_method() {
     code!(
         "struct Thing { x: integer }
          fn pick_first<T: Ordered>(a: T, _b: T) -> T { a }
-         fn test() { pick_first(Thing{x:1}, Thing{x:2}) }"
+         fn test() { _ = pick_first(Thing{x:1}, Thing{x:2}) }"
     )
-    .error("'Thing' does not satisfy interface 'Ordered': missing `operator compare(self: Thing, other: Thing) -> Ordering` at satisfaction_check_fails_missing_method:3:57");
+    .error("'Thing' does not satisfy interface 'Ordered': missing `operator compare(self: Thing, other: Thing) -> Ordering` at satisfaction_check_fails_missing_method:3:61");
 }
 
 /// @PLN125 A2a: an implementor whose method returns a DIFFERENT named type than
@@ -1990,11 +1997,11 @@ fn satisfaction_check_fails_on_a_different_return_type() {
          struct Conn { k: integer }
          fn sel(self: Conn) -> ConnRows { ConnRows { pad: \"p\", n: self.k } }
          fn go<D: Db>(d: D) -> integer { r = d.sel(); r.n }
-         fn test() { go(Conn{k:1}) }"
+         fn test() { _ = go(Conn{k:1}) }"
     )
     .error(
         "'Conn' does not satisfy interface 'Db': 'sel' returns 'ConnRows' but the \
-         interface declares 'Rows' at satisfaction_check_fails_on_a_different_return_type:7:36",
+         interface declares 'Rows' at satisfaction_check_fails_on_a_different_return_type:7:40",
     );
 }
 
@@ -2030,11 +2037,11 @@ fn associated_type_companion_must_satisfy_its_bound() {
          struct S1 { t: text }
          fn open(self: S1) -> Bad { Bad { z: len(self.t) } }
          fn use_it<S: Source>(s: S) -> integer { r = s.open(); r.width() }
-         fn test() { use_it(S1{t:\"x\"}) }"
+         fn test() { _ = use_it(S1{t:\"x\"}) }"
     )
     .error(
         "'S1' binds 'Source.Rows' to 'Bad', which does not satisfy the declared bound \
-         'Cursor': missing width at associated_type_companion_must_satisfy_its_bound:8:40",
+         'Cursor': missing width at associated_type_companion_must_satisfy_its_bound:8:44",
     );
 }
 
@@ -2060,11 +2067,11 @@ fn associated_type_companion_must_be_one_type() {
          fn open(self: S2) -> RowsA { RowsA { a: len(self.t) } }
          fn feed(self: S2, r: RowsB) -> integer { r.b + len(self.t) }
          fn use_it<S: Source>(s: S) -> integer { r = s.open(); r.width() }
-         fn test() { use_it(S2{t:\"x\"}) }"
+         fn test() { _ = use_it(S2{t:\"x\"}) }"
     )
     .error(
         "'S2' does not agree with itself about 'Source.Rows': 'open' and 'feed' name \
-         different types for it at associated_type_companion_must_be_one_type:13:40",
+         different types for it at associated_type_companion_must_be_one_type:13:44",
     );
 }
 
@@ -2140,7 +2147,7 @@ fn an_interface_cannot_require_a_subscript() {
 fn assigning_through_op_index_is_refused() {
     code!(
         "struct Bits { words: vector<integer> }
-         fn OpIndex(self: Bits, i: integer) -> integer { self.words[i] ?? 0 }
+         fn at(self: Bits, i: integer) -> integer { self.words[i] ?? 0 }
          fn test() { b = Bits { words: [1,2] }; b[0] = 9; }"
     )
     .error(
@@ -2149,7 +2156,7 @@ fn assigning_through_op_index_is_refused() {
     );
 }
 
-/// @PLN125 arc B: `OpDrop` cannot return.
+/// @PLN125 arc B: `operator drop` cannot return.
 ///
 /// It runs at a closing brace with no caller left to tell, and loft has no
 /// runtime errors (C80), so a result would go nowhere. That is a real semantic
@@ -2160,16 +2167,16 @@ fn assigning_through_op_index_is_refused() {
 fn op_drop_cannot_return() {
     code!(
         "struct Tx { t: text }
-         fn OpDrop(self: Tx) -> boolean { self.t != \"\" }
+         operator drop(self: Tx) -> boolean { self.t != \"\" }
          fn test() { x = Tx { t: \"a\" }; }"
     )
     .error(
-        "`OpDrop` cannot return — it runs at scope end with no caller to answer; \
-         anything whose failure matters stays an explicit call at op_drop_cannot_return:2:32",
+        "`operator drop` cannot return — it runs at scope end with no caller to answer; \
+         anything whose failure matters stays an explicit call at op_drop_cannot_return:2:36",
     );
 }
 
-/// @PLN125 arc B: `OpDrop` takes only the receiver — the compiler calls it, so a
+/// @PLN125 arc B: `operator drop` takes only the receiver — the compiler calls it, so a
 /// second argument has nowhere to come from.
 ///
 /// The POSITION is part of the promise. Both checks run after the whole body is
@@ -2179,33 +2186,33 @@ fn op_drop_cannot_return() {
 fn op_drop_takes_only_self() {
     code!(
         "struct Tx { t: text }
-         fn OpDrop(self: Tx, extra: integer) { assert(extra > 0, self.t) }
+         operator drop(self: Tx, extra: integer) { assert(extra > 0, self.t) }
          fn test() { x = Tx { t: \"a\" }; }"
     )
     .error(
-        "`OpDrop` takes only `self` — the compiler calls it, so a second argument has \
-         nowhere to come from at op_drop_takes_only_self:2:47",
+        "`operator drop` takes only `self` — the compiler calls it, so a second argument has \
+         nowhere to come from at op_drop_takes_only_self:2:51",
     );
 }
 
-/// `(H-Copy-Lease)`: `OpCopy` runs on the new structure a copy makes, called by the compiler
-/// like `OpDrop`, so it answers nothing and takes nothing but `self`.
+/// `(H-Copy-Lease)`: `operator copy` runs on the new structure a copy makes, called by the compiler
+/// like `operator drop`, so it answers nothing and takes nothing but `self`.
 #[test]
 fn op_copy_takes_only_self_and_cannot_return() {
     code!(
         "struct Tx { t: text }
-         fn OpDrop(self: Tx) { assert(self.t != \"\", \"t\") }
-         fn OpCopy(self: Tx, extra: integer) -> boolean { extra > 0 && self.t != \"\" }
+         operator drop(self: Tx) { assert(self.t != \"\", \"t\") }
+         operator copy(self: Tx, extra: integer) -> boolean { extra > 0 && self.t != \"\" }
          fn test() { x = Tx { t: \"a\" }; }"
     )
     .error(
-        "`OpCopy` cannot return — it runs on the new copy with no caller to answer; \
+        "`operator copy` cannot return — it runs on the new copy with no caller to answer; \
          anything whose failure matters stays an explicit call \
-         at op_copy_takes_only_self_and_cannot_return:3:48",
+         at op_copy_takes_only_self_and_cannot_return:3:52",
     )
     .error(
-        "`OpCopy` takes only `self` — the compiler calls it, so a second argument has \
-         nowhere to come from at op_copy_takes_only_self_and_cannot_return:3:48",
+        "`operator copy` takes only `self` — the compiler calls it, so a second argument has \
+         nowhere to come from at op_copy_takes_only_self_and_cannot_return:3:52",
     );
 }
 
@@ -2645,14 +2652,17 @@ fn l1_missing_semicolon_in_body_single_diagnostic() {
 // expectation would only pin the layout it was written for.
 #[test]
 fn a_diagnostic_names_its_own_line_whatever_follows_it() {
+    // A compound write (`+=`): the const refusal reports where the statement's source was
+    // consumed, the position these four pin; `=` on a parameter is refused at its name
+    // (`@FR-F-ParamNoAssign`).
     // Terminated on its own line — the `;` kept the cursor on line 2 by luck, which
     // is why this cell always passed and the two below did not exist.  It read 2:10 while
     // the per-route checks ran after the `;` had been consumed; asked before the routes,
     // the guard sees the same consumed source as the two unterminated layouts below.
-    code!("fn f(a: const integer) {\n  a = 42;\n}\nfn test() { f(1); }")
+    code!("fn f(a: const integer) {\n  a += 42;\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_whatever_follows_it:2:9",
+             at a_diagnostic_names_its_own_line_whatever_follows_it:2:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_whatever_follows_it:1:25",
@@ -2665,10 +2675,10 @@ fn a_diagnostic_names_its_own_line_under_a_shebang() {
     // fix every diagnostic in a bare script named the line above the one the editor shows
     // (@PLN179 finding 007 — measured on the seeder port: a bad format width on line 30
     // reported at 29).
-    code!("#!/usr/bin/env loft\nfn f(a: const integer) {\n  a = 42;\n}\nfn test() { f(1); }")
+    code!("#!/usr/bin/env loft\nfn f(a: const integer) {\n  a += 42;\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_under_a_shebang:3:9",
+             at a_diagnostic_names_its_own_line_under_a_shebang:3:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_under_a_shebang:2:25",
@@ -2677,10 +2687,10 @@ fn a_diagnostic_names_its_own_line_under_a_shebang() {
 
 #[test]
 fn a_diagnostic_names_its_own_line_with_no_terminator() {
-    code!("fn f(a: const integer) {\n  a = 42\n}\nfn test() { f(1); }")
+    code!("fn f(a: const integer) {\n  a += 42\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_with_no_terminator:2:9",
+             at a_diagnostic_names_its_own_line_with_no_terminator:2:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_with_no_terminator:1:25",
@@ -2691,10 +2701,10 @@ fn a_diagnostic_names_its_own_line_with_no_terminator() {
 fn a_diagnostic_names_its_own_line_across_blank_lines() {
     // The distance is unbounded: whatever the parser must skip to find the next token
     // is how far the caret used to drift.
-    code!("fn f(a: const integer) {\n  a = 42\n\n\n}\nfn test() { f(1); }")
+    code!("fn f(a: const integer) {\n  a += 42\n\n\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_across_blank_lines:2:9",
+             at a_diagnostic_names_its_own_line_across_blank_lines:2:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_across_blank_lines:1:25",
@@ -2750,7 +2760,7 @@ fn a_generator_tail_value_names_the_tail() {
 fn gtail() -> iterator<integer> {
   gsrc(1)
 }
-fn test() { for v in gtail() { assert(v == 1, \"\"); } }"
+fn test() { #ends \"gtail() runs out\" for v in gtail() { assert(v == 1, \"\"); } }"
     )
     .error(
         "a generator's body produces values only through `yield`, so this tail value is \
@@ -3276,7 +3286,7 @@ fn keyed_partial_key_removal_through_a_nullable_collection_is_error() {
 // a slice-only match with no such arm must be a static error, not a silent typed-null.
 #[test]
 fn vector_match_not_exhaustive() {
-    code!("fn f(v: vector<integer>) -> integer { match v { [a] => a, [a, b] => a + b } }\nfn test() { f([1]); }")
+    code!("fn f(v: vector<integer>) -> integer { match v { [a] => a, [a, b] => a + b } }\nfn test() { _ = f([1]); }")
         .error("match on vector is not exhaustive — a slice pattern can fail (a length no arm matches); add a '_ =>' or a bare-binding final arm, or arms that together cover every length (`[]` and `[x, ..rest]`) at vector_match_not_exhaustive:1:78");
 }
 
@@ -3482,18 +3492,18 @@ fn unknown_type_typed_decl_diagnoses_not_panics() {
         .error("Expect token ; at unknown_type_typed_decl_diagnoses_not_panics:1:10");
 }
 
-// @PLN — routing-feedback finding 2: a struct-valued file-scope constant is rejected
-// (its record can't be materialised at each use → null on interp, E0308 on native);
-// the diagnostic points at the zero-arg-fn idiom that works on both backends.
+// `@FR-H-ConstRecord` — a struct constant holds what a constant vector's element holds: a
+// field that holds a record is refused at the declaration, with a function of no arguments
+// named as the cure.
 #[test]
-fn struct_valued_constant_rejected() {
-    code!("struct Point { x: integer } POINT_NONE = Point { x: 1 }; fn test() { a = POINT_NONE; }")
+fn struct_constant_with_a_nested_record_rejected() {
+    code!("struct Point { x: integer } struct Line { a: Point, b: integer } L = Line { a: Point { x: 1 }, b: 2 }; fn test() { assert(L.b == 2, \"b\"); }")
         .error(
-            "a struct-valued constant ('POINT_NONE') is not supported — a record cannot be \
-             materialised at each use site (it reads `null` on --interpret and fails to \
-             compile on --native).  Wrap it in a zero-argument function instead: \
-             `fn point_none() -> Point { … }`, then call `point_none()` at \
-             struct_valued_constant_rejected:1:57",
+            "constant 'L' has a nested record in `Line.a`, which a constant cannot hold — a \
+             struct constant is pre-built in the constant store from its literal fields, and \
+             anything they do not describe reads back empty.  Use a zero-argument function \
+             instead: `fn l() -> Line { … }`, then call `l()` at \
+             struct_constant_with_a_nested_record_rejected:1:103",
         );
 }
 
@@ -3825,7 +3835,7 @@ fn b_ref_reshape_reassignment_of_a_container_link_base_is_error() {
 fn h_view_drop_growth_under_a_plain_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; \
            e = b.v[0]; b.v += [H { id: 2 }]; print(\"{e.id}\\n\"); }"
@@ -3843,7 +3853,7 @@ fn h_view_drop_growth_under_a_plain_droppable_view_is_error() {
 fn h_view_drop_removal_under_a_plain_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn test() { b = Bag { v: [H { id: 1 }, H { id: 2 }], tag: 0 }; \
            e = b.v[1]; b.v.remove(0); print(\"{e.id}\\n\"); }"
@@ -3862,7 +3872,7 @@ fn h_view_drop_removal_under_a_plain_droppable_view_is_error() {
 fn h_view_drop_reassigned_base_under_a_plain_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; \
            e = b.v[0]; b = Bag { v: [], tag: 9 }; print(\"{e.id}\\n\"); }"
@@ -3882,7 +3892,7 @@ fn h_view_drop_reassigned_base_under_a_plain_droppable_view_is_error() {
 fn h_view_drop_growth_under_a_nested_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Inner { h: H } \
          struct Holder { inners: vector<Inner>, tag: integer } \
          fn test() { o = Holder { inners: [Inner { h: H { id: 1 } }], tag: 0 }; \
@@ -3903,12 +3913,47 @@ fn h_view_drop_growth_under_a_nested_droppable_view_is_error() {
 fn b_ref_reshape_callee_growth_under_an_amp_link_follows_the_element() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          fn vgrow(v: &vector<H>, n: integer) { v += [H { id: n }]; } \
          fn test() -> integer { v: vector<H> = [H { id: 1 }]; \
            e = &v[0]; vgrow(v, 2); e.id = 7; v[0].id * 10 + len(v) }"
     )
     .result(Value::Int(72));
+}
+
+/// `@FR-B-Ref-Reshape` (@C187) — a function-value parameter handed only named readers answers
+/// with them, whatever integer constant the program writes in a branch.  A function value is
+/// spelled as its definition's number, so a constant equal to `walk`'s number used to mark
+/// `walk` as taken as a value: its `visit` could then hold any function and `named` was
+/// refused.  The number is read from the compiler, so the guard holds when definitions are
+/// renumbered.  Refused on main @ 2026.12.20261209 (`k` = 914); 14 * 1000 + 101 here.
+#[test]
+fn b_ref_reshape_a_constant_equal_to_a_definitions_number_takes_nothing() {
+    let prog = |k: &str| {
+        format!(
+            "struct El {{ v: integer, t: text }} \
+             struct Hold {{ els: vector<El> }} \
+             fn count(h: Hold, k: integer) -> integer {{ len(h.els) + k }} \
+             fn first(h: Hold, k: integer) -> integer {{ h.els[0].v * 10 + k }} \
+             fn walk(h: Hold, k: integer, visit: fn(Hold, integer) -> integer) -> integer {{ \
+               if k > 0 {{ walk(h, k - 1, visit) }} else {{ visit(h, 1) }} }} \
+             fn named(e: El, h: Hold) -> integer {{ \
+               r = walk(h, 2, count) + walk(h, 0, first); e.v += 100; r }} \
+             fn test() -> integer {{ \
+               a = Hold {{ els: [El {{ v: 1, t: \"one\" }}, El {{ v: 2, t: \"two\" }}] }}; \
+               k = if len(a.els) > 1 {{ {k} }} else {{ 2 }}; \
+               named(a.els[0], a) * 1000 + a.els[0].v + k - {k} }}"
+        )
+    };
+    // The stdlib as `code!` loads it (tests/common `cached_default`), so the numbers agree.
+    let mut p = loft::parser::Parser::new();
+    if !loft::startup_cache::warm_load_stdlib(&mut p, "default") {
+        p.parse_dir("default", true, false).unwrap();
+    }
+    p.parse_str(&prog("0"), "walk_number", false);
+    let walk = p.data.def_nr("n_walk");
+    assert_ne!(walk, u32::MAX, "the probe defines `walk`");
+    code!(&prog(&walk.to_string())).result(Value::Int(14101));
 }
 
 /// D-bind-48 (b) — the same growth one frame down, under a PLAIN view of a droppable.  This is
@@ -3918,7 +3963,7 @@ fn b_ref_reshape_callee_growth_under_an_amp_link_follows_the_element() {
 fn b_ref_reshape_callee_growth_under_a_droppable_view_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn grow(b: Bag, n: integer) { b.v += [H { id: n }]; } \
          fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; \
@@ -3941,7 +3986,7 @@ fn b_ref_reshape_callee_growth_under_a_droppable_view_is_error() {
 fn b_ref_reshape_callee_growth_two_frames_down_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn inner(b: Bag, n: integer) { b.v += [H { id: n }]; } \
          fn outer(b: Bag, n: integer) { inner(b, n); } \
@@ -3968,7 +4013,7 @@ fn b_ref_reshape_callee_growth_two_frames_down_is_error() {
 fn b_ref_reshape_callee_removal_from_a_field_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn shrink(b: Bag) { b.v.remove(0); } \
          fn test() { b = Bag { v: [H { id: 1 }, H { id: 2 }], tag: 0 }; \
@@ -3991,7 +4036,7 @@ fn b_ref_reshape_callee_removal_from_a_field_is_error() {
 fn b_ref_reshape_callee_growth_in_a_loop_is_error() {
     code!(
         "struct H { id: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct Bag { v: vector<H>, tag: integer } \
          fn grow(b: Bag, n: integer) { b.v += [H { id: n }]; } \
          fn test() { b = Bag { v: [H { id: 1 }], tag: 0 }; \
@@ -4016,7 +4061,7 @@ fn b_ref_reshape_callee_growth_in_a_loop_is_error() {
 fn b_ref_reshape_callee_keyed_growth_is_error() {
     code!(
         "struct H { id: integer, k: integer } \
-         fn OpDrop(self: H) { print(\"D{self.id}\"); } \
+         operator drop(self: H) { print(\"D{self.id}\"); } \
          struct HBag { h: hash<H[k]>, tag: integer } \
          fn hgrow(b: HBag, n: integer) { b.h += [H { id: n, k: n }]; } \
          fn test() { b = HBag { h: [H { id: 1, k: 1 }], tag: 0 }; \
@@ -5094,8 +5139,8 @@ fn binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op() {
 
 /// A closure may not replace the whole value of a captured heap PARAMETER (loft#1281).
 ///
-/// `(F-ParamRebind)` makes that rebind local to the callee and the capture has no route back
-/// to the parameter's SLOT, so before the refusal the write went to the store the closure
+/// A parameter is never the target of `=` (`(F-ParamNoAssign)`), and the capture has no route
+/// back to the parameter's SLOT, so before the refusal the write went to the store the closure
 /// record's DbRef copy names — which `(F-ParamHeap)` makes the CALLER's. `fn f(p:
 /// vector<integer>) { g = fn() { p = [7,7]; }; g(); }` left the caller's `[1,2]` as `[7,7]`
 /// on both backends with nothing reported.
@@ -6065,7 +6110,119 @@ fn a_refused_cast_names_the_whole_target_type() {
 #[test]
 fn an_unknown_loop_attribute_is_named_as_written() {
     code!("fn test() { s = \"\"; for x in [1, 2] { l = x#size; s += \"{l}\"; } }")
-        .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
+        .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #after, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
+}
+
+/// `@FR-F-Mark`, @C199 — a deviation marker carries its reason: one above a routine with no
+/// text is refused, naming the form to write.
+#[test]
+fn a_deviation_marker_without_its_reason_is_refused() {
+    code!("#long\nfn f() -> integer { 1 }\nfn test() { assert(f() == 1, \"f\"); }")
+        .error("`#long` says why it is one routine, as a text after it: `#long \"<why it is one routine>\"` at a_deviation_marker_without_its_reason_is_refused:1:1");
+}
+
+/// `@FR-F-Mark`, @C199 — a marker changes no answer: a marked routine and a marked loop run as
+/// unmarked ones.
+#[test]
+fn a_deviation_marker_changes_no_answer() {
+    code!(
+        "#recursive \"n falls\"\nfn d(n: integer) -> integer { if n <= 0 { 0 } else { d(n - 1) + 1 } }\nfn test() {\n  n = 0;\n  s = 1;\n  #ends \"n reaches 3\"\n  while n < 3 { n += s; }\n  assert(d(n) == 3, \"d\");\n}"
+    );
+}
+
+/// @PLN244 step 1 — the coding standard's census (`LOFT_CS_CENSUS`, `src/cs_census.rs`) names
+/// one site of each kind it counts, and a marked routine or loop (@C199) as `marked`.
+/// Every later step's warning is sized by this census, so a kind it stops seeing would
+/// under-size that step without a sound.  Two parameters on one line are two sites.
+#[test]
+fn the_coding_standard_census_names_each_kind() {
+    let long_body = "  s += 1;\n".repeat(100);
+    let src = format!(
+        "struct Box {{ items: vector<integer>, f: fn(integer) -> integer }}
+struct Walk {{ n: integer }}
+operator next(self: Walk) -> integer? {{ if self.n >= 3 {{ null }} else {{ self.n += 1; self.n }} }}
+fn even(n: integer) -> boolean {{ if n == 0 {{ true }} else {{ odd(n - 1) }} }}
+fn odd(n: integer) -> boolean {{ if n == 0 {{ false }} else {{ even(n - 1) }} }}
+#recursive \"n falls\"
+fn down(n: integer) -> integer {{ if n <= 0 {{ 0 }} else {{ down(n - 1) + 1 }} }}
+fn apply(g: fn(integer) -> integer, h: fn(integer) -> integer, x: integer) -> integer {{ h(g(x)) }}
+fn total(b: Box) -> integer {{ s = 0; for x in b.items {{ s += x; }} s }}
+fn grow(b: Box) {{ b.items += [1]; }}
+fn answer() -> integer {{ 42 }}
+fn gen(n: integer) -> iterator<integer> {{ for i in 0..n {{ yield i; }} }}
+fn long() -> integer {{
+  s = 0;
+{long_body}  s
+}}
+fn main() {{
+  b = Box {{ items: [1, 2], f: fn(x: integer) -> integer {{ x + 1 }} }};
+  grow(b);
+  answer();
+  n = 0; s = 1;
+  #ends \"n reaches 3\"
+  while n < 3 {{ n += s; }}
+  while true {{ n += 1; if n > 5 {{ break; }} }}
+  for i in 0.. {{ if i > 2 {{ break; }} }}
+  for w in Walk {{ n: 0 }} {{ n += w; }}
+  for g in gen(3) {{ n += g; }}
+  for i in 0..3 {{ n += i; }}
+  println(\"{{even(4)}} {{down(3)}} {{apply(b.f, b.f, 1)}} {{total(b)}} {{n}} {{long()}} {{count(b)}}\");
+}}
+fn count(b: Box?) -> integer {{ if b == null {{ 0 }} else {{ len(b!.items) }} }}
+enum Hue {{ Red, Green, Blue }}
+fn closed(k: integer) -> integer {{ s = 0; for i in 0..=k {{ s += i; }} for h in Red..Blue {{ s += 1; }} s }}
+"
+    );
+    let dir = std::env::temp_dir().join("loft_cs_census");
+    loft::file_access::create_dir_all(&dir).expect("probe dir");
+    let path = dir.join("kinds.loft");
+    std::io::Write::write_all(
+        &mut loft::file_access::create(&path).expect("create probe"),
+        src.as_bytes(),
+    )
+    .expect("write probe");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--check")
+        .arg(&path)
+        .env("LOFT_CS_CENSUS", "1")
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("spawn loft");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let sites: Vec<(&str, u32, &str, &str)> = err
+        .lines()
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let line = c.get(2)?.rsplit(':').next()?.parse().ok()?;
+            (c[0] == "cs").then(|| (c[1], line, c[3], *c.get(4).unwrap_or(&"")))
+        })
+        .collect();
+    let want: &[(&str, u32, &str, &str)] = &[
+        ("recursive", 4, "even", ""),
+        ("recursive", 5, "odd", ""),
+        ("recursive", 7, "down", "marked"),
+        ("calls-fn-value", 8, "apply", ""),
+        ("fn-param", 8, "apply", "g: fn(integer) -> integer"),
+        ("fn-param", 8, "apply", "h: fn(integer) -> integer"),
+        ("fn-field", 1, "Box", "f: fn(integer) -> integer"),
+        ("no-const", 9, "total", "b: Box"),
+        ("no-const", 131, "count", "b: Box?"),
+        ("long", 13, "long", "104 lines"),
+        ("dropped", 120, "main", "answer -> integer"),
+        ("while", 123, "main", "marked"),
+        ("while-true", 124, "main", ""),
+        ("for-open-range", 125, "main", ""),
+        ("for-iterator", 126, "main", ""),
+        ("for-generator", 127, "main", ""),
+    ];
+    for w in want {
+        assert!(sites.contains(w), "missing {w:?} in:\n{err}");
+    }
+    assert_eq!(
+        sites.len(),
+        want.len(),
+        "an extra site (a closed range on line 128 or 133, an enum range, `grow`'s write, a stdlib routine):\n{err}"
+    );
 }
 
 /// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of
@@ -6145,24 +6302,20 @@ fn operator_conversion_between_two_foreign_types() {
 }
 
 /// @PLN182 P5b — `Divisible`'s `operator divided_by` member is met by a type's `operator
-/// divided_by` at the member's signature; a function named `OpDiv` meets nothing, and the
-/// refusal quotes the member to write.
+/// divided_by` at the member's signature; a plain method of that name meets nothing, and the
+/// refusal says which spelling the interface asks for.
 #[test]
 fn a_divided_by_member_is_met_by_an_operator_method_only() {
     code!(
         "interface Divisible { operator divided_by(self: Self, divisor: integer) -> integer }
          struct Score { value: integer }
-         fn OpDiv(self: Score, divisor: integer) -> integer { self.value / divisor ?? 0 }
+         fn divided_by(self: Score, divisor: integer) -> integer { self.value / divisor ?? 0 }
          fn halve<T: Divisible>(v: T, n: integer) -> integer { v / n ?? 0 }
          fn test() { assert(halve(Score { value: 42 }, 6) == 7, \"h\"); }"
     )
-    .advice(
-        "`fn OpDiv` is an ordinary function and does not define `/`: write `operator \
-         divided_by(self: T, other: U) -> V` at a_divided_by_member_is_met_by_an_operator_method_only:3:62",
-    )
     .error(
-        "'Score' does not satisfy interface 'Divisible': missing `operator divided_by(self: \
-         Score, divisor: integer) -> integer` at \
+        "'Score' does not satisfy interface 'Divisible': `divided_by` is a plain `fn`, and the \
+         interface asks for `operator divided_by` at \
          a_divided_by_member_is_met_by_an_operator_method_only:5:59",
     );
 }
@@ -6396,10 +6549,10 @@ fn interface_satisfaction_distinguishes_amp_self_from_plain_self() {
 fn show_r(self: &float) -> text { self = 0.0; \"{self}\" }
 fn read_it<T: Reader>(x: T) -> text { x.show_r() }"
     )
-    .expr("read_it(1.5)")
+    .expr("_ = read_it(1.5)")
     .error(
         "'float' does not satisfy interface 'Reader': 'show_r' takes '&float' where the interface \
-         declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self:6:17",
+         declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self:6:21",
     );
 
     code!(
@@ -6512,8 +6665,8 @@ fn b_ref_reshape_1hop_scalar_and_text_place_return_links_are_refused() {
         "struct Row { cells: vector<integer>, labels: vector<text> }
 fn cell_mut(self: Row, c: integer) -> &integer { self.cells[c] }
 fn label_mut(self: Row, c: integer) -> &text { self.labels[c] }
-fn test_scalar() { r = Row { cells: [10, 20], labels: [] }; p = &r.cell_mut(0); r.cells += [40]; p += 1; }
-fn test_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut(0); r.labels += [\"c\"]; p += \"!\"; }"
+fn grow_scalar() { r = Row { cells: [10, 20], labels: [] }; p = &r.cell_mut(0); r.cells += [40]; p += 1; }
+fn grow_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut(0); r.labels += [\"c\"]; p += \"!\"; }"
     )
     .error(
         "cannot grow `r` while `p` references a place inside it — a container that outgrows its \
@@ -6714,14 +6867,14 @@ fn test() { o: Odd = KB { m: 1, n: 2 }; x = &o.n; x = 9; }"
     );
 }
 
-// `@FR-H-Drop` — a value whose type runs an `OpDrop` hook is read by that hook when the next
+// `@FR-H-Drop` — a value whose type runs an `operator drop` hook is read by that hook when the next
 // write displaces it or its scope ends, so a write to it is never a dead assignment: deleting
 // `x = make(7)` or a block's `p = make(1)` deletes a hook's run (a graphics pass held for its
 // begin and end is this shape).  A plain local keeps the warning.
 #[test]
 fn a_droppable_write_is_never_a_dead_assignment() {
     code!(
-        "struct D { n: integer }\nfn OpDrop(self: D) { print(\"d{self.n} \"); }\nfn make(n: integer) -> D { D { n: n } }\nfn test() {\n  x = make(7);\n  x = make(8);\n  { p = make(1); }\n  { p = make(2); }\n  y = 1;\n  y = 2;\n  assert(y == 2 && x.n == 8);\n}"
+        "struct D { n: integer }\noperator drop(self: D) { print(\"d{self.n} \"); }\nfn make(n: integer) -> D { D { n: n } }\nfn test() {\n  x = make(7);\n  x = make(8);\n  { p = make(1); }\n  { p = make(2); }\n  y = 1;\n  y = 2;\n  assert(y == 2 && x.n == 8);\n}"
     )
     .warning("Dead assignment — 'y' is overwritten before being read at a_droppable_write_is_never_a_dead_assignment:9:9");
 }

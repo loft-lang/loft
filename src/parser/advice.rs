@@ -3,7 +3,8 @@
 
 //! The advice lints a function body earns after it is parsed — a byte index driven by a
 //! character length, a cognitive complexity past the limit, too many parameters, a cluster of
-//! trailing boolean flags.  Advice never gates (DIAGNOSTICS.md § Two tiers).
+//! trailing boolean flags.  Advice never gates (DIAGNOSTICS.md § Two tiers).  Beside them, the
+//! one WARNING of a routine's shape: its length against the coding standard's bar (@C199).
 
 use super::{Level, Parser, Type, Value, diagnostic_format};
 
@@ -140,6 +141,355 @@ impl Parser {
             .get(&d)
             .copied()
             .unwrap_or(self.data.def(d).position)
+    }
+
+    /// `@FR-F-Unread` (@C201): a statement that calls a routine answering a value and reads
+    /// nothing of it is warned; `_ = f()` says the drop is meant.  `callee` is the routine's
+    /// name as its author wrote it, or "a function value"; `at` is the statement's first
+    /// token, where the cure's `_ = ` goes.
+    pub(super) fn warn_dropped_result(&mut self, callee: &str, at: &crate::lexer::Position) {
+        if !crate::cs_census::dropped_result_warned()
+            || !crate::cs_census::package_meets_standard(at.file.as_str())
+        {
+            return;
+        }
+        let shown = if callee == "a function value" {
+            "the call through a function value".to_string()
+        } else {
+            format!("`{callee}`")
+        };
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "dropped-result",
+            "the result of {shown} is dropped: nothing reads it"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Mechanical,
+            title: "write `_ = ` before the call to drop the result on purpose".to_string(),
+            condition: None,
+            edit: Some(crate::diagnostics::Edit {
+                line: at.line,
+                col: at.pos,
+                len: 0,
+                text: "_ = ".to_string(),
+            }),
+            concept: "functions",
+            concept_ref: "@F16",
+        });
+    }
+
+    /// `@FR-F-Ends` (@C199) — a loop with no end of its own says what ends it: a `while`, a
+    /// `for` over an open range, over the program's own iterator or its own generator, with
+    /// none of `#ends`, `#bound`, `#endless` on the line above, is warned (`loop-without-end`).
+    /// `kind` is the census's name for the loop ([`crate::cs_census`]); `at` the loop's
+    /// keyword, which is where its marker is kept.  Also notes the site for the census.
+    pub(super) fn check_loop_end(&mut self, kind: &'static str, at: &crate::lexer::Position) {
+        if self.first_pass || self.default || self.context == u32::MAX {
+            return;
+        }
+        let detail = self.loop_mark_detail(at);
+        let marked = !detail.is_empty();
+        if crate::cs_census::on() {
+            crate::cs_census::note(&mut self.data, kind, self.context, at.line, detail);
+        }
+        if !marked {
+            self.warn_loop_without_end(kind, at);
+        }
+    }
+
+    /// `@FR-F-Counted` — a `while` the compiler proves ends (`sandbox::while_is_bounded`: one
+    /// counter stepped toward a fixed bound by a constant every round) needs no marker, and one
+    /// over it is warned stale.
+    pub(super) fn check_counted_loop(&mut self, at: &crate::lexer::Position) {
+        if self.default || self.context == u32::MAX || self.loop_mark_detail(at).is_empty() {
+            return;
+        }
+        self.warn_stale_loop_mark(
+            at,
+            "while",
+            "a counter stepped toward a fixed bound every round",
+        );
+    }
+
+    /// `loop-without-end` (`@FR-F-Ends`) at `at`, for a loop of `kind` that carries no marker.
+    fn warn_loop_without_end(&mut self, kind: &'static str, at: &crate::lexer::Position) {
+        if !crate::cs_census::loop_without_end_warned()
+            || !crate::cs_census::package_meets_standard(at.file.as_str())
+        {
+            return;
+        }
+        let what = match kind {
+            "for-open-range" => "this `for` over an open range",
+            "for-iterator" => "this `for` over the program's own iterator",
+            "for-generator" => "this `for` over the program's own generator",
+            "for-grown" => "this `for` over a collection its body adds to",
+            _ => "this `while`",
+        };
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "loop-without-end",
+            "{what} has no end of its own and does not say what ends it"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: "write on the line above it `#decreases <a measure that falls every round>`, \
+                    `#ends \"<what ends it>\"`, `#bound <most rounds>` or `#endless \"<why it \
+                    runs on>\"`"
+                .to_string(),
+            condition: Some(
+                "a reason a reader can check: the variable that reaches its limit, the input \
+                 that runs out"
+                    .to_string(),
+            ),
+            edit: None,
+            concept: "loops",
+            concept_ref: "@F16",
+        });
+    }
+
+    /// `stale-loop-mark` (`@FR-F-Ends`): a marker on a `for` that ends of its own, `why` saying
+    /// what ends it.  A `while` is never stale.
+    pub(super) fn warn_stale_loop_mark_at(&mut self, at: &crate::lexer::Position, why: &str) {
+        self.warn_stale_loop_mark(at, "for", why);
+    }
+
+    fn warn_stale_loop_mark(&mut self, at: &crate::lexer::Position, keyword: &str, why: &str) {
+        if !crate::cs_census::loop_without_end_warned()
+            || !crate::cs_census::package_meets_standard(at.file.as_str())
+        {
+            return;
+        }
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "stale-loop-mark",
+            "this `{keyword}` ends of its own ({why}) and still says what ends it"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Mechanical,
+            title: "remove the loop marker on the line above the loop".to_string(),
+            condition: None,
+            edit: None,
+            concept: "loops",
+            concept_ref: "@F16",
+        });
+    }
+
+    /// `@FR-F-Ends` — a `for` the 3b kinds do not name: one that ends of its own, or a walk over
+    /// a collection whose end depends on what its body adds.  A marked loop that ends of its own
+    /// is warned stale here; a collection walk is answered with its place, marker and all, for
+    /// `check_collection_walk` once the body exists.  A standard-library cursor is neither:
+    /// nothing says whether its source ends.
+    pub(super) fn classify_ending_for(
+        &mut self,
+        source: &Value,
+        in_type: &Type,
+        range_open: Option<bool>,
+        at: &crate::lexer::Position,
+    ) -> Option<((u16, u32), u8, bool)> {
+        if self.first_pass || self.default || self.context == u32::MAX {
+            return None;
+        }
+        let marked = !self.loop_mark_detail(at).is_empty();
+        // A slice or a key range arrives as an iterator over the collection it ranges over,
+        // which ends or not as that collection does.
+        if let Some(subject) = Self::range_subject(source, &self.data)
+            && let Some((place, depth)) = crate::scopes::walk_place(&subject, &self.data)
+        {
+            return Some((place, depth, marked));
+        }
+        let why = if self.fields_of != u32::MAX {
+            "`#fields` is unrolled at compile time"
+        } else if range_open == Some(false) {
+            "a closed range"
+        } else {
+            match in_type.base() {
+                Type::Vector(..) | Type::Sorted(..) | Type::Index(..) => {
+                    if let Some((place, depth)) = crate::scopes::walk_place(source, &self.data) {
+                        return Some((place, depth, marked));
+                    }
+                    "its body cannot reach the collection it walks"
+                }
+                Type::Hash(..) | Type::Radix(..) | Type::Trie(..) => "it walks a snapshot",
+                Type::Text(_) => "a text",
+                _ => return None,
+            }
+        };
+        if marked {
+            self.warn_stale_loop_mark(at, "for", why);
+        }
+        None
+    }
+
+    /// The collection a slice (`v[a..b]`) or a key range (`c[lo..hi]`) walks: the first argument
+    /// of the read that steps it — `OpGetVectorNullable` / `OpVectorRefNullable` for a vector's
+    /// elements, `OpIterate` / `OpStep` for a keyed collection's records.  `None` for a range
+    /// over no subject.
+    fn range_subject(source: &Value, data: &crate::data::Data) -> Option<Value> {
+        let Value::Iter(..) = source.unspan() else {
+            return None;
+        };
+        let mut found = None;
+        source.walk(&mut |n| {
+            if found.is_none()
+                && let Value::Call(d, args) = n
+                && matches!(
+                    data.def(*d).name(),
+                    "OpGetVectorNullable" | "OpVectorRefNullable" | "OpIterate" | "OpStep"
+                )
+                && let Some(first) = args.first()
+            {
+                found = Some(first.clone());
+            }
+        });
+        found
+    }
+
+    /// `@FR-F-Ends` — a collection walk once its body is parsed: a body that adds to the
+    /// collection itself is decided here, one that adds nothing and hands it to no call too;
+    /// one that hands it to a call waits for every body (`decide_loop_walks`).
+    pub(super) fn check_collection_walk(
+        &mut self,
+        walk: ((u16, u32), u8, bool),
+        body: &Value,
+        at: &crate::lexer::Position,
+    ) {
+        let (place, depth, marked) = walk;
+        let replaced = crate::scopes::walked_body(body, &self.data, place);
+        let body = replaced.as_ref().unwrap_or(body);
+        if crate::scopes::body_grows(
+            body,
+            &self.data,
+            &self.vars,
+            Some(&self.database),
+            place,
+            depth,
+        ) {
+            self.grown_walk(self.context, at, marked);
+        } else if crate::scopes::body_hands_place(body, &self.data, place) {
+            self.loop_walks.push(super::LoopWalk {
+                d_nr: self.context,
+                at: *at,
+                place,
+                depth,
+                body: body.clone(),
+                marked,
+            });
+        } else if marked {
+            self.warn_stale_loop_mark(
+                at,
+                "for",
+                "its body adds nothing to the collection it walks",
+            );
+        }
+    }
+
+    /// A collection walk its body adds to: counted, and warned when it carries no marker.
+    fn grown_walk(&mut self, d_nr: u32, at: &crate::lexer::Position, marked: bool) {
+        if crate::cs_census::on() {
+            let detail = if marked { "marked" } else { "" }.to_string();
+            crate::cs_census::note(&mut self.data, "for-grown", d_nr, at.line, detail);
+        }
+        if !marked {
+            self.warn_loop_without_end("for-grown", at);
+        }
+    }
+
+    /// `@FR-F-Ends` — the collection walks that hand their collection to a call, decided once
+    /// every body exists: the callee map is built only when there is one to decide, and before
+    /// any promotion renumbers a call's arguments, so a recorded body and its callees agree.
+    pub(crate) fn decide_loop_walks(&mut self) {
+        let walks = std::mem::take(&mut self.loop_walks);
+        if walks.is_empty() {
+            return;
+        }
+        let disturbed = crate::scopes::disturbed_params_map(&self.data, Some(&self.database));
+        for w in walks {
+            if crate::scopes::calls_grow(&w.body, &self.data, &disturbed, w.place, w.depth) {
+                self.grown_walk(w.d_nr, &w.at, w.marked);
+            } else if w.marked {
+                self.warn_stale_loop_mark(
+                    &w.at,
+                    "for",
+                    "its body adds nothing to the collection it walks",
+                );
+            }
+        }
+    }
+
+    /// The coding standard's bar on a routine's length (`@FR-F-Long`, @C199): one over
+    /// [`crate::cs_census::LONG_ROUTINE`] lines says why it is one routine with `#long`, and a
+    /// `#long` on one within the bar says what does not hold.  Both are warnings, as the
+    /// decision rules: a missing or a stale marker is what the deny-warnings rule gates.
+    /// `lines` runs from the `fn` line to the line of the `}` that ends the body.  Also notes
+    /// the routine for the census (`LOFT_CS_CENSUS`).
+    pub(super) fn check_routine_length(&mut self, lines: u32, fn_line: u32) {
+        let bar = crate::cs_census::LONG_ROUTINE;
+        let marked = self
+            .data
+            .def(self.context)
+            .marks
+            .iter()
+            .any(|m| matches!(m, crate::data::RoutineMark::Long(_)));
+        if lines > bar && crate::cs_census::on() {
+            let detail = format!("{lines} lines{}", if marked { " marked" } else { "" });
+            crate::cs_census::note(&mut self.data, "long", self.context, fn_line, detail);
+        }
+        if (lines > bar) == marked || !crate::cs_census::long_routine_warned() {
+            return;
+        }
+        let at_pos = self.name_position(self.context);
+        if !crate::cs_census::package_meets_standard(at_pos.file.as_str()) {
+            return;
+        }
+        let name = self.data.def(self.context).original_name().clone();
+        let size = format!("{lines} line{}", if lines == 1 { "" } else { "s" });
+        if marked {
+            diagnostic_at!(
+                self.lexer,
+                &at_pos,
+                Level::Warning,
+                code = "stale-long-mark",
+                "`{name}` is {size}, within the {bar}-line bar for a routine, and still \
+                 says `#long`"
+            );
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Mechanical,
+                title: "remove the `#long` line above the routine".to_string(),
+                condition: None,
+                edit: None,
+                concept: "functions",
+                concept_ref: "@F16",
+            });
+        } else {
+            diagnostic_at!(
+                self.lexer,
+                &at_pos,
+                Level::Warning,
+                code = "long-routine",
+                "`{name}` is {size}, over the {bar}-line bar for a routine, and does not \
+                 say why it is one"
+            );
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title: format!(
+                    "split it into routines of at most {bar} lines, or write `#long \"<why it is \
+                     one routine>\"` on the line above it"
+                ),
+                condition: Some(
+                    "a reason a reader can check against the code: one arm per opcode, one table"
+                        .to_string(),
+                ),
+                edit: None,
+                concept: "functions",
+                concept_ref: "@F16",
+            });
+        }
     }
 
     /// Advice: this function asks its callers for too many separate things.

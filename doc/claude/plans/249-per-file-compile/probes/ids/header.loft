@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B2 — the self-hosted loader reads a header the Rust compiler wrote
+// (`LOFT_WRITE_HEADERS=<dir>`): one line per definition, its name, the file's own first and
+// then one stub per outside definition, named by its key.
+//   loft --lib lib/loft_ir/src doc/claude/plans/249-per-file-compile/probes/ids/header.loft x.hdr
+// @FR-S-Pair: the header is an image and its schema sidecar, written as one.
+use loft_ir;
+use ir;
+use load;
+fn main(args: vector<text>) {
+  for a in args {
+    if !a.ends_with(".hdr") { continue; }
+    loaded = load::load(a);
+    if !loaded { println("no header {a}"); continue; }
+    b = loaded!;
+    for d in b.data.definitions {
+      println(d.name);
+    }
+  }
+}

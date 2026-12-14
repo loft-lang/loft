@@ -4,6 +4,7 @@
 // rasterize_text).  gl_font_ascent reads fontdue's horizontal_line_metrics.
 use graphics;
 
+#test
 fn test_font_ascent_is_positive_and_scales() {
   f = graphics::gl_load_font("examples/DejaVuSans-Bold.ttf");
   // Skip gracefully if the bundled font can't be found in this run dir

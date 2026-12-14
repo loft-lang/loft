@@ -1,0 +1,22 @@
+cell	function	rung	answer	report	why
+ctl_seat_fits_at	seat_fits_at	ok	11 0 0.25 3	-	the right calls: 0.125 is half a unit at 0.25 and a whole one at 0.125, 0.3 is offered 0.25, and 0.75 is 3 units
+seat_fits_at_z_scale_swapped	seat_fits_at	5	0	-	`seat_fits_at(0.25, 0.125)` for the height 0.125 on a grid of 0.25 answers FIT_OK, as a height on the grid does
+seat_fits_at_scale_zero	seat_fits_at	4	13	-	FIT_BAD_SCALE names the cause; documented
+seat_fit_z_at_z_scale_swapped	seat_fit_z_at	5	0.3	-	`seat_fit_z_at(0.25, 0.3)` for the height 0.3 on a grid of 0.25 offers 0.3, the height asked, as for a height on the grid
+seat_fit_residual_at_scale_zero	seat_fit_residual_at	5	0	-	a quantum of 0 answers a residual of 0, as a height that already fits does
+height_units_at_z_scale_swapped	height_units_at	5	0	-	`height_units_at(0.25, 0.75)` for the height 0.75 on a grid of 0.25 answers 0 units, as the height 0 does
+ctl_arc_fit_n	arc_fit_n	ok	0 10 36 12	-	the right calls: 36 is a shell and 37 is not, and 35 is offered 36 where unchecked it draws 12
+arc_fit_n_negative	arc_fit_n	5	0	-	a radius below 0 is offered 0, the shell a radius of 0 is on
+ctl_mat_fits	mat_fits	ok	0 ok	-	the right call
+mat_fits_past_255	mat_fits	4	12	-	FIT_BAD_MAT names the cause; documented
+fit_reason_not_a_code	fit_reason	4	unknown	-	a number that is no code answers `unknown`, which is the reason of no code
+ctl_feature_fits	feature_fits	ok	0 8 0.45 0.05	-	the right calls: the middle of side 0 is an edge centre, the middle of side 1 is not and is offered 0.45
+feature_fits_before_drawing	feature_fits	4	7	-	a plan whose floor was never drawn answers FIT_NO_SIDE for a side the plan has, and a code names a refusal
+feature_fit_residual_side_not_a_side	feature_fit_residual	5	0	-	side 9 answers a residual of 0, as a `t` that already fits does
+ctl_draft_new	draft_new	ok	0 true	-	the right call: one period of direction 3 from (-6, 9) fits, and is its own canonical text
+draft_new_anchor_swapped	draft_new	5	0 false	-	the anchor's a and b the wrong way round fit, as the run meant does, and spell another wall
+ctl_draft_draw	draft_draw	ok	8	-	the right call: the field spells back the hexagon's seven lines and its run
+draft_draw_unchecked	draft_draw	5	6 25 7	-	a run `draft_fits` refuses as FIT_OUTSIDE is drawn all the same: 25 edges are answered, as a run that fits answers its count, and the field spells back no run
+draft_draw_mat_past_255	draft_draw	5	0 7	-	a material of 256 answers 0 edges and the field spells back no run, as a stencil with no run does; documented at `mat_fits`
+ctl_draft_read	draft_read	ok	6	-	the right call: the writer's own text reads six sides
+draft_read_trailing_space	draft_read	4	0 false	-	a trailing space answers a stencil of no sides and no run, which no text of a stencil reads as; documented

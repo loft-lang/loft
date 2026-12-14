@@ -1,0 +1,6 @@
+// @PLN236 P4-L1 probe — a bind of a hook type moves (`@FR-H-Move`), with or without OpCopy; the update follows it.
+// EXPECT: error[read-after-move]
+struct Res { id: integer, uses: integer }
+fn OpDrop(self: Res) { println("drop {self.id}"); }
+fn OpCopy(self: Res) { self.id += 10; }
+fn main() { r = Res { id: 1, uses: 0 }; d = r; d.uses = 5; println("end {r.uses} {d.uses}"); }

@@ -5,6 +5,7 @@ use math;
 use mesh;
 use scene;
 
+#test
 fn test_scene_create() {
   sc = scene::scene("test scene");
   assert(sc.name == "test scene", "scene name");
@@ -13,6 +14,7 @@ fn test_scene_create() {
   assert(sc.nodes.len() == 0, "no nodes");
 }
 
+#test
 fn test_scene_add_mesh() {
   sm_s = scene::scene("s");
   sm_m = mesh::cube();
@@ -21,6 +23,7 @@ fn test_scene_add_mesh() {
   assert(sm_s.meshes.len() == 1, "one mesh");
 }
 
+#test
 fn test_scene_add_material() {
   smat_s = scene::scene("s");
   smat_m = scene::material("red");
@@ -31,6 +34,7 @@ fn test_scene_add_material() {
   assert(smat_s.materials[0].base_color_g == 0.0, "not green");
 }
 
+#test
 fn test_scene_with_node() {
   sn_s = scene::scene("complete");
   sn_mi = sn_s.add_mesh(mesh::mesh("simple"));
@@ -41,6 +45,7 @@ fn test_scene_with_node() {
   assert(sn_s.nodes[0].name == "cube1", "node name");
 }
 
+#test
 fn test_camera() {
   cam = scene::camera("main");
   assert(cam.fov == 60.0, "default fov");

@@ -414,7 +414,7 @@ impl FrameReleases {
                 crate::data::DepEntry::Attr(a) => {
                     let a_idx = a as usize;
                     if fn_def_nr != u32::MAX && a_idx < data.def(fn_def_nr).attributes().len() {
-                        let av = function.var(&data.def(fn_def_nr).attributes()[a_idx].name);
+                        let av = function.var(data.def(fn_def_nr).attributes()[a_idx].var_name());
                         if av != u16::MAX {
                             ret_deps.insert(av);
                         }
@@ -713,8 +713,8 @@ pub(super) fn check_ref_leaks(
                 && !freed.contains(&v)
                 && !is_a_freed_backing(ir, v, function, data, &freed)
                 && dep.iter().all(|d| {
-                    function.name(*d).starts_with("__ref_")
-                        || function.name(*d).starts_with("__rref_")
+                    function.label(*d).starts_with("__ref_")
+                        || function.label(*d).starts_with("__rref_")
                 })
             {
                 eprintln!(

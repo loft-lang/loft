@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_recover library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `hex_recover_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  A recovery
+// is printed as its regime (1 is R1, 2 is R2), its rho and its matches.
+use hex_recover;
+use hex_form;
+use hex_field;
+
+// A form drawn at cell (cq, cr) into a field of its own.
+fn drawn(h0: integer, lens: vector<integer>, turns: vector<integer>, cq: integer, cr: integer) -> hex_field::HexSet {
+  cells = hex_field::hexset_chunk(-20, -20, 41, 41);
+  _n = hex_form::form_fill(hex_form::form_new(h0, lens, turns), cq, cr, cells);
+  cells
+}
+
+fn show(r: const hex_recover::Rebuilt) -> text { "{r.rb_regime} {r.rb_rho} {r.rb_matches}" }
+
+fn main() {
+  // Recovery: the smallest triangle, a triangle of twice its side, and the forms of level 1.
+  cand = hex_recover::level1_forms();
+  tri = drawn(0, [1, 1, 1], [4, 4, 4], 0, 0);
+  big = drawn(0, [2, 2, 2], [4, 4, 4], 0, 0);
+  println("ctl_rebuild_with|{show(hex_recover::rebuild_with(cand, tri))}");
+  none: vector<hex_form::Form> = [];
+  println("rebuild_with_no_candidates|{show(hex_recover::rebuild_with(none, tri))}");
+  println("rebuild_with_form_above_candidates|{show(hex_recover::rebuild_with(cand, big))}");
+  twice = hex_recover::level1_forms();
+  for f in hex_recover::forms_upto(1) { twice += [f]; }
+  println("rebuild_with_candidates_twice|{show(hex_recover::rebuild_with(twice, tri))}");
+  println("ctl_rebuild_construct|{show(hex_recover::rebuild_construct(tri))} {show(hex_recover::rebuild_construct(big))}");
+  empty = hex_field::hexset_chunk(-20, -20, 41, 41);
+  println("rebuild_construct_before_drawing|{show(hex_recover::rebuild_construct(empty))}");
+  one = hex_recover::rebuild_construct_text(tri, "roof");
+  println("ctl_rebuild_construct_text|{hex_form::form_read_name(one)} {hex_form::form_sides(hex_form::form_read(one))}");
+  two = hex_recover::rebuild_construct_text(tri, "my roof");
+  println("rebuild_construct_text_name_two_words|{hex_form::form_read_name(two)} {hex_form::form_sides(hex_form::form_read(two))}");
+
+  // The digests.
+  moved = drawn(0, [1, 1, 1], [4, 4, 4], 3, 2);
+  turned = drawn(2, [1, 1, 1], [4, 4, 4], 0, 0);
+  println("ctl_digest_eq|{hex_recover::digest_eq(hex_recover::field_norm(tri), hex_recover::field_norm(moved))} {hex_recover::digest_eq(hex_recover::field_digest(tri), hex_recover::field_digest(turned))}");
+  println("digest_eq_exact_against_norm|{hex_recover::digest_eq(hex_recover::field_exact(moved), hex_recover::field_norm(moved))}");
+  println("field_norm_text_of_a_turned_copy|{hex_recover::field_norm_text(tri) == hex_recover::field_norm_text(turned)}");
+
+  // Orientations, sides and the enumeration.
+  println("ctl_orient|{hex_recover::orient_k(2, 0, 1)} {hex_recover::orient_m(2, 0, 1)} {hex_recover::orient_k(1, 3, 6)} {hex_recover::orient_m(1, 3, 6)}");
+  println("orient_given_a_cell|{hex_recover::orient_k(1, 0, 1)} {hex_recover::orient_m(1, 0, 1)}");
+  println("orient_orientation_12|{hex_recover::orient_k(1, 3, 12)} {hex_recover::orient_m(1, 3, 12)}");
+  println("ctl_side_heading|{hex_recover::side_heading(2, 6)} {hex_recover::side_len(2, 6, 2)}");
+  println("side_heading_dk_dm_swapped|{hex_recover::side_heading(6, 2)}");
+  println("side_len_of_no_heading|{hex_recover::side_len(6, 2, hex_recover::side_heading(6, 2))}");
+  println("ctl_forms_sides|{show(hex_recover::rebuild_with(hex_recover::forms_sides(3, 1), tri))}");
+  println("forms_sides_sides_length_swapped|{len(hex_recover::forms_sides(1, 3))}");
+}

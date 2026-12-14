@@ -1,0 +1,3 @@
+// The host's gated surface for mod.loft.
+pub capability vault
+pub fn peek(x: integer) -> integer vault#read { x + 100 }

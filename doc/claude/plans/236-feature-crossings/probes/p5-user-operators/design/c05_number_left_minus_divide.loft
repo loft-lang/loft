@@ -1,0 +1,11 @@
+// P5-F1: the forms a scalar-on-the-right spelling cannot give.  `k - v` and `k / v` are not
+// `v - k` and `v / k`; with B each is its own definition, with A each is a named function.
+value struct V2 { x: float, y: float }
+operator times(self: V2, k: float) -> V2 { V2 { x: self.x * k, y: self.y * k } }
+fn recip(v: V2) -> V2 { V2 { x: (1.0 / v.x) ?? 0.0, y: (1.0 / v.y) ?? 0.0 } }
+fn main() {
+  a = V2 { x: 2.0, y: 4.0 };
+  r = recip(a) * 8.0;
+  println("{r.x} {r.y}");
+}
+// EXPECT: 4 2

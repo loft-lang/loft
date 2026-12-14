@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 3).
+// Writing a key field through the loop variable: refused.
+// TODAY: error: Cannot write to key field Unit.name create a record instead
+struct Unit { name: text, turns: integer }
+struct World { units: hash<Unit[name]> }
+fn main() {
+  w = World { units: [Unit { name: "a", turns: 0 }, Unit { name: "b", turns: 0 }] };
+  for u in w.units { u.turns += 1; if u.name == "b" { u.name = "z"; } u.turns += 10; }
+  a = w.units["a"]; b = w.units["b"]; z = w.units["z"];
+  println("a {a.turns} | b {b != null} | z {z != null} {z.turns}");
+}

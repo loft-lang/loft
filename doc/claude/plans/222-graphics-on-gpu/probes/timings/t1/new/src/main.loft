@@ -1,0 +1,159 @@
+// T1 (@PLN222, from @PLN223's list): one draw with a 5-field uniform block, 10,000 times, on
+// each backend this Mac has, through gpu directly and through graphics 0.16.  Count, total and
+// time per draw; a refusal or a frame that drew nothing fails, a time never does.
+use graphics;
+use gpu;
+use gpu_gl;
+use gpu_metal;
+
+const GL_V: text = `
+#version 330 core
+layout(location = 0) in vec3 pos;
+layout(std140) uniform Block {{ vec4 color; vec4 off; vec4 scale; float z; float a; }};
+void main() {{ gl_Position = vec4(pos.xy * scale.xy + off.xy, z, 1.0); }}
+`;
+const GL_F: text = `
+#version 330 core
+layout(std140) uniform Block {{ vec4 color; vec4 off; vec4 scale; float z; float a; }};
+out vec4 frag;
+void main() {{ frag = vec4(color.rgb, color.a * a); }}
+`;
+// The same shader with loose uniforms, as a graphics program writes it.
+const LOOSE_V: text = `
+#version 330 core
+layout(location = 0) in vec3 pos;
+uniform vec4 color;
+uniform vec4 off;
+uniform vec4 scale;
+uniform float z;
+uniform float a;
+void main() {{ gl_Position = vec4(pos.xy * scale.xy + off.xy, z, 1.0); }}
+`;
+const LOOSE_F: text = `
+#version 330 core
+uniform vec4 color;
+uniform vec4 off;
+uniform vec4 scale;
+uniform float z;
+uniform float a;
+out vec4 frag;
+void main() {{ frag = vec4(color.rgb, color.a * a); }}
+`;
+const MSL_V: text = `
+struct Block {{ float4 color; float4 off; float4 scale; float z; float a; }};
+struct In {{ float3 pos [[attribute(0)]]; }};
+struct Out {{ float4 position [[position]]; }};
+vertex Out vertex_main(In in [[stage_in]], constant Block &u [[buffer(0)]]) {{
+  Out o;
+  o.position = gpu_position(float4(in.pos.xy * u.scale.xy + u.off.xy, u.z, 1.0));
+  return o;
+}}
+`;
+const MSL_F: text = `
+struct Block {{ float4 color; float4 off; float4 scale; float z; float a; }};
+fragment float4 fragment_main(constant Block &u [[buffer(0)]]) {{ return float4(u.color.rgb, u.color.a * u.a); }}
+`;
+
+const W = 64;
+const H = 48;
+const DRAWS = 10000;
+const WARM = 3;
+const FRAMES = 5;
+
+fn tri() -> vector<single> {
+  [-0.1f, -0.1f, 0.0f, 0.1f, -0.1f, 0.0f, 0.0f, 0.1f, 0.0f]
+}
+
+// The frame drew: the centre is not the clear colour.
+fn drew(px: vector<u32>, w: integer, h: integer) -> boolean {
+  c = px[(h / 2) * w + w / 2] ?? 0;
+  c != 0xff000000 && c != 0
+}
+
+fn report(what: text, total: integer, ok: boolean) {
+  n = DRAWS * FRAMES;
+  per = (total * 1000) / n;
+  println("{what:44} {n:7} draws {total:9} us  {per:6} ns/draw{if ok { "" } else { "  NOTHING DRAWN" }}");
+}
+
+fn through_gpu(name: text, table: i64, per_draw: boolean, rebind: boolean) {
+  dev = gpu::open(table, W, H, "t1") ?? { println("{name}: no device"); return; };
+  prog = gpu::Program { vertex: [gpu::F3], instance: [], block: [gpu::F4, gpu::F4, gpu::F4, gpu::F1, gpu::F1], textures: 0,
+    sources: [gpu::source("glsl-330", GL_V, GL_F), gpu::source("msl", MSL_V, MSL_F)] };
+  pipe = dev.pipeline(prog, gpu::State { depth: gpu::DEPTH_OFF }) ?? { println("{name}: no pipeline {dev.refusals()}"); return; };
+  q = dev.buffer(tri());
+  u = pipe.block();
+  u.f4(1, 0.0, 0.0, 0.0, 0.0);
+  u.f4(2, 1.0, 1.0, 1.0, 1.0);
+  start = 0;
+  for f in 0..WARM + FRAMES {
+    if f == WARM { _ = dev.capture(); start = ticks(); }
+    dev.begin_window(gpu::CLEAR, 0xff000000);
+    dev.bind(pipe);
+    dev.vertices(q);
+    if !per_draw {
+      u.f4(0, 0.2, 0.8, 0.5, 1.0);
+      u.f1(3, 0.0);
+      u.f1(4, 1.0);
+      dev.uniforms(u);
+    }
+    for d in 0..DRAWS {
+      if per_draw {
+        c = (d % 256) as float / 255.0;
+        u.f4(0, c, 1.0 - c, 0.5, 1.0);
+        u.f4(1, c * 0.01, 0.0, 0.0, 0.0);
+        u.f4(2, 1.0, 1.0, 1.0, 1.0);
+        u.f1(3, c * 0.5);
+        u.f1(4, 1.0);
+        if rebind { dev.bind(pipe); dev.vertices(q); }
+        dev.uniforms(u);
+      }
+      dev.draw(0, 3);
+    }
+    dev.end();
+    dev.present();
+  }
+  px = dev.capture();
+  total = (ticks() - start);
+  assert(len(dev.refusals()) == 0, "{name}: refused {dev.refusals()}");
+  report("{name} ({dev.backend()})", total, drew(px, dev.width(), dev.height()));
+}
+
+fn through_graphics(name: text, table: i64) {
+  w = graphics::open_window_on(table, W, H, "t1") ?? { println("{name}: no window"); return; };
+  s = w.shader_of(LOOSE_V, LOOSE_F, [gpu::source("msl", MSL_V, MSL_F)]) ?? { println("{name}: no shader"); return; };
+  m = s.material();
+  q = w.upload(tri(), 3);
+  start = 0;
+  for f in 0..WARM + FRAMES {
+    if f == WARM { _ = w.capture(); start = ticks(); }
+    {
+      p = w.pass(0xff000000);
+      for d in 0..DRAWS {
+        c = (d % 256) as float / 255.0;
+        m.set_vec4("color", c, 1.0 - c, 0.5, 1.0);
+        m.set_vec4("off", c * 0.01, 0.0, 0.0, 0.0);
+        m.set_vec4("scale", 1.0, 1.0, 1.0, 1.0);
+        m.set_float("z", c * 0.5);
+        m.set_float("a", 1.0);
+        p.draw(q, m);
+      }
+    }
+    w.present();
+  }
+  cv = w.capture();
+  total = (ticks() - start);
+  report("{name} ({w.backend()})", total, drew(cv.data, cv.width, cv.height));
+  w.close();
+}
+
+fn main() {
+  through_gpu("gpu, block per draw", gpu_gl::table(), true, false);
+  through_gpu("gpu, block + rebind per draw", gpu_gl::table(), true, true);
+  through_gpu("gpu, one block", gpu_gl::table(), false, false);
+  through_gpu("gpu, block per draw", gpu_metal::table(), true, false);
+  through_gpu("gpu, block + rebind per draw", gpu_metal::table(), true, true);
+  through_gpu("gpu, one block", gpu_metal::table(), false, false);
+  through_graphics("graphics 0.16, material per draw", gpu_gl::table());
+  through_graphics("graphics 0.16, material per draw", gpu_metal::table());
+}

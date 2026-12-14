@@ -21,6 +21,7 @@
 
 struct P180Box { a: float, b: integer }
 
+#test
 fn test_single_literal_into_float_field() {
   // Baseline construction works (numeric literal `1.0` is `float`).
   p = P180Box { a: 1.0, b: 42 };

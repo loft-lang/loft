@@ -25,6 +25,7 @@ fn has_ck(v: vector<integer>, ck: integer) -> boolean {
 }
 
 // group_of divides CHUNK coords by group_dim.
+#test
 fn test_group_of() {
   assert(group_of(0, 0, 2).gx == 0, "cx0 -> gx0");
   assert(group_of(1, 0, 2).gx == 0, "cx1 -> gx0");
@@ -34,6 +35,7 @@ fn test_group_of() {
 }
 
 // group_dim 2: four chunks -> two groups of two; chunk_cks partition the chunks.
+#test
 fn test_all_groups_g2() {
   f = mk_field4();
   groups = all_groups(f, 2);
@@ -47,6 +49,7 @@ fn test_all_groups_g2() {
 }
 
 // G=1: one group per chunk (max granularity).
+#test
 fn test_all_groups_g1() {
   f = mk_field4();
   groups = all_groups(f, 1);
@@ -55,6 +58,7 @@ fn test_all_groups_g1() {
 }
 
 // G large: all chunks in one group (~ one big VBO).
+#test
 fn test_all_groups_g_large() {
   f = mk_field4();
   groups = all_groups(f, 8);
@@ -64,6 +68,7 @@ fn test_all_groups_g_large() {
 
 // dirty a single chunk -> exactly its group is dirty, listing ALL member
 // chunks (incl. the non-dirty sibling) so the consumer can reassemble it.
+#test
 fn test_collect_dirty_groups() {
   f = mk_field4();
   ck0 = chunk_of(4, 4, 3).ck;    // chunk (0,0)

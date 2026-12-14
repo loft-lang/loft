@@ -63,7 +63,7 @@ struct Census {
 pub fn lease_calls(b: ir::Bundle, from: integer, settled: vector<boolean>) {
   has_any = false;
   for d in b.data.definitions {
-    if d.def_type == 1 && d.name.ends_with("_OpCopy") {
+    if d.def_type == 1 && d.name.ends_with("_#copy") {
       has_any = true;
     }
   }
@@ -264,6 +264,7 @@ fn resolve_view(fr: Frame, var: integer) -> ViewRes {
   current = var;
   through_member = false;
   seen: vector<integer> = [];
+  #ends "seen gains current each round and the loop stops at a variable already seen; f has finitely many variables"
   while scope_fn::is_compiler_generated(fr.f, current) && !scope_fn::is_argument(fr.f, current) && !scope_fn::has(seen, current) {
     seen += [current];
     values = assigned(fr, current);
@@ -309,7 +310,7 @@ fn stashes_member_of(fr: Frame, var: integer, whole: integer) -> boolean {
 }
 
 fn is_vector_backing(fr: Frame, var: integer) -> boolean {
-  scope_fn::is_compiler_generated(fr.f, var) && scope_fn::name(fr.f, var).starts_with("__vdb_")
+  scope_fn::is_compiler_generated(fr.f, var) && scope_fn::fn_label(fr.f, var).starts_with("__vdb_")
 }
 
 fn caller_holds(fr: Frame, var: integer) -> boolean {
@@ -318,7 +319,7 @@ fn caller_holds(fr: Frame, var: integer) -> boolean {
 
 fn member_container(fr: Frame, var: integer) -> integer {
   for l in assigned(fr, var) {
-    if l.kind == 1 && l.v != var && !scope_fn::name(fr.f, l.v).starts_with("__vdb") {
+    if l.kind == 1 && l.v != var && !scope_fn::fn_label(fr.f, l.v).starts_with("__vdb") {
       return l.v;
     }
   }
@@ -624,7 +625,7 @@ fn emit_tail(b: ir::Bundle, cx: Census, node: ir::Node, dst: ir::Node, src: ir::
 
 fn all_lifts(f: ir::Function, vars: vector<integer>) -> boolean {
   for v in vars {
-    if !scope_fn::name(f, v).starts_with("__lift_") {
+    if !scope_fn::fn_label(f, v).starts_with("__lift_") {
       return false;
     }
   }
@@ -632,6 +633,7 @@ fn all_lifts(f: ir::Function, vars: vector<integer>) -> boolean {
 }
 
 // port: use_analysis.rs Census::scan
+#long "inherited"
 fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
   node = scope_fn::unspan(raw_node);
   whole = -1;
@@ -678,7 +680,7 @@ fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
     NdCall { def_nr: d, args } => {
       if d == cx.copy_d && len(args) >= 3 && copied_record_releases(b, args[2]!) && !member_of_whole_tuple(cx, args[0]!) {
         dv = ir_pass_tree::var_of(args[1]!);
-        is_snapshot = dv != null && scope_fn::name(cx.fr.f, dv!).starts_with("__disp_");
+        is_snapshot = dv != null && scope_fn::fn_label(cx.fr.f, dv!).starts_with("__disp_");
         if !is_snapshot {
           from_vars: vector<integer> = [];
           copy_source_roots(b, args[0]!, cx.fr.f, from_vars);

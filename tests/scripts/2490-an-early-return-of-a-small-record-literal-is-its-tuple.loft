@@ -31,6 +31,7 @@ fn forward(x: integer) -> R? { if mk(x) != null { return mk(x + 1); } null }
 fn guard(x: integer) -> R? { if mk(x) == null { return null; } R { lo: 0, hi: x } }
 fn plain(x: integer) -> R? { if x > 0 { return R { lo: 0, hi: x }; } null }
 
+#test
 fn test_the_early_literal_is_the_answer() {
   assert(show(early(5)) == "0..5" && show(early(-5)) == "null", "early: {show(early(5))} {show(early(-5))}");
   assert(show(bound(5)) == "0..5" && show(bound(-5)) == "null", "the call bound first: {show(bound(5))} {show(bound(-5))}");
@@ -39,6 +40,7 @@ fn test_the_early_literal_is_the_answer() {
 }
 
 // 200 calls, x from -100 to 99: present for 0..99, answering hi = x — the sum 0 + … + 99.
+#test
 fn test_it_holds_in_a_loop() {
   t = 0;
   for i in 0..200 {
@@ -48,6 +50,7 @@ fn test_it_holds_in_a_loop() {
   assert(t == 4950, "summed: {t}");
 }
 
+#test
 fn test_the_forms_that_always_held() {
   assert(show(tail(5)) == "0..5" && show(tail(-5)) == "null", "the arm's tail: {show(tail(5))}");
   assert(show(forward(5)) == "6..6" && show(forward(-5)) == "null", "an early return of a call: {show(forward(5))}");

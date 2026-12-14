@@ -174,7 +174,7 @@ fn first_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, s: Scan) {
         NdCall { def_nr, args } => {
           w = if len(args) > 0 { var_of(args[0]!) } else { -1 };
           if name_of(b, def_nr) == "OpGetField" && w >= 0 && w < len(f.variables)
-              && own::var_name(f, w).starts_with("__vdb") && !f.variables[var]!.argument && s.init_v < 0 {
+              && own::var_label(f, w).starts_with("__vdb") && !f.variables[var]!.argument && s.init_v < 0 {
             s.init_v = var;
             s.init_vdb = w;
           }

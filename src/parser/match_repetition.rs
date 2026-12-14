@@ -54,11 +54,9 @@ impl Parser {
         let cap_names: Vec<String> = cap_name.into_iter().chain(group_cap).collect();
         // The body variant.
         let vname = self.lexer.has_identifier().unwrap_or_default();
-        let real = if self.lexer.has_token("::") {
-            self.lexer.has_identifier().unwrap_or_else(|| vname.clone())
-        } else {
-            vname.clone()
-        };
+        let real = self
+            .pattern_path_tail(&vname)
+            .unwrap_or_else(|| vname.clone());
         let mut vdef = self.data.variant_of(e_nr, &real);
         if vdef == u32::MAX {
             vdef = self.data.def_nr(&real);
@@ -607,11 +605,9 @@ impl Parser {
             return Some(SepSpec::Lexeme(lit, lit_tp));
         }
         let sname = self.lexer.has_identifier().unwrap_or_default();
-        let real = if self.lexer.has_token("::") {
-            self.lexer.has_identifier().unwrap_or_else(|| sname.clone())
-        } else {
-            sname.clone()
-        };
+        let real = self
+            .pattern_path_tail(&sname)
+            .unwrap_or_else(|| sname.clone());
         let mut sdef = self.data.variant_of(e_nr, &real);
         if sdef == u32::MAX {
             sdef = self.data.def_nr(&real);
@@ -717,11 +713,7 @@ impl Parser {
                 let Some(vid) = self.lexer.has_identifier() else {
                     break;
                 };
-                let vname = if self.lexer.has_token("::") {
-                    self.lexer.has_identifier().unwrap_or_else(|| vid.clone())
-                } else {
-                    vid.clone()
-                };
+                let vname = self.pattern_path_tail(&vid).unwrap_or_else(|| vid.clone());
                 let mut vdef = self.data.variant_of(e_nr, &vname);
                 if vdef == u32::MAX {
                     vdef = self.data.def_nr(&vname);

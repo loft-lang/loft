@@ -10,7 +10,7 @@
 #cwd
 struct P { x: integer, y: integer }
 fn main() {
-  { f = file("p9.bin"); f#format = LittleEndian; f.set_file_size(0); p = P{x:5,y:6}; f += p; f.sync(); }
+  { f = file("p9.bin"); f#format = LittleEndian; _ = f.set_file_size(0); p = P{x:5,y:6}; f += p; _ = f.sync(); }
   { f = file("p9.bin"); f#format = LittleEndian; q = f#read as P; println("{q.x}"); }
-  delete("p9.bin");
+  _ = delete("p9.bin");
 }

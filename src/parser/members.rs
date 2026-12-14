@@ -730,6 +730,42 @@ impl Parser {
         Some(Value::Insert(ops))
     }
 
+    /// `@FR-H-DropOnce` — a literal built in a store of its own (one [`Self::literal_in_child`]
+    /// cannot build in place: it holds a nested literal or reads a record) is MOVED into the
+    /// child: `OpSetChildRec` copies it and frees its store (`COPY_FREE_SOURCE`), and the work
+    /// variable is reset, so the record is released once, as the child, through the host's
+    /// cascade.  Kept, the work variable's own end ran the literal's hooks a second time, on a
+    /// record no name reaches.  `LOFT_NO_CHILD_LITERAL_MOVE=1` keeps the work variable's store.
+    fn literal_given_to_child(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
+        if self.first_pass
+            || kt <= 0
+            || crate::env_once!(std::env::var_os("LOFT_NO_CHILD_LITERAL_MOVE").is_some())
+        {
+            return None;
+        }
+        let Value::Block(bl) = val.unspan() else {
+            return None;
+        };
+        if bl.name != "Object" {
+            return None;
+        }
+        let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan) else {
+            return None;
+        };
+        let w = *w;
+        let set = self.cl(
+            "OpSetChildRec",
+            &[
+                field.clone(),
+                val.clone(),
+                Value::Int(kt | i32::from(crate::keys::COPY_FREE_SOURCE)),
+            ],
+        );
+        // A raw reset: the store is the child's now, so nothing is displaced.
+        let reset = self.cl("OpInitRefSentinel", &[Value::Var(w)]);
+        Some(Value::Insert(vec![set, reset]))
+    }
+
     /// `@FR-B-OutOfLine` — write `val` into the out-of-line field at `field` (content row
     /// `kt`): `OpSetChildRec`, which copies the value into the host's store (in place over a
     /// present child) or releases the child for a null.  A call's returned store is given up
@@ -746,6 +782,9 @@ impl Parser {
         }
         if let Some(built) = self.literal_in_child(&field, kt, val) {
             return built;
+        }
+        if let Some(given) = self.literal_given_to_child(&field, kt, val) {
+            return given;
         }
         let source = if self.is_null_source(val) {
             self.note_slot_nulled(&field);
@@ -1774,7 +1813,7 @@ impl Parser {
             return None;
         };
         (!self.vars.is_argument(*v)
-            && !self.vars.name(*v).starts_with("__")
+            && !self.vars.label(*v).starts_with("__")
             && matches!(self.vars.tp(*v).base(), Type::Reference(_, _)))
         .then_some(*v)
     }
@@ -1908,7 +1947,7 @@ impl Parser {
             t
         } else {
             // The body's `t` names the shadow, so the parameter is found among the arguments.
-            let name = self.vars.name(t).strip_prefix("__tp_")?;
+            let name = self.vars.label(t).strip_prefix("__tp_")?;
             (0..self.vars.count())
                 .find(|p| self.vars.is_argument(*p) && self.vars.name(*p) == name)?
         };
@@ -2208,6 +2247,7 @@ impl Parser {
                     // record leaves this frame with it and adopts its captures, as it does for
                     // a struct this function returns (`claimed_into_delivered`).
                 }
+                self.refuse_shared_capture_in_fields(d_nr, f_nr, &ref_code, &val_code);
                 emit_fn_ref_field_write(self, d_nr, f_nr, ref_code, pos_val, &val_code)
             }
             Type::Tuple(ref elems) => {

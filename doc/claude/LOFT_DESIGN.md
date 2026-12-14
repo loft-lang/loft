@@ -232,9 +232,9 @@ appends, removes, clears. A heap parameter aliases the caller's value
 ([formal/calls.md](formal/calls.md) `F-ParamHeap`, enumerated for containers as `F-ParamGrow`),
 so growing it is a mutation of the shared store rather than a local act.
 
-`&` buys exactly one thing: a WHOLE-VALUE replacement writes back. `v = [7, 7]` inside a plain
-parameter gives that function a different vector and leaves the caller's alone
-(`F-ParamRebind`); through a `&vector<T>` the caller sees the new vector. So reach for `&` when
+`&` buys exactly one thing: a WHOLE-VALUE replacement writes back. `v = [7, 7]` on a plain
+parameter is refused (`F-ParamNoAssign`): the new vector takes a name of its own, and through
+a `&vector<T>` the caller sees the new vector. So reach for `&` when
 the function REPLACES, not when it appends (guard
 `loft-suite/rules/calls/F-ParamGrow/1251-a-heap-parameter-is-shared-not-copied.loft`).
 

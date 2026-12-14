@@ -91,7 +91,7 @@ const CODES: &[(&str, &str)] = &[
     // which is the certainty the lint requires.
     (
         "double-move",
-        "struct H { id: integer }\nfn OpDrop(self: H) { print(\"{self.id}\"); }\n\
+        "struct H { id: integer }\noperator drop(self: H) { print(\"{self.id}\"); }\n\
          struct S { h: H }\n\
          fn main() { c = H { id: 1 }; a = S { h: c }; b = S { h: c }; \
          print(\"{a.h.id}{b.h.id}\"); }",
@@ -107,7 +107,7 @@ const CODES: &[(&str, &str)] = &[
     // slug, the fix and the door). Pick a trigger from the population the rule KEEPS.
     (
         "copy-of-droppable",
-        "struct H { id: integer }\nfn OpDrop(self: H) { print(\"{self.id}\"); }\n\
+        "struct H { id: integer }\noperator drop(self: H) { print(\"{self.id}\"); }\n\
          struct S { h: H }\nfn wrap(c: H) -> S { return S { h: c }; }\n\
          fn main() { s = wrap(H { id: 1 }); print(\"{s.h.id}\"); }",
     ),
@@ -116,7 +116,7 @@ const CODES: &[(&str, &str)] = &[
     // new structure releases.  On by default, as `copy-of-droppable` is.
     (
         "read-after-move",
-        "struct H { id: integer }\nfn OpDrop(self: H) { print(\"{self.id}\"); }\n\
+        "struct H { id: integer }\noperator drop(self: H) { print(\"{self.id}\"); }\n\
          struct Hold { h: H }\n\
          fn main() { a = H { id: 1 }; k = Hold { h: a }; print(\"{a.id}{k.h.id}\"); }",
     ),
@@ -322,6 +322,24 @@ const CODES: &[(&str, &str)] = &[
          }",
     ),
     (
+        "long-routine",
+        // 101 lines from the `fn` line to the `}` that ends the body.
+        "fn main() {\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n}",
+    ),
+    ("stale-long-mark", "#long \"once a table\"\nfn main() { }"),
+    (
+        "loop-without-end",
+        "fn main() { s = 1; i = 0; while i < 3 { i += s; } }",
+    ),
+    (
+        "stale-loop-mark",
+        "fn main() { n = 0;\n#ends \"three rounds\"\nfor i in 0..3 { n += i; }\nprint(\"{n}\"); }",
+    ),
+    (
+        "dropped-result",
+        "fn f() -> integer { 3 }\nfn main() { f(); }",
+    ),
+    (
         "too-many-parameters",
         "fn f(a: integer, b: integer, c: integer, d: integer, e: integer, g: integer, h: integer, i: integer) -> integer { a+b+c+d+e+g+h+i }\n\
          fn main() { print(\"{f(1,2,3,4,5,6,7,8)}\"); }",
@@ -510,12 +528,25 @@ const CODES: &[(&str, &str)] = &[
         "shadowed-by-method",
         "fn main() { print(\"needs the same fn in a LIBRARY — in main this is the C95 error\"); }",
     ),
-    // C132 (@PLN182) — a program's `fn OpLt` is an ordinary function: said where it is
-    // written, naming the `operator` to write.
+    // `@FR-Op-Std` (C23-R6) — a program's `fn OpLt` is refused for its capitals, naming the
+    // `operator` to write.
     (
         "retired-operator-function",
         "value struct D { ms: integer }\nfn OpLt(self: D, other: D) -> boolean { self.ms < other.ms }\n\
-         fn main() { a = D { ms: 1 }; print(\"{OpLt(a, a)}\"); }",
+         fn main() { a = D { ms: 1 }; print(\"{a.ms}\"); }",
+    ),
+    // `@FR-Op-Hook` (C23-R1) — a hook in its old spelling is refused where it is written,
+    // naming the `operator` to write.
+    (
+        "hook-written-as-fn",
+        "struct H { n: integer }\nfn OpDrop(self: H) { print(\"d{self.n}\"); }\n\
+         fn main() { h = H { n: 1 }; print(\"{h.n}\"); }",
+    ),
+    // `@FR-I-Cursor` (C23-R9) — a cursor's step written as a call is refused, naming `c#next`.
+    (
+        "step-written-as-call",
+        "fn gen() -> iterator<integer> { yield 1; }\n\
+         fn main() { g = gen(); a = next(g); print(\"{a}\"); }",
     ),
     // `Disp-Ambiguous` — two definitions take the call and neither is more specific: an
     // integer converts into either `float` or `single` (loft#1925).
@@ -642,6 +673,14 @@ const FIX_BLOCKED: &[(&str, &str)] = &[];
 /// `Diagnostics::set_fix_edit` attaches the span once the default has an end.
 const EDIT_BLOCKED: &[(&str, &str)] = &[
     (
+        "stale-long-mark",
+        "the rewrite deletes the `#long` line, a span the definition does not keep: its markers are kept as what they say, not where",
+    ),
+    (
+        "stale-loop-mark",
+        "the rewrite deletes the marker's line above the loop, a span the loop does not keep: a loop marker is kept as what it says, not where",
+    ),
+    (
         "avoidable-copy",
         "the rewrite drops or moves a whole statement elsewhere in the body, which an edit at the notice's own span cannot spell",
     ),
@@ -733,7 +772,7 @@ fn compact_output(prog: &str) -> String {
         // elsewhere: it only fires on a loop bounded by another vector's `len`.
         .env("LOFT_LINT_STRICT_INDEX", "1")
         // @PLN163 P3's refusal is on by default.  It reaches only a program that copies a
-        // value owning a droppable, so the one other trigger declaring `OpDrop`
+        // value owning a droppable, so the one other trigger declaring `operator drop`
         // (`double-move`) is the one to watch: its warning is raised before this error, so both
         // still render.
         .env("LOFT_TIMEOUT", "60")

@@ -10,6 +10,7 @@ use gridmesh::*;
 
 // chunk_of partitions offset coords by `1 << shift` (shift 3 → 8/axis),
 // flooring correctly across the origin (negative coords).
+#test
 fn test_chunk_partition() {
   a = chunk_of(0, 0, 3);    assert(a.cx == 0 && a.cy == 0, "(0,0)->chunk(0,0)");
   b = chunk_of(8, 0, 3);    assert(b.cx == 1 && b.cy == 0, "(8,0)->chunk(1,0)");
@@ -21,6 +22,7 @@ fn test_chunk_partition() {
 // is populated via `cidx: build_index(...)` — a hash-returning call deep-
 // copied into the field, working since @P308 fixed the keyed-HASH
 // struct-field initialiser).
+#test
 fn test_field_new_builds_index() {
   xs: vector<integer> = [0, 1, 8, 0 - 1];
   ys: vector<integer> = [0, 0, 0, 0];
@@ -35,6 +37,7 @@ fn test_field_new_builds_index() {
 
 // Marking dedups by chunk; a border cell (within halo_k of a chunk edge)
 // marks the adjacent chunk too.
+#test
 fn test_mark_and_dedup() {
   xs: vector<integer> = [0];
   ys: vector<integer> = [0];
@@ -50,6 +53,7 @@ fn test_mark_and_dedup() {
 }
 
 // clear_dirty empties the wired-in index (OpClearKeyed); re-marking works.
+#test
 fn test_clear_and_remark() {
   xs: vector<integer> = [0];
   ys: vector<integer> = [0];
@@ -64,6 +68,7 @@ fn test_clear_and_remark() {
 }
 
 // field_add_cell appends a cell, indexes it, and marks its chunk dirty.
+#test
 fn test_add_cell() {
   xs: vector<integer> = [0];
   ys: vector<integer> = [0];
@@ -86,6 +91,7 @@ fn frc_has(v: vector<integer>, target: integer) -> boolean {
 // spatial index AND its chunk bucket and marks the chunk dirty, WITHOUT
 // compacting the coord arrays — so surviving cells keep their indices (C4 needs
 // stable cell_ix for the projector's per-cell bloom births).
+#test
 fn test_remove_cell() {
   // three cells, one per chunk (shift 3 → 8 cells/axis): ix 0,1,2.
   xs: vector<integer> = [0, 8, 16];
@@ -110,6 +116,7 @@ fn test_remove_cell() {
 }
 
 // A removed coord can be re-painted; it gets a FRESH index (identity not reused).
+#test
 fn test_remove_then_readd() {
   xs: vector<integer> = [0, 8];
   ys: vector<integer> = [0, 0];

@@ -10,6 +10,7 @@ use el;
 use el_ir;
 use el_types;
 use el_vars;
+use scope_fn;
 
 // `IntegerSpec::is_full_integer`: the one target nothing narrows to — no forced size, and either
 // full template's bounds (`signed32`, or the `wide` one ending at u32::MAX).
@@ -115,6 +116,7 @@ fn wrap32(x: integer) -> integer {
 // own shape proves — a constant its value, a local or a call its declared range, a narrow field
 // read its width, `+ - *` the interval arithmetic, `a & c` (c ≥ 0) `[0, c]`, `a % c` by `|c|`.
 // Null is "anything an integer holds".
+#long "inherited"
 pub fn int_range(e: el::El, vars: el_vars::Vars, code: ir::Node) -> Range? {
   c = const_int(e, code);
   if c != null {
@@ -286,8 +288,8 @@ pub fn plain_scalar(t: ir::TypeT) -> boolean {
   }
 }
 
-// `Parser::convert` for plain scalars: the same type as it is (`(C-Refl)`, the widths folded into
-// `(C-Int)`), a `Never` anywhere, and the first `OpConv` whose parameter and result are the pair
+// `Parser::convert` for plain scalars: the same type as it is (`@FR-C-Refl`, the widths folded into
+// `@FR-C-Int`), a `Never` anywhere, and the first `OpConv` whose parameter and result are the pair
 // (`Data::converts_with`).  A narrowing integer store is the author's to write as a cast (null
 // unless a constant provably fits); `explicit` is the `as` that does so.
 // `operators.rs`'s `int_literal`: an `i32` literal where the value fits, else an `i64` one.
@@ -770,6 +772,7 @@ fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, src: 
 
 fn ends_in_halt_call(e: el::El, n: ir::Node) -> boolean {
   cur = el_ir::unspan(n);
+  #ends "each round steps into the last operator of a block: the IR is a finite tree, so a call or another node returns"
   while true {
     match cur {
       NdBlock { block } => {
@@ -874,6 +877,7 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyRefVar { inner } => "&{source_type_name(e, inner)}",
     TyRewritten { inner } => source_type_name(e, inner),
     TyVector { inner, dep: _ } => "vector<{source_type_name(e, inner)}>",
+    TyTuple { elems } => "({[for x in elems { source_type_name(e, x) }].join(", ")})",
     TyIterator { step, keeps } => {
       ks: vector<text> = [];
       if (keeps & 1) != 0 { ks += ["#count"]; }
@@ -908,6 +912,10 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
       nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
       "trie<{nm}[{key}]>"
     }
+    TyRadix { n, names } => {
+      nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
+      "spatial<{nm}[{[for nr in names { nr.name }].join(", ")}]>"
+    }
     _ => "value"
   }
 }
@@ -925,6 +933,352 @@ fn is_nullable_slot(e: el::El, tp: ir::TypeT) -> boolean {
   }
 }
 
+// `@FR-N-Store` is reported where the program is the author's, outside the first pass, unless
+// `LOFT_NO_NULLFLOW` restores the model without it.
+fn nstore_asked(e: el::El, should: ir::TypeT) -> boolean {
+  !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == ""
+}
+
+// port: store_check.rs nstore_narrow — the width half of `@FR-N-Store`'s warn/error split: a
+// narrow integer slot spends its whole width on values and has no null to hold.
+pub fn nstore_narrow(tp: ir::TypeT) -> boolean {
+  match tp { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || (nsp.forced_size != 0 && nsp.forced_size < 8), _ => false }
+}
+
+// port: store_check.rs nstore_unwrap_report — `@FR-N-Store`'s `τ?` half: a nullable value
+// into a non-null slot warns (the store proceeds and the slot holds null), and into a narrow
+// integer width, which has no bit pattern left for null, is refused.  Answers whether it was.
+pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what: text, at: integer, consequence: text = "it becomes null there", cure_for: text = "") -> boolean {
+  if !nstore_asked(e, should) {
+    return false;
+  }
+  // `@FR-T-Absent`: an absent tuple is the tuple of absent members, so a target whose every
+  // member holds null takes it with nothing lost.
+  members = tuple_members(e, should);
+  if len(members) > 0 && len(members) == len(tuple_members(e, inner)) && len([for m in members if !is_nullable_slot(e, m) { 1 }]) == 0 {
+    return false;
+  }
+  narrow_target = nstore_narrow(should);
+  nm = source_type_name(e, inner);
+  dst_nm = source_type_name(e, should);
+  decl_clause = if !what.starts_with("parameter") && what != "the yielded value" && what != "the index" && !dst_nm.starts_with("(") {
+    "; or declare {what} `{dst_nm}?` (`?` takes the type's default — only when that default is the answer)"
+  } else {
+    ""
+  };
+  cure = if cure_for != "" { cure_for } else { "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`{decl_clause}" };
+  if narrow_target {
+    el::diag_error(e, at, "a nullable `{nm}?` cannot be stored into {what} of the non-null type `{dst_nm}` — {cure}");
+    return true;
+  }
+  el::diag_warn(e, "nullable-into-non-null", at, "a nullable `{nm}?` is stored into {what} of the non-null type `{dst_nm}` — {consequence}; {cure}");
+  false
+}
+
+// port: store_check.rs nstore_null_report — `@FR-N-Store`'s bare-`null` half: a full-width
+// scalar or a heap slot holds the null and warns; a narrow integer width is refused.
+pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer) -> boolean {
+  if !nstore_asked(e, should) {
+    return false;
+  }
+  nm = source_type_name(e, should);
+  narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
+  if narrow_int {
+    el::diag_error(e, at, "`null` cannot be stored into {what} of the non-null scalar type `{nm}` — declare it `{nm}?` to allow null");
+    return true;
+  }
+  is_heap = el_types::is_collection(should) || (should is TyReference) || (should is TyEnum);
+  kind = if is_heap { "" } else { "scalar " };
+  el::diag_warn(e, "null-into-non-null", at, "`null` is stored into {what} of the non-null {kind}type `{nm}` — the slot holds null; declare it `{nm}?` to make that explicit");
+  false
+}
+
+// The members of a tuple type — a stack tuple, or the `__tuple<…>` record a tuple result is
+// rewritten into — each read as `τ?` when the tuple itself may be absent (`@FR-T-Absent`).
+fn tuple_members(e: el::El, tp: ir::TypeT) -> vector<ir::TypeT> {
+  absent = tp is TyOptional;
+  members: vector<ir::TypeT> = match el_types::base(tp) {
+    TyTuple { elems } => elems,
+    TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).name.starts_with("__tuple<") { [for a in el::def(e, n).attributes { a.typedef[0] ?? ir::TyVoid }] } else { [] },
+    _ => []
+  };
+  if absent { [for m in members { if (m is TyOptional) { m } else { ir::TyOptional { inner: m } } }] } else { members }
+}
+
+// port: store_check.rs n_store_violation — `@FR-N-Store` for a store that does not reach
+// `convert_store`: a tuple member by member, a `τ?` value, a bare `null`.  Answers whether the
+// store was refused.
+pub fn n_store_violation(e: el::El, value_tp: ir::TypeT, target_tp: ir::TypeT, what: text, at: integer) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  vm = tuple_members(e, value_tp);
+  tm = tuple_members(e, target_tp);
+  if len(vm) > 0 && len(vm) == len(tm) {
+    hit = false;
+    for m in vm {
+      if n_store_violation(e, m, tm[m#index] ?? ir::TyVoid, "element {m#index} of {what}", at) {
+        hit = true;
+      }
+    }
+    return hit;
+  }
+  match value_tp {
+    TyOptional { inner } => nstore_unwrap_report(e, inner, target_tp, what, at),
+    TyNull => nstore_null_report(e, target_tp, what, at),
+    _ => false
+  }
+}
+
+// port: fields.rs reads_a_collection_element — the value is an element read out of a
+// collection, or a field read down from one.
+fn reads_a_collection_element(e: el::El, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetHash" || nm == "OpGetSorted" || nm == "OpGetIndex" || nm == "OpGetRadix" {
+        return true;
+      }
+      nm.starts_with("OpGet") && len(args) > 0 && reads_a_collection_element(e, args[0]!)
+    },
+    _ => false
+  }
+}
+
+fn is_a_lookup(e: el::El, code: ir::Node) -> boolean {
+  lookup_kind(e, el_ir::unspan(code)) >= 0
+}
+
+// port: store_check.rs lookup_kind — a place that may be missing: 1 for a keyed lookup
+// (`h[k]`, `OpGetRecord`) or a field read off one, 0 for an element by index, -1 for anything
+// else.
+fn lookup_kind(e: el::El, leaf: ir::Node) -> integer {
+  lookup = leaf;
+  going = true;
+  #ends "each round steps into an OpGet call's first argument: the IR is a finite tree, so a node that is no such call clears `going`"
+  while going {
+    going = false;
+    match lookup {
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if nm.starts_with("OpGet") && nm != "OpGetRecord" && len(args) > 0 {
+          lookup = el_ir::unspan(args[0]!);
+          going = true;
+        }
+      },
+      _ => {}
+    }
+  }
+  keyed = match lookup { NdCall { def_nr } => el::def(e, def_nr).name == "OpGetRecord", _ => false };
+  if !keyed && !reads_a_collection_element(e, leaf) {
+    return -1;
+  }
+  if keyed || calls_a_keyed_get(e, leaf) { 1 } else { 0 }
+}
+
+fn calls_a_keyed_get(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetHash" || nm == "OpGetSorted" || nm == "OpGetIndex" || nm == "OpGetRadix" {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if calls_a_keyed_get(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: store_check.rs may_declare_nullable — a slot the author can declare `τ?`.
+fn may_declare_nullable(what: text, nm: text) -> boolean {
+  !what.starts_with("parameter") && what != "the yielded value" && !nm.starts_with("(")
+}
+
+// port: store_check.rs null_cure — what to write instead of storing the `τ?` value `code`,
+// chosen by where its null comes from; "" for a value whose source this cannot tell.  `place`:
+// the value goes to a `&` parameter, which takes a place, so neither `!` nor `??` is named.
+pub fn null_cure(e: el::El, vars: el_vars::Vars, code: ir::Node, what: text, nm: text, place: boolean) -> text {
+  declare = if may_declare_nullable(what, nm) { ", or declare {what} `{nm}?`" } else { "" };
+  if has_null_arm(e, code) {
+    real = if declare == "" { "" } else { ", declare {what} `{nm}?`" };
+    return "a branch here answers `null`: if that is a real answer{real}; if it cannot happen, make that branch halt (`panic(…)`)";
+  }
+  leaf_cure(e, vars, code, declare, place)
+}
+
+// port: store_check.rs has_null_arm — a value position that answers `null`, bare or as the
+// null conversion a typed arm makes of it.
+fn has_null_arm(e: el::El, v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdNull => true,
+    NdCall { def_nr, args } => {
+      n = el::def(e, def_nr).name;
+      len(args) == 0 && n.starts_with("OpConv") && n.ends_with("FromNull")
+    },
+    NdIf { t, f } => has_null_arm(e, t) || has_null_arm(e, f),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      len(ops) > 0 && has_null_arm(e, ops[-1]!)
+    },
+    _ => false
+  }
+}
+
+// port: store_check.rs leaf_cure — the first value position of `code` (an `if`'s arms, a
+// block's tail) whose source can be told; an operator answers its first nullable operand's.
+fn leaf_cure(e: el::El, vars: el_vars::Vars, code: ir::Node, declare: text, place: boolean) -> text {
+  leaf = el_ir::unspan(code);
+  match leaf {
+    NdBlock { block } => {
+      ops = block[0].operators;
+      return if len(ops) == 0 { "" } else { leaf_cure(e, vars, ops[-1]!, declare, place) };
+    },
+    NdIf { t, f } => {
+      ta = leaf_cure(e, vars, t, declare, place);
+      return if ta != "" { ta } else { leaf_cure(e, vars, f, declare, place) };
+    },
+    _ => {}
+  }
+  lt = leaf_text(e, vars, leaf, declare, place);
+  if lt != "" {
+    return lt;
+  }
+  match leaf {
+    NdCall { def_nr, args } => {
+      if el::is_operator(el::def(e, def_nr)) {
+        for a in args {
+          // (Only an operand that CAN be null: a call answers null only where its declared
+          // result is `τ?`.)
+          skip = match el_ir::unspan(a) {
+            NdCall { def_nr: c } => !el::def(e, c).name.starts_with("Op") && !((el::def(e, c).returned[0] ?? ir::TyVoid) is TyOptional),
+            _ => false
+          };
+          if !skip {
+            r = leaf_cure(e, vars, a, declare, place);
+            if r != "" {
+              return r;
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  ""
+}
+
+// port: store_check.rs leaf_text — the cure for one value position that is not an `if` or a
+// block.
+fn leaf_text(e: el::El, vars: el_vars::Vars, leaf: ir::Node, declare: text, place: boolean) -> text {
+  lk = lookup_kind(e, leaf);
+  if lk >= 0 {
+    if lk == 1 {
+      miss = if place { "" } else { ", or give a value for it with `?? <value>`" };
+      return "a lookup by key can miss: handle the miss with `match` or a guard (`if x == null {{ … }}`){miss}";
+    }
+    unwrap = if place { "" } else { ", or write `!` after the read when the program guarantees the element" };
+    return "an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`){unwrap}";
+  }
+  // A local that is `τ?`, or a field read off one: the cure names the local, because a guard
+  // on it (`@FR-N-Guard`) is what makes it — and every field of it — `τ` after.
+  lv = nullable_local(vars, leaf);
+  if lv >= 0 {
+    return local_cure(e, vars, lv, leaf, declare);
+  }
+  match leaf {
+    NdCall { def_nr } => {
+      df = el::def(e, def_nr);
+      if df.def_type == el::DT_FUNCTION && !df.name.starts_with("Op") {
+        return "`{original_fn_name(df.name)}` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback{declare}";
+      }
+    },
+    _ => {}
+  }
+  ""
+}
+
+// `Definition::original_name`: the name the author wrote, without the `n_` key prefix or a
+// `@` instance suffix.
+fn original_fn_name(key: text) -> text {
+  if !key.starts_with("n_") {
+    return key;
+  }
+  at = key.find("@");
+  if at != null { key[2..at!] } else { key[2..] }
+}
+
+// The first `τ?` local `n` reads, in walk order; -1 for none.  (A `_`-named local is the
+// compiler's own.)
+fn nullable_local(vars: el_vars::Vars, n: ir::Node) -> integer {
+  match n {
+    NdVar { n: v } => {
+      if v >= 0 && v < len(vars.vars) && (el_vars::tp(vars, v) is TyOptional) && !el_vars::name_of(vars, v).starts_with("_") {
+        return v;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    r = nullable_local(vars, c);
+    if r >= 0 {
+      return r;
+    }
+  }
+  -1
+}
+
+// port: store_check.rs local_cure — where the local BECAME nullable is the place to change (its
+// declaration, the line that gave it a nullable value), else a guard here.
+fn local_cure(e: el::El, vars: el_vars::Vars, v: integer, leaf: ir::Node, declare: text) -> text {
+  name = el_vars::written_name_of(vars, v);
+  held = source_type_name(e, el_types::base(el_vars::tp(vars, v)));
+  field = match leaf {
+    NdVar { n: _ } => "",
+    NdCall { def_nr, args } => {
+      own = len(args) > 0 && match el_ir::unspan(args[0]!) { NdVar { n: x } => x == v, _ => false };
+      if el::def(e, def_nr).name.starts_with("OpGet") && own { ", and so is its field" } else { ", and so is what this computes from it" }
+    },
+    _ => ", and so is what this computes from it"
+  };
+  if vars.vars[v].argument {
+    return "`{name}` is a parameter declared `{held}?`{field}: test it first (`if {name} == null {{ … }}` makes it `{held}` after), or declare it `{held}` when every caller passes one";
+  }
+  from = el_vars::nullable_line(vars, v);
+  // (A local DECLARED `τ?` is nullable by its declaration, so the declaration is the place.)
+  if vars.annotated.contains(v) {
+    on = if from == 0 { "" } else { " on line {from}" };
+    return "`{name}` is declared `{held}?`{on}{field}: declare it `{held}` when it always holds one, or test `{name}` here (`if {name} == null {{ … }}` makes it `{held}` after)";
+  }
+  here = el::pos_at(e, if e.at >= 0 { e.at } else { 0 }).line;
+  if from != 0 && from != here {
+    return "`{name}` is `{held}?`{field} — line {from} gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `{name}` here (`if {name} == null {{ … }}` makes it `{held}` after){declare}";
+  }
+  "`{name}` is `{held}?`{field}: test it first (`if {name} == null {{ … }}` makes it `{held}` after), or write `{name}!` when it cannot be null here{declare}"
+}
+
+fn each_value_is_a_lookup(e: el::El, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdBlock { block } => {
+      ops = if len(block) > 0 { block[0]!.operators } else { [] };
+      len(ops) > 0 && each_value_is_a_lookup(e, ops[-1]!)
+    },
+    NdIf { t, f } => each_value_is_a_lookup(e, t) && each_value_is_a_lookup(e, f),
+    _ => is_a_lookup(e, code)
+  }
+}
+
+// port: store_check.rs returns_a_place_that_may_be_missing — `@FR-B-RefType-Return`, @C182:
+// a `-> &τ` body whose every value is a lookup returns a place that a miss leaves out, not a
+// `τ?` value, so `@FR-N-Store` does not ask it.
+pub fn returns_a_place_that_may_be_missing(e: el::El, code: ir::Node) -> boolean {
+  el::def(e, e.context).returned_ref && each_value_is_a_lookup(e, code)
+}
+
 fn nstore_place_what(e: el::El) -> text {
   if e.nstore_what != "" {
     return e.nstore_what;
@@ -934,10 +1288,14 @@ fn nstore_place_what(e: el::El) -> text {
     return "the slot";
   }
   ln = e.p.line[at] ?? 0;
+  if e.p.src[at] is KwReturn {
+    return "the return value";
+  }
   // Walk backwards on the same line from `at - 1` to identify call parameter, typed local, return, or assignment:
   paren_depth = 0;
   commas = 0;
   i = at - 1;
+  #decreases i
   while i >= 0 && (e.p.line[i] ?? -1) == ln {
     tk = e.p.src[i]!;
     if tk is RParen || tk is RBracket || tk is RBrace {
@@ -970,6 +1328,9 @@ fn nstore_place_what(e: el::El) -> text {
       commas += 1;
     } else if paren_depth == 0 && (tk is KwReturn) {
       return "the return value";
+    } else if paren_depth == 0 && (tk is Semi) {
+      // (The previous statement: nothing before it names this store's slot.)
+      break;
     } else if paren_depth == 0 && (tk is Colon) {
       if i > 0 {
         fnm = match e.p.src[i - 1]! { Ident { name } => name, _ => "" };
@@ -982,6 +1343,7 @@ fn nstore_place_what(e: el::El) -> text {
       j = i - 1;
       has_colon = false;
       loc_nm = "";
+      #decreases j
       while j >= 0 && (e.p.line[j] ?? -1) == ln {
         jt = e.p.src[j]!;
         if jt is Semi || jt is LBrace { break; }
@@ -1029,17 +1391,51 @@ fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node
   } else {
     src_nm
   };
-  el::diag_error(
-    e,
-    e.at,
-    "cannot implicitly narrow {src_desc} to {dst_nm} (may lose data) — cast explicitly with `as {dst_nm}` or `{dst_nm}?`"
-  );
+  el::diag_error(e, e.at, "cannot implicitly narrow {src_desc} to {dst_nm} (may lose data) — {narrowing_cures(e, code, should, dst_nm)}");
+}
+
+// `Parser::narrowing_cures`: the cures that compile where the narrowing is refused — a `??`
+// fallback at the root of the stored value, a nullable destination (not for a `yield` into a
+// dense `iterator<τ>`), a mask when one fits the range — never `as τ`, which this very
+// refusal's condition refuses too.
+fn narrowing_cures(e: el::El, code: ir::Node, dst_tp: ir::TypeT, dst: text) -> text {
+  out = if e.nstore_what == "the yielded value" {
+    "give it a fallback with `?? <value>`"
+  } else {
+    "give it a fallback with `?? <value>`, or make the destination `{dst}?` so a value that does not fit reads null"
+  };
+  match el_types::base(dst_tp) {
+    TyInteger { spec } => if spec.min <= 0 && spec.max >= 1 {
+      bits = 0;
+      while bits < 62 && (1 << (bits + 1)) <= spec.max + 1 {
+        bits += 1;
+      }
+      mask = (1 << bits) - 1;
+      wide = el_types::regime32(e) && mask > 2147483647;
+      out += ", or make the value provably fit with a mask (`& {mask}{if wide { "l" } else { "" }}`)";
+    },
+    _ => {}
+  }
+  // (A `??` that discharges an operand, not the root, cannot supply the store's fallback.)
+  root_ncc = match el_ir::unspan(code) { NdBlock { block: rb } => rb[0].name == "ncc", _ => false };
+  if !root_ncc {
+    match el_ir::unspan(code) {
+      NdCall { args } => {
+        if len([for a in args if match el_ir::unspan(a) { NdBlock { block: ab } => ab[0].name == "ncc", _ => false } { 1 }]) > 0 {
+          out += " — the `??` already here discharges a value INSIDE the expression, not the store, so it cannot supply the fallback; move it outside";
+        }
+      },
+      _ => {}
+    }
+  }
+  out
 }
 
 // `convert` at a store, with the nullable arms (`@FR-N-Intro`): a bare `null` into a nullable
 // slot is the base's null, a value into one converts to the base; a nullable value into a
 // non-null slot is the unwrap `@FR-N-Store` refuses (null).  Otherwise as `convert`, a text taken
 // as it is.
+#long "inherited"
 pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, quiet: boolean = false) -> ir::Node? {
   if !e.first_pass && src is TyNull && !(el_ir::unspan(code) is NdNull) {
     sb = el_types::base(should);
@@ -1094,16 +1490,8 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   }
   if src is TyNull {
     narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
-    if !quiet && !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == "" {
-      nm = source_type_name(e, should);
-      what = nstore_place_what(e);
-      if narrow_int {
-        el::diag_error(e, e.at, "`null` cannot be stored into {what} of the non-null scalar type `{nm}` — declare it `{nm}?` to allow null");
-      } else {
-        is_heap = el_types::is_collection(should) || (should is TyReference) || (should is TyEnum);
-        kind = if is_heap { "" } else { "scalar " };
-        el::diag_warn(e, "null-into-non-null", e.at, "`null` is stored into {what} of the non-null {kind}type `{nm}` — the slot holds null; declare it `{nm}?` to make that explicit");
-      }
+    if !quiet {
+      _ = nstore_null_report(e, should, nstore_place_what(e), e.at);
     }
     if !narrow_int && (sentinel_value(should) || plain_enum(should)) {
       return null_of(e, should);
@@ -1150,22 +1538,10 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   // program) and stored as its base.
   match src {
     TyOptional { inner } => {
-      narrow_target = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || (nsp.forced_size != 0 && nsp.forced_size < 8), _ => false };
-      if !quiet && !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == "" {
-        nm = source_type_name(e, inner);
-        dst_nm = source_type_name(e, should);
-        what = nstore_place_what(e);
-        decl_clause = if !what.starts_with("parameter") && what != "the yielded value" && what != "the index" && !dst_nm.starts_with("(") {
-          "; or declare {what} `{dst_nm}?` (`?` takes the type's default — only when that default is the answer)"
-        } else {
-          ""
-        };
-        cure = "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`{decl_clause}";
-        if narrow_target {
-          el::diag_error(e, e.at, "a nullable `{nm}?` cannot be stored into {what} of the non-null type `{dst_nm}` — {cure}");
-          return null;
-        }
-        el::diag_warn(e, "nullable-into-non-null", e.at, "a nullable `{nm}?` is stored into {what} of the non-null type `{dst_nm}` — it becomes null there; {cure}");
+      what_c = nstore_place_what(e);
+      cure_c = if quiet || e.first_pass { "" } else { null_cure(e, vars, code, what_c, source_type_name(e, inner), should is TyRefVar) };
+      if !quiet && nstore_unwrap_report(e, inner, should, what_c, e.at, cure_for: cure_c) {
+        return null;
       }
       return convert_store(e, vars, code, inner, should, quiet: true);
     },

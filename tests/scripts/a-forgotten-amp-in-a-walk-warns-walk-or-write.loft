@@ -35,6 +35,7 @@ fn sample() -> Tree {
 
 fn forgot(t: Tree, k: integer) -> boolean {
   fg_c = &t.left;
+  #ends "fg_c descends one level of the finite tree each round: a match returns, a null child ends it"
   while fg_c != null {
     if k == fg_c.k { return true; }
     if k < fg_c.k { fg_c = fg_c.left; } else { fg_c = &fg_c.right; }
@@ -43,12 +44,14 @@ fn forgot(t: Tree, k: integer) -> boolean {
 }
 fn unlink(t: Tree, k: integer) -> boolean {
   ul_c = &t.left;
+  #ends "ul_c descends one level of the finite tree each round until it holds k or reaches null"
   while ul_c != null && ul_c.k != k { if k < ul_c.k { ul_c = &ul_c.left; } else { ul_c = &ul_c.right; } }
   if ul_c == null { return false; }
   if ul_c.left == null { ul_c = ul_c.right; } else { ul_c = ul_c.left; }
   true
 }
 fn take_min(tm_s: &Tree?) -> integer {
+  #ends "tm_s descends the finite left spine to its last node"
   while tm_s.left != null { tm_s = &tm_s.left; }
   k = tm_s.k!;
   tm_s = tm_s.right;
@@ -56,14 +59,17 @@ fn take_min(tm_s: &Tree?) -> integer {
 }
 fn drop_negative(h: Node) {
   ls_c = &h.next;
+  #ends "each round removes one node of the finite chain, until a non-negative v or its end"
   while ls_c != null && ls_c.v < 0 { ls_c#remove; }
 }
 fn trim(t: Tree) {
   tr_c = &t.right;
+  #ends "tr_c walks the finite right spine until a k of 75 or more, or its end"
   while tr_c != null && tr_c.k < 75 { tr_c = tr_c.right; }
 }
 fn trim_cleared(t: Tree) {
   tc_c = &t.right;
+  #ends "tc_c walks the finite right spine until a k of 75 or more, or its end"
   while tc_c != null && tc_c.k < 75 { tc_c.left = null; tc_c = tc_c.right; }
 }
 fn one_step(t: Tree) -> integer {
@@ -74,11 +80,13 @@ fn one_step(t: Tree) -> integer {
 fn take_twice(t: Tree) {
   for _round in 0..2 {
     ol_c = &t.right;
+    #ends "ol_c descends the finite left spine to its last node"
     while ol_c.left != null { ol_c = &ol_c.left; }
     ol_c = ol_c.right;
   }
 }
 fn forgot_param(fp_s: &Tree?, k: integer) {
+  #ends "fp_s descends one level of the finite tree each round until it reaches null"
   while fp_s != null {
     if k < fp_s.k { fp_s = fp_s.left; } else { fp_s = &fp_s.right; }
   }

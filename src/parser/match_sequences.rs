@@ -1374,7 +1374,7 @@ impl Parser {
         let mut shared: Vec<(String, u16, Type)> = self.pattern_binds_pending[first_names..]
             .iter()
             .map(|(name, _)| {
-                let v = self.vars.var(name);
+                let v = self.vars.var(crate::variables::VarName::written(name));
                 (name.clone(), v, self.vars.tp(v).clone())
             })
             .collect();
@@ -1397,7 +1397,7 @@ impl Parser {
                 self.pattern_binds_pending.drain(start..).collect();
             let mut names_i: HashSet<String> = HashSet::new();
             for (name, before) in added {
-                let own = self.vars.var(&name);
+                let own = self.vars.var(crate::variables::VarName::written(&name));
                 names_i.insert(name.clone());
                 if let Some((_, slot, slot_tp)) = shared.iter().find(|(n, _, _)| *n == name) {
                     // Linked the way the enum arm links (`join_later_sub_pattern_captures`):

@@ -1188,7 +1188,7 @@ fn OpFormatStackText(pos: const u16, val: text, width: __word, dir: const i8, to
 fn OpAppendCharacter(pos: const u16, v1: character);
 fn OpConvIntFromCharacter(v1: character) -> i32;
 #rust"if @v1 == char::from(0) {{ i64::MIN }} else {{ i64::from(@v1 as u32) }}"
-#loft"if v1 == 0 {{ null }} else {{ v1 }}"
+#loft"if v1 <= 0 || v1 > 1114111 || (v1 >= 55296 && v1 <= 57343) {{ null }} else {{ v1 }}"
 // `compare` for text and character sits here, after the operators `<` reads for them.
 /// Where `self` stands against `other`, in the order `<` uses: by bytes, as `<` compares text.
 pub operator compare(self: text, other: text) -> Ordering {
@@ -1245,7 +1245,9 @@ fn OpConvEnumFromNull() -> enumerate;
 // A reference to a record, this can 'live' inside an array
 // Might this be a reference to a record field? As It might be a reference to a single value inside an array.
 // This allows a vector to be a reference to a field.
-type reference size(12);
+/// A reference to a stored record: `reference<T>` points at a `T` record, and assigning it
+/// re-points it.
+pub type reference size(12);
 fn OpDatabase(pos: const u16, db_tp: const u16);
 #cold
 // db_format: bit0 = pretty, bit1 = json
@@ -1540,8 +1542,10 @@ fn OpSetTextReplace(v1: reference, fld: const u16, val: text);
 /// Vectors are grown by appending with += and elements are accessed by index.
 /// A vector or struct passed to a function is passed by reference: the callee's appends and
 /// element writes reach the caller.  Binding one to a new local (`w = v`) copies it.
-type vector size(4);
-type sorted size(4);
+pub type vector size(4);
+/// A vector kept sorted on key fields: `sorted<T[field]>`, where a `-` before a field sorts
+/// on it descending.
+pub type sorted size(4);
 // All vectors are referenced by the field that points towards them.
 fn OpVarVector(pos: const u16) -> vector;
 #rust"s.get_var::<DbRef>(@pos)"
@@ -1842,19 +1846,12 @@ fn OpChildRec(field: reference, tp: const u16) -> reference[field];
 #rust"s.database.new_child_rec(&@field, @tp)"
 #loft"s.new_child_rec(field, tp)"
 #impure(parent_write)
-// `@FR-B-Copy`, `@FR-L-CapOne` — a fn-ref read out of a place and KEPT (`g = h.f`, a returned
-// `h.f`) is a copy of the closure record it names: a fresh store holding a copy of the `tp`
-// record at `src`, with every store an OWNED capture slot names cloned and every BORROWED one
-// shared.  The copy is its holder's to release, through the fn-ref's own cascade.  A null
-// `src` (a fn-ref with no closure) answers null.
-fn OpCopyClosure(src: reference, tp: const u16) -> reference;
-#cold
-#rust"s.database.copy_closure_record(&@src, @tp)"
-#loft"s.copy_closure(src, tp)"
 // Get a record from a structure. This operator also reads a dynamic key from stack (not shown here)
 fn OpGetRecord(data: reference, db_tp: const u16, no_keys: const u8) -> reference[data];
 // These types should eventually become unnecessary because of the unified internal database API
-type hash size(4);
+/// A collection of records found by key: `hash<T[field1, field2]>` looks a `T` up by the
+/// values of its key fields.
+pub type hash size(4);
 fn OpHashAdd(data: reference, rec: reference, tp: const u16);
 #impure(parent_write)
 fn OpHashRemove(data: reference, rec: reference, tp: const u16);
@@ -1923,7 +1920,9 @@ fn spatial_range(
   limit: integer
 ) -> reference;
 #impure(parent_write)
-type index size(4);
+/// A B-tree index of records on key fields: `index<T[field1, -field2]>`, walked in key order,
+/// ascending, or descending on a field with a `-`.
+pub type index size(4);
 
 // P192: hash<T[key]> bucket-array walk.  No const args needed —
 // the bucket array's size is read from the data record itself.
@@ -1986,12 +1985,17 @@ fn OpNeBool(v1: boolean, v2: boolean) -> boolean;
 #loft"v1 != v2"
 // --- Output and Diagnostics ---
 /// Panics with message if test is false. Use to verify invariants during development.
-/// In production mode (--production), logs an error instead of aborting.
+/// In production mode (--production), logs an error instead of aborting.  A shipped build
+/// (--ship) does not check it: one whose condition has no effect is gone there.
 /// The file and line are injected by the compiler; do not pass them manually.
 /// Safe to call from `par` workers: failures write to the log/stderr sink,
 /// which the host serialises across threads.
 pub fn assert(test: boolean, message: text, file: text, line: integer);
 #impure(host_io)
+/// A loop marker's check (`#decreases`, `#bound`): `assert` under another name, which the
+/// compiler writes and a program does not call.  It fails only when the loop that ran made no
+/// progress, so a cursor `match` may try a sub-rule holding one (`@FR-WF-Pure`, @C203).
+fn __loop_check(test: boolean, message: text, file: text, line: integer);
 /// Immediately terminates execution with message. Use for unrecoverable error states.
 /// In production mode (--production), logs a fatal entry and execution continues.
 /// The file and line are injected by the compiler; do not pass them manually.
@@ -2251,16 +2255,24 @@ fn OpFillKeyed(parent: reference, src: reference, tp: const u16, parent_tp: cons
 // do, and the copy is placed under them with its key fields set to them, so `c[k] = v`
 // reads back as `c[k]` whatever key `value` carried.
 fn OpSetKeyed(coll: reference, value: reference, tp: const u16, no_keys: const u8);
-type iterator;
+/// A sequence produced one value at a time: `iterator<T>` is what a function that `yield`s
+/// returns, and what a `for` loop walks.
+pub type iterator;
 // Forward-declared builtin collection type-keywords: reserved names whose full
 // implementation lands with the crawler/moros/dryopea library work.  Declaring
 // them (rather than leaving them as bare parser keywords) makes them real
 // `DefType::Type` definitions, so `struct radix` / `enum spatial` are cleanly
 // rejected as a name conflict instead of being silently swallowed (struct) or
 // panicking in `complete_definition` (enum/type).
-type radix;
-type spatial;
-type trie;
+/// A name kept for the standard library's keyed collections: a program cannot declare a type
+/// of this name.
+pub type radix;
+/// A collection of records keyed on one to three coordinate fields: `spatial<T[x, y]>` or
+/// `spatial<T[x, y, z]>`.
+pub type spatial;
+/// A collection keyed on one text field: `trie<T[field]>` finds a record by its exact key, or
+/// walks the records whose key starts with a prefix, in key order.
+pub type trie;
 // Number of elements in a spatial<T[x,y]> (radix / Morton tree).  Reads
 // the tree's cached length word (O(1)), mirroring `len` on a hash.  Declared
 // after `type spatial` so the parameter type resolves.
@@ -2405,32 +2417,23 @@ fn OpClearStackText(pos: const u16);
 // (`place = v else { … }`).  Compiler-generated; loft source never names it.
 fn get_store_lock(r: reference) -> boolean;
 #pure
-// Soft "don't free" marker for the fn-call deep-copy bracket.
-// Only suppresses `OpCopyRecord`'s `0x8000` source-free (and explicit
-// `delete`), so writes / claims from the callee stay legal — unlike
-// `set_store_lock`, which is the hard user-facing `d#lock` tripwire.
-// Compiler-emitted around every fn-call's ref-typed args; not written
-// directly from loft source.
+// No-ops, emitted by no compiler: declared so the native numbering the self-host port reads
+// stays put, and removed with the port's own call brackets.
 fn protect_store_frees(r: reference);
 #pure
 fn unprotect_store_frees(r: reference);
 #pure
-// Yield control back to the host frame loop.  Sets the interpreter's
-// `frame_yield` flag, which makes `state.execute_argv` return after
-// the current opcode.  The host then drives the next frame: in WASM
-// the browser's requestAnimationFrame, in native CLI the
-// `while frame_yield { state.resume() }` loop in `main.rs`, and in
-// tests the same loop in the wrap suite.  Use this from frame-driven
-// loft programs (animation, game loops) so they can be tested under
-// the interpreter without a graphics backend — the same flag that
-// `gl_swap_buffers` sets when running with real graphics.
-//
-// `#rust "()"` is the NATIVE meaning, and it is deliberate: a `--native` binary has no
-// interpreter state to resume and no host loop to return to, so a frame-driven program
-// simply runs straight through.  Explicitly spelled out because a void built-in with no
-// implementation is a hard error (loft#993).
-fn yield_frame();
+/// Ends the current frame and hands control back to the host's frame loop: in the browser
+/// the next animation frame, under the interpreter the loop that resumes the program.  A
+/// frame-driven program — an animation, a game loop — calls it once per frame, so it runs
+/// and is tested without a graphics backend; `gl_swap_buffers` ends a frame the same way.
+/// A `--native` build has no host loop to return to: there the call returns at once and the
+/// program runs straight through.
+pub fn yield_frame();
 #rust"()"
+// The empty `#rust` body is the native meaning, spelled out because a void built-in with no
+// implementation is a hard error (loft#993).
+
 // --- Parallel ---
 /// Internal: compiler-checked parallel map.
 /// The compiler rewrites `par(...)` clauses into calls to this function.

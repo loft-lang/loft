@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — the file whose definitions are named in two programs (p1, p2).
+pub struct Box { w: integer, tag: text }
+pub enum Shape { Dot, Circle { r: float }, Rect { w: float, h: float } }
+pub fn pair(a: integer) -> (integer, text) { (a + 1, "p{a}") }
+pub fn first<T>(v: vector<T>) -> T { v[0] }
+pub fn apply(v: vector<integer>, f: fn(integer) -> integer) -> integer {
+  t = 0;
+  for e in v { t += f(e); }
+  t
+}
+pub fn area(self: Shape) -> float {
+  match self { Dot => 0.0, Circle { r } => r * r * 3.0, Rect { w, h } => w * h }
+}
+pub fn run(a: integer) -> integer {
+  k = a * 2;
+  s = apply([1, 2, 3], |e| { e + k });
+  u = apply([4, 5], |e| { e * 2 });
+  p = pair(s);
+  b = Box { w: first([u, s]), tag: "x" };
+  names = [for i in 0..3 { "n{i}" }];
+  b.w + p.0 + len(first(names)) + round(area(Circle { r: 2.0 })) as integer
+}
+pub enum Other { Dot, Line { n: integer } }
+fn helper(a: integer) -> integer { a + 1 }
+pub fn xvec() -> vector<integer> { [helper(1)] }

@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The zttext library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `zttext_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use zttext;
+
+fn main() {
+  d = zttext::doc_from_text("hello world", 0);
+
+  // The content core.
+  println("ctl_insert|{zttext::materialise(zttext::insert_text(d, 5, ",", 0))}");
+  println("insert_past_end|{zttext::materialise(zttext::insert_text(d, 99, "!", 0))}");
+  println("insert_negative|{zttext::materialise(zttext::insert_text(d, -3, "!", 0))}");
+  zttext::insert_text(d, 0, "x", 0);
+  println("insert_result_dropped|{zttext::materialise(d)}");
+  println("ctl_delete|{zttext::materialise(zttext::delete_range(d, 0, 6))}");
+  println("delete_range_reversed|{zttext::materialise(zttext::delete_range(d, 6, 0))}");
+  println("delete_past_end|{zttext::materialise(zttext::delete_range(d, 6, 99))}");
+  println("ctl_range|{zttext::materialise_range(d, 0, 5)}");
+  println("range_reversed|[{zttext::materialise_range(d, 5, 0)}]");
+  println("range_past_end|[{zttext::materialise_range(d, 6, 99)}]");
+  println("ctl_set_style|{zttext::char_styles(zttext::set_style(d, 0, 2, 7))}");
+  println("set_style_reversed|{zttext::char_styles(zttext::set_style(d, 2, 0, 7))}");
+  word = zttext::word_at(d, 7);
+  println("ctl_word_at|{word.0} {word.1}");
+  beyond = zttext::word_at(d, 99);
+  println("word_at_past_end|{beyond.0} {beyond.1}");
+
+  // Layout and interaction.
+  bs = zttext::flow_layout(d, zttext::default_resolver, zttext::mono_measure, 6.0);
+  println("ctl_layout|{len(bs.boxes)} {zttext::boxset_height(bs)}");
+  println("ctl_box_at|{zttext::box_at(bs, 1.0, 0.5)}");
+  println("box_at_outside|{zttext::box_at(bs, -5.0, -5.0)}");
+  println("box_at_x_y_swapped|{zttext::box_at(bs, 1.5, 4.0)} {zttext::box_at(bs, 4.0, 1.5)}");
+  println("ctl_sel|{len(zttext::sel(bs, 0, 11))}");
+  println("sel_reversed|{len(zttext::sel(bs, 11, 0))}");
+  narrow = zttext::flow_layout(d, zttext::default_resolver, zttext::mono_measure, 0.0);
+  println("layout_width_zero|{len(narrow.boxes)}");
+  minus = zttext::flow_layout(d, zttext::default_resolver, zttext::mono_measure, -4.0);
+  println("layout_width_negative|{len(minus.boxes)}");
+  full = zttext::flow_layout_full(d, zttext::default_resolver, zttext::mono_measure, 6.0);
+  println("ctl_paginate|{len(zttext::paginate(full, 1.0))}");
+  println("paginate_height_zero|{len(zttext::paginate(full, 0.0))}");
+  println("paginate_height_negative|{len(zttext::paginate(full, -1.0))}");
+}

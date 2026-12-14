@@ -25,13 +25,16 @@ most of them — an unknown local draws no finding, so this too only drops findi
 - a call to an analysed function or method answers through its summary (`Summary`): fresh,
   an argument's store, a slot, a filled buffer, or one graph per alternative of a join; each
   argument's value is kept per graph while the call is evaluated, so an argument that is an
-  expression (a coalesce block) is followed too;
+  expression (a coalesce block) is followed too.  A node the answer mints is the store of the
+  graph that answers it: in the graph of another alternative (a `-> T?` callee's null, an
+  argument's store) it ends, since nothing was made on that path
+  (`LOFT_RECORDS_SHAPES_NO_ALT_MINT_END=1` keeps it in every graph);
 - a join bind (`OpBindOrCopy`, `Run::join_bound`) adopts the value's store where it is not
   the witness's, and copies it where it is;
 - a reassignment frees the store it displaces as its lowering does: before the value unless
   a witness names that store (`DisplacedFree::Pre`), or after it unless the value names it
   (`DisplacedFree::Stash`); a graph that cannot say keeps it.  A stashed free reaches a
-  parameter's store only as the records judge it (`@FR-F-ParamRebind`, `Run::stashed_free`):
+  parameter's store only as the records judge it (`@FR-F-ParamHeap`, `Run::stashed_free`):
   a visible by-value parameter the local named alone before the bind, rebound to a value that
   cannot be that store
   (`LOFT_RECORDS_SHAPES_NO_DISPLACED=1` frees nothing);
@@ -98,9 +101,7 @@ target (a store or null, never unknown or maybe freed), and found nothing at tha
 (`ShapeRun::vetoes`; `LOFT_RECORDS_NO_VETO=1` vetoes none).  A call that may write back
 through a `&` argument naming the local is no such evidence: the callee's release of the old
 store (a `&R?` written null) happens where the graphs do not look, so a finding about that
-local at that line is kept (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it; guard:
-`rules/calls/F-ParamRebind/a-plain-optional-parameter-handed-to-a-callee-that-writes-it-null-keeps-the-callers-record.loft`
-reads CAUGHT under `LOFT_NO_PARAM_HANDOFF_COPY`).  Guard:
+local at that line is kept (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it).  Guard:
 `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft`
 reads clean only with the veto.  The graphs also veto a records LEAK of a store of site `s` (`ShapeRun::vetoes_leak`;
 `LOFT_RECORDS_NO_LEAK_VETO=1` vetoes none): where they made stores of `s`, never let one go

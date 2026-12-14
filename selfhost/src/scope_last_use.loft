@@ -35,6 +35,7 @@ fn get(m: vector<integer>, v: integer) -> integer {
 }
 
 fn put(m: vector<integer>, v: integer, x: integer) {
+  #decreases v - len(m)
   while len(m) <= v {
     m += [-1];
   }
@@ -268,6 +269,7 @@ fn transitive_depers(f: ir::Function, st: integer) -> vector<integer> {
   n = scope_fn::count(f);
   reaches: vector<boolean> = [for _ in 0..n { false }];
   added = true;
+  #ends "a fixpoint: reaches only gains entries below n, and a round that adds none ends it"
   while added {
     added = false;
     for v in 0..n {
@@ -292,7 +294,7 @@ fn transitive_depers(f: ir::Function, st: integer) -> vector<integer> {
 // port: last_use.rs fn reclaim_safe — store `st` may be freed early, relocated, and lose its
 // scope-exit free.
 fn reclaim_safe(code: ir::Node, f: ir::Function, st: integer) -> boolean {
-  if !scope_fn::name(f, st).starts_with("__vdb") {
+  if !scope_fn::fn_label(f, st).starts_with("__vdb") {
     return false;
   }
   if scope_fn::is_skip_free(f, st) || scope_fn::is_captured(f, st) || scope_fn::tp(f, st) is TyRefVar {
@@ -321,7 +323,7 @@ fn reclaim_safe(code: ir::Node, f: ir::Function, st: integer) -> boolean {
     if scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || scope_fn::is_skip_free(f, v) || scope_fn::tp(f, v) is TyRefVar || scope_confinement::guard_escapes(code, v) {
       return false;
     }
-    if !scope_fn::name(f, v).starts_with("_") {
+    if !scope_fn::fn_label(f, v).starts_with("_") {
       user_locals += 1;
       if len(scope_fn::deps(f, v)) != 1 && !scope_confinement::confine_reassign_safe(code, v) {
         return false;
@@ -331,7 +333,7 @@ fn reclaim_safe(code: ir::Node, f: ir::Function, st: integer) -> boolean {
   if user_locals > 1 {
     return false;
   }
-  holders: vector<integer> = [for v in depers if !scope_fn::name(f, v).starts_with("_") { v }];
+  holders: vector<integer> = [for v in depers if !scope_fn::fn_label(f, v).starts_with("_") { v }];
   holders += [st];
   !holder_retained(code, holders)
 }
@@ -429,6 +431,7 @@ fn freed_var(op: ir::Node, fr: integer) -> integer {
 // port: last_use.rs fn lastuse_reclaim — each relocatable store's null-init moved in front of
 // its build, and each dead store freed before the next one is built (its scope-exit free
 // dropped).  Answers the rewritten body.
+#long "inherited"
 pub fn lastuse_reclaim(code: ir::Node, f: ir::Function, db: integer, gf: integer, fr: integer, drop_bearing: vector<integer>, if_distinct: integer) -> ir::Node {
   plan = reclaim_free_intent(code, f, db, gf, fr, drop_bearing);
   if len(plan.owning) == 0 {

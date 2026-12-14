@@ -71,7 +71,7 @@ fn kept_here(
         };
         let host_type = vars.tp(*h).base();
         matches!(dnr.unspan(), Value::FnRefDnr(_))
-            && matches!(host_type, Type::Reference(r, _) if data.def(*r).name().starts_with("__closure_"))
+            && matches!(host_type, Type::Reference(r, _) if data.def(*r).label().starts_with("__closure_"))
     };
     fn walk(
         node: &Value,

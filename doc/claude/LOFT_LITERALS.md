@@ -182,6 +182,17 @@ assert(add5(10) == 15, "the captured `n` survives the return");
   vectors take the unambiguous `xs += [elem]` push form).  Two closures that
   capture the same collection both mutate the one shared store (@PLN93 / #511).
 
+**Two closures over one value do not travel in one tuple.**  A tuple whose members
+include two closures that capture the same struct or collection is refused, whether
+the members are lambdas, fn locals or calls that answer a closure, and whether the
+tuple is returned or kept: a tuple's members are released one by one, so neither
+closure can be the one that frees the shared value (`@FR-L-CapTuple`).  Return one
+closure that takes a selector argument, or a struct that holds the value with plain
+methods.  Closures over different values, or over scalars (each closure keeps its own
+copy), are allowed.  Two closure fields of one struct follow the same rule
+(`@FR-L-CapFields`): `H { f: fn() { … v … }, g: fn() { … v … } }`, or the same two
+fields assigned one after the other, is refused; two separate structs over `v` are not.
+
 **Who frees a shared capture (#682).**  A struct-reference or collection capture
 travels as a DbRef, so exactly one owner must reclaim the store.  Which one depends
 on where the capture came from, and the language does the bookkeeping for you:
@@ -355,7 +366,7 @@ A format string normally joins everything into one `text`. When the type it is
 assigned to says so, it **builds that type instead** — and the type is told which
 bytes the author wrote and which came from a value.
 
-A type opts in by defining `lit` plus one `hole_…` method per value kind it
+A type opts in by defining `operator lit` plus one `operator hole_…` per value kind it
 accepts:
 
 <!-- from tests/reference/interpolation-values.loft -->
@@ -365,9 +376,9 @@ struct Query {
   const values: vector<text>,     // what was interpolated
 }
 
-fn lit(self: Query, s: text) { self.parts += [s] }        // author bytes
-fn hole_text(self: Query, v: text?) { self.values += [v ?? ""] }
-fn hole_int(self: Query, v: integer) { self.values += ["{v}"] }
+operator lit(self: Query, s: text) { self.parts += [s] }        // author bytes
+operator hole_text(self: Query, v: text?) { self.values += [v ?? ""] }
+operator hole_int(self: Query, v: integer) { self.values += ["{v}"] }
 ```
 
 Then a format string with that target type calls them, in source order:

@@ -3,5 +3,6 @@
 // @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
 // and a program cannot define a function under its name.
 // TODAY: error: `parallel_for` is a standard-library function, and its name is reserved for it
+// AFTER C23-R6: 2
 fn parallel_for(a: integer) -> integer { a + 1 }
 fn main() { println("{parallel_for(1)}"); }

@@ -12,6 +12,7 @@ fn get_value(self: const Score) -> integer { self.value }
 
 fn make_scores() -> Scores { Scores { items: [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }] } }
 
+#test
 fn test_both_worker_forms_deliver_in_order() {
     q = make_scores();   // vector of Score
 

@@ -48,7 +48,7 @@ fn check(nm: text, want: text) {
   assert(got == want, "{nm}: {got}");
 }
 
-fn OpDrop(self: Ch) { note("D{self.id}"); }
+operator drop(self: Ch) { note("D{self.id}"); }
 fn mk(id: integer) -> vector<Ch> { note("M{id}"); [Ch { id: id }] }
 fn grow(w: vector<Ch>, i: integer) -> vector<Ch> { id = i + 10 * len(w); note("M{id}"); [Ch { id: id }] }
 fn add(v: &vector<Ch>, id: integer) { v += [Ch { id: id }]; }
@@ -68,7 +68,7 @@ fn c8() { v = mk(1); add(v, 2); v = mk(3); note("R{len(v)}"); }
 fn c10(n: integer) { v = mk(1); for i in 0..n { v = grow(v, i); } note("R{v[0].id}"); }
 
 fn main() {
-  drain();
+  _ = drain();
   s1(); check("s1 straight line", "M1,R1,M2,D1,R1,D2");
   g8(); check("g8 store-back in a loop", "M1,M11,D1,R11,M12,D11,R12,M13,D12,R13,D13");
   z0(0); check("z0 a loop with no pass", "R1,D40");

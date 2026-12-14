@@ -4,6 +4,7 @@
 //
 // Standard-library native symbol table in `OpStaticCall` dispatch order (@PLN91, @PLN242 L3).
 
+#long "inherited"
 pub fn stdlib_names() -> vector<text> {
   [
     "n_assert",
@@ -196,6 +197,7 @@ pub fn stdlib_names() -> vector<text> {
     "t_9JsonValue_keys",
     "t_9JsonValue_fields",
     "t_9JsonValue_has_field",
+    "n___loop_check",
     "n_parallel_for",
     "n_parallel_for_light",
     "n_parallel_discard",

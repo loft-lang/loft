@@ -36,6 +36,7 @@ fn digits(t: text) -> vector<integer>? {
 }
 
 // p1: the decode shape — "1 2 3" is [1, 2, 3]; a '!' answers null
+#test
 fn test_the_decode_shape() {
   got = digits("1 2 3") ?? [];
   assert(len(got) == 3, "p1 len {len(got)}");
@@ -45,8 +46,10 @@ fn test_the_decode_shape() {
 }
 
 // p2: growth across many capacities — 0..10000, sum 49995000, last 9999
+#test
 fn test_growth_across_capacities() {
   v: vector<integer> = [];
+  #decreases 10000 - len(v)
   while len(v) < 10000 { v += [len(v)]; }
   s = 0;
   for x in v { s += x; }
@@ -57,6 +60,7 @@ fn test_growth_across_capacities() {
 
 // p3: two pushes of the path in one pass — i < 3 pushes i, else i and 10 × i:
 //     [0, 1, 2, 3, 30, 4, 40]
+#test
 fn test_two_pushes_in_one_pass() {
   v: vector<integer> = [];
   i = 0;
@@ -70,11 +74,13 @@ fn test_two_pushes_in_one_pass() {
 
 // p4: a nested loop pushing the same path — 3 × (marker 100 + j, then 0..3 up to the next
 //     multiple of five): 15
+#test
 fn test_a_nested_loop_pushes_the_same_path() {
   v: vector<integer> = [];
   j = 0;
   while j < 3 {
     v += [100 + j];
+    #decreases 5 - len(v) % 5
     while len(v) % 5 != 0 { v += [len(v) % 5 - 1]; }
     j += 1;
   }
@@ -84,6 +90,7 @@ fn test_a_nested_loop_pushes_the_same_path() {
 
 // p5: the path read inside the loop — each pass reads the length and the last element and
 //     pushes that element plus 2: [0, 2, 4, …, 200], 101 elements
+#test
 fn test_the_path_read_inside_the_loop() {
   v: vector<integer> = [0];
   for _ in 0..100 {
@@ -96,8 +103,10 @@ fn test_the_path_read_inside_the_loop() {
 }
 
 // p6: a break leaves the length written — pushes 0..6 then breaks at 7
+#test
 fn test_a_break() {
   v: vector<integer> = [];
+  #decreases 1000 - len(v)
   while len(v) < 1000 {
     if len(v) == 7 { break; }
     v += [len(v) * len(v)];
@@ -107,14 +116,19 @@ fn test_a_break() {
 }
 
 // p7: the narrower kinds — float, byte, boolean, character: 300 each
+#test
 fn test_the_narrower_kinds() {
   f: vector<float> = [];
+  #decreases 300 - len(f)
   while len(f) < 300 { f += [len(f) * 0.5]; }
   b: vector<u8> = [];
+  #decreases 300 - len(b)
   while len(b) < 300 { b += [len(b) & 255]; }
   o: vector<boolean> = [];
+  #decreases 300 - len(o)
   while len(o) < 300 { o += [len(o) % 3 == 0]; }
   c: vector<character> = [];
+  #decreases 300 - len(c)
   while len(c) < 300 { c += ['a']; }
   assert(len(f) == 300 && f[299] == 149.5, "p7 float");
   assert(len(b) == 300 && b[299] == 43, "p7 byte {b[299]}");
@@ -124,6 +138,7 @@ fn test_the_narrower_kinds() {
 
 // p8: two pushed paths of one record — each growth moves the other's memory, so the clause
 //     declines: a 0..499, b the doubles
+#test
 fn test_two_paths_of_one_record() {
   t = Two { a: [], b: [] };
   for i in 0..500 { t.a += [i]; t.b += [2 * i]; }
@@ -132,6 +147,7 @@ fn test_two_paths_of_one_record() {
 }
 
 // p9: a push beside a record mint into the same record — declined: 400 points and ids
+#test
 fn test_a_push_beside_a_mint() {
   s = Shapes { pts: [], ids: [] };
   for i in 0..400 {

@@ -142,7 +142,7 @@ fn issue_313_closure_field_invoked_cross_fn_invoker_first() {
     code!(
         "struct Counter { n: integer }
 struct K { cb: fn(text) }
-fn fire(k: K, p: text) { c = k.cb; c(p); }
+fn fire(k: K, p: text) { k.cb(p); }
 fn fire_direct(k: K, p: text) { k.cb(p); }
 fn run() -> integer {
     w = Counter { n: 0 };
@@ -234,8 +234,8 @@ fn run() -> integer {
 #[test]
 fn issue_1867_a_returned_struct_keeps_its_closure_capture() {
     // `@FR-L-Escape`, `@FR-L-CapOwn` — the struct's closure record is built in its own store
-    // and adopts `w`, so the capture outlives `make`'s frame: 8 and 9 through a fn-ref read
-    // out of the field, then 10 through the field itself.
+    // and adopts `w`, so the capture outlives `make`'s frame: 8, 9 and 10 through the field,
+    // called where it is read (`@FR-L-FieldCall`).
     code!(
         "struct Counter { n: integer }
 struct K { cb: fn() -> integer }
@@ -243,7 +243,7 @@ fn make() -> K {
     w = Counter { n: 7 };
     K { cb: fn() -> integer { w.n = w.n + 1; w.n } }
 }
-fn run() -> integer { k = make(); c = k.cb; c(); c() * 100 + k.cb() }"
+fn run() -> integer { k = make(); k.cb(); k.cb() * 100 + k.cb() }"
     )
     .expr("run()")
     .result(Value::Int(910));
@@ -280,7 +280,7 @@ fn issue_318_vector_of_closure_carrying_struct_rejected() {
     code!(
         "struct Counter { n: integer }
 struct K { cb: fn() }
-fn test_it() {
+fn hold_it() {
     w = Counter { n: 7 };
     v: vector<K> = [K { cb: fn() { w.n = w.n + 1; } }];
 }"
@@ -302,7 +302,7 @@ fn issue_318_local_closure_struct_passed_down_still_works() {
     code!(
         "struct Counter { n: integer }
 struct K { cb: fn(text) }
-fn fire(k: K, p: text) { c = k.cb; c(p); }
+fn fire(k: K, p: text) { k.cb(p); }
 fn run() -> integer {
     w = Counter { n: 0 };
     k = K { cb: fn(p: text) { w.n = w.n + 1; } };
@@ -424,7 +424,7 @@ pub operator next(self: Pairs) -> vector<integer>? {
 }
 fn run() -> text {
     st = \"\";
-    for b in Flip { n: 0, max: 4 } { st += \"{b},\"; }
+    #ends \"Flip runs out\" for b in Flip { n: 0, max: 4 } { st += \"{b},\"; }
     co = [for b in Flip { n: 0, max: 2 } { b }];
     fm = \"{for b in Flip { n: 0, max: 2 } { b }}\";
     pv = [for p in Pairs { n: 0, max: 3 } { len(p) + p[1] }];
@@ -522,7 +522,7 @@ fn run() -> integer {
     m.value = 20;
     cur: Node? = a;
     total = 0;
-    while cur != null {
+    #ends \"cur != null stops holding\" while cur != null {
         total = total + cur.value;
         cur = cur.next;
     }

@@ -24,7 +24,7 @@ use super::Parser;
 use super::work_buffer::{
     CallGraph, is_scalar_accessor, is_var, reaches, set_counts, var_mentions,
 };
-use crate::data::{Data, DefType, Deps, Type, Value, v_if, v_set};
+use crate::data::{Data, Deps, Type, Value, v_if, v_set};
 use crate::variables::Function;
 
 impl Parser {
@@ -174,10 +174,7 @@ impl Parser {
         let (x, callee) = (*x, *callee);
         let at = args.iter().position(|a| is_var(a, r)).unwrap_or(usize::MAX);
         let def = self.data.def(callee);
-        if def.def_type() != DefType::Function
-            || !def.rust().is_empty()
-            || !matches!(def.code().unspan(), Value::Block(_))
-        {
+        if !self.data.has_loft_body(callee) {
             return Err("its callee has no loft body");
         }
         if !def.attributes().get(at).is_some_and(|a| {
@@ -240,6 +237,7 @@ impl Parser {
             .add_attribute(&mut self.lexer, def_nr, &name, buf_tp);
         let attr = &mut self.data.definitions[def_nr as usize].attributes[attr_nr];
         attr.hidden = true;
+        attr.name_made = self.vars.made(buf);
         attr.work_buffer = true;
         self.vars.become_argument(buf);
         self.vars.retire_work_buffer_ref(buf);
@@ -307,7 +305,7 @@ pub(super) fn result_refs(def: &crate::data::Definition) -> Vec<u16> {
                 && !vars.is_argument(r)
                 && !vars.is_inline_ref(r)
                 && !vars.is_skip_free(r)
-                && vars.name(r).starts_with("__ref_")
+                && vars.label(r).starts_with("__ref_")
                 && !vars.tp(r).peel_optional().1
                 && matches!(vars.tp(r).base(), Type::Vector(_, deps) if deps.is_empty())
         })
@@ -319,17 +317,37 @@ pub(super) fn result_refs(def: &crate::data::Definition) -> Vec<u16> {
 /// calls itself?  `false` for everything this cannot see repeat (a function reached only
 /// through a function value, a `par` worker, an entry point): that keeps a buffer where the
 /// source puts it, which costs the mint it already pays.
+///
+/// In a per-file build (`Data::per_file`) the answer is the file's own, so two programs using
+/// one file give it one signature (`@PLN249` `Q11`).  A function another file can call —
+/// `pub`, or declared in a `#package` file — is taken to run again: its callers are out of
+/// view, and taking the loop they may have costs a buffer its caller holds until it returns,
+/// where missing it costs a mint per call.  A function only its own file can call has every
+/// caller in view, so a call from another file is no evidence and is not read, and it is
+/// decided exactly as the whole program decides it.
 pub(super) fn runs_again(data: &Data, calls: &CallGraph) -> Vec<bool> {
-    fn looped(v: &Value, in_loop: bool, out: &mut [bool]) {
-        if in_loop && let Value::Call(c, _) = v {
+    fn looped(data: &Data, from: u16, v: &Value, in_loop: bool, out: &mut [bool]) {
+        if in_loop
+            && let Value::Call(c, _) = v
+            && counts(data, from, *c)
+        {
             out[*c as usize] = true;
         }
         let inner = in_loop || matches!(v, Value::Loop(_));
-        v.for_each_child(&mut |c| looped(c, inner, out));
+        v.for_each_child(&mut |c| looped(data, from, c, inner, out));
+    }
+    // A call from source `from` of `c` is evidence for `c`: always in a whole-program build,
+    // and from `c`'s own file in a per-file one.
+    fn counts(data: &Data, from: u16, c: u32) -> bool {
+        !data.per_file || data.def(c).source == from
     }
     let mut again = vec![false; data.definitions.len()];
     for d in 0..data.definitions.len() as u32 {
-        looped(data.def(d).code(), false, &mut again);
+        let def = data.def(d);
+        if data.per_file && (def.pub_visible || data.source_shares_package(def.source)) {
+            again[d as usize] = true;
+        }
+        looped(data, def.source, def.code(), false, &mut again);
     }
     loop {
         let mut grew = false;
@@ -337,6 +355,9 @@ pub(super) fn runs_again(data: &Data, calls: &CallGraph) -> Vec<bool> {
             let callees = calls.of(d as u32);
             if again[d] || callees.contains(&(d as u32)) {
                 for &c in callees {
+                    if !counts(data, data.def(d as u32).source, c) {
+                        continue;
+                    }
                     if !again[c as usize] {
                         again[c as usize] = true;
                         grew = true;

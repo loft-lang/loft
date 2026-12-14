@@ -30,7 +30,7 @@ pub struct Ops {
 pub fn ops_of(b: ir::Bundle) -> Ops {
   drops: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && (d.name.ends_with("_OpDrop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) {
+    if d.def_type == 1 && (d.name.ends_with("_#drop") || d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept")) {
       drops += [d#index];
     }
   }
@@ -90,6 +90,7 @@ pub struct Uses {
 }
 
 fn grow(u: Uses, v: integer) {
+  #decreases v - len(u.last_use_pos)
   while len(u.last_use_pos) <= v {
     u.last_use_pos += [-1];
     u.other_max_pos += [-1];
@@ -156,6 +157,7 @@ fn is_hook_release(o: Ops, v: ir::Node) -> boolean {
 }
 
 // port: use_analysis.rs fn Uses::visit — `other` is `ctx == Ctx::Other`.
+#long "inherited"
 fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
   pos = u.pos;
   u.pos += 1;
@@ -362,7 +364,7 @@ fn caller_stores_stable(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Fun
   scope_value_struct::find_field_written_vars(b, code, fw);
   for v in 0..n {
     if scope_fn::is_argument(f, v) {
-      if !scope_fn::name(f, v).starts_with("__") && !scope_fn::has(hidden, v) && !is_scalar(scope_fn::tp(f, v)) && (written[v] ?? false) {
+      if !scope_fn::fn_label(f, v).starts_with("__") && !scope_fn::has(hidden, v) && !is_scalar(scope_fn::tp(f, v)) && (written[v] ?? false) {
         return false;
       }
     } else if (scope_fn::has(fw, v) || (handed[v] ?? false)) && reaches_argument(f, v, hidden) {
@@ -375,6 +377,7 @@ fn caller_stores_stable(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Fun
 fn reaches_argument(f: ir::Function, v: integer, hidden: vector<integer>) -> boolean {
   seen: vector<integer> = [];
   todo: vector<integer> = [for x in scope_fn::deps(f, v) { x }];
+  #ends "each variable is expanded once: seen holds it, and those at or past count(f) are skipped"
   while len(todo) > 0 {
     d = todo[len(todo) - 1];
     todo.remove(len(todo) - 1);
@@ -382,7 +385,7 @@ fn reaches_argument(f: ir::Function, v: integer, hidden: vector<integer>) -> boo
       continue;
     }
     seen += [d];
-    if scope_fn::is_argument(f, d) && !scope_fn::name(f, d).starts_with("__") && !scope_fn::has(hidden, d) {
+    if scope_fn::is_argument(f, d) && !scope_fn::fn_label(f, d).starts_with("__") && !scope_fn::has(hidden, d) {
       return true;
     }
     for x in scope_fn::deps(f, d) {
@@ -448,6 +451,7 @@ pub fn elision_plans(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir
     }
     reach: vector<integer> = [for x in borrowers { x }];
     i = 0;
+    #ends "a breadth-first walk: reach gains each e below n once, and i steps through reach"
     while i < len(reach) {
       bw = reach[i];
       for e in 0..n {

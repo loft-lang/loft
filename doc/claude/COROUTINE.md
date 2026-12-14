@@ -76,7 +76,7 @@ fn count_up(start: integer) -> iterator<integer> {
 
 The function body is **not** executed when the function is called. Instead, a
 suspended coroutine frame is allocated and returned as an `iterator<integer>`
-value. Execution begins on the first `next()` call or the first iteration of a
+value. Execution begins on the first step (`g#next`) or the first iteration of a
 consuming `for` loop.
 
 ### `yield` — produce one value and suspend
@@ -143,12 +143,14 @@ generator cannot remove a value it has already yielded
 
 ```loft
 gen = count_up(5);
-a = next(gen);    // 5 — gen is now suspended after the first yield
-b = next(gen);    // 6
+a = gen#next;     // 5 — gen is now suspended after the first yield
+b = gen#next;     // 6
 if exhausted(gen) { say("done"); }
 ```
 
-`next(gen)` returns null when the generator is exhausted. `exhausted(gen)`
+`gen#next` steps the generator held at a place (`gen#next`, `h.gen#next`,
+`v[i]#next`) and returns null when it is exhausted; `next(gen)` and `gen.next()` are refused,
+naming it. `exhausted(gen)`
 tests the frame's `status` field and returns true regardless of whether the
 generator ever yielded a null value (see
 [Known Limitations CL-1](#known-limitations)).
@@ -530,7 +532,7 @@ both the outer and the inner generator are simultaneously active (SC-CO-9).
 | Opcode | Operands | Emitted by | Purpose |
 |---|---|---|---|
 | `OpCoroutineCreate` | `d_nr: u32`, `args_size: u16` | call to `fn ... -> iterator<T>` | Allocate frame; serialise args; push DbRef |
-| `OpCoroutineNext` | `value_size: u16` | `next(gen)`, for-loop advance | Resume frame; push yielded value or null |
+| `OpCoroutineNext` | `value_size: u16` | `gen#next`, for-loop advance | Resume frame; push yielded value or null |
 | `OpYield` | `value_size: u16` | `yield expr` | Suspend; serialise frame; slide value to base; return to consumer |
 | `OpYieldFrom` | (none) | `yield from expr` | Drive sub-generator loop; forward each value via OpYield |
 | `OpCoroutineReturn` | `value_size: u16` | end of generator body (a source `return` is refused — (G-Return)) | Exhaust frame; push null; return to consumer |
@@ -801,7 +803,7 @@ stack. No extra allocation occurs on the resume path.
 
 | ID | Limitation | Workaround |
 |---|---|---|
-| CL-1 | `next()` returns null for both exhaustion and a yielded null value — indistinguishable | Use the `for` loop (which tracks exhaustion separately), or wrap `T` in a struct with an `is_null: boolean` field |
+| CL-1 | `g#next` returns null for both exhaustion and a yielded null value — indistinguishable | Use the `for` loop (which tracks exhaustion separately), or wrap `T` in a struct with an `is_null: boolean` field |
 | CL-2 | DbRef locals held across a yield dangle if the caller frees or reallocates the referenced record | Do not free records that a suspended generator still holds; advance the generator to exhaustion first |
 | CL-2b | A `text` value derived from a store record field (store-backed `Str`) that is live at a `yield` point will dangle if the consumer frees or reuses the backing store record before the next resume | Do not delete the backing record or free the store while the generator is suspended with a store-derived text local; CO1.3d will deep-copy these at yield time once implemented (P2-R3) |
 | CL-7 | A `text` value produced by `yield` is a zero-copy reference into the generator's frame (or into a `text_owned` buffer once CO1.3d lands); it is valid only for the current loop body iteration (or until the next `next()` call for explicit-advance code) | To keep the text beyond one iteration, copy it: `stored = "{value}"` or pass it to a function that calls `set_str` |

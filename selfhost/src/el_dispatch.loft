@@ -379,11 +379,38 @@ pub fn join_method_twin(e: el::El, name: text, d: integer) {
 // The receiver spelling a method key `t_<LEN><spelling>_<name>` carries.
 fn receiver_spelling(key: text) -> text {
   digits = 0;
+  #decreases len(key) - (digits + 2)
   while digits + 2 < len(key) && key[digits + 2] >= '0' && key[digits + 2] <= '9' {
     digits += 1;
   }
   n = key[2..2 + digits] as integer ?? 0;
   key[2 + digits..2 + digits + n]
+}
+
+// Does `set` carry a method of this source on the receiver `d` is declared on — the incumbent
+// `definition_key` carried into a library's set?
+fn carries_own_receiver(e: el::El, set: integer, d: integer) -> boolean {
+  vp = visible_params(e, d);
+  if len(vp) == 0 {
+    return false;
+  }
+  recv = identity(e, vp[0]!);
+  for a in el::def(e, set).attributes {
+    match el_types::base(a.typedef[0] ?? ir::TyVoid) {
+      TyRoutine { n: r } => {
+        // (A member this image holds no definition of yet — the legacy route's set comes from
+        // the compiler's image — is no definition of this source.)
+        if r != d && e.b.data.definitions[r] != null && el::def(e, r).source == e.source {
+          rp = visible_params(e, r);
+          if len(rp) > 0 && identity(e, rp[0]!) == recv {
+            return true;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  false
 }
 
 fn carries(e: el::El, set: integer, d: integer) -> boolean {
@@ -401,11 +428,20 @@ fn carries(e: el::El, set: integer, d: integer) -> boolean {
 pub fn join(e: el::El, name: text, d: integer) {
   set = own_set(e, name);
   dn = el::def(e, d).name;
+  // `Data::add_fn` joins an overload to `def_nr(name)`'s set: where a library holds it
+  // (`compare`, over `Release`'s two), `definition_key` carried this source's incumbent there and
+  // keyed the newcomer by its full spelling, so the newcomer joins that set too.
+  if set < 0 && dn.starts_with("t_") {
+    lib = el::def_nr(e, name);
+    if lib >= 0 && el::def(e, lib).def_type == el::DT_DYNAMIC && carries_own_receiver(e, lib, d) {
+      set = lib;
+    }
+  }
   if set >= 0 && (dn.starts_with("f_") || dn.starts_with("t_")) && !carries(e, set, d) {
     vp = visible_params(e, d);
     recv_id = if dn.starts_with("t_") && len(vp) > 0 { identity(e, vp[0]!) } else { "" };
     plain_recv_key = recv_id != "" && dn == "t_{len(recv_id)}{recv_id}_{name}";
-    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_"), _ => false } { 1 }]) > 0;
+    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => e.b.data.definitions[rn] != null && (el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_")), _ => false } { 1 }]) > 0;
     if plain_recv_key && !has_free_or_same_recv {
       return;
     }
@@ -782,6 +818,7 @@ pub fn original_name(key: text) -> text {
     }
     body = k[2..];
     digits = 0;
+    #decreases len(body) - digits
     while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
       digits += 1;
     }
@@ -807,7 +844,8 @@ pub fn original_name(key: text) -> text {
 // function of the name, else — from the first argument's type — the receiver's own method,
 // unless that receiver is shared by more than one member of the name's set.  -1 for none.
 pub fn free_call_hint(e: el::El, name: text, types: vector<ir::TypeT>) -> integer {
-  free = el::def_nr(e, "n_{name}");
+  // (`@FR-F-Std`: the name as the program wrote it.)
+  free = el::written_nr(e, "n_{name}");
   if free >= 0 {
     return free;
   }
@@ -838,7 +876,9 @@ pub fn method_hint(e: el::El, name: text, receiver: ir::TypeT, fallback: integer
 pub fn candidates(e: el::El, name: text, tp0: ir::TypeT) -> vector<integer> {
   fd = el::def_nr(e, "n_{name}");
   free: vector<integer> = if fd >= 0 { [fd] } else { [] };
-  if el_types::is_unknown(tp0) {
+  // (Only a bare stub answers nothing but the free function: a vector of one — a field whose
+  // element is declared below — still reaches the vector's methods, `len(h.items)`.)
+  if tp0 is TyUnknown {
     return free;
   }
   tp = match tp0 { TyRefVar { inner } => inner, _ => tp0 };
@@ -1017,7 +1057,7 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   param_nullable = link_nullable(param);
   a = peel_link(arg);
   p = peel_link(param);
-  // A `null` fits a `τ?` slot as it is, a dense one only by `(N-Store)`'s lossy step (never `&τ`).
+  // A `null` fits a `τ?` slot as it is, a dense one only by `@FR-N-Store`'s lossy step (never `&τ`).
   if a is TyNull {
     if param_is_ref {
       return -1;
@@ -1048,7 +1088,7 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
   } else {
     return -1;
   };
-  // The nullability step on top: `(N-Intro)` free, `(N-Store)` lossy.
+  // The nullability step on top: `@FR-N-Intro` free, `@FR-N-Store` lossy.
   step = if param_nullable && !arg_nullable { WIDENED } else if arg_nullable && !param_nullable { LOSSY } else { EXACT };
   if b == CONVERTED { b + step + CONVERSION } else { b + step }
 }
@@ -1260,6 +1300,7 @@ fn satisfies(e: el::El, d: integer, b: el_ex_object::Binding) -> boolean {
 }
 
 // port: bounds.rs satisfaction_failures
+#long "inherited"
 fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_tp: ir::TypeT, assoc: el_ex_object::Binding, checked_methods: &vector<text>) -> vector<text> {
   out: vector<text> = [];
   unoverridden: vector<integer> = [];
@@ -1315,7 +1356,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       out += ["missing {method}"];
       continue;
     }
-    // A variant's own type first, its enum's methods the fallback (`(G-Sat)`).
+    // A variant's own type first, its enum's methods the fallback (`@FR-G-Sat`).
     found = -1;
     if cdef.def_type == el::DT_ENUM_VALUE {
       found = el_ex_object::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
@@ -1837,8 +1878,19 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
         el_ex_base::display_type_name(e, t)
       }
     },
+    // port: data.rs `Type::render` (source) — `hash` and `spatial` carry no direction, so their
+    // keys are plain names.
+    TyHash { n: hn } => "hash<{el::def(e, hn).name}[{join(el_types::key_names(t), ", ")}]>",
+    TyRadix { n: rn } => "spatial<{el::def(e, rn).name}[{join(el_types::key_names(t), ", ")}]>",
     _ => el_ex_base::display_type_name(e, t)
   }
+}
+
+// `report_mixed_returns`' `shown`: a definition's signature and what it returns.
+fn returns_shown(e: el::El, name: text, d: integer) -> text {
+  rt = el::def(e, d).returned[0] ?? ir::TyVoid;
+  amp = if el::def(e, d).returned_ref && !(el_types::base(rt) is TyRefVar) { "&" } else { "" };
+  "{overload_signature(e, name, d)} -> {amp}{source_type_name(e, rt)}"
 }
 
 pub fn overload_signature(e: el::El, fn_name: text, r: integer) -> text {
@@ -1900,6 +1952,12 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
   args = routed(types);
   for t in args {
     if !(el_types::base(t) is TyNull) && identity(e, t) == "" {
+      // `Selection::NotDecidable` takes the name's ladder (`select_fn`): a vector of an element
+      // declared below reaches the vector's method.
+      ld = ladder(e, name, types);
+      if ld >= 0 {
+        return ld;
+      }
       // An argument typed `Unknown` is one already refused where it was read.
       if !e.first_pass && !el_types::is_unknown(t) {
         el::refuse(e, "a call of an overload set with an argument of this type: {el_ex_base::type_kind(t)}");
@@ -1929,6 +1987,15 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
     report_selection(e, set, name, types, minimal, only);
   }
   if one < 0 { -1 } else { one }
+}
+
+// port: data.rs select (`select_fn`) — the name's ladder, where the overload set cannot decide:
+// the one candidate of the routed first argument (a `null` first asks for the free function), or -1.
+pub fn ladder(e: el::El, name: text, types: vector<ir::TypeT>) -> integer {
+  r = routed(types);
+  t0 = if r[0]! is TyNull { ir::TyUnknown { n: 0 } } else { r[0]! };
+  cs = candidates(e, name, t0);
+  if len(cs) == 1 { cs[0]! } else { -1 }
 }
 
 // `select_overload_from`: the unique minimal member taking `args`; -1 for none, -2 for two.
@@ -2024,6 +2091,7 @@ fn variant_positions(e: el::El, set: integer, args: vector<ir::TypeT>, nullable:
 // returns the member `Disp-Select` picks for the tuple's types; the result type's null last.
 // Made once per spelling, on the second pass.  A tuple no member or two members take, members of
 // different result types, or a member with hidden parameters is refused by name.
+#long "inherited"
 fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::TypeT>, positions: vector<integer>, pos: ir::Position, fallback: integer = -1) -> integer {
   spelling = full_spelling(e, args);
   key = "n_{name}__dyn_{spelling}";
@@ -2101,7 +2169,12 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   for m in every {
     if identity(e, el::def(e, m).returned[0] ?? ir::TyVoid) != identity(e, ret)
       || el::def(e, m).returned_ref != ret_ref {
-      el::refuse(e, "a call decided by variant whose members answer different types");
+      // `report_mixed_returns`: the dispatcher is one function with one return type, so two
+      // definitions it chooses between that return different ones are the program's error.
+      if !e.first_pass {
+        call_s = join([for rt in args { source_type_name(e, rt) }], ", ");
+        el::diag_error(e, -1, "`{name}({call_s})` is decided by the runtime variant, but its definitions return different types — {returns_shown(e, name, leaves[0]!)} and {returns_shown(e, name, m)}; give them one return type, or call with a value held at the variant");
+      }
       return -1;
     }
     if el::def(e, m).returned_const {
@@ -2136,6 +2209,8 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   c = el::add_def(e, key, pos, el::DT_FUNCTION);
   for t in declared {
     at = el::attribute("d{t#index}", t);
+    // (Every parameter of a dynamic dispatcher is the compiler's, C23-R7.)
+    at.name_made = true;
     all_const = true;
     for m in every {
       if !(visible_attr(e, m, t#index) ?? el::attribute("", ir::TyVoid)).value_const {
@@ -2157,6 +2232,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   for h in hidden {
     fw = el::attribute("__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid);
     fw.value = h.value;
+    fw.name_made = true;
     e.b.data.definitions[c].attributes += [fw];
   }
   if ret_ref {
@@ -2181,13 +2257,13 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
   vars = el_vars::new_vars(key, pos.file);
   dv: vector<integer> = [];
   for t in declared {
-    v = el_vars::add_variable(vars, "d{t#index}", t);
+    v = el_vars::add_variable(vars, "d{t#index}", t, el_vars::Made);
     el_vars::become_argument(vars, v);
     dv += [v];
   }
   fwd: vector<integer> = [];
   for h in hidden {
-    v = el_vars::add_variable(vars, "__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid);
+    v = el_vars::add_variable(vars, "__fwd_{h#index}", h.typedef[0] ?? ir::TyVoid, el_vars::Made);
     el_vars::become_argument(vars, v);
     fwd += [v];
   }
@@ -2276,6 +2352,7 @@ fn one_implementation_per_variant(e: el::El, nrs: vector<integer>) -> vector<int
 // per implementation in order, then the result's typed null, which only an absent receiver
 // reaches (`@FR-M-Variant`).  Made at the end of the first pass, numbered after every source
 // definition.
+#long "inherited"
 fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   if en < 0 || len(nrs) == 0 {
     return;
@@ -2333,12 +2410,13 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   self_t = if raw_self_t is TyRefVar { ir::TyRefVar { inner: base_self_t } } else { base_self_t };
   args: vector<el_definitions::Argument> = [el_definitions::Argument { name: "self", typedef: self_t, constant: false, dflt: ir::NdNull }];
   for a in visible[..common] {
-    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull }];
+    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull, name_made: a.name_made }];
   }
   // (The arms write into the caller's buffers: the first implementation's hidden ones are the
   // dispatcher's own parameters, a text result's `___tret_N` added as any text function's is.)
+  // C23-R7 — the parameters from here on are the compiler's names.
   for a in hidden {
-    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull }];
+    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull, name_made: true }];
   }
   pos = el::pos_at(e, len(e.p.src) - 1);
   key = el_definitions::fn_key(e, name, args);
@@ -2372,7 +2450,7 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   vars = el_vars::new_vars(name, pos.file);
   av: vector<integer> = [];
   for a in args {
-    v = el_vars::add_variable(vars, a.name, a.typedef);
+    v = el_vars::add_variable(vars, a.name, a.typedef, el_vars::kind_of(a.name_made));
     el_vars::become_argument(vars, v);
     av += [v];
   }
@@ -2397,7 +2475,7 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   // (The between-passes return-buffer sweep finds the forwarded `__retbuf` and marks it hidden,
   // as a signature's own is.)
   for a in el::def(e, fd).attributes {
-    if a.name == "__retbuf" {
+    if a.name_made && a.name == "__retbuf" {
       e.b.data.definitions[fd].attributes[a#index].hidden = true;
     }
   }

@@ -181,6 +181,7 @@ fn admit(b: ir::Bundle, all: vector<ir::Node>, f: ir::Function) -> Site? {
     return null;
   }
   k = 2;
+  #decreases len(ops) - k
   while k < len(ops) {
     stop = false;
     match scope_fn::unspan(ops[k]!) {
@@ -277,6 +278,7 @@ fn apply_all(b: ir::Bundle, n: ir::Node, l: integer) -> ir::Node {
 fn applied(ops: vector<ir::Node>, l: integer) -> vector<ir::Node> {
   out = ops;
   at = 0;
+  #decreases len(out) - at
   while at < len(out) {
     if starts_run(out[at]!, l) {
       out = apply(out, at, l);
@@ -296,6 +298,7 @@ fn apply(ops: vector<ir::Node>, at: integer, l: integer) -> vector<ir::Node> {
     }
   }
   k = 2;
+  #decreases len(idx) - k
   while k < len(idx) && match scope_fn::unspan(ops[idx[k]]!) { NdCall { args } => is_var(args, 0, l), _ => false } {
     k += 1;
   }

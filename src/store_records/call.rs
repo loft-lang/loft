@@ -221,7 +221,13 @@ impl Run<'_> {
                         let v = Self::read(&st, x);
                         Self::hand_on_var(&mut st, Some(x), &v);
                     } else {
+                        let held = if name == "OpFreeRef" {
+                            Self::held_in_answer(&st, x)
+                        } else {
+                            Vec::new()
+                        };
                         self.end(&mut st, x, &name, true);
+                        self.end_held(&mut st, x, &held);
                     }
                 }
             }
@@ -259,6 +265,24 @@ impl Run<'_> {
                         .iter()
                         .all(|p| *p == Pt::Null || (!matches!(p, Pt::Unknown) && wp.contains(p)))
                     && xp.iter().any(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)));
+                // `@FR-O-Buffer` — a caller's store `x` may name and the witness never can: the
+                // guard is distinct on that path, so the free releases the caller's store under
+                // it (a lift filled in the caller's buffer, freed against a copy of the answer).
+                if guarded_rest_reports()
+                    && !wp.contains(&Pt::Unknown)
+                    && xp
+                        .iter()
+                        .any(|p| matches!(p, Pt::Param(_)) && !wp.contains(p))
+                {
+                    let nm = self.var_name(x);
+                    self.find(
+                        "wrong-end",
+                        u32::MAX,
+                        format!(
+                            "`{nm}` may be the caller's store, which its witness never names, and {name} releases it"
+                        ),
+                    );
+                }
                 if declines {
                     // Nothing ends: the caller's store stays the caller's.
                 } else if shared.is_empty() {
@@ -423,8 +447,8 @@ impl Run<'_> {
                         && p.contains(&Pt::Store(k))
                         && !is_link(r)
                         && (record || (keyed && self.keyed_remint_container(x, r)))
-                        && (!self.var_name(r).starts_with("__")
-                            || self.var_name(r).starts_with("___ret_join_"))
+                        && (!self.var_label(r).starts_with("__")
+                            || self.var_label(r).starts_with("___ret_join_"))
                     {
                         gone.push(r);
                     }
@@ -536,16 +560,36 @@ impl Run<'_> {
                 ),
             );
         }
+        // The cascade of the record a fn field's rewrite displaces (`___oldrec_N`, read in place
+        // from its host) releases a record the host does not hold: it is no drop of the host's
+        // store that a return of the host repeats.  `LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP=1`
+        // counts it as one.
+        let function = &self.data.def(self.d_nr).variables;
+        let displaced = v < function.count()
+            && function
+                .name(v)
+                .trim_start_matches('_')
+                .starts_with("oldrec")
+            && matches!(function.tp(v).base(), crate::data::Type::Reference(r, _)
+                if self.data.def(*r).label().starts_with("__closure_"))
+            && !crate::env_once!(
+                std::env::var_os("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP").is_some()
+            );
         for k in Self::stores_of(&Self::pts(st, v)) {
             if let Some(w) = unless {
                 st.dropped_unless.insert((k, w));
             } else {
                 st.dropped.insert(k);
-                st.dropped_must.insert(k);
+                if !displaced {
+                    st.dropped_must.insert(k);
+                }
             }
         }
         let function = &self.data.def(self.d_nr).variables;
-        let flag = function.var(&format!("__hoff_{}", function.name(v)));
+        let flag = function.var(crate::variables::VarName::made(&format!(
+            "__hoff_{}",
+            function.name(v)
+        )));
         if flag == u16::MAX || st.flags.get(&flag) != Some(&true) {
             return;
         }
@@ -596,7 +640,10 @@ impl Run<'_> {
         }
         // A value handed on (its hand-off flag may be true here) is freed bare: its lease went
         // with it to the structure that took it.
-        let flag = function.var(&format!("__hoff_{}", function.name(v)));
+        let flag = function.var(crate::variables::VarName::made(&format!(
+            "__hoff_{}",
+            function.name(v)
+        )));
         if flag != u16::MAX && st.flags.get(&flag) != Some(&false) {
             return;
         }
@@ -784,8 +831,12 @@ impl Run<'_> {
                 named.retain(|p| !matches!(p, Pt::Store(k) if self.borrowed_by(new, *k)));
             }
             let mut s = st;
+            // `old` may also be null on some path: a null fn-ref releases nothing, so standing it
+            // down there changes nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
+            let null_ok =
+                !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_NULL").is_some());
             let one = matches!(Self::stores_of(&held)[..], [k]
-                if held.iter().all(|p| *p == Pt::Store(k))
+                if held.iter().all(|p| *p == Pt::Store(k) || (null_ok && *p == Pt::Null))
                     && named.iter().all(|p| *p == Pt::Store(k))
                     && !named.is_empty());
             // …or several, where both names must-hold each of them (a copy `k = h` of a
@@ -1074,14 +1125,6 @@ impl Run<'_> {
                     }
                 }
             }
-            "n_protect_store_frees" => self.protected.extend(Self::first_var(args, 0)),
-            "n_unprotect_store_frees" => {
-                if let Some(v) = Self::first_var(args, 0)
-                    && let Some(i) = self.protected.iter().rposition(|p| *p == v)
-                {
-                    self.protected.remove(i);
-                }
-            }
             _ => {}
         }
         // @C180 — a fn-ref's own operations (its release, its cascade, its record read out)
@@ -1117,12 +1160,7 @@ impl Run<'_> {
             self.user_call_args(args, st)?
         } else if matches!(
             self.data.def(d).name(),
-            "OpEqRef"
-                | "OpNeRef"
-                | "OpStoreLive"
-                | "OpRefIsNull"
-                | "OpConvBoolFromRef"
-                | "OpFreeScratch"
+            "OpEqRef" | "OpNeRef" | "OpStoreLive" | "OpRefIsNull" | "OpConvBoolFromRef"
         ) || (d == self.ops.distinct && identity_test_no_use())
         {
             // A reference COMPARISON reads the two references, never the stores they name:
@@ -1130,9 +1168,10 @@ impl Run<'_> {
             // identity test (`OpDistinctStore`, `a.store_nr != b.store_nr`) too.  So are the
             // tests of a reference itself — null, naming a record — and the liveness test
             // (`@FR-L-CapOwn`'s guard), which exists to be asked of a store that may be freed.
-            // So is a walk's snapshot release: the runtime declines it once its store is gone
-            // (`Stores::free_iteration_scratch`), as a `return` out of the walk frees the
-            // collection first.
+            // A walk's snapshot release is NOT one of these: it reads the store the snapshot
+            // lives in, so the scope sweep releases it before the collection it walks
+            // (`get_free_vars`, `LOFT_NO_SCRATCH_FIRST`), and a release after that is a use
+            // after the store's end.
             let mut s = st;
             let mut vals = Vec::with_capacity(args.len());
             for a in args {
@@ -1140,6 +1179,7 @@ impl Run<'_> {
                 vals.push(value);
                 s = s2;
             }
+            self.stale_identity(&s, d, args);
             (s, vals)
         } else if d == self.ops.set_dbref && args.len() == 3 && !set_dbref_value_use() {
             // A reference WRITTEN into a slot is handed over, not read: the record (written)
@@ -1155,8 +1195,8 @@ impl Run<'_> {
         };
         // A copy that frees its source store (`COPY_FREE_SOURCE`, `OpSets::freed_source`):
         // the source's stores end here, except one the destination names, one a trailing
-        // operand holds (the keyed replace's guarded arguments, compared after the call), or
-        // one a bracket protects: the runtime declines each.  A source that is no variable (a
+        // or one a trailing operand holds (the keyed replace's guarded arguments, compared
+        // after the call): the runtime declines each.  A source that is no variable (a
         // join `if c { keep } else { mk() }`) frees what its value names.
         if let Some((src, dst)) = self.data.op_sets().freed_source(d, args) {
             let x = Self::first_var(args, src).or_else(|| args.get(src).and_then(Self::tail_var));
@@ -1167,20 +1207,18 @@ impl Run<'_> {
                 .map(|v| v.pts.clone())
                 .into_iter()
                 .chain(held())
-                .chain(self.protected.iter().map(|p| Self::pts(&s, *p)))
                 .flat_map(|pts| Self::stores_of(&pts))
                 .collect();
             let name = format!("{} (its source)", self.data.def(d).name());
             // A source that may be a PARAMETER's store — a call that answers its argument on
             // some path (`@FR-F-Ret`'s join) — is released on that path too: the source-free
-            // has no runtime guard but the bracket and the destination.  The caller still
+            // has no runtime guard but the destination and the trailing operands.  The caller still
             // owns that store.  `LOFT_RECORDS_NO_PARAM_SOURCE_FREE=1` leaves it unreported.
             let kept_params: BTreeSet<Pt> = vals
                 .get(dst)
                 .map(|v| v.pts.clone())
                 .into_iter()
                 .chain(held())
-                .chain(self.protected.iter().map(|p| Self::pts(&s, *p)))
                 .flat_map(|pts| {
                     pts.into_iter()
                         .filter(|p| matches!(p, Pt::Param(_) | Pt::Slot(..)))
@@ -1276,7 +1314,7 @@ impl Run<'_> {
                             && !self.fn_borrowed.get(&v).is_some_and(|b| b.contains(k))
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
-                                || !(super::decide::is_record_name(function.name(v))
+                                || !(super::decide::is_record_name(function.label(v))
                                     || matches!(
                                         function.tp(v).base(),
                                         crate::data::Type::RefVar(_)
@@ -1355,8 +1393,47 @@ impl Run<'_> {
                 });
             if let Some(merged) = merged {
                 for k in Self::stores_of(&Self::pts(&s, dst)) {
-                    s.slots.insert(k, merged.clone());
+                    // The stores a call's answer held (`held_by_answer`) stay with the
+                    // destination's store beside the copy's: a vector's store holds what each
+                    // element copied into it brought.
+                    let mut slots = merged.clone();
+                    if let Some(before) = s.slots.get(&k).and_then(|m| m.get(&super::HELD_SLOT)) {
+                        let held = slots.entry(super::HELD_SLOT).or_default();
+                        held.pts.extend(before.pts.iter().copied());
+                        held.corr.clear();
+                    }
+                    s.slots.insert(k, slots);
                     super::pairs::forget_store(&mut s, k);
+                }
+            }
+        }
+        // …and what a call's answer held for its callee (`held_by_answer`) moves with the copy to
+        // the destination's store, a field's or an element's host included, and the place an
+        // overwrite's block ends in (`{ <release the displaced closure>; g.h }`): the copy
+        // takes the record's captures over, and the source is freed bare.
+        let place = args.get(1).map(|a| match a.unspan() {
+            Value::Block(b) => b.operators.last().unwrap_or(a),
+            _ => a,
+        });
+        if d == ops.copy_record
+            && let (Some(src), Some(dst)) = (Self::first_var(args, 0), self.holder_root(place))
+        {
+            let held = Self::held_in_answer(&s, src);
+            if !held.is_empty() {
+                for k in Self::stores_of(&Self::pts(&s, src)) {
+                    if let Some(m) = s.slots.get_mut(&k) {
+                        m.remove(&super::HELD_SLOT);
+                    }
+                }
+                for k in Self::stores_of(&Self::pts(&s, dst)) {
+                    let into = s
+                        .slots
+                        .entry(k)
+                        .or_default()
+                        .entry(super::HELD_SLOT)
+                        .or_default();
+                    into.pts.extend(held.iter().map(|h| Pt::Store(*h)));
+                    into.corr.clear();
                 }
             }
         }
@@ -1449,7 +1526,15 @@ impl Run<'_> {
         if d == ops.set_dbref
             && let Some(value) = vals.get(2)
         {
+            let exit_hand = super::exit_slot_hand()
+                && Self::first_var(args, 0).is_none()
+                && self.owning_field_record_slot(args.first(), Self::const_offset(args.get(1)));
             match Self::first_var(args, 0) {
+                // `@FR-L-CapOwn` (loft#2889) — a store the frame hands, at its release, to the
+                // slot of the record its fn field holds: that record releases it.
+                None if exit_hand => {
+                    Self::hand_on_var(&mut s, Self::first_var(args, 2), value);
+                }
                 // A capture into a closure record that stays in this frame: the record holds
                 // the store for as long as it lives, and the frame still releases it.
                 Some(w) if self.is_closure_record(w) && !self.leaving.contains(&w) => {
@@ -1683,9 +1768,9 @@ impl Run<'_> {
                 },
             ));
         }
-        // loft#2831 — a closure the callee builds and answers (`Fresh`) is a store of its own,
-        // as a fn-ref copied out of a field is (`OpCopyClosure`): the holder releases it or
-        // hands it on, and a factory's answer that captured it reads it.  Without it the
+        // loft#2831 — a closure the callee builds and answers (`Fresh`) is a store of its own:
+        // the holder releases it or hands it on, and a factory's answer that captured it reads
+        // it.  Without it the
         // records saw no store a fn-ref local owns, so its release under a closure that still
         // read it was no read after the end.  `LOFT_RECORDS_NO_FN_FRESH=1` reads it as before.
         let fn_fresh = matches!(def.returned().base(), crate::data::Type::Function(..))
@@ -1694,6 +1779,14 @@ impl Run<'_> {
                 .fn_fresh_calls
                 .contains(&(std::ptr::from_ref(node) as usize))
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_FRESH").is_some());
+        // `@FR-L-CapOwn` — so is a tuple's closure member a callee built and answers (`t = q()`):
+        // the tuple local's mirror releases it (`tuple_fn_mirror`), and without one nothing does.
+        // `LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` reads such an answer as holding nothing.
+        let tuple_fn_fresh = matches!(def.returned().base(), crate::data::Type::Tuple(ms)
+                if ms.iter().any(|m| matches!(m.base(), crate::data::Type::Function(..))))
+            && matches!(self.summaries.get(&d), Some(Summary::Fresh))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_TUPLE_FN_FRESH").is_some());
+        let fn_fresh = fn_fresh || tuple_fn_fresh;
         if def.returned().heap_dep().is_none() && !fn_answer && !fn_fresh {
             if bodied {
                 self.call_write_backs(&mut s, d, args);
@@ -1727,7 +1820,7 @@ impl Run<'_> {
                 let relayed = Self::first_var(args, 0).filter(|&w| {
                     let frame = &self.data.def(self.d_nr).variables;
                     frame.is_argument(w)
-                        && (if frame.name(w) == "__closure" {
+                        && (if frame.label(w) == "__closure" {
                             !crate::env_once!(
                                 std::env::var_os("LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM").is_some()
                             )
@@ -1745,7 +1838,7 @@ impl Run<'_> {
                     // captures are relayed; another holder's slot names a record of its own.
                     let frame = &self.data.def(self.d_nr).variables;
                     let pt = match Self::const_offset(args.get(1)) {
-                        Some(off) if frame.name(w) != "__closure" => Pt::Slot(w, off),
+                        Some(off) if frame.label(w) != "__closure" => Pt::Slot(w, off),
                         _ => Pt::Param(w),
                     };
                     Val {
@@ -1770,21 +1863,15 @@ impl Run<'_> {
                 // The null reference, or a tagged out-of-line field slot (`@PLN219`): neither
                 // names an independent store of its own.
                 Val::null()
-            } else if def.name() == "OpCopyClosure"
-                || (def.name() == "OpCoroutineRetain"
-                    && self
-                        .retain_binds
-                        .contains(&(std::ptr::from_ref(node) as usize)))
+            } else if def.name() == "OpCoroutineRetain"
+                && self
+                    .retain_binds
+                    .contains(&(std::ptr::from_ref(node) as usize))
             {
-                // A fn-ref copied out of a field (`(L-CapKeep)`) or a generator handle retained
-                // for a binding (`(G-Hold)`, including inside a branch arm): a store / hold of
-                // its own, which the destination's holder frees or hands on.
-                let origin = if def.name() == "OpCopyClosure" {
-                    Origin::Copy
-                } else {
-                    Origin::Call(d)
-                };
-                let site = self.site(node, origin);
+                // A generator handle retained for a binding (`(G-Hold)`, including inside a
+                // branch arm): a hold of its own, which the destination's holder frees or hands
+                // on.
+                let site = self.site(node, Origin::Call(d));
                 let k = Self::fresh(&mut s, site);
                 Val {
                     pts: [Pt::Store(k)].into(),
@@ -2061,13 +2148,14 @@ impl Run<'_> {
                 }
             }
         };
+        self.held_by_answer(&mut s, node, d, &val);
         // A callee that fills a hidden buffer gives the store it answers new content, with a
         // lease of its own: a hook run on the value it held before settles nothing now.
         let function = &self.data.def(self.d_nr).variables;
         let buffers: BTreeSet<SKey> = args
             .iter()
             .filter_map(|a| match a.unspan() {
-                Value::Var(b) if function.name(*b).starts_with("__ref_") => Some(*b),
+                Value::Var(b) if function.label(*b).starts_with("__ref_") => Some(*b),
                 _ => None,
             })
             .flat_map(|b| Self::stores_of(&Self::pts(&s, b)))
@@ -2090,23 +2178,10 @@ impl Run<'_> {
     /// writes a borrowed value, is not followed: `w` keeps what it held, which can only keep a
     /// finding (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1` leaves every write-back unfollowed).
     pub(super) fn call_write_backs(&mut self, s: &mut State, d: u32, args: &[Value]) {
+        self.call_field_rewrites(s, d, args);
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CALL_WRITE_BACK").is_some()) {
             return;
         }
-        let kept_stores: BTreeSet<SKey> = self
-            .protected
-            .iter()
-            .flat_map(|p| Self::stores_of(&Self::pts(s, *p)))
-            .collect();
-        let kept_params: BTreeSet<Pt> = self
-            .protected
-            .iter()
-            .flat_map(|p| {
-                Self::pts(s, *p)
-                    .into_iter()
-                    .filter(|pt| matches!(pt, Pt::Param(_) | Pt::Slot(..)))
-            })
-            .collect();
         for (i, a) in args.iter().enumerate() {
             let Value::Call(op, cargs) = a.unspan() else {
                 continue;
@@ -2134,9 +2209,7 @@ impl Run<'_> {
             // is the join of the written one and the one that kept the old store (`join_arms`).
             let kept = matches!(write, WriteBack::Maybe | WriteBack::NullMaybe).then(|| s.clone());
             let w_pts = Self::pts(s, *w);
-            if w_pts
-                .iter()
-                .any(|p| matches!(p, Pt::Param(_)) && !kept_params.contains(p))
+            if w_pts.iter().any(|p| matches!(p, Pt::Param(_)))
                 && !crate::env_once!(
                     std::env::var_os("LOFT_RECORDS_NO_PARAM_WRITE_BACK_END").is_some()
                 )
@@ -2151,10 +2224,7 @@ impl Run<'_> {
                     ),
                 );
             }
-            let gone: BTreeSet<SKey> = Self::stores_of(&w_pts)
-                .into_iter()
-                .filter(|k| !kept_stores.contains(k))
-                .collect();
+            let gone: BTreeSet<SKey> = Self::stores_of(&w_pts).into_iter().collect();
             if !gone.is_empty() {
                 self.end_only(
                     s,
@@ -2178,6 +2248,94 @@ impl Run<'_> {
             if let Some(kept) = kept {
                 *s = join_arms(s, &kept);
             }
+        }
+    }
+
+    /// loft#2885, `@FR-L-CapOwn` at the call: a callee that writes a fn field of its struct
+    /// parameter `i` again ([`rewrites_fn_field`]) releases the record that field held by its
+    /// cascade.  A record this frame built in a field of the struct it passes there ends with
+    /// it, and so does every store that record took over: a later read of one is a read after
+    /// its end.  `LOFT_RECORDS_NO_FIELD_REWRITE_END=1` reads the call as ending nothing.
+    fn call_field_rewrites(&mut self, s: &mut State, d: u32, args: &[Value]) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FIELD_REWRITE_END").is_some()) {
+            return;
+        }
+        for (i, a) in args.iter().enumerate() {
+            let Some(h) = a.base_var() else {
+                continue;
+            };
+            if s.field_captures.is_empty() || !rewrites_fn_field(self.data, d, i, 0) {
+                continue;
+            }
+            let host = Self::stores_of(&Self::pts(s, h));
+            let built: Vec<u16> = s
+                .field_captures
+                .keys()
+                .copied()
+                .filter(|w| {
+                    Self::stores_of(&Self::pts(s, *w))
+                        .iter()
+                        .any(|k| host.contains(k))
+                })
+                .collect();
+            let count = self.data.def(self.d_nr).variables.count();
+            for w in built {
+                s.stale_records.insert(w);
+                self.end_slots(s, w, "its cascade");
+                // A store the record took over (`HANDED`, captured by it) is the frame's no
+                // longer, so `end_slots` passed it by; the cascade in the callee ends it under
+                // every variable here that still names it.
+                for k in s
+                    .field_captures
+                    .get(&w)
+                    .map(Self::stores_of)
+                    .unwrap_or_default()
+                {
+                    let info = info_of(s, k);
+                    if !info.has(HANDED) || !info.captured_by.contains(&w) {
+                        continue;
+                    }
+                    let mut next = info.clone();
+                    next.ended = (0..count)
+                        .filter(|v| Self::pts(s, *v).contains(&Pt::Store(k)))
+                        .collect();
+                    next.status = (info.status & !(HANDED | LIVE)) | ENDED;
+                    next.captured_by.remove(&w);
+                    let label = format!("the fn field rewrite in the call({})", self.var_name(w));
+                    self.sites[k.site as usize].ends.insert(label);
+                    s.stores.insert(k, next);
+                }
+                // The field holds the callee's record: this record's captures are ended above,
+                // and the host's own cascade does not reach them again.
+                s.field_captures.remove(&w);
+            }
+        }
+    }
+
+    /// loft#2889, `@FR-L-CapOwn` — an identity test (`OpEqRef`, `OpNeRef`) of a record local a
+    /// callee may have released by writing its fn field again: the callee's record can take the
+    /// released one's place, so the test answers "the frame's own" for a record the frame never
+    /// built, and what the callee's record captured is never released.
+    /// `LOFT_RECORDS_NO_STALE_IDENTITY=1` turns it off.
+    fn stale_identity(&mut self, s: &State, d: u32, args: &[Value]) {
+        if s.stale_records.is_empty()
+            || !matches!(self.data.def(d).name(), "OpEqRef" | "OpNeRef")
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STALE_IDENTITY").is_some())
+        {
+            return;
+        }
+        if let Some(w) = (0..args.len())
+            .filter_map(|i| Self::first_var(args, i))
+            .find(|w| s.stale_records.contains(w))
+        {
+            let name = self.var_name(w);
+            self.find(
+                "leak",
+                u32::MAX,
+                format!(
+                    "`{name}` is compared by identity after a call that writes its fn field again                      may have released its record: a record minted in its place matches it, and                      what that record captured is never released"
+                ),
+            );
         }
     }
 
@@ -2229,6 +2387,33 @@ impl Run<'_> {
 }
 
 /// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag` (`@PLN219`)?
+/// loft#2885 — does callee `d` write a fn field of its parameter `i` again, directly or through
+/// a call it passes the parameter to?  The write binds the record the field held as
+/// `___oldrec_N` before its cascade releases it (`emit_fn_field_set`).
+fn rewrites_fn_field(data: &Data, d: u32, i: usize, depth: u8) -> bool {
+    if depth > 6 || (d as usize) >= data.definitions.len() {
+        return false;
+    }
+    let def = data.def(d);
+    if i >= def.attributes.len() || def.is_operator() || data.is_drop_function(d) {
+        return false;
+    }
+    let vars = &def.variables;
+    let p = i as u16;
+    def.code.any_node(&mut |n| match n.unspan() {
+        Value::Set(x, rhs) => {
+            (*x as usize) < vars.count() as usize
+                && vars.name(*x).starts_with("___oldrec")
+                && rhs.base_var() == Some(p)
+        }
+        Value::Call(c, cargs) if *c != d && !data.def(*c).is_operator() => cargs
+            .iter()
+            .enumerate()
+            .any(|(j, a)| a.base_var() == Some(p) && rewrites_fn_field(data, *c, j, depth + 1)),
+        _ => false,
+    })
+}
+
 fn is_slot_cell(data: &Data, d_nr: u32, w: u16) -> bool {
     data.def(d_nr).code.any_node(&mut |n| {
         matches!(n.unspan(), Value::Set(v, rhs) if *v == w

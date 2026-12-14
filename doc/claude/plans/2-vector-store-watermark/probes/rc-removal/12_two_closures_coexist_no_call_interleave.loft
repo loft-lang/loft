@@ -1,5 +1,6 @@
 // Two closures coexist (both alive) but calls are NOT interleaved.
 fn make() -> fn() -> integer { n = 0; fn() -> integer { n = n + 1; n } }
+#test
 fn test_12() {
   f1 = make(); f2 = make();
   a = f1() + f1();   // f1 twice

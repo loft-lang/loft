@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// `x#break` from the inner loop ends the outer one.
+// EXPECT: 6 2
+fn main() { n = 0; last = 0; for x in 1..10 { for y in 1..4 { n += 1; if x * y >= 6 { last = x; x#break; } } } println("{n} {last}"); }

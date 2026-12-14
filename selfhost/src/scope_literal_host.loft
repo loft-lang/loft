@@ -200,6 +200,7 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
     return null;
   }
   i = at + 1;
+  #decreases len(list) - i
   while i < len(list) && scope_fn::unspan(list[i]!) is NdLine {
     i += 1;
   }
@@ -223,6 +224,7 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
   }
   mint = i;
   i += 1;
+  #decreases len(list) - i
   while i < len(list) {
     stop = true;
     match scope_fn::unspan(list[i]!) {
@@ -280,6 +282,7 @@ fn views_of(f: ir::Function, roots: vector<integer>) -> vector<integer> {
   reach: vector<integer> = [for r in roots { r }];
   views: vector<integer> = [];
   before = -1;
+  #ends "a fixpoint: reach and views gain variables of f not in reach yet, and a round that adds none ends it"
   while len(views) != before {
     before = len(views);
     for w in 0..scope_fn::count(f) {
@@ -583,7 +586,7 @@ fn ref_named_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integ
         }
       } else if !nm.starts_with("Op") && b.data.definitions[def_nr]!.def_type == 1 && len(args) >= 2 {
         buf = ir_pass_tree::var_of(args[-1]!);
-        if buf != null && buf! < scope_fn::count(f) && scope_fn::name(f, buf!).starts_with("__ref_") {
+        if buf != null && buf! < scope_fn::count(f) && scope_fn::fn_label(f, buf!).starts_with("__ref_") {
           for i in 0..len(args) - 1 {
             if ref_links_param(b, def_nr, i, 0) {
               add_home_chain(f, ref_value_home(b, f, args[i]!), out);
@@ -602,6 +605,7 @@ fn add_home_chain(f: ir::Function, home: integer, out: vector<integer>) {
   }
   seen = [home];
   i = 0;
+  #ends "a breadth-first walk: seen gains each variable below count(f) once, and i steps through seen"
   while i < len(seen) {
     cur = seen[i]!;
     if scope_fn::is_argument(f, cur) {
@@ -628,7 +632,7 @@ fn ref_value_home(b: ir::Bundle, f: ir::Function, val: ir::Node) -> integer {
       k = len(args) - 1;
       while k >= 0 {
         w = ir_pass_tree::var_of(args[k]!);
-        if w != null && w! < scope_fn::count(f) && scope_fn::name(f, w!).starts_with("__ref") {
+        if w != null && w! < scope_fn::count(f) && scope_fn::fn_label(f, w!).starts_with("__ref") {
           return w!;
         }
         k -= 1;
@@ -642,6 +646,7 @@ fn ref_value_home(b: ir::Bundle, f: ir::Function, val: ir::Node) -> integer {
 
 fn ref_walk_root(b: ir::Bundle, place: ir::Node) -> integer {
   cur = scope_fn::unspan(place);
+  #ends "cur steps into the last operator or the first argument each round; the IR is a finite tree"
   while true {
     match cur {
       NdVar { n: v } => { return v; },

@@ -30,12 +30,14 @@
 
 struct Rw1322 { k: integer, v: integer }
 
+#test
 fn test_a_default_arm_mint_answers_and_is_freed_once() {
   g = fn(q: vector<integer>?) -> vector<integer> { q ?? [7, 8] };
   none: vector<integer>? = null;
   assert(g(none)[1] == 8, "the default arm's value: got {g(none)[1]}");
 }
 
+#test
 fn test_the_borrow_arm_is_unmoved() {
   g = fn(q: vector<integer>?) -> vector<integer> { q ?? [7, 8] };
   some: vector<integer>? = [41, 42];
@@ -43,24 +45,28 @@ fn test_the_borrow_arm_is_unmoved() {
   assert(len(some ?? []) == 2, "the caller's collection: got {len(some ?? [])}");
 }
 
+#test
 fn test_an_empty_default_answers_empty() {
   g = fn(q: vector<integer>?) -> integer { len(q ?? []) };
   none: vector<integer>? = null;
   assert(g(none) == 0, "the empty default: got {g(none)}");
 }
 
+#test
 fn test_a_keyed_default_arm() {
   g = fn(q: hash<Rw1322[k]>?) -> integer { len(q ?? [Rw1322 { k: 1, v: 1 }]) };
   none: hash<Rw1322[k]>? = null;
   assert(g(none) == 1, "the keyed default: got {g(none)}");
 }
 
+#test
 fn test_a_nested_default_arm() {
   g = fn(q: vector<vector<integer>>?) -> integer { len(q ?? [[1, 2], [3, 4]]) };
   none: vector<vector<integer>>? = null;
   assert(g(none) == 2, "the nested default: got {g(none)}");
 }
 
+#test
 fn test_the_default_arm_at_the_store_ceiling() {
   // 70 000 > the 65 535-store table.  A redundant free is a no-op, so this cell is not about the
   // double free — it is what says the fix did not stop the double free by dropping the free that
@@ -72,6 +78,7 @@ fn test_the_default_arm_at_the_store_ceiling() {
   assert(s == 11200, "the mint arm at the ceiling: got {s}");
 }
 
+#test
 fn test_a_bound_default_arm_outside_a_closure() {
   none: vector<integer>? = null;
   r = none ?? [7, 8];

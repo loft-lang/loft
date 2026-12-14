@@ -30,6 +30,7 @@ use el;
 use el_definitions;
 use el_expressions;
 use el_ex_call;
+use el_loop_walk;
 use load;
 use el_buffers;
 use el_store_text;
@@ -37,6 +38,7 @@ use el_tret;
 use el_drop;
 use el_upgrade;
 use el_walk_position;
+use el_walk_replace;
 use el_refhome;
 use el_contract;
 use ir;
@@ -185,10 +187,12 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
   el::reset_uses(e);
   el_definitions::elab_file(e, tree ?? 0);
   el_definitions::finish_deferred_imports(e);
+  el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
+  el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
   el_refhome::check_stored_reference_homes(e);
   el_drop::synth_copy_cascades(e);
@@ -271,6 +275,7 @@ fn run_elab(files: vector<text>) {
   }
 }
 
+#long "inherited"
 fn main() {
   raw_a = arguments();
   a: vector<text> = [];
@@ -599,10 +604,12 @@ fn main() {
   el::reset_uses(e);
   el_definitions::elab_file(e, tree ?? 0);
   el_definitions::finish_deferred_imports(e);
+  el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
+  el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
   el_refhome::check_stored_reference_homes(e);
   el_refhome::check_later_fresh_binds(e);

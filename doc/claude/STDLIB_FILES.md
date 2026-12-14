@@ -92,7 +92,7 @@ and read it a field at a time (see [Binary Files](#binary-files)).  A non-UTF-8
 
 | Function | Description |
 |----------|-------------|
-| `write(self: File, v: text)` | Writes `v` as UTF-8 text at the file's position. The first write through a `File` replaces the file's content; later writes through the same `File` follow it. `#index`/`#next` then frame what was written, and a read through the same `File` continues from there (`tests/scripts/one-file-handle-reads-and-writes-and-a-short-read-is-null.loft`). |
+| `write(self: File, v: text)` | Writes `v` as UTF-8 text at the file's position. The first write through a `File` replaces the file's content; later writes through the same `File` follow it. `#offset`/`#after` then frame what was written, and a read through the same `File` continues from there (`tests/scripts/one-file-handle-reads-and-writes-and-a-short-read-is-null.loft`). |
 
 ### Binary Files
 
@@ -100,8 +100,8 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 
 | Function | Description |
 |----------|-------------|
-| `seek(self: File, pos: integer) -> boolean` | Moves the read/write position to `pos` bytes from the start — random access into a binary file. `false` (a no-op) for a directory, an absent file, a negative `pos`, or a file this process has not read from or written to yet (the OS handle opens on first I/O). Seeking PAST the end is allowed: a following write extends the file. Operator form: `f#next = pos`. |
-| `position(self: File) -> integer` | The byte offset the next read or write will land at — the read side of `seek`. Operator form: `f#next`. Distinct from `f#index`, which is where the LAST read *started*: after one `f#read as i32` on a fresh file, `position` is 4 and `f#index` is 0. **Null** for a file this process has not opened yet (0 is a real position, so it is not used to mean "no position"). |
+| `seek(self: File, pos: integer) -> boolean` | Moves the read/write position to `pos` bytes from the start — random access into a binary file. `false` (a no-op) for a directory, an absent file, a negative `pos`, or a file this process has not read from or written to yet (the OS handle opens on first I/O). Seeking PAST the end is allowed: a following write extends the file. Operator form: `f#after = pos`. |
+| `position(self: File) -> integer` | The byte offset the next read or write will land at — the read side of `seek`. Operator form: `f#after`. Distinct from `f#offset`, which is where the LAST read *started*: after one `f#read as i32` on a fresh file, `position` is 4 and `f#offset` is 0. **Null** for a file this process has not opened yet (0 is a real position, so it cannot also mean "no position"). |
 
 **Binary attribute operators on `f: File`:**
 
@@ -113,18 +113,18 @@ Binary mode must be activated before reading or writing raw data. Use `f#format 
 | `f#read(n) as T` | Legacy explicit form — reads exactly `n` bytes and interprets as `T`. **Null** when the file holds fewer than `n` bytes past the position, or when `n` is less than `T`'s storage width; the position does not move then. |
 | `f#read(n) as text` | Reads exactly `n` bytes (or fewer at EOF) as a UTF-8 string. The `(n)` is REQUIRED for text — variable-width types have no inferable count. |
 | `f#size` | The file size in bytes as `integer`, as it was when the handle was opened — a handle's own `+=` writes are not counted until the file is reopened (both backends; `tests/reference/skill-files.loft`). |
-| `f#index` | Returns the byte offset where the last read started (the `current` field). |
-| `f#next` | Returns the current byte position (after last read). |
-| `f#next = pos` | Seeks the file to `pos` (integer). Only works after the file has been opened by a prior read or write. |
+| `f#offset` | Returns the byte offset where the last read started (the `current` field). `f#index` is a loop's word, refused on a File that is not one. |
+| `f#after` | Returns the current byte position (after last read). `f#next` is refused, naming it. |
+| `f#after = pos` | Seeks the file to `pos` (integer). Only works after the file has been opened by a prior read or write. |
 | `f#exists` | Returns `true` if the file or directory exists (format ≠ `Format.NotExists`). |
 | `f#format` | Reads the `Format` enum value of `f`.  **Avoid on binary files** — accessing `.format` on a file with unrecognized magic panics in `src/database/io.rs:276`.  Use `exists(path)` instead for existence checks. |
 | `f#format = Format.X` | Sets the format of `f`. |
 
 **Notes:**
 - `f += "text"` writes raw UTF-8 bytes; supported for TextFile, LittleEndian, and BigEndian modes.
-- A `File` is one handle for reading and writing, whichever came first: a write after a read lands at the read's position (`f#next`), and a read after a write starts after what was written.
+- A `File` is one handle for reading and writing, whichever came first: a write after a read lands at the read's position (`f#after`), and a read after a write starts after what was written.
 - For new files (format=NotExists), `f += value` defaults to TextFile mode and creates the file.  An EXISTING file is opened without truncation, so `f += value` appends after its last byte; `delete(path)` or `f.set_file_size(0)` first to start over.
-- `f#next = pos` (and the `seek` method above) is a no-op if called before the first read or write — the OS file handle does not exist until first I/O. Always perform a read or write before seeking. `seek` returns `false` in that case; the operator form reports nothing, which is why the method is the better choice when the position matters.
+- `f#after = pos` (and the `seek` method above) is a no-op if called before the first read or write — the OS file handle does not exist until first I/O. Always perform a read or write before seeking. `seek` returns `false` in that case; the operator form reports nothing, which is why the method is the better choice when the position matters.
 
 #### Struct and vector binary round-trip (@PLN47 — shipped 2026-07-09)
 
@@ -212,7 +212,7 @@ validation, returning `Other` on refused paths and `NotFound` when the path is a
 | `is_symlink(path: text) -> boolean` | Returns `true` if the path is itself a symbolic link, whatever it points at — `is_dir`/`is_file` answer for the target, so a walk that must not follow links asks this first. `false` on a browser host. |
 | `list_dir(path: text) -> vector<text>?` | Entry names (base names, sorted) of a directory. **Null** when the path is missing or is not a readable directory; `[]` means the directory really is empty. Discharge with `?? []`. |
 | `read_bytes(path: text) -> vector<u8>?` | Reads the whole file as raw bytes. **Null** when the file is missing or unreadable; `[]` means the file really is empty. Binary-exact (round-trips with `write_bytes`). Discharge with `?? []`. |
-| `file_map(path: text) -> const vector<u8>?` | Maps the whole file READ-ONLY without copying it: the vector's bytes are the file's, mapped for as long as the vector lives. **Null** when missing or unreadable; `[]` for an empty file. Every read works as on any `vector<u8>`, and a slice is a view of the same bytes. The vector is `const`: a write to it or a slice, or passing it to a parameter that is not `const`, is refused when the program is compiled — copy first (`w = v`, a bind copies). |
+| `file_map(path: text) -> const vector<u8>?` | Maps the whole file READ-ONLY without copying it: the vector's bytes are the file's, mapped for as long as the vector lives. **Null** when missing or unreadable; `[]` for an empty file. Every read works as on any `vector<u8>`, and a slice is a view of the same bytes. The vector is `const`: a write to it or a slice, or passing it to a parameter that is not `const`, is refused when the program is compiled — copy first (`w = v`, a bind copies). The mapping trusts other programs not to change the file while the vector lives (@C197): a rewrite shows through the vector, and a read past the end of a file another program shortened ends the program with a bus error. For a file others may change, use `read_bytes`. |
 | `write_bytes(path: text, bytes: vector<u8>) -> boolean` | Writes raw bytes to a file, truncating existing content; `true` on success. |
 | `set_file_size(self: File, size: integer) -> FileResult` | Truncates or extends a file to exactly `size` bytes. |
 
@@ -237,10 +237,10 @@ records the layout they were written under.  `store_persist_copy` writes one and
 path = "{temp_dir()}/loft-reference-world.store";
 h: hash<Entry[key]> = [];
 h += Entry { key: 7, value: 700 };
-store_persist_copy(h, path);          // the image, rebuilt in key order
+_ = store_persist_copy(h, path);          // the image, rebuilt in key order
 
 back: hash<Entry[key]> = [];
-store_load(back, path);               // an empty collection of the same type
+_ = store_load(back, path);               // an empty collection of the same type
 ```
 
 To keep a file current, write it again when the state is worth saving: a write is one

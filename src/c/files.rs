@@ -224,6 +224,14 @@ impl Cx<'_> {
                     "    *loft_at(cx, s, r.rec, r.pos) = (uint8_t) (uint32_t) ((int64_t) d[0] - ({min}));"
                 );
             }
+            // A byte that names no variant reads as null (`Stores::write_data`).
+            Parts::Enum(values) => {
+                let _ = writeln!(
+                    out,
+                    "    *loft_at(cx, s, r.rec, r.pos) = d[0] <= {} ? d[0] : 0;",
+                    values.len()
+                );
+            }
             _ => out.push_str("    *loft_at(cx, s, r.rec, r.pos) = d[0];\n"),
         }
     }

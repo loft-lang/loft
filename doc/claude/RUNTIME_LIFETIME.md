@@ -36,9 +36,8 @@ way.
 4. **They hide bugs in the lifetime code.**  A wrong ownership decision in the compiler
    becomes invisible: the mechanism absorbs it at run time instead of surfacing it as a
    refused program, a failing test or a checker finding.  The defect stays, and only its
-   symptom moves.  The closure-copy share count is an example: it does not even make its
-   own case right (a callee that replaces the field while the caller holds a copy still
-   leaks one store), and nothing reported it.
+   symptom moves; a mechanism can even get its own case wrong with nothing reporting it
+   ([RUNTIME_LIFETIME-history.md](RUNTIME_LIFETIME-history.md) has one).
 5. **Each one invites the next.**  A mechanism that already exists is the easiest answer to
    the next lifetime bug, so it spreads one "just this case" at a time.  Its presence is a
    reason to remove it, not a pattern to follow.
@@ -49,6 +48,9 @@ A **decider** — code that, on each run, chooses whether or where a store is re
 A **check** does not: a detector that only reports a fault (`LOFT_STRICT_STORES`, `LOFT_POISON`,
 the `@FR-H-DropOnce` marks `OpDropEnter`/`OpDropLeave`, which run outside a production run and
 a shipped build) changes no release, and stays.
+**Teardown** does not either: when a fault jumps out of a test or a lazy driver call, every
+store that call made and did not free is released at the call's end, as a process exit releases
+everything.  It chooses no owner among holders, so it needs no § Allowed row (@C196).
 
 ## The register
 
@@ -56,19 +58,19 @@ a shipped build) changes no release, and stays.
 
 | Id | Mechanism | What it decides at run time | Where |
 |---|---|---|---|
-| M1 | The closure-copy share count | which of two closure records sharing a store frees it, when a fn-ref is copied out of a struct field and kept (`@FR-L-CapKeep`) | `src/database/closure_share.rs`, its twin in `src/c/loft_store.h`, `Stores::free_named` |
+| M1 | The closure-copy share count | — none: a closure read out of a struct field is called where it is read (`@FR-L-FieldCall`), so no copy is made and no store is shared; the row keeps it at zero | — |
 | M2 | Store identity test (`OpDistinctStore`) | whether two references name the same store, to skip or move a release: a fn-ref let go while another name holds the record (`@FR-L-CapKeep`), an owner witness (`@FR-O-Witness`), a stored `reference<T>` released only in its holder's store (`@FR-H-RefHome`), the capture take-over | `src/scopes/` (scan_set, get_free_vars, closure_keep, …), `src/capture_takeover.rs`, the cascades in `src/parser/definitions.rs`; its sibling `OpBindOrCopy`, the `@PLN85` join bind that adopts a call's fresh answer and copies one in the witness's store (`state/io.rs` `bind_or_copy`, counted as M2-J; the C writer's compare is in M2-w).  M2-J also counts the whole-value copy of a local, which uses the op with its source as its own witness for its null test and decides no lifetime |
 | M3 | Free unless a witness names it (`OpFreeRefIfDistinct`), and its siblings `OpReleaseRecIfDistinct` (a record released unless it is the answer) and the frees the writers synthesise with no IR node (the interpreter's `generate_set_inner`, `free_stashed`, `release_caller_hidden_arg`, `generate_call`, `set_var` in `src/state/codegen.rs`; the C writer's `link_rebind` in `src/c/body.rs`) | whether a call's result buffer was used by the callee or left as an orphan to free | `src/scopes/get_free_vars.rs`, `free_vars.rs`, `src/opt/`; C: `loft_free_var_distinct`, `loft_free_displaced`, `loft_release_rec_if_distinct` |
 | M4 | Store liveness test (`OpStoreLive`) | whether a store is still allocated before it is read, handed on or freed | `src/capture_takeover.rs`, `src/scopes/` (capture_adoption, owner_handover, drops, …) |
 | M5 | Shared fn-ref detach (`OpFnRefDetachShared`) | whether a rebind hands the same closure back, so the displaced value releases nothing | `src/scopes/closure_keep.rs` |
 | M6 | The capture take-over (`@C180`) | whether a closure kept past its argument's owner takes that store over, tested at each release of the owner | `src/capture_takeover.rs` |
 | M7 | Thread locals | — none in the tree; the row keeps it at zero | — |
-| M8 | Call-bracket free protection, a per-store count | whether a copy's source, a keyed write's source or a displaced store is freed while a `const` argument is protected | `n_protect_store_frees` (`src/native.rs`), `loft_protect` (`src/c/loft_rt.h`), `free_displaced`, the keyed writes |
+| M8 | Call-bracket free protection, a per-store count | — none: no store carries the count and no free reads it; each case is answered by the compiler (the `B-Ref-Source` refusal of a plain parameter's hand-off, the `B-Ref-Reshape` refusal).  The row keeps the floor at the two no-op natives the self-host port's native numbering still names | `protect_store_frees` / `unprotect_store_frees` (`default/01_code.loft`, `src/native.rs`) |
 | M9 | Generator argument holds, a count | a free deferred to the last of the caller's scope and the generator frame (`@FR-G-Arg-Rebind`) | `Store.frame_holds`, `hold_for_frame` (`src/database/allocation.rs`), `loft_hold_for_frame` |
 | M10 | Generator frame holds, a count | a generator frame and its heap locals freed by the last holder (`@FR-G-Hold`) | `OpCoroutineRetain`, `free_coroutine`, `loft_gen_free` |
 | M11 | Fn-ref return hand-up, a table and an allocation-serial test | which frame owns a store a call through a function value returned | `fnref_bufs`, `hand_up_returned` (`src/state/mod.rs`), `loft_fnref_*`, `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` (siblings of M3: a free unless the store is the one handed up, or the entry store) |
 | M12 | Liveness skips that mask a defect | a cascade or free skipped because another path already released the store | `drop_fn_ref` (`src/state/mod.rs`), `loft_drop_closure` (`src/c/fnval.rs`), `free_coroutine`'s locals — no pattern counts them: read the diff |
-| M13 | Allocator parking: four caches | park or pool a freed carrier instead of freeing it, by a table: the slice carriers (`loft_slice_take`/`give`), the fn-ref park (`loft_park_take`/`put`), the work-text park (`loft_wpark_take`/`put`), the text pool (`loft_tp_take`/`give`) | `src/c/loft_rt.h`, `src/c/loft_text.h` (C only) |
+| M13 | Allocator parking: five caches | park or pool a freed carrier instead of freeing it, by a table: the slice carriers (`loft_slice_take`/`give`), the fn-ref park (`loft_park_take`/`put`), the work-text park (`loft_wpark_take`/`put`), the text pool (`loft_tp_take`/`give`), the kept blocks (`loft_keep_take`/`give`) | `src/c/loft_rt.h`, `src/c/loft_text.h` (C only) |
 
 ### Watched — counted, not deciders
 
@@ -105,7 +107,6 @@ one is removed before its PR opens, and a stream that needs one adds the case to
 |---|---|---|---|
 | `src/capture_takeover.rs` (@C180) | M6, with its M2–M5 tests | whether a kept closure takes its owner's store at the owner's end | @PLN239 P5 S9 |
 | `src/scopes/args.rs` (`&` write-back, @PLN236 P2-R1) | M2 | whether a link handed to a `&` parameter still names its source's store | @PLN239 P4 |
-| `src/c/loft_keyed.h` (re-point over a linked tagged field) | M8 ×2 | whether the source is freed while a `const` argument protects its store | @PLN239 P4 |
 
 ## The PR phase
 
@@ -141,4 +142,4 @@ mechanisms did not grow.  So the audit reads the PR's diff for the thing itself:
 4. **Analyse one register row toward its removal**, and put it in a comment on the PR with
    the census table: the row's sites, the static rule that would replace it, and the probe that
    shows the rule holds.  The PR text itself describes only the PR's code
-   ([DEVELOPMENT.md § The PR cycle](DEVELOPMENT.md#the-pr-cycle), step 6).
+   ([DEVELOPMENT.md § Writing the PR text](DEVELOPMENT.md#writing-the-pr-text)).

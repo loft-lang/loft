@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: `{ radius }` after `is Circle` is the field-capture list, not the body — a block has to follow it. Write `is Circle { radius } { … }`, repeating the name if the body is just that value, or use `match`, which takes captures and IS an expression

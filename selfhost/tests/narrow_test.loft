@@ -19,6 +19,7 @@ fn slot(lo: integer, hi: integer, size: integer, nullable: boolean, width: integ
   "{s.kind} {s.min}"
 }
 
+#test
 fn test_a_narrow_slot_takes_the_kind_and_min_of_its_width_and_range() {
   assert(slot(0, 255, 1, false, 1, false) == "Byte 0", "u8");
   assert(slot(-128, 127, 1, false, 1, false) == "Byte -128", "i8");
@@ -35,6 +36,7 @@ fn test_a_narrow_slot_takes_the_kind_and_min_of_its_width_and_range() {
   assert(slot(0, 255, 1, false, 8, false) == "Int 0", "a wide slot");
 }
 
+#test
 fn test_a_local_takes_a_narrow_slot_only_below_eight_bytes() {
   assert(narrow::byte_width(spec(10, 20, 0), false) == 1, "11 codes fit a byte");
   assert(narrow::byte_width(spec(0, 255, 0), true) == 2, "257 codes need two");
@@ -47,6 +49,7 @@ fn test_a_local_takes_a_narrow_slot_only_below_eight_bytes() {
   assert(narrow::local_slot(ir::TyBoolean) == null, "not an integer");
 }
 
+#test
 fn test_a_kind_spells_its_code_and_its_link_operators() {
   codes = "";
   for k in ["Byte", "ByteNullable", "ShortRaw", "Short", "ShortFull", "Int4", "Int4Raw", "Int4Full", "Int"] {

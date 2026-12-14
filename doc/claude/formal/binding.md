@@ -37,7 +37,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   `B-Ref-Alias`), or for free when reading a struct-typed projection (`B-View`).
 - **binding-const** / **value-const** — the two `const` positions (@PLN40): `const`
   before the NAME freezes the *slot* (no re-bind, contents stay mutable); `const` before
-  the TYPE freezes the *value* (no through-write, whole-value rebind stays allowed). See
+  the TYPE freezes the *value* (no through-write; a field or a local is still rebound whole,
+  a parameter is never assigned, `F-ParamNoAssign`). See
   `Const-Bind` / `Const-Value` below — orthogonal to `&`/alias, not a replacement for it.
 
 ---
@@ -53,6 +54,26 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   (B-RefType-OfVar)  a variable or parameter HAS type `&τ` for its whole lifetime; the
                      reference-ness is a property of the VARIABLE (its type), fixed at
                      the binding — never a per-expression operation.
+  (B-Bound)          a variable's type is its value type AND how it is bound, and neither
+                     changes during a function.  A name is bound in one of four ways:
+                     · its OWN VALUE — a local, and a parameter, loop variable or pattern
+                       capture of a value type (a scalar, text, a tuple, a value struct);
+                     · SHARED — a parameter, loop variable or pattern capture of a record
+                       type (a struct, an enum with fields, a vector, a keyed collection):
+                       the name stands for the place it was handed;
+                     · a LINK, `&τ` — a `&` parameter, a local `r = &place`: the name
+                       stands for the place it names (B-RefType);
+                     · `const` — a `const` parameter: what it was handed, read only
+                       (Const-Value).
+                     So `=` on a name changes its binding only where the binding is a
+                     local's own: a link replaces the place it names (B-Ref-Write), and a
+                     parameter, a loop variable or a capture is never the target of `=`
+                     (calls.md F-ParamNoAssign, iteration.md I-LoopNoAssign, P-CapNoAssign)
+                     nor made a link whole (B-Ref-Source).  `⊕=` and a write to a part
+                     update what the name stands for, whatever the binding (operators.md
+                     Op-Compound).  How a name is bound belongs to the VARIABLE: an
+                     operator, a method and an assignment see the value type (operators.md
+                     Op-Left).  @C194
   (B-RefType-Return) a function, method, interface method, generic or `fn(…) -> &τ`
                      type may declare its return `&τ`: the call IS the place its body
                      returns, each parameter replaced by its argument — in every
@@ -62,7 +83,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                      return (across branches, `match` arms and early `return`s) lives
                      in ONE parameter's lifetime, and names a parameter (never a local,
                      a capture or a fresh value); returning places in two parameters is
-                     a compile-time error.  A plain bind `x = f(a)` binds as that place
+                     a compile-time error.  The place is a `&` parameter or a part of a
+                     shared one (B-Bound): a parameter of a value type is a copy in the
+                     callee's frame and roots no place, and a parameter that is not `&`,
+                     a loop variable and a capture are not returned whole (B-Ref-Source,
+                     naming the element `v[u#index]` for a loop variable).  A plain bind `x = f(a)` binds as that place
                      binds — a view for a record (B-View, materialised by B-Disturb
                      against the union of containers f's return sites reach) and a copy
                      for a scalar, text or owned-base vector (B-Copy) — while
@@ -110,6 +135,21 @@ parameters, and calling it stands for that place everywhere. There is no `&` ope
                      (`x = &v[i]!`, N-Present) is one: the bind links the lvalue, then
                      halts where it is absent, and the rest of the block reads `x`
                      present, as after a guard (N-Guard).
+  (B-Ref-Source)     a link is made of a local, of a part, or of a link — never of a
+                     parameter that is not `&`, a loop variable or a pattern capture,
+                     whole: not by a bind (`l = &p`, `l: &τ = p`), an argument to a `&`
+                     parameter (`set(p)`, a function value's included), a receiver
+                     `self: &τ` (`p.reset()`) or a `-> &τ` exit (`{ p }`).  A link is the
+                     name that replaces what it names, and these three are never replaced
+                     (calls.md F-ParamNoAssign, iteration.md I-LoopNoAssign,
+                     P-CapNoAssign).  So only a link that can replace is refused: a
+                     `&const τ` parameter or exit takes any of them, a `const` parameter
+                     is refused by its own rule (Const-Value), and a `&` into a
+                     `reference<τ>` field stores the record, which is no link of the
+                     binder (B-Ref-StoredRef).  A part of one (`&p.inner`, `&u.inner`) is
+                     a place of its own and links.  The program declares the parameter
+                     `&τ`, links the element itself (`&v[u#index]`), or links a copy with
+                     a name of its own (@C194; it supersedes @C188's copy at the hand-off).
   (B-Ref-AnnotationOnly)  ⚑ VITAL.  `&` occurs ONLY as a reference-type annotation — in a
                      type (`&τ`, including a parameter or `-> &τ` return signature) or at
                      the bind site that gives a variable that type.  A
@@ -188,7 +228,10 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   (`d = v`, `d = self.data`, a struct-enum `c = e`) AND a PROJECTION
                   (`c = o.inner`, `e = v[i]`, `e = v[i]?`, `e = h[k]`, `a = vv[0]`,
                   `c = o.inner.deep`, a place return `e = first(s)`, an arm of a value
-                  branch): the binding holds the source's value AT THE BIND.  Nothing
+                  branch, a tuple local's member `h = t.0` and a path through it
+                  `c = t.0.v`, a destructured member `(d, x) = t` — a member is a place
+                  inside its tuple as a field is inside its record, loft#2880): the binding
+                  holds the source's value AT THE BIND.  Nothing
                   written after it — through the binding, or into the source place by any
                   route — is seen by the other side.  This is [heap.md](heap.md) H-Copy
                   (`fv = e.items; fv[0]=99` leaves `e.items[0]`; `c = o.i; c.v = 9` leaves
@@ -315,6 +358,9 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   one, a link into its elements ends.  The literal and the call spelling answer alike: `w.a = f()`
                   leaves the old elements freed, so a view into them cannot survive one
                   spelling and not the other.
+                  FILLING an absent member or field (`if t.1 == null { t.1 = v }`, the
+                  write-back of `t.1 += [x]`) overwrites nothing: the old value owned
+                  nothing, so no place ends (`scopes::view_walk::absent_member_fills`).
                   ANY growth disturbs, not only one that provably crosses the capacity:
                   whether it reallocates is an allocator fact the author cannot see, and
                   a rule that answered differently on either side of it would give one
@@ -445,13 +491,15 @@ through the body writes or disturbs its place after binding it.  `a = w.inner` i
               from the step `cur = &cur.next` by one `&` and drops nothing a reader could see,
               so the removal is spelled `cur#remove` (iteration.md I-Remove, @C192).  On a
               tree the write stays, since it names which child takes the place.  A LOCAL of such a type
-              that a link names or a `&` parameter is handed is a field too: it lives as the
-              field of a head record of its own (@C183), so `cur = &head; cur = &cur.next`
-              re-points from field to field and writes nothing, and `head` reads every write
-              made through `cur`.  A struct-enum on a size cycle holds its own type out of
-              line as a struct does, and its local lives in a head record where a link that
-              names it is also re-pointed into a variant's child (`c = &x; while c is Neg
-              { c = &c.e }`); one that never steps keeps its frame slot.  A local that keeps
+              that a link names and re-points into a field, or that a `&` parameter is handed,
+              is a field too: it lives as the field of a head record of its own (@C183), so
+              `cur = &head; cur = &cur.next` re-points from field to field and writes nothing,
+              and `head` reads every write made through `cur`.  A struct-enum on a size cycle
+              holds its own type out of line as a struct does, and its local lives in a head
+              record where a link that names it is also re-pointed into a variant's child
+              (`c = &x; while c is Neg { c = &c.e }`).  A link that never steps keeps the
+              local's frame slot and reads the local's own type (B-Ref-Intro): `t = &a` of an
+              `a: τ` reads `τ`, as for any other type.  A local that keeps
               its frame slot (a parameter, a local copied whole or captured), and a holder's
               dense field stored in line, with a link bound to it at one `&` bind and to a
               field at another have no one kind of place: a whole write through such a link
@@ -506,7 +554,8 @@ source: [../plans/40-const-fields/const-model.md](../plans/40-const-fields/const
                           ("Cannot modify value-const field '…'; its value is
                           read-only") — but a WHOLE-VALUE rebind `t.v = other` is
                           ALLOWED (it re-points the slot; it does not touch the old
-                          value).  The read-only dual of B-Ref-Alias: where `&` opts
+                          value).  A value-const PARAMETER is not the target of `=`
+                          at all (calls.md F-ParamNoAssign).  The read-only dual of B-Ref-Alias: where `&` opts
                           a binding INTO write-through aliasing, `const` on the type
                           opts it OUT of every through-write.  "Every" includes a
                           write reached through a NULL DISCHARGE — `h.i?.x = …`
@@ -590,9 +639,12 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
                  so (B-Copy) does not reach it, and it aliases WITHOUT `&`, and carries the subject's borrow-dep (`Deps::frame1(subject)`) so both
                  backends agree on free.  A capture of the WHOLE subject at the arm root
                  (`whole: Rect { w, h }`, `other: _`) names the subject's own place and is a view
-                 on the same terms: a write through it reaches the subject.  A WHOLE write to a
-                 capture (`e = …`) rebinds it and leaves the subject, as iteration.md I-Item
-                 says of a loop variable (@C194).
+                 on the same terms: a write through it reaches the subject.
+  (P-CapNoAssign) a pattern capture — of every type, a capture of the whole subject included —
+                 is never the target of `=` in its arm: the program gives the new value a name
+                 of its own (`next = …`), or writes the subject's field the capture names.  `⊕=`
+                 and a write to a part stay (P-Cap-View; iteration.md I-LoopNoAssign says the
+                 same of a loop variable, @C194).
   (P-Cap-Fresh)  a `..rest` sub-slice and a repetition `(a)*` accumulator are FRESH vectors
                  (heap.md H-Alloc), INDEPENDENT of the subject (B-Copy / iteration.md I-Comp).
 ```
@@ -640,6 +692,43 @@ block's `}` (`(H-Drop)`), and the read answers the released value.  The store-re
 reports every use of a variable outside its scope as `store-out-of-scope`, on the closed
 program's IR (`src/scope_check.rs`, [STORE_RECORDS.md](../STORE_RECORDS.md) § The
 checks).
+
+### A name the program writes reaches only what the program bound
+
+```
+  (B-Name)       a function's variables are named in two namespaces: the program's, which
+                 holds every name the program writes (a local, a parameter, a loop
+                 variable, a pattern binding), and the compiler's, which holds the variables
+                 the compiler makes (a text work buffer, a return buffer, an element
+                 temporary).  A name the program writes binds and reads in the program's
+                 namespace only, whatever its spelling: a program's `__work_1` or `__ref_1`
+                 is its own local, and the compiler's buffer of that label stays the
+                 compiler's (C23-R7).  Nor does its spelling give it a meaning: a local or
+                 parameter named `_e`, `_elm_1` or `__ref_1` is bound, copied, captured and
+                 freed as one named `e`.  The one thing a leading `_` says is "unused on
+                 purpose": a local, loop variable or parameter so named draws no
+                 `never-read` (C23-R12).  The same holds one level up: the functions and
+                 types the compiler makes (a lambda, its closure record, a boxed
+                 capture's cell, a parameter default's function, a constant's twin) are
+                 the compiler's definitions, and a name the program writes never reaches
+                 one.  A program's own `fn __lambda_main_0` or `struct __cell_integer` is
+                 its own, beside the compiler's of that name (C23-R7).
+```
+
+**In words.** The compiler names what it makes, and those names are spelled like identifiers,
+so the namespace they live in is what keeps them apart, not their spelling.  Every question
+the compiler asks of a name — is this an element temporary, a return buffer, one of mine —
+reads the variable's label (`Function::label`, `Attribute::label`), which is empty for a name
+the program wrote.  A program may call a local anything an identifier allows, and it
+answers as it would under any other name.  The kind of a name lives in the compiler's types
+(`VarName`, `NameKind` in `src/variables/mod.rs`) and in the image (`NameNr::made`,
+`Attribute::name_made`, `Variable::made`), so a function read back from a cache keeps it.
+A definition carries its kind the same way (`Definition::made`, in the image): the index
+files a made definition under a key no written name can spell, `Data::def_nr` answers a
+written name and `Data::made_nr` a made one, and the compiler's prefix tests read
+`Definition::label`, empty for the program's own.  Where two definitions of one name both
+reach the schema or the C writer, the second is registered under its qualified name and a
+made function's C symbol says it was made.
 
 ---
 

@@ -8,7 +8,7 @@ Split out of [WASM.md](WASM.md): the JSON virtual filesystem (VirtFS) and the la
 
 - Support the full loft `File` API: `file()`, `content()`, `lines()`, `write()`,
   `files()`, `exists()`, `delete()`, `move()`, `mkdir()`, `mkdir_all()`, binary
-  read/write, `seek`, `f#size`, `f#exists`, `f#next`.
+  read/write, `seek`, `f#size`, `f#exists`, `f#after`.
 - Represent the entire filesystem as a single JSON tree — serialisable, inspectable,
   diffable.
 - Allow snapshot/restore for test isolation.

@@ -29,6 +29,7 @@ fn filled(n: integer) -> Db {
 }
 
 // h1: a plain walk over 300 records (many leaves): 3 * (0 + … + 299)
+#test
 fn test_a_plain_walk() {
   d = filled(300);
   c = 0;
@@ -38,6 +39,7 @@ fn test_a_plain_walk() {
 }
 
 // h2: every odd record removed through the walk, then walked again: 3 * (0 + 2 + … + 298)
+#test
 fn test_removed_through_the_walk() {
   d = filled(300);
   for e in d.map if e.k % 2 == 1 { e#remove; }
@@ -48,6 +50,7 @@ fn test_removed_through_the_walk() {
 }
 
 // h3: the body removes the NEXT record by key: the walk visits 0, 2, …, 298
+#test
 fn test_the_next_record_removed_by_key() {
   d = filled(300);
   c = 0;
@@ -65,6 +68,7 @@ fn test_the_next_record_removed_by_key() {
 
 // h3b: the body removes the PREVIOUS record by key, which moves the current one a slot left on
 // every step (and across leaves as they merge): every record is visited, 299 alone is left
+#test
 fn test_the_previous_record_removed_by_key() {
   d = filled(300);
   c = 0;
@@ -81,6 +85,7 @@ fn test_the_previous_record_removed_by_key() {
 }
 
 // h4: nested walks over two indexes, each keeping its own hint: 50 * 30 pairs
+#test
 fn test_nested_walks_over_two_indexes() {
   a = filled(50);
   b = filled(30);
@@ -91,6 +96,7 @@ fn test_nested_walks_over_two_indexes() {
 }
 
 // h5: nested walks over ONE index, whose hints replace each other: (0 + … + 39) squared
+#test
 fn test_nested_walks_over_one_index() {
   d = filled(40);
   c = 0;
@@ -100,6 +106,7 @@ fn test_nested_walks_over_one_index() {
 }
 
 // h6: a reverse walk starts at the last record
+#test
 fn test_a_reverse_walk() {
   d = filled(300);
   c = 0;
@@ -112,6 +119,7 @@ fn test_a_reverse_walk() {
 }
 
 // h7: 250 records removed by key (leaves merge), then walked: 250 + … + 299
+#test
 fn test_a_walk_after_merges() {
   d = filled(300);
   before = 0;
@@ -124,6 +132,7 @@ fn test_a_walk_after_merges() {
 }
 
 // h8: records inserted between two walks (leaves split): 0 + … + 399
+#test
 fn test_a_walk_after_inserts() {
   d = filled(300);
   before = 0;

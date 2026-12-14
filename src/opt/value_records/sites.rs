@@ -543,7 +543,7 @@ impl<'a> ShapeCtx<'a> {
 pub(crate) fn own_retbuf(data: &Data, own: Option<u32>) -> Option<u16> {
     let def = data.def(own?);
     let a = ret_buffer_attr(def)?;
-    let v = def.variables().var(&def.attributes()[a].name);
+    let v = def.variables().var(def.attributes()[a].var_name());
     (v != u16::MAX).then_some(v)
 }
 

@@ -62,8 +62,8 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
                     args.first().map(Value::unspan),
                     args.get(1).map(Value::unspan),
                     args.get(2).map(Value::unspan),
-                ) && vars.name(*w).starts_with("___clos_")
-                    && let Some(cap) = vars.name(*x).strip_prefix("__own_")
+                ) && vars.label(*w).starts_with("___clos_")
+                    && let Some(cap) = vars.label(*x).strip_prefix("__own_")
                     && let Some(c) = rebound.iter().find(|c| vars.name(**c) == cap)
                 {
                     owners.insert((*w, *c), *off);
@@ -73,7 +73,7 @@ fn rebound_facts(code: &Value, vars: &Function, data: &Data) -> Option<Rebound> 
                     args.get(1).map(Value::unspan),
                     args.get(2).map(Value::unspan),
                 ) && rebound.contains(c)
-                    && vars.name(*w).starts_with("___clos_")
+                    && vars.label(*w).starts_with("___clos_")
                 {
                     let s = Slot {
                         record: *w,
@@ -454,7 +454,11 @@ fn slots_written_by(op: &Value, facts: &Rebound, data: &Data) -> Vec<(Slot, u16)
             Value::Block(b) if b.name == "fn_ref_with_closure" => rhs.unspan(),
             _ => return Vec::new(),
         },
-        Value::Block(b) if b.name == "fn_ref_field_set" => op.unspan(),
+        Value::Block(b)
+            if matches!(b.name, "fn_ref_field_set" | crate::parser::FN_FIELD_REPLACE) =>
+        {
+            op.unspan()
+        }
         _ => return Vec::new(),
     };
     let set_dbref = data.def_nr("OpSetDbRef");
@@ -572,12 +576,19 @@ fn release_unless_named(s: Slot, c: u16, facts: &Rebound, data: &Data) -> Value 
 /// Let-go point 4 (loft#2459) — the FRAME's end for a pass-confined record: it borrows what it
 /// captured, so a store detached from under its last pass is released here, before the frame
 /// frees the record, unless a frame name still holds it.
+///
+/// The record's own cascade stays the statement right before its free, and the releases follow
+/// the cascade: `cascade_before_record_frees` places a cascade before every free of a record and
+/// reuses the one it finds just before it, so a release put between the two would have it run
+/// the cascade a second time, over an owner slot the first run already released
+/// (`@FR-L-CapOwn`'s one release, `@FR-H-FreeTwice`).  A free with no cascade before it gets the
+/// releases in front of it.
 fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
     if facts.confined.is_empty() {
         return;
     }
     let free = data.def_nr("OpFreeRef");
-    wrap_outside_loops(code, &mut |op| {
+    let releases = |op: &Value| -> Option<(u16, Vec<Value>)> {
         let Value::Call(d, args) = op.unspan() else {
             return None;
         };
@@ -595,12 +606,36 @@ fn release_confined_at_end(code: &mut Value, facts: &Rebound, data: &Data) {
                 }
             }
         }
-        if out.is_empty() {
-            return None;
+        (!out.is_empty()).then_some((*w, out))
+    };
+    lists_outside_loops(code, &mut |list| {
+        for at in 0..list.len() {
+            let Some((w, mut out)) = releases(&list[at]) else {
+                continue;
+            };
+            if at > 0
+                && !crate::keys::release_after_cascade_off()
+                && super::drops::scope_hook_var(&list[at - 1], data) == Some(w)
+            {
+                out.insert(0, list[at - 1].clone());
+                list[at - 1] = Value::Insert(out);
+            } else {
+                out.push(list[at].clone());
+                list[at] = Value::Insert(out);
+            }
         }
-        out.push(op.clone());
-        Some(Value::Insert(out))
     });
+}
+
+/// Hand every block's statement list outside a `Loop` to `patch`.
+fn lists_outside_loops(code: &mut Value, patch: &mut dyn FnMut(&mut Vec<Value>)) {
+    if matches!(code.unspan(), Value::Loop(_)) {
+        return;
+    }
+    if let Value::Block(bl) = code.unspan_mut() {
+        patch(&mut bl.operators);
+    }
+    code.for_each_child_mut(&mut |ch| lists_outside_loops(ch, patch));
 }
 
 /// Insert, before every statement `pick` answers for, the statements it answers — only for
@@ -631,7 +666,7 @@ fn leaving_records(code: &Value, vars: &Function, data: &Data) -> HashSet<u16> {
     let mut returned: HashSet<u16> = HashSet::default();
     code.any_node(&mut |n| {
         match n.unspan() {
-            Value::Set(w, rhs) if vars.name(*w).starts_with("___clos_") => {
+            Value::Set(w, rhs) if vars.label(*w).starts_with("___clos_") => {
                 if let Value::Call(d, args) = rhs.unspan()
                     && *d == child_rec
                     && let Some(Value::Call(g, gargs)) = args.first().map(Value::unspan)
@@ -645,7 +680,7 @@ fn leaving_records(code: &Value, vars: &Function, data: &Data) -> HashSet<u16> {
                 rhs.any_node(&mut |m| {
                     if let Value::FnRef(_, w, _) = m.unspan()
                         && *w != u16::MAX
-                        && vars.name(*w).starts_with("___clos_")
+                        && vars.label(*w).starts_with("___clos_")
                     {
                         holder.insert(*w, *g);
                     }

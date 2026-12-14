@@ -1,0 +1,15 @@
+--- a/src/parser/call_args.rs
++++ b/src/parser/call_args.rs
+@@ -273,12 +273,6 @@
+                 } else if tuple_param {
+                     self.refuse_tuple_value_link();
+                 } else {
+-                    diagnostic!(
+-                        self.lexer,
+-                        Level::Error,
+-                        "Cannot pass a literal or expression to a '&' parameter — \
+-                         assign to a variable first"
+-                    );
+                 }
+                 actual.push(actual_code);
+                 continue;

@@ -55,6 +55,12 @@ pub const OR_MINT_INTO = 2;
 pub const OR_CALL = 3;
 pub const OR_COPY = 4;
 pub const OR_PLACE = 5;
+// A store a call's answer holds for its callee (`held_by_answer`).
+pub const OR_HELD = 6;
+
+// The slot such a store sits in, in each store the answer names: no field's offset, and not
+// -2147483648, an unknown offset.
+pub const HELD_SLOT = -2147483647;
 
 // `Summary` kinds.
 pub const SUM_BOTTOM = 0;
@@ -120,6 +126,7 @@ pub fn is_node_tgt(t: integer) -> boolean {
 pub fn iset_pos(s: vector<integer>, x: integer) -> integer {
   lo = 0;
   hi = len(s);
+  #decreases hi - lo
   while lo < hi {
     mid = (lo + hi) >> 1;
     v = s[mid]!;
@@ -171,6 +178,7 @@ pub fn iset_union(a: vector<integer>, b: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   ia = 0;
   ib = 0;
+  #decreases len(a) - ia + len(b) - ib
   while ia < len(a) && ib < len(b) {
     va = a[ia]!;
     vb = b[ib]!;
@@ -186,10 +194,12 @@ pub fn iset_union(a: vector<integer>, b: vector<integer>) -> vector<integer> {
       ib += 1;
     }
   }
+  #decreases len(a) - ia
   while ia < len(a) {
     out += [a[ia]!];
     ia += 1;
   }
+  #decreases len(b) - ib
   while ib < len(b) {
     out += [b[ib]!];
     ib += 1;
@@ -201,6 +211,7 @@ pub fn iset_inter(a: vector<integer>, b: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   ia = 0;
   ib = 0;
+  #decreases len(a) - ia + len(b) - ib
   while ia < len(a) && ib < len(b) {
     va = a[ia]!;
     vb = b[ib]!;
@@ -721,6 +732,8 @@ pub struct State {
   pub slots: vector<StoreSlots>,
   pub slot_src: vector<StoreSlotSrcs>,
   pub field_captures: vector<VarPts>,
+  // loft#2889 — record locals a callee that writes their fn field again may have released.
+  pub stale_records: vector<integer>,
   pub flags: vector<FlagEntry>,
   pub points: vector<VarPts>,
   pub nonnull: vector<integer>,
@@ -845,9 +858,11 @@ pub struct Run {
   pub defs: own::Defs,
   pub summaries: vector<Summary>,
   pub has_summary: vector<boolean>,
+  pub holds: vector<boolean>,
   pub d_nr: integer,
   pub sub_size: vector<integer>,
   pub site_of: vector<integer>,
+  pub held_site_of: vector<integer>,
   pub sites: vector<SiteRec>,
   pub findings: vector<Finding>,
   pub line: integer,
@@ -856,6 +871,7 @@ pub struct Run {
   pub reminted: vector<integer>,
   pub distinct_guards: vector<integer>,
   pub answer: Summary,
+  pub answer_holds: boolean,
   pub imprecise: boolean,
   pub traced: boolean,
   pub facts_enabled: boolean,
@@ -866,6 +882,9 @@ pub struct Run {
   pub params: vector<integer>,
   pub first_sets: vector<boolean>,
   pub moved_away: vector<integer>,
+  // port: store_records.rs Run.copy_shared — the sites of the stores a record copy shares with
+  // its source through a closure's captures; the heap graphs veto no finding about one.
+  pub copy_shared: vector<integer>,
   pub has_tuple_target: boolean,
   pub tuple_target: integer,
   pub resets: vector<boolean>,
@@ -935,6 +954,7 @@ pub fn child_nids(sub_size: vector<integer>, nid: integer, count: integer) -> ve
 pub fn unspan_nid(n: ir::Node, nid: integer) -> integer {
   cur = n;
   id = nid;
+  #ends "cur unwraps one NdSpan layer each round; the IR is a finite tree"
   while cur is NdSpan {
     match cur {
       NdSpan { pos: _, inner } => {

@@ -91,6 +91,7 @@ impl Parser {
     /// any other names a place in line.  A link stepping from its own node (`cur = &cur.next`)
     /// reads that node's type off the link's other binds, so the rounds repeat while one settles.
     pub(crate) fn settle_unresolved_binds(&mut self) {
+        self.settle_late_links();
         let mut binds = std::mem::take(&mut self.unresolved_binds);
         let mut node_of_link: std::collections::HashMap<(u32, String), u32> =
             std::collections::HashMap::new();
@@ -160,6 +161,27 @@ impl Parser {
 }
 
 impl Parser {
+    /// End of pass 1 — a link whose first write is `link = &src`, `src` bound to an item
+    /// declared below, had no type on pass 1, so a later write gave it that one: `cur = null`
+    /// typed it null, and pass 2 refused the bind as a retype from null.  With the item known,
+    /// the link takes the type the bind gives it with the item declared above, `&τ`, and pass
+    /// 2 judges every later write against that (`@FR-F-Order`: the same diagnostics in every
+    /// order).
+    fn settle_late_links(&mut self) {
+        for (f, link, src) in std::mem::take(&mut self.late_link_binds) {
+            let tp = self.late_local_type(f, src);
+            let vars = &self.data.definitions[f as usize].variables;
+            if !matches!(tp.base(), Type::Reference(..))
+                || !matches!(vars.tp(link).base(), Type::Unknown(0) | Type::Null)
+            {
+                continue;
+            }
+            self.data.definitions[f as usize]
+                .variables
+                .set_type(link, Type::RefVar(Box::new(tp.depending(src))));
+        }
+    }
+
     /// Pass 1 — `x = fwd()` or `x = L { … }` for a function or struct declared further down:
     /// pass 1 has no type for the value, so the local stays unknown, and only a value that IS
     /// that call or literal names the type the local will have.  Pass 1 builds nothing for

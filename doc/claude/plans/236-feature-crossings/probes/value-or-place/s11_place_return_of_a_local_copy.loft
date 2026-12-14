@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § The other uses of the link).
+// A place return of a local that holds a copy of a part: refused, the copy is in the frame.
+// TODAY: error: 'first' cannot return a place rooted in local 'q' — its frame is freed when 'first' returns
+struct Pos { x: integer }
+struct W { items: vector<Pos> }
+fn first(w: W) -> &Pos { q = w.items[0]; q }
+fn main() { w = W { items: [Pos { x: 1 }] }; first(w).x = 9; println("{w.items[0].x}"); }

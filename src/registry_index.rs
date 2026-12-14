@@ -713,8 +713,11 @@ pub fn find_compatible_version_kept<'a>(
     let mut withheld: Vec<&Version> = Vec::new();
     let mut dragging: Vec<(&Version, String, String)> = Vec::new();
     for ver in pkg.versions.values() {
+        // A deprecated release is held for the lock that names it (PKG_REGISTRY.md §
+        // Deprecation): the consumer keeps it, and the install's note names the reason and
+        // the newest release.  No other holder's range lands on it.
         if yanked.contains(ver.semver.as_str())
-            || ver.deprecated.is_some()
+            || (ver.deprecated.is_some() && ver.semver != held)
             || (ver.prerelease && !allow_prerelease)
             || !satisfies(&ver.semver, constraint)
             || !floor_admits(ver)
@@ -788,16 +791,34 @@ pub fn api_line_floor(constraint: &str) -> Option<String> {
 /// is past it ([`find_compatible_version`] with `line` as the held version).  Where nothing in
 /// the line remains (every such release yanked, or none published), it is the newest that
 /// satisfies `constraint`, as before the rule: the rule moves which release a range lands on,
-/// and never refuses a range that resolved.
+/// and never refuses a range that resolved.  A release in the line whose own dependency needs
+/// a release past the one the resolution keeps for it (`kept`) is passed over into
+/// [`Resolution::dragging`], as [`find_compatible_version_kept`] passes it over (@C166: the
+/// line keeps a library that still asks for an older base WORKING — `graphics` 0.15.0 keeps
+/// `gpu` 0.5.0, so it takes the `gpu_gl` that builds against 0.5.0, not the 0.3.9 that needs
+/// 0.6.0).
 #[must_use]
 pub fn find_in_api_line<'a>(
     pkg: &'a Package,
     constraint: &str,
     allow_prerelease: bool,
     line: Option<&str>,
-) -> Option<&'a Version> {
-    line.and_then(|l| find_compatible_version(pkg, constraint, allow_prerelease, Some(l)).best)
-        .or_else(|| find_best_version(pkg, constraint, allow_prerelease))
+    kept: &dyn Fn(&str) -> Option<String>,
+) -> Resolution<'a> {
+    let in_line = line
+        .map(|l| find_compatible_version_kept(pkg, constraint, allow_prerelease, Some(l), kept));
+    match in_line {
+        Some(r) if r.best.is_some() => Resolution {
+            best: r.best,
+            withheld: Vec::new(),
+            dragging: r.dragging,
+        },
+        _ => Resolution {
+            best: find_best_version(pkg, constraint, allow_prerelease),
+            withheld: Vec::new(),
+            dragging: Vec::new(),
+        },
+    }
 }
 
 /// Is `dir` a published release — a package extracted in the registry cache — rather than a
@@ -2439,7 +2460,9 @@ mod tests {
             "a range only it satisfies resolves nothing"
         );
         assert_eq!(
-            find_in_api_line(g, ">=0.9.0", false, Some("0.9.0")).map(|v| v.semver.as_str()),
+            find_in_api_line(g, ">=0.9.0", false, Some("0.9.0"), &|_| None)
+                .best
+                .map(|v| v.semver.as_str()),
             Some("0.12.1"),
             "nothing buildable is left in the line, so the newest"
         );
@@ -2919,6 +2942,51 @@ mod tests {
         assert_eq!(pick(None), ("0.1.2".to_string(), vec![]));
     }
 
+    /// @C166 — a published library's range stays in its floor's API line, and in that line a
+    /// release whose own dependency needs a base past the one the resolution keeps is passed
+    /// over: `graphics` 0.15.0 keeps `gpu` 0.5.0 (its floor's line; 0.6.0 declared a break), so
+    /// its `gpu_gl >=0.3.7` lands on 0.3.8, never on the 0.3.9 that needs `gpu >=0.6.0` and does
+    /// not compile against 0.5.0 (registry-validation on `input` 0.3.4).
+    #[test]
+    fn a_library_held_on_an_older_base_takes_the_dependents_that_build_against_it() {
+        let idx = parse_index(
+            r#"{"schema_version": 1, "updated": "2026-12-09T00:00:00Z", "packages": {
+              "gpu_gl": {"categories": [], "yanked": [], "versions": {
+                "0.3.7": {"url":"u","sha256":"s","size":1,"loft":">=0.8","published":"p",
+                          "api_compatible_with":"0.1.0","deps":{"gpu":">=0.5.0"}},
+                "0.3.8": {"url":"u","sha256":"s","size":1,"loft":">=0.8","published":"p",
+                          "api_compatible_with":"0.1.0","deps":{"gpu":">=0.5.0"}},
+                "0.3.9": {"url":"u","sha256":"s","size":1,"loft":">=0.8","published":"p",
+                          "api_compatible_with":"0.1.0","deps":{"gpu":">=0.6.0"}}}}}}"#,
+        )
+        .expect("parse");
+        let gl = idx.packages.get("gpu_gl").expect("gpu_gl");
+        let pick = |kept_gpu: Option<&str>| {
+            let k = kept_gpu.map(str::to_string);
+            let r = find_in_api_line(gl, ">=0.3.7", false, Some("0.3.7"), &|d| {
+                (d == "gpu").then(|| k.clone()).flatten()
+            });
+            (
+                r.best.map(|v| v.semver.clone()).unwrap_or_default(),
+                r.dragging
+                    .iter()
+                    .map(|(v, d, c)| format!("{} {d} {c}", v.semver))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            pick(Some("0.5.0")),
+            ("0.3.8".to_string(), vec!["0.3.9 gpu >=0.6.0".to_string()]),
+            "gpu kept at 0.5.0: the newest gpu_gl that builds against it"
+        );
+        assert_eq!(pick(Some("0.6.0")), ("0.3.9".to_string(), vec![]));
+        assert_eq!(
+            pick(None),
+            ("0.3.9".to_string(), vec![]),
+            "nothing kept constrains nothing"
+        );
+    }
+
     /// Step 6: an upgrade stops below a declared break, and says which releases
     /// it stopped below.
     #[test]
@@ -2998,6 +3066,56 @@ mod tests {
         // A range is not a pin: the held version still keeps the declared break back.
         let r = find_compatible_version(lib, ">=0.1.0", false, Some("0.1.0"));
         assert_ne!(r.best.map(|v| v.semver.as_str()), Some("0.4.0"));
+    }
+
+    /// A lock that holds a DEPRECATED release still resolves it: the release past the break
+    /// is withheld as for any holder, and the deprecated one is kept rather than leaving
+    /// nothing, so the install goes on and its note says why it will not build.  A drop-in
+    /// that is not deprecated still wins over it.
+    #[test]
+    fn a_lock_holding_a_deprecated_release_keeps_it() {
+        let parsed = parse_index(
+            r#"{"schema_version": 1, "updated": "x", "packages": {"g": {"yanked": [], "versions": {
+              "0.9.4": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                        "api_compatible_with": "0.9.0", "deprecated": "Rust only"},
+              "0.9.12": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                         "api_compatible_with": "0.9.0", "deprecated": "Rust only"},
+              "0.12.1": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                         "api_compatible_with": "0.12.0"}}}}}"#,
+        )
+        .expect("parses");
+        let g = &parsed.packages["g"];
+        let r = find_compatible_version(g, ">=0.5", false, Some("0.9.4"));
+        assert_eq!(
+            r.best.map(|v| v.semver.as_str()),
+            Some("0.9.4"),
+            "the lock's own release"
+        );
+        assert_eq!(
+            r.withheld
+                .iter()
+                .map(|v| v.semver.as_str())
+                .collect::<Vec<_>>(),
+            vec!["0.12.1"]
+        );
+        // Another deprecated release in the line is not taken in its place.
+        assert_eq!(
+            find_compatible_version(g, ">=0.5", false, Some("0.9.0"))
+                .best
+                .map(|v| v.semver.as_str()),
+            None
+        );
+        // A buildable drop-in in the line wins over the deprecated release the lock holds.
+        let parsed = parse_index(
+            r#"{"schema_version": 1, "updated": "x", "packages": {"g": {"yanked": [], "versions": {
+              "0.9.4": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                        "api_compatible_with": "0.9.0", "deprecated": "Rust only"},
+              "0.9.13": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                         "api_compatible_with": "0.9.0"}}}}}"#,
+        )
+        .expect("parses");
+        let r = find_compatible_version(&parsed.packages["g"], ">=0.5", false, Some("0.9.4"));
+        assert_eq!(r.best.map(|v| v.semver.as_str()), Some("0.9.13"));
     }
 
     /// A floor raised past the held release is the same deliberate step as a pin:

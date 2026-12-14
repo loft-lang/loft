@@ -64,10 +64,19 @@ impl Parser {
             .user_fn_d_nrs()
             .iter()
             .filter_map(|&d_nr| {
+                // `@FR-F-Std` — a private standard-library function is no name the program
+                // can call, so it is never offered as the one it meant.  The stdlib's own
+                // source reaches all of it, as `Data::written_nr` answers.
+                if self.data.source != crate::data::STD_SOURCE
+                    && self.data.def(d_nr).source == crate::data::STD_SOURCE
+                    && !self.data.def(d_nr).pub_visible
+                {
+                    return None;
+                }
                 let n = self.data.def(d_nr).name();
                 if let Some(stripped) = n.strip_prefix("n_") {
                     // Skip synthetic lambda names — they're not user-typeable.
-                    if stripped.starts_with("__lambda_") {
+                    if self.data.def(d_nr).made {
                         None
                     } else {
                         Some(stripped.to_string())
@@ -93,7 +102,7 @@ impl Parser {
             .attributes
             .iter()
             .filter_map(|a| {
-                if a.name.starts_with('_') || a.name.starts_with('#') {
+                if a.label().starts_with('_') || a.name.starts_with('#') {
                     None
                 } else {
                     Some(a.name.as_str())

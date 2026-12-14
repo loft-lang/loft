@@ -228,6 +228,7 @@ fn contains_node(list: vector<ir::Node>, n: ir::Node) -> boolean {
 // port: loop_records.rs fn group_covers_type — do the statements following `at` in `ops` cover
 // every field position of `tp` with contiguous writes on `target`?  `fresh` holds the
 // fresh-field copies (`CompleteWrites::fresh_fields`).
+#long "inherited"
 pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: integer, tp: integer, fresh: vector<ir::Node>) -> boolean {
   if tp < 0 || tp >= len(b.types) {
     return false;
@@ -803,7 +804,7 @@ fn refillable_plain(b: ir::Bundle, tp: integer) -> boolean {
 }
 
 // port: loop_records.rs fn mint_type_of — the type `buf`'s first `OpDatabase(buf, tp)` names, -1.
-fn mint_type_of(b: ir::Bundle, n: ir::Node, buf: integer) -> integer {
+pub fn mint_type_of(b: ir::Bundle, n: ir::Node, buf: integer) -> integer {
   a = call_named(b, n, "OpDatabase");
   if a != null && len(a!) == 2 && arg_var(a!, 0) == buf {
     match a![1]! {
@@ -957,7 +958,7 @@ fn decl_walk(b: ir::Bundle, f: ir::Function, v: ir::Node, ls: integer, bs: integ
             seen = true;
           }
         }
-        if !seen && !x.name.starts_with("__") && !x.captured && !(t is TyOptional) && rd >= 0 && b.data.definitions[rd]!.def_type == 5 {
+        if !seen && !own::label_of(x).starts_with("__") && !x.captured && !(t is TyOptional) && rd >= 0 && b.data.definitions[rd]!.def_type == 5 {
           out.recs += [LoopRecord { v: var, loop_scope: ls, decl_block: bs, refill: !opt_writes::all_scalar_record(b, rd) }];
         }
       }
@@ -1041,9 +1042,21 @@ fn call_bind_owns_store(b: ir::Bundle, f: ir::Function, sets: Counts, dst: integ
 }
 
 // port: loop_records.rs fn loop_records' `check` — every mention of `v`, judged by its parent.
+#long "inherited"
 fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check) {
   n = scope_fn::unspan(node);
   v = c.v;
+  // A MOVED parameter (`@PLN239` P4 S4/S5, `<key>@mv<mask>`) is the third way a callee keeps a
+  // caller's record: it owns the store from the call on, so the record does not outlive the
+  // pass to be refilled.
+  moved_call = match n {
+    NdSet { inner: rhs } => rhs,
+    _ => n
+  };
+  if binds::moves_in(b, moved_call, v) {
+    c.declined = true;
+    return;
+  }
   match n {
     NdVar { n: w } => if w == v {
       c.declined = true;

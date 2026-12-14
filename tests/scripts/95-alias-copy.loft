@@ -18,6 +18,7 @@ fn ac_identity(ac_p: AcPoint) -> AcPoint {
   ac_p
 }
 
+#test
 fn test_aliased_return_copies() {
   ac_orig = ac_make(1.0, 2.0);
   ac_copy = ac_identity(ac_orig);

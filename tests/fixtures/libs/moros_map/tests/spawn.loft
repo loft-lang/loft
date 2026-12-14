@@ -3,11 +3,13 @@ use moros_map::*;
 
 // ── Spawn points ─────────────────────────────────────────────────
 
+#test
 fn test_spawn_empty() {
   m = map_empty();
   assert(spawn_count(m) == 0, "empty spawn count");
 }
 
+#test
 fn test_spawn_add_single() {
   m = map_empty();
   sp = SpawnPoint {
@@ -26,6 +28,7 @@ fn test_spawn_add_single() {
   assert(hex_spawn_flag(h), "spawn flag on hex");
 }
 
+#test
 fn test_spawn_at() {
   m = map_empty();
   sp1 = SpawnPoint {
@@ -54,6 +57,7 @@ fn test_spawn_at() {
   assert(len(none) == 0, "0 spawns at (0,0,0)");
 }
 
+#test
 fn test_spawn_remove() {
   m = map_empty();
   sp = SpawnPoint {
@@ -74,6 +78,7 @@ fn test_spawn_remove() {
   assert(!ok2, "remove missing returns false");
 }
 
+#test
 fn test_spawn_remove_preserves_flag_when_others_remain() {
   m = map_empty();
   sp1 = SpawnPoint {
@@ -96,6 +101,7 @@ fn test_spawn_remove_preserves_flag_when_others_remain() {
 
 // ── NPC routines ─────────────────────────────────────────────────
 
+#test
 fn test_routine_add_and_lookup() {
   m = map_empty();
   routine_add(m, 100, "Guard Alpha", 1);
@@ -106,6 +112,7 @@ fn test_routine_add_and_lookup() {
   assert(routine_index(m, 999) == -1, "missing returns -1");
 }
 
+#test
 fn test_routine_remove() {
   m = map_empty();
   routine_add(m, 100, "Alpha", 1);
@@ -119,6 +126,7 @@ fn test_routine_remove() {
 
 // ── Waypoints ────────────────────────────────────────────────────
 
+#test
 fn test_waypoint_add_to_routine() {
   m = map_empty();
   routine_add(m, 100, "Patrol", 1);
@@ -138,6 +146,7 @@ fn test_waypoint_add_to_routine() {
   assert(hex_waypoint_flag(h), "waypoint flag on hex");
 }
 
+#test
 fn test_waypoint_add_to_missing_routine() {
   m = map_empty();
   wp = NpcWaypoint {
@@ -153,11 +162,13 @@ fn test_waypoint_add_to_missing_routine() {
   assert(!hex_waypoint_flag(h), "no waypoint flag on hex");
 }
 
+#test
 fn test_waypoint_count_missing_routine() {
   m = map_empty();
   assert(waypoint_count(m, 999) == 0, "missing routine → 0 waypoints");
 }
 
+#test
 fn test_multiple_waypoints_per_routine() {
   m = map_empty();
   routine_add(m, 100, "Wander", 1);

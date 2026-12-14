@@ -33,3 +33,15 @@ typed-null encoders (`write_typed_null` native, `emit_typed_null` interp,
   null; }` emitted `return i64::MIN` into an `i32` return slot — native rustc E0308,
   interpreter tolerated. Now routes to `OpConvCharacterFromNull` (char-domain null
   `'\0'`), correct on both backends.
+
+## Retired guards: the call-bracket free protection (@PLN239 P4 S6e, 2026-12-09)
+
+Both rows left the runtime-guard table when the protect count went: every store a call's
+argument holds is now spared by a compile-time answer (the copy's store compare, @C188's
+forwarder copy, the `B-Ref-Reshape` sibling refusal).
+
+| Guard | loft2 location | What it hides | Tracking |
+|---|---|---|---|
+| `free_protected` call-bracket | `src/database/allocation.rs:680` + `lock_store` | "safety net for `is_borrowed_view` mis-detection" (its own @P290 words) — runtime locking to stop the wrong free landing | @P290 (retire when dep inference is complete) |
+| `n_protect_store_frees` `rec != 0` guard | `src/native.rs` (per @P377) | a half-state `free_protected` leak across `unlock`/`init` | @P377 |
+

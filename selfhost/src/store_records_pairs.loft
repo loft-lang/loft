@@ -789,6 +789,7 @@ pub fn pair_arm_same(r: Run, args: vector<ir::Node>, same_st: State?) -> State? 
 }
 
 // Answers `(q << 1) | (if q_named { 1 } else { 0 })`, or `null`.
+#long "inherited"
 pub fn pair_slot_end(r: Run, st: State, w: integer, sk: integer) -> integer? {
   kp = pt_store(sk);
   mine = state_pts(st, w);

@@ -1,0 +1,13 @@
+struct P { x: integer, s: text }
+enum C { Ra, Gr }
+fn main() {
+  c = ['a', 'b', 'c']; println("char   {c[1..]} | {c}");
+  f = [1.5, 2.5, 3.5]; println("float  {f[1..]} | {f}");
+  e = [Ra, Gr, Ra];    println("enum   {e[1..]} | {e}");
+  p = [P { x: 1, s: "a" }, P { x: 2, s: "b" }]; println("struct {p[1..]} | {p}");
+  n: vector<text?> = ["a", null, "c"]; println("ntext  {n[1..]} | {n}");
+  v = [["a"], ["b"]]; println("nested {v[1..]} | {v}");
+  b = [true, false]; println("bool   {b[1..]} | {b}");
+  t = ["a", "b"]; println("pad    {t[0..]:>12} | {t:>12}");
+  println("rev    {t[rev(0..)]} | {t}");
+}

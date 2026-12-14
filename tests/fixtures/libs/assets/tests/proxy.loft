@@ -55,6 +55,7 @@ fn covered(cv: const vector<shapes::Rect>, cx: integer, cy: integer) -> boolean 
 // against the proxy stays valid when the art changes, because the proxy can only
 // ever be bigger than the art.  Checked texel by texel on a diagonal — the shape
 // a single box is worst at.
+#test
 fn test_every_opaque_texel_is_inside_the_proxy() {
   px = blank_page(32, 32);
   for i in 0..32 { put(px, 32, i, i, 255); }
@@ -70,6 +71,7 @@ fn test_every_opaque_texel_is_inside_the_proxy() {
 // And the BOUND is what stops containment being satisfied by a screen-sized box.
 // A 32x32 diagonal is 32 opaque texels; its single tight box is 1024, which is
 // +3100 %.  The banded proxy has to come in far under that, and under F7's +100 %.
+#test
 fn test_the_proxy_is_bounded_where_a_single_box_is_not() {
   px = blank_page(32, 32);
   for i in 0..32 { put(px, 32, i, i, 255); }
@@ -89,6 +91,7 @@ fn test_the_proxy_is_bounded_where_a_single_box_is_not() {
 
 // A cell with nothing opaque derives NOTHING, and an empty proxy hits nothing.
 // A single box around an empty cell would collide with whatever stood there.
+#test
 fn test_a_transparent_cell_derives_an_empty_proxy() {
   px = blank_page(16, 16);
   page = a_page(16, 16);
@@ -105,6 +108,7 @@ fn test_a_transparent_cell_derives_an_empty_proxy() {
 // The alpha threshold is a threshold, not `== 255`: antialiased art has a fringe
 // of partly-transparent texels that belong to the silhouette.  At or below
 // PROXY_ALPHA_ON a texel is not art.
+#test
 fn test_the_alpha_cutoff_decides_what_is_art() {
   px = blank_page(8, 8);
   put(px, 8, 1, 1, 255);   // solid
@@ -120,6 +124,7 @@ fn test_the_alpha_cutoff_decides_what_is_art() {
 // The axis is chosen PER SPRITE, not fixed.  A wide, short bar bands badly by row
 // (one band holds the whole bar) and well by column, so the derivation must run
 // both and keep the smaller — 17 of 36 corpus sprites are tighter by column.
+#test
 fn test_the_tighter_axis_is_chosen_per_sprite() {
   // A horizontal staircase: wide, only a few rows tall, with big empty corners.
   px = blank_page(32, 32);

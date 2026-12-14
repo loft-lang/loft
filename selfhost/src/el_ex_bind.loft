@@ -29,7 +29,8 @@ use el_ex_object;
 use el_ex_call;
 use el_ex_null;
 use el_ex_match;
-use el_ex_pattern;
+use el_ex_literal;
+use el_ex_for;
 use el_ex_vector;
 use el_cell;
 use el_ex_assign;
@@ -37,6 +38,8 @@ use el_ex_closure;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_into;
+use el_ex_iter_attr;
+use el_ex_link;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
 // field read off a record local that owns its store.
@@ -60,8 +63,8 @@ pub fn record_copy_type(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer
     _ => {}
   }
   match e.p.nodes[rhs] {
-    SName { name: sn, member: sm } => {
-      w = if sm == "" { el_vars::var(vars, sn) } else { -1 };
+    SName { name: sn, member: sm, made: smade } => {
+      w = if sm == "" { el_vars::var(vars, sn, el_vars::node_kind(smade)) } else { -1 };
       dd = heap_def(el_vars::tp(vars, v));
       vd = if w >= 0 { heap_def(el_vars::tp(vars, w)) } else { -1 };
       if dd >= 0 && vd >= 0 && copies_as(e, dd, vd) && !(el::def(e, dd).def_type == el::DT_ENUM_VALUE && el::def(e, dd).parent == vd) {
@@ -156,7 +159,7 @@ pub fn keyed_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> 
       if call || be == null {
         return -1;
       }
-      rv = match e.p.nodes[be!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+      rv = match e.p.nodes[be!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       rd = if rv < 0 { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
       fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
       ft = if fa < 0 { ir::TyVoid } else { el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid };
@@ -173,10 +176,10 @@ pub fn file_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> b
       if call || be == null {
         return false;
       }
-      rv = match e.p.nodes[be!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+      rv = match e.p.nodes[be!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       rd = if rv < 0 { -1 } else { struct_ref(e, el_types::base(el_vars::tp(vars, rv))) };
       fa = if rd < 0 { -1 } else { attr_nr(el::def(e, rd), fname) };
-      fa >= 0 && el_ex_pattern::is_file(e, el_types::base(el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid))
+      fa >= 0 && el_ex_literal::is_file(e, el_types::base(el::def(e, rd).attributes[fa]!.typedef[0] ?? ir::TyVoid))
     },
     _ => false
   }
@@ -198,7 +201,7 @@ pub fn linked_tuple_record_member(e: el::El, vars: el_vars::Vars, target: intege
       if tpe == null {
         return false;
       }
-      v = match e.p.nodes[tpe!] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+      v = match e.p.nodes[tpe!] { SName { name, member, made: nmade } => if member == "" { el_vars::var(vars, name, el_vars::node_kind(nmade)) } else { -1 }, _ => -1 };
       if v < 0 {
         return false;
       }
@@ -294,22 +297,23 @@ pub fn first_vector_bind(e: el::El, vars: el_vars::Vars, v: integer, t: ir::Type
       // (`Data::vector_def` makes the definitions only: the store types are numbered where
       // the program first uses them, after the structs.)
       if nm != "" && el_schema::wants_vector_def(e, nm) {
-        el_schema::make_vector_def(e, inner, nm, el::pos_at(e, el_ex_pattern::statement_end(e, at)), true, narrow_early: false);
+        el_schema::make_vector_def(e, inner, nm, el::pos_at(e, el_ex_for::statement_end(e, at)), true, narrow_early: false);
       }
       // (A tuple element, which `elem_name` names none of: `z = zip(a, b)` binding a
       // `vector<(integer, text)>` makes its record, `vector<(…)>` and `main_vector<(…)>`.)
-      el_schema::tuple_wrapper(e, el_types::without_deps(inner), el::pos_at(e, el_ex_pattern::statement_end(e, at)));
+      el_schema::tuple_wrapper(e, el_types::without_deps(inner), el::pos_at(e, el_ex_for::statement_end(e, at)));
     },
     _ => {}
   }
 }
 
+#long "inherited"
 pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: boolean = false, owned_field: boolean = false) -> Ex {
   elm = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
   // (`unique_elm_var`: an element of a record type — a template's type variable among them — is
   // typed as that type, so an instance at a scalar drops the element's borrows with it.)
   elm_n = match el_types::base(elm) { TyReference { n } => n, _ => 0 };
-  // loft#1840 — `(B-Copy)`: the local now holds a COPY of a place, so a `+=` into it that
+  // loft#1840 — `@FR-B-Copy`: the local now holds a COPY of a place, so a `+=` into it that
   // nothing reads is a lost write (`mark_copy_bound`, read by the `lost-write` lint).  Not for
   // the self-assign, which copies nothing.
   if !(el_ir::unspan(x.code) == ir::NdVar { n: v }) && el_ex_assign::copied_place(e, x.code) {
@@ -322,17 +326,17 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     el::refuse(e, "a whole-vector rebind of a vector local a `&` links (refilled in place)");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // A visible parameter is rebound locally (`vec_copy_needs_db`: its first rebind allocates, the
-  // caller's store never refilled); a nullable one keeps its type and takes the whole-value
-  // replace.  A hidden or compiler-made parameter is a buffer filled in place: refused.
+  // A nullable local keeps its type and takes the whole-value replace, whatever the source.  A
+  // visible parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a hidden or
+  // compiler-made one is a buffer filled in place: refused.
   param = vars.vars[v].argument;
-  opt_param = param && el_vars::tp(vars, v) is TyOptional;
+  opt_dest = !param && el_vars::tp(vars, v) is TyOptional;
   // A local the first pass renamed the return buffer onto (`v = x.c; v`) is that buffer on the
   // second: the caller's store is emptied and refilled where the local is bound, no store of
   // its own minted (`OpClearVector`, `OpAppendVector`).
   // (From a FIELD's read, or a lambda's grown buffer: a copy of another vector local in a plain
   // function keeps its own store in Rust, the buffer filled at the tail.)
-  if !e.first_pass && (field_read || starts_with(el::def(e, e.context).name, "n___lambda_")) && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
+  if !e.first_pass && (field_read || starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_")) && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
     bnm = el_types::elem_name(e, elm);
     brec = match el_types::base(elm) {
       TyReference { n } => el::def(e, n).known_type,
@@ -353,11 +357,11 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // its fresh store taking the source whole — absence included — `OpReplaceVector(b, a, <the
   // element row the append takes>)` (`lower_vec_copy_bind`'s nullable leg).
   opt_src = x.tp is TyOptional && !param;
-  if (x.tp is TyOptional && !opt_src) || (el_vars::tp(vars, v) is TyOptional && !param && !opt_src) || (param && (hidden_param(e, vars, v) || el_vars::is_compiler_generated(vars, v))) {
+  if (x.tp is TyOptional && !opt_src) || (param && (hidden_param(e, vars, v) || el_vars::is_compiler_generated(vars, v))) {
     el::refuse(e, "a whole-vector copy bind of a nullable vector or into a buffer parameter");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if !opt_param && !el_vars::change_var_type(e, vars, v, if opt_src { ir::TyOptional { inner: ir::TyVector { inner: elm, dep: [] } } } else { ir::TyVector { inner: elm, dep: [] } }) {
+  if !opt_dest && !el_vars::change_var_type(e, vars, v, if opt_src { ir::TyOptional { inner: ir::TyVector { inner: elm, dep: [] } } } else { ir::TyVector { inner: elm, dep: [] } }) {
     el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -365,13 +369,13 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     // (loft#1690: a copy sunk into a branch arm allocates on the second pass whatever the local
     // holds, so its `_elm_N` is minted on this one too — `lower_vec_copy_bind`'s `in_arm` leg.)
     if in_arm && !field_read {
-      el_vars::create_unique(vars, "elm", ir::TyReference { n: elm_n, dep: [v] });
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: elm_n, dep: [v] });
     }
     if field_read {
       for d in el_types::deps(el_vars::tp(vars, v)) {
         el_vars::make_independent(vars, v, d);
       }
-      el_vars::create_unique(vars, "elm", ir::TyReference { n: elm_n, dep: [v] });
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: elm_n, dep: [v] });
     } else if len(el_types::deps(x.tp)) > 0 {
       // The first pass keeps the borrow the bind's read gives (`depend_all`): only the second
       // strips it, so a literal bound before reads the local as backed and mints late.
@@ -401,7 +405,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   }
   cel_tp = if el_types::base(elm) is TyVector { el_types::with_deps(el_types::without_deps(el_types::base(elm)), [v]) } else { ir::TyReference { n: elm_n, dep: [v] } };
   cel = el_vars::create_unique(vars, "elm", cel_tp);
-  ops = vec_copy_ops(e, vars, v, x.code, elm, rec, opt_param || opt_src);
+  ops = vec_copy_ops(e, vars, v, x.code, elm, rec, opt_dest || opt_src);
   if ops == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -411,7 +415,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
 }
 
 // `lower_vec_copy_bind`'s copy: a store of the local's own minted (`__vdb_N`), the local set to its
-// vector, the source appended in (`OpAppendVector`, a nullable parameter's whole replace).  The
+// vector, the source appended in (`OpAppendVector`, a nullable local's whole replace).  The
 // local borrows the new store.  Read by the whole-vector bind and a boxed tuple's destructure.
 pub fn vec_copy_ops(e: el::El, vars: el_vars::Vars, v: integer, src: ir::Node, elm: ir::TypeT, rec: integer, replace: boolean = false) -> vector<ir::Node>? {
   rows = vector_rows(e, elm, 0, true);
@@ -492,6 +496,7 @@ pub fn sinkable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, target: int
   // `vec_arm_copies`: a value block or an insert is its last operator; a block that yields
   // nothing (a diverging arm) or nothing at all cannot be written out as a bind.
   c = el_ir::unspan(code);
+  #ends "each round steps into the last operator of a block or insert: the IR is a finite tree, so another node breaks"
   while true {
     next: ir::Node? = null;
     match c {
@@ -639,7 +644,7 @@ fn arm_bind_stores(e: el::El, vars: el_vars::Vars, node: ir::Node, var_nr: integ
             } else {
               for a in args {
                 match el_ir::unspan(a) {
-                  NdVar { n: b } => if el_vars::is_compiler_generated(vars, b) && starts_with(el_vars::name_of(vars, b), "__ref_") && el_types::base(el_vars::tp(vars, b)) is TyVector && !out.contains(b) {
+                  NdVar { n: b } => if el_vars::is_compiler_generated(vars, b) && starts_with(el_vars::label(vars, b), "__ref_") && el_types::base(el_vars::tp(vars, b)) is TyVector && !out.contains(b) {
                     out += [b];
                     break;
                   },
@@ -728,38 +733,6 @@ pub fn rebuild_call_deps(e: el::El, vars: el_vars::Vars, v: integer, op: text, x
   el_vars::set_var_type(vars, v, el_types::with_deps(cur, []));
 }
 
-// `parse_object`'s in-place attempt for a parameter rebound by a literal of its struct that
-// reads a view of it: the literal is first parsed into the parameter (its entry witness taken,
-// its fields built in place), then the rebuild watch sends it back to be built apart.  Only the
-// attempt's variables stay — its work refs abandoned, its code dropped.  False when a field of
-// the attempt is refused.
-pub fn param_rebuild_attempt(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> boolean {
-  fields: vector<integer> = [];
-  match e.p.nodes[n] {
-    SStructLit { member, fields: fs, base } => {
-      if member != "" || base != null {
-        return true;
-      }
-      fields = fs;
-    },
-    _ => {}
-  }
-  ref_mark = vars.work_ref;
-  p2_mark = vars.work_ref_p2;
-  el_vars::rebind_witness(vars, v);
-  vars.vars[v].argument = false;
-  el_vars::mark_built(vars, v);
-  vars.rebuild_attempt = true;
-  vars.own_buffer_hit = false;
-  list = el_ex_into::object_fields(e, vars, v, struct_literal_def(e, n), fields);
-  vars.rebuild_attempt = false;
-  vars.own_buffer_hit = false;
-  vars.vars[v].argument = true;
-  el_vars::unmark_built(vars, v);
-  el_ex_into::abandon_work_refs(vars, ref_mark, p2_mark);
-  list != null
-}
-
 // Is syntax node `n` a `&` of something (a link, not a copy)?
 pub fn is_link(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
@@ -775,9 +748,21 @@ pub fn copies_as(e: el::El, dst: integer, src: integer) -> boolean {
   dst == src || (s.def_type == el::DT_ENUM_VALUE && s.parent == dst) || (t.def_type == el::DT_ENUM_VALUE && t.parent == src)
 }
 
-// `Parser::parse_assign`'s tail: a bind finished on the second pass leaves its local's borrows
-// in `viewed` (`Function::note_bind`).
-pub fn noted_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+// `Parser::parse_assign`'s tail: a bind of an owned join moves it (`bind_moves_owned_join`), the
+// stores the bind leaves its local viewing are noted (`note_earlier_views`), a bind that is not
+// the local's `first` clears the owned mark of each `??` temp it names (loft#2737), and a bind
+// finished on the second pass leaves its local's borrows in `viewed` (`Function::note_bind`).
+pub fn noted_bind(e: el::El, vars: el_vars::Vars, x: Ex, first: boolean = true) -> Ex {
+  match el_ir::unspan(x.code) {
+    NdSet { var: bv, inner: brhs } => {
+      bind_moves_owned_join(e, vars, bv, brhs);
+      note_earlier_views(vars, bv);
+      if !first {
+        clear_rebound_joins(vars, bv, brhs);
+      }
+    },
+    _ => {}
+  }
   if !e.first_pass {
     match el_ir::unspan(x.code) {
       NdSet { var } => el_vars::note_bind(vars, var),
@@ -811,11 +796,27 @@ pub fn empty_cast_bind(e: el::El, vars: el_vars::Vars, n: integer, op: text, tar
   if e.cast_decls.contains(n) {
     return name;
   }
-  if e.first_pass && vars.names[name] == null {
+  if e.first_pass && el_vars::var(vars, name, el_vars::Written) < 0 {
     e.cast_decls += [n];
     return name;
   }
   ""
+}
+
+// Does the syntax under `n` unwrap a nullable (`x!`)?  The unwrap is an `ncr` block holding its
+// test, the panic call and the bind of its subject: addressing that has effects, which Rust's
+// F2 hoist binds once (`addressing_has_effects`).
+pub fn unwraps(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SPostfix { op } => { if op == "!" { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if unwraps(e, c) {
+      return true;
+    }
+  }
+  false
 }
 
 // Does the syntax under `n` run a call, or discharge a nullable (`x?`)?
@@ -840,7 +841,7 @@ pub fn runs_a_call(e: el::El, n: integer) -> boolean {
 }
 
 // `keep[i]?.k += add`: the whole discharge is held ONCE in a `__place_N` — the element where
-// it is there, the type's default record where it is not (`(N-Default)`: a write through `?`
+// it is there, the type's default record where it is not (`@FR-N-Default`: a write through `?`
 // onto an absent place lands in that default, which is dropped) — and the field is read and
 // written through it.
 pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target: integer, subject: integer, rhs: integer) -> Ex {
@@ -868,7 +869,7 @@ pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target:
   if !discharge && (el_types::base(ftp) is TyVector || el_types::is_collection(el_types::base(ftp))) {
     vars.field_places += [pl];
   }
-  e.p.nodes += [SName { at: at, name: el_vars::name_of(vars, pl), member: "" }];
+  e.p.nodes += [SName { at: at, name: el_vars::name_of(vars, pl), member: "", made: el_vars::made(vars, pl) }];
   through = len(e.p.nodes) - 1;
   e.p.nodes += [SMember { at: at, e: through, name: field, args: [], call: false }];
   w = el_ex_place::place_assignment(e, vars, op, len(e.p.nodes) - 1, rhs);
@@ -878,7 +879,7 @@ pub fn place_through_discharge(e: el::El, vars: el_vars::Vars, op: text, target:
   // (An element the write makes through the place borrows what the place views, not the
   // place: `_elm_N: ref(Pt)["c"]`.)
   for pv in vars.vars {
-    if starts_with(pv.name, "_elm_") && el_types::deps(pv.type_def[0] ?? ir::TyVoid) == [pl] {
+    if starts_with(own::label_of(pv), "_elm_") && el_types::deps(pv.type_def[0] ?? ir::TyVoid) == [pl] {
       el_vars::set_var_type(vars, pv#index, el_types::with_deps(pv.type_def[0] ?? ir::TyVoid, el_types::deps(s.tp)));
     }
   }

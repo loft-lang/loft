@@ -162,7 +162,7 @@ fn view_walk(b: ir::Bundle, n: ir::Node, projections: vector<integer>, out: vect
 
 fn witness_candidate(f: ir::Function, t: integer) -> boolean {
   t < scope_fn::count(f)
-    && !scope_fn::name(f, t).starts_with("__")
+    && !scope_fn::fn_label(f, t).starts_with("__")
     && !scope_fn::is_argument(f, t)
     && !scope_fn::was_loop_var(f, t)
     && !(scope_fn::tp(f, t) is TyRefVar)
@@ -199,7 +199,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   viewed: vector<integer> = [];
   viewed_uncopied: vector<integer> = [];
   ow_walk(s, b, code, f, minted, viewed, viewed_uncopied);
-  builds = scope_capture_builds::capture_build_backings(b, s.ops.set_dbref, f, code, s.views_to_materialise);
+  builds = scope_capture_builds::capture_build_backings(s, b, s.ops.set_dbref, f, code, s.views_to_materialise);
   any_capture = false;
   for v in 0..scope_fn::count(f) {
     if scope_fn::is_captured(f, v) {
@@ -220,7 +220,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     set_in_loops(code, false, in_loops);
     for v in scope_closure_keep::kept_captures(s.closure_keep) {
       if v < scope_fn::count(f) && !scope_fn::has(in_loops, v) && scope_fn::is_captured(f, v) && scope_capture_builds::has_owner_slot(b, f, v)
-        && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
+        && !scope_fn::is_argument(f, v) && !scope_fn::fn_label(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
         && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null
         && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
         scope_scan::set_add(cap_witnesses, v);
@@ -229,7 +229,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   }
   if env_variable("LOFT_NO_NCC_WITNESS_HANDOVER") == null {
     for v in loop_coalesce_locals(code, f) {
-      if !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__") && !scope_fn::is_captured(f, v)
+      if !scope_fn::is_argument(f, v) && !scope_fn::fn_label(f, v).starts_with("__") && !scope_fn::is_captured(f, v)
         && !scope_fn::was_loop_var(f, v) && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
         && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null && scope_scan::get(s.views_to_materialise, v) < 0 {
         scope_scan::set_add(minted, v);
@@ -244,7 +244,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
         backs = true;
       }
     }
-    if (scope_fn::is_captured(f, v) || backs) && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__")
+    if (scope_fn::is_captured(f, v) || backs) && !scope_fn::is_argument(f, v) && !scope_fn::fn_label(f, v).starts_with("__")
       && !scope_fn::was_loop_var(f, v) && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null
       && (mat_cap_ok || scope_scan::get(s.views_to_materialise, v) < 0) {
       scope_scan::set_add(cap_witnesses, v);
@@ -259,7 +259,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     branch_bound_locals(code, bbl);
     for v in bbl {
       if scope_scan::get(s.views_to_materialise, v) >= 0 && scope_fn::has(multi, v)
-        && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
+        && !scope_fn::is_argument(f, v) && !scope_fn::fn_label(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
         && (!scope_fn::is_captured(f, v) || scope_capture_builds::has_owner_slot(b, f, v))
         && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
         && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null {
@@ -297,7 +297,7 @@ pub fn coalesce_subject_temp(value: ir::Node, f: ir::Function) -> integer {
     NdVar { n } => n,
     _ => return -1
   };
-  if !scope_fn::name(f, tv).starts_with("__ncc_") {
+  if !scope_fn::fn_label(f, tv).starts_with("__ncc_") {
     return -1;
   }
   for op in ops {
@@ -325,6 +325,11 @@ fn loop_coalesce_walk(node: ir::Node, f: ir::Function, depth: integer, first: ve
       if at < 0 {
         scope_scan::put(first, t, depth);
         at = depth;
+      }
+      // The shallowest bind seen so far, not the first: a local first bound in an earlier
+      // sibling loop and bound again before this one outlives this loop's passes too.
+      if depth < at && env_variable("LOFT_NO_COALESCE_SHALLOW_BIND") == null {
+        scope_scan::put(first, t, depth);
       }
       if at < depth {
         ct = coalesce_subject_temp(val, f);
@@ -366,6 +371,19 @@ fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, m
   for c in scope_fn::children(u) {
     ow_walk(s, b, c, f, minted, viewed, viewed_uncopied);
   }
+}
+
+// port: witness.rs fn witnessed_mix_locals — `@FR-O-Witness`: the locals one bind hands a store
+// of their own while another hands a view of other storage, read on the parser's body (no
+// materialised views yet, so the wider answer, which can only decline a move).  The walk is
+// `owner_witness_locals`' own (`ow_walk`, Rust's `bind_kinds`).
+pub fn witnessed_mix_locals(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> vector<integer> {
+  s = scope_phase::new_scopes(b, scope_scan::ops_of(b), d_nr, code, f, [], [], [], [], code);
+  minted: vector<integer> = [];
+  viewed: vector<integer> = [];
+  viewed_uncopied: vector<integer> = [];
+  ow_walk(s, b, code, f, minted, viewed, viewed_uncopied);
+  [for v in minted if scope_fn::has(viewed, v) { v }]
 }
 
 fn witness_value_branch(v: ir::Node) -> boolean {
@@ -477,6 +495,7 @@ fn value_tails(n: ir::Node, out: vector<ir::Node>) {
 // The variable a chain of projections is rooted at, -1 for none.
 fn projection_root(n: ir::Node, projections: vector<integer>) -> integer {
   cur = scope_fn::unspan(n);
+  #ends "cur steps into the first argument of a projection each round; the IR is a finite tree"
   while true {
     match cur {
       NdVar { n: x } => { return x; },
@@ -517,8 +536,25 @@ pub SET_MINT_UNLESS = 4;
 // written to `temps`.
 pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integer, ov: integer, f: ir::Function, temps: vector<integer>) -> integer {
   reads = scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov);
+  // `@FR-H-Move` — an owned-join `??` a bind took: its temps are reset behind the bind, so the
+  // store is the local's alone — a mint.
+  jt = coalesce_subject_temp(value, f);
+  if jt >= 0 && scope_fn::is_join_moved(f, jt) {
+    return if reads { SET_MINT_READING } else { SET_MINT };
+  }
   if held_by_compiler_temp(b, value, f) {
     return SET_OTHER;
+  }
+  // `@FR-O-Complete`, `@FR-B-Copy` — a choice whose arms are temps' stores or whole named locals
+  // the arm lift copies into temps of their own: a view once lowered, read before the lift.
+  if env_variable("LOFT_NO_WITNESS_ARM_LIFT") == null && held_after_arm_lift(b, value, v, ov, f) {
+    return SET_OTHER;
+  }
+  // `@FR-B-Copy` — a projection bound into a CAPTURED local the copy rule materialised is copied
+  // into a fresh store at the bind by both backends: a mint the witness takes over.  Read as the
+  // view it spells, the witness released the store it held and never took the copy.
+  if !reads && binds::copies_captured_projection(f, v) && binds::projection_container_var(b, scope_fn::unspan(value)) != null {
+    return SET_MINT;
   }
   u = scope_fn::unspan(value);
   mints = match u {
@@ -540,7 +576,7 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
     NdBlock { block } => {
       k = len(block[0].operators);
       into_work_ref = k > 0 && match scope_fn::unspan(block[0].operators[k - 1]!) {
-        NdVar { n: r } => r < scope_fn::count(f) && (scope_fn::name(f, r).starts_with("__ref_") || scope_fn::name(f, r).starts_with("__rref_")),
+        NdVar { n: r } => r < scope_fn::count(f) && (scope_fn::fn_label(f, r).starts_with("__ref_") || scope_fn::fn_label(f, r).starts_with("__rref_")),
         _ => false
       };
       !into_work_ref && owned(s, b, u)
@@ -595,7 +631,15 @@ fn ncr_tail_holds_own_store(b: ir::Bundle, u: ir::Node, f: ir::Function) -> inte
         match scope_fn::unspan(op) {
           NdSet { var: x, inner } => if x == t && out == 0 {
             tp = scope_fn::tp(f, t);
-            if scope_fn::is_record(tp) {
+            // `FirstArm::ElementCopy` (`@FR-O-Proxy`): a projection bound to a temp that owns
+            // (no deps, no witness that stripped them) is materialised into a store of its own —
+            // `_ncr_N = OpRefFromChildRec(OpGetField(g!, …))` for `g!.left!`.
+            element_copy = scope_fn::is_record(tp) && len(scope_fn::deps(f, t)) == 0
+              && (scope_fn::owner_witness(f, t) < 0 || binds::copies_captured_projection(f, t))
+              && binds::projection_container_var(b, inner) != null;
+            if element_copy {
+              out = 1;
+            } else if scope_fn::is_record(tp) {
               out = match scope_fn::unspan(inner) {
                 // A loft call: a call join, adopt or copy.  `OpCopyRecord`: a record copy.  Any
                 // other operator over a view (deps) matches no arm that holds a store.
@@ -678,14 +722,14 @@ fn is_view_of_storage(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: 
 }
 
 // port: witness.rs fn held_by_compiler_temp
-fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boolean {
+pub fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boolean {
   u = scope_fn::unspan(value);
   match u {
     NdVar { n: r } => {
       if r >= scope_fn::count(f) || !scope_fn::is_compiler_generated(f, r) {
         return false;
       }
-      nm = scope_fn::name(f, r);
+      nm = scope_fn::fn_label(f, r);
       if nm.starts_with("__ref_") || nm.starts_with("__rref_") || nm.starts_with("__vdb_") || nm.starts_with("__ncc_") {
         return true;
       }
@@ -716,6 +760,47 @@ fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boo
   }
 }
 
+// port: witness.rs fn held_after_arm_lift — every store a choice delivers is a compiler temp's
+// once the arm lift has copied its whole-local arms into temps of their own.
+fn held_after_arm_lift(b: ir::Bundle, value: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
+  match scope_fn::unspan(value) {
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && held_after_arm_lift(b, block[0].operators[k - 1]!, v, ov, f)
+    },
+    NdInsert { items } => len(items) > 0 && held_after_arm_lift(b, items[len(items) - 1]!, v, ov, f),
+    NdIf { t, f: e } => {
+      nt = holds_no_store(b, t);
+      ne = holds_no_store(b, e);
+      ht = nt || held_by_compiler_temp(b, t, f) || lifted_whole_local(t, v, ov, f) || held_after_arm_lift(b, t, v, ov, f);
+      he = ne || held_by_compiler_temp(b, e, f) || lifted_whole_local(e, v, ov, f) || held_after_arm_lift(b, e, v, ov, f);
+      ht && he && !(nt && ne)
+    },
+    _ => false
+  }
+}
+
+// port: witness.rs fn lifted_whole_local — an arm whose tail is a whole named record local
+// other than `v`, which the arm lift copies into a temp of its own.
+fn lifted_whole_local(arm: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
+  tail = scope_fn::unspan(arm);
+  while tail is NdBlock {
+    k = match tail { NdBlock { block } => len(block[0].operators), _ => 0 };
+    if k == 0 {
+      return false;
+    }
+    tail = match tail { NdBlock { block } => scope_fn::unspan(block[0].operators[k - 1]!), _ => tail };
+  }
+  match tail {
+    NdVar { n: x } => x != v && x != ov && x < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, x) && match scope_fn::base(scope_fn::tp(f, x)) {
+      TyReference => true,
+      TyEnum { is_ref } => is_ref,
+      _ => false
+    },
+    _ => false
+  }
+}
+
 // A block's value for `choice_delivering_temps`: its last operator that is no line marker and
 // no release (`OpFreeText`, `OpFreeRef`, `OpFreeRefIfDistinct`).
 fn choice_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
@@ -741,6 +826,7 @@ fn choice_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
 fn choice_delivering_temps(b: ir::Bundle, value: ir::Node, f: ir::Function, out: vector<integer>) -> boolean {
   choice = false;
   at = scope_fn::unspan(value);
+  #ends "at steps into its block's choice tail each round; the IR is a finite tree"
   while true {
     match at {
       NdIf => {
@@ -808,7 +894,7 @@ fn choice_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, calls: vector<intege
       buf = -1;
       for a in args {
         match scope_fn::unspan(a) {
-          NdVar { n: w } => if buf < 0 && w < scope_fn::count(f) && scope_fn::is_compiler_generated(f, w) && !scope_fn::is_argument(f, w) && scope_fn::name(f, w).starts_with("__ref_") {
+          NdVar { n: w } => if buf < 0 && w < scope_fn::count(f) && scope_fn::is_compiler_generated(f, w) && !scope_fn::is_argument(f, w) && scope_fn::fn_label(f, w).starts_with("__ref_") {
             buf = w;
           },
           _ => {}

@@ -18,6 +18,7 @@ fn main() {
   for x in b..300 { w += x; }
   println("{w}");
   o = 0;
+  #ends "an open range from a u8 start stops at 255, the type's largest value"
   for x in b.. { o += x; }
   println("{o}");
   r = 0;

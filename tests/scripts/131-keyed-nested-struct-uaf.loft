@@ -37,6 +37,7 @@ fn mk(n: integer) -> V {
 }
 
 // Plain hash, inline-literal RHS in a loop — the minimal shape.
+#test
 fn test_p311_inline_literal_keyed_set() {
   h: hash<Cont[k]> = [];
   for k in[10, 20, 30, 40] {
@@ -50,6 +51,7 @@ fn test_p311_inline_literal_keyed_set() {
 }
 
 // Struct-returning CALL RHS — the sibling case (must stay leak-free & correct).
+#test
 fn test_p311_struct_call_keyed_set() {
   h: hash<Cont[k]> = [];
   for k in[1, 2, 3, 4, 5] {
@@ -76,6 +78,7 @@ fn fill(c: Holder) {
   }
 }
 
+#test
 fn test_p311_sibling_field_derived_keys() {
   c = Holder {
     src: Src { items: [100, 200, 300, 400] },

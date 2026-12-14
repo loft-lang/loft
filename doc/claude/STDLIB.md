@@ -209,7 +209,7 @@ Inside the loop body two positional attributes are available:
 | Attribute | Type      | Meaning                                                          |
 |-----------|-----------|------------------------------------------------------------------|
 | `c#index` | `integer` | Byte offset of the **start** of the current character in the string. |
-| `c#next`  | `integer` | Byte offset immediately **after** the current character (= start of next char). |
+| `c#after` | `integer` | Byte offset immediately **after** the current character (= start of next char). |
 
 These satisfy: `c#next == c#index + len(c)`.
 
@@ -220,7 +220,7 @@ p = 0;
 for c in path {
     if c == '/' {
         parts += [path[p..c#index]];
-        p = c#next;
+        p = c#after;
     }
 }
 ```
@@ -518,7 +518,7 @@ implementation.
 |----------|-------------|
 | `print(v: text)` | Writes `v` to standard output without a newline. |
 | `println(v: text)` | Writes `v` followed by a newline. |
-| `assert(test: boolean, message: text)` | Panics with `message` if `test` is false. In production mode (`--production` CLI flag), writes an `error` log entry instead of aborting. |
+| `assert(test: boolean, message: text)` | Panics with `message` if `test` is false. In production mode (`--production` CLI flag), writes an `error` log entry instead of aborting.  A shipped build (`--ship`) does not check it: a condition with no effect costs nothing there (@C202). |
 | `assert_eq<T: Equatable + Printable>(got: T, want: T, what: text = "")` | Panics if the two differ, naming **both** sides: `what: got 4, want 5`. The label is optional. |
 | `assert_ne<T: Equatable + Printable>(got: T, want: T, what: text = "")` | Panics if the two are equal, naming the value they share: `what: both sides are 5`. |
 | `panic(message: text)` | Immediately terminates execution with `message`. In production mode, writes a `fatal` log entry instead of aborting. |
@@ -536,7 +536,8 @@ assert_eq(total, 42, "the running total");
 ```
 
 It IS `assert` underneath, so the halt behaves identically — same rendering, same
-`--production` demotion to an `error` log entry, same non-zero exit — and the position
+`--production` demotion to an `error` log entry, same absence from a `--ship` build (a call
+whose arguments have no effect is gone), same non-zero exit — and the position
 reported is the CALL SITE's, not the stdlib's. Drop the label where the two values and the
 source position already say enough: `assert_eq(total, 42)` reports `got 41, want 42`.
 

@@ -19,6 +19,7 @@ fn mk_field() -> ChunkField {
 }
 
 // all_inputs: one input per non-empty chunk; cell_ixs partition the cells.
+#test
 fn test_all_inputs_partition() {
   f = mk_field();
   inputs = all_inputs(f, 2);
@@ -33,6 +34,7 @@ fn test_all_inputs_partition() {
 
 // halo: the cell at the border has its cross-border neighbour in halo_ixs,
 // and that neighbour is NOT in its own cell_ixs.
+#test
 fn test_halo_crosses_border() {
   f = mk_field();
   inputs = all_inputs(f, 2);
@@ -50,6 +52,7 @@ fn test_halo_crosses_border() {
 }
 
 // an isolated chunk (no neighbours within halo_k) has an empty halo.
+#test
 fn test_interior_empty_halo() {
   xs: vector<integer> = [0, 1];     // both in chunk(0,0), no other chunk
   ys: vector<integer> = [0, 0];
@@ -60,6 +63,7 @@ fn test_interior_empty_halo() {
 }
 
 // collect_dirty_inputs returns only marked chunks.
+#test
 fn test_collect_dirty_only() {
   f = mk_field();
   // mark an interior cell of chunk(1,0) (x=12 → lx=4, no border spill)

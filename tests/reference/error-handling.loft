@@ -8,6 +8,7 @@ struct Config { entries: hash<Entry[key]> }
 struct Entry { key: text, value: text }
 fn get(self: Config, key: text) -> text? { self.entries[key].value }
 
+#test
 fn test_null_is_the_error_of_a_lookup_and_a_missing_file() {
   config = Config { entries: [Entry { key: "lang", value: "loft" }] };
   seen = "";
@@ -19,6 +20,7 @@ fn test_null_is_the_error_of_a_lookup_and_a_missing_file() {
   assert(config.get("lang") == "loft", "a present key answers its value");
 }
 
+#test
 fn test_a_file_result_names_what_happened() {
   seen = "";
   result = delete("tests/reference/never-created.dat");

@@ -38,7 +38,7 @@ pub fn releases_first_arg(b: ir::Bundle, d: integer) -> boolean {
   if name == "OpFreeRef" || name == "OpFreeRefTag" || name == "OpFreeRecordIn" || name == "OpFreeRefIfDistinct" || name == "OpFreeRefOrHandUp" || name == "OpFreeText" {
     return true;
   }
-  d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.def_type == 1 && (name.ends_with("_OpDrop") || name.ends_with("_OpDropAll") || name.ends_with("_OpDropAllExcept"))
+  d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.def_type == 1 && (name.ends_with("_#drop") || name.ends_with("_OpDropAll") || name.ends_with("_OpDropAllExcept"))
 }
 
 // ---- the values an expression may produce (`leaves`) ---------------------------------------
@@ -218,7 +218,7 @@ fn read(p: Pass, w: integer) -> boolean {
 
 fn names_prefix(p: Pass, arg: ir::Node, prefix: text) -> boolean {
   match loop_shape::unspan(arg) {
-    NdVar { n } => n >= 0 && n < len(p.f.variables) && p.f.variables[n]!.name.starts_with(prefix),
+    NdVar { n } => n >= 0 && n < len(p.f.variables) && own::label_of(p.f.variables[n]!).starts_with(prefix),
     _ => false,
   }
 }
@@ -234,7 +234,7 @@ fn is_scaffold(p: Pass, n: ir::Node) -> boolean {
       releases_first_arg(p.b, def_nr) || (name == "OpCopyRecord" && names_prefix(p, arg_at(args, 1), "__disp_")) || (name == "OpDatabase" && names_prefix(p, arg_at(args, 0), "__disp_"))
     },
     NdSet { var: w, inner } => {
-      name = if w >= 0 && w < len(p.f.variables) { p.f.variables[w]!.name } else { "" };
+      name = if w >= 0 && w < len(p.f.variables) { own::label_of(p.f.variables[w]!) } else { "" };
       name.starts_with("__hoff_") || name.starts_with("__disp_") || (match loop_shape::unspan(inner) { NdCall { def_nr, args: _ } => def_name(p.b, def_nr) == "OpNullRefSentinel", _ => false })
     },
     NdIf { cond, t, f } => {
@@ -313,7 +313,7 @@ fn is_guard(p: Pass, cond: ir::Node, t: ir::Node, f: ir::Node) -> boolean {
       }
       name == "OpConvBoolFromRef"
     },
-    NdVar { n: w } => w >= 0 && w < len(p.f.variables) && p.f.variables[w]!.name.starts_with("__hoff_"),
+    NdVar { n: w } => w >= 0 && w < len(p.f.variables) && own::label_of(p.f.variables[w]!).starts_with("__hoff_"),
     _ => false,
   }
 }
@@ -361,6 +361,19 @@ fn before_part(p: Pass, node: ir::Node, after: boolean) -> boolean {
   r
 }
 
+// Is the site `p.target` names inside `node`?
+fn holds_target(p: Pass, node: ir::Node) -> boolean {
+  if dc_id(node) == p.target {
+    return true;
+  }
+  for c in el_ir::children(loop_shape::unspan(node)) {
+    if holds_target(p, c) {
+      return true;
+    }
+  }
+  false
+}
+
 // `Pass::before`: liveness before `node`, given liveness after it.
 fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
   if p.target > 0 && dc_id(node) == p.target {
@@ -368,6 +381,10 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
   }
   n = loop_shape::unspan(node);
   if is_scaffold(p, n) {
+    // A scaffold reads nothing: a site inside it has the liveness after it.
+    if p.target > 0 && env_variable("LOFT_NO_SCAFFOLD_SITE") == null && holds_target(p, node) {
+      p.found = if after { 2 } else { 1 };
+    }
     return after;
   }
   match n {
@@ -447,7 +464,7 @@ pub fn read_after(b: ir::Bundle, def: ir::Definition, site: integer, var: intege
   count = len(def.variables.variables);
   uses: vector<boolean> = if itself { [for i in 0..count { i == var }] } else { readers_of(b, def, var) };
   p = Pass { b: b, f: def.variables, var: var, uses: uses, target: site, exits: [], headers: [], found: 0 };
-  before(p, def.code[0] ?? ir::NdNull, false);
+  _ = before(p, def.code[0] ?? ir::NdNull, false);
   if p.found == 0 { -1 } else if p.found == 1 { 0 } else { 1 }
 }
 
@@ -457,7 +474,7 @@ pub fn copy_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
     return opt_names::NONE;
   }
   d = b.data.definitions[type_def]!;
-  opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_OpCopy")
+  ir::kept_hook(b.data, opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#copy"), type_def, opt_names::NONE)
 }
 
 // port: data.rs fn drop_hook_nr — the type's own `OpDrop`, else NONE.
@@ -466,12 +483,12 @@ fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
     return opt_names::NONE;
   }
   d = b.data.definitions[type_def]!;
-  opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_OpDrop")
+  ir::kept_hook(b.data, opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#drop"), type_def, opt_names::NONE)
 }
 
 // port: lease.rs struct CopyReach — what a copy of a value meets inside it, at any depth: a
-// droppable with no `OpCopy` (`refused`, `(H-Copy-Refuse)`), a type that declares `OpCopy`
-// (`leases`, `(H-Copy-Lease)`).
+// droppable with no `OpCopy` (`refused`, `@FR-H-Copy-Refuse`), a type that declares `OpCopy`
+// (`leases`, `@FR-H-Copy-Lease`).
 pub struct CopyReach {
   pub refused: boolean,
   pub leases: boolean

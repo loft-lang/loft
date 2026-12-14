@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 / @PLN239 P4 S2 (`@FR-F-ParamRebind`) — `src/opt/param_rebind.rs` transcribed: a rebound
-// heap parameter's store owned by its witness slot `w`, replacing runtime `OpFreeRefIfDistinct`
+// @PLN91 / @PLN239 P4 S2 (`@FR-O-Buffer`) — `src/opt/param_rebind.rs` transcribed: a rebound
+// buffer parameter's store owned by its witness slot `w`, replacing runtime `OpFreeRefIfDistinct`
 // guards with compile-time `OpFreeRef(w)`.
 
 use ir;
@@ -150,7 +150,7 @@ fn list_ops(n: ir::Node) -> vector<ir::Node>? {
 fn walk_minted_only(b: ir::Bundle, n: ir::Node, x: integer, mint: integer) -> boolean {
   bad = match n {
     NdSet { var: y, inner: val } => y == x && !(scope_fn::unspan(val) is NdNull),
-    NdCall { def_nr: g, args: a } => g != mint && len(a) > 0 && var_is(a[0]!, x) && ir_buffer_guards::writes_slot_here(b, n, x, true),
+    NdCall { def_nr: g, args: a } => g != mint && len(a) > 0 && var_is(a[0]!, x) && binds::writes_slot_here(b, n, x, true),
     _ => false
   };
   if bad {
@@ -334,7 +334,7 @@ fn deferred_at(b: ir::Bundle, code: ir::Node, d: integer, stmts: vector<ir::Node
 }
 
 fn rebinds_slot(b: ir::Bundle, n: ir::Node, c: integer) -> boolean {
-  if !ir_buffer_guards::writes_slot_here(b, n, c, false) {
+  if !binds::writes_slot_here(b, n, c, false) {
     return false;
   }
   match n {
@@ -585,6 +585,7 @@ fn apply_stmts(b: ir::Bundle, snapshot: ir::Node, d: integer, stmts: vector<ir::
       rb = rebind_at(b, snapshot, d, stmts, at, param, wit, ops);
       if rb != null {
         pos = rb!.value;
+        #decreases end - (pos + 1)
         while pos + 1 < end && put_may_pass(b, stmts[pos + 1]!, wit, param) {
           pos += 1;
         }

@@ -1,0 +1,9 @@
+// The use the (N-Domain) break costs: a missing variable formatted into a path.  Ruled N
+// (`env_variable` is `text?`) and W (a format hole is an (@FR-N-Store) slot): the line warns,
+// and its cure is a discharge — `?? "."`, a guard, or `!`.
+fn main() {
+  home = env_variable("LOFT_SURELY_NOT_SET_7731");
+  println("{home}/cfg");
+}
+// EXPECT: warning: a nullable `text?`
+// TODAY, before N and W are built: null/cfg

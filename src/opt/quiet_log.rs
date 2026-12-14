@@ -115,7 +115,7 @@ fn quiet_functions(data: &Data) -> HashSet<u32> {
             .attributes()
             .iter()
             .filter(|a| !a.hidden)
-            .map(|a| def.variables().var(&a.name))
+            .map(|a| def.variables().var(a.var_name()))
             .collect();
         let own =
             |v: &Value| crate::pure_reuse::root(v, data).is_some_and(|r| !params.contains(&r));

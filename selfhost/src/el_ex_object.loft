@@ -8,6 +8,7 @@ use syntax::*;
 use lex;
 use el;
 use el_ir;
+use scope_fn;
 use fold;
 use el_vars;
 use el_types;
@@ -21,15 +22,37 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_vp_census;
 use el_ex_place;
 use el_ex_call;
+use el_ex_format;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
-use el_ex_pattern;
+use el_ex_literal;
 use el_ex_name;
 use el_ex_into;
+use el_ex_builtin::*;
+use el_diag;
+use diagnostics;
 
+// `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
+// `assign`: a record element is typed as its record (a nullable one as its present variant), a
+// struct enum's as its enum, a vector's as its vector; anything else is the reference `was`
+// names (`type_def_nr(parent_tp.content())`, 0 where that is unknown).  `dep`: what the temp
+// borrows.
+pub fn unique_elm_type(e: el::El, assign: ir::TypeT, was: integer, dep: vector<integer>) -> ir::TypeT {
+  match assign {
+    TyReference { n: rd } => if rd > 0 && el::def(e, rd).name.starts_with("__nullable<") { ir::TyReference { n: el::variant_of(e, rd, "Some"), dep: dep } } else { el_types::with_deps(assign, el_types::deps(assign) + dep) },
+    _ => match el_types::base(assign) {
+      TyEnum { n: en, is_ref } => if !is_ref { ir::TyReference { n: was, dep: dep } } else if el::def(e, en).name.starts_with("__nullable<") { ir::TyReference { n: el::variant_of(e, en, "Some"), dep: dep } } else { ir::TyEnum { n: en, is_ref: true, dep: dep } },
+      TyVector { inner: vi } => ir::TyVector { inner: vi, dep: dep },
+      _ => ir::TyReference { n: was, dep: dep }
+    }
+  }
+}
+
+#long "inherited"
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
   // A `vector<T>?` field is built as its dense twin.
@@ -41,16 +64,13 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     SVecLit { items: its } => { items = its; },
     _ => {}
   }
-  if el_ex_into::refuses_hooked_items(e, items) {
-    return null;
-  }
   elm = -1;
   if len(items) > 0 {
     // `unique_elm_var`: the element borrows what the record's place borrows — the local when
     // the place is one, nothing for a place inside it.  An inline ref that borrows nothing is
     // nulled where it is first used (`parse_code`'s inline-ref preamble).
     dep: vector<integer> = if r is NdVar { [v] } else { [] };
-    elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: dep });
+    elm = el_vars::create_unique(vars, "elm", unique_elm_type(e, inner, 0, dep));
     if len(dep) == 0 {
       el_vars::mark_inline(vars, elm, "unique_elm_var");
     }
@@ -73,12 +93,12 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
         el::refuse(e, "a vector field built in a buffer of its own from a struct literal or a repeat");
         return null;
       }
-      el_ex_assign::expression(e, vars, it);
+      _ = el_ex_assign::expression(e, vars, it);
     }
     own = el_vars::create_unique(vars, "vec", ir::TyVector { inner: inner, dep: [] });
     el_vars::set_defined(vars, own);
     el_vars::depend(vars, elm, own);
-    el_ex_pattern::vector_of(e, inner);
+    el_ex_literal::vector_of(e, inner);
     db = el_vars::work_vec_db(vars, ir::TyReference { n: el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>"), dep: [] });
     el_vars::depend(vars, own, db);
     vars.own_buffer_hit = true;
@@ -97,14 +117,14 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     }
   }
   fnr = el_schema::field_nr(e, kt, fname);
-  push = el_ex_pattern::push_op(inner);
+  push = el_ex_literal::push_op(inner);
   if e.first_pass && elm >= 0 {
     vars.allocs += [v];
     // `new_record` on the first pass, before the struct has its layout, takes the element's
     // vector store type through `vector_of` — the order the schema numbers it in.
     ain = el_types::adopted(e, inner);
     avin = if el_ex_deliver::variant_parent(e, ain) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, ain), is_ref: true, dep: [] } } else { ain };
-    el_ex_pattern::vector_of(e, avin);
+    el_ex_literal::vector_of(e, avin);
   }
   ird = match el_types::adopted(e, inner) {
     TyReference { n } => if el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE { n } else { -1 },
@@ -199,7 +219,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: ird, dep: el_types::deps(el_vars::tp(vars, elm)) });
       if e.first_pass {
-        el_ex_pattern::first_pass_fields(e, vars, ird, fs);
+        el_ex_literal::first_pass_fields(e, vars, ird, fs, holder: elm);
         continue;
       }
       at = ir::NdVar { n: elm };
@@ -214,7 +234,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     // A variant literal of a struct-enum element (`PRaw { start: 7 }`) is built in the element
     // as a struct literal is, its `enum` field taking the variant's ordinal.
     sen = el_types::struct_enum_def(el_types::adopted(e, inner));
-    if !vars.hint_declined && sen >= 0 && elm >= 0 && el_ex_pattern::variant_literal(e, it) {
+    if !vars.hint_declined && sen >= 0 && elm >= 0 && el_ex_literal::variant_literal(e, it) {
       vfs: vector<integer> = [];
       vd = -1;
       match e.p.nodes[it] {
@@ -228,7 +248,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sen, dep: el_types::deps(el_vars::tp(vars, elm)) });
       if e.first_pass {
-        el_ex_pattern::first_pass_fields(e, vars, vd, vfs);
+        el_ex_literal::first_pass_fields(e, vars, vd, vfs, holder: elm);
         continue;
       }
       vat = ir::NdVar { n: elm };
@@ -254,11 +274,11 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       built += [true];
       continue;
     }
-    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_pattern::push_op(in2) != "" && elm >= 0 {
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_literal::push_op(in2) != "" && elm >= 0 {
       subs = match e.p.nodes[it] { SVecLit { items: si } => si, _ => [] };
       // (The inner literal takes an element temp of its own, as `parse_vector` gives every
       // nested literal — unused where its items are pushed.)
-      el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [elm] });
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [elm] });
       sxs: vector<Ex> = [];
       for sb in subs {
         sxs += [el_ex_assign::expression(e, vars, sb)];
@@ -278,7 +298,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
           refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {type_kind(sx.tp)}");
           return null;
         }
-        nbody += [el::cl(e, el_ex_pattern::push_op(in2), el_ex_pattern::push_args(e, vars, in2, nat, sv!))];
+        nbody += [el::cl(e, el_ex_literal::push_op(in2), el_ex_literal::push_args(e, vars, in2, nat, sv!))];
       }
       xs += [ex(ir::NdInsert { items: [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))] + nbody + [el::cl(e, "OpFinishRecord", [r, nat, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])] }, ir::TyVoid)];
       built += [true];
@@ -289,7 +309,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       nat2 = ir::NdVar { n: elm };
       nb2: vector<ir::Node> = [el::cl(e, "OpSetInt4", [nat2, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if el_ex_place::vec_lit_len(e, it) > 0 {
-        vb2 = el_ex_pattern::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
+        vb2 = el_ex_literal::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
         if e.first_pass {
           continue;
         }
@@ -361,7 +381,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   if froot >= 0 && !el_vars::is_compiler_generated(vars, froot) && (el_convert::plain_scalar(el_types::base(inner)) || el_types::base(inner) is TyText) {
     froute4 = false;
     for fx in xs {
-      if el_ir::reads_var(fx.code, froot) && el_ex_pattern::hands_to_writer(e, fx.code, froot) {
+      if el_ir::reads_var(fx.code, froot) && el_ex_literal::hands_to_writer(e, fx.code, froot) {
         froute4 = true;
       }
     }
@@ -400,11 +420,11 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
       continue;
     }
     if push != "" {
-      out += [el::cl(e, push, el_ex_pattern::push_args(e, vars, inner, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), x.code))];
+      out += [el::cl(e, push, el_ex_literal::push_args(e, vars, inner, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), x.code))];
     } else if el_types::base(inner) is TyText || elem_size(inner) == 2 {
       at = ir::NdVar { n: elm };
       out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
-      out += [el_ex_pattern::elem_write(e, inner, at, x.code)];
+      out += [el_ex_literal::elem_write(e, inner, at, x.code)];
       out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
     } else if ird >= 0 && (el::def(e, ird).def_type == el::DT_STRUCT || el::def(e, ird).def_type == el::DT_ENUM_VALUE) {
       // `new_record` for a record item that is no literal: the element made in the field's
@@ -497,7 +517,7 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   // (`build_vector_list`'s `vector_of`), which registers it once the layout exists.
   if keyed && !e.first_pass && len(items) > 0 {
     vin = if el_ex_deliver::variant_parent(e, inner) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, inner), is_ref: true, dep: [] } } else { inner };
-    el_ex_pattern::vector_of(e, vin);
+    el_ex_literal::vector_of(e, vin);
   }
   out
 }
@@ -545,6 +565,7 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
 // names the instance its field values bind: each type variable, in header order, takes the
 // first field whose declared type mentions it and whose value resolves it (`resolve_type_var`),
 // and the instance is minted (`instance_def`).
+#long "inherited"
 pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }, base: integer? = null) -> integer {
   if d < 0 {
     return -1;
@@ -575,6 +596,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   lroots = e.lambda_roots;
   lnext = e.lambda_next;
   got: vector<Binding> = [];
+  e.lit_unbound = -1;
+  conflicted = false;
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
@@ -585,6 +608,8 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
           bind_type_vars(e, el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, vt, b);
           if b.ok {
             got += [b];
+          } else {
+            conflicted = true;
           }
         }
       },
@@ -638,12 +663,30 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
       }
     }
     if bound == null {
+      if !conflicted {
+        e.lit_unbound = v;
+      }
       return -1;
     }
     args += [el_types::without_deps(bound!)];
   }
   inst = el_types::instance_def(e, template, args);
   if inst >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, inst, el::def(e, d).name) } else { inst }
+}
+
+// `parse_object`'s refusal of a generic literal no field value binds (`@FR-E-Record`): the
+// binding type is the TYPE the literal builds, and a generic enum's variant has none of its own
+// (`P<integer>` names nothing), so the cure names its enum.  "" where `literal_instance` left
+// every variable bound (or a field bound one two ways).
+pub fn unbound_literal_note(e: el::El, d: integer) -> text {
+  if e.lit_unbound < 0 || d < 0 {
+    return "";
+  }
+  name = el::def(e, d).name;
+  typed = if el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 { el::def(e, el::def(e, d).parent).name } else { name };
+  tvn = el::def(e, e.lit_unbound).name;
+  spelled = tvn[0..(tvn.find("#") ?? len(tvn))];
+  "`{name} {{ … }}` cannot tell what {spelled} is — no field value names it; give the binding its type, `x: {typed}<integer> = {name} {{ … }}`"
 }
 
 // `parse_object`'s forward construction (loft#801): on the first pass a `Name { … }` whose
@@ -680,7 +723,7 @@ pub fn forward_literal(e: el::El, vars: el_vars::Vars, name: text, member: text,
   true
 }
 
-pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, fields: vector<integer>, base: integer?) -> Ex {
+pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, fields: vector<integer>, base: integer?, lit_at: integer = -1, lit_node: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_object");
   }
@@ -733,12 +776,21 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     }
     if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
+    } else if li < 0 && unbound_literal_note(e, d) != "" && lit_node >= 0 && vars.read_into == lit_node && vars.bind_rhs {
+      // (Only a bind's own value: a field's or an element's literal takes its instance from
+      // the place it is written into, `@FR-G-Type` — which the port does not bind yet, so it
+      // is refused below rather than told to annotate.)
+      if !e.first_pass {
+        // At the literal's name, as Rust reports it.
+        el::diag_error(e, lit_at, unbound_literal_note(e, d));
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     } else {
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });
     }
   }
-  el_ex_pattern::name_fields(e, d, fields);
+  el_ex_literal::name_fields(e, d, fields);
   // A variant's literal is built in a buffer of its enum, the type every position it stands in
   // expects of it (`parse_object`'s expected type).
   wt = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
@@ -750,7 +802,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
 // declaration expects of a variant (`parse_object`'s expected type) — answering the buffer.
 pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, wt: ir::TypeT, rebind_dest: integer = -1) -> Ex {
   if e.first_pass {
-    el_ex_pattern::first_pass_fields(e, vars, d, fields);
+    el_ex_literal::first_pass_fields(e, vars, d, fields);
     return ex(ir::NdNull, ir::TyReference { n: d, dep: [] });
   }
   w = el_vars::work_ref_p2(vars, wt);
@@ -827,20 +879,147 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
   // A function-value LOCAL is written as its own projection (`fn_ref_slot_dnr`'s variable arm).
   match el_ir::unspan(val) {
     NdVar { n: fv } => {
-      if el_types::base(el_vars::tp(vars, fv)) is TyFunction && len(el_types::deps(el_vars::tp(vars, fv))) == 0 {
+      if el_types::base(el_vars::tp(vars, fv)) is TyFunction && !fn_local_captures(vars, fv, 0) {
         return el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: fv }]);
       }
       return null;
     },
     _ => {}
   }
-  if !(el_ir::unspan(val) is NdInt) {
+  // A named function, a call's answer and a fn read out of a struct field (`[p.f]`, a whole fn
+  // value as a call's is) go through the temporary (`fn_ref_slot_through_temp`).
+  through_temp = match el_ir::unspan(val) {
+    NdInt { n: _ } => true,
+    NdCall { def_nr: _, args: _ } => true,
+    NdBlock { block: vb } => vb[0].name == "fn_ref_field_read" || vb[0].name == "fn_ref_field_base",
+    _ => false
+  };
+  if !through_temp {
     return null;
   }
   tmp = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(el_types::base(ft), []));
   el_vars::set_defined(vars, tmp);
   el_vars::set_skip_free(vars, tmp, "fn_ref_slot_dnr");
   el_ir::v_block([el_ir::v_set(tmp, val), el::cl(e, "OpSetInt4", [r, pos, ir::NdFnRefDnr { n: tmp }])], ir::TyVoid, "fn_number_write")
+}
+
+// port: vectors.rs refuse_capturing_closure_in_collection (@C116, `@FR-L-Escape`).
+pub const CAPTURING_IN_COLLECTION = "a capturing closure cannot be stored in a collection: a collection has one element layout and each capture set is its own record shape — hold it in a struct field, or store a non-capturing fn that reads the state from a struct field";
+
+// port: vectors.rs fn_ref_source_captures — may this fn value bring a closure (@C116)?  A fn-ref
+// naming its record, a call whose returned fn carries one, and a fn read out of a struct field
+// whose closure half is a record read rather than the null sentinel (a field that can hold a
+// capture), and a fn local that ever held a closure (`fn_local_captures`).
+pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdVar { n: v } => fn_local_captures(vars, v, 0),
+    NdFnRef { def_nr: _, var, t: _ } => var >= 0 && var != el::NO_TYPE,
+    NdCall { def_nr: cd, args: _ } => match el_types::base(el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 }) {
+      TyFunction { args: _, result: _, dep, consts: _ } => len(dep) > 0,
+      _ => false
+    },
+    // (A fn read out of a struct field that can hold a closure is refused where it is read
+    // unless it is called there, `@FR-L-FieldCall`; a plain one brings no record.)
+    _ => false
+  }
+}
+
+// The closure record a capturing lambda's value names: its `NdFnRef`'s var, -1 for none.
+fn closure_record_in(n: ir::Node) -> integer {
+  match n {
+    NdFnRef { var: w } => if w >= 0 && w != el::NO_TYPE { return w; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    w = closure_record_in(c);
+    if w >= 0 {
+      return w;
+    }
+  }
+  -1
+}
+
+// port: vectors.rs is_shared_capture — a scalar or a text is copied into each record.
+fn is_shared_capture(vars: el_vars::Vars, v: integer) -> boolean {
+  if v < 0 || v >= len(vars.vars) {
+    return false;
+  }
+  match el_types::base(el_vars::tp(vars, v)) {
+    TyInteger => false,
+    TyFloat => false,
+    TySingle => false,
+    TyBoolean => false,
+    TyCharacter => false,
+    TyText => false,
+    TyEnum { is_ref } => is_ref,
+    _ => true
+  }
+}
+
+// port: vectors.rs refuse_shared_capture_in_fields (`@FR-L-CapFields`) — false after refusing
+// a closure written into field `fname` of host local `r` when another closure field of that
+// host captured one of the same shared values.
+fn refuse_shared_capture_in_fields(e: el::El, vars: el_vars::Vars, r: ir::Node, fname: text, val: ir::Node) -> boolean {
+  host = match el_ir::unspan(r) { NdVar { n: h } => h, _ => -1 };
+  w = closure_record_in(val);
+  if host < 0 || w < 0 {
+    return true;
+  }
+  caps: vector<integer> = [];
+  for cw in vars.cap_of_w {
+    cv = vars.cap_of_v[cw#index] ?? -1;
+    if cw == w && is_shared_capture(vars, cv) && !scope_fn::has(caps, cv) {
+      caps += [cv];
+    }
+  }
+  clash_field = "";
+  clash_var = -1;
+  for fh in vars.fcap_host {
+    i = fh#index;
+    if fh == host && clash_var < 0 && (vars.fcap_field[i] ?? "") != fname && scope_fn::has(caps, vars.fcap_var[i] ?? -1) {
+      clash_field = vars.fcap_field[i] ?? "";
+      clash_var = vars.fcap_var[i] ?? -1;
+    }
+  }
+  for c in caps {
+    vars.fcap_host += [host];
+    vars.fcap_field += [fname];
+    vars.fcap_var += [c];
+  }
+  if clash_var < 0 {
+    return true;
+  }
+  nm = vars.vars[clash_var].name;
+  el::diag_error(e, -1, "the closures in fields `{clash_field}` and `{fname}` both capture `{nm}`: a struct's closure fields are released separately, so they cannot share it — keep one closure field that takes a selector argument, or hold `{nm}` in a field with plain methods");
+  false
+}
+
+// port: closures.rs FN_FIELD_CURE (`@FR-L-Escape`)
+pub const FN_FIELD_CURE = "write the lambda inline in the struct literal or the field assignment, or keep the state it needs in a field beside a plain fn";
+
+// port: vectors.rs fn_local_captures (`@FR-L-Escape`, @C116) — did fn local `v` ever hold a
+// closure record: one this frame built (`clos_fn`), one a call minted (the callee-frame note,
+// a dep with the 32768 bit), or one read out of a tuple local its type depends on.  A dep on a
+// parameter is the caller's, checked at the call; a fn read out of a struct is plain or
+// refused at the read (`@FR-L-FieldCall`).
+pub fn fn_local_captures(vars: el_vars::Vars, v: integer, depth: integer) -> boolean {
+  for cf in vars.clos_fn {
+    if cf == v {
+      return true;
+    }
+  }
+  deps: vector<integer> = match el_types::base(el_vars::tp(vars, v)) { TyFunction { dep } => dep, _ => [] };
+  for d in deps {
+    if d != 65535 && (d / 32768) % 2 == 1 {
+      return true;
+    }
+    if d != v && d >= 0 && d < len(vars.vars) && !vars.vars[d].argument {
+      if el_types::base(el_vars::tp(vars, d)) is TyTuple || (el_types::base(el_vars::tp(vars, d)) is TyFunction && depth < 8 && fn_local_captures(vars, d, depth + 1)) {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 // The capturing lambda the syntax node `n` is, as `closure_value` just read it; -1 otherwise.
@@ -851,59 +1030,6 @@ pub fn closure_lambda_at(e: el::El, vars: el_vars::Vars, n: integer) -> integer 
   }
 }
 
-// `(B-View)` for a function value read off a split field and BOUND or RETURNED (`g = h.f`):
-// the closure record the field holds is copied (`OpCopyClosure(<the child>, <its record>)`),
-// so the value names a record of its own and borrows nothing.  Any other value as it is.
-pub fn copied_field_closure(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
-  if e.first_pass {
-    return x;
-  }
-  match el_ir::unspan(x.code) {
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name != "fn_ref_field_read" || len(bl.operators) != 2 {
-        return x;
-      }
-      match el_ir::unspan(bl.operators[1]!) {
-        NdCall { def_nr, args } => {
-          if el::def(e, def_nr).name != "OpRefFromChildRec" || len(args) != 1 {
-            return x;
-          }
-          // The field's closure record: the host's attribute four bytes before the child.
-          rk = -1;
-          match el_ir::unspan(args[0]!) {
-            NdCall { def_nr: _, args: ga } => {
-              host = ga[0] ?? ir::NdNull;
-              pos = match ga[1] ?? ir::NdNull { NdInt { n: gp } => gp, _ => -1 };
-              hd = el_ex_place::record_place_def(e, vars, el_ir::unspan(host));
-              if hd >= 0 && pos >= 4 {
-                for at in el::def(e, hd).attributes {
-                  if el_types::base(at.typedef[0] ?? ir::TyVoid) is TyFunction && field_position(e, hd, at.name) == pos - 4 && at.assigned_lambda_d_nr != el::NONE && at.assigned_lambda_d_nr >= 0 {
-                    cr = el::def(e, at.assigned_lambda_d_nr).closure_record;
-                    if cr != el::NONE && cr >= 0 {
-                      rk = el::def(e, cr).known_type;
-                    }
-                  }
-                }
-              }
-            },
-            _ => {}
-          }
-          if rk < 0 {
-            return x;
-          }
-          bl.operators[1] = el::cl(e, "OpCopyClosure", [bl.operators[1]!, ir::NdInt { n: rk }]);
-          bt = el_types::with_deps(x.tp, []);
-          bl.result = [bt];
-          ex(ir::NdBlock { block: [bl] }, bt)
-        },
-        _ => x
-      }
-    },
-    _ => x
-  }
-}
-
 // `emit_fn_ref_field_write`'s capturing arm (`@FR-L-Escape`, `@FR-L-CapOwn`): a capturing lambda
 // stored in field `fname` of host struct `hd`.  The first pass records the lambda on the
 // attribute (`assigned_lambda_d_nr`), which splits the field's layout into the function's number
@@ -911,10 +1037,14 @@ pub fn copied_field_closure(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
 // record IN PLACE in that child slot (`OpChildRec`, the record the host's), writes the captures
 // straight into it and then the function's number.  Carried for plain scalar captures and one
 // lambda per field; a union of lambdas and a record or collection capture are refused by name.
-pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: text, r: ir::Node, ld: integer, val: ir::Node, ft: ir::TypeT) -> ir::Node? {
+#long "inherited"
+pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: text, r: ir::Node, ld: integer, val: ir::Node, ft: ir::TypeT, replaces: boolean) -> ir::Node? {
   a = attr_nr(el::def(e, hd), fname);
   if a < 0 || ld < 0 {
     return null;
+  }
+  if !e.first_pass && !refuse_shared_capture_in_fields(e, vars, r, fname, val) {
+    return ir::NdNull;
   }
   if e.first_pass {
     prev = el::def(e, hd).attributes[a]!.assigned_lambda_d_nr;
@@ -925,7 +1055,7 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
       // shares ONE closure record — the union of their captures, each read by name.
       unite_closure_records(e, prev, ld);
     }
-    fn_number_write(e, vars, r, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }, ft);
+    _ = fn_number_write(e, vars, r, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }, ft);
     return ir::NdNull;
   }
   rd = if el::def(e, ld).closure_record == el::NONE { -1 } else { el::def(e, ld).closure_record };
@@ -947,12 +1077,23 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
   // The release of what the record held before reads that record where it lives, in the field
   // (`old`): every step ahead of the build names it in place of the local.
   old = el::cl(e, "OpRefFromChildRec", [field]);
-  // `displaced_union_captures` (loft#1874): a union record may hold another lambda's captures —
-  // each store slot this build does not write is released from the old record, and starts
-  // empty in the new one.
+  // `@FR-L-CapOwn` (loft#2884): replacing the record releases it — the record the field held is
+  // bound as `___oldrec`, a view of the host, and the scope pass runs its cascade right after
+  // the bind, once adoption has decided which slots it owns and unless this frame built it.
+  // A struct literal's initialising write displaces nothing: the bind is an assignment's alone.
+  displaces = replaces && env_variable("LOFT_NO_FIELD_WRITE_RELEASE") == null;
   releases: vector<ir::Node> = [];
+  if displaces {
+    oroot = el_ex_base::place_root(e, r);
+    oldrec = el_vars::create_unique(vars, "__oldrec", ir::TyReference { n: rd, dep: if oroot >= 0 { [oroot] } else { [] } });
+    el_vars::set_skip_free(vars, oldrec, "bind_displaced_closure");
+    el_vars::set_defined(vars, oldrec);
+    releases += [el_ir::v_set(oldrec, old)];
+  }
+  // `unwritten_union_slots` (loft#1874): a union record's capture slots this build does not
+  // write start empty in the new one.
   unwritten: vector<integer> = [];
-  if starts_with(el::def(e, rd).name, "__closure_u_") {
+  if starts_with(ir::def_label(el::def(e, rd)), "__closure_u_") {
     written: vector<integer> = [];
     for op in bl.operators {
       match el_ir::unspan(op) {
@@ -967,27 +1108,8 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
     for ua in el::def(e, rd).attributes {
       shares = match el_types::base(ua.typedef[0] ?? ir::TyVoid) { TyReference { n: _, dep: ud } => len(ud) > 0, _ => false };
       upos = el_schema::field_position(e, kt, ua.name);
-      if !shares || upos == el::NO_TYPE || written.contains(upos) {
-        continue;
-      }
-      unwritten += [upos];
-      slot = el::cl(e, "OpGetDbRef", [old, ir::NdInt { n: upos }]);
-      releases += [el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [old]), el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [slot]), el::cl(e, "OpFreeRef", [slot]), ir::NdNull), ir::NdNull)];
-    }
-    // `own_build_keeps_its_captures` (loft#2284): where the record replaced is one an EARLIER
-    // build of this frame made (a `___clos_k` of the same record), the frame still owns what it
-    // captured — that local is emptied instead of the slots released.
-    if len(releases) > 0 {
-      rest = ir::NdInsert { items: releases };
-      any_earlier = false;
-      for kv in vars.vars {
-        if kv#index != w && starts_with(kv.name, "___clos_") && match el_types::base(kv.type_def[0] ?? ir::TyVoid) { TyReference { n: kr } => kr == rd, _ => false } {
-          rest = el_ir::v_if(el::cl(e, "OpEqRef", [old, ir::NdVar { n: kv#index }]), el_ir::v_set(kv#index, el::cl(e, "OpNullRefSentinel", [])), rest);
-          any_earlier = true;
-        }
-      }
-      if any_earlier {
-        releases = [rest];
+      if shares && upos != el::NO_TYPE && !written.contains(upos) {
+        unwritten += [upos];
       }
     }
   }
@@ -1008,7 +1130,8 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
     } else if built || is_null {
       ops += [op];
     } else {
-      ops += [el_ir::replace_subtree(op, ir::NdVar { n: w }, old)];
+      moved = el_ir::replace_subtree(op, ir::NdVar { n: w }, old);
+      ops += [if displaces { detach_refilled_slot(e, moved) } else { moved }];
     }
   }
   el_vars::set_skip_free(vars, w, "emit_fn_ref_field_write");
@@ -1029,7 +1152,36 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
     _ => {}
   }
   ops += [nw!];
-  el_ir::v_block(ops, ir::TyVoid, "fn_ref_field_set")
+  // An assignment's write is `fn_ref_field_replace`: it replaces the record the field held.
+  el_ir::v_block(ops, ir::TyVoid, if replaces { "fn_ref_field_replace" } else { "fn_ref_field_set" })
+}
+
+// `detach_refilled_slot` (loft#2884, `@FR-L-CapOwn`): the lambda build's release of the store a
+// capture slot displaces, `OpFreeRefIfDistinct(slot, new)`, in a write into a fn field — the slot
+// is emptied after it, because the displaced record's cascade (`___oldrec`) runs next and
+// releases every slot it owns.
+fn detach_refilled_slot(e: el::El, op: ir::Node) -> ir::Node {
+  match el_ir::unspan(op) {
+    NdIf { cond: dc, t: dt, f: df } => match el_ir::unspan(dt) {
+      NdCall { def_nr: dd, args: da } => {
+        if el::def(e, dd).name != "OpFreeRefIfDistinct" || len(da) != 2 {
+          return op;
+        }
+        match el_ir::unspan(da[0]!) {
+          NdCall { def_nr: gd, args: ga } => {
+            if el::def(e, gd).name != "OpGetDbRef" || len(ga) != 2 {
+              return op;
+            }
+            detach = el::cl(e, "OpSetDbRef", [ga[0]!, ga[1]!, el::cl(e, "OpNullRefSentinel", [])]);
+            el_ir::v_if(dc, ir::NdInsert { items: [dt, detach] }, df)
+          },
+          _ => op
+        }
+      },
+      _ => op
+    },
+    _ => op
+  }
 }
 
 // `unite_field_closure_records` (loft#1874): lambda `b` takes the closure record lambda `a`
@@ -1044,8 +1196,8 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
     return;
   }
   union = ra;
-  if !starts_with(el::def(e, ra).name, "__closure_u_") {
-    union = el::add_def(e, "__closure_u_{el::def(e, ra).name}", el::def(e, ra).position, el::DT_STRUCT);
+  if !starts_with(ir::def_label(el::def(e, ra)), "__closure_u_") {
+    union = el::add_made_def(e, "__closure_u_{el::def(e, ra).name}", el::def(e, ra).position, el::DT_STRUCT);
     e.b.data.definitions[union].returned = [ir::TyReference { n: union, dep: [] }];
     merge_closure_attrs(e, union, ra, a);
   }
@@ -1054,19 +1206,37 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
   e.b.data.definitions[b].closure_record = union;
 }
 
+// `@FR-L-CapOwn` (loft#2886): a slot belongs to ONE frame, the function whose body builds the
+// record — whether a capture is owned or borrowed is that frame's verdict, and the record's one
+// cascade reads it per slot.  So a name `into` already holds for another frame gets a slot of
+// its own, `f<frame>__<name>` (`capture_slot` finds it from the lambda's frame); lambdas of one
+// frame share the name's slot.  A name held as another type in the same frame gets
+// `<name>__<lambda>`.
 fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer) {
+  frame = el::lambda_frame(e, lambda);
   for fa in el::def(e, from).attributes {
     at = attr_nr(el::def(e, into), fa.name);
     slot = fa.name;
-    if at >= 0 {
+    sf = el::slot_frame(e, into, fa.name);
+    other_frame = at >= 0 && frame >= 0 && sf >= 0 && sf != frame && env_variable("LOFT_NO_FRAME_CAPTURE_SLOTS") == null;
+    if other_frame {
+      framed = "f{frame}__{fa.name}";
+      fat = attr_nr(el::def(e, into), framed);
+      if fat >= 0 && (el::def(e, into).attributes[fat]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
+        continue;
+      }
+      slot = if fat < 0 { framed } else { "{fa.name}__{lambda}" };
+    } else if at >= 0 {
       if (el::def(e, into).attributes[at]!.typedef[0] ?? ir::TyVoid) == (fa.typedef[0] ?? ir::TyVoid) {
         continue;
       }
       slot = "{fa.name}__{lambda}";
     }
+    e.union_slot_frames += [el::SlotFrame { rec: into, slot: slot, frame: frame }];
     na = el::attribute(slot, fa.typedef[0] ?? ir::TyVoid);
     na.value_const = fa.value_const;
     e.b.data.definitions[into].attributes += [na];
+    #ends "the walk stops at the end of e.shared_vecs; an entry the body adds is named `slot`, never `fa.name`, so it matches nothing and adds no more"
     for sv in e.shared_vecs {
       if sv.rec == from && sv.name == fa.name {
         el_ex_closure::note_shared_vector(e, into, slot, sv.tp);
@@ -1119,7 +1289,8 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     ht = el_types::base(vts[m#index]!);
     rec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && struct_ref(e, mt) >= 0 && struct_ref(e, mt) == struct_ref(e, ht);
     vec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
-    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit || vec_fit;
+    fn_fit = mt is TyFunction && ht is TyFunction;
+    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit || vec_fit || fn_fit;
     item = items[m#index]!;
     // `@FR-C-Tuple` over `@FR-C-Num`: an integer member widens into a float one.
     plain_int = match ht { TyInteger { spec: hs } => hs.forced_size == 0 && el_types::narrow_width(hs) == 0, _ => false };
@@ -1148,6 +1319,19 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
         ops += [el::cl(e, "OpClearVector", [fref])];
       } else {
         ops += [el::cl(e, "OpReplaceVector", [fref, item, ir::NdInt { n: el_ex_vector::append_row(e, mvin2) }])];
+      }
+    } else if fn_fit {
+      // `@FR-L-Ref`: the member's function id.  A member of a tuple local goes as it is (the
+      // writer pushes the id alone); a name or a fn local as a struct field's fn does.
+      if el_ir::unspan(item) is NdTupleGet {
+        ops += [el::cl(e, "OpSetInt4", [r, mpos, item])];
+      } else {
+        // (A named function reaches a tuple as its `FnRef`; the write takes its number.)
+        fw = fn_number_write(e, vars, r, mpos, match el_ir::unspan(item) { NdFnRef { def_nr: fd } => ir::NdInt { n: fd }, _ => item }, m);
+        if fw == null {
+          return null;
+        }
+        ops += [fw!];
       }
     } else {
       ops += [write_at(e, ta, r, mpos, item)];
@@ -1254,12 +1438,14 @@ pub fn write_op(at: ir::Attribute) -> text {
 // through, typed as the field — borrowing what the record borrows, and the record's local.
 // A field read or a method call (`parse_method_selecting`), a method's answer then crossing the
 // 32-bit regime's boundary (`width32_call_result`).
-pub fn member(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false) -> Ex {
-  x = member_inner(e, vars, at, re, name, args, call, more: more);
+// `kept`: false where the read is the callee of a call made here (`h.f(…)`, `@FR-L-FieldCall`).
+pub fn member(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false, kept: boolean = true) -> Ex {
+  x = member_inner(e, vars, at, re, name, args, call, more: more, kept: kept);
   if call { el_ex_call::width32_call_result(e, x) } else { x }
 }
 
-fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false) -> Ex {
+#long "inherited"
+fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name: text, args: vector<integer>, call: boolean, more: boolean = false, kept: boolean = true) -> Ex {
   if re == null {
     el::refuse(e, "a method call: {name}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1283,6 +1469,23 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: qv.code }, qv.tp);
     }
   }
+  // `lib::Enum.Variant`: the variant of the library's enum, as `lib::Enum::Variant` reads it
+  // (`@FR-F-Surface`, loft#2863).
+  if !call {
+    lq = match e.p.nodes[re!] { SName { name: ln, member: lm, via: lv } => if lm != "" && lv == "" && el::use_exists(e, ln) { ln } else { "" }, _ => "" };
+    lm = match e.p.nodes[re!] { SName { member: lm2 } => lm2, _ => "" };
+    ld = if lq != "" { el::qualified_def(e, lq, lm) } else { -1 };
+    if ld >= 0 && el::def(e, ld).def_type == el::DT_ENUM && el::variant_of(e, ld, name) >= 0 {
+      kept_lhint = vars.enum_hint;
+      vars.enum_hint = ld;
+      lv = el_ex_name::global_name(e, vars, el::get_source(e, lq), name);
+      vars.enum_hint = kept_lhint;
+      if e.first_pass || lv.code is NdNull {
+        return lv;
+      }
+      return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: lv.code }, lv.tp);
+    }
+  }
   // `T.parse(text)` on a struct, a record variant or a struct enum (`parse_var`'s type arm).
   if call && name == "parse" {
     pd = parse_target(e, vars, re!);
@@ -1301,9 +1504,20 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       fpx = el_ex_into::read_through_tag(e, vars, el_ex_assign::expression(e, vars, re!));
       fd = if fpx == null { -1 } else { struct_ref(e, el_types::base(fpx!.tp)) };
     }
-    fa = if fd >= 0 && literal_def(e, fd) { attr_nr(el::def(e, fd), name) } else { -1 };
+    // (…and of a struct-enum local, the field of the first variant declaring it, `e.f()`; the
+    // read is `enum_field`'s, which guards an absent variant.)
+    enum_recv = false;
+    if fd < 0 && fv >= 0 {
+      fed = match el_types::base(el_vars::tp(vars, fv)) { TyEnum { n: fen, is_ref: fer } => if fer && !el::def(e, fen).name.starts_with("__nullable<") { fen } else { -1 }, _ => -1 };
+      fvv = if fed >= 0 { first_variant_with(e, fed, name) } else { -1 };
+      if fvv >= 0 {
+        fd = fvv;
+        enum_recv = true;
+      }
+    }
+    fa = if fd >= 0 && (enum_recv || literal_def(e, fd)) { attr_nr(el::def(e, fd), name) } else { -1 };
     if fa >= 0 && el_types::base(el::def(e, fd).attributes[fa]!.typedef[0] ?? ir::TyVoid) is TyFunction {
-      read = member(e, vars, at, re, name, [], false);
+      read = member(e, vars, at, re, name, [], false, kept: false);
       if el_types::is_unknown(read.tp) {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1418,8 +1632,19 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   ed = match el_types::base(rt) { TyEnum { n, is_ref } => if is_ref && !el::def(e, n).name.starts_with("__nullable<") { n } else { -1 }, _ => -1 };
   if ed >= 0 {
     f = enum_field(e, vars, x, ed, name);
+    // (`@FR-L-FieldCall`: a variant's closure field, as a struct's, is called where it is read.)
+    fvd = first_variant_with(e, ed, name);
+    if kept && !call && !e.first_pass && at != vars.field_place_at && el_types::base(f.tp) is TyFunction && fvd >= 0 && fn_field_split(e, fvd, name) {
+      el::diag_error(e, -1, "the closure in field `{name}` can only be called where it is read (`.{name}(…)`): kept, returned, yielded or passed on, it would outlive the record the struct holds it in — call it here, or pass the struct itself");
+    }
     // `wrap_chain`: the step wrapped in the `.`'s position on the second pass.
     return if e.first_pass || (f.code is NdNull) { f } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: f.code }, f.tp) };
+  }
+  if d < 0 && foreign_member_cure(x.tp, name) != "" {
+    if !e.first_pass {
+      el::diag_error(e, -1, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {foreign_member_cure(x.tp, name)}");
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if !literal_def(e, d) {
     kind = if d >= 0 { "`{el::def(e, d).name}`, {el::def_type_name(el::def(e, d).def_type)}" } else { type_kind(x.tp) };
@@ -1434,7 +1659,26 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if a < 0 {
-    el::refuse(e, "a field the struct does not declare: `{name}` of `{def.name}`");
+    // `Parser::field`'s last rungs: "Unknown field", with the struct's field two edits from the
+    // name (`suggest_field_name`).  The rungs before them that this port does not take — a free
+    // function of the name, a library's method of it — keep the refusal.
+    other = call;
+    for od in e.b.data.definitions {
+      if od.name == "n_{name}" || (od.name.starts_with("t_") && od.name.ends_with("_{name}")) {
+        other = true;
+      }
+    }
+    if other {
+      el::refuse(e, "a field the struct does not declare: `{name}` of `{def.name}`");
+    } else if !e.first_pass {
+      cands: vector<text> = [for fa in def.attributes if !fa.name.starts_with("_") && !fa.name.starts_with("#") { fa.name }];
+      sug = diagnostics::suggest_similar_capped(name, cands);
+      if sug != "" {
+        el::diag_error_coded(e, "unknown-field", -1, "Unknown field {def.name}.{name} — did you mean '{sug}'?");
+      } else {
+        el::diag_error(e, -1, "Unknown field {def.name}.{name}");
+      }
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // A computed field (`constant`) reads its expression with the receiver in `$`'s place
@@ -1462,9 +1706,17 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // A function-valued field reads its function's number, its closure half the null sentinel
   // (`fn_ref_field_read`, the legacy layout; a split field is not carried).
   if el_types::base(t) is TyFunction {
+    if kept && !call && !e.first_pass && at != vars.field_place_at && fn_field_split(e, d, name) {
+      el::diag_error(e, -1, "the closure in field `{name}` can only be called where it is read (`.{name}(…)`): kept, returned, yielded or passed on, it would outlive the record the struct holds it in — call it here, or pass the struct itself");
+    }
+    if at == vars.field_place_at {
+      vars.field_place_host = d;
+    }
     fpos = if e.first_pass { 0 } else { field_position(e, d, name) };
     half2 = if !e.first_pass && fn_field_split(e, d, name) { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [x.code, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
-    return ex(el_ir::v_block([el::cl(e, "OpGetInt4", [x.code, ir::NdInt { n: fpos }]), half2], el_types::with_deps(t, []), "fn_ref_field_read"), t);
+    fread = el_ir::v_block([el::cl(e, "OpGetInt4", [x.code, ir::NdInt { n: fpos }]), half2], el_types::with_deps(t, []), "fn_ref_field_read");
+    // `wrap_chain`: wrapped in the `.`'s position on the second pass, as every other step is.
+    return ex(if e.first_pass { fread } else { ir::NdSpan { pos: el::pos_at(e, at), inner: fread } }, t);
   }
   got = field_get(e, d, a, x.code);
   if got == null {
@@ -1476,7 +1728,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
   }
   // A field of a record that may be null (`x: S?`) may be null too — unless a guard proved
-  // the record present here (`(N-Guard)`).  (A guarded PROJECTION — `b.mid != null` — is
+  // the record present here (`@FR-N-Guard`).  (A guarded PROJECTION — `b.mid != null` — is
   // narrowed on the second pass alone, as Rust's `narrowed_non_null_exprs` is: an inferred local
   // keeps the `τ?` its first-pass read gave it, a block tail reads `τ`.)
   proven = match el_ir::unspan(slot_code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(slot_code)) };
@@ -1497,6 +1749,18 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
 // at different offsets the read switches on the tag (`variant_field_getter`, loft#2441).  Code
 // that already knows the variant — a place an `is` test proved — reads it directly.  Only a
 // local or a parameter is carried as the receiver.
+// The first variant of enum `ed` that declares field `name` (`enum_field`'s `found`); -1 for none.
+fn first_variant_with(e: el::El, ed: integer, name: text) -> integer {
+  for a in el::def(e, ed).attributes {
+    v = el::variant_of(e, ed, a.name);
+    if v >= 0 && attr_nr(el::def(e, v), name) >= 0 {
+      return v;
+    }
+  }
+  -1
+}
+
+#long "inherited"
 pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text) -> Ex {
   owning: vector<integer> = [];
   total = 0;
@@ -1533,7 +1797,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       // only some variants declare, or at several offsets, reads the place again per test: not
       // carried.)
       proot = place_root(e, place);
-      // `(N-Chain)`'s per-link `?` (`e?.n`) is `(N-Default)`: the value, or the type's empty record
+      // `@FR-N-Chain`'s per-link `?` (`e?.n`) is `@FR-N-Default`: the value, or the type's empty record
       // where it is absent — no place, so it is read once, at the first declaring variant's
       // offset, its tag unchecked (`advice[variant-field-unchecked]` says so).
       // (On the first pass the discharge is not built yet: its receiver reads as no code.)
@@ -1657,7 +1921,7 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
 // `parse_field`'s chain hold: a record a field step reads out of something that is no variable,
 // borrowing nothing (a call's fresh result), is held in a work ref when the chain goes on
 // (`more`), so its store is freed at scope end.  A member that owns a droppable, read straight
-// off a user call's record, is then a view of that record (`call_member_view`, `(H-Elide)`);
+// off a user call's record, is then a view of that record (`call_member_view`, `@FR-H-Elide`);
 // any other is copied into the work ref (`inline ref copy`), borrowing it.  A step that ends
 // the chain is held only where its member owns a droppable (D-heap-3): copied, borrowing
 // nothing, so the site that consumes it owns the copy.
@@ -1692,7 +1956,7 @@ pub fn chain_hold(e: el::El, vars: el_vars::Vars, x: Ex, more: boolean) -> Ex {
 }
 
 // A member of a call result handed on as an argument is read where it lives: the argument
-// binds without copying (`(F-ParamHeap)`), so the copy a terminal step made (`chain_hold`) is
+// binds without copying (`@FR-F-ParamHeap`), so the copy a terminal step made (`chain_hold`) is
 // replaced by the view (`call_member_view`).
 pub fn argument_view(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   if e.first_pass {
@@ -1752,6 +2016,7 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
 // (`work_refs`), then each place assigned its member (`tmp.i`) as a plain `=` assigns it — a
 // name bound or rebound, `_` a fresh `_discard_N`.  A nullable or record-laid tuple, a place that
 // is not a bare name, and a member that is not a plain scalar are refused by name.
+#long "inherited"
 pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer>, rhs: integer?) -> Ex {
   if rhs == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -1762,6 +2027,9 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     for pl in places {
       pnm = match e.p.nodes[pl] { SName { name: pn } => pn, _ => "" };
       pre_vars += [binding_var(e, vars, pnm)];
+      // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
+      el_ex_assign::refuse_binder_assign(e, vars, e.at, pl);
+      el_vp_census::member_assignment(e, vars, e.at, pl);
     }
   }
   outer_boxed = vars.boxed_tuple_at;
@@ -1868,7 +2136,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
   };
   tmp = el_vars::work_ref(vars, x.tp);
   if !e.first_pass {
-    el_vars::change_var_type(e, vars, tmp, x.tp);
+    _ = el_vars::change_var_type(e, vars, tmp, x.tp);
   }
   steps: vector<ir::Node> = [el_ir::v_set(tmp, x.code)];
   for pl in places {
@@ -1876,7 +2144,9 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     et = elems[i] ?? ir::TyVoid;
     nm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
     etb = el_types::base(et);
-    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb)) {
+    // (A fn member is bound as its read, `g = tmp.0`: the local owns the closure the call handed
+    // back, as `g = mkf()` does.)
+    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb) || etb is TyFunction) {
       el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -1934,7 +2204,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       ocp = el_ex_tuple::member_owned_copy(e, vars, tmp, read, et);
       if ocp != null {
         read = ocp!.code;
-        el_vars::change_var_type(e, vars, v, ocp!.tp);
+        _ = el_vars::change_var_type(e, vars, v, ocp!.tp);
       }
     }
     steps += [el_ir::v_set(v, read)];
@@ -1958,7 +2228,7 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
       el::refuse(e, "a binding the first pass did not see");
       return -1;
     }
-    v = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 });
+    v = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 }, el_vars::Written);
     el_vars::mark_user_named(vars, v, "parse_var_inner");
     return v;
   }
@@ -1977,7 +2247,7 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
 // A call through a local or parameter holding a function (`fn_ref[v](…)`, `Value::CallRef`):
 // each argument converted to the function type's parameter; typed by its result.  A named
 // argument and a wrong count are refused by name.
-// `parse_call_ref`'s capture arm (P215, loft#1869): in a lambda, a call through a function value
+// `parse_call_ref`'s capture arm (@P215, loft#1869): in a lambda, a call through a function value
 // it CAPTURED reads its placeholder from the closure record first — the number and the closure
 // half (`fn_ref_field_read`) — the placeholder a view of the record (`depending(__closure)`),
 // in a "captured_fn_ref_call" block.
@@ -2001,7 +2271,7 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
     el::refuse(e, "a call through a captured function value answering a record or a vector");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  el_vars::change_var_type(e, vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [e.closure_var]));
+  _ = el_vars::change_var_type(e, vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [e.closure_var]));
   r = call_ref_at(e, vars, v, args);
   cr = e.closure_rec;
   cl = ir::NdVar { n: e.closure_var };
@@ -2010,6 +2280,7 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   ex(el_ir::v_block([el_ir::v_set(v, load), r.code], r.tp, "captured_fn_ref_call"), r.tp)
 }
 
+#long "inherited"
 fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>) -> Ex {
   ft = el_types::base(el_vars::tp(vars, v));
   pts: vector<ir::TypeT> = [];
@@ -2117,6 +2388,13 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     el::refuse(e, "a call through a function value with too few arguments");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // `@FR-B-Ref-Source` — a binder handed whole to a function value's `&` parameter, as to a
+  // named function's (a `&const` one writes nothing).
+  for g in given {
+    if el_types::base(pts[g#index] ?? ir::TyVoid) is TyRefVar && ((fconsts >> g#index) & 1) == 0 {
+      _ = el_ex_assign::refuse_binder_link(e, vars, match el_ir::unspan(g.code) { NdVar { n: gv } => gv, _ => -1 }, "arg", -1, callee: el_vp_census::author_spelling(el_vars::written_name_of(vars, v)));
+    }
+  }
   // `@FR-F-ParamText` (`copy_store_text_args_to`): the function a value names may grow the
   // store a text argument views, so such an argument is passed as a copy.
   if !e.first_pass && el::def(e, e.context).def_type == el::DT_FUNCTION {
@@ -2210,7 +2488,7 @@ pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer
     // `fnref_visible_params`: neither a hidden parameter nor the closure record.
     visible = 0;
     for a in d.attributes {
-      if !a.hidden && a.name != "__closure" {
+      if !a.hidden && own::attr_label(a) != "__closure" {
         visible += 1;
       }
     }
@@ -2284,7 +2562,7 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
   }
 }
 
-// `argument_hint`'s vector half (`seeds_vector_hint`, #432): a non-empty `[…]` argument is built
+// `argument_hint`'s vector half (`seeds_vector_hint`, loft#432): a non-empty `[…]` argument is built
 // at the element type parameter `i` of the hinting definition `d` declares — known all through
 // and not a type variable.  Unknown where nothing seeds it.
 pub fn argument_element_hint(e: el::El, d: integer, i: integer, node: integer) -> ir::TypeT {
@@ -2334,12 +2612,12 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
       match el_types::base(pt) {
         TyVector { inner: hi } => {
           if !over_type_var(e, hi) && !el_types::is_unknown(hi) {
-            return el_ex_pattern::vector_value(e, vars, node, elem: hi).x;
+            return el_ex_literal::vector_value(e, vars, node, elem: hi).x;
           }
         },
         _ => {}
       }
-      return el_ex_pattern::vector_value(e, vars, node, hinted: false).x;
+      return el_ex_literal::vector_value(e, vars, node, hinted: false).x;
     }
     // (A literal handed to a parameter that names no element — a template's `vector<T>` —
     // keeps its element temp bare: `unique_elm_var`'s `parent_tp` has no content.)
@@ -2347,7 +2625,7 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
       vars.bare_literal = node;
     }
     hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
-    if el_ex_call::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
+    if el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
       outer_en = vars.expect_node;
       outer_ex = ex(ir::NdNull, vars.expect);
       vars.expect_node = node;
@@ -2373,11 +2651,11 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
   // `parse_vector` builds a hinted one: its store numbers before the next argument's literal.)
   if match e.p.nodes[node] { SVecLit { items: eis } => len(eis) == 0, _ => false } && !el_types::is_unknown(elem) {
     evt = ir::TyVector { inner: elem, dep: [] };
-    enode = el_ex_pattern::empty_literal_to(e, vars, evt, lit: node);
+    enode = el_ex_literal::empty_literal_to(e, vars, evt, lit: node);
     etp = match enode { NdBlock { block: ebk } => ebk[0].result[0] ?? evt, _ => evt };
     return ex(enode, etp);
   }
-  el_ex_pattern::vector_value(e, vars, node, elem: elem).x
+  el_ex_literal::vector_value(e, vars, node, elem: elem).x
 }
 
 // `Parser::parse_call` of a bare function name: the arguments read in order, then the
@@ -2399,6 +2677,7 @@ pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?,
   el_ex_call::width32_call_result(e, call_expression_inner(e, vars, at, f, args))
 }
 
+#long "inherited"
 fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer?, args: vector<integer>) -> Ex {
   name = "";
   // A qualified `lib::f(…)` reaches the library's own definitions alone (`Parser::parse_var`'s
@@ -2421,7 +2700,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     for cc in e.captures {
       // (Made by the call's lookup, not a read: not user-named.)
       if cc.name == name && el_types::base(cc.tp) is TyFunction && el_vars::var(vars, name) < 0 {
-        cph1 = el_vars::add_variable(vars, cc.name, el_types::without_deps(cc.tp));
+        cph1 = el_vars::add_variable(vars, cc.name, el_types::without_deps(cc.tp), el_vars::Written);
         el_vars::in_use(vars, cph1, true);
       }
     }
@@ -2537,7 +2816,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
-        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::def_nr(e, "n_{name}") < 0 {
+        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::written_nr(e, "n_{name}") < 0 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = argument_element_hint(e, hd, len(list), ae!);
@@ -2550,7 +2829,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         // statement ends (`ensure_tuple_defs`): the instance is keyed and laid out by it.
         if !e.first_pass && hd >= 0 && el::def(e, hd).def_type == el::DT_GENERIC {
           match el_types::base(x.tp) {
-            TyTuple { elems: tel } => { el_types::tuple_def(e, [for m in tel { el_types::without_deps(m) }], el::pos_at(e, el::past_call(e, at))); },
+            TyTuple { elems: tel } => { _ = el_types::tuple_def(e, [for m in tel { el_types::without_deps(m) }], el::pos_at(e, el::past_call(e, at))); },
             _ => {}
           }
         }
@@ -2561,6 +2840,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       _ => {}
     }
   }
+  el_ex_link::note_pending_tuple_args(e, vars, name, list);
   // loft#1147 (`parse_call`): `assert_eq` / `assert_ne` take the CALLER's position — an empty
   // label where none is given, then the call's file and line — and are ordinary calls of the
   // standard library's generic from there.
@@ -2655,7 +2935,10 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     el::refuse(e, "a `{name}` this port does not build in place");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if source < 0 && len(types) == 1 && el_types::base(el_types::peel_link(first)) is TyIterator && (name == "next" || name == "exhausted") {
+  if source < 0 && len(types) == 1 && el_types::base(el_types::peel_link(first)) is TyIterator && (name == "next" || name == "exhausted" || name == "peek") {
+    if name == "next" {
+      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, false);
+    }
     return iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
   }
   // `@FR-Disp-Select`: a name that is an overload set reaches the member its argument types
@@ -2672,6 +2955,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     lits = [for t in types { t#index < len(args) && literal_argument(e, args[t#index]!) }];
   }
   d = if set >= 0 || has_dflt { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits) } else { find_fn(e, name, routed_receiver(first, types), source) };
+  // (`@FR-F-Std`: a name the program wrote reaches the standard library's `pub` items only.)
+  d = if source < 0 { el::written_or_own(e, d, "n_{name}") } else { d };
   // loft#2331 (`@FR-B-Scope`): pass 1 has not registered a function this file declares BELOW
   // the call, so the name reached another file's definition of it (a library's own
   // `type_named(a, b)` matched against the standard library's).  While the file still declares
@@ -2686,6 +2971,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   if d < 0 && source < 0 && name == "next" && len(types) == 1 {
     d = el_ex_null::cursor_step(e, types[0]!);
+    if d >= 0 {
+      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, false);
+    }
   }
   if d < 0 && source < 0 && name == "size" && len(types) == 1 {
     sz = size_call(e, list, first);
@@ -2741,7 +3029,18 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     if e.declined.contains(name) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    el::refuse(e, "a call of an unknown function: {name}");
+    // (No definition took `next` and its argument is no cursor: say what `next` steps.)
+    if name == "next" && len(list) == 1 && len(types) == 1 && !el_types::is_unknown(first) && !(el_types::base(first) is TyNever) {
+      el::diag_error(e, -1, "`next` steps a cursor — a generator, or a type with `operator next` — and `{el_convert::source_type_name(e, el_types::base(first))}` is neither");
+      return ex(ir::NdNull, ir::TyNever);
+    }
+    // `@FR-Op-Name`: `plus(a, b)` names an operator of its first argument, reached by its form.
+    by_name = if len(types) > 0 { el_ex_format::hook_called_by_name(e, name, first) } else { "" };
+    if by_name != "" {
+      el::diag_error(e, at, by_name);
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if hinted_literal(e, d, args, 0, built) {
@@ -3048,8 +3347,8 @@ pub fn reverse_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
 pub fn own_reserve(e: el::El, t: ir::TypeT) -> boolean {
   rt = el_types::base(match t { TyRefVar { inner } => inner, _ => t });
   match rt {
-    TyReference { n } => el_ex_call::type_method(e, n, "reserve") >= 0,
-    TyEnum { n, is_ref } => is_ref && el_ex_call::type_method(e, n, "reserve") >= 0,
+    TyReference { n } => el_ex_format::type_method(e, n, "reserve") >= 0,
+    TyEnum { n, is_ref } => is_ref && el_ex_format::type_method(e, n, "reserve") >= 0,
     _ => false
   }
 }
@@ -3090,6 +3389,7 @@ pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) 
 // `_store_target_N`, taken over by the reported null where the place is absent or locked; a
 // narrow integer write whose VALUE may not fit is computed into `_store_value_N`, its range
 // guard reading that.  A statement that writes no place is refused by name (Rust reports it).
+#long "inherited"
 pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer) -> ir::Node {
   arm = el_ex_assign::parse_block(e, vars, orelse, "else", ir::TyVoid).code;
   // (`flatten_inserts`: a nested `Insert` — a compound store's `__place` binding in front of an
@@ -3313,6 +3613,7 @@ pub fn write_target_arg(name: text) -> integer {
 // `store_borrow_source`: the variable a place is read out of, or -1.
 pub fn borrow_source(n: ir::Node) -> integer {
   at = el_ir::unspan(n);
+  #ends "at descends into its first argument each round; the IR is a finite tree and any other node returns"
   while !(at is NdVar) {
     match at {
       NdCall { args } => {
@@ -3501,7 +3802,7 @@ pub fn null_transparent(e: el::El, vars: el_vars::Vars, call: ir::Node, types: v
     NdCall { def_nr, args: a } => { d = def_nr; args = a; },
     _ => { return ex(spanned, opt); }
   }
-  // `(F-Args)`: the held arguments run before the call, so an argument AHEAD of the last
+  // `@FR-F-Args`: the held arguments run before the call, so an argument AHEAD of the last
   // nullable one is held too, in its place in the order — a text in a pass-2 work text (the
   // answer may view it), anything else in a `__ntp_N`; held, not tested.  A variable or a
   // literal reads alike anywhere and stays.
@@ -3544,7 +3845,7 @@ pub fn null_transparent(e: el::El, vars: el_vars::Vars, call: ir::Node, types: v
   ex(el_ir::v_block(sets, opt, "null_transparent"), opt)
 }
 
-// `vector_hint` (#432): a bare non-empty `[…]` argument is built at its PARAMETER's element
+// `vector_hint` (loft#432): a bare non-empty `[…]` argument is built at its PARAMETER's element
 // type, so a `vector<u8>` parameter gets a byte-stride literal.  The arguments here are
 // elaborated before the callee is known, so a literal whose parameter's element is one a
 // literal does not infer — a narrow integer, a `single` — is refused by name, unless the literal
@@ -3678,6 +3979,7 @@ fn field_path_of_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: integer, name: text, args: vector<integer>) -> Ex {
   // (A tagged `__nullable<S>` slot receiver — a `vector<S?>` element, an `S?` field — is read as
   // the `S?` it holds (`read_through_tag`): the overload set selects on that.)
@@ -3780,7 +4082,10 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
     return ic;
   }
-  if len(list) == 1 && el_types::base(el_types::peel_link(x.tp)) is TyIterator && (name == "next" || name == "exhausted") {
+  if len(list) == 1 && el_types::base(el_types::peel_link(x.tp)) is TyIterator && (name == "next" || name == "exhausted" || name == "peek") {
+    if name == "next" {
+      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, true);
+    }
     ibc = iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
     return if e.first_pass { ibc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ibc.code }, ibc.tp) };
   }
@@ -3828,6 +4133,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // counts an `index`'s entries — is the call spelling's, `x.m()` being `m(x)`.)
   if d < 0 && name == "next" && len(list) == 1 {
     d = el_ex_null::cursor_step(e, types[0]!);
+    if d >= 0 {
+      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, true);
+    }
   }
   if d < 0 {
     brt = by_receiver_type(e, name, list, x.tp);
@@ -3837,7 +4145,15 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if d < 0 {
     if !e.first_pass {
-      el::refuse(e, "a method call: {name}");
+      hook_msg = el_ex_format::hook_called_by_name(e, name, x.tp);
+      fcure = foreign_member_cure(x.tp, name);
+      if hook_msg != "" {
+        el::diag_error(e, at, hook_msg);
+      } else if fcure != "" {
+        el::diag_error(e, at, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
+      } else {
+        el::refuse(e, "a method call: {name}");
+      }
     }
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -3856,7 +4172,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   c = r!;
   // `@FR-N-Chain`: a method on a receiver that may be absent may answer absent too — unless a
-  // guard proved the receiver present here (`(N-Guard)`).
+  // guard proved the receiver present here (`@FR-N-Guard`).
   proven = match el_ir::unspan(x.code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(x.code)) };
   if (orig_opt || x.tp is TyOptional || is_nullable_wrapper(e, x.tp)) && !proven && chain_lifts(e, c.tp) {
     c.tp = ir::TyOptional { inner: c.tp };
@@ -3911,312 +4227,10 @@ pub fn chain_lifts(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
-// `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
-// runtime compares itself — an integer of any width, a float, a single, a text.  Any other
-// element is the standard library's `sort<T: Ordered>` to sort, through its body.
-pub fn sorts_itself(types: vector<ir::TypeT>) -> boolean {
-  if len(types) != 1 {
-    return false;
-  }
-  match el_types::base(types[0] ?? ir::TyVoid) {
-    TyVector { inner } => inner is TyInteger || inner is TyFloat || inner is TySingle || inner is TyText,
-    _ => false
-  }
-}
-
-// The calls Rust's `parse_call` builds in place, so no instance of the standard library's
-// generic is ever minted for them: `sort` of a vector — through a link too, `sort_is_special`
-// peels it — whose element sorts itself, and every `map` / `filter` of a vector where the
-// program declares none of its own (`"map" => parse_map`).  Where this port's in-place build
-// declines one of them it is refused, not instantiated: an instance would be a definition only
-// the port registers (`port-only-definitions.md`).
-pub fn rust_builds_in_place(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>) -> boolean {
-  // (Inside a template the types are open: there the body keeps the call of the generic, as
-  // Rust's does — try ddbe54a9e lost `keep<T>(v, f) { filter(v, f) }` refused this way.)
-  if len(types) == 0 || open_types(e, types) {
-    return false;
-  }
-  recv = match types[0] ?? ir::TyVoid { TyRefVar { inner } => inner, _ => types[0]! };
-  if name == "sort" && len(types) == 1 {
-    return match recv { TyVector { inner } => !(inner is TyOptional) && (el_types::base(inner) is TyInteger || el_types::base(inner) is TyFloat || el_types::base(inner) is TySingle || el_types::base(inner) is TyText), _ => false };
-  }
-  (name == "map" || name == "filter") && len(list) == 2 && el_types::base(recv) is TyVector && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_{name}") < 0
-}
-
-// `parse_sort`: `OpSortVector(v, elem)`, sorting in place by the elements' store type; nothing on
-// the first pass.
-pub fn sort_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
-  if el_trace::on() {
-    el_trace::route(e, "parse_sort");
-  }
-  if e.first_pass {
-    return ex(ir::NdNull, ir::TyVoid);
-  }
-  inner = match el_types::base(types[0] ?? ir::TyVoid) { TyVector { inner: vi } => vi, _ => ir::TyUnknown { n: 0 } };
-  et = el_schema::content_type(e, inner);
-  if et < 0 {
-    el::refuse(e, "a `sort` of a vector of this element type: {type_kind(inner)}");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
-  ex(el::cl(e, "OpSortVector", [list[0], ir::NdInt { n: et }]), ir::TyVoid)
-}
-
-// `vector_operations`' `remove`: `v.remove(i)` is `OpRemoveVector(v, elem, i)`, answering whether
-// `i` named an element — `elem` the store type the vector's elements are laid out as.  An element
-// holding a generator's frame (released first, `frame_remove`) is refused by name.
-// Whether `n` reads a field (`OpGetField(base, off, k)`) that other collections of its record
-// index too: a member of a linked collection group.
-pub fn group_member(e: el::El, n: ir::Node) -> boolean {
-  match el_ir::unspan(n) {
-    NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name != "OpGetField" || len(args) != 3 {
-        return false;
-      }
-      off = match args[1] ?? ir::NdNull { NdInt { n: o } => o, _ => -1 };
-      k = match args[2] ?? ir::NdNull { NdInt { n: kt } => kt, _ => -1 };
-      if off < 0 || k < 0 || k >= len(e.b.types) {
-        return false;
-      }
-      // (The read's third operand is the FIELD's type: the record is any that holds a field
-      // of that type at that offset.)
-      for s in 0..len(e.b.types) {
-        for f in el_schema::struct_fields(e, s) {
-          if f.position == off && f.content == k && len(f.other_indexes) > 0 {
-            return true;
-          }
-        }
-      }
-      false
-    },
-    _ => false
-  }
-}
-
-pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) -> Ex {
-  inner = match el_types::base(x.tp) { TyVector { inner: vi } => vi, _ => ir::TyUnknown { n: 0 } };
-  if !el_types::is_unknown(i.tp) && !(el_types::base(i.tp) is TyInteger) {
-    el::refuse(e, "a `remove` whose index is not an integer: {type_kind(i.tp)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
-  if e.first_pass {
-    return ex(ir::NdNull, ir::TyBoolean);
-  }
-  et = el_schema::content_type(e, inner);
-  if et < 0 {
-    el::refuse(e, "a `remove` from a vector of this element type: {type_kind(inner)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
-  // `@FR-Col-Group` (`group_elem_remove`, loft#1669): a vector member of a linked collection
-  // group unlinks the removed element from every keyed sibling before `OpRemoveVector`.
-  if group_member(e, x.code) {
-    coll = el_ir::unspan(x.code);
-    site = keyed_field_site(e, vars, coll);
-    if site == null {
-      el::refuse(e, "a `remove` from a vector member of a linked collection group");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-    }
-    members = keyed_group_members(e, site!.tp, site!.off);
-    ops: vector<ir::Node> = [];
-    idx_val = i.code;
-    if !(el_ir::unspan(i.code) is NdVar || el_ir::unspan(i.code) is NdInt) {
-      idx_tmp = el_vars::create_unique(vars, "__elm_idx", count_type(e));
-      el_vars::set_defined(vars, idx_tmp);
-      ops += [el_ir::v_set(idx_tmp, i.code)];
-      idx_val = ir::NdVar { n: idx_tmp };
-    }
-    rroot = place_root(e, coll);
-    gdeps = if len(el_types::deps(x.tp)) > 0 { el_types::deps(x.tp) } else if rroot >= 0 { [rroot] } else { [] };
-    found = el_vars::work_ref(vars, el_types::with_deps(el_types::base(inner), gdeps));
-    el_vars::mark_inline(vars, found, "group_elem_write");
-    el_vars::set_skip_free(vars, found, "group_elem_write");
-    ops += [el_ir::v_set(found, el::cl(e, "OpVectorRef", [coll, idx_val]))];
-    for m in members {
-      if m.off != site!.off {
-        ops += [el::cl(e, "OpHashRemove", [keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
-      }
-    }
-    ops += [el::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];
-    return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::v_block(ops, ir::TyBoolean, "group_elem_remove") }, ir::TyBoolean);
-  }
-  if el_types::holds_generator(e, inner, []) {
-    rm_at = el_vars::create_unique(vars, "rm_at", count_type(e));
-    el_vars::set_defined(vars, rm_at);
-    elem_node = if linked_record(e, inner) {
-      el::cl(e, "OpVectorRef", [x.code, ir::NdVar { n: rm_at }])
-    } else {
-      el::cl(e, "OpGetVector", [x.code, ir::NdInt { n: e.b.types[et]!.size }, ir::NdVar { n: rm_at }])
-    };
-    frel = el_ex_base::element_frame_release(e, vars, inner, elem_node);
-    if frel == null {
-      el::refuse(e, "a `remove` of an element holding a generator");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-    }
-    rem_op = el::cl(e, "OpRemoveVector", [x.code, ir::NdInt { n: et }, ir::NdVar { n: rm_at }]);
-    return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::v_block([el_ir::v_set(rm_at, i.code), frel!, rem_op], ir::TyBoolean, "frame_remove") }, ir::TyBoolean);
-  }
-  ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el::cl(e, "OpRemoveVector", [x.code, ir::NdInt { n: et }, i.code]) }, ir::TyBoolean)
-}
-
-// `Parser::parse_intrinsic_call` and `parse_call_diagnostic`, for `assert` and `panic`: the
-// arguments read in order; `assert` tests its condition and reports the condition's own text
-// where no message is given, a built message only on the failing branch; `panic` reports its
-// message.  Both carry the file and the line of the call, and are wrapped in its position on
-// the second pass.  `assert` builds nothing on the first.
-pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: vector<integer>) -> Ex {
-  if kind != "assert" && kind != "panic" {
-    el::refuse(e, "the intrinsic `{kind}`");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
-  call_pos = el::pos_at(e, after_paren(e, at));
-  list: vector<ir::Node> = [];
-  types: vector<ir::TypeT> = [];
-  for a in args {
-    match e.p.nodes[a] {
-      SArg { name: an, e: ae } => {
-        if an != "" || ae == null {
-          el::refuse(e, "a named argument");
-          return ex(ir::NdNull, ir::TyVoid);
-        }
-        x = el_ex_assign::expression(e, vars, ae!);
-        if kind == "assert" && len(list) == 0 && !e.first_pass && untyped_empty(x) {
-          x = ex(ir::NdBoolean { b: true }, ir::TyBoolean);
-        }
-        list += [x.code];
-        types += [x.tp];
-      },
-      _ => {}
-    }
-  }
-  file_arg = ir::NdText { s: el::site_file(e, call_pos.file) };
-  line_arg = ir::NdInt { n: call_pos.line };
-  code = ir::NdNull;
-  if kind == "panic" {
-    message = if len(list) == 0 { ir::NdText { s: "panic" } } else { list[0] };
-    code = el::cl(e, "n_panic", [message, file_arg, line_arg]);
-  } else {
-    if len(list) > 0 && el_types::is_unknown(types[0]) {
-      // Already refused where its type was lost.
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    // (A condition of another kind is converted to a boolean, `convert`'s `conv_bool_call`: a
-    // plain enum's truth is its ordinal's — `assert(delete(p), …)` over a `FileResult`.)
-    cb = if len(list) == 0 { ir::TyVoid } else { el_types::base(types[0]) };
-    conv = match cb {
-      TyInteger { spec: _ } => "OpConvBoolFromInt",
-      TyText { dep: _ } => "OpConvBoolFromText",
-      TyFloat => "OpConvBoolFromFloat",
-      TySingle => "OpConvBoolFromSingle",
-      TyCharacter => "OpConvBoolFromCharacter",
-      TyReference { n: _ } => "OpConvBoolFromRef",
-      _ => if el_convert::plain_enum(cb) { "OpConvBoolFromEnum" } else { "" }
-    };
-    if len(list) == 0 || (!(cb is TyBoolean) && conv == "") {
-      el::refuse(e, "an assert whose condition is not a boolean");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    if conv != "" {
-      list[0] = el::cl(e, conv, [list[0]!]);
-    }
-    if len(list) >= 4 {
-      file_arg = list[2];
-      line_arg = list[3];
-    }
-    test = list[0];
-    message = if len(list) > 1 { list[1] } else { ir::NdText { s: assert_text(call_pos) } };
-    if message is NdText {
-      code = el::cl(e, "n_assert", [test, message, file_arg, line_arg]);
-    } else {
-      pass = el::cl(e, "n_assert", [ir::NdBoolean { b: true }, ir::NdText { s: assert_text(call_pos) }, file_arg, line_arg]);
-      fail = el::cl(e, "n_assert", [ir::NdBoolean { b: false }, message, file_arg, line_arg]);
-      return ex(el_ir::v_block([el_ir::v_if(test, pass, fail)], ir::TyVoid, "assert"), ir::TyVoid);
-    }
-  }
-  if !e.first_pass {
-    code = ir::NdSpan { pos: call_pos, inner: code };
-  }
-  ex(code, ir::TyVoid)
-}
-
-// `Parser::extract_assert_expr`: the condition's text, read back from the source line of the
-// call — what follows `assert(` up to its matching `)`, a string's parentheses skipped, cut at
-// the first top-level comma.  Scanned by character: every character it looks for is ASCII, so
-// the byte scan of the Rust finds the same places.
-pub fn assert_text(pos: ir::Position) -> text {
-  src = file(pos.file).content() ?? "";
-  line = "";
-  for l in src.split('\n') {
-    if l#index == pos.line - 1 {
-      line = if l.ends_with("\r") { l[..-1] } else { l };
-    }
-  }
-  start = line.find("assert(");
-  if start == null {
-    return "assert failure";
-  }
-  rest = line[start! + 7..];
-  cs: vector<character> = [for c in rest { c }];
-  depth = 1;
-  end = 0;
-  // `ch`, not `c`: a later `c` lends the comprehension's `c` its `character?` (loft#2330).
-  while end < len(cs) && depth > 0 {
-    ch = cs[end];
-    if ch == '(' {
-      depth += 1;
-    } else if ch == ')' {
-      depth -= 1;
-    } else if ch == '"' {
-      end += 1;
-      while end < len(cs) && cs[end] != '"' {
-        if cs[end] == '\\' {
-          end += 1;
-        }
-        end += 1;
-      }
-    }
-    if depth > 0 {
-      end += 1;
-    }
-  }
-  expr = "";
-  for c in cs {
-    if c#index < end {
-      expr += "{c}";
-    }
-  }
-  expr = expr.trim();
-  comma_depth = 0;
-  in_string = false;
-  escaped = false;
-  cut = "";
-  for c in expr {
-    if in_string {
-      if escaped {
-        escaped = false;
-      } else if c == '\\' {
-        escaped = true;
-      } else if c == '"' {
-        in_string = false;
-      }
-    } else if c == '"' {
-      in_string = true;
-    } else if c == '(' || c == '[' || c == '{' {
-      comma_depth += 1;
-    } else if c == ')' || c == ']' || c == '}' {
-      comma_depth -= 1;
-    } else if c == ',' && comma_depth == 0 {
-      return cut.trim();
-    }
-    cut += "{c}";
-  }
-  expr
-}
-
 // The token after a call's `(`: the parser's peek when `parse_call` starts.
 pub fn after_paren(e: el::El, from: integer) -> integer {
   i = from;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     if e.p.src[i] is LParen {
       return i + 1;
@@ -4245,6 +4259,7 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
     return -1;
   }
   tn = type_def_nr(e, first);
+  #ends "at most two rounds: an enum value steps to its parent enum, and that, being no enum value, steps to -1"
   while tn >= 0 {
     for a in el::def(e, tn).attributes {
       if a.name == name {
@@ -4257,6 +4272,7 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
   -1
 }
 
+#long "inherited"
 pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1) -> integer {
   // A standard-library operator called by its name (`OpAbsInt(x)`) is registered under it
   // (`Data::add_op`).
@@ -4280,7 +4296,9 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   free = look(e, source, "n_{name}");
   // A method dispatches on the REFERENT of a `&τ`, not on the link (`Data::candidates`, loft#824).
   first = match receiver { TyRefVar { inner } => inner, _ => receiver };
-  if el_types::is_unknown(first) || first is TyNull {
+  // (Only a bare stub answers the free function alone, as `Data::candidates` asks: a vector of an
+  // element declared below still reaches the vector's methods, `len(h.items)`.)
+  if first is TyUnknown || first is TyNull {
     return free;
   }
   // A generator's handle has no definition to dispatch on: only `next` and `exhausted` take it
@@ -4314,9 +4332,11 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   }
   if td.instance_of >= 0 {
     tpl = el::def(e, td.instance_of);
-    if look(e, source, "t_{len(tpl.name)}{tpl.name}_{name}") >= 0 || look(e, source, "t_{len(tpl.name) + 1}{tpl.name}?_{name}") >= 0 {
-      el::refuse(e, "a method receiver that is a generic instance");
-      return -1;
+    for sp in [tpl.name, "{tpl.name}?"] {
+      m = look(e, source, "t_{len(sp)}{sp}_{name}");
+      if m >= 0 {
+        return m;
+      }
     }
     return free;
   }
@@ -4352,7 +4372,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
       return -1;
     }
   }
-  if free < 0 && len(el::possible(e, name)) > 0 {
+  if free < 0 && e.source == el::STD_SOURCE && len(el::possible(e, name)) > 0 {
     el::refuse(e, "a call that falls back to a builtin operator");
   }
   free
@@ -4368,6 +4388,11 @@ pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::Ty
   wide = ir::TyInteger { spec: wide_spec() };
   // (A nullable index counts as its dense twin: an absent one has no entries.)
   if name == "len" && el_types::base(t) is TyIndex {
+    // (…but it is still a `τ?` handed to a `τ` parameter, `@FR-N-Store`.)
+    match t {
+      TyOptional { inner: lin } => { _ = el_convert::nstore_unwrap_report(e, lin, lin, "parameter 1 of `len`", e.at); },
+      _ => {}
+    }
     // (Rust's call route leaves the op inside a span of the call's own: one level deeper than
     // a plain call's read.)
     return ex(ir::NdSpan { pos: el::pos_at(e, if e.at >= 0 { e.at } else { 0 }), inner: el::cl(e, "OpLengthIndex", list) }, wide);
@@ -4452,7 +4477,7 @@ pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> bo
     },
     _ => {}
   }
-  for c in el_ir::children(n) {
+  for c in scope_fn::children(n) {
     if !stubs_resolve(e, c, h, bound) {
       return false;
     }
@@ -4464,6 +4489,7 @@ pub struct Binding { pub vars: vector<integer>, pub types: vector<ir::TypeT>, pu
 
 // Each type variable of `p` bound to the part of `a` it stands for, in the order the variables
 // first appear; a second meeting must agree, and a shape the two do not share fails the bind.
+#long "inherited"
 pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
   // A `&` link argument or parameter binds on the referent shape (`@FR-F-ParamRef`, `@FR-G-Mono`).
   match a {
@@ -4522,6 +4548,14 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     }
     b.vars += [tv];
     b.types += [at];
+    return;
+  }
+  // A nullable shape binds through what it holds (`vector<T>?` against `vector<integer>`): an
+  // absent value (`null`) names no type and binds nothing.
+  if p is TyOptional {
+    if !(a is TyNull || a is TyVoid || a is TyNever || el_types::is_unknown(a)) {
+      bind_type_vars(e, el_types::base(p), el_types::base(a), b);
+    }
     return;
   }
   // The parts are the parameters' own, so the recursion is a jump.
@@ -4598,6 +4632,31 @@ fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_node: 
   step = match el_types::base(el_types::peel_link(recv_tp)) { TyIterator { step: st } => st, _ => ir::TyVoid };
   if name == "exhausted" {
     return ex(el::cl(e, "OpCoroutineExhausted", [recv_node]), ir::TyBoolean);
+  }
+  // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A record it
+  // answers is a view of the one the cursor keeps (the step that takes it hands it over); a text
+  // is a copy.
+  if name == "peek" {
+    if el_types::base(step) is TyTuple {
+      if !e.first_pass {
+        el::diag_error(e, -1, "`peek` shows the end as null, and a tuple has no null of its own — step with `next` and keep what it gave");
+      }
+      return ex(ir::NdNull, step);
+    }
+    pops = el_ex_loop::next_operands(step);
+    if len(pops) == 0 {
+      el::refuse(e, "a `peek` of a cursor of this element type: {type_kind(step)}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    ptp = step;
+    match el_ir::unspan(recv_node) {
+      NdVar { n: pv } => {
+        held_rec = match el_types::base(step) { TyReference { n: _ } => true, TyEnum { is_ref } => is_ref, _ => false };
+        if held_rec { ptp = el_types::with_deps(step, [pv]); }
+      },
+      _ => {}
+    }
+    return ex(el::cl(e, "OpCursorPeek", [recv_node] + [pops[0]!]), ptp);
   }
   ops = el_ex_loop::next_operands(step);
   if len(ops) == 0 {
@@ -4795,7 +4854,9 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       if bl.name == "field_iter" && len(bl.operators) == 1 && match el_ir::unspan(bl.operators[0]!) { NdCall { def_nr: fcd, args: fca } => fcd == 0 && len(fca) == 5 && el_ir::unspan(fca[0]!) == ir::NdInt { n: -2147483641 }, _ => false } {
         return "";
       }
-      if bl.name == "materialized_view_return" && mat_ret && row == el::NO_TYPE && len(bl.operators) == 4 {
+      // (A copy of a generic struct over the variable, `Bag<T>` — its row retargeted to the
+      // closed instance's, `generic_rows` — carries as a copy of a bound record does.)
+      if bl.name == "materialized_view_return" && (mat_ret || el_types::type_mentions(e, bl.result[0] ?? ir::TyVoid, h)) && row == el::NO_TYPE && len(bl.operators) == 4 {
         if bl.operators[2]! is NdCall { args } {
           if len(args) > 0 {
             mv_r = instance_carried(e, args[0]!, h, row, tv, flags: flags);
@@ -4847,7 +4908,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       }
       // A vector write's triplet, a collection format and a liveness test over the variable are
       // rewritten per instance (`rewrite_generic_vector_writes`,
-      // `retarget_parametric_vector_format`, P239): not carried.
+      // `retarget_parametric_vector_format`, @P239): not carried.
       w = cd.name;
       // (`writes`: the instance rewrites a vector write's triplet itself.)
       // (An append's element row is retargeted with the other rows.)
@@ -4873,7 +4934,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
     NdParallel { arms: _ } => { return "a parallel block"; },
     _ => {}
   }
-  for c in el_ir::children(n) {
+  for c in scope_fn::children(n) {
     w = instance_carried(e, c, h, row, tv, flags: flags);
     if w != "" {
       return w;
@@ -4884,7 +4945,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
 
 // Whether an argument's type still names a type variable: inside a generic's template `map`,
 // `filter` and `reduce` are the standard library's generic call, not built in place.
-fn open_types(e: el::El, types: vector<ir::TypeT>) -> boolean {
+pub fn open_types(e: el::El, types: vector<ir::TypeT>) -> boolean {
   for t in types {
     if el_definitions::mentions_type_var(e, t) {
       return true;
@@ -4920,7 +4981,7 @@ fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, list:
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k];
     kv = if ka == null { ir::NdNull } else { el_ir::unspan(ka!.value[0] ?? ir::NdNull) };
-    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && starts_with(el::def(e, hdn).name, "n___dflt_"), _ => false };
+    khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_"), _ => false };
     if !(kv is NdInt || kv is NdLong || kv is NdFloat || kv is NdSingle || kv is NdBoolean || kv is NdText || khoist) {
       return false;
     }
@@ -4928,7 +4989,7 @@ fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, list:
   for k in len(list)..np {
     ka = el::def(e, d).attributes[k]!;
     kv = el_ir::unspan(ka.value[0] ?? ir::NdNull);
-    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && starts_with(el::def(e, hdn).name, "n___dflt_") { hdn } else { -1 }, _ => -1 };
+    khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_") { hdn } else { -1 }, _ => -1 };
     if khd >= 0 {
       khc = el_ex_call::call_args(e, vars, khd, [], []);
       list += [if khc == null { ir::NdNull } else { khc!.code }];
@@ -4940,4 +5001,19 @@ fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, list:
     built += [ir::TyUnknown { n: 0 }];
   }
   true
+}
+
+// `Parser::foreign_member_cure`: the loft spelling of a member another language gives a vector
+// or a text (`v.push(x)` is `v += [x]`, `s.length` is `len(s)`), or "".
+fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
+  b = el_types::peel_link(t);
+  vector = b is TyVector;
+  txt = b is TyText;
+  if vector && (name == "push" || name == "append" || name == "add" || name == "push_back") {
+    "an element is added with `v += [x]`"
+  } else if vector && (name == "length" || name == "size" || name == "count") {
+    "the length is `len(v)`"
+  } else if txt && (name == "length" || name == "size" || name == "count") {
+    "the length is `len(s)`"
+  } else { "" }
 }

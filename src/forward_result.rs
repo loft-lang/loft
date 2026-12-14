@@ -114,7 +114,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
 fn own_return_buffer(data: &Data, d_nr: u32) -> Option<u16> {
     let def = data.def(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
-    let name = &def.attributes().get(idx)?.name;
+    let name = def.attributes().get(idx)?.var_name();
     let v = def.variables().var(name);
     (v != u16::MAX && def.variables().is_argument(v)).then_some(v)
 }
@@ -229,7 +229,7 @@ fn admit(
             callee.name(),
         )));
     }
-    if !vars.name(h).starts_with("__ref_") {
+    if !vars.label(h).starts_with("__ref_") {
         return Err(Some(crate::rewrite_census::Refusal::about(
             "the buffer is not a hidden one",
             name(h),

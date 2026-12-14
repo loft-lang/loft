@@ -116,7 +116,7 @@ fn main() {
   // binaries in parallel — on one fixed name they raced over `delete`/read-back and the
   // read reported a null first record.  Unset (a bare run, and loft_suite's) is "".
   p = "test_loft_759_ref_param{env_variable("LOFT_759_SUFFIX") ?? ""}.bin";
-  delete(p);
+  _ = delete(p);
   w = file(p);
   w#format = LittleEndian;
   assert(append_one(w, p, 4242), "file: #exists through &File");
@@ -127,7 +127,7 @@ fn main() {
   second = d#read as i32;
   assert(first == 4242, "file: first record {first}, want 4242");
   assert(second == 7, "file: second record {second}, want 7");
-  delete(p);
+  _ = delete(p);
 
   // 7 rounds of (701 + 801 + 901): the recycled records must read back what they
   // were built with, not the bytes of something freed too early.

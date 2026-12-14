@@ -136,6 +136,11 @@ struct Iterator {
     /// a local the lowering ELIDES, so the operand was measured against a slot that does not
     /// exist and the compile ended in an arithmetic overflow (loft#1272).
     state_var: u16,
+    /// `@FR-I-LoopNoAssign`, `@FR-B-Ref-Source` — the element this loop's variable stands
+    /// for, spelled as a place of the program's (`units[u#index]`, or by its key
+    /// `h[u.k]`), which the refusals of `u = …` and of a link to `u` name; `None` where the
+    /// walk has no element of the program's own (a range, a text, an iterator).
+    element_place: Option<String>,
     /// `@FR-I-Item` — the compiler-only `{id}#cur` local that receives `iter_next` so a
     /// disturbed loop variable can copy out of it without turning an undisturbed loop variable
     /// into a copy; `u16::MAX` until minted.
@@ -167,6 +172,8 @@ pub(crate) struct VarSnapshot<'a> {
     pub store_text_link: bool,
     /// A user identifier names it (loft#1834); `is_compiler_generated` reads it.
     pub user_named: bool,
+    /// C23-R7 — the compiler made it.
+    pub made: bool,
     /// The program's own `+=` wrote into it (loft#1840); the `lost-write` lint reads it.
     pub user_appended: bool,
     /// A whole-value bind COPIED a place into it (`(B-Copy)`, loft#1840); the lint reads it.
@@ -203,6 +210,8 @@ pub(crate) struct RestoredVar {
     pub linked_narrow: bool,
     pub store_text_link: bool,
     pub user_named: bool,
+    /// C23-R7 — the compiler made it: the restored variable's kind.
+    pub made: bool,
     pub user_appended: bool,
     pub copy_bound: bool,
     pub buffer_witnessed: bool,
@@ -224,6 +233,8 @@ impl Variable {
 #[allow(clippy::struct_excessive_bools)]
 pub struct Variable {
     name: String,
+    /// C23-R7 — whose name `name` is: the program's or the compiler's.
+    kind: NameKind,
     type_def: Type,
     source: (u32, u32),
     /// The line of the first assignment that gave this variable a nullable value, or 0: what
@@ -256,10 +267,6 @@ pub struct Variable {
     uses: u16,
     uses_at_write: u16,
     write_source: (u32, u32),
-    /// The pending write `write_source` names is a PARAMETER's incoming value, not an
-    /// assignment in the body (loft#1816): a plain parameter enters already written, so the
-    /// first `p = …` before any read of `p` throws the caller's value away unread.
-    incoming_seed: bool,
     /// `@FR-H-RefHome` — a stored reference in a holder declared in an enclosing block names a
     /// record of this store, so the store lives to the holder's block: store confinement and
     /// last-use reclaim leave it alone.  Set by `Parser::check_reshape_under_reference` from
@@ -273,8 +280,6 @@ pub struct Variable {
     /// Mentions counted in `uses` that were the TARGET of an `=` (loft#1816), which the lints
     /// do not count as reads; see [`Function::reads`].
     target_mentions: u16,
-    /// That was reported, so the end-of-function `never-read` does not say it again.
-    incoming_reported: bool,
     /// A user identifier names this variable (loft#1834): written in a signature or mentioned
     /// in a body.  The compiler's own temporaries are `_`-prefixed, and so may a user's name
     /// be (`_b` is the spelling the lints suggest for an unused one), so the prefix alone
@@ -298,6 +303,11 @@ pub struct Variable {
     /// is rejected — but the value it holds stays mutable (`+=` / element write are
     /// allowed).  @PLN40 const-model phase 1; see doc/claude/plans/40-const-fields/.
     const_binding: bool,
+    /// `@FR-I-LoopWord` — the local behind a loop word a program read (`x#index`, `x#count`,
+    /// a text's `x#after`): a look at the loop's state, never a place.  Set where the word is
+    /// read ([`Function::mark_loop_word`]); a write, a `&` argument and a `&` bind of it are
+    /// refused by the const guards, which ask [`Function::is_loop_word`].
+    loop_word: bool,
     /// Value-const (`const` before the TYPE): `p: const T` param, `x: const T` local.
     /// A read-only borrow of the value — every mutation THROUGH this name (`+=`,
     /// element, field, nested) is rejected, but a rebind (`=`) that re-points the
@@ -338,6 +348,13 @@ pub struct Variable {
     /// indirection parameters use, slowing every access to carry a compile-time fact.
     /// See loft#779 / `formal/binding.md` D-bind-8.
     amp_link: bool,
+    /// This work-ref carries a PLACE handed to a `&` parameter (`bump(v[0])`, `bump(s.h)`):
+    /// it holds the place's reference for the call, and the parameter links to it
+    /// (`@FR-B-Ref-Lvalue`).  Its bind names the place, so it is no bind that copies: the
+    /// value-struct copy pass leaves it a view, as it leaves a `&` local (`amp_link`).  Set on
+    /// the second pass only, where `skip_free` is, for the same reason: the carrier's
+    /// name is counter-numbered per pass, so a pass-1 mark could land on another temp.
+    place_argument_link: bool,
     /// Does a `&` name this narrow integer local — a `&` bind, a `&` argument or a re-point?
     ///
     /// Such a local holds its type's FIELD encoding (`data::NarrowSlot`, @PLN167 decision 1),
@@ -467,6 +484,99 @@ pub struct Variable {
     pub caller_hidden_buf: bool,
 }
 
+/// C23-R7 — whose a variable name is.  A name the program wrote and a label the compiler made
+/// are two namespaces: `__work_1` written by a program is a variable of the program's, never
+/// the compiler's text buffer.  Every constructor, rebinding and lookup says which it means.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NameKind {
+    /// An identifier the program wrote (a local, a parameter, a loop or pattern variable).
+    Written,
+    /// A label the compiler made (`__work_N`, `_elm_N`, `__ref_N`, a hidden parameter).
+    Made,
+    /// Not decided yet: the name comes from a store that does not carry its kind (a parameter's
+    /// attribute, a capture list), and is placed by its spelling as before.  Each one is owed
+    /// a kind (C23-R7); the count of `VarName::spelled` sites only shrinks.
+    Spelled,
+}
+
+/// A variable name and whose it is (C23-R7).
+#[derive(Clone, Copy, Debug)]
+pub struct VarName<'a> {
+    pub text: &'a str,
+    pub kind: NameKind,
+}
+
+impl<'a> VarName<'a> {
+    /// A name of a kind decided elsewhere (a variable's own, an attribute's).
+    #[must_use]
+    pub const fn new(text: &'a str, kind: NameKind) -> Self {
+        VarName { text, kind }
+    }
+    /// A name the program wrote.
+    #[must_use]
+    pub const fn written(text: &'a str) -> Self {
+        VarName {
+            text,
+            kind: NameKind::Written,
+        }
+    }
+    /// A label the compiler made.
+    #[must_use]
+    pub const fn made(text: &'a str) -> Self {
+        VarName {
+            text,
+            kind: NameKind::Made,
+        }
+    }
+    /// A name whose kind is not carried to this site yet: placed by its spelling (see
+    /// [`NameKind::Spelled`]).
+    #[must_use]
+    pub const fn spelled(text: &'a str) -> Self {
+        VarName {
+            text,
+            kind: NameKind::Spelled,
+        }
+    }
+    /// The same kind for another text (a key derived from this name, `x#bind`).
+    #[must_use]
+    pub const fn with_text<'b>(&self, text: &'b str) -> VarName<'b> {
+        VarName {
+            text,
+            kind: self.kind,
+        }
+    }
+    /// Whether this name lives in the compiler's table: the compiler made it.
+    #[must_use]
+    pub fn is_made(&self) -> bool {
+        match self.kind {
+            NameKind::Written => false,
+            NameKind::Made => true,
+            NameKind::Spelled => self.text.starts_with('_'),
+        }
+    }
+}
+
+/// `LOFT_NAME_KIND=1` (C23-R7): report every lookup or bind that found its name in the
+/// other kind's table — a site that names the wrong kind — with the site that asked.
+pub(crate) fn name_kind_check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_NAME_KIND").is_some_and(|v| v != "0"))
+}
+
+#[track_caller]
+fn name_kind_crossed(n: VarName, what: &str) {
+    if n.kind != NameKind::Spelled && name_kind_check() {
+        let at = std::panic::Location::caller();
+        eprintln!(
+            "name-kind: {what} {:?} `{}` at {}:{}",
+            n.kind,
+            n.text,
+            at.file(),
+            at.line()
+        );
+    }
+}
+
 /// The name an author WROTE for a compiler-renamed binding, for a message the author reads.
 ///
 /// A `match`/`is` payload binding is lowered to `_mv_<field>_<n>`, and a second loop or arm
@@ -544,6 +654,18 @@ pub(crate) struct CaptureBuilds {
     /// outlive what it captured, so it BORROWS every capture and the frame keeps its release,
     /// at the local's own scope end ([`pass_confined_records`]).
     pub(crate) pass_confined: crate::fxhash::FxHashSet<u32>,
+    /// loft#2885, `@FR-L-CapOwn` — the closure record TYPES this frame builds IN a fn field of
+    /// a local struct it then hands to a call (`scopes::capture_adoption::handed_host_records`).  The callee can write
+    /// the field again and release the record it replaces, so that record ends before the frame
+    /// that owns what it captured: it BORROWS its captures and the frame keeps their release.
+    pub(crate) handed_host: crate::fxhash::FxHashSet<u32>,
+    /// loft#2889, `@FR-L-CapOwn` — the closure record LOCALS this frame builds in a fn field of
+    /// a struct it hands to a call and that leaves the frame (its answer, or an argument): per
+    /// record local, the field's place (`OpGetField(host, …)`) and the field's record type.
+    /// Their record types are in [`Self::handed_host`] as well, so they borrow; each capture's
+    /// release hands the store to the record the field holds then
+    /// (`scopes::capture_builds::exit_handover`).
+    pub(crate) exit_hands: crate::fxhash::FxHashMap<u16, (crate::data::Value, u16)>,
     /// loft#2504, `@FR-L-CapOwn` — every local this body ASSIGNS somewhere.  A variable of a
     /// capture's name that is not among them is no binding of this frame: a lambda nested in a
     /// lambda relays the capture out of its own closure record, and a write through it
@@ -581,6 +703,25 @@ pub(crate) struct CaptureBuilds {
     /// again — a type's dep list is the whole body's, and the reassignment's store is on it —
     /// so the arms are read off the assignment that reached the build.  loft#1725.
     pub(crate) join_arms_at_build: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// The function's captured locals, ascending, listed where these facts are gathered: only
+    /// the parser marks a local captured, and a local made after it starts uncaptured, so the
+    /// list holds for every later question.  `None` where the facts were made otherwise.
+    pub(crate) captured: Option<Vec<u16>>,
+}
+
+impl CaptureBuilds {
+    /// The captured locals of `function`, ascending: the gathered list, or a scan of every
+    /// local where there is none.
+    pub(crate) fn captured_locals(&self, function: &Function) -> std::borrow::Cow<'_, [u16]> {
+        match &self.captured {
+            Some(list) => std::borrow::Cow::Borrowed(list.as_slice()),
+            None => std::borrow::Cow::Owned(
+                (0..function.next_var())
+                    .filter(|&c| function.is_captured(c))
+                    .collect(),
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -634,6 +775,10 @@ pub struct Function {
     /// (a literal's buffer, a call default's owner, a nested such join, `null`).  A local bound
     /// to such a join owns what it holds on every path, so returning it MOVES (loft#2737).
     owned_joins: std::collections::HashSet<u16>,
+    /// `@FR-H-Move` — the owned-join `??` temps whose store a BIND took: the bound local owns
+    /// it, so the temp is reset behind that bind and releases nothing of its own there
+    /// (`scopes::scan_set`).  Set by the parser where it binds a local to such a join.
+    moved_joins: std::collections::HashSet<u16>,
     /// `@FR-H-RefHome` — the stored references to copy out before a local's store is freed:
     /// `[holder, field offset, owner, record type]`, the holder a parameter whose field may
     /// name a record of the store `owner` owns.  Set by `Parser::check_reshape_under_reference`
@@ -646,6 +791,10 @@ pub struct Function {
     /// store's records into another value (`literal_host`, loft#2118).
     ref_named: Vec<u16>,
     pub name: String,
+    /// C23-R7 — the definition this is the body of is the compiler's (`Definition::made`):
+    /// [`crate::data::Data::fn_def_nr`] finds it by its kind, so a program's function of the
+    /// same name is never taken for it.
+    pub made_def: bool,
     pub file: String,
     /// Per-prefix counters for `unique()` temp names (`_<prefix>_<n>`).
     /// Per-PREFIX (not one shared counter) so a temp family created on only
@@ -663,6 +812,10 @@ pub struct Function {
     /// MINTS has to come out identical on both passes or every slot number after it
     /// shifts.  Cleared by `append`, beside `unique`, for that reason.
     loop_binds: HashMap<String, u16>,
+    /// C23-R7 — the loop variables' names the compiler minted (a destructuring `for`'s
+    /// `__destructure_t_<line>_<pos>`), so [`Self::loop_name`] gives them their kind.  A
+    /// label is its source position, the same on both passes, so it is never cleared.
+    made_loop_labels: HashSet<String>,
     /// The number pass 1 gave each SITE's temp (`_match_subj_N`, `_hole_subject_N`), keyed by
     /// the temp's family and the lexer position where it was minted ([`Function::site_temp`]).
     /// Carried by `append`: pass 2 reads it to hand each site pass 1's name back.
@@ -717,6 +870,17 @@ pub struct Function {
     /// it out (`scopes::view_walk`).  A slice capture keeps the author's name, so no naming
     /// convention tells it from a bind.  Carried like `text_payload_views`.
     pub pattern_captures: std::collections::HashSet<u16>,
+    /// The captures an `if x is V { f }` binds (`bind_single_is_captures`,
+    /// `bind_multi_is_captures`): a pattern's capture for `@FR-P-CapNoAssign`, kept apart from
+    /// `pattern_captures` because the copy rule's walk reads that set and does not take these.
+    pub is_captures: std::collections::HashSet<u16>,
+    /// The compiler temporaries that stand for an author's `=` (`@FR-B-Copy`): a staged record
+    /// update binds each named value to one before any field is written
+    /// (`Parser::parse_object_update`), and the update means the copy the author's own
+    /// `s = u.j` would take.  So the copy rule covers them as it covers a named bind, where
+    /// every other `_` temporary is the lowering's own (`scopes::view_walk::plain_bind`).
+    /// Carried like `text_payload_views`.
+    pub author_binds: std::collections::HashSet<u16>,
     /// The locals a plain bind made a VIEW of a keyed collection PROJECTION (`g = n.inn.h`,
     /// `g = vs[0].h` — `(B-View-Depth)`, loft#1759).  The disturbance walk opens each like a
     /// keyed payload view, and where its container is disturbed while it is still used the
@@ -729,6 +893,12 @@ pub struct Function {
     /// closure capture of one owns the copy, not the container it was bound from, so the
     /// capture analysis (`capture_builds::bind_views_root`) reads it as no view (loft#2245).
     pub materialised_views: std::collections::HashSet<u16>,
+    /// The anchors a read of a top-level CONSTANT depends on (`Parser`'s `OpConstRef` use
+    /// site): the constant store, read-only, that every value read out of the constant borrows.
+    /// The read's IR root is the `OpConstRef` call, which names no variable, so the copy rule's
+    /// walk opens a bind whose deps name one of these as a view of it (`@FR-B-View-Base`).
+    /// Carried like `text_payload_views`.
+    pub const_views: std::collections::HashSet<u16>,
     /// A payload binding onto a VECTOR member of a linked group whose writes the parser spells
     /// against the ORIGIN FIELD (`Parser::resolved_group_write`, `(Col-Group)`), with the
     /// collection type the binding's own spelling passes.  The field spelling does not name the
@@ -788,11 +958,12 @@ pub struct Function {
     /// bindings when that loop is entered.
     loop_ord: u16,
     loop_ord_of: HashMap<u16, u16>,
-    body_binds: HashMap<(u16, String), u16>,
+    /// Each body binding's variable and the kind of its name (C23-R7).
+    body_binds: HashMap<(u16, String), (u16, NameKind)>,
     /// The dead-assignment lint's pending writes as each open loop found them (`start_loop`):
     /// a loop body may run zero times, so a write before the loop is never shown dead by one
     /// inside it, and the state comes back at `finish_loop` (loft#2676).
-    loop_writes: Vec<Vec<(u16, (u32, u32), bool)>>,
+    loop_writes: Vec<Vec<(u16, (u32, u32))>>,
     pub(crate) current_loop: u16,
     loops: Vec<Iterator>,
     variables: Vec<Variable>,
@@ -913,7 +1084,10 @@ pub struct Function {
     /// [`Self::mark_self_dropping_buffer`].  Set and read by the scope pass only.
     self_dropping_buffers: BTreeSet<u16>,
     // The names store only the last known instance of this variable in the function.
+    /// C23-R7 — the names the program wrote, each bound to its variable.
     names: HashMap<String, u16>,
+    /// C23-R7 — the labels the compiler made, each bound to its variable.
+    made_names: HashMap<String, u16>,
     // Scope numbers that correspond to loop bodies (Value::Loop), i.e. scopes whose
     // variables are freed by OpFreeStack when the loop exits.  If-block scopes
     // (Value::Block) are NOT in this set; their variables live until function return.
@@ -1049,12 +1223,15 @@ impl Function {
             capture_placeholders: std::collections::HashSet::new(),
             join_owners: HashMap::new(),
             owned_joins: std::collections::HashSet::new(),
+            moved_joins: std::collections::HashSet::new(),
             ref_evacuations: Vec::new(),
             ref_named: Vec::new(),
             name: name.to_string(),
+            made_def: false,
             file: file.to_string(),
             unique: HashMap::new(),
             loop_binds: HashMap::new(),
+            made_loop_labels: HashSet::new(),
             subject_sites: HashMap::new(),
             mv_field_origin: HashMap::new(),
             tuphold_origin: HashMap::new(),
@@ -1062,8 +1239,11 @@ impl Function {
             walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
             pattern_captures: std::collections::HashSet::new(),
+            is_captures: std::collections::HashSet::new(),
+            author_binds: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
+            const_views: std::collections::HashSet::new(),
             group_write_views: HashMap::new(),
             tuple_backings: HashMap::new(),
             tuple_backings_seen: std::collections::HashSet::new(),
@@ -1094,6 +1274,7 @@ impl Function {
             buffer_witnessed_vars: BTreeSet::new(),
             self_dropping_buffers: BTreeSet::new(),
             names: HashMap::new(),
+            made_names: HashMap::new(),
             loop_scopes: HashSet::new(),
             loop_seq_ranges: HashMap::new(),
             scope_origins: HashMap::new(),
@@ -1149,6 +1330,7 @@ impl Function {
             linked_narrow: v.linked_narrow,
             store_text_link: v.store_text_link,
             user_named: v.user_named,
+            made: Self::made_var(v),
             user_appended: v.user_appended,
             copy_bound: v.copy_bound,
             buffer_witnessed: self.is_buffer_witnessed(i as u16),
@@ -1172,9 +1354,18 @@ impl Function {
     /// The order is non-load-bearing (debug symbols, looked up by name), so the
     /// sort is free of behaviour change.
     #[must_use]
-    pub(crate) fn snapshot_names(&self) -> Vec<(&str, u16)> {
-        let mut out: Vec<(&str, u16)> = self.names.iter().map(|(k, &v)| (k.as_str(), v)).collect();
-        out.sort_unstable_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+    pub(crate) fn snapshot_names(&self) -> Vec<(&str, u16, bool)> {
+        let mut out: Vec<(&str, u16, bool)> = self
+            .names
+            .iter()
+            .map(|(k, &v)| (k.as_str(), v, false))
+            .chain(self.made_names.iter().map(|(k, &v)| (k.as_str(), v, true)))
+            .collect();
+        out.sort_unstable_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then_with(|| a.0.cmp(b.0))
+                .then_with(|| a.2.cmp(&b.2))
+        });
         out
     }
 
@@ -1192,7 +1383,7 @@ impl Function {
         name: &str,
         file: &str,
         vars: Vec<RestoredVar>,
-        names: Vec<(String, u16)>,
+        names: Vec<(String, u16, bool)>,
         inline_refs: Vec<u16>,
     ) -> Function {
         let mut f = Function::new(name, file);
@@ -1211,6 +1402,11 @@ impl Function {
             .into_iter()
             .map(|r| Variable {
                 name: r.name,
+                kind: if r.made {
+                    NameKind::Made
+                } else {
+                    NameKind::Written
+                },
                 type_def: r.type_def,
                 stack_pos: r.stack_pos,
                 uses: r.uses,
@@ -1237,11 +1433,9 @@ impl Function {
                 // codegen-irrelevant post-parse defaults (not stored):
                 source: (0, 0),
                 uses_at_write: 0,
-                incoming_seed: false,
                 ref_home: false,
                 place_buffer: false,
                 target_mentions: 0,
-                incoming_reported: false,
                 write_source: (0, 0),
                 nullable_line: 0,
                 blind_capture: false,
@@ -1249,7 +1443,9 @@ impl Function {
                 unresolved_pass1_read: false,
                 defined: false,
                 const_binding: false,
+                loop_word: false,
                 amp_link: false,
+                place_argument_link: false,
                 amp_linked_by: u16::MAX,
                 amp_linked_many: false,
                 amp_container_link: false,
@@ -1264,7 +1460,20 @@ impl Function {
                 created_in_loop: u16::MAX,
             })
             .collect();
-        f.names = names.into_iter().collect();
+        for (n, v, made) in names {
+            let kind = if made {
+                NameKind::Made
+            } else {
+                NameKind::Written
+            };
+            // A variable takes the kind of the entry that binds its own name.
+            if let Some(var) = f.variables.get_mut(v as usize)
+                && var.name == n
+            {
+                var.kind = kind;
+            }
+            f.bind(VarName::new(&n, kind), v);
+        }
         f.inline_ref_vars = inline_refs.into_iter().collect();
         // A snapshot is taken AFTER `scopes::check` ran (the stored `code`
         // already carries its free-ops); mark the reconstructed function
@@ -1334,9 +1543,12 @@ impl Function {
         self.text_payload_views
             .clone_from(&other.text_payload_views);
         self.pattern_captures.clone_from(&other.pattern_captures);
+        self.is_captures.clone_from(&other.is_captures);
+        self.author_binds.clone_from(&other.author_binds);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
             .clone_from(&other.materialised_views);
+        self.const_views.clone_from(&other.const_views);
         self.group_write_views.clone_from(&other.group_write_views);
         // CARRIED for the same reason, and read by the same pass.
         self.tuple_backings.clear();
@@ -1346,6 +1558,7 @@ impl Function {
         self.join_owners.clear();
         self.join_owners.clone_from(&other.join_owners);
         self.owned_joins.clone_from(&other.owned_joins);
+        self.moved_joins.clone_from(&other.moved_joins);
         self.ref_evacuations.clone_from(&other.ref_evacuations);
         self.ref_named.clone_from(&other.ref_named);
         // CARRIED: pass 1 promotes a `text?` local to a hidden work buffer and pass 2 reads
@@ -1394,6 +1607,9 @@ impl Function {
         self.names.clear();
         self.names.clone_from(&other.names);
         other.names.clear();
+        self.made_names.clear();
+        self.made_names.clone_from(&other.made_names);
+        other.made_names.clear();
         self.loop_scopes.clear();
         self.loop_scopes.clone_from(&other.loop_scopes);
         self.loop_seq_ranges.clear();
@@ -1423,6 +1639,7 @@ impl Function {
         table
             .names
             .keys()
+            .chain(table.made_names.keys())
             .filter_map(|n| n.strip_prefix(prefix))
             .filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
             .filter_map(|rest| rest.parse::<u16>().ok())
@@ -1442,13 +1659,16 @@ impl Function {
             capture_placeholders: other.capture_placeholders.clone(),
             join_owners: other.join_owners.clone(),
             owned_joins: other.owned_joins.clone(),
+            moved_joins: other.moved_joins.clone(),
             ref_evacuations: other.ref_evacuations.clone(),
             ref_named: other.ref_named.clone(),
             name: other.name.clone(),
+            made_def: other.made_def,
             file: other.file.clone(),
             current_loop: u16::MAX,
             unique: HashMap::new(),
             loop_binds: HashMap::new(),
+            made_loop_labels: HashSet::new(),
             subject_sites: other.subject_sites.clone(),
             mv_field_origin: HashMap::new(),
             // Carried for the same reason `append` carries it: the scope pass reads this map
@@ -1458,8 +1678,11 @@ impl Function {
             walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
             pattern_captures: other.pattern_captures.clone(),
+            is_captures: other.is_captures.clone(),
+            author_binds: other.author_binds.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
+            const_views: other.const_views.clone(),
             group_write_views: other.group_write_views.clone(),
             tuple_backings: other.tuple_backings.clone(),
             tuple_backings_seen: std::collections::HashSet::new(),
@@ -1507,6 +1730,7 @@ impl Function {
             buffer_witnessed_vars: other.buffer_witnessed_vars.clone(),
             self_dropping_buffers: other.self_dropping_buffers.clone(),
             names: other.names.clone(),
+            made_names: other.made_names.clone(),
             loop_scopes: other.loop_scopes.clone(),
             loop_seq_ranges: other.loop_seq_ranges.clone(),
             scope_origins: other.scope_origins.clone(),
@@ -1529,14 +1753,14 @@ impl Function {
         // the loop's own variable, at the same moment.
         let ord = self.loop_ord;
         self.loop_ord = self.loop_ord.saturating_add(1);
-        let rebind: Vec<(String, u16)> = self
+        let rebind: Vec<(String, u16, NameKind)> = self
             .body_binds
             .iter()
             .filter(|((o, _), _)| *o == ord)
-            .map(|((_, n), v)| (n.clone(), *v))
+            .map(|((_, n), &(v, k))| (n.clone(), v, k))
             .collect();
-        for (n, v) in rebind {
-            self.names.insert(n, v);
+        for (n, v, kind) in rebind {
+            self.bind(VarName { text: &n, kind }, v);
         }
         self.loop_ord_of.insert(self.loops.len() as u16, ord);
         self.loops.push(Iterator {
@@ -1554,6 +1778,7 @@ impl Function {
             source_places: Vec::new(),
             state_var: u16::MAX,
             step_var: u16::MAX,
+            element_place: None,
         });
         self.current_loop = self.loops.len() as u16 - 1;
         // loft#2676, `@F100` — the body may run zero times, so a write the loop's code makes
@@ -1923,7 +2148,8 @@ impl Function {
         None
     }
 
-    pub fn loop_nr(&self, variable: &str) -> Option<u16> {
+    #[track_caller]
+    pub fn loop_nr(&self, variable: VarName) -> Option<u16> {
         let target = self.var(variable);
         if target == u16::MAX {
             return None;
@@ -1957,6 +2183,33 @@ impl Function {
             c = self.loops[c as usize].inside;
         }
         out
+    }
+
+    /// Record the place of the element the current loop's variable stands for
+    /// (`Iterator::element_place`).  No-op when there is no active loop, matching `set_loop`.
+    pub(crate) fn set_loop_element_place(&mut self, place: Option<String>) {
+        if self.current_loop == u16::MAX || self.current_loop as usize >= self.loops.len() {
+            return;
+        }
+        self.loops[self.current_loop as usize].element_place = place;
+    }
+
+    /// The place of the element the active loop variable `var_nr` stands for.
+    pub(crate) fn loop_element_place(&self, var_nr: u16) -> Option<&str> {
+        let mut c = self.current_loop;
+        while c != u16::MAX {
+            if self.loops[c as usize].variable == var_nr {
+                return self.loops[c as usize].element_place.as_deref();
+            }
+            c = self.loops[c as usize].inside;
+        }
+        // A loop already closed — a `-> &τ` exit is checked after the body: the last loop that
+        // had this variable, as the self-host's `loop_places` list answers.
+        self.loops
+            .iter()
+            .rev()
+            .find(|l| l.variable == var_nr)
+            .and_then(|l| l.element_place.as_deref())
     }
 
     pub fn loop_on(&self, var_nr: u16) -> u8 {
@@ -2042,7 +2295,7 @@ impl Function {
                 }
                 let at = *lexer.pos();
                 let name = format!("__cur_{}#@{}:{}", self.name(var_nr), at.line, at.pos);
-                let step = self.add_variable(&name, &tp, lexer);
+                let step = self.add_variable(VarName::made(&name), &tp, lexer);
                 self.defined(step);
                 self.set_skip_free(step);
                 self.served_as_loop_var(step);
@@ -2067,8 +2320,8 @@ impl Function {
     #[must_use]
     pub fn is_loop_step_view(&self, var_nr: u16) -> bool {
         (var_nr as usize) < self.variables.len()
-            && self.name(var_nr).starts_with("__cur_")
-            && self.name(var_nr).contains("#@")
+            && self.label(var_nr).starts_with("__cur_")
+            && self.label(var_nr).contains("#@")
     }
 
     /// `@FR-I-Item`, `@FR-B-View` — the `(container_place, depth)` pairs a loop-step view reads.
@@ -2145,11 +2398,62 @@ impl Function {
         hwm
     }
 
+    /// C23-R7 — variable `var_nr`'s own name with its kind, to bind or look it up again.
+    #[must_use]
+    pub fn var_name(&self, var_nr: u16) -> VarName<'_> {
+        let v = &self.variables[var_nr as usize];
+        VarName {
+            text: &v.name,
+            kind: v.kind,
+        }
+    }
+
+    /// C23-R7 — whose name variable `var_nr` has.
+    #[must_use]
+    pub fn name_kind(&self, var_nr: u16) -> NameKind {
+        self.variables[var_nr as usize].kind
+    }
+
     pub fn name(&self, var_nr: u16) -> &str {
         if var_nr as usize >= self.variables.len() {
             return "??";
         }
         &self.variables[var_nr as usize].name
+    }
+
+    /// `@FR-B-Name` — what the compiler asks of variable `var_nr`'s name: its label when the
+    /// compiler made it, empty when the program wrote it (C23-R7, C23-R12).  Every test of a
+    /// compiler prefix (`__ref_`, `_elm_`, a bare `_`) or of a compiler name (`__retbuf`) reads
+    /// this, so a program's `_e` or `__ref_1` matches none of them; a message reads [`Self::name`].
+    /// A `Spelled` variable, whose kind no site gave, is the compiler's by its spelling.
+    #[must_use]
+    pub fn label(&self, var_nr: u16) -> &str {
+        match self.variables.get(var_nr as usize) {
+            Some(var) if Self::made_var(var) => &var.name,
+            _ => "",
+        }
+    }
+
+    /// C23-R7 — did the compiler make variable `var_nr`?  What a parameter copied from it
+    /// carries as `Attribute::name_made`.
+    #[must_use]
+    pub fn made(&self, var_nr: u16) -> bool {
+        self.variables
+            .get(var_nr as usize)
+            .is_some_and(Self::made_var)
+    }
+
+    /// Did the compiler make `var`?  Its kind says; a `Spelled` one is read from its `_` and
+    /// from `user_named`, the debt C23-R7's build order counts.  A made one the compiler marked
+    /// [`Self::mark_user_named`] is the program's to every pass after: the discard of a fresh
+    /// droppable value is `{ _q = value; }`, scoped and released as a local the program wrote.
+    /// It stays in the made table, so no name the program writes reaches it.
+    fn made_var(var: &Variable) -> bool {
+        match var.kind {
+            NameKind::Written => false,
+            NameKind::Made => !var.user_named,
+            NameKind::Spelled => var.name.starts_with('_') && !var.user_named,
+        }
     }
 
     /// The name as the author wrote it — for text a person reads (a diagnostic, an editor
@@ -2861,6 +3165,7 @@ impl Function {
     pub fn track_write(&mut self, var_nr: u16, lexer: &mut Lexer) {
         let var = &self.variables[var_nr as usize];
         // A `text` parameter's promoted shadow is the parameter (`lint_name`), not a temporary.
+        // C23-R12 — a `_` name is unused on purpose, the program's or the compiler's.
         if (var.name.starts_with('_') && var.promoted_from == u16::MAX)
             || var.name.contains('#')
             || var.const_binding
@@ -2890,43 +3195,6 @@ impl Function {
         if var.write_source != (0, 0)
             && var.reads() == var.uses_at_write
             && !var.captured
-            && var.incoming_seed
-        {
-            // loft#1816 — the PARAMETER's incoming value is replaced before anything read
-            // it: the same dead store as below, where the overwritten write is the call's.
-            // Replacing a plain parameter rebinds the local only (calls.md F-ParamRebind), so
-            // the caller's value was neither read nor changed.
-            let name = self.lint_name(var_nr).to_string();
-            lexer.to(var.write_source);
-            diagnostic!(
-                lexer,
-                Level::Warning,
-                code = "never-read",
-                "The value parameter '{}' receives is never read — an assignment replaces it \
-                 first, and the replacement stays in this function",
-                name,
-            );
-            lexer.fix_last(crate::diagnostics::Fix {
-                kind: crate::diagnostics::FixKind::Conditional,
-                title: format!("declare it `{name}: &…` so the assignment reaches the caller"),
-                condition: Some("the caller is meant to see the new value".to_string()),
-                edit: None,
-                concept: "reference",
-                concept_ref: "@F21",
-            });
-            lexer.fix_last(crate::diagnostics::Fix {
-                kind: crate::diagnostics::FixKind::Conditional,
-                title: format!("make `{name}` a local and drop the parameter"),
-                condition: Some("no caller needs to pass it".to_string()),
-                edit: None,
-                concept: "dead-code lint",
-                concept_ref: "@F100",
-            });
-            lexer.to(here);
-            self.variables[var_nr as usize].incoming_reported = true;
-        } else if var.write_source != (0, 0)
-            && var.reads() == var.uses_at_write
-            && !var.captured
             && !var.observed
         {
             // Variable was written before but not read since — dead assignment
@@ -2954,39 +3222,6 @@ impl Function {
         let var = &mut self.variables[var_nr as usize];
         var.uses_at_write = var.reads();
         var.write_source = here;
-        var.incoming_seed = false;
-    }
-
-    /// loft#1816 — a plain parameter enters the body already WRITTEN: the caller's value is
-    /// its first write, and a `p = …` before any read of `p` makes that write dead exactly as
-    /// a second `x = …` makes a local's first one dead.  Seeded at the body's start (pass 2),
-    /// so [`Self::track_write`] asks the same question of both.  A `&` parameter is exempt —
-    /// its assignment IS the caller's (F-ParamRef) — and so are the names `track_write`
-    /// itself skips.
-    /// Only the SIGNATURE's parameters of `d_nr` are seeded: a local promoted to a
-    /// return buffer is an argument too (calls.md F-Ret), and its incoming value is the
-    /// caller's empty place, there to be filled.
-    pub fn seed_incoming_writes(&mut self, data: &Data, d_nr: u32) {
-        for nr in 0..self.variables.len() {
-            let eligible = {
-                let var = &self.variables[nr];
-                let name = self.lint_name(nr as u16);
-                (var.argument || var.promoted_from != u16::MAX)
-                    && Self::declared_parameter(data, d_nr, name)
-                    && !name.starts_with('_')
-                    && !name.contains('#')
-                    && !var.const_binding
-                    && !var.value_const
-                    && (!var.caller_hidden_buf || var.promoted_from != u16::MAX)
-                    && !matches!(self.declared_type(nr as u16).base(), Type::RefVar(_))
-            };
-            if eligible {
-                let var = &mut self.variables[nr];
-                var.uses_at_write = var.reads();
-                var.write_source = var.source;
-                var.incoming_seed = true;
-            }
-        }
     }
 
     /// The type the author DECLARED for `v`: a promoted `text` shadow's is its parameter's.
@@ -3015,20 +3250,19 @@ impl Function {
     /// Save write-tracking state for all variables, then clear pending writes.
     /// Call before entering a branch — the branch should not see pre-branch writes
     /// as "unread" because the branch might not execute.
-    pub fn save_and_clear_write_state(&self) -> Vec<(u16, (u32, u32), bool)> {
+    pub fn save_and_clear_write_state(&self) -> Vec<(u16, (u32, u32))> {
         self.variables
             .iter()
-            .map(|v| (v.uses_at_write, v.write_source, v.incoming_seed))
+            .map(|v| (v.uses_at_write, v.write_source))
             .collect()
     }
 
     /// Restore write-tracking state for all variables (call after leaving a branch).
-    pub fn restore_write_state(&mut self, state: &[(u16, (u32, u32), bool)]) {
-        for (i, (uses_at_write, write_source, incoming_seed)) in state.iter().enumerate() {
+    pub fn restore_write_state(&mut self, state: &[(u16, (u32, u32))]) {
+        for (i, (uses_at_write, write_source)) in state.iter().enumerate() {
             if i < self.variables.len() {
                 self.variables[i].uses_at_write = *uses_at_write;
                 self.variables[i].write_source = *write_source;
-                self.variables[i].incoming_seed = *incoming_seed;
             }
         }
     }
@@ -3044,8 +3278,80 @@ impl Function {
         var_nr < self.variables.len() as u16
     }
 
-    pub fn name_exists(&self, name: &str) -> bool {
-        self.names.contains_key(name)
+    /// The two tables, the one `n` names first (C23-R7).
+    fn tables(&self, n: VarName) -> (&HashMap<String, u16>, &HashMap<String, u16>) {
+        if n.is_made() {
+            (&self.made_names, &self.names)
+        } else {
+            (&self.names, &self.made_names)
+        }
+    }
+
+    /// `@FR-B-Name` — the variable `n` is bound to, in its own kind's table only (C23-R7): a
+    /// program's identifier never finds the compiler's variable of that spelling, nor the
+    /// reverse.  A `Spelled` name, whose kind no site carries yet, still looks in both.  Under
+    /// `LOFT_NAME_KIND` a miss the other table would have answered is reported: a site that
+    /// names the wrong kind.
+    #[track_caller]
+    fn find(&self, n: VarName) -> Option<u16> {
+        let (own, other) = self.tables(n);
+        if let Some(&v) = own.get(n.text) {
+            return Some(v);
+        }
+        let v = *other.get(n.text)?;
+        if n.kind == NameKind::Spelled {
+            return Some(v);
+        }
+        name_kind_crossed(n, "missed");
+        None
+    }
+
+    /// Bind `n` to `v` in its own kind's table, answering what the name was bound to there.
+    /// The same text in the other table is another variable and stays (C23-R7).
+    fn bind(&mut self, n: VarName, v: u16) -> Option<u16> {
+        let own = if n.is_made() {
+            &mut self.made_names
+        } else {
+            &mut self.names
+        };
+        own.insert(n.text.to_string(), v)
+    }
+
+    /// The variable a text names in `n`'s table, else in the other: for a reader that asks
+    /// which variable a spelling names whatever its kind (capture analysis).
+    fn find_quiet(&self, n: VarName) -> Option<u16> {
+        let (own, other) = self.tables(n);
+        own.get(n.text).or_else(|| other.get(n.text)).copied()
+    }
+
+    /// Unbind `n` in its own kind's table; a `Spelled` name missing there is unbound in the
+    /// other, as [`Self::find`] would have found it there.
+    #[track_caller]
+    fn unbind(&mut self, n: VarName) {
+        let made = n.is_made();
+        let own = if made {
+            &mut self.made_names
+        } else {
+            &mut self.names
+        };
+        if own.remove(n.text).is_some() {
+            return;
+        }
+        let other = if made {
+            &mut self.names
+        } else {
+            &mut self.made_names
+        };
+        if n.kind == NameKind::Spelled {
+            other.remove(n.text);
+        } else if other.contains_key(n.text) {
+            name_kind_crossed(n, "missed unbinding");
+        }
+    }
+
+    #[track_caller]
+    pub fn name_exists(&self, name: VarName) -> bool {
+        self.find(name).is_some()
     }
 
     pub fn arguments(&self) -> Vec<u16> {
@@ -3058,16 +3364,15 @@ impl Function {
         arg
     }
 
-    pub fn var(&self, name: &str) -> u16 {
-        if let Some(nr) = self.names.get(name) {
-            return *nr;
-        }
-        u16::MAX
+    #[track_caller]
+    pub fn var(&self, name: VarName) -> u16 {
+        self.find(name).unwrap_or(u16::MAX)
     }
 
-    /// Return all variable names and their types for capture analysis.
     /// `@FR-L-CapScalar` / `@FR-L-CapHeap` — every variable a lambda may capture, under the
-    /// SPELLING that reaches it.
+    /// SPELLING that reaches it.  Only the program's (`@FR-B-Name`): a lambda's body names what
+    /// the program wrote, so the compiler's buffers are no capture, and a program's
+    /// `__work_1` beside the compiler's text buffer of that label is the one offered.
     ///
     /// A name bound more than once — a second `for e` loop (`e#1`), a bind after its block
     /// ended (loft#1700), a pattern's name — is several variables, and the spelling names
@@ -3077,14 +3382,19 @@ impl Function {
     /// interpreter, a type error natively).  So a `#`-suffixed variable is offered as its
     /// spelling when the spelling names it, and a plain one only when no other binding
     /// has taken its spelling.  In variable order, so the answer is the same on every run.
-    pub fn all_names_and_types(&self) -> Vec<(String, Type)> {
+    pub fn program_names_and_types(&self) -> Vec<(String, Type)> {
         let mut out: Vec<(String, Type)> = self
             .variables
             .iter()
             .enumerate()
+            .filter(|(_, v)| !Self::made_var(v))
             .filter_map(|(i, v)| {
                 let spelling = v.name.split('#').next().unwrap_or(&v.name);
-                let current = self.names.get(spelling).map(|&n| n as usize);
+                // The binding of the spelling, in the variable's own table first: a variable
+                // given a name of the other kind (`set_name`) is still the one it names.
+                let current = self
+                    .find_quiet(VarName::new(spelling, v.kind))
+                    .map(|n| n as usize);
                 let offered = if spelling.len() == v.name.len() {
                     current.is_none_or(|n| n == i)
                 } else {
@@ -3118,13 +3428,15 @@ impl Function {
     /// Set a name→variable mapping, returning the previous mapping (if any).
     /// Used by match arm bindings (S15) to alias a user-visible field name
     /// to a per-arm unique variable.
-    pub fn set_name(&mut self, name: &str, var_nr: u16) -> Option<u16> {
-        self.names.insert(name.to_string(), var_nr)
+    #[track_caller]
+    pub fn set_name(&mut self, name: VarName, var_nr: u16) -> Option<u16> {
+        self.bind(name, var_nr)
     }
 
     /// Remove a name→variable mapping.
-    pub fn remove_name(&mut self, name: &str) {
-        self.names.remove(name);
+    #[track_caller]
+    pub fn remove_name(&mut self, name: VarName) {
+        self.unbind(name);
     }
 
     /// The name the `for` loop now being parsed binds its variable under (loft#915).
@@ -3148,6 +3460,26 @@ impl Function {
     ///
     /// `_` and `$` are exempt: both already take a fresh slot per loop through `unique`,
     /// and both must keep working across different element types in one function.
+    /// The name a destructuring `for` gives the loop's own variable, from where its pattern
+    /// stands: the compiler's (C23-R7), so its loop variable is bound as [`NameKind::Made`].
+    pub fn destructure_label(&mut self, line: u32, pos: u32) -> String {
+        let label = format!("__destructure_t_{line}_{pos}");
+        self.made_loop_labels.insert(label.clone());
+        label
+    }
+
+    /// `name` (a loop binding, `#`-suffixed or not) as the kind its loop gave it: the
+    /// compiler's when [`Self::destructure_label`] minted it, the program's otherwise.
+    #[must_use]
+    pub fn loop_name<'n>(&self, name: &'n str) -> VarName<'n> {
+        let base = name.split('#').next().unwrap_or(name);
+        if self.made_loop_labels.contains(base) {
+            VarName::made(name)
+        } else {
+            VarName::written(name)
+        }
+    }
+
     pub fn loop_binding(&mut self, id: &str) -> String {
         if id == "_" || id == "$" {
             return id.to_string();
@@ -3175,14 +3507,14 @@ impl Function {
     /// the second `for i` the name `i#1`), nothing re-points a `#`-suffixed name, and `#`
     /// cannot occur in a loft identifier — so the key denotes exactly this loop on both
     /// passes.
-    pub fn loop_variable(&mut self, name: &str, type_def: &Type, lexer: &mut Lexer) -> u16 {
+    #[track_caller]
+    pub fn loop_variable(&mut self, name: VarName, type_def: &Type, lexer: &mut Lexer) -> u16 {
         // Binding the name is part of creating the loop's variable, on BOTH the create and
         // the reuse path.  Pass 2 opens with the name pointing wherever pass 1 left it —
         // at the LAST loop that bound it — so a reuse that only answered the slot number
         // would leave this loop's body reading the last loop's variable.
-        let key = format!("{name}#bind");
-        if let Some(nr) = self.names.get(&key) {
-            let nr = *nr;
+        let key = format!("{}#bind", name.text);
+        if let Some(nr) = self.find(name.with_text(&key)) {
             // loft#950 — adopt pass 2's type when it carries DEPS the stored one lacks, not
             // only when pass 1 left the slot unknown.
             //
@@ -3209,12 +3541,12 @@ impl Function {
                 self.trace_type_change(nr, type_def, "loop_variable(reuse)");
                 self.variables[nr as usize].type_def = type_def.clone();
             }
-            self.names.insert(name.to_string(), nr);
+            self.bind(name, nr);
             return nr;
         }
         let v = self.new_var(name, type_def, lexer);
-        self.names.insert(name.to_string(), v);
-        self.names.insert(key, v);
+        self.bind(name, v);
+        self.bind(name.with_text(&key), v);
         v
     }
 
@@ -3376,9 +3708,10 @@ impl Function {
     /// captured loop variables and generated temps (`i#index`, `_elm_2`, `_vector_1`) and
     /// re-pointed their names at every loop entry, which is `loop_variable`'s job and not
     /// this one's.
+    #[track_caller]
     pub fn body_local_binding(
         &mut self,
-        name: &str,
+        name: VarName,
         old_var: u16,
         type_def: &Type,
         lexer: &mut Lexer,
@@ -3393,21 +3726,22 @@ impl Function {
         let old_loop = self.created_in_loop(old_var);
         if let Some(&old_ord) = self.loop_ord_of.get(&old_loop) {
             self.body_binds
-                .entry((old_ord, name.to_string()))
-                .or_insert(old_var);
+                .entry((old_ord, name.text.to_string()))
+                .or_insert((old_var, name.kind));
         }
-        let key = (ord, name.to_string());
-        if let Some(&nr) = self.body_binds.get(&key) {
+        let key = (ord, name.text.to_string());
+        if let Some(&(nr, _)) = self.body_binds.get(&key) {
             if self.variables[nr as usize].type_def.is_unknown() {
                 self.trace_type_change(nr, type_def, "body_local_binding(reuse)");
                 self.variables[nr as usize].type_def = type_def.clone();
             }
-            self.names.insert(name.to_string(), nr);
+            self.bind(name, nr);
             return nr;
         }
-        let v = self.new_var(&format!("{name}#b{ord}"), type_def, lexer);
-        self.names.insert(name.to_string(), v);
-        self.body_binds.insert(key, v);
+        let split = format!("{}#b{ord}", name.text);
+        let v = self.new_var(name.with_text(&split), type_def, lexer);
+        self.bind(name, v);
+        self.body_binds.insert(key, (v, name.kind));
         v
     }
 
@@ -3442,14 +3776,14 @@ impl Function {
         // known enum keeps pass 1's type, which the arm refines (`Pt?` over the field's
         // `__nullable<Pt>` layout).
         if (name == "elm"
+            || name == "discard"
             || name == "vec"
             || name == "_vplace"
             || (name.starts_with("mv_")
                 && self
-                    .names
-                    .get(&full)
-                    .is_some_and(|v| self.variables[*v as usize].blind_capture)))
-            && let Some(&v) = self.names.get(&full)
+                    .find(VarName::made(&full))
+                    .is_some_and(|v| self.variables[v as usize].blind_capture)))
+            && let Some(v) = self.find(VarName::made(&full))
             && (name == "vec" || name == "_vplace" || !type_def.is_unknown())
             && (if name == "vec" || name == "_vplace" {
                 self.variables[v as usize].type_def != *type_def
@@ -3461,7 +3795,7 @@ impl Function {
             self.variables[v as usize].type_def = type_def.clone();
         }
         self.adopt_remint_deps(&full, type_def);
-        self.add_variable(&full, type_def, lexer)
+        self.add_variable(VarName::made(&full), type_def, lexer)
     }
 
     /// `@FR-O-Borrow-Final`: a temp re-minted at the SAME shape takes this pass's borrows.  A temp's name is
@@ -3472,7 +3806,7 @@ impl Function {
     /// an owner and freed the parameter's store twice).  Only the deps are adopted: a shape that
     /// differs stays pass 1's, which the families in `unique` rely on (a capture's local `τ?`).
     fn adopt_remint_deps(&mut self, full: &str, type_def: &Type) {
-        if let Some(&v) = self.names.get(full)
+        if let Some(v) = self.find(VarName::made(full))
             && !type_def.is_unknown()
             && self.variables[v as usize].type_def != *type_def
             && self.variables[v as usize].type_def.without_deps() == type_def.without_deps()
@@ -3535,7 +3869,7 @@ impl Function {
             Some(&nr) => {
                 let full = format!("_{family}_{nr}");
                 self.adopt_remint_deps(&full, type_def);
-                self.add_variable(&full, type_def, lexer)
+                self.add_variable(VarName::made(&full), type_def, lexer)
             }
             None => self.unique(late, type_def, lexer),
         }
@@ -3585,10 +3919,12 @@ impl Function {
         }
     }
 
-    pub fn add_variable(&mut self, name: &str, type_def: &Type, lexer: &mut Lexer) -> u16 {
+    #[track_caller]
+    pub fn add_variable(&mut self, var_name: VarName, type_def: &Type, lexer: &mut Lexer) -> u16 {
         // Due to 2 passes through the code, we will add the same variable a second time.
-        if let Some(nr) = self.names.get(name) {
-            let nr = *nr;
+        if let Some(nr) = self.find(var_name) {
+            let label = self.label(nr);
+            let generated = label.starts_with("__") || is_discharge_hoist_name(label);
             let existing = &self.variables[nr as usize].type_def;
             // Refine an unknown; and for GENERATED temps (`__`-prefixed) let PASS 2 WIN
             // on a type CONFLICT: the `__ncc_N`/`__work_N` counters can diverge across
@@ -3603,30 +3939,29 @@ impl Function {
             // (`is_discharge_hoist_name`): `_ncr_N` lacks the `__`, and keeping its pass-1
             // type dropped the subject's deps, so the view freed its container's store.
             if existing.is_unknown()
-                || ((name.starts_with("__") || is_discharge_hoist_name(name))
-                    && !type_def.is_unknown()
-                    && existing != type_def)
+                || (generated && !type_def.is_unknown() && existing != type_def)
             {
                 self.trace_type_change(nr, type_def, "add_variable(reuse)");
                 self.variables[nr as usize].type_def = type_def.clone();
             }
             return nr;
         }
-        self.new_var(name, type_def, lexer)
+        self.new_var(var_name, type_def, lexer)
     }
 
     /// Create a temporary variable during scope analysis (no Lexer needed).
     /// Reuses an existing variable if the name already exists (two-pass stability).
     /// Used to lift inline struct-returning call arguments.
+    #[track_caller]
     pub fn add_temp_var(&mut self, name: &str, type_def: &Type) -> u16 {
-        if let Some(nr) = self.names.get(name) {
-            let nr = *nr;
+        if let Some(nr) = self.find(VarName::made(name)) {
+            let generated = self.label(nr).starts_with("__");
             let existing = &self.variables[nr as usize].type_def;
             // Same pass-2-wins rule as `add_variable` (see there): a generated
             // temp's cross-pass identity is name+type, so a conflicting re-add
             // re-types instead of handing back a contradicting temp.
             if existing.is_unknown()
-                || (name.starts_with("__") && !type_def.is_unknown() && existing != type_def)
+                || (generated && !type_def.is_unknown() && existing != type_def)
             {
                 self.trace_type_change(nr, type_def, "add_temp_var(reuse)");
                 self.variables[nr as usize].type_def = type_def.clone();
@@ -3634,9 +3969,10 @@ impl Function {
             return nr;
         }
         let v = self.variables.len() as u16;
-        self.names.insert(name.to_string(), v);
+        self.bind(VarName::made(name), v);
         self.variables.push(Variable {
             name: name.to_string(),
+            kind: NameKind::Made,
             type_def: type_def.clone(),
             source: (0, 0),
             scope: u16::MAX,
@@ -3644,11 +3980,9 @@ impl Function {
             stack_pos: u16::MAX,
             uses: 1,
             uses_at_write: 0,
-            incoming_seed: false,
             ref_home: false,
             place_buffer: false,
             target_mentions: 0,
-            incoming_reported: false,
             user_named: false,
             user_appended: false,
             copy_bound: false,
@@ -3660,12 +3994,14 @@ impl Function {
             argument: false,
             defined: false,
             const_binding: false,
+            loop_word: false,
             value_const: false,
             view_elided: false,
             text_view: false,
             lazy_buffer: false,
             deferred_first_bind: false,
             amp_link: false,
+            place_argument_link: false,
             linked_narrow: false,
             store_text_link: false,
             amp_linked_by: u16::MAX,
@@ -3696,6 +4032,7 @@ impl Function {
         let v = self.variables.len() as u16;
         self.variables.push(Variable {
             name: self.variables[var as usize].name.clone(),
+            kind: self.variables[var as usize].kind,
             type_def: self.variables[var as usize].type_def.clone(),
             source: self.variables[var as usize].source,
             scope: u16::MAX,
@@ -3713,11 +4050,9 @@ impl Function {
             // asks a copy; the move is an optimisation).
             uses: self.variables[var as usize].uses,
             uses_at_write: self.variables[var as usize].uses_at_write,
-            incoming_seed: false,
             ref_home: false,
             place_buffer: false,
             target_mentions: 0,
-            incoming_reported: false,
             user_named: self.variables[var as usize].user_named,
             // A split is a second place: an append into the first wrote nothing here.
             user_appended: false,
@@ -3734,12 +4069,14 @@ impl Function {
             argument: false,
             defined: self.variables[var as usize].defined,
             const_binding: self.variables[var as usize].const_binding,
+            loop_word: self.variables[var as usize].loop_word,
             value_const: self.variables[var as usize].value_const,
             view_elided: false,
             text_view: false,
             lazy_buffer: false,
             deferred_first_bind: false,
             amp_link: self.variables[var as usize].amp_link,
+            place_argument_link: self.variables[var as usize].place_argument_link,
             linked_narrow: self.variables[var as usize].linked_narrow,
             store_text_link: self.variables[var as usize].store_text_link,
             amp_container_link: self.variables[var as usize].amp_container_link,
@@ -3768,14 +4105,17 @@ impl Function {
         v
     }
 
-    fn new_var(&mut self, name: &str, type_def: &Type, lexer: &mut Lexer) -> u16 {
+    #[track_caller]
+    fn new_var(&mut self, var_name: VarName, type_def: &Type, lexer: &mut Lexer) -> u16 {
+        let name = var_name.text;
         let v = self.variables.len() as u16;
-        if !self.names.contains_key(name) {
-            self.names.insert(name.to_string(), v);
+        if self.find(var_name).is_none() {
+            self.bind(var_name, v);
         }
         let in_loop = self.current_loop;
         self.variables.push(Variable {
             name: name.to_string(),
+            kind: var_name.kind,
             type_def: type_def.clone(),
             source: lexer.at(),
             scope: u16::MAX,
@@ -3783,11 +4123,9 @@ impl Function {
             stack_pos: u16::MAX,
             uses: 1,
             uses_at_write: 0,
-            incoming_seed: false,
             ref_home: false,
             place_buffer: false,
             target_mentions: 0,
-            incoming_reported: false,
             user_named: false,
             user_appended: false,
             copy_bound: false,
@@ -3799,12 +4137,14 @@ impl Function {
             argument: false,
             defined: false,
             const_binding: false,
+            loop_word: false,
             value_const: false,
             view_elided: false,
             text_view: false,
             lazy_buffer: false,
             deferred_first_bind: false,
             amp_link: false,
+            place_argument_link: false,
             linked_narrow: false,
             store_text_link: false,
             amp_linked_by: u16::MAX,
@@ -3837,6 +4177,7 @@ impl Function {
         let v = self.variables.len() as u16;
         self.variables.push(Variable {
             name: format!("_{prefix}_{v}"),
+            kind: NameKind::Made,
             type_def: type_def.clone(),
             source: (0, 0),
             scope,
@@ -3844,11 +4185,9 @@ impl Function {
             stack_pos: u16::MAX,
             uses: 1,
             uses_at_write: 0,
-            incoming_seed: false,
             ref_home: false,
             place_buffer: false,
             target_mentions: 0,
-            incoming_reported: false,
             user_named: false,
             user_appended: false,
             copy_bound: false,
@@ -3860,12 +4199,14 @@ impl Function {
             argument: false,
             defined: true,
             const_binding: false,
+            loop_word: false,
             value_const: false,
             view_elided: false,
             text_view: false,
             lazy_buffer: false,
             deferred_first_bind: false,
             amp_link: false,
+            place_argument_link: false,
             linked_narrow: false,
             store_text_link: false,
             amp_linked_by: u16::MAX,
@@ -3927,6 +4268,17 @@ impl Function {
     #[must_use]
     pub fn is_owned_join(&self, var_nr: u16) -> bool {
         self.owned_joins.contains(&var_nr)
+    }
+
+    /// Record that a bind took the owned-join `??` temp `tmp`'s store (see `moved_joins`).
+    pub fn set_join_moved(&mut self, tmp: u16) {
+        self.moved_joins.insert(tmp);
+    }
+
+    /// Did a bind take the store of the owned-join `??` temp `var_nr`?
+    #[must_use]
+    pub fn is_join_moved(&self, var_nr: u16) -> bool {
+        self.moved_joins.contains(&var_nr)
     }
 
     /// The other stores `var_nr` — a `??` temp — may deliver; empty for every other local.
@@ -4723,8 +5075,8 @@ impl Function {
         // name → index: the two names now resolve to the swapped slots.
         let na = self.variables[a as usize].name.clone();
         let nb = self.variables[b as usize].name.clone();
-        self.names.insert(na, a);
-        self.names.insert(nb, b);
+        self.rebind_own_name(&na, a);
+        self.rebind_own_name(&nb, b);
         swap_in_bset(&mut self.work_texts, a, b);
         swap_in_bset(&mut self.work_refs, a, b);
         swap_in_bset(&mut self.work_buffer_refs, a, b);
@@ -4828,8 +5180,8 @@ impl Function {
     /// replace a place that OWNS its store, so the store it displaces is released?  A `&`
     /// parameter names its caller's place, which owns.  A local link writes the variable it
     /// names (`B-OutOfLine`), and only an owner's store is its to release: a link whose every
-    /// target borrows — a by-value parameter (`cur = &n` on `n: N`, `@FR-F-ParamRebind`), a
-    /// view (`v = h.next; c = &v`) — leaves the store it showed with its owner.  Every
+    /// target borrows — a view (`v = h.next; c = &v`) — leaves the store it showed with its
+    /// owner.  A by-value parameter is never linked whole (`@FR-B-Ref-Source`).  Every
     /// backend's write-back asks this.
     #[must_use]
     pub fn link_target_owns(&self, var: u16) -> bool {
@@ -4849,12 +5201,6 @@ impl Function {
             })
     }
 
-    /// `@FR-F-ParamRebind` — does a whole write through the link `v` release the store it
-    /// displaces?  Not when the link reaches a plain (by-value) parameter: replacing that
-    /// parameter's value only rebinds the callee's name, and the store it held is the
-    /// caller's, which the caller keeps (`cur = &n; cur = &cur.next` walks `n`).  A `&T`
-    /// parameter (`@FR-F-ParamRef`) or a local behind the link is released as before.  Asked
-    /// by all three writers, so they agree (`@FR-O-NoDiverge`).
     /// The variables `v` LINKS to: a `g = &e` local's type is a `RefVar` whose deps name its
     /// target, and a link to a link follows through.  Empty for a variable that is no link.
     #[must_use]
@@ -4875,20 +5221,13 @@ impl Function {
         out
     }
 
+    /// `@FR-B-Ref-Write` — does a whole write through the link `v` release the store it
+    /// displaces?  Only where the place the link names OWNS the store (`link_target_owns`: a
+    /// view behind the link borrows).  Asked by all three writers, so they agree
+    /// (`@FR-O-NoDiverge`).  A link never reaches a by-value parameter whole
+    /// (`@FR-B-Ref-Source`).
     #[must_use]
     pub fn link_write_releases(&self, v: u16) -> bool {
-        // …and only where the place the link names OWNS the store (`link_target_owns`: a view
-        // behind the link borrows): the two halves of one question, asked by every writer.
-        // A link reaching a plain parameter releases nothing — both halves say so, the first
-        // because such a parameter borrows — and `LOFT_LINK_PARAM_RELEASES=1` brings its
-        // release back whole, the defect `@FR-F-ParamRebind` cured.
-        let reaches_plain_param = self
-            .link_targets(v)
-            .iter()
-            .any(|&t| self.is_argument(t) && !matches!(self.tp(t).base(), Type::RefVar(_)));
-        if reaches_plain_param {
-            return crate::keys::link_param_releases();
-        }
         self.link_target_owns(v)
     }
 
@@ -4928,6 +5267,26 @@ impl Function {
     #[must_use]
     pub fn store_viewers(&self, root: u16) -> HashSet<u16> {
         self.viewers_of(root, true)
+    }
+
+    /// `@FR-R-Rebind`, `@FR-F-ParamValue` — the variables that may read parameter `p`'s record
+    /// when a caller hands that record in as the return buffer: `p`, its store viewers, and a
+    /// shadow of `p` (`__tp_<name>`) with its viewers.  A value-struct shadow is a copy while
+    /// the scope pass runs, but `opt::param_value_copy` drops the copy where no call can write
+    /// a store, and from then on its reads are reads of `p`'s record — of the buffer itself.
+    /// The parser stages these reads (`rebind_safe_literal`) and the scope pass declines a
+    /// site whose literal leaves one unstaged (`rebind_place`): both ask this one set.
+    #[must_use]
+    pub fn param_record_readers(&self, p: u16) -> HashSet<u16> {
+        let mut readers = self.store_viewers(p);
+        readers.insert(p);
+        for v in 0..self.count() {
+            if self.variables[v as usize].promoted_from == p {
+                readers.insert(v);
+                readers.extend(self.store_viewers(v));
+            }
+        }
+        readers
     }
 
     /// [`Self::store_viewers`] for a pass that runs AFTER the scope pass (`(R-Rebind)`): by the
@@ -4997,6 +5356,20 @@ impl Function {
     /// value it holds stays mutable.
     pub fn is_const_binding(&self, var_nr: u16) -> bool {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].const_binding
+    }
+
+    /// `@FR-I-LoopWord` — mark `var_nr` as the local behind a loop word the program read.
+    pub fn mark_loop_word(&mut self, var_nr: u16) {
+        if let Some(var) = self.variables.get_mut(var_nr as usize) {
+            var.loop_word = true;
+        }
+    }
+
+    /// `@FR-I-LoopWord` — is `var_nr` the local behind a loop word (read, never written)?
+    pub fn is_loop_word(&self, var_nr: u16) -> bool {
+        self.variables
+            .get(var_nr as usize)
+            .is_some_and(|v| v.loop_word)
     }
 
     /// Mark `var_nr` value-const (`const` before the TYPE): the value is a
@@ -5192,6 +5565,19 @@ impl Function {
 
     pub fn set_amp_link(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].amp_link = true;
+    }
+
+    /// Record that work-ref `var_nr` carries a place handed to a `&` parameter
+    /// (`Variable::place_argument_link`).
+    pub fn set_place_argument_link(&mut self, var_nr: u16) {
+        self.variables[var_nr as usize].place_argument_link = true;
+    }
+
+    /// Whether work-ref `var_nr` carries a place handed to a `&` parameter: its bind links the
+    /// place and copies nothing (`@FR-B-Ref-Lvalue`).
+    pub fn is_place_argument_link(&self, var_nr: u16) -> bool {
+        (var_nr as usize) < self.variables.len()
+            && self.variables[var_nr as usize].place_argument_link
     }
 
     /// Whether `var_nr` was spelled `&` at a struct-typed projection.  The `&` is
@@ -5442,7 +5828,7 @@ impl Function {
         if (v as usize) >= self.variables.len() {
             return None;
         }
-        let w = self.var(&Self::entry_witness_name(self.name(v)));
+        let w = self.var(VarName::made(&Self::entry_witness_name(self.name(v))));
         (w != u16::MAX).then_some(w)
     }
 
@@ -5502,7 +5888,6 @@ impl Function {
         self.variables[shadow as usize].promoted_from = original;
     }
 
-    #[allow(dead_code)]
     pub fn promoted_from(&self, v: u16) -> u16 {
         self.variables[v as usize].promoted_from
     }
@@ -5517,8 +5902,22 @@ impl Function {
             .collect()
     }
 
-    pub fn remap_name(&mut self, name: &str, new_var: u16) {
-        self.names.insert(name.to_string(), new_var);
+    #[track_caller]
+    pub fn remap_name(&mut self, name: VarName, new_var: u16) {
+        self.bind(name, new_var);
+    }
+
+    /// `@FR-F-ParamValue` — bind parameter `param`'s own name to it again, once
+    /// `opt::param_value_copy` has dropped the shadow the parse remapped it to.
+    pub fn rebind_param_name(&mut self, param: u16) {
+        let text = self.variables[param as usize].name.clone();
+        self.rebind_own_name(&text, param);
+    }
+
+    /// Bind variable `v`'s own name, in its kind's table (C23-R7).
+    fn rebind_own_name(&mut self, text: &str, v: u16) {
+        let kind = self.variables[v as usize].kind;
+        self.bind(VarName::new(text, kind), v);
     }
 
     pub fn rename(&mut self, v: u16, new_name: &str) {
@@ -5527,13 +5926,18 @@ impl Function {
 
     /// Rename variable `v` AND the binding that finds it: the old name then names nothing, so
     /// the next bind of it makes a new variable (`Parser::withdraw_written_text_buffer`).
-    pub fn rename_binding(&mut self, v: u16, new_name: &str) {
+    #[track_caller]
+    pub fn rename_binding(&mut self, v: u16, new_name: VarName) {
         let old = self.variables[v as usize].name.clone();
         if self.names.get(&old) == Some(&v) {
             self.names.remove(&old);
         }
-        self.names.insert(new_name.to_string(), v);
-        self.variables[v as usize].name = new_name.to_string();
+        if self.made_names.get(&old) == Some(&v) {
+            self.made_names.remove(&old);
+        }
+        self.bind(new_name, v);
+        self.variables[v as usize].name = new_name.text.to_string();
+        self.variables[v as usize].kind = new_name.kind;
     }
 
     pub fn mark_used(&mut self, v: u16) {
@@ -5557,111 +5961,19 @@ impl Function {
                 .any(|a| !a.hidden && a.name == name)
     }
 
-    /// A parameter's last write that nothing reads afterwards — see `test_used`.
-    fn unread_last_write(var: &Variable) -> bool {
-        !var.incoming_seed
-            && !var.caller_hidden_buf
-            && !matches!(var.type_def.base(), Type::RefVar(_))
-            && var.write_source != (0, 0)
-            && var.reads() == var.uses_at_write
-            && !var.captured
-            && !var.observed
-    }
-
-    /// @C194 (`@FR-I-Item`) — a loop variable's last write in its iteration that
-    /// nothing read since: the next item rebinds the name, so the write reaches no one, as a
-    /// parameter's last write reaches no one (`unread_last_write`).  Asked when the body ends,
-    /// before the loop restores the write state; a write in a branch was restored already, so
-    /// only one made at the body's own level is pending.  Reported once, on the final pass.
-    pub fn report_unread_loop_write(&self, lexer: &mut Lexer, v: u16) {
-        if v == u16::MAX || (v as usize) >= self.variables.len() {
-            return;
-        }
-        let var = &self.variables[v as usize];
-        // A name never read at all is `never-read`'s, which `test_used` reports.
-        if var.write_source == (0, 0)
-            || var.reads() == 0
-            || var.reads() != var.uses_at_write
-            || var.captured
-            || var.observed
-        {
-            return;
-        }
-        let here = lexer.at();
-        let spelled = self.written_name(v);
-        lexer.to(var.write_source);
-        diagnostic!(
-            lexer,
-            Level::Warning,
-            code = "dead-assignment",
-            "Dead assignment — '{}' is never read after this, and the next item rebinds it: a \
-             whole write to a loop variable gives the name a value of its own and leaves the \
-             collection as it was",
-            spelled,
-        );
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: format!("write the fields, `{spelled}.f = …`, to change the item"),
-            condition: Some("the collection is meant to change".to_string()),
-            edit: None,
-            concept: "loop variable",
-            concept_ref: "@F21",
-        });
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "delete the assignment".to_string(),
-            condition: Some("nothing needs the new value".to_string()),
-            edit: None,
-            concept: "dead-code lint",
-            concept_ref: "@F100",
-        });
-        lexer.to(here);
-    }
-
-    fn report_unread_last_write(lexer: &mut Lexer, var: &Variable, spelled: &str) {
-        lexer.to(var.write_source);
-        diagnostic!(
-            lexer,
-            Level::Warning,
-            code = "dead-assignment",
-            "Dead assignment — '{}' is never read after this, and a parameter's \
-             assignment stays in this function",
-            spelled,
-        );
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: format!("declare the parameter `{spelled}: &…`"),
-            condition: Some("the caller is meant to see the new value".to_string()),
-            edit: None,
-            concept: "reference",
-            concept_ref: "@F21",
-        });
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "delete the assignment".to_string(),
-            condition: Some("nothing needs the new value".to_string()),
-            edit: None,
-            concept: "dead-code lint",
-            concept_ref: "@F100",
-        });
-    }
-
     pub fn test_used(&self, lexer: &mut Lexer, data: &Data, body: &Value, d_nr: u32) {
         for (nr, var) in self.variables.iter().enumerate() {
             // A `#` marks a name the compiler made (`i#index`), except the per-occurrence
             // binding `name#N` — a second `for i`, a pattern's `e` — which is the user's `i`
             // or `e` and is reported under that spelling.
             let spelled = self.written_name(u16::try_from(nr).unwrap_or(u16::MAX));
-            // A `text` parameter's promoted shadow carries the parameter's writes (its first one
-            // made it), so the parameter's last-write report is asked of the shadow, under the
-            // parameter's name; nothing else is (loft#1816).
+            // A `text` parameter's promoted shadow carries the parameter's writes, and a
+            // parameter is never the target of `=` (`@FR-F-ParamNoAssign`): nothing to report.
             if var.promoted_from != u16::MAX {
-                let name = self.lint_name(u16::try_from(nr).unwrap_or(u16::MAX));
-                if Self::declared_parameter(data, d_nr, name) && Self::unread_last_write(var) {
-                    Self::report_unread_last_write(lexer, var, name);
-                }
                 continue;
             }
+            // C23-R12 — a leading `_` is the one meaning that spelling has to a program: "unused
+            // on purpose", on any name it writes.  The compiler's names are spelled so too.
             if var.name.starts_with('_') || spelled.contains('#') {
                 continue;
             }
@@ -5725,27 +6037,12 @@ impl Function {
             {
                 continue;
             }
-            // loft#1816 — a PARAMETER's last assignment that nothing reads afterwards.  A plain
-            // parameter is this function's own local (calls.md F-ParamRebind), so the value
-            // reaches no one: the dead store `track_write` reports between two writes, here
-            // between the last write and the end of the body.  Only a write made at the body's
-            // own level is still pending here — a branch or a loop restores the state it found
-            // (`restore_write_state`), so a write a later iteration may read is never one.  A
-            // promoted return buffer is the caller's place (calls.md F-Ret), never a dead store,
-            // and so is any argument the signature does not declare.
-            if var.argument
-                && Self::declared_parameter(data, d_nr, &var.name)
-                && Self::unread_last_write(var)
-            {
-                Self::report_unread_last_write(lexer, var, spelled);
-            }
             // A method's receiver is exempt: the name `self` is what makes the function a
             // method, so the lint's cures (drop it, name it `_self`) both turn the method into
             // a free function and break every `x.m()` call.  A dispatch default or an
             // interface implementation that answers without its receiver is correct as written.
             if var.reads() == 0
                 && !var.captured
-                && !var.incoming_reported
                 && (!var.argument || spelled != "self")
                 && data.def_nr(spelled) == u32::MAX
             {
@@ -5811,7 +6108,7 @@ impl Function {
     /// `(reads, write_targets)` [`crate::use_analysis::debug_dead_store_dump`] classified.
     pub(crate) fn print_dead_store_accesses(&self, fn_name: &str, acc: &[(u16, u16)]) {
         for (i, var) in self.variables.iter().enumerate() {
-            if var.name.starts_with('_') || var.name.contains('#') || var.argument {
+            if Self::made_var(var) || var.name.contains('#') || var.argument {
                 continue;
             }
             let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
@@ -5922,7 +6219,7 @@ impl Function {
             self.work_kvb,
             self.work_fmt,
         );
-        for name in self.names.keys() {
+        for name in self.names.keys().chain(self.made_names.keys()) {
             if let Some(k) = index(name, "__work_") {
                 text = text.max(k);
             }
@@ -5961,10 +6258,10 @@ impl Function {
     pub fn work_text(&mut self, lexer: &mut Lexer) -> u16 {
         let n = format!("__work_{}", self.work_text + 1);
         self.work_text += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            *nr
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
+            nr
         } else {
-            self.add_variable(&n, &Type::Text(Deps::none()), lexer)
+            self.add_variable(VarName::made(&n), &Type::Text(Deps::none()), lexer)
         };
         self.work_texts.insert(v);
         v
@@ -5987,10 +6284,10 @@ impl Function {
     pub fn work_text_p2(&mut self, lexer: &mut Lexer) -> u16 {
         let n = format!("__work_p2_{}", self.work_text_p2 + 1);
         self.work_text_p2 += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            *nr
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
+            nr
         } else {
-            self.add_variable(&n, &Type::Text(Deps::none()), lexer)
+            self.add_variable(VarName::made(&n), &Type::Text(Deps::none()), lexer)
         };
         self.work_texts.insert(v);
         v
@@ -6019,10 +6316,10 @@ impl Function {
     pub fn caller_text_buf(&mut self, lexer: &mut Lexer) -> u16 {
         let n = format!("__work_c{}", self.work_ctext + 1);
         self.work_ctext += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            *nr
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
+            nr
         } else {
-            self.add_variable(&n, &Type::Text(Deps::none()), lexer)
+            self.add_variable(VarName::made(&n), &Type::Text(Deps::none()), lexer)
         };
         self.work_texts.insert(v);
         v
@@ -6054,7 +6351,7 @@ impl Function {
     }
 
     fn mark_skip_free_by_name(&mut self, n: &str) {
-        let v_nr = self.var(n);
+        let v_nr = self.var(crate::variables::VarName::made(n));
         // A name inside the abandoned range can belong to the return-buffer ARGUMENT
         // that `work_refs` stepped over rather than to a work-ref of this construction.
         // The caller owns that buffer, so its free discipline is not ours to change.
@@ -6092,8 +6389,8 @@ impl Function {
         let v = loop {
             let n = format!("__ref_{}", self.work_ref + 1);
             self.work_ref += 1;
-            let Some(&nr) = self.names.get(&n) else {
-                break self.add_variable(&n, tp, lexer);
+            let Some(nr) = self.find(VarName::made(&n)) else {
+                break self.add_variable(VarName::made(&n), tp, lexer);
             };
             if self.retypes_argument(nr, tp) || self.argument_of_another_site(nr, lexer) {
                 continue;
@@ -6163,8 +6460,8 @@ impl Function {
         let v = loop {
             let n = format!("__ref_p2_{}", self.work_ref_p2 + 1);
             self.work_ref_p2 += 1;
-            let Some(&nr) = self.names.get(&n) else {
-                break self.add_variable(&n, tp, lexer);
+            let Some(nr) = self.find(VarName::made(&n)) else {
+                break self.add_variable(VarName::made(&n), tp, lexer);
             };
             if self.retypes_argument(nr, tp) {
                 continue;
@@ -6173,6 +6470,15 @@ impl Function {
             self.variables[nr as usize].source = lexer.at();
             break nr;
         };
+        // The site claims the per-site flags here, as `work_refs` says for `__ref_N`: the
+        // two passes number this sequence in different orders too (an update's `..base`
+        // types late), so a `skip_free` pass 1 set for the site that held this name — the
+        // outer literal built into the return buffer — would leave a nested literal's own
+        // store unfreed.  The return buffer this sequence re-finds is an argument: its
+        // flags are the caller's and stay.
+        if !self.is_argument(v) {
+            self.variables[v as usize].skip_free = false;
+        }
         self.trace_work_ref(v, tp);
         self.work_refs.insert(v);
         v
@@ -6241,12 +6547,11 @@ impl Function {
         let tp = &tp.without_deps();
         let n = format!("__kvb_{}", self.work_kvb + 1);
         self.work_kvb += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            let nr = *nr;
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
             self.set_type(nr, tp.clone());
             nr
         } else {
-            self.add_variable(&n, tp, lexer)
+            self.add_variable(VarName::made(&n), tp, lexer)
         };
         self.work_refs.insert(v);
         v
@@ -6263,12 +6568,11 @@ impl Function {
     pub fn work_format(&mut self, tp: &Type, lexer: &mut Lexer) -> u16 {
         let n = format!("__fmt_{}", self.work_fmt + 1);
         self.work_fmt += 1;
-        let v = if let Some(nr) = self.names.get(&n) {
-            let nr = *nr;
+        let v = if let Some(nr) = self.find(VarName::made(&n)) {
             self.set_type(nr, tp.clone());
             nr
         } else {
-            self.add_variable(&n, tp, lexer)
+            self.add_variable(VarName::made(&n), tp, lexer)
         };
         self.work_refs.insert(v);
         v
@@ -6278,7 +6582,7 @@ impl Function {
     pub fn work_vec_db(&mut self, tp: &Type, lexer: &mut Lexer) -> u16 {
         let n = format!("__vdb_{}", self.work_vdb + 1);
         self.work_vdb += 1;
-        let v = self.add_variable(&n, tp, lexer);
+        let v = self.add_variable(VarName::made(&n), tp, lexer);
         self.work_refs.insert(v);
         v
     }
@@ -6521,7 +6825,7 @@ impl Function {
     /// named `__lift_N` there, as its other readers recognise it)?  Each evaluation binds it
     /// afresh and its block's exit frees it, so nothing reuses its store past that free.
     pub fn is_lift_temp(&self, v: u16) -> bool {
-        (v as usize) < self.variables.len() && self.name(v).starts_with("__lift_")
+        (v as usize) < self.variables.len() && self.label(v).starts_with("__lift_")
     }
 
     /// Must no ownership-derived free ever be emitted for `v` — in ANY of a free's five
@@ -6569,7 +6873,7 @@ impl Function {
         if !self.is_skip_free(v) {
             return false;
         }
-        let n = self.name(v);
+        let n = self.label(v);
         n.starts_with("_mv_") || n.starts_with("__ncc_")
     }
 
@@ -6662,7 +6966,7 @@ impl Function {
         if !self.is_skip_free(v) || !matches!(self.tp(v).base(), Type::Text(_)) {
             return false;
         }
-        let n = self.name(v);
+        let n = self.label(v);
         n.starts_with("__ncc_") || n.starts_with("__ret_")
     }
 
@@ -6680,13 +6984,14 @@ impl Function {
             return false;
         }
         let n = self.name(v);
-        let w = self.name(witness);
+        let label = self.label(v);
+        let w = self.label(witness);
         w.strip_prefix("__own_") == Some(n)
             // A rebind parameter's release sits under its witness's guard and names the
             // returned store as its own (`v` is freed unless it is what the call hands back).
-            || self.names.contains_key(&format!("__rbw_{n}"))
-            || n.starts_with("__lift_")
-            || n.starts_with("_written_back_")
+            || self.find(VarName::made(&format!("__rbw_{n}"))).is_some()
+            || label.starts_with("__lift_")
+            || label.starts_with("_written_back_")
     }
 
     /// Mark a variable so that `get_free_vars` will not emit `OpFreeRef` for it.
@@ -6757,7 +7062,7 @@ impl Function {
                 (d as usize) < self.variables.len()
                     && self.variables[d as usize].skip_free
                     && self.inline_ref_vars.contains(&d)
-                    && self.variables[d as usize].name.starts_with("__vdb")
+                    && self.label(d).starts_with("__vdb")
             })
     }
 
@@ -6865,11 +7170,32 @@ impl Function {
     #[must_use]
     /// Is `v` one of the compiler's own temporaries?  They are all `_`-prefixed, but a user's
     /// name may be too, so a variable a user identifier names is never one (loft#1834) — read
-    /// as one, `fn f(_b: Box)` lost F-ParamRebind and a `_x` literal reading `_x` read the
-    /// record its re-init had cleared.
+    /// as one, `fn f(_b: Box)` was handled as a temporary and a `_x` literal reading `_x` read the
+    /// record its re-init had cleared.  A value-struct parameter's shadow (`__tp_<n>`,
+    /// `@FR-F-ParamValue`) is not one either: it IS the parameter's value under another name,
+    /// a user's variable to every bind that reads it.
     pub fn is_compiler_generated(&self, v: u16) -> bool {
+        self.label(v).starts_with('_') && !self.is_value_param_shadow(v)
+    }
+
+    /// `@FR-F-ParamValue` (@C198) — is `v` a value-struct parameter's shadow: the local
+    /// seeded with a copy of the parameter, read under the parameter's name
+    /// (`Parser::value_param_seed`)?
+    #[must_use]
+    pub fn is_value_param_shadow(&self, v: u16) -> bool {
+        // (A text or tuple shadow is `__tp_` too, of its own type; a boxed scalar's is `__bx_`.)
         let var = &self.variables[v as usize];
-        var.name.starts_with('_') && !var.user_named
+        var.promoted_from != u16::MAX
+            && var.name.starts_with("__tp_")
+            && matches!(var.type_def.base(), Type::Reference(_, _))
+    }
+
+    /// A hoisted write PLACE (`__place_N`): the address `@FR-E-Asgn-Compound` binds ONCE and
+    /// reads and writes through, or a local's place borrowing its holder.  It names the record
+    /// the write lands in, so it is never a value a bind may copy.
+    #[must_use]
+    pub fn is_place_temp(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && self.label(v).starts_with("__place_")
     }
 
     /// `@FR-T-Record` — does tuple variable `v`'s frame slot OWN its `text` members — each the
@@ -6888,7 +7214,7 @@ impl Function {
             // it owns its text like any tuple local the author named.  Recognised by its
             // NAME, which the IR store carries, not by `promoted_from`, which it does not —
             // a decoded program has to lay the copy out as its parse did.
-            && (!self.is_compiler_generated(v) || self.name(v).starts_with("__tp_"))
+            && (!self.is_compiler_generated(v) || self.label(v).starts_with("__tp_"))
             && matches!(self.tp(v).base(), Type::Tuple(_))
     }
 
@@ -6941,6 +7267,20 @@ impl Function {
         })
     }
 
+    /// `@FR-F-ParamValue` (@C198) — the value-struct parameter `v` is the shadow of: the local
+    /// (`__tp_<name>`) a plain value-struct parameter's uses are renamed to, seeded with a copy
+    /// of the argument at entry.  A question about what the body does with the parameter is
+    /// asked of this local.  `None` for any other variable, a tuple's or a text's shadow included.
+    #[must_use]
+    pub fn param_copy_of(&self, v: u16, data: &Data) -> Option<u16> {
+        let param = self.promoted_from(v);
+        (param != u16::MAX
+            && param < self.count()
+            && self.is_argument(param)
+            && matches!(self.tp(v).base(), Type::Reference(d, _) if data.is_value_struct(*d)))
+        .then_some(param)
+    }
+
     /// `@FR-B-Copy` — does `v` hold a COPY of the place it was bound from?  The parser's verdict
     /// ([`Self::copy_bound`]) or the scope pass's ([`Self::is_materialised`]): under the copy
     /// rule a plain bind the view walk could not prove unobservable is copied there, after the
@@ -6956,6 +7296,12 @@ impl Function {
         if (v as usize) < self.variables.len() {
             self.capture_placeholders.insert(v);
         }
+    }
+
+    /// Is `v` a pass-1 capture placeholder ([`Self::mark_capture_placeholder`])?
+    #[must_use]
+    pub fn is_capture_placeholder(&self, v: u16) -> bool {
+        self.capture_placeholders.contains(&v)
     }
 
     /// Retire the capture placeholders the lambda's pass-2 `code` does not name.  On pass 2 a
@@ -7502,8 +7848,12 @@ mod loop_binding_dep_tests {
         let bare = Type::Reference(7, Deps::none());
         let with_dep = Type::Reference(7, Deps::frame1(3));
 
-        let first = f.loop_variable("wc", &bare, &mut lexer);
-        let again = f.loop_variable("wc", &with_dep, &mut lexer);
+        let first = f.loop_variable(crate::variables::VarName::written("wc"), &bare, &mut lexer);
+        let again = f.loop_variable(
+            crate::variables::VarName::written("wc"),
+            &with_dep,
+            &mut lexer,
+        );
         assert_eq!(first, again, "the same loop must reuse its binding slot");
         assert!(
             f.tp(again).deps_ref().is_some_and(|d| !d.is_empty()),
@@ -7520,8 +7870,12 @@ mod loop_binding_dep_tests {
         let with_dep = Type::Reference(7, Deps::frame1(3));
         let bare = Type::Reference(7, Deps::none());
 
-        let v = f.loop_variable("wc", &with_dep, &mut lexer);
-        let again = f.loop_variable("wc", &bare, &mut lexer);
+        let v = f.loop_variable(
+            crate::variables::VarName::written("wc"),
+            &with_dep,
+            &mut lexer,
+        );
+        let again = f.loop_variable(crate::variables::VarName::written("wc"), &bare, &mut lexer);
         assert_eq!(v, again);
         assert!(
             f.tp(again).deps_ref().is_some_and(|d| !d.is_empty()),
@@ -7548,7 +7902,7 @@ mod loop_binding_dep_tests {
         let mut lexer = Lexer::default();
         let mut f = Function::new("t", "t.loft");
         let one = Type::Vector(Box::new(Type::Float), Deps::frame1(3));
-        let v = f.loop_variable("pick", &one, &mut lexer);
+        let v = f.loop_variable(crate::variables::VarName::written("pick"), &one, &mut lexer);
 
         // The join's union: this value borrows BOTH 3 and 4.
         let both = Type::Vector(Box::new(Type::Float), Deps::frame(vec![3, 4]));
@@ -7571,7 +7925,11 @@ mod loop_binding_dep_tests {
         let mut lexer = Lexer::default();
         let mut f = Function::new("t", "t.loft");
         let with_dep = Type::Vector(Box::new(Type::Float), Deps::frame1(3));
-        let v = f.loop_variable("held", &with_dep, &mut lexer);
+        let v = f.loop_variable(
+            crate::variables::VarName::written("held"),
+            &with_dep,
+            &mut lexer,
+        );
 
         let bare = Type::Vector(Box::new(Type::Float), Deps::none());
         f.change_var_type(v, &bare, &crate::data::Data::new(), &mut lexer);

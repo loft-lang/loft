@@ -1,0 +1,12 @@
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index 40e668a1c4..4f8a03cf3e 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -2534,7 +2534,6 @@ impl ViewWalk<'_> {
+                 }
+                 if places.is_empty() {
+                     self.inherit_linked_view(*v, idx, rhs);
+-                    self.open_const_view(*v, idx);
+                 }
+                 let mut deepest: Option<u8> = None;
+                 let mut index = crate::use_analysis::root_element_index(self.data, rhs);

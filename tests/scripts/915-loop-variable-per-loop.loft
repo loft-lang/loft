@@ -78,7 +78,7 @@ fn c7_three() -> text {
     r
 }
 
-// c8 — text loop twice (the #next companion).
+// c8 — text loop twice (the #after companion).
 fn c8_text() -> text {
     r = "";
     for c in "ab" { r += "{c}"; }

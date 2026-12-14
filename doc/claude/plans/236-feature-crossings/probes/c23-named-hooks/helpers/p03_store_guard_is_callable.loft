@@ -3,5 +3,6 @@
 // @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
 // a compiler-emitted store guard ("not written directly from loft source") is callable.
 // TODAY: ok 1
+// AFTER C23-R6: error: Unknown function protect_store_frees
 struct P { a: integer }
 fn main() { p = P { a: 1 }; protect_store_frees(p); unprotect_store_frees(p); println("ok {p.a}"); }

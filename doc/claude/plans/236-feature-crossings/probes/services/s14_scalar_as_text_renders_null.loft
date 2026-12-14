@@ -1,0 +1,10 @@
+// Under W, the spelling that prints a missing number on purpose: `as text` is the DISPLAY
+// conversion (F-Mode) and renders a null by (F-Render) as the four characters `null`, a
+// present `text` — so the hole holds a `text` and W has nothing to say.
+fn count(k: text) -> integer? { if k == "a" { 3 } else { null } }
+fn main() {
+  n = count("b");
+  x: text = n as text;
+  println("n={n as text} {len(x)} {x == null}");
+}
+// EXPECT: n=null 4 false

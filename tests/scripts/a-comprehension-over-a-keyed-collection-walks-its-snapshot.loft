@@ -35,6 +35,7 @@ fn diagonal() -> spatial<P[x, y]> {
   xs
 }
 
+#test
 fn test_hash() {
   h = four();
   ks = [for e in h { e.k }];
@@ -48,6 +49,7 @@ fn test_hash() {
   assert(len(none) == 0, "empty hash: {len(none)}");
 }
 
+#test
 fn test_hash_nested_and_repeated() {
   h = four();
   // Each outer element counts the inner walk: 4 each.
@@ -59,12 +61,14 @@ fn test_hash_nested_and_repeated() {
   assert(n == 300, "repeated: {n}");
 }
 
+#test
 fn test_hash_field_source() {
   w = Holder { h: four() };
   ks = [for e in w.h { e.k }];
   assert("{ks}" == "[0,1,2,3]", "a field source: {ks}");
 }
 
+#test
 fn test_trie() {
   t: trie<T[k]> = [];
   t += [T { k: "b" }]; t += [T { k: "ab" }]; t += [T { k: "aa" }];
@@ -74,6 +78,7 @@ fn test_trie() {
   assert("{pre}" == "[\"aa\",\"ab\"]", "trie prefix: {pre}");
 }
 
+#test
 fn test_spatial() {
   xs = diagonal();
   all = [for p in xs { p.x }];

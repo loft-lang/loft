@@ -3,16 +3,19 @@ use moros_map::*;
 
 // ── Hex distance ─────────────────────────────────────────────────
 
+#test
 fn test_hex_distance_same() {
   assert(hex_distance(5, 7, 5, 7) == 0, "same hex → 0");
 }
 
+#test
 fn test_hex_distance_adjacent() {
   assert(hex_distance(0, 0, 1, 0) == 1, "adjacent q+1");
   assert(hex_distance(0, 0, 0, 1) == 1, "adjacent r+1");
   assert(hex_distance(0, 0, 1, -1) == 1, "adjacent q+1,r-1 (diagonal)");
 }
 
+#test
 fn test_hex_distance_far() {
   assert(hex_distance(0, 0, 5, 5) == 10, "5,5 → dist 10");
   assert(hex_distance(0, 0, 3, 0) == 3, "straight line q");
@@ -21,6 +24,7 @@ fn test_hex_distance_far() {
 
 // ── Wall direction resolution ────────────────────────────────────
 
+#test
 fn test_wall_dir_local() {
   m = map_empty();
   map_set_wall_dir(m, 3, 3, 0, 0, 10);   // N — local
@@ -32,6 +36,7 @@ fn test_wall_dir_local() {
   assert(h.h_wall_se == 12, "SE wall");
 }
 
+#test
 fn test_wall_dir_neighbour() {
   m = map_empty();
   // S wall (dir 3) → stored on (q, r+1) as wall_n
@@ -52,12 +57,14 @@ fn test_wall_dir_neighbour() {
 
 // ── Slope path ───────────────────────────────────────────────────
 
+#test
 fn test_slope_path_single_hex() {
   m = map_empty();
   slope_path(m, 5, 5, 5, 5, 0, 100, 100);
   assert(map_get_hex(m, 5, 5, 0).h_height == 100, "single hex height");
 }
 
+#test
 fn test_slope_path_straight_line() {
   m = map_empty();
   // Slope from (0,0) height 0 to (4,0) height 8 — 5 hexes, step = 2.
@@ -69,6 +76,7 @@ fn test_slope_path_straight_line() {
   assert(map_get_hex(m, 4, 0, 0).h_height == 8, "end=8");
 }
 
+#test
 fn test_slope_path_along_r() {
   m = map_empty();
   // Straight slope along the r axis.
@@ -79,6 +87,7 @@ fn test_slope_path_along_r() {
   assert(map_get_hex(m, 5, 3, 0).h_height == 9, "r-end=9");
 }
 
+#test
 fn test_slope_path_descending() {
   m = map_empty();
   slope_path(m, 0, 0, 3, 0, 0, 9, 0);
@@ -90,6 +99,7 @@ fn test_slope_path_descending() {
 
 // ── Slope band ───────────────────────────────────────────────────
 
+#test
 fn test_slope_band_width_3() {
   m = map_empty();
   // Band along r axis: (5,0)→(5,2) with width 3, height 0→4.

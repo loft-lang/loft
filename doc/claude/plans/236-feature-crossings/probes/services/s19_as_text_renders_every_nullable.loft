@@ -1,0 +1,17 @@
+// `x as text` on a nullable of every type but text is the DISPLAY conversion (F-Mode): a null
+// renders by (F-Render) as `null` — a character's as nothing — and the result is a present
+// `text`.  On a `text?` the same spelling is refused (s13).
+enum Col { Red, Blue }
+struct P { x: integer }
+fn main() {
+  a: integer? = null;
+  b: float? = null;
+  c: boolean? = null;
+  d: Col? = null;
+  e: P? = null;
+  f: vector<integer>? = null;
+  g: character? = null;
+  r = [a as text, b as text, c as text, d as text, e as text, f as text, g as text];
+  println("{r} {len(g as text)}");
+}
+// EXPECT: ["null","null","null","null","null","null",""] 0

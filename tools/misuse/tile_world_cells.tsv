@@ -1,0 +1,39 @@
+cell	function	rung	answer	report	why
+ctl_set_terrain	set_terrain	ok	2 7	-	the right call
+set_terrain_layer_kind_swapped	set_terrain	5	0 true	-	`set_terrain(a, 3, 1, FLOOR, 0)`: layer and kind the wrong way round set a void cell on layer 1, and the cell meant reads void, as a cell nobody set does
+set_terrain_kind_16	set_terrain	5	0 false	-	kind 16 sets nothing: the cell stays unset, as a cell nobody wrote
+set_terrain_kind_tile_swapped	set_terrain	5	12 2	-	`set_terrain(a, 4, 0, 0, 300, WALL)`: tile 300 given as the kind is kept as kind 12, and the kind as the tile
+set_terrain_null_coordinate	set_terrain	5	0 1	-	a null x (an index past a vector's end) counts a change, and the cell reads void, as a cell nobody set does
+ctl_fill	fill	ok	15	-	the right call: 5 by 3 cells
+fill_corners_reversed	fill	5	0	-	corners the wrong way round set no cell, and the world is as it was
+fill_ranges_not_corners	fill	5	12	-	`fill(f3, 0, 1, 2, 4, 0, FLOOR)` meant as x 0..1 and y 2..4, 6 cells, is read as two corners and sets 12
+ctl_terrain_kind	terrain_kind	ok	true true	-	the right calls: a floor is walked on, a wall stops sight
+terrain_kind_walk_opaque_swapped	terrain_kind	5	true false	-	a wall declared `(true, false)` for `(false, true)` is walked on and seen through, as a floor is
+terrain_kind_past_15	terrain_kind	5	true false	-	kind 19 is declared walkable, and a cell set to 19 reads as kind 3, an undeclared wall
+ctl_thing_kind	thing_kind	ok	2 false true	-	the right calls: a box 2 high blocks its cell, a lamp does not
+thing_kind_blocks_read_as_walk	thing_kind	5	false	-	`thing_kind(k, LAMP, 0, true)` written as `terrain_kind`'s walk flag declares a lamp that blocks its cell, as a box does
+thing_kind_thing_height_swapped	thing_kind	5	1	-	thing and height the wrong way round declare another thing, and the box is 1 high, as any undeclared thing is
+passable_before_kinds	passable	5	false 0	-	a floor set before any kind is declared is a wall and no path crosses it, as a walled-in goal answers; documented
+ctl_place	place	ok	6 2 2 6	-	the right calls: a lamp on a box, 2 high, and the lamp taken
+take_from_empty_cell	take	5	0	-	a cell that holds nothing answers 0, as taking a thing numbered 0 does; documented
+place_thing_zero	place	5	0 1	-	thing 0 is put on the stack, and `top` answers 0, as an empty cell does
+ctl_set_edge	set_edge	ok	4 4 false	-	the right call: the north edge is the south edge of the cell above, and a fence is not crossed
+set_edge_side_kind_swapped	set_edge	5	0 0	-	`set_edge(e, 2, 2, 0, FENCE, NORTH)`: side 4 is taken as EAST and kind 0 takes that edge away, so no north edge is set and the east fence is gone
+crossable_cell_not_step	crossable	5	true	-	`crossable(e, 1, 1, 0, 1, 0)` naming the cell to the north for the step (0, -1) asks the east edge and answers true, as an open edge does, with a fence on the north one
+ctl_set_rise	set_rise	ok	3 3	-	the right call
+set_rise_negative	set_rise	5	15	-	a rise of -1 is kept as 15, the highest
+ctl_set_ceiling	set_ceiling	ok	4	-	the right call
+set_ceiling_past_15	set_ceiling	5	15	-	a ceiling of 20 is kept as 15
+ctl_set_ground	set_ground	ok	1 9 1 [0]	-	the right call: a cell nobody set reads as the ground
+set_ground_kind_16	set_ground	5	0 [0]	-	kind 16 gives layer 0 a ground of kind void: `ground_layers` lists the layer, and `ground` answers VOID, as a layer with no ground does
+ctl_shortest_path	shortest_path	ok	6 4 2	-	the right call: six steps, the goal last
+shortest_path_ranges_not_cells	shortest_path	5	0	-	`shortest_path(r, 0, 4, 0, 2, 0)` meant as x 0..4 and y 0..2 is read as the cells (0, 4) and (0, 2) and answers no path, as a goal that cannot be reached does
+ctl_shades	shades	ok	[0,1,2]	-	the right call: one shade darker a step from the light
+shades_box_reversed	shades	4	[]	-	corners the wrong way round answer no shade at all, and a right box answers one a cell
+ctl_copy_paste	copy	ok	1 0 0 4 2 1	-	the right calls: a stamp of 5 by 3 cells, pasted at (10, 10)
+copy_corner_triples	copy	5	0 0 0 0 0	-	`copy(r, 0, 0, 0, 4, 2, 0)` written as two corners (x, y, z) is read as layers 2..=0 and answers an empty stamp, as a box of unset cells does
+paste_world_stamp_swapped	paste	5	0 2	-	world and stamp the wrong way round: the stamp is written into, and the world is as it was
+paste_into_itself	paste	5	2 2 2	-	a world pasted into itself one cell east reads the cells it has just written: the west wall is smeared over the room and on past it
+ctl_changed_since	changed_since	ok	true	-	the right call
+changed_since_corner_triples	changed_since	5	false	-	`changed_since(c, 0, 0, 0, 4, 2, 0, since)` written as two corners (x, y, z) is read as layers 2..=0 and answers false, as a world nothing changed in does
+changed_since_count_of_another_world	changed_since	5	false	-	a count remembered from a world that counted more answers false with the cell changed; documented

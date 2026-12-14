@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: #c "dgesv_": parameter 5 is `vector<integer>` — 8-byte integer elements — but C parameter 5 is `int *`, striding 4 bytes, so C reads every element after the first from the wrong offset — and where C writes, past the end of the vector. Declare the loft element the way the C header spells it, or `void*` in C if the bytes really are opaque

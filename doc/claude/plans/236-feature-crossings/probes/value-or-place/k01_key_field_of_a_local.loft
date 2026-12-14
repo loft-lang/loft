@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 7).
+// A key field is read only for the whole type: a local that is in no collection is refused too.
+// TODAY: error: Cannot write to key field Unit.name create a record instead
+struct Unit { name: text, hp: integer }
+struct World { units: hash<Unit[name]> }
+fn main() { u = Unit { name: "a", hp: 1 }; u.name = "q"; println("{u.name}"); }

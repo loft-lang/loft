@@ -1,0 +1,60 @@
+// `@FR-H-ClearRelease` — a REUSED buffer of a by-reference vector releases its element records
+// on the clear.  An element type that a keyed collection links (`@C145`: a `hash<K[ck]>` beside
+// a `vector<K>`, or a struct holding one inline) is laid out BY REFERENCE: the buffer's vector
+// is an `array<T>`, a slot list naming one record per element in the buffer's own store.  So
+// the vector owns heap whatever its element holds, and the clear that empties the hidden
+// return buffer before each call must release those records as it releases a heap-owning
+// element's — or every call strands a full set of them in a store that never dies.
+//
+// tests/clear_release.rs runs this shape under a store-heap ceiling with the release on (it
+// passes) and with `LOFT_NO_ARRAY_CLEAR_RELEASE=1` (the plain length reset; it trips the
+// ceiling), so the guard proves the records are released AND that it can still see them.
+//
+// @falsified-at: 0e554dc8ec + this change — the switch keeps the plain length reset for a
+// by-reference vector, which is the defect.
+//   CHANNEL: memory — the store-heap use of the buffer's store, not a value: every call's
+//   records arrive with their values on both trees.
+//   ARMED: the store-heap ceiling `LOFT_MEMORY_LIMIT=64M` (tests/clear_release.rs sets it); a
+//   run without it passes on both trees.
+//   WITNESS: with `LOFT_NO_ARRAY_CLEAR_RELEASE=1` the interpreter stops at "store memory limit
+//   reached — 37.4 MiB in use, limit 64.0 MiB"; the C unit built with
+//   `-DLOFT_NO_ARRAY_CLEAR_RELEASE` peaks at 3.5 / 17.7 / 65 MB for 100 / 1000 / 4000 calls
+//   against a flat 1.8 MB cured.
+//   HOLDS: the assertion (`sink == calls * 2431`) passes on both trees, and no leak or panic
+//   is reported on either: only the store's size moves.
+
+struct K { ck: integer, cx: integer, cy: integer }
+struct In { key: K, w: integer }
+struct F { ks: vector<K>, hk: hash<K[ck]> }
+
+fn collect(f: const F) -> vector<In> {
+  out: vector<In> = [];
+  for b in f.ks {
+    out += [In { key: K { ck: b.ck, cx: b.cx + 1, cy: b.cy * 2 }, w: b.ck + 3 }];
+  }
+  out
+}
+
+// The volume is the ceiling's channel, not a memory tool's: under valgrind or AddressSanitizer
+// the release path is checked access by access.  An UNSET variable answers null, so each test
+// carries its `?? ""`.
+fn under_memory_tool() -> boolean {
+  (env_variable("ASAN_OPTIONS") ?? "") != "" || (env_variable("LD_PRELOAD") ?? "").contains("vgpreload")
+}
+
+#test
+fn test_reused_array_buffer_releases_its_records() {
+  f = F { ks: [], hk: [] };
+  for i in 0..400 {
+    f.hk += [K { ck: i, cx: i * 5, cy: i + 9 }];
+  }
+  calls = if under_memory_tool() { 20 } else { 6000 };
+  sink = 0;
+  for _r in 0..calls {
+    o = collect(f);
+    sink += len(o) + o[399].key.cx + o[7].key.cy + o[0].w;
+  }
+  // Per call: 400 elements, o[399].key.cx = 399 * 5 + 1 = 1996, o[7].key.cy = (7 + 9) * 2 = 32,
+  // o[0].w = 0 + 3 = 3 — 2431 in all.
+  assert(sink == calls * 2431, "every call's records arrive with their values: {sink}");
+}

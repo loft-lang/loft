@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (E-And), (E-Or), (E-Coalesce): the right side runs only when the left has not decided.
+// EXPECT: 1 false true 6 true false 5 9 3
+fn main() { x = 1; t = false && { x = 5; true }; u = true || { x = 6; true }; print("{x} {t} {u} "); t = true and { x = 5; true }; u = false or { x += 1; false }; print("{x} {t} {u} "); n: integer? = null; m: integer? = 3; y = n ?? { x = 5; 9 }; z = m ?? { x = 7; 9 }; println("{x} {y} {z}"); }

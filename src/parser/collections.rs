@@ -7,6 +7,7 @@ use super::{
 };
 use crate::type_schema::StoreTypeOf;
 use crate::variables::Function;
+use crate::variables::VarName;
 
 /// True when `v` (unspanned) is a CAPTURING fn-ref — `Value::FnRef` whose
 /// closure-var slot is set (`!= u16::MAX`).  A bare `return add5;` carries
@@ -980,7 +981,8 @@ impl Parser {
                         "{}#iter_state",
                         iter_base.strip_suffix("#index").unwrap_or(iter_base)
                     );
-                    let state_var = self.create_var(&iter_state_name, &crate::data::I64);
+                    let state_var =
+                        self.create_var(VarName::written(&iter_state_name), &crate::data::I64);
                     self.vars.defined(state_var);
                     // Tell the loop which local its cursor is, so `#remove` reads it instead
                     // of rebuilding the name (loft#1272).
@@ -1673,13 +1675,6 @@ impl Parser {
     /// (`scopes::nested_ref_args`) do not count it.
     pub(crate) const PARAM_INSTALL: &'static str = "param_install";
 
-    /// The name of the block a whole write `p = …` of a `&vector` PARAMETER is held in.  The
-    /// write lowers to a clear and appends, as `p.clear(); p += …` does; but a whole write
-    /// through a plain parameter's hand-off stays in the forwarder (`@FR-F-ParamRebind`)
-    /// while a mutation reaches its caller (`@FR-F-ParamGrow`), so @C188 has to tell the two
-    /// apart (`scopes::param_handoff`).
-    pub(crate) const VECTOR_REPLACE: &'static str = "amp_vector_replace";
-
     /// @C186, `@FR-Col-Assign`, `@FR-B-Ref-Uniform` — the whole write `e = val` through a link to an
     /// element of a keyed collection.  `c[k] = v` reads back as `c[k]` whatever `v`'s own key
     /// says; the link names the element under its key, so the write lands in that record and
@@ -2329,7 +2324,7 @@ impl Parser {
             {
                 return Value::Insert(ops);
             }
-            let write = self.copy_ref(&place, &composed, f_type.base());
+            let write = self.copy_keeping_keys(&place, composed, f_type.base());
             if setup.is_empty() {
                 return write;
             }
@@ -2547,7 +2542,9 @@ impl Parser {
                         }
                         ops.push(self.cl("OpClearKeyed", &[field, tp_val]));
                     }
+                    let displaces = std::mem::replace(&mut self.fn_field_displaces, true);
                     let write = self.set_field(d_nr, f_nr, 0, host, val.clone());
+                    self.fn_field_displaces = displaces;
                     if ops.is_empty() {
                         return write;
                     }
@@ -2799,6 +2796,11 @@ impl Parser {
             if self.assign_target_discounted == *nr {
                 self.assign_target_taken = true;
             }
+            // `@FR-Op-Compound` — through a shared binder the answer is written into the
+            // place, never rebound (`compound_place.rs`).
+            if op != "=" && self.compound_writes_place(*nr, &composed) {
+                return self.compound_into_place(*nr, code);
+            }
             v_set(*nr, code)
         } else {
             if !self.first_pass {
@@ -2856,7 +2858,7 @@ impl Parser {
     /// whose type is a cursor (a generator, or a type with `operator next`) and that no loop
     /// binds as its element (that is `x#break`, the loop's own).  `None` leaves `#break` to the
     /// element spelling.
-    pub(crate) fn break_cursor(&self, name: &str) -> Option<u16> {
+    pub(crate) fn break_cursor(&self, name: crate::variables::VarName) -> Option<u16> {
         let v = self.vars.var(name);
         if v == u16::MAX || self.vars.loop_nr(name).is_some() {
             return None;
@@ -2890,8 +2892,8 @@ impl Parser {
         }
         let flag_name = format!("__brk_{name}");
         // Declared by the parameter's type (`declare_break_flags`): any function may break.
-        let declared =
-            self.vars.var(&flag_name) != u16::MAX && self.vars.tp(cursor).declares_break();
+        let declared = self.vars.var(VarName::made(&flag_name)) != u16::MAX
+            && self.vars.tp(cursor).declares_break();
         if !declared && self.data.def(self.context).pub_visible {
             if !self.first_pass {
                 let cure = self.break_declaration(cursor);
@@ -2915,13 +2917,14 @@ impl Parser {
             return Value::Null;
         }
         let flag_tp = Type::RefVar(Box::new(Type::Boolean));
-        let mut flag = self.vars.var(&flag_name);
+        let mut flag = self.vars.var(VarName::made(&flag_name));
         if flag == u16::MAX && self.first_pass {
             let a =
                 self.data
                     .add_attribute(&mut self.lexer, self.context, &flag_name, flag_tp.clone());
             self.data.definitions[self.context as usize].attributes[a].hidden = true;
-            flag = self.create_var(&flag_name, &flag_tp);
+            self.data.definitions[self.context as usize].attributes[a].name_made = true;
+            flag = self.create_var(VarName::made(&flag_name), &flag_tp);
             if flag != u16::MAX {
                 self.vars.become_argument(flag);
                 self.var_usages(flag, false);
@@ -2976,9 +2979,9 @@ impl Parser {
         // shifts with how many looks came before, and pass 1 makes none where it cannot see
         // the cursor's type yet — two passes then gave one name two types.
         let name = format!("__peek{c}");
-        let mut seen = self.vars.var(&name);
+        let mut seen = self.vars.var(VarName::made(&name));
         if seen == u16::MAX {
-            seen = self.create_var(&name, &seen_tp);
+            seen = self.create_var(VarName::made(&name), &seen_tp);
         } else if self.vars.tp(seen) != &seen_tp {
             self.change_var_type(seen, &seen_tp);
         }
@@ -3081,10 +3084,10 @@ impl Parser {
             self.vars.name(loop_var).to_string()
         };
         let count_var = format!("{base}#count");
-        let count = if self.vars.name_exists(&count_var) {
-            self.vars.var(&count_var)
+        let count = if self.vars.name_exists(VarName::written(&count_var)) {
+            self.vars.var(VarName::written(&count_var))
         } else {
-            self.create_var(&count_var, &self.count_type())
+            self.create_var(VarName::written(&count_var), &self.count_type())
         };
         // loft#794 — register the counter on the loop `name` iterates, which is
         // not necessarily the loop being parsed: `for p { for q { p#count } }`
@@ -3095,15 +3098,47 @@ impl Parser {
             *code = self.cl("OpEqInt", &[Value::Var(count), Value::Int(0)]);
             *t = Type::Boolean;
         } else {
+            self.vars.mark_loop_word(count);
             *code = Value::Var(count);
             *t = self.count_type();
         }
+        // `@FR-I-LoopWord` — `x#first = …` has no local to mark; refused by the same wording.
+        if is_first && self.lexer.peek_token("=") {
+            self.take_loop_word_assignment(code, t, &format!("{name}#first"));
+        }
+    }
+
+    /// `@FR-I-LoopWord` — `x#first = e` and `x#last = e` have no local to write: refuse the
+    /// assignment here and take it, so the one mistake gives one error.
+    fn take_loop_word_assignment(&mut self, code: &mut Value, t: &mut Type, word: &str) {
+        if !self.first_pass {
+            self.refuse_loop_word(word);
+        }
+        self.lexer.has_token("=");
+        let mut dropped = Value::Null;
+        let _ = self.expression(&mut dropped);
+        *code = Value::Null;
+        *t = Type::Void;
+    }
+
+    /// Is the word after `name#` a loop word that `name`, a File, answers as a loop variable?
+    /// `#break` and `#continue` always are; `#index`, `#count`, `#first`, `#last` and `#remove`
+    /// when `name` is the variable of a loop.
+    fn file_loop_word(&self, name: &str) -> bool {
+        if self.lexer.peek_token("break") || self.lexer.peek_token("continue") {
+            return true;
+        }
+        matches!(self.lexer.peek().has, LexItem::Identifier(ref s)
+            if matches!(s.as_str(), "index" | "count" | "first" | "last" | "remove"))
+            && self.vars.loop_nr(VarName::written(name)).is_some()
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn iter_op(&mut self, code: &mut Value, name: &str, t: &mut Type, index_var: u16) {
         // File variables handle their own # operations before iterator operations.
-        if self.is_file_var(index_var) {
+        // `@FR-I-Index` (C23-R11) — a loop word on a File that is the loop's own variable is
+        // the loop's; every other word after a File is the File's own (`#offset`, `#after`, …).
+        if self.is_file_var(index_var) && !self.file_loop_word(name) {
             self.file_op(code, t, index_var);
             return;
         }
@@ -3119,9 +3154,23 @@ impl Parser {
             self.vars.name(index_var).to_string()
         };
         let base = base.as_str();
+        // `@FR-I-Cursor` (C23-R9) — `c#next` steps the cursor `c` holds once: its `operator
+        // next`, a generic's bound's step (as `x#fields` resolves through the bound), or a
+        // generator's built-in step.  The variable's TYPE decides, so a loop variable holding
+        // a cursor steps it too; any other `#next` keeps the refusal below naming `#after`.
+        if index_var != u16::MAX
+            && (self.lexer.peek_token("next")
+                || matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next"))
+            && self.is_cursor(self.vars.tp(index_var))
+        {
+            let tp = self.vars.tp(index_var).clone();
+            *code = Value::Var(index_var);
+            *t = self.place_step(code, &tp);
+            return;
+        }
         // detect #fields for compile-time field iteration.
         if self.lexer.has_keyword("fields") {
-            let var = self.vars.var(name);
+            let var = self.vars.var(VarName::written(name));
             let var_type = if var == u16::MAX {
                 Type::Unknown(0)
             } else {
@@ -3145,7 +3194,7 @@ impl Parser {
             return;
         }
         if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "index")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(VarName::written(name))
         {
             // `@FR-I-Keep` — `it#index` on a CURSOR: the position of the item last taken.
             self.lexer.has_keyword("index");
@@ -3203,10 +3252,10 @@ use #count instead"
                 // An integer in its place, so the expression around it reports nothing more.
                 *code = Value::Int(0);
                 *t = self.count_type();
-            } else if self
-                .positionless_loops
-                .contains(&(self.context, self.vars.var(&format!("{base}#index"))))
-            {
+            } else if self.positionless_loops.contains(&(
+                self.context,
+                self.vars.var(VarName::written(&format!("{base}#index"))),
+            )) {
                 // `x#index` is the position to give to `v[i]` to read the same element; a
                 // generator or a type's own `next()` yields values without one.  Refused here
                 // — the companion variable exists for every loop, so reading it compiled to an
@@ -3221,8 +3270,9 @@ use #count instead"
                 *t = self.count_type();
             } else {
                 let i_name = &format!("{base}#index");
-                if self.vars.name_exists(i_name) {
-                    let v = self.vars.var(i_name);
+                if self.vars.name_exists(VarName::written(i_name)) {
+                    let v = self.vars.var(VarName::written(i_name));
+                    self.vars.mark_loop_word(v);
                     *t = self.vars.tp(v).clone();
                     *code = Value::Var(v);
                 } else {
@@ -3235,11 +3285,29 @@ use #count instead"
                     *t = Type::Unknown(0);
                 }
             }
-        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next")
-            && let Some(cursor) = self.break_cursor(name)
+        } else if self.lexer.peek_token("next")
+            || matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "next")
         {
-            // `@FR-I-Keep`, `@FR-I-Text` — `it#next` on a text cursor (`iterator<character[#index]>`).
+            // `@FR-I-After` — the position after the item last taken is `#after`; `#next` is kept
+            // for the step of a cursor, so a program that still reads it as the position is
+            // refused rather than handed a step.
             self.lexer.has_keyword("next");
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#next` is no longer a position: the byte offset after the item last \
+                     taken is `{name}#after` (`t[{name}#index..{name}#after]`); `#next` is kept for \
+                     the step of a cursor"
+                );
+            }
+            *code = Value::Int(0);
+            *t = self.count_type();
+        } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "after")
+            && let Some(cursor) = self.break_cursor(VarName::written(name))
+        {
+            // `@FR-I-Keep`, `@FR-I-Text` — `it#after` on a text cursor (`iterator<character[#index]>`).
+            self.lexer.has_keyword("after");
             *t = self.count_type();
             match self.vars.tp(cursor).peel_link().base() {
                 Type::Iterator(inner, _, keeps)
@@ -3254,7 +3322,7 @@ use #count instead"
                         diagnostic!(
                             self.lexer,
                             Level::Error,
-                            "`{name}#next` is the byte offset past a text codepoint, and `{tp}` \
+                            "`{name}#after` is the byte offset past a text codepoint, and `{tp}` \
                              is not a text cursor (`iterator<character[#index]>`)"
                         );
                     }
@@ -3266,7 +3334,7 @@ use #count instead"
                         diagnostic!(
                             self.lexer,
                             Level::Error,
-                            "`{name}#next` reads the byte offset past the codepoint `{name}` gave \
+                            "`{name}#after` reads the byte offset past the codepoint `{name}` gave \
                              last, and `{tp}` keeps no position — make it `iterator<character[#index]>`"
                         );
                     }
@@ -3278,14 +3346,16 @@ use #count instead"
                         diagnostic!(
                             self.lexer,
                             Level::Error,
-                            "`{name}#next` is only valid on a text loop variable or text cursor, \
+                            "`{name}#after` is only valid on a text loop variable or text cursor, \
                              not `{tp}`"
                         );
                     }
                     *code = Value::Int(0);
                 }
             }
-        } else if self.lexer.has_keyword("next") {
+        } else if self.lexer.has_keyword("after") {
+            // `@FR-I-Text` — a text loop's `x#after`: the byte offset after the character `x`.
+            // Its local keeps the name `{base}#next` the loop lowerings give it.
             let loop_cur = self.vars.loop_cursor_of_var(index_var);
             let n_name = format!("{base}#next");
             if loop_cur != u16::MAX
@@ -3298,21 +3368,22 @@ use #count instead"
             {
                 *t = self.count_type();
                 *code = self.cl("OpCursorNextPos", &[Value::Var(loop_cur)]);
-            } else if self.vars.name_exists(&n_name) {
-                let v = self.vars.var(&n_name);
+            } else if self.vars.name_exists(VarName::written(&n_name)) {
+                let v = self.vars.var(VarName::written(&n_name));
+                self.vars.mark_loop_word(v);
                 *t = self.vars.tp(v).clone();
                 *code = Value::Var(v);
             } else {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "Incorrect #next variable on {} (only valid in text loops)",
+                    "Incorrect #after variable on {} (only valid in text loops)",
                     name
                 );
                 *t = Type::Unknown(0);
             }
         } else if self.lexer.peek_token("break")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(VarName::written(name))
         {
             // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps.
             self.lexer.has_token("break");
@@ -3336,7 +3407,7 @@ use #count instead"
             // level is a real jump, and the one that used to be handed over (the chain
             // length, from a walk with no not-found answer) underflowed `Scopes::scan`'s
             // `loops.len() - lv - 1` into an internal compiler error.
-            *code = match self.vars.loop_nr(name) {
+            *code = match self.vars.loop_nr(VarName::written(name)) {
                 Some(lv) => Value::Break(lv),
                 None => self.not_a_loop_variable(name, "break"),
             };
@@ -3348,13 +3419,13 @@ use #count instead"
             if !self.in_loop {
                 diagnostic!(self.lexer, Level::Error, "Cannot continue outside a loop");
             }
-            *code = match self.vars.loop_nr(name) {
+            *code = match self.vars.loop_nr(VarName::written(name)) {
                 Some(lv) => Value::Continue(lv),
                 None => self.not_a_loop_variable(name, "continue"),
             };
             *t = Type::Never;
         } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "count")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(VarName::written(name))
         {
             // `@FR-I-Keep` — `g#count` on a CURSOR (not a loop's element): the items taken from
             // it by any holder, kept by a cursor whose type says `#count`.
@@ -3390,7 +3461,7 @@ use #count instead"
                 }
             }
         } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "last")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(VarName::written(name))
         {
             // `@FR-I-Peek` — `c#last` on a CURSOR: nothing follows the items taken so far.
             self.lexer.has_keyword("last");
@@ -3408,6 +3479,10 @@ use #count instead"
             // `@FR-I-Last` — the loop's end test with its position stepped once more,
             // computed where it is read.
             *t = Type::Boolean;
+            if self.lexer.peek_token("=") {
+                self.take_loop_word_assignment(code, t, &format!("{name}#last"));
+                return;
+            }
             match self
                 .loop_lasts
                 .iter()
@@ -3435,7 +3510,7 @@ use #count instead"
                 }
             }
         } else if matches!(self.lexer.peek().has, LexItem::Identifier(ref s) if s == "remove")
-            && let Some(cursor) = self.break_cursor(name)
+            && let Some(cursor) = self.break_cursor(VarName::written(name))
         {
             // `@FR-I-Remove` — `it#remove` on a CURSOR: removes the item `it` gave last.
             self.lexer.has_keyword("remove");
@@ -3570,7 +3645,7 @@ use #count instead"
                 // back to the historical name-based lookup, which those shapes still satisfy.
                 let state_name = if on & 63 >= 1 && on & 63 <= 3 {
                     let state_key = format!("{base}#iter_state");
-                    if self.vars.name_exists(&state_key) {
+                    if self.vars.name_exists(VarName::written(&state_key)) {
                         state_key
                     } else {
                         format!("{base}#index")
@@ -3578,7 +3653,7 @@ use #count instead"
                 } else {
                     format!("{base}#index")
                 };
-                self.vars.var(&state_name)
+                self.vars.var(VarName::written(&state_name))
             } else {
                 recorded
             };
@@ -3666,8 +3741,8 @@ use #count instead"
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #last, #remove, or \
-                 #break"
+                "Unknown loop attribute '{name}#{attr}'; use #index, #count, #first, #last, #after, \
+                 #remove, or #break"
             );
             *t = Type::Unknown(0);
         }
@@ -3758,25 +3833,49 @@ use #count instead"
     /// stands BEFORE the call, so the user function does not run at all; the subject is read
     /// once — a non-repeatable one (a call result) is bound to a local first.  Null is the
     /// handle's store-number sentinel or a `rec` of 0 (`nullref`, `DbRef::or_null`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the hole's list, start text, subject, format, type, call and output state are each read and none follows from another"
+    )]
     fn append_user_text_unless_null(
         &mut self,
         list: &mut Vec<Value>,
         start: &str,
         var: Value,
         format: &Value,
+        subject_tp: &Type,
         mut text_call: Value,
         state: OutputState,
     ) {
         let subject = if Self::is_repeatable_place(&self.data, format) {
             format.clone()
         } else {
-            let tp = self.data.attr_type(
+            // `@FR-O-Borrow-Final`: the holder takes the subject's borrows, as a match
+            // subject's temp does.  `"{v[0]!}"` views `v`'s record; typed by the operator's
+            // parameter alone the holder carried no dep, read as the record's owner and freed
+            // it at the end of the statement, so `v` went on naming a store the next
+            // collection was built in (P5-D7).  A subject that is a fresh store (`"{mk()}"`)
+            // has no borrow to adopt, and its holder still owns it.  Nor does a value struct's
+            // holder borrow: binding one copies it (`@FR-B-Copy`, P5-R1), the holder owns that
+            // copy, and the copy pass roots its source at the subject (`vs_source_temp`).
+            let param = self.data.attr_type(
                 match text_call.unspan() {
                     Value::Call(stub, _) => *stub,
                     _ => unreachable!("try_bound_to_text_call answers a call"),
                 },
                 0,
             );
+            let copies =
+                matches!(param.base(), Type::Reference(d, _) if self.data.is_value_struct(*d));
+            // `LOFT_NO_HOLE_SUBJECT_BORROWS=1` (BOTH_BACKEND_SWITCHES.md): the parameter's type
+            // alone, the holder an owner, as before P5-D7.
+            let tp = if copies
+                || crate::env_once!(std::env::var_os("LOFT_NO_HOLE_SUBJECT_BORROWS").is_some())
+            {
+                param
+            } else {
+                param.with_deps_of(subject_tp)
+            };
             // Named for the hole's site, not by a counter: pass 1 mints no subject for a hole
             // whose type it does not know yet (a struct literal, a call to a function declared
             // lower), so a counter handed the NEXT hole's pass-1 name and type to this one — a
@@ -3899,8 +3998,7 @@ use #count instead"
         // substitutes `Self` with the holder — so require it to name THIS definition.  A
         // struct's genuine `t_<LEN><Type>_to_text` names itself and still routes; a stub
         // belonging to a same-named type variable does not.
-        if !matches!(self.data.attr_type(stub_nr, 0), Type::Reference(r, _) | Type::Enum(r, _, _) if r == d_nr)
-        {
+        if !self.names_own_type(&self.data.attr_type(stub_nr, 0), d_nr) {
             return None;
         }
         // `@FR-Op-Mark` (@PLN182) — `"{x}"` reaches only an `operator to_text`; a plain
@@ -3915,6 +4013,19 @@ use #count instead"
                  `operator`: declare it `operator to_text(self: {t}) -> text`"
             );
             return None;
+        }
+        // `@FR-Op-Back`: a generic struct's `operator to_text<T>(self: Pair<T>)` is a template,
+        // called as its instance for this type, as `a + b` calls one (`operator_instance`).
+        // Before the instance can be made (the first pass) the field dump stands in.
+        if self.data.def_type(stub_nr) == DefType::Generic {
+            let mut types = vec![Type::Reference(d_nr, crate::data::Deps::none())];
+            if self.data.visible_params(stub_nr).len() == 2 {
+                types.push(Type::Text(crate::data::Deps::none()));
+            }
+            match self.operator_instance(stub_nr, "to_text", &types) {
+                Ok(m) if m != u32::MAX => stub_nr = m,
+                _ => return None,
+            }
         }
         // Classify the stub's params by TYPE, not arity.  A `to_text` may or may
         // not carry a user `spec: text` param (@PLN99 Arc B — the value owns its
@@ -4080,6 +4191,29 @@ use #count instead"
         let tp = match tp {
             Type::Optional(inner) => *inner,
             other => other,
+        };
+        // `@FR-Slice-Value`, `@FR-F-Render` — a slice is the fresh vector a bind would make of
+        // it, so it renders as that vector wherever it is written: `"{t[1..]}"` reads as
+        // `a = t[1..]; "{a}"` does, its text elements quoted and a width or `:j` spec applied
+        // to the whole.  Walked as a cursor it rendered each element bare and padded each one.
+        // The materialisation is the one every vector-typed position uses
+        // (`iterator_as_vector`); any other iterator — a format loop `"{for x in v { x }}"`
+        // among them — keeps its own rendering.
+        let slice_vec;
+        let (tp, format) = if let Type::Iterator(elm, ..) = tp.base()
+            && Self::vector_slice_marked(format)
+        {
+            let want = Type::Vector(elm.clone(), crate::data::Deps::none());
+            let mut code = format.clone();
+            match self.iterator_as_vector(&mut code, &tp, &want) {
+                Some(vt) => {
+                    slice_vec = code;
+                    (vt, &slice_vec)
+                }
+                None => (tp, format),
+            }
+        } else {
+            (tp, format)
         };
         self.sandbox_read_whole(&tp, format);
         // `@FR-F-Render` — a tuple has no rendering, and that answer holds wherever the walk
@@ -4392,7 +4526,9 @@ use #count instead"
                 if state.radix >= 0
                     && let Some(text_call) = self.try_bound_to_text_call(d_nr, format, state.spec)
                 {
-                    self.append_user_text_unless_null(list, start, var, format, text_call, state);
+                    self.append_user_text_unless_null(
+                        list, start, var, format, &tp, text_call, state,
+                    );
                 } else if self.data.is_type_var_placeholder(d_nr) {
                     // loft#845 — the same fault P242 fixed for a BOUND type variable, for
                     // an unbounded one, where there is no `to_text` to route through.
@@ -4444,7 +4580,7 @@ use #count instead"
                     && let Some(text_call) =
                         self.try_bound_to_text_call(d_nr, format, state.spec) =>
             {
-                self.append_user_text_unless_null(list, start, var, format, text_call, state);
+                self.append_user_text_unless_null(list, start, var, format, &tp, text_call, state);
             }
             Type::Enum(d_nr, is_ref, _) => {
                 let fmt = format.clone();
@@ -4506,9 +4642,9 @@ use #count instead"
                 self.create_unique("count", &self.count_type())
             } else {
                 let count_name = format!("{}#count", self.vars.name(*var));
-                let c = self.vars.var(&count_name);
+                let c = self.vars.var(VarName::written(&count_name));
                 if c == u16::MAX {
-                    self.create_var(&count_name, &self.count_type())
+                    self.create_var(VarName::written(&count_name), &self.count_type())
                 } else {
                     c
                 }
@@ -4627,7 +4763,7 @@ use #count instead"
     /// first.  That replaces loft#690's diagnostic, which existed because `add_variable`
     /// handed the second loop the FIRST binding.
     pub(crate) fn refuse_loop_shadow(&mut self, id: &str, src_id: &str) {
-        let existing_var = self.vars.var(src_id);
+        let existing_var = self.vars.var(VarName::written(src_id));
         if id != "_"
             && existing_var != u16::MAX
             && self.first_pass
@@ -4696,7 +4832,7 @@ use #count instead"
     /// The spelling [`Self::ended_spelling`] kept, given back after the loop's body.
     pub(crate) fn restore_loop_spelling(&mut self, spelling: Option<(String, u16)>) {
         if let Some((name, prior)) = spelling {
-            self.vars.set_name(&name, prior);
+            self.vars.set_name(VarName::written(&name), prior);
         }
     }
 
@@ -4713,13 +4849,15 @@ use #count instead"
         let var_tp = self.struct_value_loop_type(in_type, &expr, var_tp);
         // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
         let (iter_var, pre_var) = if walks_text(in_type) {
-            let pos_var = self.create_var(&format!("{id}#next"), &self.count_type());
+            let pos_var =
+                self.create_var(VarName::written(&format!("{id}#next")), &self.count_type());
             self.vars.defined(pos_var);
-            let index_var = self.create_var(&format!("{id}#index"), &self.count_type());
+            let index_var =
+                self.create_var(VarName::written(&format!("{id}#index")), &self.count_type());
             self.vars.defined(index_var);
             (pos_var, Some(index_var))
         } else {
-            let iv = self.create_var(&format!("{id}#index"), &self.count_type());
+            let iv = self.create_var(VarName::written(&format!("{id}#index")), &self.count_type());
             self.vars.defined(iv);
             (iv, None)
         };
@@ -4740,7 +4878,7 @@ use #count instead"
         // The name stays bound to this slot for the body (the caller rebinds it around
         // `parse_block` and restores the outer one after), because `_` IS readable —
         // `for _ in 0..4 { r = r + _ }` is pinned in `anon-loop-counters.loft`.
-        let prior = self.vars.var(src_id);
+        let prior = self.vars.var(VarName::written(src_id));
         let for_var = if id == "_" {
             self.create_unique("_", &var_tp)
         } else {
@@ -4752,7 +4890,7 @@ use #count instead"
         // variables were split per loop (loft#915) — unless the spelling named an ended
         // binding before it, which the loop gives back after its body (`ended_spelling`).
         if id != src_id {
-            self.vars.set_name(src_id, for_var);
+            self.vars.set_name(VarName::written(src_id), for_var);
         }
         self.vars.defined(for_var);
         // loft#1585 — a loop over a COLLECTION of generator handles binds each element's
@@ -4881,7 +5019,7 @@ use #count instead"
         let ivar = if id == "_" {
             self.create_unique("index", &self.count_type())
         } else {
-            self.create_var(&format!("{id}#index"), &self.count_type())
+            self.create_var(VarName::written(&format!("{id}#index")), &self.count_type())
         };
         self.vars.defined(ivar);
         prelude.push(v_set(ivar, Value::Int(-1)));
@@ -5173,7 +5311,7 @@ use #count instead"
                             self.create_loop_var(&id, &bind_tp)
                         };
                         if id != *name {
-                            self.vars.set_name(name, var);
+                            self.vars.set_name(VarName::written(name), var);
                         }
                         // A later `for a` over the same name is a sequential loop, not
                         // a shadow of a local (the guard asks `was_loop_var`).
@@ -5365,6 +5503,9 @@ use #count instead"
     // @F28 — for-in loops (ranges, loop attributes, filtered, rev())
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_for(&mut self, code: &mut Value) {
+        let round = self.loop_round.take();
+        // The loop's keyword, where its marker is kept (`expression_inner`).
+        let for_pos = self.loop_keyword_pos.take().unwrap_or(*self.lexer.pos());
         // P235: tuple destructure — `for (a, b, ...) in items { ... }`.
         // Parse the parenthesised name list now; later (after the iter
         // type is known) we synthesize a temp loop var and prepend
@@ -5387,7 +5528,7 @@ use #count instead"
         // later as proper variables and prepended to the body.
         let id_opt: Option<String> = if destructure_names.is_some() {
             let pos = self.lexer.peek().position;
-            Some(format!("__destructure_t_{}_{}", pos.line, pos.pos))
+            Some(self.vars.destructure_label(pos.line, pos.pos))
         } else {
             self.lexer.has_identifier()
         };
@@ -5435,7 +5576,10 @@ use #count instead"
             let block_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
             self.last_range_from = None;
             self.last_range_till = None;
+            self.last_range_open = None;
+            let in_from = *self.lexer.peek_pos();
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            let in_spelling = self.lexer.text_between(&in_from, self.lexer.peek_pos());
             // `@FR-I-Break` — the loop over a VARIABLE records it as its cursor here, on
             // both passes and for every source kind, so `c#break` in the body names this loop.
             if let Value::Var(v) = *expr.unspan() {
@@ -5451,7 +5595,43 @@ use #count instead"
             {
                 in_type = inner.base().clone();
             }
+            let place = Self::loop_element_place(&src_id, in_spelling.as_deref(), &in_type);
+            self.vars.set_loop_element_place(place);
             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
+            // `@FR-F-Ends` — a collection walk, kept for the body: whether it ends depends on
+            // what the body adds to what it walks.
+            let mut collection_walk = None;
+            // `@FR-F-Ends` — a `for` with no end of its own: an open range, a program's own
+            // iterator, a generator.  It says what ends it (and the census counts it).
+            if !self.first_pass && !self.default {
+                // A range is typed as an iterator too: only a call of the program's own
+                // generator is one.
+                let own_call = matches!(expr.unspan(), Value::Call(d, _)
+                    if !self.data.def(*d).is_stdlib());
+                let kind = match (in_type.base(), self.last_range_open) {
+                    (Type::Iterator(..), _) if own_call => Some("for-generator"),
+                    (_, Some(open)) => open.then_some("for-open-range"),
+                    // A program's own iterator is a type with an `operator next` (`@FR-Op-Mark`);
+                    // a collection whose element is a program's record (a keyed slice) is not.
+                    (Type::Reference(d, _) | Type::Enum(d, _, _), None)
+                        if !self.data.def(*d).is_stdlib()
+                            && self.data.find_fn(
+                                u16::MAX,
+                                &crate::data::Data::op_key("next"),
+                                in_type.base(),
+                            ) != u32::MAX =>
+                    {
+                        Some("for-iterator")
+                    }
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    self.check_loop_end(kind, &for_pos);
+                } else {
+                    collection_walk =
+                        self.classify_ending_for(&expr, &in_type, self.last_range_open, &for_pos);
+                }
+            }
             let iterable_fact = std::mem::take(&mut self.operand_fact);
             self.expected = block_expected;
             self.in_control_head = outer_head;
@@ -5563,6 +5743,10 @@ use #count instead"
                 && kw == "par"
             {
                 self.lexer.has_identifier(); // consume "par"
+                // `@FR-F-Ends` — a `par` loop splits what it walks and ends of its own.
+                if let Some((_, _, true)) = collection_walk.take() {
+                    self.warn_stale_loop_mark_at(&for_pos, "a `par` loop");
+                }
                 // Keyed collections (`sorted`/`hash`/`index`/`radix`/`trie`), ranges,
                 // `iterator<T>`, and `text` have no flat vector for the par dispatcher to
                 // partition; materialise them via `materialise_iter_for_par` (which reuses the
@@ -5629,7 +5813,7 @@ use #count instead"
             // the outer one again afterwards, so a later `_ = call()` keeps its own
             // slot instead of retyping the loop's.
             let outer_discard: Option<u16> = if id == "_" && for_var != u16::MAX {
-                self.vars.set_name("_", for_var)
+                self.vars.set_name(VarName::written("_"), for_var)
             } else {
                 None
             };
@@ -5864,22 +6048,28 @@ use #count instead"
             self.vars.clear_write_state();
             let spelling = self.loop_spelling.take();
             let facts = self.assume_range(&range_bounds, for_var);
+            let errors_before_body = self.lexer.diagnostics().error_count();
             self.parse_block("for", &mut block, &Type::Void);
+            // `@FR-F-Ends` — a body that is refused is not the program that would run: its walk
+            // gets no verdict (the refusal names the cure).
+            if let Some(walk) = collection_walk.take()
+                && self.lexer.diagnostics().error_count() == errors_before_body
+            {
+                self.check_collection_walk(walk, &block, &for_pos);
+            }
+            Self::add_loop_round(&mut block, round);
             self.loop_lasts.pop();
             self.forget_facts(facts);
             if id == "_"
                 && let Some(prev) = outer_discard
             {
-                self.vars.set_name("_", prev);
+                self.vars.set_name(VarName::written("_"), prev);
             }
             self.restore_loop_spelling(spelling);
             // P235 step 3: prepend the destructure Set ops so each
             // iteration unpacks the loop var into the user-named binders
             // before the user's body runs.
             Self::prepend_destructure(&mut block, destructure_setup, &Type::Void);
-            if !self.first_pass {
-                self.vars.report_unread_loop_write(&mut self.lexer, for_var);
-            }
             self.vars.restore_write_state(&loop_write_state);
             let count = self.vars.loop_counter();
             let existing_step = self.vars.loop_step_var(loop_nr);
@@ -6120,9 +6310,11 @@ use #count instead"
         // reads its store at the wrong stride → silent garbage.  A loop-keyed name
         // is unique per loop and identical across both passes, so no collision.
         let mk = |p: &mut Self, name: &str, tp: &Type| -> u16 {
-            let v = p
-                .vars
-                .add_variable(&format!("_par_{name}_l{loop_nr}"), tp, &mut p.lexer);
+            let v = p.vars.add_variable(
+                VarName::made(&format!("_par_{name}_l{loop_nr}")),
+                tp,
+                &mut p.lexer,
+            );
             p.vars.defined(v);
             v
         };
@@ -6288,7 +6480,7 @@ use #count instead"
         }
         let real_params: Vec<usize> = (0..self.data.attributes(work_d_nr))
             .filter(|&a| {
-                !self.data.attr_name(work_d_nr, a).starts_with("__")
+                !self.data.attr_label(work_d_nr, a).starts_with("__")
                     && !self.data.def(work_d_nr).attributes()[a].hidden
             })
             .collect();
@@ -6376,7 +6568,7 @@ use #count instead"
         );
         let wrapper_d_nr = self
             .data
-            .add_def(&wrapper_name, &wrapper_pos, DefType::Function);
+            .add_made_def(&wrapper_name, &wrapper_pos, DefType::Function);
         let _ = self
             .data
             .add_attribute(&mut self.lexer, wrapper_d_nr, "t", tuple_tp.clone());
@@ -6384,7 +6576,7 @@ use #count instead"
 
         // Build wrapper variable table
         let mut wrapper_vars = Function::new(&wrapper_name, wrapper_file.as_str());
-        let t_var = wrapper_vars.add_variable("t", tuple_tp, &mut self.lexer);
+        let t_var = wrapper_vars.add_variable(VarName::written("t"), tuple_tp, &mut self.lexer);
         wrapper_vars.become_argument(t_var);
         wrapper_vars.defined(t_var);
 
@@ -6479,7 +6671,11 @@ use #count instead"
                     &ex_name,
                     w_param_tp.clone(),
                 );
-                let ex_var = wrapper_vars.add_variable(&ex_name, &w_param_tp, &mut self.lexer);
+                let ex_var = wrapper_vars.add_variable(
+                    VarName::written(&ex_name),
+                    &w_param_tp,
+                    &mut self.lexer,
+                );
                 wrapper_vars.become_argument(ex_var);
                 wrapper_vars.defined(ex_var);
                 wrapper_call_args.push(Value::Var(ex_var));
@@ -6499,7 +6695,7 @@ use #count instead"
         for attr_i in 0..work_attrs {
             let pname = self.data.attr_name(work_d_nr, attr_i);
             let src_hidden = self.data.def(work_d_nr).attributes()[attr_i].hidden;
-            if !src_hidden && !pname.starts_with("__") {
+            if !src_hidden && !self.data.attr_label(work_d_nr, attr_i).starts_with("__") {
                 continue;
             }
             let ptype = self.data.def(work_d_nr).attributes()[attr_i]
@@ -6510,8 +6706,17 @@ use #count instead"
                 .add_attribute(&mut self.lexer, wrapper_d_nr, &pname, ptype.clone());
             if src_hidden {
                 self.data.definitions[wrapper_d_nr as usize].attributes[a].hidden = true;
+                self.data.definitions[wrapper_d_nr as usize].attributes[a].name_made =
+                    self.data.def(work_d_nr).attributes()[attr_i].name_made;
             }
-            let pvar = wrapper_vars.add_variable(&pname, &ptype, &mut self.lexer);
+            let pvar = wrapper_vars.add_variable(
+                crate::variables::VarName::new(
+                    &pname,
+                    self.data.def(work_d_nr).attributes[attr_i].name_kind(),
+                ),
+                &ptype,
+                &mut self.lexer,
+            );
             wrapper_vars.become_argument(pvar);
             wrapper_vars.defined(pvar);
             wrapper_call_args.push(Value::Var(pvar));
@@ -6525,7 +6730,7 @@ use #count instead"
         };
         let body = v_block(ops, ret_type.clone(), "destructure_wrapper");
         self.data.definitions[wrapper_d_nr as usize].code = body;
-        self.data.definitions[wrapper_d_nr as usize].variables = wrapper_vars;
+        self.data.set_body(wrapper_d_nr, wrapper_vars);
         self.data.def_used(wrapper_d_nr);
 
         (wrapper_d_nr, ret_type, extra_vals, extra_types)
@@ -6632,7 +6837,8 @@ use #count instead"
         // The body reads the name the program wrote; point it at this loop's binding
         // and leave it there, the same as the sequential form (loft#915).
         if elem_var != src_elem_var {
-            self.vars.set_name(src_elem_var, elem_var_nr);
+            self.vars
+                .set_name(VarName::written(src_elem_var), elem_var_nr);
         }
         self.vars.defined(elem_var_nr);
         if matches!(elem_tp, Type::Integer(_)) {
@@ -6683,7 +6889,7 @@ use #count instead"
                                     self.create_loop_var(&id, &elem_types[i])
                                 };
                                 if id != *name {
-                                    self.vars.set_name(name, var);
+                                    self.vars.set_name(VarName::written(name), var);
                                 }
                                 self.vars.served_as_loop_var(var);
                                 self.pending_loop_binders.push(var);
@@ -6746,7 +6952,9 @@ use #count instead"
                     && !matches!(val.unspan(), Value::Var(_))
                 {
                     let ex_name = format!("_par_ex{loop_nr}_{j}");
-                    let ex_var = self.vars.add_variable(&ex_name, tp, &mut self.lexer);
+                    let ex_var =
+                        self.vars
+                            .add_variable(VarName::made(&ex_name), tp, &mut self.lexer);
                     self.vars.defined(ex_var);
                     let rhs = std::mem::replace(val, Value::Var(ex_var));
                     let set_ex = v_set(ex_var, rhs);
@@ -7000,11 +7208,13 @@ use #count instead"
         // `add_fn` mangles to `n_<name>`, so the lookup has to spell the MANGLED name —
         // asking for the source name found nothing on the second pass and minted a
         // `#dup`, which the H5 cross-pass guard reports as a real divergence.
-        let existing = self.data.def_nr(PAR_MARKER_FN);
+        let existing = self.data.made_nr(PAR_MARKER_FN);
         if existing != u32::MAX {
             return existing;
         }
-        let d_nr = self.data.add_fn(&mut self.lexer, "__par_template", &[]);
+        let d_nr = self
+            .data
+            .add_made_fn(&mut self.lexer, "__par_template", &[]);
         if d_nr != u32::MAX {
             // VOID, so the emitted stub is valid Rust.  It is never called: every
             // monomorph replaces the marker before anything reads the body again, and a
@@ -7258,7 +7468,10 @@ use #count instead"
         };
 
         // Create index variable (b#index).
-        let idx_var = self.create_var(&format!("{result_name}#index"), &self.count_type());
+        let idx_var = self.create_var(
+            VarName::written(&format!("{result_name}#index")),
+            &self.count_type(),
+        );
         self.vars.defined(idx_var);
         self.vars.in_use(idx_var, true);
 
@@ -7326,14 +7539,14 @@ use #count instead"
         let b_type = self.par_result_borrows(b_type, elem_var, &extra_args);
         let b_var = self
             .vars
-            .add_variable(&b_var_name, &b_type, &mut self.lexer);
+            .add_variable(VarName::made(&b_var_name), &b_type, &mut self.lexer);
         // `@FR-O-Borrow-Final`: the entry pass 1 made keeps pass 1's type; the borrow is this
         // pass's, at the same shape.
         if self.vars.tp(b_var).without_deps() == b_type.without_deps() {
             self.vars.set_type(b_var, b_type.clone());
         }
         self.vars.defined(b_var);
-        let prior_name_target = self.vars.set_name(result_name, b_var);
+        let prior_name_target = self.vars.set_name(VarName::written(result_name), b_var);
         if matches!(b_type, Type::Integer(_) | Type::Unknown(_)) {
             self.vars.in_use(b_var, true);
         }
@@ -7371,9 +7584,9 @@ use #count instead"
         // Restore prior `result_name` alias (or remove ours if none).
         match prior_name_target {
             Some(nr) => {
-                self.vars.set_name(result_name, nr);
+                self.vars.set_name(VarName::written(result_name), nr);
             }
-            None => self.vars.remove_name(result_name),
+            None => self.vars.remove_name(VarName::written(result_name)),
         }
 
         // loft#1040 — the route cannot be picked here when the types it is picked FROM are
@@ -8729,7 +8942,7 @@ use #count instead"
         let loop_var = self.create_loop_var(loop_var_name, &field_type);
         self.vars.served_as_loop_var(loop_var);
         if loop_var_name != src_var_name {
-            self.vars.set_name(src_var_name, loop_var);
+            self.vars.set_name(VarName::written(src_var_name), loop_var);
         }
         self.vars.defined(loop_var);
 
@@ -8818,7 +9031,7 @@ use #count instead"
                     // across the unroll.  An interpolation `__work` buffer is freed
                     // per-statement WITHIN its arm already — remapping it splits the
                     // var away from that free and re-introduces a leak.
-                    && self.vars.name(v).starts_with("_mv_")
+                    && self.vars.label(v).starts_with("_mv_")
             })
             .collect();
 
@@ -8828,7 +9041,9 @@ use #count instead"
         // with no scalar payload is skipped below and not counted), one set per block.
         let count_var = {
             let name = format!("{}#count", self.vars.name(loop_var));
-            self.vars.name_exists(&name).then(|| self.vars.var(&name))
+            self.vars
+                .name_exists(VarName::written(&name))
+                .then(|| self.vars.var(VarName::written(&name)))
         };
         let mut ordinal = 0;
 
@@ -9972,8 +10187,8 @@ impl Parser {
             return Err("a filtered loop knows its last match only by testing the rest");
         }
         if matches!(in_type.base(), Type::Text(_)) {
-            let next_var = self.vars.var(&format!("{id}#next"));
-            let index_var = self.vars.var(&format!("{id}#index"));
+            let next_var = self.vars.var(VarName::written(&format!("{id}#next")));
+            let index_var = self.vars.var(VarName::written(&format!("{id}#index")));
             return match text {
                 Some(t) if next_var != u16::MAX => {
                     // `c#next` is a BYTE offset: the end is the slice's end or the text's size.
@@ -10081,7 +10296,7 @@ impl Parser {
             // loop that never asks makes nothing, on either pass (`iter_op`).
             // A loop's own hidden binding of a generator it walks is no variable the program
             // can declare.
-            let cursor = cursor.filter(|c| !self.vars.name(*c).starts_with("__"));
+            let cursor = cursor.filter(|c| !self.vars.label(*c).starts_with("__"));
             return match cursor {
                 Some(c)
                     if self
@@ -10357,7 +10572,10 @@ impl Parser {
             // Named by the walk's place in the source: two loops of one name may walk keys of
             // different types, a nested one shares the name, and both passes must agree.
             let at = *self.lexer.pos();
-            let v = self.create_var(&format!("{base}#at{i}@{}:{}", at.line, at.pos), &tp);
+            let v = self.create_var(
+                VarName::made(&format!("{base}#at{i}@{}:{}", at.line, at.pos)),
+                &tp,
+            );
             self.vars.defined(v);
             let init = self.null_value(&tp);
             setup.push(v_set(v, init));
@@ -10579,7 +10797,7 @@ impl Parser {
             let tp = self.vars.tp(for_var).clone();
             let at = *self.lexer.pos();
             let name = format!("__cur_{}#@{}:{}", self.vars.name(for_var), at.line, at.pos);
-            let step = self.create_var(&name, &tp);
+            let step = self.create_var(VarName::made(&name), &tp);
             self.vars.defined(step);
             self.vars.set_skip_free(step);
             self.vars.served_as_loop_var(step);
@@ -10777,7 +10995,10 @@ impl Parser {
             }
             let tp = self.data.attr_type(el, f_nr).clone();
             let at = *self.lexer.pos();
-            let v = self.create_var(&format!("{base}#end{i}@{}:{}", at.line, at.pos), &tp);
+            let v = self.create_var(
+                VarName::made(&format!("{base}#end{i}@{}:{}", at.line, at.pos)),
+                &tp,
+            );
             self.vars.defined(v);
             setup.push(v_set(
                 v,

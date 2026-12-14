@@ -124,6 +124,7 @@ fn comp_both(a: const vector<integer>, b: &vector<integer>) -> vector<integer> {
   [for x in a { if n < 3 { b += [x]; } n += 1; x }]
 }
 
+#test
 fn test_walks_that_count() {
   v = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   assert(sum_walk(v) == 55, "sum {sum_walk(v)}");
@@ -139,6 +140,7 @@ fn test_walks_that_count() {
   assert("{comp_walk([1, 2, 3, 4, 5, 6])}" == "[6,12,18]", "comprehension {comp_walk([1, 2, 3, 4, 5, 6])}");
 }
 
+#test
 fn test_walks_that_must_keep_reading_the_length() {
   assert(remove_walk() == 93, "remove {remove_walk()}");
   assert(handed_on([1, 2, 3]) == 18, "handed on {handed_on([1, 2, 3])}");

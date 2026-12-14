@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (F-ParamHeap): the same operands as arguments; the parameter shares the store and sees the later write.
+// EXPECT: [900,2,3]/1 [9,9]/1
+fn wve(v: &vector<integer>) -> integer { v[0] = 900; 1 }
+fn wvr(v: &vector<integer>) -> integer { v = [9, 9]; 1 }
+fn see(r: vector<integer>, w: integer) -> text { "{r}/{w}" }
+fn main() { v = [1, 2, 3]; a = see(v, wve(v)); v = [1, 2, 3]; b = see(v, wvr(v)); println("{a} {b}"); }

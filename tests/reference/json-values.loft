@@ -9,6 +9,7 @@ struct Score { value: integer }
 
 fn handle(v: JsonValue) { }
 
+#test
 fn test_a_document_is_walked_by_name_and_every_miss_is_jnull() {
   kind = "";
   v = json_parse(`{{"users":[{{"name":"Alice"}}]}}`);
@@ -25,6 +26,7 @@ fn test_a_document_is_walked_by_name_and_every_miss_is_jnull() {
   assert(kind == "object with 1 field", "the top level is an object, and the arm bound its fields");
 }
 
+#test
 fn test_a_reply_is_built_from_fields() {
   reply = json_object([
     JsonField { name: "ok",    value: json_bool(true) },
@@ -42,11 +44,13 @@ fn echo(request_body: text) -> text {
   return response.to_json_pretty();
 }
 
+#test
 fn test_a_field_is_carried_from_one_document_into_another() {
   out = echo(`{{"payload":7}}`);
   assert(out.contains("\"echo\": 7") or out.contains("\"echo\":7"), "the payload came through: {out}");
 }
 
+#test
 fn test_a_struct_parses_itself_and_reports_its_own_errors() {
   user = User.parse(`{{"id":42,"name":"Alice"}}`);
   scores = vector<Score>.parse(`[{{"value":10}},{{"value":20}}]`);

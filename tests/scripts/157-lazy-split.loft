@@ -269,6 +269,7 @@ fn pieces(src: text) -> iterator<text> { for p in src.split(',') { yield p; } }
 fn s18() {
   out = "";
   n = 0;
+  #ends "pieces yields once per piece of a split of a four-piece text"
   for p in pieces("a,bb,,c") { out += "{p}."; n += 1; }
   assert(out == "a.bb..c." && n == 4, "s18 {out} {n}");
   println("s18 {out} {n}");

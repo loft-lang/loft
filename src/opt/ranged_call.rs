@@ -108,7 +108,7 @@ pub fn param_seeds(data: &Data, d: u32) -> Ranges {
     let vars = def.variables();
     let mut seeds = Ranges::default();
     for at in def.attributes() {
-        let v = vars.var(&at.name);
+        let v = vars.var(at.var_name());
         if v != u16::MAX && is_integer(vars.tp(v)) && !at.hidden {
             seeds.vars.insert(v, (-L, L));
         }
@@ -437,8 +437,8 @@ fn variable_leaves(data: &Data, facts: &GuardFacts, block: &Value) -> Vec<u16> {
     let mut bounds: Vec<&Value> = Vec::new();
     block.walk(&mut |n| {
         if let Value::Set(t, e) = n
-            && (vars.name(*t).starts_with("_range_start")
-                || vars.name(*t).starts_with("_range_end"))
+            && (vars.label(*t).starts_with("_range_start")
+                || vars.label(*t).starts_with("_range_end"))
         {
             bounds.push(e);
         }

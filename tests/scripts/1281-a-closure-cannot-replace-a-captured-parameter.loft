@@ -67,6 +67,7 @@ fn scalar_rebind(n: integer) -> integer {
 // the caller is the whole purpose of the annotation.
 fn amp_grow(v: &vector<integer>) { g = fn() { v += [9]; }; g(); }
 
+#test
 fn test_a_mutation_through_a_capture_reaches_the_caller() {
   a: vector<integer> = [];
   a += [1];
@@ -91,6 +92,7 @@ fn test_a_mutation_through_a_capture_reaches_the_caller() {
   assert(s.n == 9, "a field write through a capture reaches the caller: {s.n}");
 }
 
+#test
 fn test_the_shapes_the_refusal_must_not_reach() {
   assert(local_rebind() == 2, "a captured LOCAL may be rebound: {local_rebind()}");
   assert(scalar_rebind(1) == 7, "a captured scalar PARAMETER may be rebound: {scalar_rebind(1)}");

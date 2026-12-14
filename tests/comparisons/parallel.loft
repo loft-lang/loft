@@ -50,6 +50,7 @@ for item in records par(s=score(item), 4) {
 assert(total == 12, "2 + 4 + 6, in order");
 fn square(v: integer) -> integer { v * v }
 
+#test
 fn test_par_computes_the_same_values_as_a_serial_loop() {
   src: vector<integer> = [1, 2, 3, 4, 5, 6, 7, 8];
   serial: vector<integer> = [];
@@ -64,6 +65,7 @@ fn test_par_computes_the_same_values_as_a_serial_loop() {
   assert(same, "same values, IN ORDER — `par` is a loop, not a bag");
 }
 
+#test
 fn test_the_body_sees_the_element_and_its_result_together() {
   src: vector<integer> = [1, 2, 3];
   pairs: vector<integer> = [];
@@ -76,6 +78,7 @@ fn test_the_body_sees_the_element_and_its_result_together() {
 struct ScaleCfg { mult: integer, bias: integer }
 fn scaled_score(r: const Score, cfg: ScaleCfg) -> integer { r.value * cfg.mult + cfg.bias }
 
+#test
 fn test_par_worker_reads_struct_context_argument() {
   pts = [Score { value: 1 }, Score { value: 2 }, Score { value: 3 }];
   cfg = ScaleCfg { mult: 10, bias: 1 };

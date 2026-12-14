@@ -18,6 +18,7 @@ fn p181_first_inner(c: P181Container) -> P181Inner {
   c.items[0]
 }
 
+#test
 fn test_p181_inline_field_access_format_string() {
   h = P181Holder {
     c: P181Container { items: [P181Inner { n: 1 }] },

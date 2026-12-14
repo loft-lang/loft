@@ -1,5 +1,6 @@
 use moros_map::*;
 
+#test
 fn test_negative_q() {
   m = map_empty();
   map_set_height(m, -1, 1, 0, 5);
@@ -7,6 +8,7 @@ fn test_negative_q() {
   assert(h.h_height == 5, "h_height {h.h_height} — should be 5");
 }
 
+#test
 fn test_positive_q() {
   m = map_empty();
   map_set_height(m, 1, 1, 0, 5);
@@ -14,6 +16,7 @@ fn test_positive_q() {
   assert(h.h_height == 5, "positive works");
 }
 
+#test
 fn test_negative_r() {
   m = map_empty();
   map_set_height(m, 0, -3, 0, 7);

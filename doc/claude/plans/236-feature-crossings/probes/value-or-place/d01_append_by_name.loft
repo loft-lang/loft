@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 3).
+// The walked vector grown by its own name inside the walk: refused.
+// TODAY: error: Cannot add elements to 'v' while it is being iterated — use a separate collection or add after the loop
+struct U { n: integer, grow: boolean }
+fn main() {
+  v = [U { n: 0, grow: false }, U { n: 0, grow: true }, U { n: 0, grow: false }];
+  for u in v { u.n += 1; if u.grow && len(v) < 4 { v += [U { n: 500, grow: false }]; } u.n += 10; }
+  println("{v[0].n} {v[1].n} {v[2].n} {v[3].n} {len(v)}");
+}

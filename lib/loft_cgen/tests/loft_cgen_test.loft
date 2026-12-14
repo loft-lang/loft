@@ -5,6 +5,7 @@
 
 use cgen_tidy;
 
+#test
 fn test_cgen_tidy_drops_unused_local() {
   cleaned = cgen_tidy::tidy([], "    int64_t v0_unused = 0;\n    return 1;\n");
   assert(!cleaned.contains("v0_unused"), "unused local dropped: {cleaned}");

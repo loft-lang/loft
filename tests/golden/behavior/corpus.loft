@@ -37,6 +37,7 @@ fn classify(n: integer) -> text {
   }
 }
 
+#long "inherited"
 fn main() {
   // --- integer arithmetic + the C85 overflow-null model ---
   print("int.add = {2 + 3 * 4}\n");

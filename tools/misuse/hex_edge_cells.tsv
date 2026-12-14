@@ -1,0 +1,28 @@
+cell	function	rung	answer	report	why
+ctl_surf_distance	surf_distance	ok	3 2	-	the right call: (5, 1) is 3 from the line x = 2, (7, 0) is 2 outside a circle of radius 5
+surf_distance_x_y_swapped	surf_distance	5	1	-	x and y the wrong way round answer the distance of the point (1, 5)
+surf_distance_absent_surface	surf_distance	5	1000000	-	a surface that is not there is a million away, as a point that far from a real one is
+surf_straight_normal_not_unit	surf_straight	5	8	-	a normal of length 2 answers 2 * 5 - 2 for a point 3 from the line x = 2 it was meant for; the doc comment asks for a unit normal
+ctl_sight_clear	sight_clear	ok	false	-	the right call: a line 2 up does not pass an opaque wall 3 high
+material_add_height_opacity_swapped	material_add	5	true	-	height and opacity the wrong way round make a wall 1 high, and the same line passes over it
+ctl_material_set_solid	material_set_solid	ok	true	-	the right call
+material_set_solid_absent_material	material_set_solid	5	false	-	a material that is not there is not set, and reads not solid as a material that is not solid does; documented
+ctl_edge_block	edge_block	ok	true true 1	-	the right call: the edge is blocked from either side, one edge in all
+edge_block_cells_not_neighbours	edge_block	5	false 1	-	two cells that share no edge block nothing, and the pair reads open as an open edge does
+ctl_sweep_path	sweep_path	ok	0.5 0 0 0	-	the right call: from one centre to the next the wall between stops it halfway, in cell (0, 0), at direction 0
+sweep_path_x1_y0_swapped	sweep_path	5	1 0 0 -1	-	`sweep_path(e, x0, x1, y0, y1)` is another segment, which no wall stops
+ctl_sweep_path_from	sweep_path_from	ok	0.5 0 0 0	-	the right call, the starting cell the one the point is in
+sweep_path_from_wrong_cell	sweep_path_from	5	1 4 2 -1	-	a starting cell the point is not in answers a clear path ending in cell (4, 2), through the wall the same segment stops at; the doc comment says the cell handed in is authoritative
+ctl_apply_features	apply_features	ok	2 true	-	the right call: the edge is met from each of its two cells and takes the door's material
+feature_add_range_reversed	feature_add	5	0 false	-	an opening from 0.4 back to -0.4 lands on no edge, as a wall with no opening answers
+feature_add_absent_material	feature_add	5	2 9 0	-	an opening of a material no table holds is applied: the edge carries material 9, which reads 0 high
+ctl_wall_quads	wall_quads	ok	5 3 4	-	the right call: two faces, a top and two ends, 3 high and 4 long
+wall_quads_absent_surface	wall_quads	4	0	-	no quads: no wall that is there is drawn in none
+wall_quads_height_thick_swapped	wall_quads	5	5 0.5 4	-	height and thickness the wrong way round answer a whole wall 0.5 high and 3 thick
+wall_quads_range_reversed	wall_quads	5	4 3 4	-	a wall from 4 back to 0 answers its two faces and two ends and no top
+ctl_wall_quads_door	wall_quads	ok	12	-	the right call: a wall with a door is 6 + 3 + 3 quads
+wall_quads_opening_wider_than_wall	wall_quads	5	8 4	-	a door from -1 to 5 in a wall from 0 to 4 is cut to the wall: a lintel on two ends, a reveal drawn on each end; documented (an opening is taken where it lies within both sides)
+ctl_junction_ok	junction_ok	ok	true true	-	the right call: two lines square to each other, both through the point
+junction_ok_absent_junction	junction_ok	5	true	-	a junction that is not there honours what was intended, as a right corner does
+ctl_stations_along	stations_along	ok	5	-	the right call: 4 long at 1 apart is five stations
+stations_along_pitch_negative	stations_along	5	0	-	a negative pitch answers no stations, as a path of one point does

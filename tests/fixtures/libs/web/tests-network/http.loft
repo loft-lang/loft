@@ -3,6 +3,7 @@
 // HTTP client tests — requires network access.
 use web;
 
+#test
 fn test_get() {
   r = web::http_get("https://httpbin.org/get");
   assert(r.ok(), "GET httpbin status={r.status}");
@@ -10,30 +11,35 @@ fn test_get() {
   assert(r.body.len() > 0, "GET body not empty");
 }
 
+#test
 fn test_post() {
   r = web::http_post("https://httpbin.org/post", "hello world");
   assert(r.ok(), "POST status={r.status}");
   assert(r.status == 200, "POST status 200");
 }
 
+#test
 fn test_put() {
   r = web::http_put("https://httpbin.org/put", "updated");
   assert(r.ok(), "PUT status={r.status}");
   assert(r.status == 200, "PUT status 200");
 }
 
+#test
 fn test_delete() {
   r = web::http_delete("https://httpbin.org/delete");
   assert(r.ok(), "DELETE status={r.status}");
   assert(r.status == 200, "DELETE status 200");
 }
 
+#test
 fn test_404() {
   r = web::http_get("https://httpbin.org/status/404");
   assert(!r.ok(), "404 not ok");
   assert(r.status == 404, "status 404, got {r.status}");
 }
 
+#test
 fn test_get_with_headers() {
   headers = ["Accept: application/json", "X-Custom: test-value"];
   r = web::http_get_h("https://httpbin.org/headers", headers);
@@ -41,6 +47,7 @@ fn test_get_with_headers() {
   assert(r.status == 200, "GET+headers 200");
 }
 
+#test
 fn test_post_with_headers() {
   headers = ["Content-Type: application/json"];
   r = web::http_post_h("https://httpbin.org/post", "test-data", headers);

@@ -889,6 +889,16 @@ impl Parser {
                         return tp;
                     }
                 }
+                // `@FR-Op-Back` — a form on the program's own type is a call of its `operator`
+                // definition wherever that is written, and the first pass has not met the ones
+                // written further down; `@FR-Op-Def` checks a definition on the second pass.
+                // So a use on the program's own type is judged on the second pass, which knows
+                // every definition: refused here, it ended the compile with an error naming a
+                // declaration the source held, or before the check that names what is wrong
+                // with it (P5-M1).
+                if self.first_pass && self.programs_own_left(types) {
+                    return Type::Unknown(0);
+                }
             }
         }
         // @PLN25 E2 — `!nullable` (a `__nullable<S>` value in boolean position)
@@ -972,24 +982,31 @@ impl Parser {
         Type::Unknown(0)
     }
 
+    /// The left operand is a type of the program's own — a struct or enum it declares, not a
+    /// standard-library type nor a type variable's placeholder: the type a program can give an
+    /// `operator` definition (`@FR-Op-Home`, `@FR-Op-Left`).
+    fn programs_own_left(&self, types: &[Type]) -> bool {
+        let Some(left) = types.first() else {
+            return false;
+        };
+        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = left.peel_link() else {
+            return false;
+        };
+        !self.data.def(*d).is_stdlib() && !self.data.is_type_var_placeholder(*d)
+    }
+
     /// C132 (@PLN182) — what a program writes to give its own type the operator `spelled`:
     /// the `operator` method of a built form, or a named method for a form a type cannot
     /// define yet.  Empty when the left operand is not a program's type.
     pub(super) fn operator_cure(&self, spelled: &str, types: &[Type]) -> String {
-        let Some(left) = types.first() else {
-            return String::new();
-        };
-        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = left.base() else {
-            return String::new();
-        };
         // A type variable is not a type a program declares an operator on: its cure is a bound.
-        if self.data.def(*d).is_stdlib() || self.data.is_type_var_placeholder(*d) {
+        if !self.programs_own_left(types) {
             return String::new();
         }
-        let t = types[0].base().source_name(&self.data);
+        let t = types[0].peel_link().source_name(&self.data);
         let u = types
             .get(1)
-            .map_or_else(|| t.clone(), |r| r.base().source_name(&self.data));
+            .map_or_else(|| t.clone(), |r| r.peel_link().source_name(&self.data));
         match (spelled, types.len()) {
             ("<" | "<=" | ">" | ">=", 2) => {
                 format!("; declare `operator compare(self: {t}, other: {u}) -> Ordering`")

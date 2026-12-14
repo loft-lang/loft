@@ -4,6 +4,7 @@
 // a textbook negative-kern pair, so the kerned measure must be strictly less.
 use graphics;
 
+#test
 fn test_kerning_pair_narrows_measure() {
   f = graphics::gl_load_font("examples/DejaVuSans-Bold.ttf");
   // Skip gracefully if the bundled font can't be found in this run dir

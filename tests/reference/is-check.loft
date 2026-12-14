@@ -7,6 +7,7 @@
 enum Dir { North, South }
 enum Shape { Circle { radius: float }, Rect { width: float, height: float } }
 
+#test
 fn test_is_answers_the_variant() {
   hit = false;
   d: Dir = North;
@@ -15,6 +16,7 @@ fn test_is_answers_the_variant() {
   assert(hit, "`is` selected the branch");
 }
 
+#test
 fn test_is_binds_the_payload_for_its_block() {
   area = 0.0;
   s = Circle { radius: 3.14 };
@@ -43,12 +45,14 @@ fn area_or_zero(shape: Shape) -> float {
   area
 }
 
+#test
 fn test_the_bind_form_dispatches() {
   assert(area_of(Rect { width: 2.0, height: 3.0 }) == 6.0, "a Rect's width and height were bound");
   assert(area_of(Circle { radius: 1.0 }) == 0.0, "a Circle is not a Rect");
   assert(area_or_zero(Rect { width: 2.0, height: 3.0 }) == 0.0, "the else branch answers zero");
 }
 
+#test
 fn test_is_inside_a_loop_sums_one_variant() {
   total = 0.0;
   shapes = [Circle { radius: 1.5 }, Rect { width: 1.0, height: 1.0 }, Circle { radius: 2.5 }];
@@ -72,6 +76,7 @@ fn round_radius(s: Solid) -> float {
   r
 }
 
+#test
 fn test_is_not_and_multi_variant_alternation() {
   assert(round_radius(Solid.Dot) == 0.0 and round_radius(Solid.Pin) == 0.0, "unit alternation");
   assert(round_radius(Ball { r: 2.5 }) == 2.5 and round_radius(Orb { r: 3.5 }) == 3.5, "`is not` guard binds `r` after diverging arm");

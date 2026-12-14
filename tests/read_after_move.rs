@@ -59,7 +59,7 @@ const PRELUDE: &str = "struct H { id: integer }\n\
                        struct Hold { h: H }\n\
                        struct N { h: H, tag: integer }\n\
                        struct P { x: integer }\n\
-                       fn OpDrop(self: H) { print(\"D{self.id}\"); }\n\
+                       operator drop(self: H) { print(\"D{self.id}\"); }\n\
                        fn mk(id: integer) -> H { return H { id: id }; }\n\
                        fn use_h(h: H) -> integer { h.id }\n";
 

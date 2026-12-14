@@ -143,7 +143,10 @@ one of the points named here.
                 worker, which the compiler checks and the runtime relies on.
   (C-Adopt)     a worker's results cross back on its STARTER, after the join, one worker at a
                 time: rows taken into the starter's table with their stores (`H-Copy` for the
-                rest); everything else the worker made ends with its context.
+                rest); everything else the worker made ends with its context, except the
+                memory it allocates from — its text pool, kept blocks and arena block, which hold
+                no value — which its starter keeps and hands to the worker it starts in the same
+                place of its next loop.
   (C-Nest)      a worker that starts workers is their starter: `C-Own`, `C-Shared` and `C-Adopt`
                 apply to it unchanged.  Two `par` loops that run at once — siblings in one `par`,
                 loops in two `parallel` arms, a loop nested in a worker — share no context and no
@@ -175,6 +178,13 @@ other's state at all.  The few things that are deliberately not per thread — t
 parked buffers, a library's per-caller state, a lazily set program-wide value — each say how a
 second thread is kept out, and a lock is the last way: [LOCKS.md](../LOCKS.md) lists each one
 that remains, why it is needed, and what would replace it.
+
+**Why cost is placed here.**  Stores and runtime tables are read constantly, so keeping them in
+thread-local storage taxes every retrieval in the program and smears the cost of `par` across
+sequential code that never runs in parallel.  Passing the context explicitly keeps sequential
+access free of `par` overhead, and having the starter build each worker's context before the
+thread begins (`C-Own`) keeps worker-setup cost on the initiator — measurable at the `par` call
+site rather than buried inside the workers' expensive bodies where `par` earns its keep.
 
 **What each costs.**  Measured against the same program with the state in thread-locals
 on arm64 macOS, the median of nine alternated runs; the numbers are in @PLN226 § Cost.

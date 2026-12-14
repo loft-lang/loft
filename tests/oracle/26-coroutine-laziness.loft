@@ -52,6 +52,7 @@ fn in_a_loop(t: Trace) -> iterator<integer> {
 
 fn main() {
     t1 = Trace { n: 1 };
+    #ends "straight_line yields exactly three values"
     for x in straight_line(t1) { print("g{x} "); t1.n = t1.n * 10 + 9; }
     print("\n");
     // This is the assertion the file was written for and could not make: a backend that
@@ -59,6 +60,7 @@ fn main() {
     // the same order, and differs ONLY in when the side effects happen (loft#836).
     assert(t1.n == 1192939, "a,g1,b,g2,c,g3 — seven events, ending with the third consume; got {t1.n}");
     t2 = Trace { n: 1 };
+    #ends "the break at x >= 1; in_a_loop yields five values anyway"
     for x in in_a_loop(t2) { print("g{x} "); t2.n = t2.n * 10 + 9; if x >= 1 { break; } }
     print("\n");
     assert(t2.n == 10919, "a `break` stops the generator's loop too — iterations 2..4 never run; got {t2.n}");
@@ -66,6 +68,7 @@ fn main() {
     // `--native` until the trailing free was hoisted above the suspend.  It is here rather
     // than in place of the digits because it is the shape a regression would break first.
     t3 = Words { w: "" };
+    #ends "the break at x >= 1; worded yields five values anyway"
     for x in worded(t3) { print("w{x} "); t3.w += "w{x} "; if x >= 1 { break; } }
     print("\n");
     assert(t3.w == "q0 w0 q1 w1 ", "a text-field trace interleaves the same way; got `{t3.w}`");

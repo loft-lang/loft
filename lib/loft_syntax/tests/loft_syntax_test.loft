@@ -8,6 +8,7 @@ use syntax;
 use script;
 use diagnostics;
 
+#test
 fn test_parse_tokens_and_desugar_script() {
   src = [
     KwFn, Ident { name: "twice" }, LParen, Ident { name: "n" }, Colon, Ident { name: "integer" }, RParen,
@@ -23,4 +24,18 @@ fn test_parse_tokens_and_desugar_script() {
   assert(des.ok && des.source.contains("fn main()"), "script desugars to fn main");
   d = diagnostics::new_diagnostics();
   assert(!diagnostics::has_errors(d), "fresh diagnostics has no errors");
+}
+
+// @FR-F-Mark — a loop marker and its loop are one loose statement of the script's `main`,
+// never a definition hoisted out of it.
+#test
+fn test_a_loop_marker_stays_with_its_loop() {
+  src = "fn f() -> boolean {{ true }}\n#ends \"f() says so\"\nwhile !f() {{ }}\n#bound len(q)\nwhile len(q) > 0 {{ q.remove(0); }}\n";
+  items = script::split_top_level(src);
+  assert(items.len() == 3, "three items: {items.len()}");
+  assert(items[1].item == "#ends \"f() says so\"\nwhile !f() {{ }}", "the #ends item: {items[1].item}");
+  assert(items[2].item == "#bound len(q)\nwhile len(q) > 0 {{ q.remove(0); }}", "the #bound item: {items[2].item}");
+  assert(script::is_script(src), "the loops are loose statements");
+  out = script::script_desugar(src);
+  assert(out.contains("fn main() {{\n#ends \"f() says so\"\nwhile"), "inside main: {out}");
 }

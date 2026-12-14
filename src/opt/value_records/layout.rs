@@ -226,7 +226,7 @@ pub(crate) fn tuple_param_vars(data: &Data, d: u32, params: &TupleParams) -> Has
     let vars = def.variables();
     ps.iter()
         .filter_map(|(idx, tp)| {
-            let v = vars.var(&def.attributes().get(*idx)?.name);
+            let v = vars.var(def.attributes().get(*idx)?.var_name());
             (v != u16::MAX).then_some((v, *tp))
         })
         .collect()
@@ -579,7 +579,7 @@ pub(crate) fn owning_local(vars: &crate::variables::Function, v: u16) -> bool {
             .tp(v)
             .depend()
             .iter()
-            .all(|d| *d == v || vars.name(*d).starts_with("__vdb"))
+            .all(|d| *d == v || vars.label(*d).starts_with("__vdb"))
 }
 
 /// A function's hidden return-buffer variable, when it has one: the record the frame is
@@ -587,7 +587,7 @@ pub(crate) fn owning_local(vars: &crate::variables::Function, v: u16) -> bool {
 pub(crate) fn own_return_buffer(def: &crate::data::Definition) -> Option<u16> {
     let vars = def.variables();
     def.hidden_return_buffer_attr()
-        .map(|a| vars.var(&def.attributes()[a].name))
+        .map(|a| vars.var(def.attributes()[a].var_name()))
         .filter(|v| *v != u16::MAX)
 }
 
@@ -897,7 +897,7 @@ pub(crate) fn tuple_param_candidates(
             if layout.fields.iter().any(|(_, rt)| is_view_part(rt)) {
                 continue;
             }
-            let v = vars.var(&a.name);
+            let v = vars.var(a.var_name());
             if v == u16::MAX {
                 continue;
             }
@@ -925,7 +925,7 @@ pub(crate) fn tuple_param_candidates(
                 // FRESH, so its mint and every write into it contribute nothing.
                 let mut fresh: HashSet<u16> = def
                     .hidden_return_buffer_attr()
-                    .map(|a| vars.var(&def.attributes()[a].name))
+                    .map(|a| vars.var(def.attributes()[a].var_name()))
                     .filter(|v| *v != u16::MAX)
                     .into_iter()
                     .collect();

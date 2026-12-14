@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § The other uses of the link).
+// s02 with the place written out where the call stood.
+// TODAY: 11 50 51
+struct Pos { x: integer }
+struct W { items: vector<Pos> }
+fn main() {
+  w = W { items: [Pos { x: 1 }] };
+  w.items[0].x += 10; a = w.items[0].x;
+  w.items[0] = Pos { x: 50 }; b = w.items[0].x;
+  l = &w.items[0]; l.x += 1; c = w.items[0].x;
+  println("{a} {b} {c}");
+}

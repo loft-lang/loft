@@ -1,0 +1,34 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// How a pass ends, the shipped way: its drop hook (the owner's ruling, 2026-12-09; the
+// alternatives are pass_ends_by_call.loft and pass_ends_by_closure.loft).
+// Holds when: A1, A4, A5 end the pass before `present`; A2 refuses the present (a pass bound
+//   at function level ends at the function's end) and ends it after the report; A3 and A6 end
+//   each pass once, the stale one's draw refused.
+
+struct Dev { open_pass: integer, ended: integer, draws: integer, refused: vector<text> }
+struct Win { dev: Dev, next: integer }
+fn open() -> Win { Win { dev: Dev { open_pass: 0, ended: 0, draws: 0, refused: [] }, next: 0 } }
+fn begin(self: Win) -> integer {
+  if self.dev.open_pass != 0 { println("  end {self.dev.open_pass} (a later pass began)"); self.dev.ended += 1; }
+  self.next += 1; self.dev.open_pass = self.next; println("  begin {self.next}"); self.next
+}
+fn finish(self: Win, serial: integer) {
+  if self.dev.open_pass == serial { println("  end {serial}"); self.dev.ended += 1; self.dev.open_pass = 0; }
+}
+fn present(self: Win) { if self.dev.open_pass != 0 { self.dev.refused += ["present inside {self.dev.open_pass}"]; } println("  present"); }
+fn report(w: const Win) { println("ended {w.dev.ended} draws {w.dev.draws} refused {w.dev.refused}"); }
+struct Pass { win: reference<Win>, serial: integer }
+fn OpDrop(self: Pass) { self.win.finish(self.serial); }
+fn pass(self: Win) -> Pass { s = self.begin(); Pass { win: self, serial: s } }
+fn draw(self: Pass) { if self.win.dev.open_pass == self.serial { self.win.dev.draws += 1; } else { self.win.dev.refused += ["draw on ended {self.serial}"]; } }
+fn made(w: Win) -> Pass { w.pass() }
+fn a1() { w = open(); { p = w.pass(); p.draw(); } w.present(); report(w); }
+fn a2() { w = open(); p = w.pass(); p.draw(); w.present(); report(w); }
+fn a3() { w = open(); p = w.pass(); p.draw(); p = w.pass(); p.draw(); report(w); }
+fn a4() { w = open(); { p = made(w); p.draw(); } w.present(); report(w); }
+fn a5_inner(w: Win, stop: boolean) { p = w.pass(); p.draw(); if stop { return; } p.draw(); }
+fn a5() { w = open(); a5_inner(w, true); w.present(); report(w); }
+fn a6() { w = open(); { p = w.pass(); q = w.pass(); p.draw(); q.draw(); } report(w); }
+fn main() { println("A1"); a1(); println("A2"); a2(); println("A3"); a3(); println("A4"); a4(); println("A5"); a5(); println("A6"); a6(); }

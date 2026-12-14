@@ -4,4 +4,5 @@ fn f(n: integer) -> Bag {
   if n > 0 { a: vector<integer> = [1, 2, 3]; x: vector<integer> = { a }; out = Bag { items: x }; }
   out
 }
+#test
 fn test_a3() { r = f(5); assert(r.items[0] == 1 && r.items.len() == 3, "block-result via struct escapes"); }

@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: #c "lc_add": the C signature takes 1 parameter(s), the loft declaration needs 2 (a `text` is one `const char*`)

@@ -59,6 +59,14 @@ an unrelated import.  What a feature costs is paid where it is used (a loader pa
 what it loads) or decided per value by the data's own flow, never by whether the program
 contains it anywhere (`@C178`).
 
+For the same reason, while loft's surface never imposes NASA/JPL Rule 3's strict ban on
+post-initialisation allocation, the engine and shipped libraries target the near-NASA steady
+state inside hot routines: start working stores and buffers with a sensible default capacity,
+reuse them across runs of the algorithm, and claim more memory only on the rare occasion a
+workload crosses its high-water mark — keeping latency flat and preventing mid-loop buffer
+relocations ([PERFORMANCE.md § Reuse allocations from a sensible
+default](PERFORMANCE.md#reuse-allocations-from-a-sensible-default-grow-only-at-a-new-high-water-mark)).
+
 ## The plain spelling is the fast one
 
 Nor does loft ask the programmer to learn optimisation idioms: the plain spelling is the fast

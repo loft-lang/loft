@@ -88,12 +88,17 @@ Inside a loop, the iteration variable supports several attributes using `#`:
 | `v#index`    | For **text** and **text-slice** (`t[a..b]`) loops: byte offset of the **start** of the current character in `t`. |
 |              | For **vector**, **slice** (`v[a..b]`), **`rev`**, and **sorted** loops: 0-based position of the current element in the collection; on a cursor typed `iterator<T[#index]>`, the position of the item last taken (`it#index` / `x#index`). |
 |              | Not supported on **index** loops or unpositioned generators (compile error — use `#count` instead). |
-| `v#next`     | For **text** loops, **text-slice** loops, and `iterator<character[#index]>` cursors (`it#next` / `c#next`): byte offset in `t` immediately **after** the current character. |
+| `v#after`    | For **text** loops, **text-slice** loops, and `iterator<character[#index]>` cursors (`it#after` / `c#after`): byte offset in `t` immediately **after** the current character.  (`#next` is no position: it is refused, naming `#after`.) |
 | `v#count`    | Number of iterations completed so far (works on all collection types).               |
 | `v#first`    | `true` for the first element only (works on all collection types).                   |
 | `v#last`     | `true` for the last element only: a vector, a slice, a literal, a range, a text, a `sorted`, an `index`, or a cursor typed `iterator<T[#last]>`.  Computed when read, so a loop that never asks pays nothing; refused on a filtered loop or a `hash`, `spatial` or `trie`. |
 | `v#remove`   | Remove the current element — in a plain or filtered loop over a vector, slice, or keyed collection, or via `it#remove` / `x#remove` on a mutable collection cursor (see below). |
 |              | On a `&` link to a node of a linked list, in a loop or not: `slot#remove` removes the node the link names, and the link then names the node that followed.  The list spelling `slot = slot.next` is refused, since it differs from the step `slot = &slot.next` by one `&` ([LOFT_DECLARATIONS.md](LOFT_DECLARATIONS.md)). |
+
+**A loop word is read, never written** (`(I-LoopWord)`): `v#index`, `v#count`, `v#first`,
+`v#last` and a text loop's `v#after` take no `=`, no `&` argument and no `&` link — they are
+the loop's own state.  Copy one into a local (`i = v#index`); to jump through a vector, walk it
+with `while` and an index you keep.
 
 **Collection type support matrix:**
 
@@ -123,7 +128,7 @@ the loop, or spinning it forever (loft#755).
 // "Hi 😊!": H@0..1, i@1..2, ' '@2..3, '😊'@3..7, '!'@7..8
 for c in "Hi 😊!" {
     // c#index = start byte of current character
-    // c#next  = first byte of the next character
+    // c#after = first byte of the next character
 }
 ```
 
@@ -184,8 +189,10 @@ updated record, and one added at a new key is not seen ([formal/iteration.md](fo
 
 <!-- from tests/comparisons/loops.loft -->
 ```loft
+#ends "done() says so"
 while !done() { step(); }  // while works
 
+#ends "should_exit() breaks out"
 while true {           // infinite until a break
     if should_exit() { break; }
     step();
@@ -193,7 +200,10 @@ while true {           // infinite until a break
 ```
 
 Repeats as long as the condition holds — `while true { }` runs until something stops
-it.  A `for` over a bounded range carries its own end; `for i in 0.. { }` is the other
+it.  A `while` says what ends it on the line above, `#decreases <measure>` (checked),
+`#ends "<what>"`, `#bound <rounds>` or `#endless "<why>"`, unless it steps one counter toward
+a fixed bound every round, which the compiler proves ends
+([LOFT_DECLARATIONS.md](LOFT_DECLARATIONS.md), `loop-without-end`, @C203).  A `for` over a bounded range carries its own end; `for i in 0.. { }` is the other
 unbounded loop, counting up until the body breaks out (`for i in 1.. { if i * i > 50 {
 first = i; break; } }` leaves `first` at 8). `break` and `continue` work inside a `while`
 exactly as in a `for`.
@@ -318,8 +328,10 @@ or non-collection generator, and work on cursors whose type keeps them (`iterato
 A cursor is a place: the loop steps `c` itself, so after `for x in c { }` it is where the loop
 left it, and a function handed `c` inside the loop takes its items from the same stream (a
 parameter typed `&iterator<T>` may also rebind the caller's cursor slot).
-`next(c)` (or `c.next()`) takes one item — `x = next(c) ?? break` in a `while` — on a type with
-`operator next` and on a generator alike.  To walk without moving `c`, walk a copy:
+`c#next` takes one item — `x = c#next ?? break` in a `while` — on a type with `operator next` and
+on a generator alike, and `#next` after a field or an element steps the cursor kept there
+(`h.g#next`, `tasks[i]#next`).  `next(c)` and `c.next()` are refused, naming `c#next`: the step
+has one spelling.  To walk without moving `c`, walk a copy:
 `d = c; for x in d { }`.  A `const` cursor cannot be stepped
 ([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
 
@@ -334,7 +346,7 @@ parts — a command line is one loop and a few small functions:
 ```grammar
 it = arguments() as iterator<text[#count]>;
 for a in it {
-  if a == "--file" { file = next(it) ?? panic("argument {it#count}: --file needs a name"); }
+  if a == "--file" { file = it#next ?? panic("argument {it#count}: --file needs a name"); }
 }
 ```
 
@@ -355,13 +367,18 @@ changes between two steps.  A generic over a cursor bounds on
 
 `c#break` ends the loop that walks the cursor `c`.  Inside that loop it is `break`.  A function
 handed `c` can write it too: the function returns at once, and the caller leaves its
-`for x in c` right after the call.  This is how a handler that reads ahead ends the walk:
+`for x in c` right after the call — here at `3`, before the `<` that follows the call:
 
+<!-- from loft-suite/rules/iteration/I-Break/a-break-ends-the-loop-walking-the-cursor.loft -->
 ```loft
-fn take_value(args: Args, flag: text) {
-  if flag == "--" { args#break; }      // the rest is not ours: stop the caller's loop
+fn stop_at(c: Cd, x: integer) { if x == 3 { c#break; } }
+#test
+fn test_a_callee_ends_the_callers_loop() {
+  c = Cd { n: 5 };
+  s = "";
+  for x in c { s += " {x}"; stop_at(c, x); s += "<"; }
+  assert(s == " 5< 4< 3" and c.n == 2, "callee: {s} | {c.n}");
 }
-for a in args { if a.starts_with("-") { take_value(args, a); } }
 ```
 
 The break passes through any depth of calls that hand `c` on.  Inside a package the compiler
@@ -379,9 +396,9 @@ A cursor's type lists what it keeps after its element type,
 - `it#index` (and `x#index` in `for x in it`) on a cursor made with `as` from a positioned source
   (`vector`, slice `v[a..b]`, `rev(…)`, `text`, text slice `t[a..b]`) is the position in that source
   of the item last taken (`null` before the first take and after the end), and on a text cursor
-  `it#next` (and `c#next`) is the byte offset right after that codepoint so `t[start..it#next]`
+  `it#after` (and `c#after`) is the byte offset right after that codepoint so `t[start..it#after]`
   slices a `peek`-terminated run cleanly; neither `peek(it)` nor `it#last` disturbs `it#index` or
-  `it#next`.
+  `it#after`.
 - `it#remove` (and `x#remove` in `for x in it`) on a cursor made with `as` from a mutable collection
   (`vector`, slice, `sorted`, `index`, `hash`, `spatial`, `trie`) removes the item last taken
   immediately at that statement; local `c as iterator<T>` bindings infer `#remove` automatically on

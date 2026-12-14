@@ -96,3 +96,43 @@ fn a_function_with_no_comment_stays_undocumented() {
         "a declaration with no comment above it must report none; got {doc:?}"
     );
 }
+
+/// A fixture file under the system temp directory, for a shape no shipped source has.
+fn fixture(name: &str, text: &str) -> String {
+    let dir = std::env::temp_dir().join("loft_lsp_doc_block");
+    loft::file_access::create_dir_all(&dir).expect("fixture dir");
+    let path = dir.join(name);
+    loft::file_access::write(&path, text).expect("fixture");
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_routine_head_between_the_doc_and_the_fn_keeps_the_doc() {
+    // `#test` and a deviation marker are the declaration's own head (`@FR-F-Mark`).
+    let file = fixture(
+        "head.loft",
+        "/// Adds one to its argument.\n#long \"inherited\"\npub fn inc(x: integer) -> integer { x + 1 }\n\
+         /// Checks inc.\n#test\n#recursive \"depth: none\"\nfn test_inc() { assert(inc(1) == 2, \"inc\"); }\n",
+    );
+    for (name, said) in [("inc", "Adds one"), ("test_inc", "Checks inc")] {
+        let doc = first_doc(name, &file);
+        assert!(
+            doc.iter().any(|l| l.contains(said)),
+            "{name}'s doc sits above its routine head and must be read; got {doc:?}"
+        );
+    }
+}
+
+#[test]
+fn another_items_attribute_still_ends_the_block() {
+    // The `#rust` line belongs to the declaration above it: its comment is not `after`'s doc.
+    let file = fixture(
+        "attr.loft",
+        "// The first one.\npub fn first() -> integer;\n#rust \"1\"\npub fn after() -> integer { 2 }\n",
+    );
+    let doc = first_doc("after", &file);
+    assert!(
+        doc.is_empty(),
+        "a comment above another declaration's attribute is not this one's doc; got {doc:?}"
+    );
+}

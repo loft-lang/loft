@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: #c "lc_raw_i64": parameter 1 cannot be bound: a nullable value cannot cross into C — C has no null model, so the sentinel would arrive as an ordinary number or a fault. Discharge it first (`?? 0`, `x?`, or a `match`) and declare the parameter non-null

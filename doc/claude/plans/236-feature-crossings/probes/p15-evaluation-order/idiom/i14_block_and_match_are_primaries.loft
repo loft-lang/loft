@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// A block and a `match` as an operand.
+// EXPECT: 3 8 11 11
+fn main() { k = 1; x = { 1 } + 2; y = 2 * { a = 3; a + 1 }; z = 1 + match k { 1 => 10, _ => 20 }; w = match k { 1 => 10, _ => 20 } + 1; println("{x} {y} {z} {w}"); }

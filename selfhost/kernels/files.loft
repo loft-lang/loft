@@ -28,7 +28,7 @@ fn bytes_back(n: integer) -> integer {
   f = file(p);
   c = f.content() ?? "";
   r = len(c) * 1000 + c.byte_at(n - 1) + f.size * 100000;
-  delete(p);
+  _ = delete(p);
   if file(p).exists() { -2 } else { r }
 }
 
@@ -40,7 +40,7 @@ fn binary(n: integer) -> integer {
   {
     f = file(p);
     f#format = LittleEndian;
-    f.set_file_size(0);
+    _ = f.set_file_size(0);
     f += (n as i32);
     f += Pt { x: n * 10, y: -2, tag: 7 };
     f += (0xBEEF as u16);
@@ -50,7 +50,7 @@ fn binary(n: integer) -> integer {
   a = g#read(4) as i32;
   pt = g#read(13) as Pt;
   w = g#read as u16;
-  delete(p);
+  _ = delete(p);
   a + (pt.x + pt.y) * 100 + pt.tag * 10000 + w * 1000000
 }
 
@@ -61,14 +61,14 @@ fn lined(n: integer) -> integer {
   p = path_of(200 + n);
   {
     f = file(p);
-    f.set_file_size(0);
+    _ = f.set_file_size(0);
     for i in 0..n {
       f += if i % 2 == 0 { "l{i}\n" } else { "l{i}\r\n" };
     }
     f += "end";
   }
   ls = file(p).lines();
-  delete(p);
+  _ = delete(p);
   len(ls) * 100 + len(ls[len(ls) - 1]) * 10 + len(ls[0])
 }
 

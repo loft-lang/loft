@@ -40,7 +40,7 @@ with how many of the other nineteen families the crossings ledger has a row.
 run P17, P15, P6–P12, P14, P16, P18, P19: the two with questions already waiting first —
 what a capture is, and two rules of evaluation already found broken — then the passes
 cut from the cycles, then the other two of the base and the two that rest on it
-([families.md § The rings](families.md#the-rings--a-proposal-for-the-owner)).  A pass
+([families.md § The rings](families.md#the-rings--ruled-g)).  A pass
 keeps its number; the number is its name, not its turn.  The pacing rule holds for each
 ([README § In-plan policy](README.md#in-plan-policy)): a pass waits until at most one
 earlier pass has rulings unbuilt on `main`, so P17 waits as P6 did.  Two of its four
@@ -77,7 +77,8 @@ Where the pass starts:
   rule restated per consumer.  The crossing: every consumer of a value × the value typed
   as its variant, and as its enum.
 - **A conversion at 32 bits.**  P5-D4: at `--width 32` a conversion to the plain integer
-  has no spelling.  The crossing: every conversion of @F5 × the two widths.
+  is refused as the rules spell it; the build names it for the 64-bit type (`to_integer`
+  written `-> i64`, reached by `as i64`) — ruled C26-B+: `as integer` there converts, then narrows.  The crossing: every conversion of @F5 × the two widths.
 - **A link's type.**  P4-W1: a link to a local of a recursive record type is typed `T?`,
   a warning at 64 bits and an error at `--width 32`.
 - **Outside idioms**: C's and Rust's `as` between widths, a narrowing that does not fit,

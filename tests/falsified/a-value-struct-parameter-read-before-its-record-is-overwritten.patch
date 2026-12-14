@@ -1,0 +1,13 @@
+diff --git a/src/variables/mod.rs b/src/variables/mod.rs
+index 6790e0590a..4321a699ad 100644
+--- a/src/variables/mod.rs
++++ b/src/variables/mod.rs
+@@ -5292,7 +5292,7 @@ impl Function {
+         let mut readers = self.store_viewers(p);
+         readers.insert(p);
+         for v in 0..self.count() {
+-            if self.variables[v as usize].promoted_from == p {
++            if false && self.variables[v as usize].promoted_from == p {
+                 readers.insert(v);
+                 readers.extend(self.store_viewers(v));
+             }

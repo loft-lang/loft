@@ -43,6 +43,7 @@ fn pretty_example_name(base: text) -> text {
 
 // @FTR-082 — the doc pages turned into the artefact the site serves, generated from the
 // same `tests/docs/*.loft` files CI runs, so a page and its example cannot disagree
+#long "inherited"
 fn main() {
   out = file("doc/examples.js");
   // `+=` is append-only — truncate explicitly so re-runs do not pile
@@ -53,7 +54,9 @@ fn main() {
   // between two appends has to be WRITTEN — it is not layout.  Until loft#990 a block
   // containing a `{…}` kept its closing line verbatim and this file inherited the
   // newlines from it, which is why they were not here.
-  out.set_file_size(0);
+  // A file not there yet answers `NotFound`, and the write below creates it.
+  t = out.set_file_size(0);
+  assert(t.ok() || t == FileResult.NotFound, "cannot truncate doc/examples.js: {t}");
   out += `
     // Auto-generated — regenerate with: loft scripts/build-playground-examples.loft
     export const EXAMPLES = {{\n

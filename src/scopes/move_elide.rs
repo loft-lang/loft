@@ -399,7 +399,7 @@ fn collect_move_dest(
             Value::Var(_) => true,
             _ => base_var_of(&args[1], mo).is_none_or(|base| {
                 bad_containers.contains(&base)
-                    || function.name(base).starts_with('_')
+                    || function.label(base).starts_with('_')
                     // the container must be DEFINED before the source is built (else the retargeted
                     // build writes into an un-allocated slot).
                     || def_order

@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// An assignment answers no value: `y = (x = 5)` is refused.
+// EXPECT: error: `y = …` binds nothing
+fn main() { x = 0; y = (x = 5); println("{x} {y}"); }

@@ -340,12 +340,20 @@ static void loft_format_int32(loft_cx *cx, loft_text *s, int32_t val, uint8_t ra
     loft_pad_rendered(cx, s, start, sign, width, dir, token);
 }
 
+/* A view's bytes written to `f`.  The null text is a view with no pointer (`@FR-L-Null-Text`)
+ * and the C library declares the pointer of `fwrite`, `memchr` and `memcpy` never null whatever
+ * the length, so a text of no bytes — the null one, or the empty one — is not handed to them. */
+static void loft_fput(loft_cx *cx, loft_str s, FILE *f) {
+    if (s.len) fwrite(s.p, 1, s.len, f);
+}
+
 /* print (codegen_runtime::host_print): a reader that stopped reading ends the program quietly
  * with 0 — `prog | head` is the ordinary end of a pipeline, not a fault.  A POSIX host ignores
  * SIGPIPE (`loft_start`), so the closed pipe arrives here as EPIPE.  A text holding a newline is
  * flushed, as Rust's line-writing stdout flushes it: a reader on a pipe sees each line when it is
  * printed, not when a block fills or the program ends. */
 static void loft_print(loft_cx *cx, loft_str s) {
+    if (s.len == 0) return;
 #if defined(EPIPE)
     if (fwrite(s.p, 1, s.len, stdout) < s.len && errno == EPIPE) LOFT_EXIT(0);
     if (memchr(s.p, '\n', s.len) && fflush(stdout) != 0 && errno == EPIPE) LOFT_EXIT(0);
@@ -556,7 +564,7 @@ static uint8_t loft_c_library_available(loft_cx *cx, loft_str name) {
 
 /* eprint (platform::host_eprint): the text to standard error, unbuffered as Rust's is. */
 static void loft_eprint(loft_cx *cx, loft_str s) {
-    fwrite(s.p, 1, s.len, stderr);
+    loft_fput(cx, s, stderr);
 }
 
 /* The run's exit status: 1 once a fault was fatal, or surfaced under `--dev-soft-halt`. */
@@ -839,7 +847,7 @@ static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str fi
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: assertion failed: ", stderr);
-    fwrite(message.p, 1, message.len, stderr);
+    loft_fput(cx, message, stderr);
     fputc('\n', stderr);
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;
@@ -1067,7 +1075,7 @@ static void loft_fault_where(loft_cx *cx, loft_str file, int64_t line) {
                 if (text.len && text.p[text.len - 1] == '\r') text.len--;
                 if (c != EOF || text.len) {
                     fprintf(stderr, "%*s |\n%lld | ", digits, "", (long long) line);
-                    fwrite(text.p, 1, text.len, stderr);
+                    loft_fput(cx, loft_view(cx, &text), stderr);
                     fprintf(stderr, "\n%*s | ^\n", digits, "");
                 }
             }
@@ -1086,7 +1094,7 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: panic: ", stderr);
-    fwrite(message.p, 1, message.len, stderr);
+    loft_fput(cx, message, stderr);
     fputc('\n', stderr);
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;
@@ -1199,6 +1207,17 @@ static void loft_text_sub_range(loft_cx *cx, loft_str v, int32_t from, int32_t t
     *out_end = from + len;
 }
 
+/* A slice offset narrowed for loft_text_sub_range (state::text::text_offset): a text holds fewer
+ * than 2^31 bytes, so an offset past either end means that end and is clamped before it
+ * narrows; INT32_MIN (the one-character slice's `till`) and the null offset narrow as before. */
+static int32_t loft_text_off(loft_word v) {
+    if (v == (loft_word) INT32_MIN) return INT32_MIN;
+    if (v == INT64_MIN) return 0;
+    if (v > (loft_word) INT32_MAX) return INT32_MAX;
+    if (v < (loft_word) INT32_MIN + 1) return INT32_MIN + 1;
+    return (int32_t) v;
+}
+
 LOFT_TEXT_SUB_INLINE loft_str loft_text_sub(loft_cx *cx, loft_str v, int64_t from64, int64_t till64) {
 #ifndef LOFT_NO_SHORT_APPEND
     if ((uint64_t) till64 == (uint64_t) from64 + 1 && (uint64_t) from64 < v.len && from64 < INT32_MAX
@@ -1206,8 +1225,8 @@ LOFT_TEXT_SUB_INLINE loft_str loft_text_sub(loft_cx *cx, loft_str v, int64_t fro
         && ((uint64_t) till64 == v.len || ((unsigned char) v.p[till64] & 0xC0) != 0x80))
         return loft_lit(cx, v.p + from64, 1);
 #endif
-    int32_t from = (int32_t) (uint32_t) (uint64_t) from64;
-    int32_t till = (int32_t) (uint32_t) (uint64_t) till64;
+    int32_t from = loft_text_off(from64);
+    int32_t till = loft_text_off(till64);
     int32_t s, e;
     loft_text_sub_range(cx, v, from, till, &s, &e);
     if (e <= s) return loft_lit(cx, v.p, 0);
@@ -1216,13 +1235,13 @@ LOFT_TEXT_SUB_INLINE loft_str loft_text_sub(loft_cx *cx, loft_str v, int64_t fro
 
 static loft_int loft_text_slice_start(loft_cx *cx, loft_str v, loft_int from_in, loft_int till_in) {
     int32_t s, e;
-    loft_text_sub_range(cx, v,(int32_t) (uint32_t) (loft_word) from_in, (int32_t) (uint32_t) (loft_word) till_in, &s, &e);
+    loft_text_sub_range(cx, v, loft_text_off((loft_word) from_in), loft_text_off((loft_word) till_in), &s, &e);
     return (loft_int) s;
 }
 
 static loft_int loft_text_slice_end(loft_cx *cx, loft_str v, loft_int from_in, loft_int till_in) {
     int32_t s, e;
-    loft_text_sub_range(cx, v,(int32_t) (uint32_t) (loft_word) from_in, (int32_t) (uint32_t) (loft_word) till_in, &s, &e);
+    loft_text_sub_range(cx, v, loft_text_off((loft_word) from_in), loft_text_off((loft_word) till_in), &s, &e);
     return (loft_int) e;
 }
 
@@ -1893,10 +1912,8 @@ static uint32_t loft_store_make(loft_cx *cx, int counted) {
     s->live = 1;
     LOFT_SET_KNOWN(*s, 0xFFFF);
     s->pinned = 0;
-    s->protect = 0;
     s->frame_holds = 0;
     s->orphaned = 0;
-    s->closure_shares = 0;
     s->serial = 0;
 #ifdef LOFT_ALLOC_TRACE
     s->trace_worker = cx->trace_worker;
@@ -2049,6 +2066,18 @@ static void loft_double_free_report(loft_cx *cx) {
 }
 #endif
 
+/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed, or made again
+ * in place, returns the leases its records hold.  A tentative definition, so a unit without the
+ * file layer — the allocator and keyed harnesses — leaves it null. */
+LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
+
+/* The descriptors `File` records hold: up where a record keeps one it opened
+ * (`loft_file_get`), down where a record lets one go (`loft_file_close`) — from any worker, so
+ * always through `LOFT_PUB_ADD`.  One still held at
+ * exit is a death that did not release it — `open File handles×N` in the leak report, as
+ * `Stores::open_file_handles_entry` reports the interpreter's (`@FR-H-Handle`, `@FR-H-FreeAll`). */
+LOFT_STATE loft_word loft_fh_live LOFT_INIT(0);
+
 static void loft_database(loft_cx *cx, loft_ref *var, uint32_t bytes) {
     uint32_t nr;
     uint32_t *kept = 0, nkept = 0;
@@ -2071,6 +2100,10 @@ static void loft_database(loft_cx *cx, loft_ref *var, uint32_t bytes) {
         if (!s->pinned) loft_st_release_foreign(cx, s);
 #endif
         if (s->live) kept = loft_st_kept_positions(cx, s, &nkept);
+        /* `@FR-H-Handle` — a LIVE store made again in place loses every record it held, so
+         * the `File`s among them close their descriptors first (a `File` re-made by each pass
+         * of a loop kept one per pass); a freed store released them at its free. */
+        if (s->live && loft_release_file_leases_hook) loft_release_file_leases_hook(cx, nr);
         loft_st_init(cx, s);
         s->live = 1;
     } else {
@@ -2170,11 +2203,6 @@ typedef struct loft_evac { loft_ref old; uint16_t holder; loft_ref copy; } loft_
 /* OpFreeRef: the whole store goes, everything the root owned with it. */
 static void loft_gen_free(loft_cx *cx, loft_ref g);
 
-/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed returns the
- * leases its records hold.  A tentative definition, so a unit without the file layer — the
- * allocator and keyed harnesses — leaves it null. */
-LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
-
 /* `@FR-R-Transient`: the arena a transient value lives in — a value built, read and dropped
  * without being stored, held outside every store.  One block per thread, then a chain of
  * spill blocks.  A root site takes a mark before it builds and gives the mark back at each of
@@ -2203,11 +2231,11 @@ static inline void *loft_ta_alloc(loft_cx *cx, size_t n) {
         return p;
     }
     if (!cx->ta_spill || cx->ta_spill->top + n > cx->ta_spill->cap) {
-        size_t cap = n > LOFT_TA_BASE ? n : LOFT_TA_BASE;
-        loft_ta_blk *b = (loft_ta_blk *) malloc(sizeof(loft_ta_blk) + cap);
-        if (!b) { fputs("loft: out of memory\n", stderr); abort(); }
+        /* A spill block given back at its mark is kept (plans/244 C2), and taken again whole. */
+        size_t got;
+        loft_ta_blk *b = (loft_ta_blk *) loft_keep_take(cx, sizeof(loft_ta_blk) + (n > LOFT_TA_BASE ? n : LOFT_TA_BASE), &got);
         b->prev = cx->ta_spill;
-        b->cap = cap;
+        b->cap = got - sizeof(loft_ta_blk);
         b->top = 0;
         cx->ta_spill = b;
     }
@@ -2222,7 +2250,7 @@ static inline void loft_ta_back(loft_cx *cx, loft_ta_mark_t m) {
     while (cx->ta_spill && cx->ta_spill != m.spill) {
         loft_ta_blk *b = cx->ta_spill;
         cx->ta_spill = b->prev;
-        free(b);
+        loft_keep_give(cx, b, sizeof(loft_ta_blk) + b->cap);
     }
     if (cx->ta_spill) cx->ta_spill->top = m.spill_top;
     cx->ta_top = m.top;
@@ -2321,8 +2349,8 @@ static void loft_drop_enter(loft_cx *cx, loft_ref r, uint16_t tp) {
         return;
     char m[240];
     snprintf(m, sizeof m,
-             "a value was released twice: its OpDrop ran again on record %u of store #%u — by a "
-             "call of `OpDrop` in the program, or by a defect in the loft compiler (please report it)",
+             "a value was released twice: its `operator drop` ran again on record %u of store "
+             "#%u — a defect in the loft compiler (please report it)",
              (unsigned) r.rec, (unsigned) r.store_nr);
     fflush(stdout);
     fprintf(stderr, "error: %s\n", m);
@@ -2380,12 +2408,6 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
         s->orphaned = 1;
         return;
     }
-    /* `Stores::release_closure_share`: a store a closure copy shares is released by the last
-     * holder — this free takes one share back (loft_store.h `closure_shares`, its one use). */
-    if (s->closure_shares) {
-        s->closure_shares--;
-        return;
-    }
     for (uint32_t i = 0; i < cx->nevacs;) {
         if (cx->evacs[i].old.store_nr == r.store_nr) cx->evacs[i] = cx->evacs[--cx->nevacs];
         else i++;
@@ -2441,7 +2463,8 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
 /* A failed test `longjmp`s past every scope-exit free of its frames, the stores they made among
  * them.  The interpreter runs each test in a fork of its own program, so nothing a test made
  * outlives it; here every store made since `mark` (`cx->stores_allocated` as the test began)
- * that is still live and not pinned is released (@PLN206 D31). */
+ * that is still live and not pinned is released (@PLN206 D31): teardown of the abandoned test,
+ * as a process exit is, choosing no owner (@C196). */
 static void loft_walk_reset(loft_cx *cx);
 static void loft_gen_reset_all(loft_cx *cx);
 LOFT_NOINLINE static void loft_release_stores_since(loft_cx *cx, uint64_t mark) {
@@ -3337,7 +3360,10 @@ static void loft_gen_free(loft_cx *cx, loft_ref g) {
     loft_gen_clear_rem(cx, &s->taken_rem);
     loft_walk_end_coro_items(cx, s->uid);
     loft_walk_end_coro(cx, s->uid);
-    s->release(cx, s->frame);
+    /* A slot made without a `release` keeps the walk state of a coroutine whose frame lives
+     * elsewhere — the self-hosted interpreter's (`loft_crt_coro_op`), whose state releases it
+     * — so a reset ends the slot and leaves that frame to its owner. */
+    if (s->release) s->release(cx, s->frame);
     s->frame = 0;
 }
 
@@ -4307,24 +4333,8 @@ LOFT_HOT_INLINE loft_int loft_text_size(loft_cx *cx, loft_str s) {
 }
 
 /* Stores::free_displaced: free what a rebind displaced, unless it is the witness's store. */
-/* A free a call's argument protection declines (Store::is_free_protected): a displaced store,
- * a copy's or a keyed write's given-up source.  A plain scope-exit free is not one. */
-static int loft_free_protected(loft_cx *cx, loft_ref r) {
-    return r.store_nr < cx->nstores && cx->stores[r.store_nr].protect > 0;
-}
-
-/* protect_store_frees / unprotect_store_frees: the call bracket around a reference argument. */
-static void loft_protect(loft_cx *cx, loft_ref r) {
-    if (r.store_nr < cx->nstores) cx->stores[r.store_nr].protect++;
-}
-
-static void loft_unprotect(loft_cx *cx, loft_ref r) {
-    if (r.store_nr < cx->nstores && cx->stores[r.store_nr].protect > 0) cx->stores[r.store_nr].protect--;
-}
-
 static void loft_free_displaced(loft_cx *cx, loft_ref displaced, loft_ref witness) {
     if (displaced.store_nr == witness.store_nr || displaced.store_nr == 0xFFFF) return;
-    if (loft_free_protected(cx, displaced)) return;
     loft_free_ref(cx, displaced);
 }
 
@@ -4395,7 +4405,7 @@ static void loft_parks_drain(loft_cx *cx) {
  * witness (native's `OpFreeRefIfDistinctEmitter`). */
 LOFT_HOT_INLINE void loft_free_var_distinct(loft_cx *cx, loft_ref *v, loft_ref witness) {
     if (v->store_nr == witness.store_nr || v->store_nr == 0xFFFF) return;
-    if (!loft_free_protected(cx, *v)) loft_free_ref(cx, *v);
+    loft_free_ref(cx, *v);
     v->store_nr = 0xFFFF;
     v->rec = 0;
     v->pos = 0;
@@ -4720,6 +4730,8 @@ typedef struct loft_tdesc_s {
     uint8_t nk;
     uint8_t linked;            /* Type::linked: a sibling or a stored reference names it by record */
     uint8_t file;              /* `@FR-H-Handle`: 2 a `File` record, 1 a type that can hold one */
+    uint8_t enum_top;          /* a plain enum's variant count: its bytes 1 to this name one, 0 and
+                                * 255 are null; 0 for any other type */
 } loft_tdesc;
 
 /* The program's type table, bound at start (`loft_bind_tables`) for what a store's FREE walks:
@@ -4769,6 +4781,15 @@ static void loft_child_push(loft_cx *cx, uint16_t tp, int release, loft_ref from
 }
 
 static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref from, loft_ref to);
+static void loft_copy_claims(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref from, loft_ref to);
+
+/* The claims of one collection element (Stores::copy_element).  `@FR-F-Render-Child` — its walk
+ * is left to the outermost copy's loop, so data nested through vectors takes no stack per
+ * level; inside a record whose group views are indexed after its fields it runs now. */
+static void loft_copy_element(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref from, loft_ref to) {
+    if (cx->copy_eager || cx->child_depth == 0) loft_copy_claims(cx, T, tp, from, to);
+    else loft_child_push(cx, tp, 0, from, to);
+}
 static void loft_remove_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref r, int borrowed);
 
 static void loft_child_drain(loft_cx *cx, const loft_tdesc *T) {
@@ -4821,6 +4842,11 @@ static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, 
          * write through the owner does not reach — so it starts empty and is indexed over the
          * copied owner's records. */
         int views = 0;
+        /* A record whose views are indexed after its fields copies the elements those fields
+         * hold at once (`loft_copy_element`): the relink reads them. */
+        int eager = 0;
+        for (uint16_t i = 0; i < d->n; i++) eager |= d->fields[i].view;
+        cx->copy_eager += eager != 0;
         for (uint16_t i = 0; i < d->n; i++) {
             const loft_fld *f = &d->fields[i];
             if (f->view) {
@@ -4836,6 +4862,7 @@ static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, 
             if (!T[f->type].owns_heap) continue;
             loft_copy_claims(cx, T, f->type, loft_field(cx, from, f->pos), loft_field(cx, to, f->pos));
         }
+        cx->copy_eager -= eager != 0;
         if (views && loft_relink_hook) loft_relink_hook(cx, T, tp, to);
         return;
     }
@@ -4868,7 +4895,7 @@ static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, 
         for (uint32_t i = 0; i < len; i++) {
             loft_ref a = { from.store_nr, cur, 8 + i * size, 0 };
             loft_ref b = { to.store_nr, into, 8 + i * size, 0 };
-            loft_copy_claims(cx, T, d->elem, a, b);
+            loft_copy_element(cx, T, d->elem, a, b);
         }
         return;
     }
@@ -4906,7 +4933,7 @@ static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, 
             loft_ref b = { to.store_nr, loft_st_claim(cx, loft_store_of(cx, to), 1 + (size + 7) / 8), 8, 0 };
             loft_copy_bytes(cx, b, 0, a, 0, size);
             loft_set_u32(cx, loft_store_of(cx, to), into, 8 + 4 * i, b.rec);
-            loft_copy_claims(cx, T, d->elem, a, b);
+            loft_copy_element(cx, T, d->elem, a, b);
         }
         return;
     }
@@ -4947,9 +4974,8 @@ static int loft_swap_in(loft_cx *cx, uint16_t tp, loft_ref src, loft_ref dst, in
     loft_store_t *a = &cx->stores[src.store_nr], *b = &cx->stores[dst.store_nr];
     if (!a->live || !b->live || LOFT_KNOWN(*a) != tp || LOFT_KNOWN(*b) != tp || a->pinned || b->pinned) return 0;
     /* `Store::content_swappable`: neither store locked (a lock is the slot's, and would move
-     * with the content) nor serving foreign bytes nor bound to a file; only the RELEASED store's
-     * protection refuses (`free_protect_depth`), a protected destination takes the content. */
-    if (a->read_only || b->read_only || a->protect || a->nplaced || b->nplaced) return 0;
+     * with the content) nor serving foreign bytes nor bound to a file. */
+    if (a->read_only || b->read_only || a->nplaced || b->nplaced) return 0;
     if (a->mapped || b->mapped) return 0;
 #ifdef LOFT_FOREIGN
     if (loft_st_is_foreign(cx, a) || loft_st_is_foreign(cx, b)) return 0;
@@ -5120,7 +5146,7 @@ static void loft_copy_record(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft
         return;
     }
     if (dst.store_nr == 0xFFFF || dst.rec == 0) {
-        if (free_source && dst.store_nr != src.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+        if (free_source && dst.store_nr != src.store_nr) loft_free_ref(cx, src);
         return;
     }
     if (src.rec == 0) return;
@@ -5144,7 +5170,7 @@ static void loft_copy_record(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft
 #ifdef LOFT_COPY_CHECK
     loft_report_copy_mismatches(cx, T, tp, src, dst, "OpCopyRecord");
 #endif
-    if (free_source && src.store_nr != dst.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+    if (free_source && src.store_nr != dst.store_nr) loft_free_ref(cx, src);
 }
 
 /* A program's record copy (`OpCopyRecord`): into a null place it is dropped and reported, after
@@ -5248,7 +5274,10 @@ static loft_ref loft_vec_insert(loft_cx *cx, loft_ref v, uint32_t size, int64_t 
  * if it has to grow; a negative count reserves nothing. */
 static void loft_vec_reserve(loft_cx *cx, loft_ref v, int64_t count, uint32_t size) {
     if (v.store_nr == 0xFFFF || v.rec == 0 || v.pos == 0) return;
+    /* `@FR-Col-Capacity`: a reservation is a hint (vector::reserve_vector) — a count whose
+     * bytes no store can hold reserves nothing. */
     if (count < 0 || count > (int64_t) UINT32_MAX) return;
+    if (size != 0 && (uint32_t) count > (UINT32_MAX - 15) / size) return;
     loft_store_t *s = loft_store_of(cx, v);
     uint32_t words = loft_vec_cap_words(cx, (uint32_t) count, size);
     uint32_t r = loft_collection_rec(cx, s, v.rec, v.pos);
@@ -5319,6 +5348,7 @@ static void loft_vec_reserve_more(loft_cx *cx, loft_ref v, int64_t extra, uint32
     if (r != 0 && !s->read_only) {
         int32_t claimed;
         memcpy(&claimed, loft_at(cx, s, r, 0), 4);
+        if (size != 0 && count > (UINT32_MAX - 15) / size) return;
         if (claimed >= (int32_t) loft_vec_cap_words(cx, count, size)) return;
     }
     loft_vec_reserve(cx, v, (int64_t) count, size);
@@ -5975,9 +6005,24 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
                 if (T[kt].fields[i].pos + 8u == v.pos) { vec_tp = T[kt].fields[i].type; break; }
         }
         uint16_t elem = vec_tp < loft_ntypes && T[vec_tp].kind == LOFT_T_VECTOR ? T[vec_tp].elem : 0xFFFF;
-        if (elem != 0xFFFF && T[elem].owns_heap) {
-            uint32_t size = T[elem].size;
+        /* An `array<T>` / `ordered<T[k]>` (`LOFT_T_ORDERED`: a linked element laid out by
+         * reference, @C145): its slots name records of their own in this store, so it owns heap
+         * whatever its element holds, and as the store's one-field root its store is reset like
+         * any other; a slot is a 4-byte record number.  `-DLOFT_NO_ARRAY_CLEAR_RELEASE` keeps the
+         * plain reset for it, which leaves them. */
+        int by_ref = 0;
+#ifndef LOFT_NO_ARRAY_CLEAR_RELEASE
+        if (vec_tp < loft_ntypes && T[vec_tp].kind == LOFT_T_ORDERED) {
+            elem = T[vec_tp].elem;
+            by_ref = 1;
+        }
+#endif
+        if (elem != 0xFFFF && (by_ref || T[elem].owns_heap)) {
+            uint32_t size = by_ref ? 4 : T[elem].size;
             if (one_field && s->nplaced == 0) {
+                /* `@FR-H-Handle` — the `File`s the elements hold die with the reset: their
+                 * descriptors close first, as `Stores::clear_vector_release` releases them. */
+                if (loft_release_file_leases_hook) loft_release_file_leases_hook(cx, v.store_nr);
                 uint32_t reached = loft_vec_reached(cx, v, size);
                 loft_walk_cleared(cx, v, 1);
                 /* `@FR-H-Removed`: a record a stored reference named is removed with the rest,
@@ -5993,7 +6038,10 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
                 loft_vec_prealloc(cx, v, reached, size);
                 return;
             }
-            uint32_t r = loft_collection_rec(cx, s, v.rec, v.pos);
+            /* A by-reference vector anywhere else keeps the plain reset: as a field beside
+             * another collection over its element it is a member of a linked group
+             * (`@FR-Col-Group`), whose records the other members still hold. */
+            uint32_t r = by_ref ? 0 : loft_collection_rec(cx, s, v.rec, v.pos);
             if (r != 0) {
                 uint32_t len = loft_u32(cx, s, r, 4);
                 for (uint32_t i = 0; i < len; i++) {
@@ -6130,12 +6178,12 @@ static uint8_t loft_vec_prepend(loft_cx *cx, const loft_tdesc *T, uint16_t tp, l
     if (before == 0 || after <= before) return 1;
     size_t size = T[tp].size, moved = (size_t) (after - before) * size, total = (size_t) after * size;
     uint8_t *e = loft_at(cx, loft_store_of(cx, v), loft_collection_rec(cx, loft_store_of(cx, v), v.rec, v.pos), 8);
-    uint8_t *tmp = (uint8_t *) malloc(moved ? moved : 1);
-    if (!tmp) { fputs("loft: out of memory\n", stderr); abort(); }
+    uint8_t room[256];
+    uint8_t *tmp = (uint8_t *) loft_scratch(cx, room, sizeof room, moved);
     memcpy(tmp, e + total - moved, moved);
     memmove(e + moved, e, total - moved);
     memcpy(e, tmp, moved);
-    free(tmp);
+    loft_scratch_end(cx, tmp, room, moved);
     loft_walk_inserted(cx, v, 0, after - before, (uint32_t) size);
     return 1;
 }
@@ -7014,6 +7062,96 @@ static void loft_format_float(loft_cx *cx, loft_text *s, double val, int64_t wid
  * `loft_show{tp}` per type a program renders; these are the parts every type shares. */
 typedef void (*loft_show_fn)(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);
 
+/* `@FR-F-Render-Child` — a walk that recurses once per nesting level of the data (a render, a
+ * typed read through arrays) continues on a fresh stack every LOFT_DEEP_SEGMENT levels: the
+ * thread that reached the bound waits while a thread of its own, on LOFT_DEEP_STACK bytes,
+ * takes the next levels.  So data of any depth is walked with no more of any one stack than a
+ * segment takes.  The new thread uses the waiting thread's context; one thread at a time does.
+ * Without threads (and on wasm, whose stacks are not reserved lazily) the walk goes on here. */
+#ifndef LOFT_DEEP_SEGMENT
+#define LOFT_DEEP_SEGMENT 512u
+#endif
+#ifndef LOFT_DEEP_STACK
+#define LOFT_DEEP_STACK ((size_t) 16 << 20)
+#endif
+typedef struct { void (*fn)(void *); void *arg; } loft_deep_job;
+#if defined(LOFT_THREADS) && !defined(__wasm__)
+#define LOFT_DEEP_THREADS 1
+#if defined(_WIN32)
+#include <process.h>
+__declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void *handle, unsigned long ms);
+__declspec(dllimport) int __stdcall CloseHandle(void *handle);
+static unsigned __stdcall loft_deep_thread(void *a) {
+    loft_deep_job *j = (loft_deep_job *) a;
+    j->fn(j->arg);
+    return 0;
+}
+#else
+#include <pthread.h>
+static void *loft_deep_thread(void *a) {
+    loft_deep_job *j = (loft_deep_job *) a;
+    j->fn(j->arg);
+    return 0;
+}
+#endif
+#endif
+
+/* Run `fn(arg)` on a fresh stack, or here when no thread can be started. */
+static void loft_deep_call(void (*fn)(void *), void *arg) {
+#if defined(LOFT_DEEP_THREADS)
+    loft_deep_job j;
+    j.fn = fn;
+    j.arg = arg;
+#if defined(_WIN32)
+    void *h = (void *) _beginthreadex(0, (unsigned) LOFT_DEEP_STACK, loft_deep_thread, &j, 0, 0);
+    if (h) {
+        WaitForSingleObject(h, 0xFFFFFFFFul);
+        CloseHandle(h);
+        return;
+    }
+#else
+    pthread_attr_t at;
+    pthread_t id;
+    int started;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, LOFT_DEEP_STACK);
+    started = pthread_create(&id, &at, loft_deep_thread, &j) == 0;
+    pthread_attr_destroy(&at);
+    if (started) {
+        pthread_join(id, 0);
+        return;
+    }
+#endif
+#endif
+    fn(arg);
+}
+
+/* Is the walk at the end of a segment, where its next level starts on a fresh stack? */
+static int loft_deep_turn(loft_cx *cx) {
+    return cx->deep_level > 0 && cx->deep_level % LOFT_DEEP_SEGMENT == 0;
+}
+
+/* One nested render — an element, a non-last field's child — one level deeper. */
+typedef struct { loft_cx *cx; loft_text *s; loft_show_fn f; loft_ref r; int fmt, ind; } loft_show_nest;
+static void loft_show_nested(loft_cx *cx, loft_text *s, loft_show_fn f, loft_ref r, int fmt, int ind);
+static void loft_show_nest_run(void *a) {
+    loft_show_nest *n = (loft_show_nest *) a;
+    n->cx->deep_level++;
+    n->f(n->cx, n->s, n->r, n->fmt, n->ind);
+    n->cx->deep_level--;
+}
+static void loft_show_nested(loft_cx *cx, loft_text *s, loft_show_fn f, loft_ref r, int fmt, int ind) {
+    loft_show_nest n;
+    n.cx = cx;
+    n.s = s;
+    n.f = f;
+    n.r = r;
+    n.fmt = fmt;
+    n.ind = ind;
+    if (loft_deep_turn(cx)) loft_deep_call(loft_show_nest_run, &n);
+    else loft_show_nest_run(&n);
+}
+
 static void loft_push_i64(loft_cx *cx, loft_text *s, int64_t v) {
     char buf[24];
     int n = 0;
@@ -7304,7 +7442,7 @@ static void loft_show_run(loft_cx *cx, loft_text *s, loft_show1_fn f, loft_ref r
     loft_rr_saved saved = { 0, 0, 0, 0 };
     int track = cx->rr_on;
     if (track) saved = loft_rr_save(cx);
-    f(cx, s, r, fmt, ind);
+    loft_show_nested(cx, s, f, r, fmt, ind);
     while (cx->tail_fn) {
         loft_show1_fn g = cx->tail_fn;
         cx->tail_fn = 0;
@@ -7355,7 +7493,7 @@ static void loft_show_list(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int i
         }
         loft_ref e = { r.store_nr, vr, 8 + i * size, 0 };
         loft_rr_push_index(cx, i);
-        f(cx, s, e, fmt, ind + 1);
+        loft_show_nested(cx, s, f, e, fmt, ind + 1);
         loft_rr_pop(cx);
     }
     if (pretty) loft_push_char(cx, s, ' ');
@@ -7914,7 +8052,11 @@ LOFT_HOT_INLINE loft_str loft_ls_next(loft_cx *cx, loft_ls *ls, uint8_t *done) {
  * length and its element reads, as the pieces `loft_ls` takes — none for an empty or null text —
  * held as slices of a copy of the text the table owns, so no later write of the source reaches
  * them.  The vector is never built; a rebind refills the same buffers. */
-typedef struct { loft_text src; loft_str *at; size_t n; size_t cap; } loft_stab;
+/* The first `LOFT_STAB_ROOM` pieces sit in the table itself (`room`, `at` null), which lives in
+ * the function's frame: only a split into more pieces takes the heap (plans/244 C1).  `room` is
+ * last, so a declaration that names the first four members leaves it zero. */
+#define LOFT_STAB_ROOM 32
+typedef struct { loft_text src; loft_str *at; size_t n; size_t cap; loft_str room[LOFT_STAB_ROOM]; } loft_stab;
 
 static void loft_stab_fill(loft_cx *cx, loft_stab *t, loft_str s, uint32_t sep) {
     t->n = 0;
@@ -7926,14 +8068,15 @@ static void loft_stab_fill(loft_cx *cx, loft_stab *t, loft_str s, uint32_t sep) 
     for (;;) {
         loft_str piece = loft_ls_next(cx, &ls, &done);
         if (done) break;
-        if (t->n == t->cap) {
-            size_t cap = t->cap ? t->cap * 2 : 16;
-            loft_str *at = (loft_str *) realloc(t->at, cap * sizeof *at);
-            if (!at) { fputs("loft: out of memory\n", stderr); abort(); }
-            t->at = at;
-            t->cap = cap;
+        if (t->n == (t->at ? t->cap : LOFT_STAB_ROOM)) {
+            /* The table does not move, but it is declared by value: `at` is null rather than
+             * pointing into the table, so nothing depends on where it sits. */
+            size_t got;
+            t->at = (loft_str *) loft_scratch_grow(cx, t->at ? (void *) t->at : (void *) t->room, t->room,
+                                                   t->n * sizeof *t->at, t->n * 2 * sizeof *t->at, &got);
+            t->cap = got / sizeof *t->at;
         }
-        t->at[t->n++] = piece;
+        (t->at ? t->at : t->room)[t->n++] = piece;
     }
 }
 
@@ -7941,7 +8084,7 @@ static void loft_stab_fill(loft_cx *cx, loft_stab *t, loft_str s, uint32_t sep) 
 LOFT_HOT_INLINE loft_str loft_stab_get(loft_cx *cx, const loft_stab *t, int64_t from) {
     int64_t n = (int64_t) t->n;
     int64_t f = from < 0 ? from + n : from;
-    return f < 0 || f >= n ? loft_null_text(cx) : t->at[f];
+    return f < 0 || f >= n ? loft_null_text(cx) : (t->at ? t->at : t->room)[f];
 }
 
 /* `parts[i]` of a split table (`split_table_get_or_raise`): an index naming no part reports. */
@@ -7953,7 +8096,7 @@ static loft_str loft_stab_get_at(loft_cx *cx, const loft_stab *t, int64_t from, 
 
 static void loft_stab_free(loft_cx *cx, loft_stab *t) {
     loft_text_free(cx, &t->src);
-    free(t->at);
+    if (t->at) loft_keep_give(cx, t->at, t->cap * sizeof *t->at);
     t->at = 0;
     t->n = 0;
     t->cap = 0;
@@ -8121,6 +8264,7 @@ static unsigned __stdcall loft_timeout_watch(void *arg) {
 #if defined(_WIN32)
 #include <wchar.h>
 __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t *from, const wchar_t *to, unsigned long flags);
+__declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t *name, unsigned long len, wchar_t *buf, wchar_t **file);
 __declspec(dllimport) unsigned long __stdcall GetLastError(void);
 /* `@FR-Path-Utf8` on Windows — a path is UTF-8 in loft and UTF-16 to the OS, as Rust's `OsStr`
  * hands it to the interpreter's calls: every call here that names a path takes the WIDE form
@@ -8149,6 +8293,29 @@ static wchar_t *loft_wpath(const char *s) {
         }
     }
     w[o] = 0;
+    /* A path past the 248 units a directory may take (`MAX_PATH` less a file name) reaches the
+     * OS only as `\\?\` and its full form, the spelling that lifts the limit — what Rust's std
+     * does for the interpreter, so a long path names the same file on both backends.  The full
+     * form resolves `.`, `..` and `/` as the OS would; a `\\server\share` path takes `\\?\UNC\`. */
+    if (o >= 248 && !(w[0] == L'\\' && w[1] == L'\\' && w[2] == L'?' && w[3] == L'\\')) {
+        unsigned long need = GetFullPathNameW(w, 0, 0, 0);
+        wchar_t *full = need ? (wchar_t *) malloc((size_t) need * sizeof(wchar_t)) : 0;
+        unsigned long got = full ? GetFullPathNameW(w, need, full, 0) : 0;
+        if (got > 0 && got < need) {
+            int unc = full[0] == L'\\' && full[1] == L'\\';
+            const wchar_t *head = unc ? L"\\\\?\\UNC\\" : L"\\\\?\\";
+            const wchar_t *rest = unc ? full + 2 : full;
+            size_t hn = wcslen(head), rn = wcslen(rest);
+            wchar_t *lp = (wchar_t *) malloc((hn + rn + 1) * sizeof(wchar_t));
+            if (!lp) { fputs("loft: out of memory\n", stderr); abort(); }
+            memcpy(lp, head, hn * sizeof(wchar_t));
+            memcpy(lp + hn, rest, (rn + 1) * sizeof(wchar_t));
+            free(full);
+            free(w);
+            return lp;
+        }
+        free(full);
+    }
     return w;
 }
 static int loft_rename(loft_cx *cx, const char *from, const char *to) {
@@ -8477,8 +8644,27 @@ static int loft_eq_text(loft_cx *cx, loft_ref a, loft_ref b) {
     return loft_str_eq(cx, x, y);
 }
 
-/* A vector: two absent ones are equal, an absent one differs; then element by element. */
-static int loft_eq_vector(loft_cx *cx, loft_ref a, loft_ref b, uint32_t size, loft_eq_fn f) {
+/* `@FR-L-OutOfLine` (eq_content's `EqState`): the child pairs a comparison has met and not
+ * yet compared; `loft_eq_content` compares them as a loop, so a chain of any length takes no
+ * stack per link. */
+typedef struct loft_eq_job { loft_ref a, b; loft_eq_fn f; } loft_eq_job;
+
+/* Leave the pair `a`, `b` for `loft_eq_content`'s loop. */
+static void loft_eq_push(loft_cx *cx, loft_ref a, loft_ref b, loft_eq_fn f) {
+    if (cx->eq_njobs == cx->eq_jobs_cap) {
+        cx->eq_jobs_cap = cx->eq_jobs_cap ? cx->eq_jobs_cap * 2 : 64;
+        cx->eq_jobs = (loft_eq_job *) realloc(cx->eq_jobs, cx->eq_jobs_cap * sizeof *cx->eq_jobs);
+        if (!cx->eq_jobs) { fputs("loft: out of memory\n", stderr); abort(); }
+    }
+    loft_eq_job j = { a, b, f };
+    cx->eq_jobs[cx->eq_njobs++] = j;
+}
+
+/* A vector: two absent ones are equal, an absent one differs; then element by element.
+ * `@FR-F-Render-Child` — an element that can nest (`nest`) is compared from
+ * `loft_eq_content`'s loop (Stores::eq_element), so data nested through vectors takes no
+ * stack per level. */
+static int loft_eq_vector(loft_cx *cx, loft_ref a, loft_ref b, uint32_t size, loft_eq_fn f, int nest) {
     int s = loft_eq_start(cx, a, b);
     if (s >= 0) return s;
     int na = loft_vec_absent(cx, a), nb = loft_vec_absent(cx, b);
@@ -8486,15 +8672,12 @@ static int loft_eq_vector(loft_cx *cx, loft_ref a, loft_ref b, uint32_t size, lo
     int64_t n = loft_vec_len(cx, a);
     if (n != loft_vec_len(cx, b)) return 0;
     for (int64_t i = 0; i < n; i++) {
-        if (!f(cx, loft_vec_get(cx, a, size, i), loft_vec_get(cx, b, size, i))) return 0;
+        loft_ref ea = loft_vec_get(cx, a, size, i), eb = loft_vec_get(cx, b, size, i);
+        if (nest) loft_eq_push(cx, ea, eb, f);
+        else if (!f(cx, ea, eb)) return 0;
     }
     return 1;
 }
-
-/* `@FR-L-OutOfLine` (eq_content's `EqState`): the child pairs a comparison has met and not
- * yet compared; `loft_eq_content` compares them as a loop, so a chain of any length takes no
- * stack per link. */
-typedef struct loft_eq_job { loft_ref a, b; loft_eq_fn f; } loft_eq_job;
 
 static int loft_eq_child(loft_cx *cx, loft_ref a, loft_ref b, loft_eq_fn f) {
     int s = loft_eq_start(cx, a, b);
@@ -8502,13 +8685,7 @@ static int loft_eq_child(loft_cx *cx, loft_ref a, loft_ref b, loft_eq_fn f) {
     loft_ref ca = { a.store_nr, loft_u32(cx, loft_store_of(cx, a), a.rec, a.pos), 8, 0 };
     loft_ref cb = { b.store_nr, loft_u32(cx, loft_store_of(cx, b), b.rec, b.pos), 8, 0 };
     if (ca.rec == 0 || cb.rec == 0) return ca.rec == 0 && cb.rec == 0;
-    if (cx->eq_njobs == cx->eq_jobs_cap) {
-        cx->eq_jobs_cap = cx->eq_jobs_cap ? cx->eq_jobs_cap * 2 : 64;
-        cx->eq_jobs = (loft_eq_job *) realloc(cx->eq_jobs, cx->eq_jobs_cap * sizeof *cx->eq_jobs);
-        if (!cx->eq_jobs) { fputs("loft: out of memory\n", stderr); abort(); }
-    }
-    loft_eq_job j = { ca, cb, f };
-    cx->eq_jobs[cx->eq_njobs++] = j;
+    loft_eq_push(cx, ca, cb, f);
     return 1;
 }
 

@@ -91,7 +91,7 @@ impl Scopes<'_> {
     ) -> Option<(u16, OwnerHolders)> {
         let rec_v = *self.var_mapping.get(&rec).unwrap_or(&rec);
         let c = *self.var_mapping.get(&c).unwrap_or(&c);
-        if !function.name(rec_v).starts_with("___clos_") {
+        if !function.label(rec_v).starts_with("___clos_") {
             return None;
         }
         let Type::Reference(record, _) = function.tp(rec_v).base() else {
@@ -143,7 +143,6 @@ impl Scopes<'_> {
         c: u16,
     ) -> Option<Value> {
         let (own, holders) = self.owner_slot_handoff(function, data, rec, c)?;
-        let back = holders.back();
         let c_v = *self.var_mapping.get(&c).unwrap_or(&c);
         let held = Value::Call(
             data.def_nr("OpGetDbRef"),
@@ -154,6 +153,7 @@ impl Scopes<'_> {
             Value::Boolean(false),
             Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(rec)]),
         );
+        let back = holders.back();
         let give_back = crate::data::v_if(
             Value::Call(
                 data.def_nr("OpDistinctStore"),
@@ -320,13 +320,30 @@ impl Scopes<'_> {
             // store the callee had already freed or handed up.  The local is in scope here, so
             // it starts no binding; it is spelled as this pass now names it (`(B-Scope)`'s
             // split), or the null lands on another binding of the same name.
+            // `@FR-O-Witness`, `@FR-O-Owner` — a local with an owner witness holds its store in
+            // that witness too, so the witness lets it go as well, back to the sentinel and with
+            // no release: left pointing at the moved store, it released the store the callee
+            // had handed on (`y = w(x)` answering `x`'s store) at `x`'s next bind.
+            // `LOFT_NO_LET_GO_WITNESS=1` leaves the witness as it was.
             Value::Block(b) if b.name == crate::variants::LET_GO => {
                 let mut out = (**b).clone();
+                let mut witnesses = Vec::new();
                 for op in &mut out.operators {
-                    if let Value::Set(ov, _) = op
-                        && let Some(&v) = self.var_mapping.get(ov)
-                    {
-                        *ov = v;
+                    if let Value::Set(ov, _) = op {
+                        if let Some(&v) = self.var_mapping.get(ov) {
+                            *ov = v;
+                        }
+                        if let Some(&w) = self.owner_witness.get(ov) {
+                            witnesses.push(w);
+                        }
+                    }
+                }
+                if !crate::env_once!(std::env::var_os("LOFT_NO_LET_GO_WITNESS").is_some()) {
+                    for w in witnesses {
+                        out.operators.push(v_set(
+                            w,
+                            Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
+                        ));
                     }
                 }
                 Value::Block(Box::new(out))
@@ -356,6 +373,7 @@ impl Scopes<'_> {
                         disturbance_site(data, self.d_nr, &cause),
                         self.copy_is_observable(v),
                         function.var_source(v),
+                        function.was_loop_var(v),
                     );
                 }
                 Value::Null
@@ -445,8 +463,9 @@ impl Scopes<'_> {
                 if let Some((_, av)) = self.moved_buffer.take_if(|(local, _)| *local == *ov) {
                     resets.push(av);
                 }
+                let mapped = self.var_mapping.get(ov).copied();
                 self.moved_temps.retain(|&(local, t)| {
-                    if local == *ov {
+                    if local == *ov || Some(local) == mapped {
                         resets.push(t);
                         false
                     } else {
@@ -859,7 +878,7 @@ impl Scopes<'_> {
                         args.get(2).map(Value::unspan),
                     )
                     && function
-                        .name(*self.var_mapping.get(rec).unwrap_or(rec))
+                        .label(*self.var_mapping.get(rec).unwrap_or(rec))
                         .starts_with("___clos_")
                     && let Some(&cw) = self.owner_witness.get(self.var_mapping.get(c).unwrap_or(c))
                 {
@@ -898,9 +917,9 @@ impl Scopes<'_> {
                         return Value::Null;
                     }
                     let c_v = *self.var_mapping.get(c).unwrap_or(c);
-                    let back = holders.back();
                     let held =
                         Value::Call(*get, vec![Value::Var(rec_v), Value::Int(i32::from(own))]);
+                    let back = holders.back();
                     return crate::data::v_if(
                         Value::Call(
                             data.def_nr("OpDistinctStore"),
@@ -922,7 +941,7 @@ impl Scopes<'_> {
                 if *d_nr == data.def_nr("OpCopyRecord")
                     && matches!(args.get(2).map(Value::unspan), Some(Value::Int(tp)) if tp & 0x8000 != 0)
                     && let Some(w) = args.first().and_then(|a| drop_bearing_source(a, function))
-                    && function.name(w).starts_with("__ref_")
+                    && function.label(w).starts_with("__ref_")
                     && !self.per_path_pairs.contains(&(u16::MAX, w))
                 {
                     self.drop_transferred
@@ -1139,7 +1158,7 @@ impl Scopes<'_> {
                 // for native codegen.
                 let is_lift_preamble = matches!(&scanned, Value::Insert(ops)
                     if ops.first().is_some_and(|op| matches!(op,
-                        Value::Set(v, _) if function.name(*v).starts_with("__lift_")))
+                        Value::Set(v, _) if function.label(*v).starts_with("__lift_")))
                         || Self::is_null_init_preamble(ops, function));
                 if is_lift_preamble {
                     scanned
@@ -1207,7 +1226,7 @@ impl Scopes<'_> {
             backings.extend(elems.iter().filter_map(|e| member_backing(function, e)));
         }
         for d in backings {
-            let name = function.name(d);
+            let name = function.label(d);
             if fn_ref
                 && name.starts_with("___clos_")
                 && let Some(pos) = self.var_order.iter().position(|&x| x == d)
@@ -1269,7 +1288,7 @@ impl Scopes<'_> {
             }
             Some(_) => return,
         };
-        if !function.name(t).starts_with("__ncc_")
+        if !function.label(t).starts_with("__ncc_")
             || !matches!(function.tp(t).base(), Type::Reference(_, _))
             || function.is_skip_free(t)
             || (0..function.count())
@@ -1281,7 +1300,7 @@ impl Scopes<'_> {
         // program local (`?? d`) is that local's, with its own scope.
         let holders = Self::ncc_fallback_holders(bl)
             .into_iter()
-            .filter(|h| function.name(*h).starts_with("__") && !function.is_skip_free(*h));
+            .filter(|h| function.label(*h).starts_with("__") && !function.is_skip_free(*h));
         for t in std::iter::once(t).chain(holders) {
             self.var_scope.remove(&t);
             self.var_order.retain(|x| *x != t);
@@ -1364,7 +1383,7 @@ impl Scopes<'_> {
             out.extend(
                 Scopes::ncc_fallback_holders(bl)
                     .into_iter()
-                    .filter(|h| function.name(*h).starts_with("__") && !function.is_skip_free(*h)),
+                    .filter(|h| function.label(*h).starts_with("__") && !function.is_skip_free(*h)),
             );
             let mut arms = Vec::new();
             if let Some(last) = bl.operators.last() {
@@ -1524,7 +1543,7 @@ impl Scopes<'_> {
                     _ => None,
                 };
                 if let Some(av) = arg_var {
-                    let n = function.name(av);
+                    let n = function.label(av);
                     if n.starts_with("__ref_") || n.starts_with("__rref_") {
                         // `av`'s scope is inherited from the enclosing
                         // assignment: `self.scope`.  `v`'s scope was
@@ -1634,6 +1653,18 @@ impl Scopes<'_> {
         data: &Data,
     ) -> Value {
         let unspanned = value.unspan();
+        // A leaf names its store where the lift ends only if nothing rebinds it in between:
+        // it is assigned once in the function, or every write of it is inside this value but
+        // the null slot reservation the function's prologue makes before any statement runs.
+        let body = &data.def(self.d_nr).code;
+        let leaves = lift_store_leaves(unspanned, data, &HashMap::default()).filter(|ls| {
+            ls.iter().all(|&x| {
+                !self.multi_assigned.contains(&x)
+                    || writes_of(unspanned, x, data)
+                        == writes_of(body, x, data) - prologue_reservations(body, x)
+            })
+        });
+        self.lift_store_leaves.insert(tmp, leaves);
         // `@FR-H-FreeTwice`, `@FR-O-Witness` — a lifted `??` join holds the subject's store on
         // one path and its fallback's on the other.  The fallback's holder owns that store with
         // a free of its own: a literal's accumulator (`h() ?? []`, `__kvb_N`, freed at exit), a
@@ -1861,4 +1892,94 @@ fn tail_var_through_blocks(v: &Value) -> Option<u16> {
         }
         _ => None,
     }
+}
+
+/// The variables whose STORE each leaf of a lift's value is, for `get_free_vars`' guarded lift
+/// free: a variable names its own; a projection its container's (`projection_container_var`,
+/// which reads only same-store ops); a variable assigned once in an enclosing block of the
+/// value (a `??` subject temp) what its assignment names.  A choice answers each arm; a block
+/// its tail, skipping the scratch releases a `match` leaves after it.  `None` for any other
+/// leaf — a null, a call, a literal: a store the lift may hold alone.
+pub(super) fn lift_store_leaves(
+    n: &Value,
+    data: &Data,
+    local: &HashMap<u16, &Value>,
+) -> Option<Vec<u16>> {
+    match n.unspan() {
+        Value::If(_, a, b) => {
+            let mut out = lift_store_leaves(a, data, local)?;
+            out.extend(lift_store_leaves(b, data, local)?);
+            Some(out)
+        }
+        Value::Block(bl) => {
+            let mut inner = local.clone();
+            let mut twice: HashSet<u16> = HashSet::default();
+            for op in &bl.operators {
+                if let Value::Set(x, rhs) = op.unspan()
+                    && inner.insert(*x, rhs).is_some()
+                {
+                    twice.insert(*x);
+                }
+            }
+            for x in twice {
+                inner.remove(&x);
+            }
+            let tail = bl.operators.iter().rev().find(|op| {
+                !matches!(op.unspan(), Value::Line(_))
+                    && !matches!(op.unspan(), Value::Call(d, _)
+                        if matches!(data.def(*d).name(), "OpFreeText" | "OpFreeRef" | "OpFreeRefIfDistinct"))
+            })?;
+            lift_store_leaves(tail, data, &inner)
+        }
+        Value::Var(x) => match local.get(x) {
+            Some(rhs) if !matches!(rhs.unspan(), Value::Null) => {
+                lift_store_leaves(rhs, data, local)
+            }
+            _ => Some(vec![*x]),
+        },
+        Value::Call(..) => {
+            let r = crate::use_analysis::projection_container_var(data, n)?;
+            match local.get(&r) {
+                Some(rhs) => lift_store_leaves(rhs, data, local),
+                None => Some(vec![r]),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The null `Set`s of `x` in the leading run of null `Set`s that opens a function body: the
+/// slot reservations, which run before any statement does.
+fn prologue_reservations(body: &Value, x: u16) -> usize {
+    let Value::Block(bl) = body.unspan() else {
+        return 0;
+    };
+    bl.operators
+        .iter()
+        .take_while(|o| match o.unspan() {
+            Value::Set(_, r) => matches!(r.unspan(), Value::Null),
+            Value::Line(_) => true,
+            _ => false,
+        })
+        .filter(|o| matches!(o.unspan(), Value::Set(y, _) if *y == x))
+        .count()
+}
+
+/// How many times `node` writes variable `x`: a `Set` of it, or a store minted into its slot
+/// (`OpDatabase(x, …)`).
+fn writes_of(node: &Value, x: u16, data: &Data) -> usize {
+    let mut n = 0;
+    node.walk(&mut |m| match m {
+        Value::Set(y, _) if *y == x => n += 1,
+        Value::Call(d, args)
+            if data.def(*d).name() == "OpDatabase"
+                && args
+                    .first()
+                    .is_some_and(|a| matches!(a.unspan(), Value::Var(y) if *y == x)) =>
+        {
+            n += 1;
+        }
+        _ => {}
+    });
+    n
 }

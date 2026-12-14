@@ -1,5 +1,6 @@
 use moros_map::*;
 
+#test
 fn test_ensure_chunk() {
   m = map_empty();
   map_ensure_chunk(m, 0, 0, 0);
@@ -7,6 +8,7 @@ fn test_ensure_chunk() {
   assert(len(m.m_chunks[0].ck_hexes) == 1024, "hexes allocated (32x32 grid)");
 }
 
+#test
 fn test_set_hex() {
   m = map_empty();
   h = Hex { h_height: 42, h_material: 3 };

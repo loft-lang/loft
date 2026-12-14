@@ -5,6 +5,7 @@
 // scales with the requested size.
 use graphics;
 
+#test
 fn test_text_height_uses_real_metrics() {
   f = graphics::gl_load_font("examples/DejaVuSans-Bold.ttf");
   // Skip gracefully if the bundled font isn't found in this run dir (keeps the

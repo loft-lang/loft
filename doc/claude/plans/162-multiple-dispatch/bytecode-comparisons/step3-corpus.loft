@@ -19,30 +19,35 @@ fn apply(f: fn(integer) -> integer, x: integer) -> integer { f(x) }
 
 fn tagged(label: text, n: integer = 7) -> text { "{label}{n}" }
 
+#test
 fn test_dense_call() {
   a = P { x: 1, y: 0 };
   b = P { x: 2, y: 0 };
   assert(far(a, b) == 3, "dense args take the dense overload: got {far(a, b)}");
 }
 
+#test
 fn test_nullable_in_position_0() {
   a: P? = P { x: 1, y: 0 };
   b = P { x: 2, y: 0 };
   assert(far(a, b) == 1003, "τ? in position 0 routes to the τ? overload: got {far(a, b)}");
 }
 
+#test
 fn test_nullable_in_position_1() {
   a = P { x: 1, y: 0 };
   b: P? = P { x: 2, y: 0 };
   assert(far(a, b) == 1003, "τ? in position 1 routes to the τ? overload too: got {far(a, b)}");
 }
 
+#test
 fn test_null_in_position_1() {
   a = P { x: 1, y: 0 };
   b: P? = null;
   assert(far(a, b) == -1, "a null in position 1 reaches the τ? overload: got {far(a, b)}");
 }
 
+#test
 fn test_stdlib_both_overload() {
   n: integer? = null;
   m: integer? = 9;
@@ -51,18 +56,22 @@ fn test_stdlib_both_overload() {
   assert(!r, "stdlib max with a null in position 1 propagates null: got {r}");
 }
 
+#test
 fn test_empty_argument_list() {
   assert(zero() == 0, "no arguments: got {zero()}");
 }
 
+#test
 fn test_width_carrying_literal() {
   assert(shape([1, 2, 3]) == 3, "the vector literal takes the parameter's element width: got {shape([1, 2, 3])}");
 }
 
+#test
 fn test_lambda_argument() {
   assert(apply(|v| { v * 3 }, 4) == 12, "the lambda takes the parameter's fn type: got {apply(|v| { v * 3 }, 4)}");
 }
 
+#test
 fn test_defaulted_argument() {
   assert(tagged("a") == "a7", "an omitted defaulted argument: got {tagged("a")}");
   assert(tagged("b", 2) == "b2", "and a supplied one: got {tagged("b", 2)}");

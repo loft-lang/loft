@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// A value-returning function; an earlier field of a literal assigns the vector a later field reads.
+// EXPECT: 1/[9,9]
+struct HV { r: vector<integer>, w: integer }
+fn c0() -> text { v = [1, 2, 3]; h = HV { w: { v = [9, 9]; 1 }, r: v }; return "{h.w}/{h.r}"; }
+fn main() { println("{c0()}"); }

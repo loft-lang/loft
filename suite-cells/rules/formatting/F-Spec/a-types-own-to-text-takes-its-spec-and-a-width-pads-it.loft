@@ -42,6 +42,7 @@ operator to_text(self: K, spec: text) -> text { if self == Kred { "k/{spec}" } e
 fn show<T: Printable>(v: T) -> text { "[{v:9}][{v:>9}]" }
 
 // A `to_text(self)` with no spec parameter: the field-shaping spec pads its text.
+#test
 fn test_a_width_pads_a_to_text_without_a_spec() {
   a = A { x: 7 };
   w = 6;
@@ -55,6 +56,7 @@ fn test_a_width_pads_a_to_text_without_a_spec() {
 }
 
 // A `to_text(self, spec)`: the rest of the spec reaches it as written, after the width.
+#test
 fn test_the_rest_of_the_spec_reaches_the_operator_as_written() {
   b = B { x: 7 };
   assert_eq("[{b:9}]", "[b7/      ]", "width pads the empty spec's text");
@@ -76,6 +78,7 @@ fn test_the_rest_of_the_spec_reaches_the_operator_as_written() {
 // A struct-enum variant and a plain enum take their enum's operator the same way.  The
 // literal holes come first: a hole after them once took a literal's subject temp, a record
 // held where a plain enum was expected.
+#test
 fn test_a_variant_and_a_plain_enum() {
   assert_eq("[{One { n: 7 }}][{Red}]", "[one7][r]", "no spec, literal first");
   assert_eq("[{One { n: 7 }:>9}]", "[     one7]", "variant, no spec parameter");
@@ -88,6 +91,7 @@ fn test_a_variant_and_a_plain_enum() {
 
 // Null renders `null` without calling the operator, and the width still pads it; the same
 // spec in a tuple member, whose text the parser reads twice; a generic's hole as its twin.
+#test
 fn test_null_a_tuple_member_and_a_generic() {
   a = A { x: 7 };
   b = B { x: 7 };

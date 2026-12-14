@@ -1,0 +1,7 @@
+# The whole file designated: every function in it is sandboxed, so each route must be traced
+# to `peek` itself.
+[sandbox]
+bare = ["whole/mod.loft"]
+
+[profile.bare]
+allow_libs = ["code"]

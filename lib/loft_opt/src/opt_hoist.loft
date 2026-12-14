@@ -49,7 +49,7 @@ pub fn rebound_vars(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<b
         name = def_name(b, def_nr);
         if (name == "OpDatabase" || name == "OpDatabaseNP") && len(args) > 0 {
           buf = loop_shape::var_of(loop_shape::unspan(args[0]));
-          if buf >= 0 && buf < count && d.variables.variables[buf]!.name.starts_with("__ref_p2_") {
+          if buf >= 0 && buf < count && own::label_of(d.variables.variables[buf]!).starts_with("__ref_p2_") {
             rebound[buf] = true;
           }
         }
@@ -177,7 +177,7 @@ pub fn owned_local(d: ir::Definition, r: integer) -> boolean {
     return false;
   }
   for dep in own::tp_depend(d.variables, r) {
-    if dep < 0 || dep >= len(d.variables.variables) || !d.variables.variables[dep]!.name.starts_with("__vdb") {
+    if dep < 0 || dep >= len(d.variables.variables) || !own::label_of(d.variables.variables[dep]!).starts_with("__vdb") {
       return false;
     }
   }
@@ -275,6 +275,7 @@ fn reserved_roots(b: ir::Bundle, lp: ir::Block) -> vector<integer> {
 // store otherwise, where it rebinds a path it pushes to, or where a push could alias another
 // held vector.  The mint tier, the held scalars, the callee inputs and every apart clause are
 // not carried.
+#long "inherited"
 fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block) -> LoopHoist {
   tier = (if (env_variable("LOFT_NO_WRITE_HOIST") ?? "0") == "0" { 1 } else { 0 }) + (if (env_variable("LOFT_NO_PUSH_HOIST") ?? "0") == "0" { 4 } else { 0 }) + (if (env_variable("LOFT_NO_MINT_HOIST") ?? "0") == "0" { 8 } else { 0 });
   d = b.data.definitions[vd]!;
@@ -285,7 +286,7 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
       blocked = true;
     }
   }
-  // `(R-Header)`'s text clause: a loop the gate declines is asked again with its text sets
+  // `@FR-R-Header`'s text clause: a loop the gate declines is asked again with its text sets
   // admitted.
   text_grown = false;
   if blocked {
@@ -613,7 +614,7 @@ pub fn mint_size(b: ir::Bundle, vd: integer, lp: ir::Block, path: text) -> integ
           at = "";
           root = -1;
           vtp = 0;
-          opt_push::mint_target(b, d, "OpNewRecord", args, at, root, vtp);
+          _ = opt_push::mint_target(b, d, "OpNewRecord", args, at, root, vtp);
           if at == path && vtp >= 0 && vtp < len(b.types) {
             match b.types[vtp].parts[0] {
               PtVector { content } => { if content >= 0 && content < len(b.types) { size[0] = b.types[content].size; } },
@@ -1138,6 +1139,7 @@ fn body_nodes(lp: ir::Block) -> vector<ir::Node> {
 fn apart_fresh(b: ir::Bundle, d: ir::Definition, nodes: vector<ir::Node>, path: text) -> vector<boolean> {
   fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
   grew = true;
+  #ends "a fixpoint: fresh[v] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
     for n in nodes {
@@ -1150,7 +1152,7 @@ fn apart_fresh(b: ir::Bundle, d: ir::Definition, nodes: vector<ir::Node>, path: 
                 name = def_name(b, def_nr);
                 at = ""; r = -1; vtp = -1;
                 if name == "OpNewRecord" {
-                  opt_push::mint_target(b, d, name, args, at, r, vtp);
+                  _ = opt_push::mint_target(b, d, name, args, at, r, vtp);
                 }
                 first = if len(args) > 0 { loop_shape::var_of(loop_shape::unspan(args[0])) } else { -1 };
                 ret = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!);

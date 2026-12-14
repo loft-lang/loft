@@ -41,6 +41,7 @@ fn show(d: Doc) -> text {
 }
 
 // c1: a plain call into a fresh local: buf 1 2 3 then 100 101; pieces 4 8 then len 5
+#test
 fn test_a_plain_call() {
   d0 = Doc { buf: [1, 2, 3], pieces: [2, 4], n: 0 };
   d1 = grow(d0, 2);
@@ -50,6 +51,7 @@ fn test_a_plain_call() {
 
 // c2: the rebind — d handed back as the buffer, read while the locals are built.  Three steps:
 // buf 1 → 1,100 → 1,100,100,101 → 1,100,100,101,100,101,102; pieces doubled and the length added
+#test
 fn test_the_rebind() {
   d = Doc { buf: [1], pieces: [1], n: 0 };
   for k in 1..4 { d = grow(d, k); }
@@ -68,6 +70,7 @@ fn grow_under_header(d: Doc, extra: integer) -> Doc {
 }
 
 // c3: a loop holding d.buf (its header) while np grows; under a rebind np grows in d's store
+#test
 fn test_a_holder_over_an_argument() {
   d = Doc { buf: [5, 6, 7, 8], pieces: [], n: 0 };
   d = grow_under_header(d, 2);
@@ -84,6 +87,7 @@ fn maybe(d: Doc, keep: boolean) -> Doc {
 }
 
 // c4: an exit that answers another record after the local was built; and a fresh buffer
+#test
 fn test_an_exit_that_does_not_store_it() {
   d = Doc { buf: [1, 2], pieces: [3], n: 4 };
   a = maybe(d, false);
@@ -99,6 +103,7 @@ fn either(d: Doc, keep: boolean) -> Doc {
 }
 
 // c5: one exit stores the local, another answers an empty field
+#test
 fn test_one_exit_stores_another_does_not() {
   d = Doc { buf: [1, 2, 3], pieces: [], n: 0 };
   assert(show(either(d, true)) == "3:60 1:1 1" && show(either(d, false)) == "0:0 1:2 2",
@@ -115,6 +120,7 @@ fn add_line(l: Lines, s: text) -> Lines {
 }
 
 // c6: heap-owning elements under a rebind: each row a text of its own
+#test
 fn test_heap_owning_elements() {
   l = Lines { rows: [], count: 0 };
   for w in ["a", "bb", "ccc"] { l = add_line(l, w); }
@@ -138,6 +144,7 @@ fn list_sum(d: Decoded) -> integer {
 fn vtotal(v: vector<integer>) -> integer { t = 0; for x in v { t += x; } t }
 
 // c7: a variant's field: items 2 3 4 5
+#test
 fn test_a_variant_field() {
   r = decode_list([1, 2, 3, 4, 5], 4);
   assert(list_sum(r) == 4014 && r.next == 4, "c7 {list_sum(r)} {r.next}");

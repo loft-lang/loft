@@ -42,7 +42,7 @@ pub fn new_child_rec(self: state::State, field: state::DbRef, tp: integer) -> st
 // released ends the run (`@FR-H-DropOnce`).
 pub fn drop_enter(self: state::State, r: state::DbRef, tp: integer) {
   if own_root(r, tp) && crt::drop_released(r.store_nr) {
-    self.stop("a value was released twice: its OpDrop ran again on record {r.rec} of store #{r.store_nr} — by a call of `OpDrop` in the program, or by a defect in the loft compiler (please report it)");
+    self.stop("a value was released twice: its `operator drop` ran again on record {r.rec} of store #{r.store_nr} — a defect in the loft compiler (please report it)");
   }
 }
 
@@ -91,32 +91,6 @@ pub fn get_ref(v1: state::DbRef, fld: integer) -> state::DbRef {
   } else {
     state::DbRef { store_nr: v1.store_nr, rec: rec, pos: 8 }
   }
-}
-
-// `Stores::copy_closure_record`: a closure record of type `tp` copied, the captures it owns —
-// its fields of the owned-reference shape — given records of their own.
-pub fn copy_closure(self: state::State, src: state::DbRef, tp: integer) -> state::DbRef {
-  self.load_table();
-  shape = -1;
-  for t in self.types {
-    if t.name == "dbref" {
-      shape = t#index;
-    }
-  }
-  owned: vector<integer> = [];
-  match self.types[tp]?.parts[0] {
-    PtStruct { fields } => {
-      for f in fields {
-        if f.content == shape {
-          owned += [f.position];
-        }
-      }
-    }
-    _ => {}
-  }
-  io: vector<integer> = [state::NULL_STORE, 0, 0];
-  crt::copy_closure(io, tp, src.store_nr, src.rec, src.pos, owned);
-  out_ref(io)
 }
 
 // A native `natives::light` carries, called by `OpStaticCall`'s arm on the stack as it stands.
@@ -251,6 +225,7 @@ pub fn call_line(self: state::State, call_pos: integer) -> integer {
   lo = 0;
   hi = len(self.lines) / 2;
   // The first pair at or past `call_pos`; the one before it is the line.
+  #decreases hi - lo
   while lo < hi {
     mid = (lo + hi) / 2;
     if (self.lines[2 * mid] ?? 0) < call_pos {
@@ -361,6 +336,7 @@ pub fn reflect_push(self: state::State, kt: integer) {
       // Whole or nothing: a key the element's fields do not hold drops the list.
       whole = true;
       k = 0;
+      #decreases len(keys) - (k + 1)
       while k + 1 < len(keys) {
         if efields[keys[k] ?? -1] == null {
           whole = false;
@@ -371,6 +347,7 @@ pub fn reflect_push(self: state::State, kt: integer) {
         ksize = self.types[ki]?.size ?? 0;
         kpos = p + self.field_at(ti, "keys");
         k = 0;
+        #decreases len(keys) - (k + 1)
         while k + 1 < len(keys) {
           ef = efields[keys[k] ?? 0]!;
           crt::vec_append(self.lio, s, r, kpos, ksize);
@@ -411,6 +388,7 @@ fn data_field(self: state::State, kt: integer, position: integer) -> integer {
 // inline record field — as a `ValueInfo` in a store of its own, its reference pushed.  A
 // position no data field begins at, or a null record, answers `OtherKind` with nothing read;
 // a scalar's null is its own kind's sentinel.
+#long "inherited"
 fn field_value_push(self: state::State, vs: integer, vr: integer, vp: integer, kt0: integer, path: vector<integer>) {
   self.load_table();
   fv = self.type_nr("ValueInfo");
@@ -752,9 +730,9 @@ pub fn get_stack_fn_ref(self: state::State) {
 // through the `&fn(…)` link in the frame slot `pos` back from the top before the pop.
 pub fn set_stack_fn_ref(self: state::State) {
   pos = self.code_u16();
-  self.get_stack_i64();
-  self.get_stack_i64();
-  self.get_stack_i64();
+  _ = self.get_stack_i64();
+  _ = self.get_stack_i64();
+  _ = self.get_stack_i64();
   link = self.get_var_dbref(pos - 24);
   if link.store_nr != self.stk || link.rec != 1 {
     self.stop("not carried: a function reference written through a link outside the stack");
@@ -766,14 +744,14 @@ pub fn set_stack_fn_ref(self: state::State) {
 // `State::store_tag`: the C runtime's stores carry no owner tag (a Rust testing gate's), so
 // the reference and the tag are read and nothing is marked.
 pub fn store_tag(self: state::State) {
-  self.get_stack_dbref();
-  self.code_u16();
+  _ = self.get_stack_dbref();
+  _ = self.code_u16();
 }
 
 // `State::free_ref_tag`: as `free_ref`; the tag the Rust gate checks is read and not compared.
 pub fn free_ref_tag(self: state::State) {
   r = self.get_stack_dbref();
-  self.code_u16();
+  _ = self.code_u16();
   self.put_stack_dbref(r);
   self.free_ref();
 }
@@ -793,7 +771,7 @@ pub fn sizeof_ref(self: state::State) {
 // `State::parallel_begin` / `parallel_arm` / `parallel_join` (a `par` block): the arms' code
 // offsets collected, then the run handed back (`native` is `PAR_BLOCK`) to run each arm.
 pub fn parallel_begin(self: state::State) {
-  self.code_u8();
+  _ = self.code_u8();
   self.arm_offsets.clear();
 }
 
@@ -834,6 +812,7 @@ pub fn fill_keyed(self: state::State, parent: state::DbRef, src: state::DbRef, r
     if len(gm!) >= 6 {
       members = gm!;
       k = 0;
+      #decreases len(members) - (k + 2)
       while k + 2 < len(members) {
         held = held || (members[k + 1] ?? -1) == 0;
         nullable = nullable || self.has(state::F_NULLABLE_ELEMENT, members[k + 2] ?? 0);
@@ -864,6 +843,7 @@ pub fn fn_call_ref_store(self: state::State, fn_var: integer, arg_size: integer,
   if d >= 0 {
     inst = -1;
     k = 0;
+    #decreases len(self.store_insts) - (k + 2)
     while k + 2 < len(self.store_insts) {
       if (self.store_insts[k] ?? -1) == d && (self.store_insts[k + 1] ?? -1) == mask {
         inst = self.store_insts[k + 2] ?? -1;

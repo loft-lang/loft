@@ -149,7 +149,7 @@ fn main() {
   frag: hash<Rec[id]> = [];
   for g in 0..2000 { frag += [make(g)] }
   for d in 200..2000 { frag[d] = null }
-  store_reclaim(frag);
+  _ = store_reclaim(frag);
   if !store_persist_copy(frag, src_path) { println("FAIL write"); return }
   report(frag, "source", file(src_path).size);
 

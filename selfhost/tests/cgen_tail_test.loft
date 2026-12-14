@@ -29,6 +29,7 @@ fn count(t: text, what: text) -> integer {
   n
 }
 
+#test
 fn test_a_shared_tail_is_written_once() {
   t = tail(10);
   body = "    if (a) {{\n{t}        t1 = v9_r;\n        loft_text_free(cx, &t7);\n        return t1;\n    }}\n    if (b) {{\n        loft_free_var(cx, &v99_own);\n{t}        t2 = v8_r;\n        loft_text_free(cx, &t7);\n        return t2;\n    }}\n{t}    t3 = v9_r;\n    loft_text_free(cx, &t7);\n    return t3;\n";
@@ -45,6 +46,7 @@ fn test_a_shared_tail_is_written_once() {
   assert(m.starts_with("    loft_ref loft_rv;\n"), "{m}");
 }
 
+#test
 fn test_a_read_of_a_name_the_tail_releases_stays_where_it_was() {
   // `t1 = v5_x;` copies a name the tail frees: read first it would see the record, read in
   // place it sees what the exit saw.  So each read stays at its place, the two exits differ in
@@ -57,6 +59,7 @@ fn test_a_read_of_a_name_the_tail_releases_stays_where_it_was() {
   assert(m.contains("loft_rv = v55_y;") && m.contains("loft_rv = v66_y;"), "{m}");
 }
 
+#test
 fn test_a_tail_under_a_braceless_if_or_naming_a_nested_local_stays() {
   t = tail(10);
   braceless = "{t}    return;\n    if (a)\n{t}    return;\n";
@@ -65,6 +68,7 @@ fn test_a_tail_under_a_braceless_if_or_naming_a_nested_local_stays() {
   assert(cgen_tail::merge("void", nested) == "", "nested");
 }
 
+#test
 fn test_a_release_of_the_returned_name_keeps_the_exit() {
   t = tail(10);
   assert(cgen_tail::merge("loft_ref", "{t}    return v3_x;\n{t}    return v3_x;\n") == "", "writes the result");

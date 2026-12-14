@@ -1,0 +1,9 @@
+#width 32
+// The same type asked for as the file's `integer`: no conversion is found, although (W-Name)
+// says `x as integer` of a float in a regime file is "the i32 of it, null where it does not fit".
+struct K { ms: i64 }
+operator to_integer(self: K) -> i64 { self.ms }
+fn main() { k = K { ms: 7l }; n = k as integer; println("{n}"); }
+// EXPECT: error: narrowing cast from integer to i32 may not fit at runtime; use `i32?`
+// (C26 as built: the conversion answers an `i64`, which a bare `as integer` narrows only by
+// (I-Narrow)'s refusal; `k as integer?` answers 7, `k as integer ?? -1` too.)

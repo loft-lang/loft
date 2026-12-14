@@ -39,6 +39,7 @@ fn enc(bytes: const vector<u8>) -> text {
   out
 }
 
+#test
 fn test_a_literal_read_beside_discharge_blocks() {
   b: vector<u8> = [102, 111, 111, 98, 97];
   assert(enc(b) == "Zm9vYmE=", "e1 {enc(b)}");
@@ -46,6 +47,7 @@ fn test_a_literal_read_beside_discharge_blocks() {
 
 // e2: the index block assigns the text after it is read: t[1] of the OLD "abc" is 'b', and t
 // holds "xyz" afterwards.
+#test
 fn test_a_later_operand_assigns_it() {
   t = "abc";
   c = t[{ t = "xyz"; 1 }];
@@ -58,6 +60,7 @@ fn pick(s: text, k: integer) -> character {
   s[(k / 2 ?? 0) % 5 ?? 0]
 }
 
+#test
 fn test_a_parameter() {
   assert(pick("hello", 7) == 'l', "e4 {pick(\"hello\", 7)}");
 }

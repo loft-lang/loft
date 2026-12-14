@@ -411,7 +411,7 @@ fn member_mint(m: &Value, function: &Function, data: &Data) -> Option<MemberMint
     // which still names the store: the claimant to disarm, as a construction's work-ref is.
     if let Value::Block(_) = m.unspan()
         && let Some(w) = super::backings::block_tail_var(m)
-        && crate::variables::owns_literal_backing_store(function.name(w))
+        && crate::variables::owns_literal_backing_store(function.label(w))
         && !function.is_skip_free(w)
         && !crate::env_once!(std::env::var_os("LOFT_NO_NULL_MEMBER_OWNED").is_some())
     {
@@ -420,7 +420,7 @@ fn member_mint(m: &Value, function: &Function, data: &Data) -> Option<MemberMint
     // A null keyed member's materialise hands the tuple a store its never-free accumulator
     // minted (`Parser::keyed_place_materialise`): the member is that store's only owner.
     if let Value::Var(w) = m.unspan()
-        && crate::variables::owns_literal_backing_store(function.name(*w))
+        && crate::variables::owns_literal_backing_store(function.label(*w))
         && function.is_skip_free(*w)
     {
         return Some(MemberMint::Adopted);

@@ -8,6 +8,7 @@
 
 use ir;
 use scope_fn;
+use scope_tuple_fn_mirror;
 use scope_scan;
 use scope_args;
 use scope_get_free_vars;
@@ -18,6 +19,9 @@ use own;
 use opt_names;
 use ir_pass_tree;
 use scope_capture_adoption;
+use scope_handles;
+use scope_scan_set;
+use scope_witness;
 
 // port: free_vars.rs struct Delivered — the return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -129,7 +133,9 @@ fn capture_slots_walk(n: ir::Node, record: integer, set_dbref: integer, out: vec
 }
 
 // port: free_vars.rs fn free_vars
-pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr: ir::Node, f: ir::Function, tp0: ir::TypeT, to_scope: integer) -> vector<ir::Node> {
+#long "inherited"
+pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_in: ir::Node, f: ir::Function, tp0: ir::TypeT, to_scope: integer) -> vector<ir::Node> {
+  expr = expr_in;
   def = b.data.definitions[s.d_nr]!;
   def_ret = def.returned[0] ?? ir::TyVoid;
   tp = if to_scope == 1 && "{tp0}" == "{def_ret}" { text_buffer_in_frame(def, tp0, f) } else { tp0 };
@@ -149,7 +155,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
         TyReference { n } => n,
         _ => -1
       };
-      if rec < 0 || !scope_args::def_name(b, rec).starts_with("__closure_") || !scope_capture_adoption::record_store_leaves_frame(s, b, f, v) || scope_fn::has(link_delivered, v) {
+      if rec < 0 || !ir::def_label(b.data.definitions[rec]!).starts_with("__closure_") || !scope_capture_adoption::record_store_leaves_frame(s, b, f, v) || scope_fn::has(link_delivered, v) {
         continue;
       }
       shared = false;
@@ -221,6 +227,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
   rebound_sources: vector<integer> = [];
   if is_return {
     collect_return_sources(s, expr, sources);
+    collect_tuple_fn_members(s, f, expr, sources);
     if return_has_null_arm(expr, s.ops.null_ref_sentinel) {
       live_here = scope_scan::variables(s, to_scope);
       for v in sources {
@@ -247,7 +254,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
           null_arm += [v];
         }
       }
-      // loft#2671, `(O-Complete)` — a source that owns nothing but VIEWS stores this frame owns
+      // loft#2671, `@FR-O-Complete` — a source that owns nothing but VIEWS stores this frame owns
       // (a local bound from a join names the temps its arms were lifted into): each such store
       // is released unless it is the store returned.
       if env_variable("LOFT_NO_JOIN_RETURN_BACKINGS") == null {
@@ -272,7 +279,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     for v in 0..scope_fn::count(f) {
       if scope_fn::is_argument(f, v) && !scope_fn::has(sources, v) && !scope_fn::has(null_arm, v) && joins_as_record(scope_fn::tp(f, v)) {
         nm = scope_fn::name(f, v);
-        if nm != "__retbuf" && !collection_return && hidden_attr_named(def, nm) {
+        if scope_fn::fn_label(f, v) != "__retbuf" && !collection_return && hidden_attr_named(def, nm) {
           null_arm += [v];
         }
       }
@@ -343,7 +350,19 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     scope_scan::set_scope_of(s, tmp, s.scope);
     s.var_order += [tmp];
     free_if = if return_borrows_closure(def) { scope_fn::def_nr(b, "OpFreeRefOrHandUp") } else { s.ops.free_if_distinct };
-    result = bind_return_temp(s, b, tmp, expr, f);
+    // @PLN239 P2 S3 — the sources released in the arms that do not hand them up, where nothing
+    // below reads one; the guarded releases otherwise.
+    per_arm: ir::Node? = null;
+    if len(rebound_sources) == 0 && !view_guarded && free_if == s.ops.free_if_distinct
+      && len([for sr in sources if scope_scan::get(s.owner_witness, sr) >= 0 { sr }]) == 0 {
+      per_arm = join_released_per_arm(s, b, expr, f, null_arm, arm_dropped, ls);
+    }
+    result: vector<ir::Node> = [];
+    if per_arm != null {
+      result = [ir::NdSet { var: tmp, inner: per_arm! }];
+    } else {
+      result = bind_return_temp(s, b, tmp, expr, f);
+    }
     if scope_fn::is_record(tp) {
       distinct_frees(s, f, ls, tmp, true);
       // loft#2671 — a buffer kept where a source that owns nothing still names it is keyed on
@@ -354,7 +373,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
       hooks_follow_returned_frees(s, ls, tmp);
     }
     result += ls;
-    for src in null_arm {
+    guarded_sources = if per_arm != null { [] } else { null_arm };
+    for src in guarded_sources {
       hook = if scope_fn::has(arm_dropped, src) { null } else { scope_drops::scope_end_drop(s, b, f, src) };
       if hook != null {
         result += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: src }, ir::NdVar { n: tmp }] }, t: hook!, f: ir::NdNull }];
@@ -644,7 +664,7 @@ fn cond_lifts(expr: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(expr) {
     NdIf { cond } => match scope_fn::unspan(cond) {
       NdInsert { items } => len(items) > 0 && match items[0]! {
-        NdSet { var } => scope_fn::name(f, var).starts_with("__lift_"),
+        NdSet { var } => scope_fn::fn_label(f, var).starts_with("__lift_"),
         _ => false
       },
       _ => false
@@ -809,7 +829,7 @@ fn names_var0(args: vector<ir::Node>, w: integer) -> boolean {
 // port: free_vars.rs fn return_borrows_closure
 fn return_borrows_closure(d: ir::Definition) -> boolean {
   for a in d.attributes {
-    if a.name == "__closure" {
+    if own::attr_label(a) == "__closure" {
       return scope_fn::has(scope_fn::depend(d.returned[0] ?? ir::TyVoid), a#index);
     }
   }
@@ -928,8 +948,8 @@ fn arm_hand_off(s: scope_scan::Scopes, arm: ir::Node, f: ir::Function) -> intege
 fn join_arm_hand_offs(s: scope_scan::Scopes, value: ir::Node, f: ir::Function, out: vector<integer>) -> boolean {
   match scope_fn::unspan(value) {
     NdIf { t, f: e } => {
-      join_arm_hand_offs(s, t, f, out);
-      join_arm_hand_offs(s, e, f, out);
+      _ = join_arm_hand_offs(s, t, f, out);
+      _ = join_arm_hand_offs(s, e, f, out);
       true
     },
     _ => {
@@ -1192,6 +1212,14 @@ fn bind_return_temp(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, expr: ir
         }
       }
     },
+    // @PLN239 P4 S4 — in a moved variant the answer may be the moved parameter's owned local,
+    // which this exit does not free: the temporary takes its store by alias (`@FR-O-Proxy`),
+    // where bound as the local itself it is a record copy and the store had no release here.
+    NdVar { n: x } => {
+      if binds::moved_params(b.data.definitions[s.d_nr]!) != 0 && !scope_fn::is_argument(f, x) && len(scope_fn::deps(f, x)) == 0 && own::heap_def_nr(scope_fn::tp(f, x)) != null {
+        return [scope_fn::v_set(tmp, scope_fn::op(b, "OpRefAlias", [ir::NdVar { n: x }]))];
+      }
+    },
     _ => {}
   }
   [scope_fn::v_set(tmp, expr)]
@@ -1405,6 +1433,52 @@ pub fn collect_return_sources(s: scope_scan::Scopes, n: ir::Node, out: vector<in
   }
 }
 
+// port: returns.rs fn collect_tuple_fn_members — `@FR-L-CapOwn`: the fn-ref LOCALS a tuple in
+// result position hands out as members (`return (g, 3)` delivers `g`'s closure as `return g`
+// does).  Only fn-typed locals: a heap member is copied into the tuple's own backing.
+pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdTuple { items } => {
+      for m in items {
+        found: vector<integer> = [];
+        collect_return_sources(s, m, found);
+        for v in found {
+          if v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction && !scope_fn::has(out, v) {
+            out += [v];
+          }
+        }
+        collect_tuple_fn_members(s, f, m, out);
+      }
+    },
+    NdBlock { block } => {
+      l = last_non_free_result(s, block[0].operators);
+      if l >= 0 {
+        collect_tuple_fn_members(s, f, block[0].operators[l]!, out);
+      }
+    },
+    NdInsert { items } => {
+      l = last_non_free_result(s, items);
+      if l >= 0 {
+        collect_tuple_fn_members(s, f, items[l]!, out);
+      }
+    },
+    NdReturn { inner } => collect_tuple_fn_members(s, f, inner, out),
+    // A tuple local hands out the records its mirrors name.
+    NdVar { n: t } => if t < scope_fn::count(f) {
+      for m in scope_tuple_fn_mirror::mirrors_of(f, t) {
+        if !scope_fn::has(out, m) {
+          out += [m];
+        }
+      }
+    },
+    NdIf { t, f: e } => {
+      collect_tuple_fn_members(s, f, t, out);
+      collect_tuple_fn_members(s, f, e, out);
+    },
+    _ => {}
+  }
+}
+
 // port: returns.rs fn last_non_free_result — its index, -1 for none.
 pub fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> integer {
   k = len(ops);
@@ -1551,7 +1625,7 @@ fn free_copied_text_sources(s: scope_scan::Scopes, result: vector<ir::Node>, exp
     if freed {
       continue;
     }
-    n = scope_fn::name(f, w);
+    n = scope_fn::fn_label(f, w);
     if n.starts_with("__work_") || (n.starts_with("__ncc_") && scope_fn::is_skip_free(f, w)) || (!scope_fn::is_skip_free(f, w) && !(scope_fn::tp(f, w) is TyRefVar)) {
       result += [free_text(s, w)];
     }
@@ -1640,6 +1714,7 @@ fn push_text_arms(b: ir::Bundle, n: ir::Node, av: integer) -> ir::Node {
 }
 
 // port: insert_free.rs fn insert_free — the frees placed around a block's value.
+#long "inherited"
 fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vector<ir::Node>, is_return: boolean, f: ir::Function) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
   ops = block.operators;
@@ -1773,4 +1848,293 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
     }
   }
   [ir::NdBlock { block: [ir::Block { name: block.name, operators: ls, result: block.result, scope: block.scope, var_size: 0 }] }]
+}
+
+// port: free_vars.rs fn join_released_per_arm — @PLN239 P2 S3: a return join whose sources are
+// released in its arms, where the arm is the path: each arm releases, hook then store, every
+// source it does not hand up, ahead of the value it yields, so no release asks which arm ran.
+// Taken only where every arm is a source local or `null`, every source is a record of this
+// frame's own (or the promoted return buffer), no source or arm views another source, no two
+// sources may name one store (the alias partition over the body and this return), and the
+// sweep below names a source only as the witness of another class's guard.  `null` keeps the
+// guarded releases, which are right everywhere.  `LOFT_NO_ARM_RELEASE=1` keeps them always.
+fn join_released_per_arm(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Node, f: ir::Function, sources: vector<integer>, arm_dropped: vector<integer>, sweep: vector<ir::Node>) -> ir::Node? {
+  if len(sources) == 0 || env_variable("LOFT_NO_ARM_RELEASE") != null {
+    return null;
+  }
+  // A materialised field return is `return_field`'s to hand over (`R-ReturnField`).
+  if env_variable("LOFT_NO_RETURN_FIELD") == null && has_view_return_block(expr) {
+    return null;
+  }
+  arms: vector<integer> = [];
+  if !join_arm_values(s, expr, arms) {
+    return null;
+  }
+  for x in sources {
+    own = scope_fn::is_record(scope_fn::tp(f, x)) && (!scope_fn::is_argument(f, x) || scope_drops::is_promoted_ret_buffer(s, b, f, x));
+    if !own || views_a_source(f, x, sources) {
+      return null;
+    }
+  }
+  for a in arms {
+    if a >= 0 && (!scope_fn::has(sources, a) || views_a_source(f, a, sources)) {
+      return null;
+    }
+  }
+  if s.d_nr < 0 || s.d_nr >= len(b.data.definitions) {
+    return null;
+  }
+  // A source the parser body never names is a temp of this pass, whose writes it does not show.
+  for x in sources {
+    if !reads_any(s.def_code, [x]) {
+      return null;
+    }
+  }
+  classes = scope_alias_partition::partition([s.def_code, expr], f, b);
+  roots: vector<integer> = [];
+  for x in sources {
+    r = scope_alias_partition::find(classes, x);
+    if scope_fn::has(roots, r) {
+      return null;
+    }
+    roots += [r];
+  }
+  for op in sweep {
+    if reads_any(op, sources) && !witness_only(s, op, sources, classes) {
+      return null;
+    }
+  }
+  released_walk(s, b, f, expr, sources, arm_dropped)
+}
+
+// Does `n` read (`Var`) any of `vars`?
+fn reads_any(n: ir::Node, vars: vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  if match u { NdVar { n: x } => scope_fn::has(vars, x), _ => false } {
+    return true;
+  }
+  for c in scope_fn::children(u) {
+    if reads_any(c, vars) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is there a `materialized_view_return` block anywhere in `n`?
+fn has_view_return_block(n: ir::Node) -> boolean {
+  u = scope_fn::unspan(n);
+  if match u { NdBlock { block } => block[0].name == "materialized_view_return", _ => false } {
+    return true;
+  }
+  for c in scope_fn::children(u) {
+    if has_view_return_block(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn views_a_source(f: ir::Function, v: integer, sources: vector<integer>) -> boolean {
+  for d in scope_fn::depend(scope_fn::tp(f, v)) {
+    if d != v && scope_fn::has(sources, d) {
+      return true;
+    }
+  }
+  false
+}
+
+fn var_of(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => x,
+    _ => -1
+  }
+}
+
+// A sweep op that names a source only as the WITNESS of a guard on a local of another class
+// (`OpFreeRefIfDistinct(w, src)`, `if OpDistinctStore(w, src) <hook of w>`): `w` can never hold
+// that store, so releasing `src` first changes nothing it reads.
+fn witness_only(s: scope_scan::Scopes, op: ir::Node, sources: vector<integer>, classes: scope_alias_partition::Partition) -> boolean {
+  w = -1;
+  src = -1;
+  body_ok = true;
+  match scope_fn::unspan(op) {
+    NdCall { def_nr, args } => {
+      if def_nr != s.ops.free_if_distinct || len(args) != 2 {
+        return false;
+      }
+      w = var_of(args[0]!);
+      src = var_of(args[1]!);
+    },
+    NdIf { cond, t: tn, f: fa } => {
+      if !(scope_fn::unspan(fa) is NdNull) {
+        return false;
+      }
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => {
+          if def_nr != s.ops.distinct_store || len(args) != 2 {
+            return false;
+          }
+          w = var_of(args[0]!);
+          src = var_of(args[1]!);
+        },
+        _ => { return false; }
+      }
+      body_ok = !reads_any(tn, sources);
+    },
+    _ => { return false; }
+  }
+  if w < 0 || src < 0 || scope_fn::has(sources, w) || !scope_fn::has(sources, src) {
+    return false;
+  }
+  body_ok && scope_alias_partition::find(classes, w) != scope_alias_partition::find(classes, src)
+}
+
+// port: free_vars.rs fn join_arm_values — the local each arm of a join hands up, -1 for a null
+// arm; false where an arm is anything else.
+fn join_arm_values(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) -> boolean {
+  match scope_fn::unspan(n) {
+    NdNull => {
+      out += [-1];
+      true
+    },
+    NdCall { def_nr, args } => {
+      if def_nr != s.ops.null_ref_sentinel || len(args) != 0 {
+        return false;
+      }
+      out += [-1];
+      true
+    },
+    NdVar { n: v } => {
+      out += [v];
+      true
+    },
+    NdIf { t: tn, f: fa } => join_arm_values(s, tn, out) && join_arm_values(s, fa, out),
+    NdBlock { block } => {
+      bl = block[0];
+      rb = scope_fn::base(bl.result[0] ?? ir::TyVoid);
+      if rb is TyVoid || rb is TyNull {
+        return false;
+      }
+      i = last_non_free_result(s, bl.operators);
+      i >= 0 && join_arm_values(s, bl.operators[i]!, out)
+    },
+    NdInsert { items } => {
+      i = last_non_free_result(s, items);
+      i >= 0 && join_arm_values(s, items[i]!, out)
+    },
+    _ => false
+  }
+}
+
+// The local a value position hands up, -1 for null, -2 for anything else.
+fn handed_of(s: scope_scan::Scopes, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => v,
+    NdNull => -1,
+    NdCall { def_nr, args } => if def_nr == s.ops.null_ref_sentinel && len(args) == 0 { -1 } else { -2 },
+    _ => -2
+  }
+}
+
+// The releases of an arm handing up `handed` (-1: a null arm): every other source's hook, then
+// its store (`@FR-O-Buffer`: the promoted buffer only where it is not the caller's store).
+fn arm_releases(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, sources: vector<integer>, arm_dropped: vector<integer>, handed: integer) -> vector<ir::Node> {
+  ops: vector<ir::Node> = [];
+  for x in sources {
+    if x == handed {
+      continue;
+    }
+    if !scope_fn::has(arm_dropped, x) {
+      hook = scope_drops::scope_end_drop(s, b, f, x);
+      if hook != null {
+        ops += [hook!];
+      }
+    }
+    free = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: x }] };
+    if s.entry_buf >= 0 && s.entry_buf == x {
+      free = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: x }, ir::NdVar { n: s.entry_w }] }, t: free, f: ir::NdNull };
+    }
+    ops += [free];
+  }
+  ops
+}
+
+// port: free_vars.rs fn release_in_arms — the join with each arm's releases placed just ahead
+// of the value it hands up; null where an arm's value is not the last operator of a block.
+fn released_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, node: ir::Node, sources: vector<integer>, arm_dropped: vector<integer>) -> ir::Node? {
+  match node {
+    NdSpan { pos, inner } => {
+      r = released_walk(s, b, f, inner, sources, arm_dropped);
+      if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } }
+    },
+    NdIf { cond, t: tn, f: fa } => {
+      ta = released_arm(s, b, f, tn, sources, arm_dropped);
+      if ta == null {
+        return null;
+      }
+      fb = released_arm(s, b, f, fa, sources, arm_dropped);
+      if fb == null {
+        return null;
+      }
+      ir::NdIf { cond: cond, t: ta!, f: fb! }
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      out: vector<ir::Node> = [];
+      if !released_ops(s, b, f, bl.operators, sources, arm_dropped, out) {
+        return null;
+      }
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: out, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdInsert { items } => {
+      out: vector<ir::Node> = [];
+      if !released_ops(s, b, f, items, sources, arm_dropped, out) {
+        return null;
+      }
+      ir::NdInsert { items: out }
+    },
+    _ => null
+  }
+}
+
+fn released_ops(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, sources: vector<integer>, arm_dropped: vector<integer>, out: vector<ir::Node>) -> boolean {
+  i = last_non_free_result(s, ops);
+  if i < 0 {
+    return false;
+  }
+  h = handed_of(s, ops[i]!);
+  if h != -2 {
+    for k in 0..i {
+      out += [ops[k]!];
+    }
+    out += arm_releases(s, b, f, sources, arm_dropped, h);
+    for k in i..len(ops) {
+      out += [ops[k]!];
+    }
+    return true;
+  }
+  r = released_walk(s, b, f, ops[i]!, sources, arm_dropped);
+  if r == null {
+    return false;
+  }
+  for k in 0..len(ops) {
+    out += [if k == i { r! } else { ops[k]! }];
+  }
+  true
+}
+
+// An `if` arm: a bare local or `null` takes its releases as an `Insert` in the arm slot (the
+// spelling `free_record_in_omitting_arms` gives a bare arm); any other arm is walked.
+fn released_arm(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, node: ir::Node, sources: vector<integer>, arm_dropped: vector<integer>) -> ir::Node? {
+  h = handed_of(s, node);
+  if h == -2 {
+    return released_walk(s, b, f, node, sources, arm_dropped);
+  }
+  ops = arm_releases(s, b, f, sources, arm_dropped, h);
+  if len(ops) == 0 {
+    return node;
+  }
+  ops += [node];
+  ir::NdInsert { items: ops }
 }

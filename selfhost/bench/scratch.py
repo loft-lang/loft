@@ -111,6 +111,31 @@ COMPILER_LIB_PKGS = (
 )
 
 
+def loft_not_of_tree(root, loft):
+    """Why `loft` may not be the compiler of the tree at `root`, or None.  A binary in this tree's
+    `target/` is checked by time: a compiler source (`src/`, `default/`) newer than it means it was
+    built before that edit.  A binary anywhere else — a copy, another checkout's — cannot be
+    checked that way (a copy takes the time it was copied), so it is named as unverified.  Every
+    loft-in-loft comparison reads the Rust side through this binary; a stale one makes the whole
+    tree look broken (DEBUG_LOFT_IN_LOFT.md § First, the binary)."""
+    root = os.path.abspath(root)
+    loft = os.path.realpath(loft)
+    if not os.path.isfile(loft):
+        return f"no loft binary at {loft}"
+    if not loft.startswith(os.path.join(root, "target") + os.sep):
+        return f"{loft} is not a build in this tree's target/, so its sources cannot be checked"
+    built = os.path.getmtime(loft)
+    for top in ("src", "default"):
+        for dp, dns, fns in os.walk(os.path.join(root, top)):
+            dns.sort()
+            for fn in sorted(fns):
+                if fn.endswith((".rs", ".loft", ".h", ".c")):
+                    full = os.path.join(dp, fn)
+                    if os.path.getmtime(full) > built:
+                        return f"{os.path.relpath(full, root)} is newer than {os.path.relpath(loft, root)}: rebuild it"
+    return None
+
+
 def selfhost_lib_dirs(root):
     """All `.loft` module directories belonging to `selfhost` and extracted `@PLN242` compiler libraries."""
     root = os.path.abspath(root)
@@ -627,6 +652,12 @@ def is_tool_cached(root, loft, src, env, *, ship=False, libs=(), split_ship=Fals
     return exe if (os.path.isfile(exe) and os.access(exe, os.X_OK)) else None
 
 
+def _stage_ship():
+    """`LOFT_LIL_STAGE_TOOL_BUILD=ship` builds the stage tools at the shipped tier (`-O3`, lean
+    frames) instead of the semantics tier: a longer build, a faster run."""
+    return os.environ.get("LOFT_LIL_STAGE_TOOL_BUILD") == "ship"
+
+
 def stage_tools(root, loft, env, *, timeout=3600):
     """Build or fetch the three decoupled self-host stage binaries `(lil_elab, lil_middle, lil_vm)`
     in parallel, scaling `LOFT_C_UNITS_JOBS` inversely to how many stages actually miss cache."""
@@ -637,14 +668,14 @@ def stage_tools(root, loft, env, *, timeout=3600):
     elab_src = os.path.join(root, "selfhost", "bench", "lil_elab.loft")
     mid_src = os.path.join(root, "selfhost", "bench", "lil_middle.loft")
     vm_src = os.path.join(root, "selfhost", "bench", "lil_vm.loft")
-    misses = sum(1 for s in (elab_src, mid_src, vm_src) if not is_tool_cached(root, loft, s, tool_env, libs=libs))
+    misses = sum(1 for s in (elab_src, mid_src, vm_src) if not is_tool_cached(root, loft, s, tool_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs))
     par_env = dict(tool_env)
     cpus = os.cpu_count() or 4
     par_env.setdefault("LOFT_C_UNITS_JOBS", str(max(2, min(cpus // max(1, misses), 16))))
     with cf.ThreadPoolExecutor(max_workers=3) as ex:
-        f_el = ex.submit(cached_tool, root, loft, elab_src, par_env, ship=False, libs=libs, timeout=timeout)
-        f_mid = ex.submit(cached_tool, root, loft, mid_src, par_env, ship=False, libs=libs, timeout=timeout)
-        f_vm = ex.submit(cached_tool, root, loft, vm_src, par_env, ship=False, libs=libs, timeout=timeout)
+        f_el = ex.submit(cached_tool, root, loft, elab_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
+        f_mid = ex.submit(cached_tool, root, loft, mid_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
+        f_vm = ex.submit(cached_tool, root, loft, vm_src, par_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
         return f_el.result(), f_mid.result(), f_vm.result()
 
 
@@ -686,10 +717,10 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
         return _copy_out(entry_dir, shim_name)
 
     if role == "elab":
-        el_exe = cached_tool(root, loft, elab_src, tool_env, ship=False, libs=libs, timeout=timeout)
+        el_exe = cached_tool(root, loft, elab_src, tool_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
         return _write_role_shim(os.path.dirname(el_exe), el_exe, "--elab")
     if role in ("defs", "scoped", "passed"):
-        mid_exe = cached_tool(root, loft, mid_src, tool_env, ship=False, libs=libs, timeout=timeout)
+        mid_exe = cached_tool(root, loft, mid_src, tool_env, ship=_stage_ship(), split_ship=_stage_ship(), libs=libs, timeout=timeout)
         return _write_role_shim(os.path.dirname(mid_exe), mid_exe, f"--{role}")
 
     el_exe, mid_exe, vm_exe = stage_tools(root, loft, env, timeout=timeout)
@@ -727,4 +758,38 @@ def unified_front_tool(root, loft, role, env, *, timeout=3600, out=None):
             os.chmod(tmp_w, 0o755)
         os.replace(tmp_w, wrap_path)
     _prune_tool_cache(cache_base, "run_front")
-    return _copy_out(wrap_dir, wrap_name)
+    if out is None:
+        return wrap_path
+    # An `--out` directory is shipped on its own (CI uploads it as an artifact), so the wrapper
+    # written there carries the three stages beside it and names them from its own directory.
+    os.makedirs(out, exist_ok=True)
+    stages = []
+    for exe in (el_exe, mid_exe, vm_exe):
+        name = os.path.basename(exe)
+        dst = os.path.join(out, "stages", name)
+        if os.path.isdir(dst):
+            shutil.rmtree(dst)
+        shutil.copytree(os.path.dirname(exe), dst)
+        stages.append(os.path.join("stages", name, name))
+    out_path = os.path.join(out, wrap_name)
+    if os.name == "nt":
+        body = (
+            f'@set "LOFT_LIL_ELAB=%~dp0{stages[0]}"\r\n'
+            f'@set "LOFT_LIL_MIDDLE=%~dp0{stages[1]}"\r\n'
+            f'@set "LOFT_LIL_VM=%~dp0{stages[2]}"\r\n'
+            f'@"{sys.executable}" "{driver_py}" %*\r\n'
+        )
+    else:
+        body = (
+            "#!/bin/sh\n"
+            'd=$(cd "$(dirname "$0")" && pwd)\n'
+            f'export LOFT_LIL_ELAB="$d/{stages[0]}"\n'
+            f'export LOFT_LIL_MIDDLE="$d/{stages[1]}"\n'
+            f'export LOFT_LIL_VM="$d/{stages[2]}"\n'
+            f'exec "{sys.executable}" "{driver_py}" "$@"\n'
+        )
+    with open(out_path, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    if os.name != "nt":
+        os.chmod(out_path, 0o755)
+    return out_path

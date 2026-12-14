@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C11 probe — a width on a type with its own to_text: (F-Spec), the field-shaping front pads, the rest reaches the operator (c11-one-rendering.md).
+// EXPECT: [M1   ][   M1][**M1***] [N2<>    ][      N-long-2][N-long-2] [   {a:3}] [  [M1,M2]]
+struct M { a: integer }
+operator to_text(self: M) -> text { "M{self.a}" }
+struct N { a: integer }
+operator to_text(self: N, spec: text) -> text { if spec == "long" { "N-long-{self.a}" } else { "N{self.a}<{spec}>" } }
+struct S { a: integer }
+fn main() {
+  m = M { a: 1 }; n = N { a: 2 }; s = S { a: 3 }; v = [M { a: 1 }, M { a: 2 }];
+  println("[{m:5}][{m:>5}][{m:*^7}] [{n:8}][{n:>14long}][{n:long}] [{s:>8}] [{v:>9}]");
+}

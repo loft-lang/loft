@@ -823,6 +823,8 @@ fn p549_discard() -> integer {
     return 42;
 }"
     )
+    // The bare drop is the subject, so it stays and is warned (`@FR-F-Unread`).
+    .warning("the result of `p549_mk` is dropped: nothing reads it at p549_generic_aggregate_return_discarded_no_leak:6:5")
     .expr("p549_discard()")
     .result(Value::Int(42));
 }
@@ -884,6 +886,8 @@ fn p549_discard() -> integer {
     return 7;
 }"
     )
+    // The bare drop is the subject, so it stays and is warned (`@FR-F-Unread`).
+    .warning("the result of `p549_pair` is dropped: nothing reads it at p549_bug2_return_tuple_owned_text_discarded_not_double_freed:4:5")
     .expr("p549_discard()")
     .result(Value::Int(7));
 }
@@ -1271,7 +1275,7 @@ fn p327_for_loop_over_tuple_yield_iterates_body() {
 }
 fn run() -> integer {
     sum = 0;
-    for p in pairs() { sum = sum + p.0 + p.1; }
+    #ends \"pairs() runs out\" for p in pairs() { sum = sum + p.0 + p.1; }
     sum
 }"
     )
@@ -1293,7 +1297,7 @@ fn p327_for_loop_over_tuple_yield_count_matches_yields() {
 }
 fn run() -> integer {
     n = 0;
-    for _ in pairs() { n = n + 1; }
+    #ends \"pairs() runs out\" for _ in pairs() { n = n + 1; }
     n
 }"
     )
@@ -1317,7 +1321,7 @@ fn p324_for_loop_accumulate_into_vector_works() {
 }
 fn run() -> integer {
     out: vector<integer> = [];
-    for v in count() { out += [v]; }
+    #ends \"count() runs out\" for v in count() { out += [v]; }
     out[0] + out[1] + out[2]
 }"
     )
@@ -1364,7 +1368,7 @@ fn points() -> iterator<P326Pt> {
 }
 fn run() -> integer {
     sum = 0;
-    for pt in points() { sum = sum + pt.x + pt.y; }
+    #ends \"points() runs out\" for pt in points() { sum = sum + pt.x + pt.y; }
     sum
 }"
     )
@@ -1372,7 +1376,7 @@ fn run() -> integer {
     .result(Value::Int(21));
 }
 
-/// @P326 follow-up — manual next() on a struct-yielding generator.
+/// @P326 follow-up — a manual `#next` step on a struct-yielding generator.
 #[test]
 fn p326_iterator_of_struct_manual_next() {
     code!(
@@ -1383,8 +1387,8 @@ fn points() -> iterator<P326Pt2> {
 }
 fn run() -> integer {
     it = points();
-    a = next(it);
-    b = next(it);
+    a = it#next;
+    b = it#next;
     a.x + a.y + b.x + b.y
 }"
     )
@@ -1412,7 +1416,7 @@ fn p327_native_iterator_of_tuple_for_loop() {
 }
 fn run() -> integer {
     sum = 0;
-    for p in pairs() { sum = sum + p.0 + p.1; }
+    #ends \"pairs() runs out\" for p in pairs() { sum = sum + p.0 + p.1; }
     sum
 }"
     )
@@ -1420,7 +1424,7 @@ fn run() -> integer {
     .result(Value::Int(66));
 }
 
-/// @P327 native follow-up — manual next() on a tuple-yielding generator.
+/// @P327 native follow-up — a manual `#next` step on a tuple-yielding generator.
 #[test]
 fn p327_native_iterator_of_tuple_manual_next() {
     code!(
@@ -1430,8 +1434,8 @@ fn p327_native_iterator_of_tuple_manual_next() {
 }
 fn run() -> integer {
     it = pairs();
-    a = next(it);
-    b = next(it);
+    a = it#next;
+    b = it#next;
     a.0 + a.1 + b.0 + b.1
 }"
     )
@@ -1468,7 +1472,7 @@ fn p328_closure_yielding_for_loop_empty_generator() {
 }
 fn run() -> integer {
     n = 0;
-    for _ in fns() { n = n + 1; }
+    #ends \"fns() runs out\" for _ in fns() { n = n + 1; }
     n
 }"
     )
@@ -1485,7 +1489,7 @@ fn p328_iterator_of_closure_for_loop_noncapturing() {
 }
 fn run() -> integer {
     total = 0;
-    for f in fns() { total = total + f(7); }
+    #ends \"fns() runs out\" for f in fns() { total = total + f(7); }
     total
 }"
     )
@@ -1501,7 +1505,7 @@ fn p328_iterator_of_closure_manual_next_capturing() {
 }
 fn run() -> integer {
     it = fns(100);
-    f = next(it);
+    f = it#next;
     f(5)
 }"
     )
@@ -1528,7 +1532,7 @@ fn p322_iterator_for_literal_vector_no_leak() {
 }
 fn run() -> integer {
     total = 0;
-    for n in nums() { total = total + n; }
+    #ends \"nums() runs out\" for n in nums() { total = total + n; }
     total
 }"
     )

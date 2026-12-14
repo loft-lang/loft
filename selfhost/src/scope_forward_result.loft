@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/forward_result.rs` transcribed (`(R-ForwardResult)`): a returned local bound from
+// @PLN91 — `src/forward_result.rs` transcribed (`@FR-R-ForwardResult`): a returned local bound from
 // a call is built in the return buffer.  `buf = head(…, __ref_N); …; OpClearVector(rb);
 // OpAppendVector(rb, buf, _)` becomes `rb = head(…, rb); …` with `buf` read as `rb`, the delivery
 // pair and the hidden buffer's null guard gone.  Run by `scope_check::check` on the settled body,
-// after `(R-ExitVector)`, as `scopes::check` runs it.
+// after `@FR-R-ExitVector`, as `scopes::check` runs it.
 
 use ir;
 use scope_fn;
@@ -30,6 +30,7 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 // `peel_link()` — through `?`, `&` and `Rewritten`.
 fn peel_link(t: ir::TypeT) -> ir::TypeT {
   at = scope_fn::base(t);
+  #ends "at unwraps one TyRefVar or TyRewritten layer each round; a type is a finite tree"
   while at is TyRefVar || at is TyRewritten {
     at = match at { TyRefVar { inner } => scope_fn::base(inner), TyRewritten { inner } => scope_fn::base(inner), _ => at };
   }
@@ -126,9 +127,11 @@ fn is_null_guard(b: ir::Bundle, v: ir::Node, h: integer) -> boolean {
 
 // port: forward_result.rs fn admit — the site, or null (a block that holds no candidate, or one
 // that declines).
+#long "inherited"
 fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, rb: integer) -> Site? {
   clear = -1;
   k = 0;
+  #decreases len(ops) - (k + 1)
   while k + 1 < len(ops) {
     ca = call_args(b, ops[k]!, "OpClearVector");
     aa = call_args(b, ops[k + 1]!, "OpAppendVector");
@@ -185,7 +188,7 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, 
   if !binds::is_loft_defined(callee) || (binds::hidden_return_buffer_attr(callee) ?? -1) != len(args) - 1 || own::returns_borrowed_view(callee) || !(peel_link(callee.returned[0] ?? ir::TyVoid) is TyVector) {
     return null;
   }
-  if !scope_fn::name(f, h).starts_with("__ref_") {
+  if !scope_fn::fn_label(f, h).starts_with("__ref_") {
     return null;
   }
   for x in [local, h] {

@@ -684,3 +684,25 @@ misuses `expose` hears it from its own build.  Each read-only source is listed h
 (tests/locked_writes.rs, tests/constant_writes.rs, the `par` worker cells); the verify build's
 assertion catches a write the compiler let through.
 Records: C178 (the cost this removes), (H-WriteLocked); (R-NoLocks), retired.
+
+## C197 — `file_map` trusts other programs not to change the file while its vector lives
+
+**Decision.** `file_map` keeps the file mapped, on every platform, with no check and no copy.
+It assumes that no other program changes the file while the vector lives.  When one does, a
+rewrite in place shows through: the `const` vector's bytes change.  A read past the end of a
+file another program shortened ends the program with a bus error (`SIGBUS`), and both
+backends' crash reports name that cause.  A program that reads a file other programs may
+change uses `read_bytes`, which copies.
+**Why.** Every cure depends on the platform and needs its own testing there.  A length check
+on every read costs about 260 times a mapped read and still races the shortening.  A fault
+handler that maps zeros turns the crash into a silent wrong answer.  `MAP_POPULATE` and private
+pages the program has written do not survive the shortening.  Linux refuses `F_SEAL_SHRINK`
+on a regular file.  A Linux read lease works only on a file the program owns and has no
+macOS counterpart.  Like every mmap, `file_map` states the trust instead: Rust's
+`memmap2` marks its mapping `unsafe` for the same reason.
+**Risk.** A program that maps a file another program writes reads changed bytes without a
+diagnostic, or ends with a bus error.  STDLIB_FILES.md and `file_map`'s own documentation
+state the trust.  tests/native.rs `a_read_past_a_shortened_mapped_file_names_its_cause` checks
+the crash report on both backends.  A robust `file_map` that survives other writers is a
+separate change, tested platform by platform.
+Records: C179 (a mapped file is one of the read-only sources).

@@ -21,6 +21,7 @@ PACK_BASE = "assets/bb";
 PAGE_NAME = "atlas";
 PAGE_BLOB = "page/atlas";
 
+#long "inherited"
 fn build_atlas() -> graphics::Canvas {
   // 4x5 grid, 32x32 per cell = 128x160
   // Row 0: small icons for brick overlay
@@ -232,7 +233,7 @@ fn main() {
   // recipe, because that recipe is the SECOND spelling of this step: `loft build` reaches this
   // script through loft.toml's `[[build.asset]]`, and a fix in the recipe would leave that
   // path broken.  `mkdir_all` is a no-op when the directory already exists.
-  mkdir_all("assets");
+  _ = mkdir_all("assets");
   assert(assets::pack_write(p, blobs, PACK_BASE),
          "pack_atlas: could not write {PACK_BASE}");
 

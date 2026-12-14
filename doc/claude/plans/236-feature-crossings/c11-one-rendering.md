@@ -77,8 +77,14 @@ reaching its `to_text` (`time`'s `DateTime` handles named display specs only).
   it renders its kind (loft#1585); a hash's refusal says it has no rendering.
 - Suite: `formatting/F-Mode/`, `interfaces/G-Sat-Print/the-bound-admits-…`, each failing on
   5e6c8404b0; `F-FaultSafe`'s vector-with-null cell now expects the override (`[T1,null]`).
-- Open: a width on a type with an override (`{m:5}`) does not parse — the override reads its
-  spec raw, and a number is not a spec there; it predates C11.
+- A width on a type with an override (`{m:5}`): **not open — `(F-Spec)` answers it, and the
+  build matches it** (re-measured 2026-12-09 on `main` at `3a1ff6f65`, both backends, cells
+  `w1`–`w4`).  A `to_text(self)` owns no spec: a width, an alignment and a fill pad its text
+  (`[M1   ]`, `[   M1]`, `[**M1***]`), a radix and a zero pad are refused naming the part.  A
+  `to_text(self, spec)` owns the rest: the front pads what it returns and the rest reaches it
+  (`{n:>14long}` is `to_text(n, "long")` right-aligned in 14; `{n:05}` hands it `"05"`);
+  `j` is the data form, and a width pads that too.  The line that called it open (that it did
+  not parse) no longer holds; `o10` already expected the padding.
 
 Cells to write first: each row above at depth 0, 1 and 2 (a vector of structs holding an
 `M`), a spec (`{v:j}`), an override answering a text with quotes or braces, a recursive type

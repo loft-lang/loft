@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The audio library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `audio_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No sound
+// device is opened: the cells mix into `render`.
+use audio;
+
+fn main() {
+  tone: vector<single> = [for i in 0..64 { (i % 8) as single / 8.0f }];
+  println("ctl_play_without_init|{audio::play_raw(tone, 8000, 1.0) != null}");
+  audio::init(8000);
+  clip = audio::load_samples(tone, 8000);
+  println("ctl_load_samples|{clip != null} {audio::clip_frames(clip ?? -1)}");
+  voice = audio::play(clip ?? -1, 1.0);
+  println("ctl_play|{voice != null} {audio::playing(voice ?? -1)}");
+  println("load_missing_file|{audio::load("no-such.wav")}");
+  println("load_bytes_not_a_sound|{audio::load_bytes([1 as u8, 2 as u8, 3 as u8])}");
+  println("load_samples_rate_zero|{audio::load_samples(tone, 0)}");
+  println("load_samples_rate_negative|{audio::load_samples(tone, -8000)}");
+  println("play_no_such_clip|{audio::play(999, 1.0)}");
+  println("play_volume_negative|{audio::play(clip ?? -1, -1.0) != null}");
+  println("seek_no_such_voice|{audio::seek(999, 1.0)}");
+  println("seek_negative|{audio::seek(voice ?? -1, -1.0)}");
+  println("ctl_render|{len(audio::render(16))}");
+  println("render_negative|{len(audio::render(-1))}");
+  audio::unload(clip ?? -1);
+  audio::unload(clip ?? -1);
+  println("play_an_unloaded_clip|{audio::play(clip ?? -1, 1.0)}");
+}

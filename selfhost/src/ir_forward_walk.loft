@@ -74,6 +74,7 @@ fn plain(ops: vector<ir::Node>) -> vector<integer> {
 
 // port: forward_walk.rs fn match_walk — the walk a `For block` lowers `for p in v` to, forward,
 // over a vector local or parameter or one field of a record, or null for any other shape.
+#long "inherited"
 fn match_walk(ops: Ops, bl: ir::Block) -> Walk? {
   // A `for` is its own block of exactly the three statements; a comprehension's walk over its
   // source is the same three among the comprehension's own, its loop the comprehension's.
@@ -315,7 +316,7 @@ fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, c: Count) -
   why = "";
   if w.root >= 0 {
     // `for p in d.f`: the record must not reach anything that could resize its field — the
-    // check `(R-InRange)`'s field clause makes — and the walk's own handle is held to element
+    // check `@FR-R-InRange`'s field clause makes — and the walk's own handle is held to element
     // reads, as a local source is.
     why = ir_in_range::field_decline(b, f, w.root, w.off, w.idx, w.lv, body);
     if why == "" {

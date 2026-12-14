@@ -428,6 +428,12 @@ pub(crate) fn parse_annotations(src: &str) -> Annotations {
             continue;
         }
 
+        // A `#test` mark (@FR-F-Test) belongs to the function below it, as the annotations
+        // above it do: it neither ends their block nor binds them.
+        if trimmed == "#test" {
+            continue;
+        }
+
         // Only process // comments.  Blank lines are preserved —
         // they must NOT clear pending annotations so that:
         //   // @EXPECT_ERROR: msg
@@ -606,7 +612,9 @@ fn diag_line_in_file(d: &str, file_name: &str) -> Option<usize> {
 }
 
 /// Top-level `fn NAME(…) { … }` spans as `(name, first_line, last_line, runnable_assert)`,
-/// 1-based inclusive, or `None` if brace matching is ambiguous (loft#1242).
+/// 1-based inclusive, or `None` if brace matching is ambiguous (loft#1242).  A `#test` mark on
+/// the line above is part of its function (`@FR-F-Test`): a span that blanks the function
+/// blanks its mark, which would otherwise stand before the next definition, refused there.
 fn top_level_fn_spans_full(src: &str) -> Option<Vec<(String, usize, usize, bool)>> {
     let lines: Vec<&str> = src.lines().collect();
     let mut spans = Vec::new();
@@ -664,7 +672,9 @@ fn top_level_fn_spans_full(src: &str) -> Option<Vec<(String, usize, usize, bool)
                 let asserts = lines[start_idx..=end_idx]
                     .iter()
                     .any(|line| line.contains("assert("));
-                spans.push((name, start_idx + 1, end_idx + 1, zero_param && asserts));
+                let marked = start_idx > 0 && lines[start_idx - 1].trim() == "#test";
+                let first = if marked { start_idx } else { start_idx + 1 };
+                spans.push((name, first, end_idx + 1, zero_param && asserts));
                 break;
             }
             end_idx += 1;
@@ -1095,7 +1105,7 @@ pub(crate) fn run_tests(
     } else {
         std::panic::set_hook(prev_hook);
         println!("loft: --tests path '{path_part}' does not exist");
-        return 1;
+        return loft::exit_code::USAGE;
     }
 
     if dirs.is_empty() {
@@ -1131,6 +1141,9 @@ pub(crate) fn run_tests(
 
     let mut total_pass = 0u32;
     let mut total_fail = 0u32;
+    // @C200 — the highest-ranked outcome a file reached: a refusal or denied warnings; a
+    // failed run is the floor every other failure takes.
+    let mut worst = loft::exit_code::OK;
     let mut total_files = 0u32;
     // Tests counted as PASSED on the reported backend that never actually ran on
     // it (`@EXPECT_FAIL` / `@IGNORE` under `--native`, or a file with no
@@ -1557,6 +1570,7 @@ pub(crate) fn run_tests(
                     }
                 }
                 println!("  FAIL  {display_name}  (parse errors)");
+                worst = loft::exit_code::worst(worst, loft::exit_code::REFUSED);
                 dir_fail += 1;
                 total_files += 1;
                 continue;
@@ -1670,6 +1684,7 @@ pub(crate) fn run_tests(
                     "  FAIL  {display_name}  (--deny-warnings: {} unexpected warning(s))",
                     unexpected_warnings.len()
                 );
+                worst = loft::exit_code::worst(worst, loft::exit_code::WARNINGS_DENIED);
                 dir_fail += 1;
                 total_files += 1;
                 continue;
@@ -1792,9 +1807,10 @@ pub(crate) fn run_tests(
                 test_fns.push((d_nr, user_name.to_string()));
             }
 
-            // loft#1010 — when a file declares at least one `test_*`, those functions
-            // are the whole test set (@F89), leaving zero-parameter helpers (`setup`,
-            // `main`) unexecuted.  A file that declares NO `test_*` keeps zero-parameter
+            // @FR-F-Test (C23-R10) — when a file marks a function `#test`, the marked ones
+            // are the whole test set, leaving zero-parameter helpers (`setup`, `main`)
+            // unexecuted (`Data::narrow_to_tests`; for this release a file with no mark
+            // still narrows to its `test_*`).  A file with neither keeps zero-parameter
             // discovery so `--tests` can still exercise a plain demonstration or script
             // file.
             //
@@ -1807,8 +1823,11 @@ pub(crate) fn run_tests(
             // `main` even beside tests, and a harness can ask for the set it chose.
             if let Some(ref filter) = fn_filter {
                 test_fns.retain(|(_, name)| filter.iter().any(|f| name == f));
-            } else if test_fns.iter().any(|(_, n)| n.starts_with("test_")) {
-                test_fns.retain(|(_, n)| n.starts_with("test_"));
+            } else {
+                // @FR-F-Test (C23-R10): the tests are the functions marked `#test`.
+                let mut nrs: Vec<u32> = test_fns.iter().map(|(d, _)| *d).collect();
+                p.data.narrow_to_tests(&mut nrs);
+                test_fns.retain(|(d, _)| nrs.contains(d));
             }
 
             if test_fns.is_empty() {
@@ -2251,7 +2270,7 @@ pub(crate) fn run_tests(
                 // silently count only the free functions — `arguments` reported 4 of
                 // its 21 that way.  Lambdas are generated, not written, so they are not
                 // the author's to cover.
-                if def.name.starts_with("n___lambda_") {
+                if def.label().starts_with("n___lambda_") {
                     continue;
                 }
                 let Some((_kind, shown)) = loft::api_surface::classify(&clean_data, d_nr) else {
@@ -2448,6 +2467,8 @@ pub(crate) fn run_tests(
             "test result: FAILED. {total_fail} failed; {total_pass} passed; {total} total; {total_files} file{}  {scope}",
             if total_files == 1 { "" } else { "s" }
         );
-        1
+        // @C200 — a refused file outranks one that ran and failed: the code names the
+        // highest-ranked outcome of the run.
+        loft::exit_code::worst(worst, loft::exit_code::RAN_AND_FAILED)
     }
 }

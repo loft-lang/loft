@@ -190,6 +190,7 @@ fn pair_at(tbl: vector<u32>, pc: integer) -> integer {
   lo = 0;
   hi = n - 1;
   target = pc as u32;
+  #decreases hi - lo
   while lo <= hi {
     mid = (lo + hi) / 2;
     k = tbl[2 * mid] ?? 0;
@@ -210,6 +211,7 @@ fn build_op_defs(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for d in b.data.definitions {
     if report::is_op_name(d.name) && d.op_code != 65535 {
+      #decreases d.op_code - len(out)
       while len(out) <= d.op_code {
         out += [-1];
       }
@@ -258,6 +260,7 @@ fn escape_code_text(code: vector<u8>, at: integer, n: integer) -> text {
   }
   out = "\"";
   i = 0;
+  #decreases n - i
   while i < n {
     b0 = read_u8(code, at + i);
     cp = b0;
@@ -361,6 +364,7 @@ fn instruction_len(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, pc
 fn collect_jump_targets(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, start: integer, end_pos: integer) -> vector<integer> {
   targets: vector<integer> = [];
   pc = start;
+  #decreases end_pos - pc
   while pc < end_pos && pc < len(code) {
     first = read_u8(code, pc);
     op = if first == 255 { 255 + read_u8(code, pc + 1) } else { first };
@@ -515,6 +519,7 @@ fn dump_const_attr(code: vector<u8>, code_held: integer, cur: &vector<integer>, 
 }
 
 // `State::dump_code` for one definition `d_nr`.
+#long "inherited"
 pub fn dump_fn_bytecode(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, op_defs: vector<integer>, code_held: integer, d_nr: integer, annotate_slots: boolean) -> text {
   def = b.data.definitions[d_nr]!;
   f = def.variables;
@@ -542,6 +547,7 @@ pub fn dump_fn_bytecode(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream
   r += "{0:4}[{sig_sp}]: return-address  @abs={abs_pos}\n";
 
   cur: vector<integer> = [start_pos];
+  #decreases end_pos - (cur[0] ?? 0)
   while (cur[0] ?? 0) < end_pos {
     p = cur[0] ?? 0;
     rel = p - start_pos;
@@ -779,6 +785,7 @@ fn dump_child_is_value(ts: vector<ir::DbType>, content: integer) -> boolean {
   !nm.starts_with("__closure_")
 }
 
+#long "inherited"
 fn dump_compact_at(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, rec: integer, pos: integer, tp: integer, indent: integer, max_depth: integer, max_elems: integer, o: &text) {
   if rec == 0 {
     o += "null";
@@ -1124,6 +1131,7 @@ fn flush_trace_sink(sink: TraceSink) {
 }
 
 // Format one step's prefix (`State::log_step`), preserving `s.code_pos` and `s.stack_pos`.
+#long "inherited"
 fn format_log_step(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: state::State, odef: ir::Definition, code: integer, def_pos: integer, end_pc: integer, cur_d_nr: integer, frame_offset: integer, cfg: LogConfig, buf: &vector<u8>) -> text {
   cur = s.code_pos;
   stack = s.stack_pos;
@@ -1291,6 +1299,7 @@ pub fn run_def_logged(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, 
   buf: vector<u8> = [for _ in 0..256 { 0 as u8 }];
   steps = 0;
 
+  #ends "runs the interpreted function: ends at ef.end_pc, at the op that reports its return (arm_done), or when the state stops (a fault, or 10000000 traced steps)"
   while s.code_pos != ef.end_pc && !s.stopped {
     code = s.code_pos;
     op = s.code_u8();
@@ -1382,7 +1391,7 @@ fn emit_introspect_slots(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
   sops = scope::ops_of(b);
   r = "";
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if !all_fns && report::is_stdlib(d.position.file) {
@@ -1405,7 +1414,7 @@ fn emit_introspect_types(b: ir::Bundle, fn_filter: vector<text>, all_fns: boolea
   }
   r = "";
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") {
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
     if !all_fns && report::is_stdlib(d.position.file) {
@@ -1445,7 +1454,7 @@ pub fn introspect_report(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Strea
     } else if !all_fns {
       user_fns: vector<text> = [];
       for d in b.data.definitions {
-        if d.def_type == 1 && (d.name.starts_with("n_") || d.name.starts_with("t_")) && !d.name.starts_with("n___lambda_") && !report::is_stdlib(d.position.file) {
+        if d.def_type == 1 && (d.name.starts_with("n_") || d.name.starts_with("t_")) && !ir::def_label(d).starts_with("n___lambda_") && !report::is_stdlib(d.position.file) {
           user_fns += [d.name];
         }
       }

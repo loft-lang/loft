@@ -1496,6 +1496,111 @@ fn publish_versions(tmp: &Path, name: &str, versions: &[&str], extra: &str) -> V
         .collect()
 }
 
+/// @C166 — every `use` inside one published library lands on the set its declared ranges
+/// resolve to together (loft#2866).  `ta` asks `tb >=0.1.0` and `tc >=0.1.0`; tb 0.2.0 declares
+/// a break, so `use tb` is held on tb 0.1.0; tc 0.1.5 is a drop-in for 0.1 in its own line but
+/// needs `tb >=0.2.0`, so `use tc` takes tc 0.1.0, the newest that builds against the tb the
+/// library holds.  The set is what the parser pins each `use` inside `ta` to
+/// (`Parser::library_set_pin`); a parse cannot be driven here, because a `use`-driven install
+/// will not read an unsigned fixture index.  Fails on a build whose API-line pick ignores the
+/// versions the set keeps (`tc` 0.1.5).
+#[test]
+fn a_librarys_uses_land_on_the_set_its_ranges_resolve_to() {
+    let tmp = tmpdir("a_librarys_uses_land_on_one_set");
+    let home_dir = tmpdir("a_librarys_uses_land_on_one_set_home");
+    let mut rows: Vec<(&str, String)> = Vec::new();
+    for (name, version, deps, api, body) in [
+        (
+            "ta",
+            "0.1.0",
+            r#"{"tb": ">=0.1.0", "tc": ">=0.1.0"}"#,
+            "",
+            "use tb;\nuse tc;\npub fn id() -> text { \"{tb::id()} {tc::id()}\" }\n",
+        ),
+        ("tb", "0.1.0", "{}", "", ""),
+        (
+            "tb",
+            "0.2.0",
+            "{}",
+            r#""api_compatible_with": "0.2.0","#,
+            "",
+        ),
+        ("tc", "0.1.0", r#"{"tb": ">=0.1.0"}"#, "", ""),
+        (
+            "tc",
+            "0.1.5",
+            r#"{"tb": ">=0.2.0"}"#,
+            r#""api_compatible_with": "0.1.0","#,
+            "",
+        ),
+    ] {
+        let src = tmp.join(format!("src-{name}-{version}"));
+        let declared: Vec<String> = deps
+            .trim_matches(|c| c == '{' || c == '}')
+            .split(',')
+            .filter(|d| !d.trim().is_empty())
+            .map(|d| d.trim().replace(": ", " = "))
+            .collect();
+        write_file(
+            &src.join("loft.toml"),
+            &format!(
+                "[package]\nname = \"{name}\"\nversion = \"{version}\"\nloft = \">=0.8\"\n\n\
+                 [library]\nentry = \"src/{name}.loft\"\n\n[dependencies]\n{}\n",
+                declared.join("\n")
+            ),
+        );
+        let source = if body.is_empty() {
+            format!("pub fn id() -> text {{ \"{name}-{version}\" }}\n")
+        } else {
+            body.to_string()
+        };
+        write_file(&src.join(format!("src/{name}.loft")), &source);
+        let out = loft::package::package_create(&src, Some(&tmp)).expect("package_create");
+        rows.push((
+            name,
+            format!(
+                r#""{version}":{{"url":"{}","sha256":"{}","size":{},"loft":">=0.8",{api}"deps":{deps},
+                   "published":"2026-12-10T00:00:00Z"}}"#,
+                common::file_url(&out.tarball),
+                out.sha256,
+                out.size
+            ),
+        ));
+    }
+    let of = |n: &str| -> Vec<String> {
+        rows.iter()
+            .filter(|r| r.0 == n)
+            .map(|r| r.1.clone())
+            .collect()
+    };
+    let (ta, tb, tc) = (of("ta"), of("tb"), of("tc"));
+    let index = tmp.join("index.json");
+    write_file(&index, &index_of(&[("ta", &ta), ("tb", &tb), ("tc", &tc)]));
+    let (_home, _lh) = HomeGuard::set(&home_dir);
+    let (_reg, _lr) = RegUrlGuard::set(&common::file_url(&index));
+    let opts = loft::install::InstallOptions {
+        allow_unsigned: true,
+        refresh: true,
+        ..Default::default()
+    };
+    let set = loft::install::declared_set("ta", "0.1.0", &opts);
+    drop(_reg);
+    drop(_home);
+    let _ = fa::remove_dir_all(&tmp);
+    let _ = fa::remove_dir_all(&home_dir);
+    let set = set.expect("ta's ranges resolve");
+    assert_eq!(
+        set.get("tb").map(String::as_str),
+        Some("0.1.0"),
+        "tb is held on its 0.1 line: {set:?}"
+    );
+    assert_eq!(
+        set.get("tc").map(String::as_str),
+        Some("0.1.0"),
+        "tc 0.1.5 needs tb >=0.2.0, past the tb 0.1.0 `ta` holds, so it is not taken: {set:?}"
+    );
+}
+
 fn index_of(packages: &[(&str, &[String])]) -> String {
     let body: Vec<String> = packages
         .iter()

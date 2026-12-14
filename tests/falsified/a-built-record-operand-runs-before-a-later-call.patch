@@ -1,0 +1,56 @@
+diff --git a/src/scopes/args.rs b/src/scopes/args.rs
+index 17976dfa6a..19c5d975cf 100644
+--- a/src/scopes/args.rs
++++ b/src/scopes/args.rs
+@@ -981,9 +981,7 @@ impl Scopes<'_> {
+                         continue;
+                     }
+                     kept[j] = true;
+-                    let Some(tp) = Self::operand_value_type(&ls[j], function, data)
+-                        .or_else(|| Self::built_operand_view_type(&ls[j], function, data))
+-                    else {
++                    let Some(tp) = Self::operand_value_type(&ls[j], function, data) else {
+                         // A PLACE (`vi[at(c, 2)]` as the write's target) is a reference no temp
+                         // can hold, but its INDEX is a value: evaluated into a temp here, the
+                         // place keeps its turn ahead of the hoisted operations (loft#2582:
+@@ -1252,40 +1250,6 @@ impl Scopes<'_> {
+         }
+     }
+ 
+-    /// `@FR-E-Left` for a record operand that is no place: a literal or an update built in its
+-    /// work-ref, an `if`, a `match`, a block or a `??` answering a record (@PLN236 P5-D5).
+-    /// Left in the call, it ran after a later operand's hoisted call; bound to a temp ahead of
+-    /// it, its side effects come first.  The temp is a VIEW, typed with the deps of what the
+-    /// operand answers ([`lift_view_deps`]): the work-ref the literal was built in, the locals
+-    /// an `if` chooses between.  So it is never freed, and the store's owner — the work-ref or
+-    /// the local — releases it as before.  A variable or a projection is a place, read by the
+-    /// callee where it stands (`None`), as is an operand whose source cannot be named.
+-    fn built_operand_view_type(operand: &Value, function: &Function, data: &Data) -> Option<Type> {
+-        let tp = match operand.unspan() {
+-            Value::Block(b) => b.result.clone(),
+-            Value::If(_, then, _) => Self::operand_raw_type(then, function, data)?,
+-            _ => return None,
+-        };
+-        if !crate::data::is_dbref(tp.base()) {
+-            return None;
+-        }
+-        let deps = lift_view_deps(operand, data)?;
+-        Some(tp.without_deps().with_deps(&Deps::frame(deps)))
+-    }
+-
+-    /// The type an operand answers, as [`Self::operand_value_type`] reads it, before it asks
+-    /// whether a temp can hold it.
+-    fn operand_raw_type(operand: &Value, function: &Function, data: &Data) -> Option<Type> {
+-        match operand.unspan() {
+-            Value::Call(d, _) => Some(data.def(*d).returned().clone()),
+-            Value::Var(v) => Some(function.tp(*v).clone()),
+-            Value::Block(b) => Some(b.result.clone()),
+-            Value::If(_, then, _) => Self::operand_raw_type(then, function, data),
+-            Value::Insert(ops) => Self::operand_raw_type(ops.last()?, function, data),
+-            _ => None,
+-        }
+-    }
+-
+     fn operand_value_type(operand: &Value, function: &Function, data: &Data) -> Option<Type> {
+         let tp = match operand.unspan() {
+             Value::Call(d, _) => data.def(*d).returned().clone(),

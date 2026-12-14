@@ -15,6 +15,7 @@
 
 use importlib::*;
 
+#test
 fn test_wildcard_brings_all_names() {
   ia_r = add(1, 2);
   ia_p = Point { x: 3, y: 4 };
@@ -23,6 +24,7 @@ fn test_wildcard_brings_all_names() {
   assert(ia_p.y == 4, "Point.y via wildcard: {ia_p.y}");
 }
 
+#test
 fn test_wildcard_mul_is_callable() {
   ia_m = mul(6, 7);
   assert(ia_m == 42, "mul via wildcard: {ia_m}");

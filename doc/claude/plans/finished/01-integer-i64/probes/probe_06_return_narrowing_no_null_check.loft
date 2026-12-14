@@ -6,6 +6,7 @@ fn p06_passthrough(x: integer) -> integer {
   x
 }
 
+#test
 fn test_probe_06_return_narrowing() {
   p06_a = 2147483647;
   p06_null_val = p06_a + 1;   // overflow → null

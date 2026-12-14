@@ -1,14 +1,14 @@
-// Both `OpDrop` checks run after the whole body is parsed, so the lexer cursor has
+// Both `operator drop` checks run after the whole body is parsed, so the lexer cursor has
 // already reached the NEXT declaration.  Reporting there sent the reader to `fn main`
 // — a function neither message mentions.  Same family as 48 and 52.
 struct Lease { id: integer }
 struct Ticket { id: integer }
 
-fn OpDrop(self: Lease) -> integer {
+operator drop(self: Lease) -> integer {
   return self.id;
 }
 
-fn OpDrop(self: Ticket, extra: integer) {
+operator drop(self: Ticket, extra: integer) {
   println("{self.id} {extra}");
 }
 

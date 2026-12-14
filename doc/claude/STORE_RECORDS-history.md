@@ -29,3 +29,13 @@ the same (`var_copy_taken`; `LOFT_NATIVE_OWN_VAR_COPY=1`).
 
 The rustc writer's census
 (`--writer native`) is a report and has no table.
+
+## Open work closed on 2026-12-11
+
+*A closure record a callee built, released by the caller* (cell
+`L-CapOwn/2873-a-closure-in-an-enum-payload-is-released-with-its-variant`).  The cell read
+**MISS** (leak) on the build before the cure: a callee's summary named the store it answered,
+never what that store's records held, so the caller had no record of the capture the enum's
+drop skipped.  Closed by the answer-holds summary (STORE_RECORDS.md § The checks, beside the
+closure factories) and the cure switch `LOFT_NO_VARIANT_RELEASES_MEMBERS`, with which the cell
+reads CAUGHT; the cell carries `@catches:` for it.

@@ -1,0 +1,15 @@
+// A File's `#` words at a function's top level: write three i16, read them back.
+fn main() {
+  w = file("h01.bin");
+  w#format = LittleEndian;
+  w += 513 as i16;
+  w += 7 as i16;
+  w += 300 as i16;
+  r = file("h01.bin");
+  r#format = LittleEndian;
+  a = r#read(2) as i16;
+  b = r#read(2) as i16;
+  c = r#read(2) as i16;
+  println("{a} {b} {c} {r#next}");
+}
+// EXPECT: 513 7 300 6

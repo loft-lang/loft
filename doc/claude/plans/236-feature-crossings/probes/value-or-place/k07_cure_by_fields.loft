@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 7).
+// The fields written one by one, through a plain parameter and a loop variable.
+// TODAY: a 3 | a 5
+struct Unit { name: text, hp: integer }
+struct World { units: hash<Unit[name]> }
+fn merge(u: Unit, o: Unit) { u.hp += o.hp; }
+fn main() {
+  w = World { units: [Unit { name: "a", hp: 1 }] }; o = Unit { name: "z", hp: 2 };
+  x = w.units["a"]!; merge(w.units["a"]!, o); a = w.units["a"]; r1 = "{a.name} {a.hp}";
+  for u in w.units { u.hp += o.hp; }
+  b = w.units["a"];
+  println("{r1} | {b.name} {b.hp}");
+}

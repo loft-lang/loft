@@ -6,6 +6,7 @@ fn p07_with_default(x: integer) -> integer {
   x ?? 0
 }
 
+#test
 fn test_probe_07_nullcoalesce_discharges() {
   p07_a = 2147483647;
   p07_null_val = p07_a + 1;

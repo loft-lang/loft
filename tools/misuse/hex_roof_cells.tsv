@@ -1,0 +1,27 @@
+cell	function	rung	answer	report	why
+ctl_roof_cone	roof_cone	ok	10000 8268 0	-	the right call: 10 at the apex, 10 - 1.732 a cell out (in thousandths), and no cell ponds
+ctl_roof_match	roof_match	ok	true	-	the right call: a cone is recovered as a cone
+roof_match_tolerance_wide	roof_match	5	false true	-	a tolerance of 100 answers the same cone as a plane, the first kind tried
+roof_cone_peak_slope_swapped	roof_cone	5	1000 -16321 0	-	peak and slope the wrong way round answer a cone 1 high falling 10 a unit
+roof_cone_slope_negative	roof_cone	5	10000 11732 1	-	a negative slope answers a bowl that rises outward, its middle a pond
+roof_cone_centre_in_cells	roof_cone	5	9000 9268 0	-	a centre given as the cell (1, 0) is read as the world point (1, 0): the apex falls between two cells and neither is 10 high; documented
+roof_cone_dmax_negative	roof_cone	5	11000 11000 7	-	a negative `dmax` answers a flat roof a slope over the peak, every inner cell a pond
+ctl_roof_ridge	roof_ridge	ok	5 3.5	-	the right call: 5 on the ridge, 3.5 a row away
+roof_ridge_track_no_segments	roof_ridge	5	-95 -95	-	a ridge of no segments answers a flat roof at `peak - slope * dmax`
+ctl_roof_hip	roof_hip	ok	2 4	-	the right call: two rings in from the edge, the middle 3 + 2 * 0.5 high
+roof_hip_eave_rise_swapped	roof_hip	5	2 6.5	-	eave and rise the wrong way round answer a roof from 0.5 up to 6.5
+ctl_dome	dome	ok	7000 5606	-	the right call: 2 + 5 at the middle, 2 + sqrt(25 - 12) two cells out (in thousandths)
+dome_base_radius_swapped	dome	5	7000 5000	-	base and radius the wrong way round answer a dome as high at its middle and flat two cells out
+ctl_clear_height	clear_height	ok	7	-	the right call: a soffit at 7 over a floor at 0
+clear_height_floor_soffit_swapped	clear_height	5	-7	-	floor and soffit the wrong way round answer the clearance with its sign turned
+ctl_roof_hip_fit	roof_hip_fit	ok	5 4 3	-	the right call: the ridge 2 over the eaves, 4 a unit past its end, 3 at an eave
+roof_hip_fit_eaves_slope_swapped	roof_hip_fit	5	7 4 1	-	eaves and slope the wrong way round answer a roof from 1 at its eaves to 7
+roof_hip_fit_direction_not_unit	roof_hip_fit	5	5 5 3	-	a direction of length 2 answers a ridge twice as long, to the short walls: (3, 0) is on it, 5 high; the doc comment asks for a unit direction
+roof_hip_fit_halves_negative	roof_hip_fit	5	-1 -4 -1	-	negative halves answer a roof turned a quarter, its ridge 4 under its eaves
+ctl_roof_ridge_faces	roof_ridge_faces	ok	4 5	-	the right call: eaves at 5 - 0.5 * 2, the ridge at 5
+roof_ridge_faces_xs_ys_swapped	roof_ridge_faces	5	3 5	-	`xs` and `ys` the wrong way round answer the roof of an outline 4 by 8, its eaves at 3
+roof_ridge_faces_track_no_segments	roof_ridge_faces	5	-499995 -499995	-	a track of no segments answers a flat roof half a million under the ground: `peak - slope * 1000000`
+ctl_roof_ridge_profile	roof_ridge_profile	ok	5 4.75	-	the right call: the wall's two ends and the gable's three points, its peak 0.75 over eaves at 4
+roof_detail_add_width_height_swapped	roof_detail_add	5	5 5.5	-	width and height the wrong way round answer a gable 0.75 wide and 1.5 high
+ctl_roof_detail_faces	roof_detail_faces	ok	4	-	the right call: a gable's two slopes in front of its wall and two behind it
+roof_detail_faces_absent_detail	roof_detail_faces	4	0	-	no faces: no detail that is there has none

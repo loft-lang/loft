@@ -128,6 +128,7 @@ fn promo_base(t: ir::TypeT) -> ir::TypeT {
 }
 
 // `dispatch_arm`: the arm calling `d`, or why not.
+#long "inherited"
 fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boolean>, out: &text) -> text {
   def = x.b.data.definitions[d]!;
   args: vector<text> = [];

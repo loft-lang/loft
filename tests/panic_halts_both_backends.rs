@@ -253,25 +253,316 @@ fn a_write_to_a_user_locked_store_is_a_loft_fault_on_both_backends() {
     }
 }
 
+/// An `assert` that fails halts — and so does a loop past its `#bound`, which fails as one
+/// does (`@FR-F-Bound`): the suite's cell for it runs its halts on the interpreter only.
 #[test]
 fn assert_still_halts_on_both_backends() {
     let src = "fn main() {\n  println(\"before\");\n  assert(1 == 2, \"assert-marker\");\n  \
                println(\"AFTER-ASSERT\");\n}\n";
-    let mut legs = vec![("--interpret", run("--interpret", src, "ai"))];
+    let bound = "fn main() {\n  n = 0;\n  #bound 3\n  while n < 4 { n += 1; }\n  \
+                 println(\"AFTER-ASSERT\");\n}\n";
+    let mut legs = vec![
+        (
+            "--interpret",
+            "assert-marker",
+            run("--interpret", src, "ai"),
+        ),
+        (
+            "--interpret",
+            "ran past its `#bound`",
+            run("--interpret", bound, "bi"),
+        ),
+    ];
     if have_rustc() {
-        legs.push(("--native", run("--native", src, "an")));
+        legs.push(("--native", "assert-marker", run("--native", src, "an")));
+        legs.push((
+            "--native",
+            "ran past its `#bound`",
+            run("--native", bound, "bn"),
+        ));
     }
-    for (backend, (code, stdout, stderr)) in &legs {
+    for (backend, marker, (code, stdout, stderr)) in &legs {
         assert!(
             !stdout.contains("AFTER-ASSERT"),
             "[{backend}] execution continued past a failed assert\nstdout: {stdout:?}"
         );
         assert_ne!(*code, 0, "[{backend}] failed assert exited 0");
         assert!(
-            stderr.contains("assert-marker"),
+            stderr.contains(marker),
             "[{backend}] the assert message never reached stderr.\nstderr: {stderr}"
         );
     }
+}
+
+/// `@FR-F-Bound` — a shipped build carries no `#bound` check: the C a `--ship` unit gets for a
+/// marked loop is byte for byte the unmarked loop's (the marker's line left blank, so no line
+/// number moves).  The development tier is the control: there the check is emitted, so the two
+/// differ — without it, an emitter that ignored the marker everywhere would pass.
+#[test]
+fn a_bound_leaves_a_shipped_build_as_the_unmarked_loop() {
+    let marked =
+        "fn main() {\n  n = 0;\n  #bound 3\n  while n < 4 { n += 1; }\n  println(\"{n}\");\n}\n";
+    let plain = marked.replace("#bound 3", "");
+    let dir = std::env::temp_dir().join(format!("loft_bound_ship_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    let emit = |src: &str, tag: &str, ship: bool| -> String {
+        // One file name for both, so the unit's names agree.
+        let sub = dir.join(tag);
+        fa::create_dir_all(&sub).expect("mkdir");
+        let prog = sub.join("p.loft");
+        fa::write(&prog, src).expect("write prog");
+        let out_c = sub.join("p.c");
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.args([
+            "--native-emit",
+            out_c.to_str().unwrap(),
+            prog.to_str().unwrap(),
+        ])
+        .env("LOFT_NO_CACHE", "1")
+        .env_remove("LOFT_RELEASE_PASS_PROBE");
+        if ship {
+            cmd.env("LOFT_RELEASE_PASS_PROBE", "1");
+        }
+        let out = cmd.output().expect("spawn loft");
+        assert!(
+            out.status.success(),
+            "[{tag}] --native-emit failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        fa::read_to_string(&out_c).expect("read the emitted C")
+    };
+    assert_eq!(
+        emit(marked, "ship-marked", true),
+        emit(&plain, "ship-plain", true),
+        "a shipped build carries a `#bound` check"
+    );
+    assert_ne!(
+        emit(marked, "dev-marked", false),
+        emit(&plain, "dev-plain", false),
+        "the control: a development build emitted no `#bound` check"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// The C `--native-emit` writes for `src`, in the shipped tier or the development one.  One
+/// file name for every program, so the unit's names agree.
+fn emitted_c(dir: &std::path::Path, src: &str, tag: &str, ship: bool) -> String {
+    let sub = dir.join(tag);
+    fa::create_dir_all(&sub).expect("mkdir");
+    let prog = sub.join("p.loft");
+    fa::write(&prog, src).expect("write prog");
+    let out_c = sub.join("p.c");
+    let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+    cmd.args([
+        "--native-emit",
+        out_c.to_str().unwrap(),
+        prog.to_str().unwrap(),
+    ])
+    .env("LOFT_NO_CACHE", "1")
+    .env_remove("LOFT_RELEASE_PASS_PROBE");
+    if ship {
+        cmd.env("LOFT_RELEASE_PASS_PROBE", "1");
+    }
+    let out = cmd.output().expect("spawn loft");
+    assert!(
+        out.status.success(),
+        "[{tag}] --native-emit failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fa::read_to_string(&out_c).expect("read the emitted C")
+}
+
+/// The C with every local's number taken out: `v7___work_3` and `v4___work_1` are one local
+/// numbered apart, because a stripped condition minted variables the program without it
+/// never had.  The numbers are no code.
+fn without_local_numbers(c: &str) -> String {
+    let mut out = String::with_capacity(c.len());
+    let b = c.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        // `v<digits>_` at a word start, `__work_<digits>` / `__ref_<digits>` / `__vdb_<digits>`,
+        // and a park slot's trailing `_<digits>`: each number becomes `N`.
+        let word_start = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        if word_start && b[i] == b'v' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            let mut j = i + 1;
+            while b.get(j).is_some_and(u8::is_ascii_digit) {
+                j += 1;
+            }
+            if b.get(j) == Some(&b'_') {
+                out.push_str("vN");
+                i = j;
+                continue;
+            }
+        }
+        if b[i] == b'_' && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            let mut j = i + 1;
+            while b.get(j).is_some_and(u8::is_ascii_digit) {
+                j += 1;
+            }
+            out.push_str("_N");
+            i = j;
+            continue;
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
+}
+
+/// `@FR-E-Assert` (@C202) — a shipped build carries no assertion: the C a `--ship` unit gets
+/// for a program with every form of one — a plain `assert`, one with a built message, one
+/// calling a function, one formatting a text, a field's check, `assert_eq`, `assert_ne` and a
+/// helper made of assertions — is the C of the program with those lines blank, up to the
+/// numbers of its locals.  The development tier is the control: there every assertion is
+/// emitted, so the two differ.
+#[test]
+fn a_shipped_build_carries_no_assertion() {
+    let with = "struct P { x: integer }
+struct Q { n: integer assert(n > 0, \"n must be positive\") }
+fn mk(n: integer) -> P { P { x: n } }
+fn check_all(v: vector<integer>) {
+  for e in v {
+    assert(e > 0, \"element {e}\");
+  }
+  assert_eq(len(v), 2, \"len\");
+}
+fn main() {
+  a = 3;
+  v = [1, 2];
+  q = Q { n: 3 };
+  q.n = 5;
+  assert(a == 3, \"plain\");
+  assert(a == 3, \"message {a}\");
+  assert(mk(a).x == 3, \"call\");
+  assert(\"{a}-{len(v)}\" == \"3-2\", \"text\");
+  assert_eq(a + 1, 4, \"eq\");
+  assert_ne(a, 4, \"ne\");
+  check_all(v);
+  println(\"{a} {q.n} {len(v)}\");
+}
+";
+    let without: String = with
+        .lines()
+        .map(|l| {
+            let t = l.trim_start();
+            if t.starts_with("assert") || t == "check_all(v);" {
+                String::new()
+            } else {
+                l.replace(" assert(n > 0, \"n must be positive\")", "")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let dir = std::env::temp_dir().join(format!("loft_assert_ship_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    assert_eq!(
+        without_local_numbers(&emitted_c(&dir, with, "ship-with", true)),
+        without_local_numbers(&emitted_c(&dir, &without, "ship-without", true)),
+        "a shipped build carries an assertion"
+    );
+    assert_ne!(
+        without_local_numbers(&emitted_c(&dir, with, "dev-with", false)),
+        without_local_numbers(&emitted_c(&dir, &without, "dev-without", false)),
+        "the control: a development build emitted no assertion"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-E-Assert` (@C202) — what a shipped build may drop of an assertion is only what has no
+/// effect: a condition that calls a function that prints keeps the call (the run prints in
+/// every build) and loses only the halt; a helper call whose argument changes a collection
+/// keeps the call.  A pure condition beside them is gone.
+#[test]
+fn a_shipped_build_keeps_the_effect_of_an_assertion() {
+    let src = "fn costly(n: integer) -> boolean { println(\"costly ran\"); n >= 0 }
+fn pop(v: &vector<integer>) -> integer { r = v[len(v) - 1] ?? 0; v.remove(len(v) - 1); r }
+fn main() {
+  n = 5;
+  assert(costly(n), \"effect\");
+  assert(n == 5, \"pure\");
+  v = [7, 8];
+  assert_eq(pop(v), 9, \"popped\");
+  println(\"{len(v)}\");
+}
+";
+    let dir = std::env::temp_dir().join(format!("loft_assert_effect_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    let c = emitted_c(&dir, src, "ship", true);
+    assert!(
+        c.contains("n_costly(cx, "),
+        "the effectful condition's call is gone"
+    );
+    assert!(
+        c.contains("n_pop(cx, "),
+        "the helper call's effectful argument is gone"
+    );
+    assert!(
+        !c.contains("loft_assert(cx, "),
+        "a shipped build still halts on an assertion"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Mark` (@C202, @C203) — a shipped build pays nothing for a loop marker: with `#bound`,
+/// `#decreases` and `#ends` its C is the unmarked loops' (the marker lines blanked, so every
+/// line keeps its number), each expression a call that would show if it ran.  A development
+/// build is the control.  A measure with an effect keeps its call, as an assertion's condition
+/// does.
+#[test]
+fn a_shipped_build_pays_nothing_for_a_loop_marker() {
+    let with = "fn rounds(v: vector<integer>) -> integer { len(v) + 1 }
+fn left(v: vector<integer>, i: integer) -> integer { len(v) - i }
+fn loud(n: integer) -> integer { println(\"measured\"); n }
+fn main() {
+  v = [4, 5, 6];
+  i = 0;
+  s = 0;
+  #bound rounds(v)
+  while i < len(v) { s += v[i]; i += 1; }
+  j = 0;
+  #decreases left(v, j)
+  while j < len(v) { s += v[j]; j += 1; }
+  k = 0;
+  #ends \"k reaches the vector's end\"
+  while k < len(v) { s += v[k]; k += 1; }
+  println(\"{s}\");
+}
+";
+    let without: String = with
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with('#') {
+                ""
+            } else {
+                l
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let dir = std::env::temp_dir().join(format!("loft_mark_ship_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    assert_eq!(
+        without_local_numbers(&emitted_c(&dir, with, "ship-with", true)),
+        without_local_numbers(&emitted_c(&dir, &without, "ship-without", true)),
+        "a shipped build pays for a loop marker"
+    );
+    assert_ne!(
+        without_local_numbers(&emitted_c(&dir, with, "dev-with", false)),
+        without_local_numbers(&emitted_c(&dir, &without, "dev-without", false)),
+        "the control: a development build checked no marker"
+    );
+    let effect = with.replace("#decreases left(v, j)", "#decreases loud(left(v, j))");
+    assert!(
+        emitted_c(&dir, &effect, "ship-effect", true).contains("n_loud(cx, "),
+        "a measure's effect is gone from a shipped build"
+    );
+    let _ = fa::remove_dir_all(&dir);
 }
 
 /// `log_info` / `log_warn` / `log_error` / `log_fatal` must reach the log file on BOTH
@@ -401,6 +692,23 @@ fn production_mode_logs_and_continues_on_both_backends() {
              fn main() {\n  println(greet(null));\n  println(\"AFTER\");\n}\n",
             "[assertion_failed]",
             "absent\nAFTER",
+        ),
+        (
+            "bound",
+            "fn main() {\n  n = 0;\n  #bound 2\n  while n < 4 { n += 1; }\n  \
+             println(\"AFTER {n}\");\n}\n",
+            "[assertion_failed]",
+            "AFTER 4",
+        ),
+        (
+            // `@FR-F-Decreases` (@C203): the measure stays at 2 in the third round; production
+            // logs that and the loop goes on to its own end.
+            "decreases",
+            "fn main() {\n  v = [1, 2, 3];\n  i = 0;\n  #decreases len(v) - i\n  \
+             while i < len(v) {\n    if v[i] == 2 { v[i] = 0; } else { i += 1; }\n  }\n  \
+             println(\"AFTER {i}\");\n}\n",
+            "[assertion_failed]",
+            "AFTER 3",
         ),
         (
             "present",
@@ -679,6 +987,83 @@ fn a_halting_call_is_a_coalesce_default() {
         assert!(
             stderr.contains("no t"),
             "[{backend}] the panic's message reaches stderr: {stderr}"
+        );
+    }
+}
+
+/// `src` run as `loft <args…> p.loft` with the exit leak report armed on both backends
+/// (`LOFT_NATIVE_LEAK_CHECK` asks the C binary; the interpreter always reports); answers
+/// (exit code, stdout, stderr).
+fn run_leak_checked(args: &[&str], src: &str, tag: &str) -> (i32, String, String) {
+    let dir = std::env::temp_dir().join(format!("loft_teardown_{}_{tag}", std::process::id()));
+    fa::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("p.loft");
+    fa::write(&path, src).expect("write");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .args(args)
+        .arg(&path)
+        .env("LOFT_TIMEOUT", "300")
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_NATIVE_LEAK_CHECK", "1")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("spawn loft");
+    let _ = fa::remove_dir_all(&dir);
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// A lazy driver whose frames hold a store and a text when it faults, two hundred times: each
+/// fault ends the driver call, the program goes on, and the next fetch inserts.
+const DRIVER_FAULTS: &str = r#"
+struct Row { id: integer, nm: text }
+struct Big { v: vector<integer> }
+struct World { rows: hash<Row[id]> = [] }
+fn lazy_fetch(coll: hash<Row[id]>, source: text, key_int: integer, key_text: text) -> integer {
+  mine = "driver {key_int} {source}";
+  b = Big { v: [for i in 0..100 { i }] };
+  assert(key_int != 1, "driver faults holding {mine} {len(b.v)}");
+  coll += [Row { id: key_int, nm: "ok-{key_int}" }];
+  1
+}
+fn main() {
+  w = World { };
+  _ = store_bind_lazy(w.rows, "duckdb:teardown");
+  misses = 0;
+  for _i in 0..200 { if w.rows[1] == null { misses += 1; } }
+  two = w.rows[2];
+  println("{misses} {two.nm}");
+}
+"#;
+
+/// `@C196` — a fault that abandons a lazy driver call releases, at that call's end, every store
+/// the call made and did not free: teardown, as a process exit is, and no run-time decision
+/// about an owner.  On a build without the release the abandoned frames' stores outlive them:
+/// two hundred `Big` stores at the program's exit, a leak the exit report names.  The test
+/// runner's half is `tests/c_emit.rs`
+/// (`a_halted_c_test_releases_the_stores_its_frames_made`).
+///
+/// @falsified-at fb0a76340e + this change and the C driver sweep (`loft_lazy.h`, the store loop
+/// after the `setjmp`) disabled: `200 stores not freed at program exit: kt=103 Big×200` on
+/// `--native`; with `lazy_watch_end`'s free loop disabled, the same on `--interpret`.
+#[test]
+fn a_fault_releases_what_the_abandoned_call_made_on_both_backends() {
+    let mut backends = vec!["--interpret"];
+    if have_rustc() {
+        backends.push("--native");
+    }
+    for backend in &backends {
+        let (code, stdout, stderr) = run_leak_checked(&[*backend], DRIVER_FAULTS, "drv");
+        assert!(
+            code == 0 && stdout.contains("200 ok-2"),
+            "[{backend}] driver program: exit {code}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+        assert!(
+            !stderr.contains("not freed"),
+            "[{backend}] a contained driver fault left its stores behind\nstderr: {stderr}"
         );
     }
 }

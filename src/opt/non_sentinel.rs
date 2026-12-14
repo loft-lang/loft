@@ -529,7 +529,7 @@ pub fn non_sentinel_vars_seeded(
         vars.insert(*p, true);
     }
     // `@FR-R-NonSentinelParam`: the parameters every call proves (`proven_params`).
-    let d = data.def_nr(&function.name);
+    let d = data.fn_def_nr(function);
     if data.nn_memo.with(|m: &mut NnMemo| m.param_proof)
         && (d as usize) < data.definitions.len()
         && std::ptr::eq(data.def(d).variables(), function)

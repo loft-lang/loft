@@ -517,9 +517,9 @@ time we can go further than today") —
 definition is registered under its form behind a `#` (`#plus`), a key no written call spells, so
 the name stays free: a plain `fn plus` on the same type and a free `fn plus` are ordinary
 functions beside it, the stdlib's operators on the built-in types included.  `compare` gets a
-form of its own, `a <=> b`, the `Ordering` itself; `next`'s form is the step call itself,
-`next(c)` / `c.next()`, beside `for` the walk — a cursor is a place (@PLN236 C10,
-`(I-Cursor)`).  This amends @PLN182 Q12,
+form of its own, `a <=> b`, the `Ordering` itself; `next`'s forms are the
+walk `for x in c` and the step `c#next` (`#next` after any place that holds the cursor); `next(c)`
+and `c.next()` are refused naming it — a cursor is a place (@PLN236 C10, C23-R9, `(I-Cursor)`).  This amends @PLN182 Q12,
 which kept the definitions callable.  **Why.** One spelling per operation keeps the language
 small (the owner: "I like the language to stay more or less clean"), and a definition that is
 also a method took its name from the program: a type with `operator plus` could not have a
@@ -536,3 +536,72 @@ type the method, not by reopening the call.  Decided 2026-11-30 (owner, @PLN236 
 `loft-suite/rules/operators/Op-Order/a-three-way-comparison-is-the-compare-call.loft`.
 **Catalogue:** @F124 (operators) · @F32 (`for` over a program's type) · `formal/operators.md`
 (Op-Name, Op-Order) · @C132.
+
+## C199 — A deviation from the coding standard is a `#` marker with its reason, read by the compiler
+
+**Decision.** A routine or a loop that departs from the coding standard on purpose says so on
+the line above it, with its reason, in a marker the compiler reads: `#recursive "<what bounds
+the depth>"` (or `#recursive unbounded "<why>"`), `#long`, `#unmeasured` and `#allocates`
+above a function; `#ends "<why>"`, `#bound <expression>` and `#endless "<why>"` above a `for`
+or `while`.  A word names the property, not the rule's number.  The marker changes no answer;
+a marker with no reason, or out of its place, is refused (`(F-Mark)`).  The C runtime, which no
+compiler of ours reads, keeps the comment form (`/* @target: … */`, `/* @macro: … */`) and a
+script as its guard.  **Why.** What the check has to know — whether a routine recurses,
+whether a loop has an end of its own, how long a routine is — is what a parse knows and a text
+scan does not, so a comment a script reads (`// @no-split:`) would guess; with the marker read
+by the compiler, a missing marker, a marker with no text and a stale marker are three warnings
+the deny-warnings rule already gates, and the form is the one `#test` and `#native` have.
+
+**Revisit when.** The reason text needs checking beyond its presence (only `#bound` is
+checked), or a cycle of mutual recursion wants one marker instead of one per routine.
+Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` § The markers).
+**Guard:** `loft-suite/rules/calls/F-Mark/a-deviation-marker-changes-no-answer.loft`,
+`…/a-marker-without-its-reason-or-its-place-is-refused.loft`;
+`loft-suite/rules/calls/F-Long/a-routine-past-the-bar-without-its-reason-is-warned.loft`,
+`…/a-routine-past-the-bar-says-why-it-is-one.loft`.
+**Catalogue:** `formal/calls.md` (F-Mark), (F-Long) · @PLN244.
+
+## C201 — A call's result nobody reads is a warning; `_ = f()` drops it on purpose
+
+**Decision.** A statement that calls a routine answering a value, or calls through a function
+value, and reads nothing of what it answers is warned (`dropped-result`), and the warning
+gates.  The program says the drop is meant by binding the result to `_` (or to a name that
+starts with `_`).  No routine is exempt by its kind: a status, a record, an optional and a
+plain value are all results.  **Why.** A dropped result is reported by nothing else: a failed
+`delete`, a `FileResult` whose `ok` is false, an absent optional and a false status all pass
+silently and the program goes on as if they had worked.  `_ = ` costs four characters at a
+site that means it, and turns every other drop into a finding.
+
+**Revisit when.** A routine answers only for chaining (`b.bump(2)` returning `b`) at enough
+sites that `_ = ` reads as noise: then such a routine could be declared as answering only for
+chaining, as `coding-standard-build.md` step 6 allows.
+Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` rule 7).
+**Guard:** `loft-suite/rules/calls/F-Unread/a-dropped-result-is-warned.loft`,
+`…/a-result-dropped-on-purpose-is-quiet.loft`.
+**Catalogue:** `formal/calls.md` (F-Unread) · @PLN244.
+
+## C203 — A loop that cannot be proved to end says so with a checked measure; a counted one says nothing
+
+**Decision.** `#decreases e` above a loop is a progress assertion: `e`, an integer, is read
+where each round starts and must be at least 0 and below its value the round before; a failure
+halts a development run at the loop's line and is logged by `--production`, as an `assert`
+is.  A `while` the compiler proves ends — one counter stepped by a constant toward a fixed
+bound in every round, nothing else writing either — needs no marker, and one over it is
+warned stale.  A loop invariant is an `assert` that starts the body, not a marker of its own.
+A shipped build pays for none of it (@C202).  A cursor `match`'s sub-rule may carry a
+`#decreases` or `#bound`, though no other check (`@FR-WF-Pure`): the marker states a fact of the
+loop that ran, so trying the arm on input it rejects makes it no less true (owner, option B).
+**Why.** A marker that only names a reason makes no loop safer; a measure the program checks
+does, and it proves the end: a loop that passes its checks runs at most its first measure plus
+one rounds.  A proof the compiler can make needs no text from the programmer, and a marker
+over it is a doubt the code does not have.  An `assert` at the body's start already states an
+invariant, checked every round and free in a shipped build, so a second spelling would only
+be a second way to say one thing.
+**Revisit when.** The analyzer (@PLN248) needs an invariant it cannot read off a leading
+`assert`, or a loop needs a measure that is not an integer (a pair ordered lexicographically).
+Decided 2026-12-13 (owner, @PLN244 `coding-standard-build.md` step 3d).
+**Guard:** `loft-suite/rules/calls/F-Decreases/` (three cells), `…/F-Counted/` (two cells),
+`tests/panic_halts_both_backends.rs` (`a_shipped_build_pays_nothing_for_a_loop_marker`, the
+production row `decreases`).
+**Catalogue:** `formal/calls.md` (F-Decreases, F-Counted, F-Mark) · @PLN244.
+

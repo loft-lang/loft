@@ -1,0 +1,13 @@
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index a5e6a7dc91..1a7c8d9b5b 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -1738,7 +1738,7 @@ impl Parser {
+     /// are the template's, whose members they share (`Data::method_family`, @PLN236 P5-G1).
+     pub(crate) fn names_own_type(&self, t: &Type, own: u32) -> bool {
+         matches!(t.base(), Type::Reference(d, _) | Type::Enum(d, _, _)
+-            if self.data.method_family(*d) == self.data.method_family(own))
++            if *d == own)
+     }
+ 
+     /// An operand's type as the operator lookup ranks it: under its `Rewritten` marker and its

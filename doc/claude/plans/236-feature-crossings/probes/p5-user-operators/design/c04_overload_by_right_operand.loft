@@ -1,0 +1,12 @@
+// @FR-Op-Left: an operator is found on the LEFT operand's type; among that type's definitions
+// the right operand's type picks one.  The premise of P5-F1's candidate B: dispatch already
+// keys on the pair (left type, right type), so B adds pairs whose left is a built-in.
+value struct V2 { x: float, y: float }
+operator times(self: V2, k: float) -> V2 { V2 { x: self.x * k, y: self.y * k } }
+operator times(self: V2, o: V2) -> float { self.x * o.x + self.y * o.y }
+fn main() {
+  a = V2 { x: 1.0, y: 2.0 };
+  b = a * 3.0;
+  println("{b.x} {b.y} {a * a}");
+}
+// EXPECT: 3 6 5

@@ -121,7 +121,7 @@ fn plan(data: &Data, d: u32) -> Option<Plan> {
     let mut ranges: Vec<(usize, usize, u16)> = Vec::new();
     let mut entry: std::collections::HashMap<u16, Vec<usize>> = std::collections::HashMap::new();
     for v in 0..vars.count() {
-        if !vars.name(v).starts_with("__lift_") || vars.is_argument(v) || !scalar_tuple(vars.tp(v))
+        if !vars.label(v).starts_with("__lift_") || vars.is_argument(v) || !scalar_tuple(vars.tp(v))
         {
             continue;
         }

@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Found on the way, VP-D6).
+// A plain bind of a call that returns a place copies, as a bind of a call that returns a value
+// does; a `&` bind links (warning lost-write on the first).  LOFT_DECLARATIONS.md says it views.
+// TODAY: 1 1 6 7
+struct Pos { x: integer }
+struct W { items: vector<Pos> }
+fn place(w: W) -> &Pos { w.items[0] }
+fn value(w: W) -> Pos { w.items[0] }
+fn main() {
+  w = W { items: [Pos { x: 1 }] };
+  a = place(w); a.x = 5; s1 = w.items[0].x;
+  b = value(w); b.x = 7; s2 = w.items[0].x;
+  c = &place(w); c.x = 6; s3 = w.items[0].x;
+  println("{s1} {s2} {s3} {b.x}");
+}

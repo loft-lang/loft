@@ -208,6 +208,7 @@ fn is_reference(t: ir::TypeT) -> boolean {
 // `Type::peel_link`: `base()`, then every `&` and `Rewritten` marker peeled, each with its `base()`.
 fn peel_link(t: ir::TypeT) -> ir::TypeT {
   u = scope_fn::base(t);
+  #ends "u unwraps one TyRefVar or TyRewritten layer each round; a type is a finite tree"
   while true {
     match u {
       TyRefVar { inner } => { u = scope_fn::base(inner); },
@@ -362,7 +363,7 @@ fn placeable_bind(b: ir::Bundle, f: ir::Function, v: integer, fn_nr: integer) ->
   if scope_fn::is_ref_home(f, v) {
     return false;
   }
-  !scope_fn::name(f, v).starts_with("__")
+  !scope_fn::fn_label(f, v).starts_with("__")
 }
 
 // The call's buffer argument and the variables its other arguments name (`admit`'s and
@@ -386,7 +387,7 @@ fn call_head(b: ir::Bundle, bs: Bodies, f: ir::Function, v: integer, fn_nr: inte
     h.why = "the buffer argument is not a variable";
     return h;
   }
-  if !scope_fn::name(f, buf).starts_with("__ref_") {
+  if !scope_fn::fn_label(f, buf).starts_with("__ref_") {
     h.why = "the buffer argument is not a caller work-ref";
     return h;
   }
@@ -519,7 +520,8 @@ fn chain_writes_buffer_inner(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx:
     return false;
   }
   nm = attr!.name;
-  if nm != "__retbuf" && !nm.starts_with("__ref_") {
+  lbl = own::attr_label(attr!);
+  if lbl != "__retbuf" && !lbl.starts_with("__ref_") {
     return false;
   }
   vars = vars_of(b, bs, fn_nr);
@@ -627,6 +629,7 @@ fn exits_check(b: ir::Bundle, bs: Bodies, cx: Exits, node: ir::Node) {
 // port: parser/control.rs fn tail_fresh_object_workref — the literal's destination, -1 for none.
 fn tail_fresh_object_workref(tail: ir::Node) -> integer {
   node = scope_fn::unspan(tail);
+  #ends "node unwraps one NdReturn each round and every other node returns; the IR is a finite tree"
   while true {
     match node {
       NdReturn { inner } => { node = scope_fn::unspan(inner); },
@@ -914,7 +917,7 @@ fn put_host(keys: vector<integer>, hosts: vector<integer>, w: integer, host: int
 fn new_record_host(cx_f: ir::Function, ops: Ops, w: integer, val: ir::Node) -> integer {
   match scope_fn::unspan(val) {
     NdCall { def_nr, args } => {
-      if def_nr == ops.new_record && scope_fn::is_compiler_generated(cx_f, w) && scope_fn::name(cx_f, w).starts_with("_elm_") && len(args) > 0 {
+      if def_nr == ops.new_record && scope_fn::is_compiler_generated(cx_f, w) && scope_fn::fn_label(cx_f, w).starts_with("_elm_") && len(args) > 0 {
         return var_of(args[0]!);
       }
     },
@@ -1574,6 +1577,7 @@ fn field_of_v(cx: LoopCx, n: ir::Node) -> vector<integer> {
 }
 
 // port: place_result.rs fn LoopCx::node
+#long "inherited"
 fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
   node = scope_fn::unspan(node0);
   match node {
@@ -1684,7 +1688,7 @@ fn host_ok(cx: LoopCx, x: integer) -> boolean {
     return !nullable(t) && (t is TyReference || t is TyVector);
   }
   deps = scope_fn::depend(t);
-  len(deps) == 1 && scope_fn::name(cx.f, deps[0]!).starts_with("__vdb_")
+  len(deps) == 1 && scope_fn::fn_label(cx.f, deps[0]!).starts_with("__vdb_")
 }
 
 // port: place_result.rs fn LoopCx::note_element

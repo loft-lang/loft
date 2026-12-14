@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 8).
+// Cure: a local as the working value, a scalar and a record.
+// TODAY: 3 1 | 9 1
+struct Pos { x: integer }
+fn set(q: &integer) { q = 3; }
+fn setp(q: &Pos) { q = Pos { x: 9 }; }
+fn f(n: integer) -> integer { m = n; set(m); m }
+fn g(p: Pos) -> integer { q = p; setp(q); q.x }
+fn main() { a = 1; r = f(a); b = Pos { x: 1 }; s = g(b); println("{r} {a} | {s} {b.x}"); }

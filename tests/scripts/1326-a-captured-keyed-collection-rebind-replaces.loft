@@ -52,6 +52,7 @@ struct Rw1326 { k: integer, v: integer }
 struct Tx1326 { k: text, v: integer }
 struct Hd1326 { rows: hash<Rw1326[k]> }
 
+#test
 fn test_a_literal_replaces_a_captured_keyed_collection() {
   // The filed shape. Two entries in, one written, one expected — a build that appends would
   // read 3 and the one that shipped read 0.
@@ -62,6 +63,7 @@ fn test_a_literal_replaces_a_captured_keyed_collection() {
   assert(m[9].v == 9, "the replacing entry: got {m[9].v}");
 }
 
+#test
 fn test_an_empty_literal_clears_it() {
   m: hash<Rw1326[k]> = [Rw1326 { k: 1, v: 1 }, Rw1326 { k: 2, v: 2 }];
   q = fn() { m = []; };
@@ -69,6 +71,7 @@ fn test_an_empty_literal_clears_it() {
   assert(len(m) == 0, "length after `= []`: got {len(m)}");
 }
 
+#test
 fn test_a_variable_source_replaces() {
   // For vectors this was the SILENTLY DROPPED row rather than the appending one, so the
   // right-hand side's source is its own axis.
@@ -80,6 +83,7 @@ fn test_a_variable_source_replaces() {
   assert(m[9].v == 9, "the replacing entry: got {m[9].v}");
 }
 
+#test
 fn test_a_call_source_replaces() {
   m: hash<Rw1326[k]> = [Rw1326 { k: 1, v: 1 }, Rw1326 { k: 2, v: 2 }];
   q = fn() { m = mk1326(); };
@@ -90,6 +94,7 @@ fn test_a_call_source_replaces() {
 
 fn mk1326() -> hash<Rw1326[k]> { [Rw1326 { k: 9, v: 9 }] }
 
+#test
 fn test_every_keyed_kind_replaces() {
   // The branch this joins carries a comment about a selector that once named three of five
   // kinds, so each kind is a cell rather than a representative.
@@ -114,6 +119,7 @@ fn test_every_keyed_kind_replaces() {
   assert(len(t) == 1, "trie: got {len(t)}");
 }
 
+#test
 fn test_the_same_rebind_without_a_closure_is_unmoved() {
   // The control that says this is about the captured DESTINATION and not about keyed replace.
   m: hash<Rw1326[k]> = [Rw1326 { k: 1, v: 1 }, Rw1326 { k: 2, v: 2 }];
@@ -121,6 +127,7 @@ fn test_the_same_rebind_without_a_closure_is_unmoved() {
   assert(len(m) == 1, "plain local rebind: got {len(m)}");
 }
 
+#test
 fn test_the_same_collection_through_a_captured_field_is_unmoved() {
   // Right before this change, and the row that says the lowering was already written: nothing
   // about keyed collections or about capture forbids this, only the selector did.
@@ -130,6 +137,7 @@ fn test_the_same_collection_through_a_captured_field_is_unmoved() {
   assert(len(h.rows) == 1, "through a captured struct field: got {len(h.rows)}");
 }
 
+#test
 fn test_the_captured_vector_spelling_is_unmoved() {
   // loft#1279's own shape.
   v = [1, 2];
@@ -139,6 +147,7 @@ fn test_the_captured_vector_spelling_is_unmoved() {
   assert(v[0] == 7, "captured vector element: got {v[0]}");
 }
 
+#test
 fn test_append_through_a_capture_still_appends() {
   // `=` is the only operator this touches.
   m: hash<Rw1326[k]> = [Rw1326 { k: 1, v: 1 }, Rw1326 { k: 2, v: 2 }];
@@ -147,6 +156,7 @@ fn test_append_through_a_capture_still_appends() {
   assert(len(m) == 3, "append through a capture: got {len(m)}");
 }
 
+#test
 fn test_a_comprehension_over_its_own_destination_reads_its_source_first() {
   // Naming the destination is not writing into it. Clearing before this comprehension reads
   // its source is what made loft#1195's cells answer empty.

@@ -5,6 +5,7 @@
 
 use native_names;
 
+#test
 fn test_vm_native_dispatch_table() {
   ns = native_names::stdlib_names();
   assert(ns.len() > 50, "vm native table carries stdlib entries: {ns.len()}");

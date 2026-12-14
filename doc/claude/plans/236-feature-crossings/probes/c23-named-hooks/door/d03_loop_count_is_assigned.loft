@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a program reaches by a word after `#` (c23-internal-names.md).
+// A program assigns the loop's counter and reads its own value back.
+// EXPECT: error:
+// TODAY, before C23-R5 is built: 21
+fn main() { v = [1, 2, 3]; t = 0; for x in v { x#count = 7; t += x#count; } println("{t}"); }

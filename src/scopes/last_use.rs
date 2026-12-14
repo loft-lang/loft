@@ -304,7 +304,7 @@ fn transitive_depers(vars: &Function, st: u16) -> Vec<u16> {
 /// design — an escape/alias/capture/struct-field case falls back to the (sound)
 /// scope-exit free.
 fn reclaim_safe(code: &Value, vars: &Function, st: u16) -> bool {
-    if !vars.name(st).starts_with("__vdb") {
+    if !vars.label(st).starts_with("__vdb") {
         return false;
     }
     if vars.is_skip_free(st) || vars.is_captured(st) || matches!(vars.tp(st), Type::RefVar(_)) {
@@ -353,7 +353,7 @@ fn reclaim_safe(code: &Value, vars: &Function, st: u16) -> bool {
         {
             return false;
         }
-        if !vars.name(v).starts_with('_') {
+        if !vars.label(v).starts_with('_') {
             user_locals += 1;
             if vars.tp(v).depend().len() != 1 && !confine_reassign_safe(code, v) {
                 return false;
@@ -371,7 +371,7 @@ fn reclaim_safe(code: &Value, vars: &Function, st: u16) -> bool {
     // deps the result `__vdb`) false-positives as retention.
     let mut holders: HashSet<u16> = depers
         .into_iter()
-        .filter(|&v| !vars.name(v).starts_with('_'))
+        .filter(|&v| !vars.label(v).starts_with('_'))
         .collect();
     holders.insert(st);
     !holder_retained(code, &holders)

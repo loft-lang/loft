@@ -182,7 +182,7 @@ fn present(c: opt_vr_shape::Ctx, v: integer, state: &integer) -> boolean {
 }
 
 fn ctx(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords, admitted: vector<integer>, sp: vector<boolean>, locals: vector<integer>, own_d: integer) -> opt_vr_shape::Ctx {
-  opt_vr_shape::Ctx { b: b, ops: ops, d: d, admitted: admitted, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp }
+  opt_vr_shape::Ctx { b: b, ops: ops, d: d, admitted: admitted, params: vr.params, locals: locals, own: own_d, sites: vr.sites, sp: sp, binds: opt_vr_shape::binds_of_body(b, d) }
 }
 
 // `value_locals_in`: which locals of `d` hold a value-returned record, per variable its layout
@@ -462,18 +462,7 @@ fn var_named(f: ir::Function, nm: text) -> integer {
   -1
 }
 
-fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
-  u = loop_shape::unspan(n);
-  match u {
-    NdSet { var, inner } => if var == v && !(loop_shape::unspan(inner) is NdNull) { out += [inner]; },
-    _ => {},
-  }
-  for k in kids(u) {
-    binds_of(k, v, out);
-  }
-}
-
-fn demand(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, sp: vector<boolean>, d: integer, node: ir::Node, seen: vector<integer>, want: Want, fns_too: boolean) {
+fn demand(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, sp: vector<boolean>, d: integer, bt: opt_vr_shape::Binds, node: ir::Node, seen: vector<integer>, want: Want, fns_too: boolean) {
   u = loop_shape::unspan(node);
   match u {
     NdBlock { block } => {
@@ -482,18 +471,18 @@ fn demand(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>,
         return;
       }
       if opt_vr_shape::has_mv(b, bl) {
-        demand(b, vr, cand, sp, d, opt_vr_shape::mv_return_source(b, bl), seen, want, fns_too);
+        demand(b, vr, cand, sp, d, bt, opt_vr_shape::mv_return_source(b, bl), seen, want, fns_too);
         return;
       }
       if !opt_vr_shape::result_void(bl) && len(bl.operators) > 0 {
-        demand(b, vr, cand, sp, d, opt_vr_shape::last_op(bl.operators), seen, want, fns_too);
+        demand(b, vr, cand, sp, d, bt, opt_vr_shape::last_op(bl.operators), seen, want, fns_too);
       }
     },
-    NdInsert { items } => if len(items) > 0 { demand(b, vr, cand, sp, d, opt_vr_shape::last_op(items), seen, want, fns_too); },
-    NdReturn { inner } => demand(b, vr, cand, sp, d, inner, seen, want, fns_too),
+    NdInsert { items } => if len(items) > 0 { demand(b, vr, cand, sp, d, bt, opt_vr_shape::last_op(items), seen, want, fns_too); },
+    NdReturn { inner } => demand(b, vr, cand, sp, d, bt, inner, seen, want, fns_too),
     NdIf { cond: _, t, f } => {
-      demand(b, vr, cand, sp, d, t, seen, want, fns_too);
-      demand(b, vr, cand, sp, d, f, seen, want, fns_too);
+      demand(b, vr, cand, sp, d, bt, t, seen, want, fns_too);
+      demand(b, vr, cand, sp, d, bt, f, seen, want, fns_too);
     },
     NdVar { n: v } => {
       if seen.contains(v) {
@@ -508,10 +497,12 @@ fn demand(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>,
         }
         return;
       }
-      bs: vector<ir::Node> = [];
-      binds_of(b.data.definitions[d]!.code[0]!, v, bs);
-      for rhs in bs {
-        demand(b, vr, cand, sp, d, rhs, seen, want, fns_too);
+      for bi in 0..len(bt.v) {
+        if bt.v[bi]! != v {
+          continue;
+        }
+        rhs = bt.rhs[bi]!;
+        demand(b, vr, cand, sp, d, bt, rhs, seen, want, fns_too);
       }
     },
     NdCall { def_nr, args: _ } => {
@@ -524,7 +515,7 @@ fn demand(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>,
   }
 }
 
-fn carries(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, d: integer, node: ir::Node, seen: vector<integer>) -> boolean {
+fn carries(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, d: integer, bt: opt_vr_shape::Binds, node: ir::Node, seen: vector<integer>) -> boolean {
   u = loop_shape::unspan(node);
   match u {
     NdBlock { block } => {
@@ -533,16 +524,16 @@ fn carries(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>
         return false;
       }
       if opt_vr_shape::has_mv(b, bl) {
-        return carries(b, vr, cand, d, opt_vr_shape::mv_return_source(b, bl), seen);
+        return carries(b, vr, cand, d, bt, opt_vr_shape::mv_return_source(b, bl), seen);
       }
       if !opt_vr_shape::result_void(bl) {
-        return len(bl.operators) > 0 && carries(b, vr, cand, d, opt_vr_shape::last_op(bl.operators), seen);
+        return len(bl.operators) > 0 && carries(b, vr, cand, d, bt, opt_vr_shape::last_op(bl.operators), seen);
       }
       false
     },
-    NdInsert { items } => len(items) > 0 && carries(b, vr, cand, d, opt_vr_shape::last_op(items), seen),
-    NdReturn { inner } => carries(b, vr, cand, d, inner, seen),
-    NdIf { cond: _, t, f } => carries(b, vr, cand, d, t, seen) || carries(b, vr, cand, d, f, seen),
+    NdInsert { items } => len(items) > 0 && carries(b, vr, cand, d, bt, opt_vr_shape::last_op(items), seen),
+    NdReturn { inner } => carries(b, vr, cand, d, bt, inner, seen),
+    NdIf { cond: _, t, f } => carries(b, vr, cand, d, bt, t, seen) || carries(b, vr, cand, d, bt, f, seen),
     NdVar { n: v } => {
       if seen.contains(v) {
         return false;
@@ -552,10 +543,12 @@ fn carries(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>
       if param_of(b, vr, d, v, key) >= 0 {
         return opt_vr_layout::is_nullable_layout(key);
       }
-      bs: vector<ir::Node> = [];
-      binds_of(b.data.definitions[d]!.code[0]!, v, bs);
-      for rhs in bs {
-        if carries(b, vr, cand, d, rhs, seen) {
+      for bi in 0..len(bt.v) {
+        if bt.v[bi]! != v {
+          continue;
+        }
+        rhs = bt.rhs[bi]!;
+        if carries(b, vr, cand, d, bt, rhs, seen) {
           return true;
         }
       }
@@ -576,21 +569,22 @@ fn scan(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, s
   body = def.code[0]!;
   own_k = opt_vr_shape::at(cand, d);
   own_nullable = opt_vr_layout::is_nullable_layout(own_k);
+  bt = opt_vr_shape::binds_of_body(b, d);
   if own_nullable {
-    demand(b, vr, cand, sp, d, body, [], want, true);
-  } else if own_k >= 0 && carries(b, vr, cand, d, body, []) {
+    demand(b, vr, cand, sp, d, bt, body, [], want, true);
+  } else if own_k >= 0 && carries(b, vr, cand, d, bt, body, []) {
     want.fns[d] = true;
   }
-  scan_walk(b, vr, cand, sp, d, loop_shape::unspan(body), want, own_k, own_nullable);
+  scan_walk(b, vr, cand, sp, d, bt, loop_shape::unspan(body), want, own_k, own_nullable);
 }
 
-fn scan_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, sp: vector<boolean>, d: integer, n: ir::Node, want: Want, own_k: integer, own_nullable: boolean) {
+fn scan_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, sp: vector<boolean>, d: integer, bt: opt_vr_shape::Binds, n: ir::Node, want: Want, own_k: integer, own_nullable: boolean) {
   def = b.data.definitions[d]!;
   match n {
     NdReturn { inner } => {
       if own_nullable {
-        demand(b, vr, cand, sp, d, inner, [], want, true);
-      } else if own_k >= 0 && carries(b, vr, cand, d, inner, []) {
+        demand(b, vr, cand, sp, d, bt, inner, [], want, true);
+      } else if own_k >= 0 && carries(b, vr, cand, d, bt, inner, []) {
         want.fns[d] = true;
       }
     },
@@ -599,21 +593,21 @@ fn scan_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<intege
         t = def.variables.variables[var]!.type_def[0] ?? ir::TyVoid;
         tinner = match t { TyOptional { inner: i2 } => i2, _ => t };
         if (t is TyOptional) && opt_vr_layout::plain_record_type(b, tinner) >= 0 {
-          demand(b, vr, cand, sp, d, inner, [], want, false);
+          demand(b, vr, cand, sp, d, bt, inner, [], want, false);
         }
       }
     },
     NdCall { def_nr, args } => {
       if opt_vr_shape::def_name(b, def_nr) == "OpCopyRecord" {
         if len(args) > 0 {
-          demand(b, vr, cand, sp, d, args[0]!, [], want, true);
+          demand(b, vr, cand, sp, d, bt, args[0]!, [], want, true);
         }
       } else {
         for p in vr.params {
           if p.d == def_nr && p.idx < len(args) {
             if opt_vr_layout::is_nullable_layout(p.key) {
-              demand(b, vr, cand, sp, d, args[p.idx]!, [], want, true);
-            } else if carries(b, vr, cand, d, args[p.idx]!, []) {
+              demand(b, vr, cand, sp, d, bt, args[p.idx]!, [], want, true);
+            } else if carries(b, vr, cand, d, bt, args[p.idx]!, []) {
               want.params += [def_nr, p.idx];
             }
           }
@@ -623,7 +617,7 @@ fn scan_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<intege
     _ => {},
   }
   for k in kids(n) {
-    scan_walk(b, vr, cand, sp, d, k, want, own_k, own_nullable);
+    scan_walk(b, vr, cand, sp, d, bt, k, want, own_k, own_nullable);
   }
 }
 

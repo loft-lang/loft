@@ -28,6 +28,7 @@ fn matches_slot(self: const BoxStore, probe: integer) -> boolean {
   self.val == probe
 }
 
+#test
 fn test_library_crossing() {
   v0 = w67lib::make_vec2(3, 7);
   x = 9;

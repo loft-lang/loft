@@ -37,10 +37,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   adds are the [layout.md](layout.md) contract (heap.md gives the STEP, layout.md the FORMAT).
 - **`nullref`** — `DbRef::NULL`, the reference null. It is the `E-Null` sentinel of the
   reference types (the same in-band discipline as `integer`'s `i64::MIN`).
-- **locks** — a `Store` may be `read_only` (immutable: writes and frees fault) or
-  `free_protected` (soft: frees fault, writes allowed) — set by the const store, the fn-call
-  deep-copy bracket (a caller's argument is protected-from-free for the call), and worker
-  borrows. Locks are part of the contract, not an implementation detail: a backend that
+- **locks** — a `Store` may be `read_only` (immutable: writes and frees fault) — set by the
+  const store, the author's `#lock`, and worker borrows. Locks are part of the contract, not an implementation detail: a backend that
   ignores a lock steps differently.
 
 ## Notation
@@ -206,6 +204,16 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    for a host, under the program's no-write contract.  THE RISK: a new way
                    for a store to become read-only at run time, which no release build would
                    test — each source is listed in @C179 with its build-time guard.
+  (H-ConstRecord)  a file-scope constant of a struct type (`ORIGIN = V2 { x: 0, y: 0 }`, a
+                   `value struct` alike) is the ONE element of a constant vector: built in the
+                   constant store from its literal's fields as a vector constant's element is,
+                   and read at every use as that element (`C[0]`).  So a read reads it in
+                   place, and a bind, a writing parameter, a return or a field initialiser
+                   takes a COPY of it ((B-View-Base), (H-WriteLocked-Static)).  It holds what
+                   such an element can hold: a field that holds a record or a collection, or a
+                   value known only at run time, is refused at the declaration, with a function
+                   of no arguments named as the cure.  A use above the declaration reads it as
+                   one below does.
   (H-Write-Else)  an assignment STATEMENT may end in `else { B }`: `place = v else { B }`
                    (and `place op= v else { B }`).  The place and `v` are each evaluated ONCE,
                    the write is attempted, and B runs exactly when it did NOT take — (H-WriteNull)
@@ -584,7 +592,11 @@ the record it points at, not a place of the holder's.
                  that never dies, unbounded in the call count.  The release arm is
                  gated on the SHAPE and the ELEMENT TYPE, both read from the
                  layout: the store's root record is a one-field `main_vector<T>`
-                 wrapper (what `OpDatabase` mints) and the element type OWNS HEAP.
+                 wrapper (what `OpDatabase` mints) and the element type OWNS HEAP
+                 — or the vector is BY REFERENCE (`array<T>` / `ordered<T[k]>`,
+                 an element a keyed collection links, @C145): its slots name
+                 records of their own in the store, so it owns heap whatever its
+                 element holds.
                  The wrapper's one field is at ONE position, `pos 8`, on every
                  backend and through every DbRef that names it — a vector local's
                  own mint, a buffer bound through `OpGetField(…, 0)`, a callee's
@@ -752,25 +764,20 @@ guard `tests/scripts/a-reused-buffer-keeps-its-room.loft`; pricing in [heap-hist
 you free stores in reverse allocation order, because a store's lifetime is nested inside the
 stores allocated before it; (2) never the **stack** store (a `#306` bug is exactly a
 stack-record ref mistaken for an owned heap store); (3) never **twice** (a double-free), and
-never a store still reachable from a live binding (a use-after-free); (4) never a
-`free_protected` store (a caller's argument during a call). `free(nullref)` is a harmless no-op.
+never a store still reachable from a live binding (a use-after-free); (4) never a store a
+frame below the freeing one owns. `free(nullref)` is a harmless no-op.
 Unlike a read/write, a bad free is a genuine **fault**, not a null-continue — it corrupts the
 heap, so the discipline is a hard invariant, not a degradable value.
 
-**The `free_protected` side condition is the one a CALLEE cannot decide for itself, and it is
-enforced where the decision is made.** A free releases a store the *frame doing the freeing*
-believes it owns, and one construct hands that belief across a frame boundary: a `&`
-parameter's whole-value write-back installs a store the callee minted and displaces whatever
-the caller's binding named. The callee sees a `DbRef` and nothing else — not whether the
-caller OWNS that store. Where the caller's binding is a plain heap PARAMETER it does not
-(`calls.md` F-ParamHeap: the parameter aliases *its* caller's argument), so the store belongs
-to a frame two below and the free is an `H-FreeTwice` waiting for the real owner's own
-release, with every read in between a use-after-free. The call site is the only place that
-knows, so it MARKS the store for the duration of the call and `Stores::free_displaced`
-refuses it — the marker is how a static ownership fact reaches a callee compiled once for
-every caller (loft#1287, `scopes::scan_args`). Nothing widens: the mark names one store, the
-parameter's ENTRY store, so a REPEATED call still releases the fresh store the previous one
-installed, which the frame does own.
+**A callee never frees a store a frame below it owns, and nothing at run time enforces that:
+the compiler does, where the store is handed down.** One construct carries the belief "this
+store is mine to free" across a frame boundary: a `&` parameter's whole write, which displaces
+whatever the caller's binding named.  That binding is never a plain heap PARAMETER of the
+caller, whose store belongs to a frame two below (`calls.md` F-ParamHeap): such a parameter is
+not handed to a `&` parameter that can write it (`binding.md` B-Ref-Source).  A plain argument
+naming the record a `&R?` swap releases is refused while it is live (`B-Ref-Reshape`).  The callee's free then always names a store its caller owns.  The run-time
+marker that once carried this fact is in [heap-history.md](heap-history.md)
+§ H-Free: the call-bracket marker.
 
 > `(H-FreeLIFO)` is retired: a free needs no nesting order (`(H-FreeAny)`; completeness is `(H-FreeAll)`), and single
 > ownership is [ownership.md](ownership.md)'s — [heap-history.md](heap-history.md) § D-heap-LIFO.
@@ -778,7 +785,7 @@ installed, which the frame does own.
 ### Drop — a structure's lease is released once, at that structure's death
 
 ```
-  (H-Drop)   a type that declares `OpDrop` releases a RESOURCE the record holds (a handle,
+  (H-Drop)   a type that declares `operator drop` releases a RESOURCE the record holds (a handle,
              a lock, a file), and the hook runs ONCE per STRUCTURE that holds a lease on
              it (H-Lease), at that structure's death:
                - the owner's scope end (@PLN125 arc B), in reverse declaration order;
@@ -786,7 +793,21 @@ installed, which the frame does own.
                  place, a call result, a rebind to null — after the new value has been
                  computed and before anything after the statement runs (loft#1362);
                - a CONTAINER's death for what it holds, its own hook first and then its
-                 members, through the synthesized cascade (@C111).
+                 members, through the synthesized cascade (@C111): the members last declared
+                 first, and a child of the record's own type after every other member.  A
+                 member whose type is the record's own, or reaches it through another type,
+                 is a member like any other: it is out of line (`(L-OutOfLine)`) and its
+                 hooks run once, as the child's.  Released last, the child of the record's
+                 own type is the cascade's tail call (`(R-TailSelf)`), so a list of any
+                 length releases with no frame per link (loft#2890);
+               - the end of the STATEMENT that discarded it, for a fresh value (H-Move's
+                 first position) that no structure holds — `make(1);`, `D { n: 3 };`,
+                 `w.pass_into(t, c);`, an `if`, `match` or `??` choosing between fresh
+                 values — before anything after the statement runs (loft#2861).  The
+                 statement is that value's scope, as `{ _q = make(1); }` is: the compiler
+                 binds it in a block of its own.  `_ = make(1)` is the same discard written
+                 out (F-Unread, @C201), and its value dies at the same point.  A discarded variable or member read (`x;`,
+                 `w.d;`) is no death: its owner still holds it.
              ⚠ **A DROP HAS NO SAFE DIRECTION, and a cure discussion that assumes one is
              already wrong.**  For a FREE there is one: never free what might still be held,
              because a leak costs memory and a double free corrupts.  A drop's two failures
@@ -808,8 +829,10 @@ installed, which the frame does own.
              loop body, a `match` arm or a block runs its hook at that block's `}` (loft#1600),
              and a vector bound in both arms of an `if` is each arm's own, released at the end
              of the arm that ran from the backing that arm's bind filled (loft#1607).
-  (H-Lease)  a structure whose type OWNS a droppable — the type declares `OpDrop`, or holds
-             a member that does, at any depth — holds its OWN lease on the resource, and
+  (H-Lease)  a structure whose type OWNS a droppable — the type declares `operator drop`, or holds
+             a member that does, at any depth, or a fn field whose closure adopted a store
+             (closures.md L-CapOwn: the struct's release releases it, loft#2879) — holds its
+             OWN lease on the resource, and
              two structures are two drops.  A copy makes a second structure, so it takes a
              second lease (H-Copy-Lease) or is refused (H-Copy-Refuse); only a MOVE (H-Move)
              hands a value to a new owner without one.  Moving bytes without making a
@@ -845,19 +868,19 @@ installed, which the frame does own.
              move it.
              Where (H-Move) moved it is where a name is spent: every position H-Move lists — a
              field, an element, a tuple member, an append, a return — spends the name from the
-             end of that statement, an iterator handle (G-Hold) included, so `next(g)` after
+             end of that statement, an iterator handle (G-Hold) included, so `g#next` after
              `v += [g]` is refused rather than driving a frame its holder owns (loft#2043).
              With (H-Copy-Refuse) it partitions the shapes that would release a resource
              twice: a COPY of a value the function does not own is refused where it is
              written, a READ of a name an earlier statement moved is refused here, naming
              where the value went (loft#1506).
-  (H-Copy-Lease) a copy of a type that declares `fn OpCopy(self: τ)` copies the bytes and
-             then runs `OpCopy` on the NEW structure, which takes its own lease there.  A
+  (H-Copy-Lease) a copy of a type that declares `operator copy(self: τ)` copies the bytes and
+             then runs `operator copy` on the NEW structure, which takes its own lease there.  A
              struct, an enum variant or a collection holding such a member gets a synthesized
-             copy cascade, the mirror of the drop cascade: its own `OpCopy` first, then its
+             copy cascade, the mirror of the drop cascade: its own `operator copy` first, then its
              members'.  The copy is then a structure the function OWNS — a local it fills is
              not the caller's record, and placing or returning it is a move.
-  (H-Copy-Refuse) a COPY of a type that owns a droppable without `OpCopy` — the type itself,
+  (H-Copy-Refuse) a COPY of a type that owns a droppable without `operator copy` — the type itself,
              or a member at any depth — is a COMPILE-TIME ERROR on the line that writes it,
              whatever the program does after that line.  A copy places a value the function
              does NOT own — a parameter, or a local holding the caller's record, since the
@@ -879,23 +902,23 @@ installed, which the frame does own.
              `x = s.h`).  The error names the copy and what to write instead: use the value
              where it is, pass it, build it where it belongs, or return the owner — and for a
              spent name, read it through the owner it moved to.
-  (H-View-Drop) a VIEW of a member that owns a droppable without `OpCopy` stays a view: the
+  (H-View-Drop) a VIEW of a member that owns a droppable without `operator copy` stays a view: the
              compiler never turns it into a copy.  Disturbing its container while the view
              is still used (binding.md B-Disturb) is a COMPILE-TIME ERROR reported at the
              disturbance and naming the view — (B-Ref-Reshape), for a view the author did
              not spell with `&`.
-  (H-Elide)  the compiler may elide a copy of a type with `OpCopy` together with the drop
+  (H-Elide)  the compiler may elide a copy of a type with `operator copy` together with the drop
              of the structure the copy would have made, where @C86's transparent-link
              conditions hold.  Neither hook may rely on running for an elided copy.
   (H-Drop-Not) the OLD value of an overwritten FIELD or ELEMENT (`o.s = other`,
              `v[i] = other`), an element taken OUT (`v.remove(i)`), and a keyed
              collection's records are NOT released by the language — the author releases
-             them (INTERFACES.md § `OpDrop`, the documented boundary).
+             them (INTERFACES.md § `operator drop`, the documented boundary).
   (H-DropOnce) a value is released ONCE: the outermost release of a type that declares
-             `OpDrop` (its cascade, or the hook alone) runs at most once on a value.  A
-             second one is a fault of the program (it called `OpDrop` itself) or of the
-             compiler, and outside a production run and a shipped build it ends the run
-             with "a value was released twice" — on every backend.  Checked for a value
+             `operator drop` (its cascade, or the hook alone) runs at most once on a value.  No
+             program calls the hook (Op-Hook), so a second one is a fault of the compiler, and
+             outside a production run and a shipped build it ends the run with "a value was
+             released twice" — on every backend.  Checked for a value
              that is the root record of a store of its own type; one held inline or as an
              element is not.  The record keeps its bytes until its owner frees it.
   (H-Handle) a `File` holds a resource the RUNTIME declares — the OS handle its first read
@@ -911,7 +934,7 @@ installed, which the frame does own.
              is a residue (H-FreeAll).
   (H-Handle-Copy) a COPY of a structure that holds a `File` is LEGAL and takes a lease of its
              own (H-Handle): the copies share the one OS handle, and each keeps its OWN
-             position — an access starts at the record's `#next`, wherever another copy
+             position — an access starts at the record's `#after`, wherever another copy
              left the handle — so a copy reads the same before or after the source's
              first read, and the handle closes when the last copy returns its lease.
              (H-Copy-Refuse) does not reach it: a copy that keeps its own position and
@@ -923,7 +946,7 @@ installed, which the frame does own.
 that — it is the release of something outside the program. So the question every site asks is
 *"which structures hold a lease on this resource?"*, and each of them is released once, at its
 own death. Copying a droppable makes a second structure, and a second structure needs a lease
-of its own. A type that can make one says so with `OpCopy`. A type that cannot — an outward
+of its own. A type that can make one says so with `operator copy`. A type that cannot — an outward
 connection, a writable file, a database cursor, whose duplicates would share one stream and one
 position — has its copies refused at compile time. Whether a line copies is read off that line
 and the declared types: no later line changes it. What makes no second structure stays legal: a
@@ -954,26 +977,30 @@ structure per lease (DESIGN_DECISIONS.md @C121; the earlier rule is in heap-hist
 `a-whole-value-copy-of-a-droppable-releases-once.loft` (a whole-value copy), and
 `1362-a-rebind-releases-the-droppable-it-displaces.loft` (the reassignment), identical on both
 backends.  `(H-Copy-Refuse)` and `(H-Spent)` are compile-time errors (`D-heap-8`), `(H-Copy-Lease)`
-runs `OpCopy` on every copy a leasing type makes (`D-heap-9`), `(H-View-Drop)` is `D-heap-11`.
+runs `operator copy` on every copy a leasing type makes (`D-heap-9`), `(H-View-Drop)` is `D-heap-11`.
 `tests/ownership_drop_gate.rs` classifies every generated cell under these rules and ties each
 cell that disagrees to its deviation; `tests/copy_lease.rs` holds the leasing cells.  Sites: the
 deaths are `scopes::displaced_drop` and `scopes::scope_end_drop`; a release moves across a copy
 only where `(H-Move)` moves the value — `scopes::copy_moves_drop_from` and `copy_hands_off` for a
 source the function owns, per path through the hand-off flags.
 
-**The built-in `File` (`(H-Handle)`).**  A `File` declares no `OpDrop`; the runtime keeps its
+**The built-in `File` (`(H-Handle)`).**  A `File` declares no `operator drop`; the runtime keeps its
 rule.  Sites: a copy leases in `Stores::copy_claims` (`lease_if_file`); a death releases in
 `Stores::free_named` and the two in-place re-mints (`Stores::clear`, `OpClearVector`'s root
 path) through `release_file_leases`, which walks the store from its root, in `park_spare`, and
 in `remove_claims` for a record dying inside a living store; `release_file_handle` detaches the
 record as it releases, so a second walk over the same bytes returns nothing twice; the exit
-residue is `open_file_handles_entry`.  Guards, both backends:
-`a-file-local-moved-into-a-structure-keeps-its-handle.loft` (a moved `File` keeps its handle)
-and `a-file-dying-anywhere-releases-its-handle.loft` (each death releases — the leak report is
-its channel).  `(H-Copy-Refuse)` and `(H-Spent)` reach declared droppables and generator handles
+residue is `open_file_handles_entry`.  The C runtime releases at the same two re-mints
+(`loft_database` and the root reset of `loft_vec_clear_release_body`, through
+`loft_release_file_leases_hook`), and its exit residue is the count `loft_fh_live`, printed as the
+same leak-report row.  Guards, both backends:
+`a-file-local-moved-into-a-structure-keeps-its-handle.loft` (a moved `File` keeps its handle),
+`a-file-dying-anywhere-releases-its-handle.loft` (each death releases — the leak report is
+its channel) and `2897-a-file-made-by-each-pass-of-a-loop-releases-its-handle-each-pass.loft`
+(a `File` re-made in place by each pass of a loop releases the one before).  `(H-Copy-Refuse)` and `(H-Spent)` reach declared droppables and generator handles
 (`(G-Hold)`) only, and a `File` copy whose two structures both stay in use compiles by
 `(H-Handle-Copy)`.
-The two share one handle, each with its OWN position: an access starts at the record's `#next`
+The two share one handle, each with its OWN position: an access starts at the record's `#after`
 wherever the other left the handle (`LoftFile::place`, once per `(R-FileHold)` hold), so a copy
 means the same before or after the source's first read — `a-copied-file-reads-at-its-own-cursor.loft`.
 
@@ -1043,7 +1070,7 @@ The rules are checkable directly, and every check is a program both backends mus
 - **An elided copy is unobservable (`H-Elide`)** — a copy off a parameter is elided only where
   no write can reach a store the caller holds while the copy lives.  An aliasing parameter, a
   view of one, a closure capture, a function reference and a generator's suspension each keep
-  the copy (`use_analysis::caller_stores_stable`), and an elided copy skips its `OpCopy` and its
+  the copy (`use_analysis::caller_stores_stable`), and an elided copy skips its `operator copy` and its
   drop together.  Guards: `tests/copy_lease.rs`
   `an_elided_copy_reads_its_own_value_when_the_callers_store_is_written` (the value, with
   controls that still elide) and `an_elided_copy_skips_its_hook_and_its_drop_together` (the

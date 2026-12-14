@@ -56,10 +56,12 @@ fn scalars(v: const vector<integer>) -> integer {
   t
 }
 
+#test
 fn test_in_range_records() {
   assert(update(points(20, 0), 3) == 349.0, "update {update(points(20, 0), 3)}");
 }
 
+#test
 fn test_reads_that_keep_their_discharge() {
   assert(cleared_part_way(points(3, 10)) == 10, "cleared {cleared_part_way(points(3, 10))}");
   assert(another_vector(points(4, 0), points(2, 7)) == 15, "another {another_vector(points(4, 0), points(2, 7))}");

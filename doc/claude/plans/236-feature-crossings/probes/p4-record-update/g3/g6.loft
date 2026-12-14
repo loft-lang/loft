@@ -1,0 +1,2 @@
+fn lo(b: boolean) -> integer { if b { 1 } else { null } }
+fn main() { t = ["aa", "bb", "cc"]; a = t[lo(false)..2]; println("bound {a} len {len(a)} null {a == null}"); n = 0; for x in t[lo(false)..2] { n += 1; } println("loop {n}"); }

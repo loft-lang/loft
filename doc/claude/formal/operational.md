@@ -398,7 +398,14 @@ null whether or not it sits under `??` (@C80); `??` just decides what to do with
 message is not reduced at all: a call written in it does not run, and its effects do not
 happen.  When the condition fails, the message is reduced then, once, and the run halts
 with it — a development or test run; a `--production` run reports it in the log and goes on
-(@C66).  `assert` is in this the same as `??` ((E-Coalesce)): the operand that is only
+(@C66).  A shipped build (`--ship`) never halts on one and evaluates as little as the program
+allows (@C202): an assertion whose condition has no effect is gone, condition and message, and
+one whose condition has an effect evaluates the condition and nothing else.  So a shipped build
+answers as the program with its assertions deleted.  The same holds for a field's `assert`, and
+for a call of a function that answers nothing and is assertions once they are gone (`assert_eq`,
+`assert_ne`, a user's checker) when no argument has an effect.  An effect is a call whose gate
+updates or appends ((Cap-Safe)), a write to a store the condition did not make, a call through
+a function value, or a call of a function whose body has one; an unknown counts as one.  `assert` is in this the same as `??` ((E-Coalesce)): the operand that is only
 needed on one path is evaluated only on that path.  It is therefore NOT an ordinary call
 under `(F-Args)`, whose arguments are all reduced before the body.
 

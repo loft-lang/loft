@@ -144,9 +144,11 @@ fn g4() -> text {
   "g4 {view_then(m)}"
 }
 
-// g5 — the same map as two by-value parameters (one record), appended through the second:
-// the first's walk after it sees the new chunk (cx 1 then 5: 2 chunks, cx sum 6).
-fn twice(a: Mp, b: Mp, cx: integer) -> integer {
+// g5 — the same map as two parameters (one record), a `&` one that `ensure` appends through and
+// a by-value one appended through directly: the first's walk after it sees the new chunk (cx 1
+// then 5: 2 chunks, cx sum 6).  `a` is `&` because a by-value parameter is never handed to a `&`
+// parameter whole (`@FR-B-Ref-Source`).
+fn twice(a: &Mp, b: Mp, cx: integer) -> integer {
   ensure(a, 1);
   b.cs += [mk(cx)];
   t = 0;

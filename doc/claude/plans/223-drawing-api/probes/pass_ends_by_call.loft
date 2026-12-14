@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// How a pass ends with an explicit `end()` and no hook — the alternative not taken.
+// Holds when: B1 ends it; B2 (end forgotten) and B3 (an early return skips it) never end the
+//   pass: `ended 0`, the present refused.
+
+struct Dev { open_pass: integer, ended: integer, draws: integer, refused: vector<text> }
+struct Win { dev: Dev, next: integer }
+fn open() -> Win { Win { dev: Dev { open_pass: 0, ended: 0, draws: 0, refused: [] }, next: 0 } }
+fn begin(self: Win) -> integer {
+  if self.dev.open_pass != 0 { println("  end {self.dev.open_pass} (a later pass began)"); self.dev.ended += 1; }
+  self.next += 1; self.dev.open_pass = self.next; println("  begin {self.next}"); self.next
+}
+fn finish(self: Win, serial: integer) {
+  if self.dev.open_pass == serial { println("  end {serial}"); self.dev.ended += 1; self.dev.open_pass = 0; }
+}
+fn present(self: Win) { if self.dev.open_pass != 0 { self.dev.refused += ["present inside {self.dev.open_pass}"]; } println("  present"); }
+fn report(w: const Win) { println("ended {w.dev.ended} draws {w.dev.draws} refused {w.dev.refused}"); }
+struct Pass { win: reference<Win>, serial: integer }
+fn pass(self: Win) -> Pass { s = self.begin(); Pass { win: self, serial: s } }
+fn end(self: Pass) { self.win.finish(self.serial); }
+fn draw(self: Pass) { if self.win.dev.open_pass == self.serial { self.win.dev.draws += 1; } else { self.win.dev.refused += ["draw on ended {self.serial}"]; } }
+fn b1() { w = open(); p = w.pass(); p.draw(); p.end(); w.present(); report(w); }
+fn b2() { w = open(); p = w.pass(); p.draw(); w.present(); report(w); }
+fn b3_inner(w: Win, stop: boolean) { p = w.pass(); p.draw(); if stop { return; } p.end(); }
+fn b3() { w = open(); b3_inner(w, true); w.present(); report(w); }
+fn main() { println("B1"); b1(); println("B2"); b2(); println("B3"); b3(); }

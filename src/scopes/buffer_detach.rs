@@ -101,8 +101,8 @@ fn owner_takes_buffer(n: &Value, vars: &Function, data: &Data) -> Option<(u16, u
         return None;
     };
     (*w != *b
-        && vars.name(*b).starts_with("__vdb")
-        && !vars.name(*w).starts_with("__")
+        && vars.label(*b).starts_with("__vdb")
+        && !vars.label(*w).starts_with("__")
         && !vars.is_argument(*w)
         && !vars.tp(*w).depend().contains(b))
     .then_some((*w, *b))

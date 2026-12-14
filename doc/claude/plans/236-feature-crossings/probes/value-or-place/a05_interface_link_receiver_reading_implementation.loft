@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 12).
+// An interface whose receiver is a link, and an implementation that only reads through it:
+// refused for the `&` nothing uses.
+// TODAY: error: Parameter 'self' has & but is never modified; remove the &
+struct Pos { x: integer, tags: vector<integer> }
+interface Reset { fn reset(self: &Self) }
+struct Cnt { n: integer }
+fn reset(self: &Pos) { self = Pos { x: 0, tags: [] }; }
+fn reset(self: &Cnt) { if self.n > 100 { println("big"); } }
+fn main() { a = Pos { x: 1, tags: [] }; a.reset(); c = Cnt { n: 3 }; c.reset(); println("{a.x} {c.n}"); }

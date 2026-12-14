@@ -13,6 +13,7 @@ fn main() {
   for i in 0..132300 { tone += [(sin(i as float * 0.0627) * 0.2) as single]; }
   v = audio::play_raw(tone, 44100, 0.5);
   t = ticks();
+  #ends "ticks() climbs: the wait stops once it is 3000000 past t"
   while ticks() - t < 3000000 { }
   println("running {audio::output_running()} voice {v != null} taken {audio::output_frames() > 100000}");
   audio::stop_output();

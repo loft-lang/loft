@@ -337,8 +337,8 @@ impl Scopes<'_> {
             {
                 // A member BUILT INLINE (`first((r, 1))` copies `r` into a work-ref inside the
                 // literal) at a call whose return may borrow it: hoisted, as the bare argument is
-                // (loft#1029), so the free-protection bracket (`n_protect_store_frees`) can name
-                // the member's store before the call — the callee handing the member back is then
+                // (loft#1029), so the copy's store compare can name the member's store
+                // before the call — the callee handing the member back is then
                 // the caller's, and one it minted is still freed (`protectable_ref_args`' tuple
                 // arm).
                 let block = std::mem::replace(m, Value::Var(w));
@@ -582,7 +582,7 @@ impl Scopes<'_> {
                 let n = ops.len();
                 let is_p135_hoisted = n >= 2
                     && ops[..n - 1].iter().all(|v| {
-                        matches!(v, Value::Set(v_nr, _) if function.name(*v_nr).starts_with("__lift_"))
+                        matches!(v, Value::Set(v_nr, _) if function.label(*v_nr).starts_with("__lift_"))
                     });
                 // hoist Set(__ref_N, expr) preamble produced by the
                 // parser's `&T`-conversion path for non-Var sources.  The
@@ -814,10 +814,9 @@ impl Scopes<'_> {
                 // to it.
                 //
                 // Deliberately NOT done by widening `protectable_ref_args` to see through
-                // the block: `protect_store_frees` reads the DbRef VALUE at call time and
-                // the bracket is emitted BEFORE the arguments are evaluated, so a work-ref
-                // still holding its null would be "protected" while empty — the witness
-                // set would read complete while protecting nothing, and the source-free it
+                // the block: a witness names a variable that holds its store before the
+                // call, and a work-ref built inside the argument does not — the witness
+                // set would read complete while comparing nothing, and the source-free it
                 // then licenses would release a store the caller still reaches.  That
                 // trades this leak for a use-after-free.
                 self.hoist_built_block(scanned, absorb, &mut preamble);
@@ -982,7 +981,9 @@ impl Scopes<'_> {
                         continue;
                     }
                     kept[j] = true;
-                    let Some(tp) = Self::operand_value_type(&ls[j], function, data) else {
+                    let Some(tp) = Self::operand_value_type(&ls[j], function, data)
+                        .or_else(|| Self::built_operand_view_type(&ls[j], function, data))
+                    else {
                         // A PLACE (`vi[at(c, 2)]` as the write's target) is a reference no temp
                         // can hold, but its INDEX is a value: evaluated into a temp here, the
                         // place keeps its turn ahead of the hoisted operations (loft#2582:
@@ -1251,6 +1252,40 @@ impl Scopes<'_> {
         }
     }
 
+    /// `@FR-E-Left` for a record operand that is no place: a literal or an update built in its
+    /// work-ref, an `if`, a `match`, a block or a `??` answering a record (@PLN236 P5-D5).
+    /// Left in the call, it ran after a later operand's hoisted call; bound to a temp ahead of
+    /// it, its side effects come first.  The temp is a VIEW, typed with the deps of what the
+    /// operand answers ([`lift_view_deps`]): the work-ref the literal was built in, the locals
+    /// an `if` chooses between.  So it is never freed, and the store's owner — the work-ref or
+    /// the local — releases it as before.  A variable or a projection is a place, read by the
+    /// callee where it stands (`None`), as is an operand whose source cannot be named.
+    fn built_operand_view_type(operand: &Value, function: &Function, data: &Data) -> Option<Type> {
+        let tp = match operand.unspan() {
+            Value::Block(b) => b.result.clone(),
+            Value::If(_, then, _) => Self::operand_raw_type(then, function, data)?,
+            _ => return None,
+        };
+        if !crate::data::is_dbref(tp.base()) {
+            return None;
+        }
+        let deps = lift_view_deps(operand, data)?;
+        Some(tp.without_deps().with_deps(&Deps::frame(deps)))
+    }
+
+    /// The type an operand answers, as [`Self::operand_value_type`] reads it, before it asks
+    /// whether a temp can hold it.
+    fn operand_raw_type(operand: &Value, function: &Function, data: &Data) -> Option<Type> {
+        match operand.unspan() {
+            Value::Call(d, _) => Some(data.def(*d).returned().clone()),
+            Value::Var(v) => Some(function.tp(*v).clone()),
+            Value::Block(b) => Some(b.result.clone()),
+            Value::If(_, then, _) => Self::operand_raw_type(then, function, data),
+            Value::Insert(ops) => Self::operand_raw_type(ops.last()?, function, data),
+            _ => None,
+        }
+    }
+
     fn operand_value_type(operand: &Value, function: &Function, data: &Data) -> Option<Type> {
         let tp = match operand.unspan() {
             Value::Call(d, _) => data.def(*d).returned().clone(),
@@ -1509,7 +1544,7 @@ impl Scopes<'_> {
     }
 
     fn is_ref_materialisation(v: &Value, function: &Function, data: &Data) -> bool {
-        let writes_work_ref = |op: &Value| matches!(op, Value::Set(v_nr, _) if function.name(*v_nr).starts_with("__ref_"));
+        let writes_work_ref = |op: &Value| matches!(op, Value::Set(v_nr, _) if function.label(*v_nr).starts_with("__ref_"));
         match v {
             Value::Set(_, _) => writes_work_ref(v),
             // The free targets the work-ref's PREVIOUS value and belongs with the write,
@@ -1576,7 +1611,7 @@ impl Scopes<'_> {
             return None;
         }
         let callee_vars = &data.definitions[outer_call as usize].variables;
-        let param_var = callee_vars.var(&attrs[arg_idx].name);
+        let param_var = callee_vars.var(attrs[arg_idx].var_name());
         if param_var == u16::MAX || !matches!(callee_vars.tp(param_var), Type::RefVar(_)) {
             return None;
         }

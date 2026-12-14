@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a program reaches by a word after `#` (c23-internal-names.md).
+// `#first` is not assignable, and the refusal names a function of the operator table.
+// TODAY: error: Cannot assign to attribute on type 'OpEqInt'
+fn main() { v = [10, 20, 30, 40]; s = ""; for x in v { if x#first { x#first = false; } s += "{x#first} "; } println("{s}"); }

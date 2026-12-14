@@ -3,4 +3,5 @@ fn f(n: integer) -> integer {
   if n > 0 { x: vector<integer> = { a: vector<integer> = [1,2,3]; a }; out = x; }
   out[0] + out.len()
 }
+#test
 fn test_a2() { assert(f(5) == 4, "block-result aliased to outer"); }

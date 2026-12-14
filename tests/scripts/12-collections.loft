@@ -52,6 +52,7 @@ fn fill_counting(c: Counting) {
   c.entries = [{ t: "One", v: 1 }, { t: "Two", v: 2 }, { t: "Three", v: 3 }, { t: "Four", v: 4 }]
 }
 
+#long "inherited"
 fn main() {
   // === Sorted ===
   db = SortDb {

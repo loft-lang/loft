@@ -12,6 +12,7 @@ fn score_of(c: Container) -> integer {
   return first_inner(c).n * 10;   // inline-lift in return expr
 }
 
+#test
 fn test_variant_11_inline_in_return() {
   c = Container { items: [Inner { n: 3 }] };
   assert(score_of(c) == 30, "got {score_of(c)}");

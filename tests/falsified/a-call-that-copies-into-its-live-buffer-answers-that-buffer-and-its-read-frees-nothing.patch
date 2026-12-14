@@ -1,0 +1,11 @@
+diff -ru a/src/state/io.rs b/src/state/io.rs
+--- a/src/state/io.rs	2026-12-09 15:19:34.758633318 +0100
++++ b/src/state/io.rs	2026-12-09 15:23:50.051915073 +0100
+@@ -1020,6 +1020,7 @@
+         if !fresh && self.database.detach_if_frame_held(&db) {
+             fresh = true;
+         }
++        fresh = true;
+         if fresh {
+             db = self.database.null();
+             *self.mut_var::<DbRef>(var) = db;

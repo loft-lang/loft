@@ -54,6 +54,7 @@ match result {
 // Or just check success:
 if !move("a.txt", "b.txt").ok() { print("rename failed\n"); }
 assert(divide(6.0, 3.0) == 2.0, "a fallible operation is a value");
+#test
 fn test_an_out_of_range_read_is_a_value_not_a_throw() {
   xs: vector<integer> = [1, 2, 3];
   v = xs[10] ?? -1;
@@ -61,6 +62,7 @@ fn test_an_out_of_range_read_is_a_value_not_a_throw() {
   assert(len(xs) == 3, "and the vector is untouched — no growth, no panic");
 }
 
+#test
 fn test_division_by_zero_does_not_stop_the_program() {
   a = 7;
   b = 0;
@@ -70,6 +72,7 @@ fn test_division_by_zero_does_not_stop_the_program() {
   assert(a == 7, "and execution continued");
 }
 
+#test
 fn test_the_failure_composes_instead_of_unwinding() {
   xs: vector<integer> = [];
   // Null is contagious through arithmetic, so a chain of reads does not need a guard per step.

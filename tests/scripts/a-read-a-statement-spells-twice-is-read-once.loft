@@ -45,6 +45,7 @@ fn written_between(v: &vector<integer>) -> integer {
   v[0]? + set_first(v) + v[0]?
 }
 
+#test
 fn test_reads_that_bind() {
   v = [3, 5, 7];
   assert(twice(v, 1) == 42, "twice {twice(v, 1)}");
@@ -53,6 +54,7 @@ fn test_reads_that_bind() {
   assert(twice_float(f, 1) == 7.25, "float {twice_float(f, 1)}");
 }
 
+#test
 fn test_reads_that_stay_two() {
   v = [3, 5, 7];
   assert(two_indexes(v, 0, 2) == 37, "two indexes {two_indexes(v, 0, 2)}");

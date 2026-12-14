@@ -11,6 +11,7 @@ struct Status { hp: integer }
 enum Spell { Fireball, IceWall { status: Status }, Arrow { id: integer }, Crate }
 struct World { removed: vector<integer> }
 
+#test
 fn test_is_checks_and_binds() {
   d: Dir = North;
   shape: Shape = Circle { radius: 1.0 };
@@ -33,6 +34,7 @@ fn test_is_checks_and_binds() {
   assert(hit and area == 0.0, "the Circle bound its radius; the Rect branch took the else");
 }
 
+#test
 fn test_match_on_a_variant_a_payload_a_tuple_and_a_pair_of_variants() {
   color = Color.Green;
   shape: Shape = Rect { width: 2.0, height: 2.0 };
@@ -89,6 +91,7 @@ fn total(v: vector<integer>) -> integer {
   }
 }
 
+#test
 fn test_head_and_tail_arms_cover_every_length() {
   assert(total([1, 2, 3]) == 6 && total([]) == 0, "the list recursion needs no `_`");
 }

@@ -16,7 +16,7 @@
 //! The records evaluate the program and decide which arms run; the graphs follow the same
 //! walk through the hooks in `eval`, and refine each test by their own reading of it.
 
-use super::{Run, SKey, State};
+use super::{Run, SKey, State, guarded_rest_reports};
 use crate::data::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -922,16 +922,7 @@ impl Run<'_> {
             self.data.def(self.d_nr).variables.tp(x).base(),
             crate::data::Type::Function(..)
         );
-        // A reassignment whose lowering stashes the old store and frees it after the value,
-        // unless the value names that store (`DisplacedFree::Stash`, `Run::reassign`).
-        let stash = self
-            .rebinds
-            .get(&(std::ptr::from_ref(node) as usize))
-            .is_some_and(|rb| {
-                rb.free == crate::bind_lowering::DisplacedFree::Stash
-                    && rb.arm != crate::bind_lowering::ReArm::KeyedNull
-            })
-            && !displaced_off();
+        let (stash, plain) = self.stashed_free_of(st, node, x, val);
         let xname = self.var_name(x);
         // What the records let `x` name: a graph never binds it to a node of a site they rule
         // out (the two analyses' reduced product; `LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips it).
@@ -966,7 +957,7 @@ impl Run<'_> {
                         || (Some(g.nodes[n as usize].param) == alone_before
                             && run.visible_param(g.nodes[n as usize].param)))
                     && matches!(t, Tgt::Node(_) | Tgt::Null)
-                    && old != t
+                    && (old != t || plain)
                 {
                     let cause = run.rebind_cause(&g, x);
                     run.shape.subject = Some(xname.clone());
@@ -997,6 +988,28 @@ impl Run<'_> {
             }
             out
         });
+    }
+
+    /// Does the bind `node` (`x = val`) stash the old store and free it after the value
+    /// (`DisplacedFree::Stash`, `Run::reassign`), and is that free plain?  A free that tests
+    /// keeps the store where the value names it; a plain one (`ReBind::stash_distinct`) asks no
+    /// question.  A graph's node can stand for several stores (a loop's mints at one site), so
+    /// the plain free of the node the value names is taken only where the value can be the old
+    /// store: it reads `x`, or `x` names a store the records' own stashed free ended
+    /// (`Run::stashed_free`, which tells a loop's stores apart).
+    fn stashed_free_of(&self, st: &State, node: &Value, x: u16, val: &Value) -> (bool, bool) {
+        let rb = self.rebinds.get(&(std::ptr::from_ref(node) as usize));
+        let stash = rb.is_some_and(|rb| {
+            rb.free == crate::bind_lowering::DisplacedFree::Stash
+                && rb.arm != crate::bind_lowering::ReArm::KeyedNull
+        }) && !displaced_off();
+        let plain = stash
+            && rb.is_some_and(|rb| rb.stash_distinct)
+            && (val.reads_var(x)
+                || Self::stores_of(&Self::pts(st, x))
+                    .iter()
+                    .any(|k| st.stores.get(k).is_some_and(|i| i.has(super::ENDED))));
+        (stash, plain)
     }
 
     /// The target a bind gives its local in `g`: the store minted at the bind, the join's
@@ -1123,7 +1136,7 @@ impl Run<'_> {
             .unwrap_or_default();
     }
 
-    /// A parameter the source wrote and passes by value (`@FR-F-ParamRebind`): not a hidden
+    /// A parameter the source wrote and passes by value (`@FR-F-ParamHeap`): not a hidden
     /// buffer, not a `&` parameter — the one whose stashed free the records judge.
     pub(super) fn visible_param(&self, p: u16) -> bool {
         // The function's parameter attribute, as the records ask it too (`Run::stashed_free`).
@@ -1274,11 +1287,25 @@ impl Run<'_> {
         if !st.shapes.active() {
             return;
         }
+        // A node `f` minted is the store of the path that answers it: on another alternative's
+        // path (a callee that may answer null, or an argument's store) nothing was made, so it
+        // ends there instead of standing live with no name on it
+        // (`LOFT_RECORDS_SHAPES_NO_ALT_MINT_END=1` keeps it in every alternative).
+        let keep_mints =
+            crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_ALT_MINT_END").is_some());
         self.shapes_map(st, |run, mut g| {
+            let before = g.nodes.len();
             let alts = f(run, &mut g);
             alts.into_iter()
                 .map(|t| {
                     let mut h = g.clone();
+                    if !keep_mints {
+                        for n in before..h.nodes.len() {
+                            if u16::try_from(n).map_or(true, |m| t != Tgt::Node(m)) {
+                                h.nodes[n].freed = FREED;
+                            }
+                        }
+                    }
                     h.names.insert(RESULT, t);
                     h
                 })
@@ -1784,7 +1811,7 @@ impl Run<'_> {
     /// rebinds `w` in a way the graphs do not follow: the store `w` named is one they cannot
     /// vouch for, so no leak of its site is vetoed (`ShapeRun::lost`), and neither is a records
     /// finding about `w` at this call — the callee's release of `w`'s old store (a `&R?` written
-    /// null, @FR-F-ParamRebind) happens where the graphs do not look, so their silence at this
+    /// null, @FR-F-ParamRef) happens where the graphs do not look, so their silence at this
     /// line is no evidence (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it, as before).
     fn shapes_write_backs(&mut self, st: &mut State, d: u32, args: &[Value]) {
         let callee = self.data.def(d).name();
@@ -2253,8 +2280,12 @@ impl Run<'_> {
                 self.shapes_map(st, |run, g| {
                     let t = g.get(x);
                     // A parameter's store is not judged at a guarded free: the guard asked
-                    // its witness (as the records do, `Run::end_only`).
-                    if matches!(t, Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX) {
+                    // its witness (as the records do, `Run::end_only`) — unless the witness is
+                    // certainly another store, when the guard is distinct and the free runs
+                    // on the caller's store (`@FR-O-Buffer`).
+                    if matches!(t, Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX)
+                        && !(guarded_rest_reports() && run.same_ops(&g, &args[0], w) == Some(false))
+                    {
                         return vec![g];
                     }
                     let free = |run: &mut Self, mut g: Graph| {

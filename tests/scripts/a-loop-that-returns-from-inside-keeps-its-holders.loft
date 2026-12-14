@@ -34,6 +34,7 @@ fn shown(v: vector<integer>?) -> text {
 }
 
 // c1: a local pushed per pass, `return null` mid-loop: bytes 65..69 times 3
+#test
 fn test_a_null_return_mid_loop() {
   got = "{shown(decode("ABCDE"))} {shown(decode("AB!CD"))} {shown(decode(""))}";
   assert(got == "5:195:207 null 0:-9:-9", "c1 {got}");
@@ -49,6 +50,7 @@ fn upto(n: integer, stop: integer) -> vector<integer> {
 }
 
 // c2: `return v` mid-loop holds every push before it: 37 pushes, the last 36*7+1
+#test
 fn test_the_vector_returned_mid_loop() {
   got = "{shown(upto(100, 37))} {shown(upto(5, 0))} {shown(upto(5, 9))}";
   assert(got == "37:1:253 0:-9:-9 5:1:29", "c2 {got}");
@@ -65,6 +67,7 @@ fn into_field(b: Box, n: integer, stop: integer) -> integer {
 }
 
 // c3: a parameter's field pushed, a scalar return: 21 in tmp, 2 + 20 in b.v, the last 19*11
+#test
 fn test_a_parameter_field_pushed_then_a_scalar_return() {
   b = Box { v: [5, 6], tag: 1 };
   r = into_field(b, 50, 20);
@@ -84,6 +87,7 @@ fn read_and_push(a: vector<integer>, stop: integer) -> integer {
 }
 
 // c4: a's header read, bb pushed, the exit frees bb: the first 26 odd numbers sum to 676
+#test
 fn test_a_read_header_beside_a_pushed_one() {
   a = [for i in 0..40 { i * 2 + 1 }];
   got = "{read_and_push(a, 25)} {read_and_push(a, 0)} {read_and_push(a, 99)}";
@@ -102,6 +106,7 @@ fn nested(n: integer, stop: integer) -> integer {
 }
 
 // c5: the inner loop returns and frees what the outer loop pushes: 17 pushed, j 2
+#test
 fn test_an_inner_return_frees_the_outer_push() {
   got = "{nested(10, 17)} {nested(10, 0)} {nested(10, 99)}";
   assert(got == "172 0 30", "c5 {got}");
@@ -117,6 +122,7 @@ fn find_k(a: vector<integer>, k: integer) -> integer {
 }
 
 // c6: the answer is an element read through a held header: 31 is a[15]
+#test
 fn test_the_answer_read_through_a_held_header() {
   a = [for i in 0..40 { i * 2 + 1 }];
   got = "{find_k(a, 31)} {find_k(a, 1)} {find_k(a, 4)}";
@@ -134,6 +140,7 @@ fn broken(n: integer, stop: integer) -> integer {
 }
 
 // c7: a `break` is no exit from the frame: 6 passes of 2 + (i + 1) = 12 + 21
+#test
 fn test_a_break_is_not_an_exit() {
   got = "{broken(10, 6)} {broken(10, 99)}";
   assert(got == "33 75", "c7 {got}");
@@ -145,6 +152,7 @@ fn decoded(s: text) -> vector<integer> {
 }
 
 // c8: crypto's caller shape, 30 calls: ten answer [], twenty answer seven bytes
+#test
 fn test_the_decoder_through_its_wrapper() {
   t = 0;
   for k in 0..30 { t += len(decoded(if k % 3 == 0 { "AB!" } else { "ABCDEFG" })); }

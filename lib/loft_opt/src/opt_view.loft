@@ -381,7 +381,7 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
   }
   fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
   for op in stmts {
-    // `(R-RecPtr)`'s holder clause (+32): the reader holds a record's address only, so a
+    // `@FR-R-RecPtr`'s holder clause (+32): the reader holds a record's address only, so a
     // fixed-width set into any slot is in place for it.
     if op#index >= from && opt_writes::blocks_under(b, w, vd, op, tier + 32, fresh) {
       return false;
@@ -483,7 +483,7 @@ pub fn mover_roots(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, fr
           if !(name == "OpPreAllocVector" && len(args) == 3 && opt_push::vector_path(b, args[0], root) != "") {
             root = -1;
             vtp = 0;
-            opt_push::mint_target(b, d, name, args, path, root, vtp);
+            _ = opt_push::mint_target(b, d, name, args, path, root, vtp);
             if path == "" {
               root = -1;
             }

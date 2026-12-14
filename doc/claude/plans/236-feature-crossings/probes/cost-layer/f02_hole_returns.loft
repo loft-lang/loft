@@ -1,0 +1,8 @@
+// The same with `?? return`: the function answers the text as it stood before the statement.
+fn build(v: vector<integer>) -> text {
+  s = "[";
+  s += "a{v[5] ?? return s}b";
+  s
+}
+fn main() { println(build([1, 2])); }
+// EXPECT: [

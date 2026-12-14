@@ -9,7 +9,7 @@ use graphics::*;
 fn main() {
   w = open_window(320, 480, "b4_touch") ?? return assert(false, "no window");
   w.clear(rgb(0, 0, 0));
-  w.swap();
+  w.present();
   println("ready");
   seen = 0;
   frames = 0;
@@ -24,7 +24,7 @@ fn main() {
       }
     }
     w.clear(rgb(0, 0, 0));
-    w.swap();
+    w.present();
     frames += 1;
   }
   println("seen {seen}");

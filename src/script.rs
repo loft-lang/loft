@@ -169,7 +169,16 @@ pub fn split_top_level(src: &str) -> Vec<&str> {
         // statement gets the newline boundary while a def does not — this is what keeps
         // a brace-less def whole AND lets `;`-less loose statements separate correctly,
         // even a def sitting between two of them.
-        i = scan_item_end(src, start, !item_at_is_def(src, start));
+        let core = strip_leading_annotations(&src[start..]);
+        // A loop marker and the loop below it are ONE item: the statement scan starts at
+        // the loop, or the newline after the marker would end the item there.
+        let from = loop_mark_end(src, start).unwrap_or(start);
+        i = scan_item_end(
+            src,
+            from,
+            !item_at_is_def(src, start),
+            is_top_level_const(core),
+        );
         if i <= start {
             break; // no-progress guard (should not happen)
         }
@@ -188,6 +197,9 @@ pub fn split_top_level(src: &str) -> Vec<&str> {
 /// decides BEFORE the item's end is known: it inspects only the leading keyword/name, so
 /// passing the rest of the source is safe.
 fn item_at_is_def(src: &str, start: usize) -> bool {
+    if starts_loop_mark(&src[start..]) {
+        return false;
+    }
     let core = strip_leading_annotations(&src[start..]);
     core.is_empty() || Parser::starts_top_level_def(core) || is_top_level_const(core)
 }
@@ -313,7 +325,11 @@ fn scan_string_end(b: &[u8], open: usize) -> usize {
 /// the expression form (`y = if c { 1 } else { 0 }`), which is why the `if` half alone
 /// appeared to work. The loop re-checks after each arm, so `else if … else …` chains
 /// stay whole.
-fn scan_item_end(src: &str, start: usize, stmt_boundary: bool) -> usize {
+///
+/// When `to_semi` is true (a top-level constant) only its depth-0 `;` ends it: the value
+/// may be a struct literal (`ORIGIN = V2 { x: 0, y: 0 };`, `@FR-H-ConstRecord`), whose
+/// closing `}` is not the item's end.
+fn scan_item_end(src: &str, start: usize, stmt_boundary: bool, to_semi: bool) -> usize {
     let b = src.as_bytes();
     let n = b.len();
     let mut i = start;
@@ -352,7 +368,7 @@ fn scan_item_end(src: &str, start: usize, stmt_boundary: bool) -> usize {
             b')' | b']' => depth -= 1,
             b'}' => {
                 depth -= 1;
-                if depth <= 0 && !continues_with_else(b, i + 1) {
+                if depth <= 0 && !to_semi && !continues_with_else(b, i + 1) {
                     return i + 1; // a top-level body closed
                 }
             }
@@ -407,11 +423,19 @@ fn strip_leading_annotations(item: &str) -> &str {
     let mut i = skip_trivia(b, file_directive_prefix(item));
     while i < n && b[i] == b'#' {
         i += 1;
+        let word = i;
         while i < n && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
             i += 1;
         }
         while i < n && (b[i] == b' ' || b[i] == b'\t') {
             i += 1;
+        }
+        // `@FR-F-Mark` — `#recursive unbounded "<why>"` carries one bare word before its text.
+        if &b[word..i].trim_ascii_end() == b"recursive" && b[i..].starts_with(b"unbounded") {
+            i += "unbounded".len();
+            while i < n && (b[i] == b' ' || b[i] == b'\t') {
+                i += 1;
+            }
         }
         // An annotation's arguments, of which there may be MORE THAN ONE:
         // `#c "strlen" "size_t(const char*)"` takes two strings (@PLN24). Reading
@@ -513,8 +537,53 @@ fn file_directive_prefix(item: &str) -> usize {
 /// (`UPPER = …` / `UPPER: T = …` — loft accepts these without a `const` keyword, which
 /// is why a lowercase `x = 5` is instead a script statement). Anything else is loose.
 fn is_def_item(item: &str) -> bool {
+    if starts_loop_mark(item) {
+        return false;
+    }
     let core = strip_leading_annotations(item);
     core.is_empty() || Parser::starts_top_level_def(core) || is_top_level_const(core)
+}
+
+/// `@FR-F-Mark` — an item that starts with a loop marker (`#ends`, `#bound`, `#decreases`, `#endless`) is
+/// a loose statement: the marker speaks for the loop below it, which runs in the script's
+/// `main`.  Stripped as an annotation, the marker line left nothing, which read as a
+/// definition and hoisted the marker and its loop out of `main`.
+fn starts_loop_mark(item: &str) -> bool {
+    let b = item.as_bytes();
+    let i = skip_trivia(b, 0);
+    if b.get(i) != Some(&b'#') {
+        return false;
+    }
+    let word: String = item[i + 1..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    matches!(word.as_str(), "ends" | "bound" | "decreases" | "endless")
+}
+
+/// Where the statement a loop marker at `start` speaks for begins: past the marker's word and
+/// its text (`#ends "…"`, `#endless "…"`) or its expression to the end of the line
+/// (`#bound e`, `#decreases e`).  `None` when no loop marker starts there.
+fn loop_mark_end(src: &str, start: usize) -> Option<usize> {
+    if !starts_loop_mark(&src[start..]) {
+        return None;
+    }
+    let b = src.as_bytes();
+    let mut i = skip_trivia(b, start) + 1;
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+        i += 1;
+    }
+    while i < b.len() && (b[i] == b' ' || b[i] == b'\t') {
+        i += 1;
+    }
+    if b.get(i) == Some(&b'"') {
+        i = scan_string_end(b, i);
+    } else {
+        while i < b.len() && b[i] != b'\n' {
+            i += 1;
+        }
+    }
+    Some(skip_trivia(b, i))
 }
 
 /// `UPPER_IDENT = …` or `UPPER_IDENT: T = …` — loft's implicit uppercase-named
@@ -598,6 +667,19 @@ mod tests {
         assert!(is_script("x = 5\nprint(\"x={x}\")\n"));
     }
     #[test]
+    fn a_struct_constant_is_one_item() {
+        // `@FR-H-ConstRecord` — a constant's struct literal closes with `}` and the constant
+        // ends at its `;`: a `}` boundary left the `;` a loose statement, read as a script.
+        let items = split_top_level("struct P { x: integer }\nO = P { x: 3 };\nfn test() {}\n");
+        assert_eq!(
+            items,
+            ["struct P { x: integer }", "O = P { x: 3 };", "fn test() {}"]
+        );
+        assert!(!is_script(
+            "struct P { x: integer }\nO = P { x: 3 };\nfn test() {}\n"
+        ));
+    }
+    #[test]
     fn all_defs_is_not_a_script() {
         assert!(!is_script("fn helper() { print(\"hi\") }\n"));
         assert!(!is_script("struct P { x: integer }\nenum E { A, B }\n"));
@@ -674,6 +756,27 @@ mod tests {
     /// boundaries had to learn it: the brace itself (same-line `else`) and the
     /// `;`-less newline rule (`else` on its own line) — `statement_incomplete` reads
     /// what PRECEDES the boundary and so can never see this continuation.
+    /// `@FR-F-Mark` — a loop marker and its loop are one loose statement of the script's
+    /// `main`, never a definition: the marker's line alone stripped to nothing, which read as
+    /// a definition and hoisted both out of `main`, where `#` is a syntax error.
+    #[test]
+    fn a_loop_marker_stays_with_its_loop() {
+        let src = "fn f() -> boolean { true }\n#ends \"f() says so\"\nwhile !f() { }\n\
+                   #bound len(q)\nwhile len(q) > 0 { q.remove(0); }\n#endless \"a server\"\nwhile true { }\n";
+        let items = split_top_level(src);
+        assert_eq!(items.len(), 4, "{items:?}");
+        assert_eq!(items[1], "#ends \"f() says so\"\nwhile !f() { }");
+        assert_eq!(items[2], "#bound len(q)\nwhile len(q) > 0 { q.remove(0); }");
+        assert_eq!(items[3], "#endless \"a server\"\nwhile true { }");
+        assert!(is_script(src), "the loops are loose statements");
+        let out = super::script_desugar(src).unwrap();
+        assert!(out.starts_with("fn f() -> boolean { true }"), "{out}");
+        assert!(
+            out.contains("fn main() {\n#ends \"f() says so\"\nwhile"),
+            "{out}"
+        );
+    }
+
     #[test]
     fn else_continues_the_item() {
         // same line

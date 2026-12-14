@@ -522,7 +522,7 @@ pub fn plan(data: &Data, stores: &Stores) -> RecPlan {
     let mut refused: Vec<u32> = Vec::new();
     for (&f, &(i, rec)) in &candidates {
         let def = data.def(f);
-        let v = def.variables().var(&def.attributes()[i].name);
+        let v = def.variables().var(def.attributes()[i].var_name());
         let mut t = HashMap::default();
         t.insert(v, rec);
         let w = walk(data, &types, &candidates, f, t, true);

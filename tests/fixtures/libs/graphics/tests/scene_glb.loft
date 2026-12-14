@@ -8,6 +8,7 @@ use scene;
 use glb;
 
 // Verify save_scene_glb produces a non-empty file for a single-mesh scene.
+#test
 fn test_scene_glb_creates_file() {
   sg_s = scene::scene("test");
   sg_mi = sg_s.add_mesh(mesh::cube());
@@ -19,6 +20,7 @@ fn test_scene_glb_creates_file() {
 }
 
 // Verify the GLB header for a scene file.
+#test
 fn test_scene_glb_header() {
   sh_s = scene::scene("hdr");
   sh_s.add_mesh(mesh::cube());
@@ -37,6 +39,7 @@ fn test_scene_glb_header() {
 }
 
 // Verify JSON chunk type and BIN chunk type for scene GLB.
+#test
 fn test_scene_glb_chunk_types() {
   sc_s = scene::scene("chunks");
   sc_s.add_mesh(mesh::cube());
@@ -50,7 +53,7 @@ fn test_scene_glb_chunk_types() {
    sc_f#read(4) as i32;  // total_len
    sc_jlen = sc_f#read(4) as i32;
    assert(sc_f#read(4) as i32 == 0x4E4F534A, "JSON chunk type 'JSON'");
-   sc_f#next = (20 + sc_jlen) as integer;
+   _ = sc_f.seek((20 + sc_jlen) as integer);
    sc_f#read(4) as i32;  // BIN data length
    assert(sc_f#read(4) as i32 == 0x004E4942, "BIN chunk type 'BIN\\0'");
   }
@@ -59,6 +62,7 @@ fn test_scene_glb_chunk_types() {
 
 // Verify BIN chunk size for a single triangle-mesh scene.
 // 3 verts: pos=36 + norm=36 + uv=24 + idx=12 = 108 bytes.
+#test
 fn test_scene_glb_bin_size_single_mesh() {
   sb_s = scene::scene("binsize");
   sb_m = mesh::mesh("tri");
@@ -79,7 +83,7 @@ fn test_scene_glb_bin_size_single_mesh() {
    sb_f#read(4) as i32;  // total_len
    sb_jlen = sb_f#read(4) as i32;
    sb_f#read(4) as i32;  // JSON chunk type
-   sb_f#next = (20 + sb_jlen) as integer;
+   _ = sb_f.seek((20 + sb_jlen) as integer);
    sb_blen = sb_f#read(4) as i32;
    assert(sb_blen == 108, "bin size for 3-vert 1-tri={sb_blen}");
   }
@@ -88,6 +92,7 @@ fn test_scene_glb_bin_size_single_mesh() {
 
 // Verify BIN chunk size for a two-mesh scene.
 // Mesh A: 3 verts, 1 tri = 108 bytes; Mesh B: 3 verts, 1 tri = 108 bytes → total 216.
+#test
 fn test_scene_glb_bin_size_two_meshes() {
   st_s = scene::scene("two");
   st_n = math::vec3(0.0, 0.0, 1.0);
@@ -118,7 +123,7 @@ fn test_scene_glb_bin_size_two_meshes() {
    st_f#read(4) as i32;
    st_jlen = st_f#read(4) as i32;
    st_f#read(4) as i32;
-   st_f#next = (20 + st_jlen) as integer;
+   _ = st_f.seek((20 + st_jlen) as integer);
    st_blen = st_f#read(4) as i32;
    assert(st_blen == 216, "two-mesh bin size={st_blen}");
   }
@@ -127,6 +132,7 @@ fn test_scene_glb_bin_size_two_meshes() {
 
 // Verify that the JSON chunk contains "material" on the mesh primitive,
 // not on the node, per glTF 2.0 spec.
+#test
 fn test_scene_glb_json_material_in_primitive() {
   sm_s = scene::scene("mattest");
   sm_s.add_mesh(mesh::cube());
@@ -154,6 +160,7 @@ fn test_scene_glb_json_material_in_primitive() {
 }
 
 // Verify that a non-identity node transform produces a "matrix" field in JSON.
+#test
 fn test_scene_glb_node_transform() {
   st_s = scene::scene("xform");
   st_s.add_mesh(mesh::cube());
@@ -178,6 +185,7 @@ fn test_scene_glb_node_transform() {
 }
 
 // Verify that an identity transform does NOT produce a "matrix" field.
+#test
 fn test_scene_glb_identity_no_matrix() {
   si_s = scene::scene("ident");
   si_s.add_mesh(mesh::cube());
@@ -198,6 +206,7 @@ fn test_scene_glb_identity_no_matrix() {
 }
 
 // Verify JSON chunk is 4-byte aligned.
+#test
 fn test_scene_glb_json_padding() {
   sp_s = scene::scene("pad");
   sp_s.add_mesh(mesh::cube());

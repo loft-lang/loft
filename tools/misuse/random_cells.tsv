@@ -1,0 +1,11 @@
+cell	function	rung	answer	report	why
+ctl_stream_get	get	ok	true	-	the right call: a value from 1 to 6
+stream_get_bounds_swapped	get	4	null	-	null is no number
+ctl_stream_get_one_value	get	ok	5	-	a range of one value answers it
+rand_bounds_swapped	rand	4	null	-	null is no number
+rand_below_zero	rand_below	5	0	-	`rand_below(0)`: 0, which is not below 0 and which every right call may answer
+rand_below_negative	rand_below	5	0	-	`rand_below(-5)`: 0, which every right call may answer
+ctl_rand_indices	rand_indices	ok	4	-	the right call
+rand_indices_negative	rand_indices	5	0	-	no indices, which `rand_indices(0)` answers too
+get32_bounds_swapped	get32	4	null	-	null is no number
+indices32_negative	indices32	5	0	-	no indices, which a count of 0 answers too

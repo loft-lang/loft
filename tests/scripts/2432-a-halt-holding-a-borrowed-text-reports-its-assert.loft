@@ -18,6 +18,7 @@
 struct Item { name: text, n: integer }
 
 // @EXPECT_FAIL: too long at cde 5
+#test
 fn test_a_halt_inside_a_borrowed_walk() {
   words = ["ab", "cde", "fgh"];
   n = 0;
@@ -34,6 +35,7 @@ fn named(it: Item) -> integer {
 }
 
 // @EXPECT_FAIL: named Qwerty is 6 long
+#test
 fn test_a_halt_holding_a_parameters_field() {
   it = Item { name: "Qwerty", n: 1 };
   println("{named(it)}");
@@ -46,10 +48,12 @@ fn first_of(v: vector<text>, i: integer) -> integer {
 }
 
 // @EXPECT_FAIL: first of 1 is 2 long
+#test
 fn test_a_halt_beside_a_discharge_temp() {
   println("{first_of(["alpha", "be"], 1)}");
 }
 
+#test
 fn test_the_next_function_computes_its_texts() {
   it = Item { name: "second", n: 2 };
   t = it.name;

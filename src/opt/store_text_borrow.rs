@@ -120,7 +120,7 @@ pub fn borrowed_store_texts(
     let mut local_temps: HashMap<u16, u16> = HashMap::new();
     body.any_node(&mut |n| {
         if let Value::Set(v, to) = n
-            && vars.name(*v).starts_with("__ncc_")
+            && vars.label(*v).starts_with("__ncc_")
             && text_local(*v)
         {
             if param_read(to) {
@@ -146,7 +146,7 @@ pub fn borrowed_store_texts(
     let mut locals: HashSet<u16> = HashSet::new();
     body.any_node(&mut |n| {
         if let Value::Set(v, _) = n
-            && !vars.name(*v).starts_with("__")
+            && !vars.label(*v).starts_with("__")
             && text_local(*v)
         {
             locals.insert(*v);
@@ -513,7 +513,7 @@ fn own_call_work(body: &Value, to: &Value, data: &Data) -> Option<u16> {
     let wi = callee.attributes().iter().position(|a| {
         a.hidden && matches!(a.typedef.base(), Type::RefVar(t) if matches!(t.base(), Type::Text(_)))
     })?;
-    let out = callee.variables().var(&callee.attributes()[wi].name);
+    let out = callee.variables().var(callee.attributes()[wi].var_name());
     if out == u16::MAX {
         return None;
     }

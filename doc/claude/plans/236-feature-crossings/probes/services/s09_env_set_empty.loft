@@ -1,0 +1,8 @@
+// (N-Domain) under E: an unset variable and one set to the empty text.  Run with
+// LOFT_S09_EMPTY set to "" and LOFT_S09_UNSET unset (one.sh runs it plain; the driver sets it).
+fn main() {
+  e = env_variable("LOFT_S09_EMPTY");
+  u = env_variable("LOFT_S09_UNSET");
+  println("[{e}] {e == null} | [{u}] {u == null}");
+}
+// EXPECT: [] false | [null] true

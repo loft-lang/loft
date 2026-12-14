@@ -25,6 +25,7 @@ fn eval(e: Expr) -> integer {
   }
 }
 
+#test
 fn test_a_tree_and_an_expression() {
   t = Tree { key: 5, left: Tree { key: 3 } };
   e = Add { l: Num { v: 1 }, r: Neg { e: Num { v: 2 } } };
@@ -32,6 +33,7 @@ fn test_a_tree_and_an_expression() {
   assert(eval(e) == -1, "1 + -2");
 }
 
+#test
 fn test_a_child_is_a_value() {
   t = Tree { key: 5, left: Tree { key: 3 } };
   t.left = Tree { key: 4 };   // copied into t's store

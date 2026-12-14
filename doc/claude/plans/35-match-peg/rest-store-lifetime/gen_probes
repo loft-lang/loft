@@ -15,8 +15,9 @@ fn add(self: Gen, name: text, desc: text, expect: text, leak: text, body: text) 
   self.probes += [Probe { name: name, desc: desc, expect: expect, leak: leak, body: trim(body) + "\n" }];
 }
 
+#long "inherited"
 fn main() {
-  mkdir_all("probes");
+  _ = mkdir_all("probes");
   detail = "enum Detail {{ Ship {{ carrier: text }}, Pickup {{ store: integer }} }}";
   point = "struct P {{ x: integer, y: integer }}";
   tokp = "enum Tok {{ Kw {{ word: text }}, Ident {{ name: text }}, Num {{ value: integer }} }}";
@@ -147,9 +148,9 @@ fn main() {{ ts = [Kw{{word:"hi"}}, Num{{value:1}}, Num{{value:2}}]; assert(f(ts
   manifest = "name\texpect\tleak\tdesc\n";
   for p in g.probes {
     header = "// @DESC {p.desc}\n// @EXPECT {p.expect}\n// @LEAK {p.leak}\n";
-    file("probes/{p.name}.loft").write(header + p.body);
+    _ = file("probes/{p.name}.loft").write(header + p.body);
     manifest += "{p.name}\t{p.expect}\t{p.leak}\t{p.desc}\n";
   }
-  file("manifest.tsv").write(manifest);
+  _ = file("manifest.tsv").write(manifest);
   println("wrote {len(g.probes)} probes to {directory()}/probes");
 }

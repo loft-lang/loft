@@ -15,7 +15,7 @@
 //! a freed store keeps its bytes until something else claims them — only the text cell
 //! fails there, against seven on native.
 //!
-//! This file uses the other oracle, and it is sharp on both: `OpDrop` prints, so the
+//! This file uses the other oracle, and it is sharp on both: `operator drop` prints, so the
 //! RELEASE lines COUNT the frees and place them relative to the arm body. Against the
 //! defect the interpreter prints `RELEASE` before the arm and again at the `return` —
 //! a use-after-free — and native panics on the 65535 freed-record marker.
@@ -30,7 +30,7 @@ fn loft_bin() -> PathBuf {
 /// A `match` in tail position whose taken arm returns. The local is a droppable, so
 /// every release announces itself.
 const TAKEN_ARM: &str = "struct L992 { id: integer }\n\
-fn OpDrop(self: L992) { println(\"RELEASE {self.id}\"); }\n\
+operator drop(self: L992) { println(\"RELEASE {self.id}\"); }\n\
 fn take992(id: integer) -> L992 { return L992 { id: id }; }\n\
 fn d992() { x = take992(32); match 0 { 0 => { println(\"arm {x.id}\"); return }, _ => { } } }\n\
 fn main() { d992(); println(\"done\"); }\n";
@@ -38,7 +38,7 @@ fn main() { d992(); println(\"done\"); }\n";
 /// The same with the return in the arm that is NOT taken — the arm that runs must still
 /// see a live value, and the release must follow it.
 const UNTAKEN_ARM: &str = "struct L992 { id: integer }\n\
-fn OpDrop(self: L992) { println(\"RELEASE {self.id}\"); }\n\
+operator drop(self: L992) { println(\"RELEASE {self.id}\"); }\n\
 fn take992(id: integer) -> L992 { return L992 { id: id }; }\n\
 fn d992() { x = take992(32); match 0 { 0 => { println(\"arm {x.id}\") }, _ => { return } } }\n\
 fn main() { d992(); println(\"done\"); }\n";
@@ -46,7 +46,7 @@ fn main() { d992(); println(\"done\"); }\n";
 /// Every arm returns, so the block genuinely never completes. Each arm frees for itself;
 /// nothing may free ahead of them.
 const EVERY_ARM: &str = "struct L992 { id: integer }\n\
-fn OpDrop(self: L992) { println(\"RELEASE {self.id}\"); }\n\
+operator drop(self: L992) { println(\"RELEASE {self.id}\"); }\n\
 fn take992(id: integer) -> L992 { return L992 { id: id }; }\n\
 fn d992() { x = take992(32); match 0 { 0 => { println(\"arm {x.id}\"); return }, _ => { return } } }\n\
 fn main() { d992(); println(\"done\"); }\n";

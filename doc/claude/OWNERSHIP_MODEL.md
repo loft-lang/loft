@@ -410,11 +410,8 @@ and now emits the same one.
   — a leak is the lesser wrong. In practice the parser lifts a non-`Var` ref argument into
   a temporary first, so the fallback is rarer than it reads.
 
-`Store::free_protect_depth` is a DEPTH, not a flag, for the same reason: one call bracket
-inside another may protect the SAME store, and a boolean let the inner release drop the
-outer bracket's protection — after which the outer copy's source-free would free the
-caller's own argument. No probe in the suite distinguishes the two today; the depth closes
-the hazard by construction rather than by luck.
+The run-time protect count that once backed the bracket is in
+[OWNERSHIP_MODEL-history.md](OWNERSHIP_MODEL-history.md).
 
 Guard: `tests/scripts/981-split-ownership-return.loft` + `tests/split_ownership_return.rs`
 (leak as the deterministic oracle, poison/strict for the opposite direction, and the

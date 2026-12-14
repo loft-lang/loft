@@ -663,7 +663,9 @@ pub fn expect_fail_fns(source: &str) -> (std::collections::HashSet<String>, bool
                     pending = true;
                 }
             }
-        } else {
+        } else if trimmed != "#test" {
+            // A `#test` mark (@FR-F-Test) belongs to the function below it, as the
+            // annotation above it does: it does not end the pending block.
             pending = false;
         }
     }

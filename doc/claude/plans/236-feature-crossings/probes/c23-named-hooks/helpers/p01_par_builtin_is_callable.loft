@@ -3,4 +3,5 @@
 // @PLN236 C23 probe — a definition the compiler calls by its name (c23-named-hooks.md).
 // a function `par(...)` is compiled into is callable from a program, where the stdlib says it is not.
 // TODAY: null
+// AFTER C23-R6: error: Unknown function parallel_buf_get
 fn main() { x = parallel_buf_get(0); println("{x}"); }

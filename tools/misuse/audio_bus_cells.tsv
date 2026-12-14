@@ -1,0 +1,20 @@
+cell	function	rung	answer	report	why
+ctl_add	add	ok	true 1	-	the right call
+add_a_name_twice	add	4	false	-	the result says so
+add_under_no_such_parent	add	4	false	-	the result says so
+ctl_add_under	add	ok	true true	-	the right calls
+under_args_swapped	under	5	false	-	bus and ancestor the wrong way round answer false, as an unrelated bus does
+add_name_parent_swapped	add	4	false	-	name and parent the wrong way round: the name is taken, and the result says so
+ctl_set_volume	set_volume	ok	true 0.5	-	the right call: a child bus plays at its parent's volume
+set_volume_no_such_bus	set_volume	4	false	-	the result says so
+set_volume_negative	set_volume	5	true 0	-	a volume below 0 is kept as 0
+set_volume_too_loud	set_volume	5	true 40	-	a volume of 40 is kept as given
+gain_no_such_bus	gain	5	0	-	a bus that is not there answers 0, as a silent bus does
+volume_no_such_bus	volume	5	0	-	a bus that is not there answers 0, as a silent bus does
+duck_no_such_bus	duck	4	false	-	the result says so
+unduck_never_ducked	unduck	4	false	-	the result says so
+attach_no_such_voice	attach	5	true	-	a voice that is not playing is attached
+attach_no_such_bus	attach	4	false	-	the result says so
+play_no_such_bus	play	4	-1	-	-1 is no voice
+play_no_such_clip	play	4	-1	-	-1 is no voice
+stop_bus_no_such_bus	stop_bus	5	0	-	a bus that is not there answers 0 voices stopped, as a silent bus does

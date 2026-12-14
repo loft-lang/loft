@@ -444,6 +444,13 @@ impl Parser {
             Selection::NoneApplicable => return false,
             Selection::NotDecidable => self.data.select_fn(source, name, types),
         };
+        // `@FR-F-Std` (C23-R6): the name as the program wrote it — its own definition where the
+        // stdlib's of that name is private.
+        let d = if self.default || source != u16::MAX {
+            d
+        } else {
+            self.data.written_or_own(d, &format!("n_{name}"))
+        };
         // A program's GENERIC is as much a definition as its function: `fn reverse<T>(v:
         // vector<T>)` is what `reverse(a)` reaches.  Accepting only a `Function` left the
         // special form to answer a call the first pass had typed through the program's
@@ -1236,6 +1243,7 @@ impl Parser {
             constant: false,
             ref_pos: (0, 0),
             const_pos: (0, 0),
+            name_made: true,
         };
         // A dynamic position is declared at the ENUM type whichever spelling the call held it
         // in, so the tag read is on an enum-typed variable as @F20's is; the other positions
@@ -1326,6 +1334,9 @@ impl Parser {
         let saved_vars = std::mem::replace(&mut self.vars, Function::new(dyn_name, file.as_str()));
         let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
         let fn_nr = self.data.add_fn(&mut self.lexer, dyn_name, &args);
+        for attr in &mut self.data.definitions[fn_nr as usize].attributes {
+            attr.name_made = true;
+        }
         let ret_const = leaves
             .iter()
             .map(|(_, d, _)| *d)
@@ -1386,19 +1397,28 @@ impl Parser {
             if ret_ref {
                 self.data.definitions[fn_nr as usize].returned_ref_param = p_attr;
             }
+            // Every parameter of a dispatcher is the compiler's: `d{i}` and `__fwd_{k}`.
             for a in &args {
-                let v = self.create_var(&a.name, &a.typedef);
+                let v = self.create_var(crate::variables::VarName::made(&a.name), &a.typedef);
                 if v != u16::MAX {
                     self.vars.become_argument(v);
                 }
             }
             let visible: Vec<u16> = (0..routed.len())
-                .map(|i| self.vars.var(&format!("d{i}")))
+                .map(|i| {
+                    self.vars
+                        .var(crate::variables::VarName::made(&format!("d{i}")))
+                })
                 .collect();
             let hidden_vars: Vec<(Value, Type)> = hidden
                 .iter()
                 .zip(&hidden_names)
-                .map(|(a, fwd)| (Value::Var(self.vars.var(fwd)), a.typedef.clone()))
+                .map(|(a, fwd)| {
+                    (
+                        Value::Var(self.vars.var(crate::variables::VarName::made(fwd))),
+                        a.typedef.clone(),
+                    )
+                })
                 .collect();
             let mut ls = Vec::new();
             for (tuple, d, _) in &leaves {
@@ -1459,7 +1479,7 @@ impl Parser {
                 ls.push(Value::Return(Box::new(null)));
             }
             self.data.definitions[fn_nr as usize].code = v_block(ls, ret, "dynamic_fn");
-            self.data.definitions[fn_nr as usize].variables = self.vars.clone();
+            self.data.set_body(fn_nr, self.vars.clone());
             Some(fn_nr)
         };
         self.context = saved_context;
@@ -1559,7 +1579,7 @@ impl Parser {
         let mut routed: Vec<Type> = def
             .attributes
             .iter()
-            .filter(|a| !a.hidden && !a.name.starts_with("__"))
+            .filter(|a| !a.hidden && !a.label().starts_with("__"))
             .map(|a| a.typedef.clone())
             .collect();
         let bare = full.strip_prefix("n_")?;

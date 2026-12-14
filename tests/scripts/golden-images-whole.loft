@@ -62,6 +62,7 @@ fn check_hash(set: text, layout: text) {
   assert(store_verify(h), "hash-{layout} verifies");
 }
 
+#test
 fn test_the_hash_layouts() {
   for set in sets() {
     check_hash(set, "inline");
@@ -70,6 +71,7 @@ fn test_the_hash_layouts() {
   }
 }
 
+#test
 fn test_a_text_keyed_hash() {
   for set in sets() {
     h: hash<GText[name]> = [];
@@ -84,6 +86,7 @@ fn test_a_text_keyed_hash() {
   }
 }
 
+#test
 fn test_a_narrow_keyed_hash() {
   for set in sets() {
     h: hash<GNarrow[k]> = [];
@@ -97,6 +100,7 @@ fn test_a_narrow_keyed_hash() {
   }
 }
 
+#test
 fn test_an_integer_index() {
   for set in sets() {
     ix: index<GRec[k]> = [];
@@ -115,6 +119,7 @@ fn test_an_integer_index() {
   }
 }
 
+#test
 fn test_a_text_index() {
   for set in sets() {
     ix: index<GText[name]> = [];
@@ -135,6 +140,7 @@ fn test_a_text_index() {
   }
 }
 
+#test
 fn test_a_sorted() {
   for set in sets() {
     s: sorted<GRec[k]> = [];
@@ -150,6 +156,7 @@ fn test_a_sorted() {
   }
 }
 
+#test
 fn test_a_spatial() {
   for set in sets() {
     sp: spatial<GPin[x, y]> = [];
@@ -166,6 +173,7 @@ fn test_a_spatial() {
   }
 }
 
+#test
 fn test_a_trie() {
   for set in sets() {
     tr: trie<GWord[w]> = [];
@@ -187,6 +195,7 @@ fn test_a_trie() {
   }
 }
 
+#test
 fn test_a_struct_root() {
   for set in sets() {
     r = GRoot { title: "", nums: [], inner: GInner { a: 0, b: "" }, kind: GKind.Plain, f: 0.0, small: 0 };

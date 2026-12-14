@@ -12,6 +12,7 @@ struct Row { id: integer, value: integer }
 
 fn expected_count(t: Tile) -> integer { t.id * 2 }
 
+#test
 fn test_reserve_then_fill_a_vector_per_tile() {
   tiles: hash<Tile[id]> = [Tile { id: 1 }, Tile { id: 2 }];
   stream = [Feature { tile: 1, point: Point { x: 1, y: 1 } }, Feature { tile: 2, point: Point { x: 2, y: 2 } },
@@ -21,6 +22,7 @@ fn test_reserve_then_fill_a_vector_per_tile() {
   assert(len(tiles[1].points) == 1 and len(tiles[2].points) == 2, "every feature landed on its tile");
 }
 
+#test
 fn test_reserve_then_fill_a_keyed_collection() {
   rows = [Row { id: 1, value: 10 }, Row { id: 2, value: 20 }];
   expected_rows = len(rows);

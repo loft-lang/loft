@@ -228,7 +228,11 @@ fn de(ts: vector<ir::DbType>, at: crt::Pos, tp: integer, le: boolean, off: integ
   match ts[tp]!.parts[0]! {
     PtStruct { fields } => de_fields(ts, at, fields, le, off, end),
     PtEnumValue { value: _, fields } => de_fields(ts, at, fields, le, off, end),
-    PtEnum { values: _ } => crt::de_at(at.s, at.r, at.p, off, 1, le),
+    // A byte that names no variant reads as null: 1 to the variant count name one.
+    PtEnum { values } => {
+      b = crt::de_int(off, 1, false, le);
+      crt::set_w(7, at.s, at.r, at.p, 0, 0, if b <= len(values) { b } else { 0 });
+    }
     PtByte { start, nullable: _ } => crt::set_w(1, at.s, at.r, at.p, 0, start, wire_value(crt::de_int(off, 1, false, le), start, 8)),
     PtShort { start, nullable: _ } => crt::set_w(3, at.s, at.r, at.p, 0, start, wire_value(crt::de_int(off, 2, false, le), start, 16)),
     PtShortRaw { start, nullable: _ } => crt::set_w(4, at.s, at.r, at.p, 0, start, wire_value(crt::de_int(off, 2, false, le), start, 16)),

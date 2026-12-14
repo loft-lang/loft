@@ -7,6 +7,7 @@
 struct Point { x: integer, y: integer }
 operator to_text(self: Point) -> text { "({self.x}, {self.y})" }
 
+#test
 fn test_print_takes_one_format_string() {
   a = 1; b = 2; c = 3;
   count = 41;

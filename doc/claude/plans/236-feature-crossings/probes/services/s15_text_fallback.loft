@@ -1,0 +1,7 @@
+// Under W, a missing text with a word in its place: `??` with a `text` default, legal today.
+fn lookup(k: text) -> text? { if k == "HOME" { "/h" } else { null } }
+fn main() {
+  t = lookup("MISSING");
+  println("{t ?? "-"}/cfg {t ?? "null"}");
+}
+// EXPECT: -/cfg null

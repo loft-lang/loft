@@ -511,7 +511,7 @@ fn lendable_params(data: &Data) -> HashMap<(u32, usize), u32> {
             if matches!(a.typedef, Type::Optional(_)) {
                 continue;
             }
-            let p = def.variables.var(&a.name);
+            let p = def.variables.var(a.var_name());
             if !a.hidden && p != u16::MAX && !def.returned().depend().contains(&p) {
                 out.insert((d, i), *rec);
             }
@@ -524,7 +524,7 @@ fn lendable_params(data: &Data) -> HashMap<(u32, usize), u32> {
         let before = out.len();
         out.retain(|&(d, i), _| {
             let def = data.def(d);
-            let p = def.variables.var(&def.attributes[i].name);
+            let p = def.variables.var(def.attributes[i].var_name());
             param_read_only(data, def.code(), p, Some(&ro), None, 0)
         });
         if out.len() == before {
@@ -943,7 +943,7 @@ fn callee_shape(
     }
     // The return buffer is the LAST attribute or followed only by hidden work buffers (`Ops::ret_arg`).
     let idx = def.hidden_return_buffer_attr().ok_or("no return buffer")?;
-    let buf = def.variables.var(&def.attributes[idx].name);
+    let buf = def.variables.var(def.attributes[idx].var_name());
     // Only hidden work buffers may follow it (`Ops::ret_arg`): every site drops the argument
     // at the buffer's index, and no parameter after it is one a site reads by number.
     if (idx + 1 != def.attributes.len()
@@ -1174,7 +1174,7 @@ fn param_shape(
     let Type::Reference(record, _) = a.typedef.base() else {
         return None;
     };
-    let v = def.variables.var(&a.name);
+    let v = def.variables.var(a.var_name());
     if v == u16::MAX || !def.variables.is_argument(v) || def.variables.is_captured(v) {
         return None;
     }
@@ -1972,7 +1972,7 @@ fn plan_function(data: &Data, w: &World, f: u32, tuple: bool) -> (Plan, Verdict)
         if d != f {
             continue;
         }
-        let p = vars.var(&def.attributes[idx].name);
+        let p = vars.var(def.attributes[idx].var_name());
         let why = if s.other.contains(&p) || s.lent.iter().any(|(x, ..)| *x == p) {
             Some("a mention that is no read or hand-on")
         } else if !w.layouts[&record].presence && s.tests.contains(&p) {
@@ -2973,7 +2973,7 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
     let at = def
         .attributes
         .iter()
-        .position(|a| def.variables.var(&a.name) == c.buf)
+        .position(|a| def.variables.var(a.var_name()) == c.buf)
         .unwrap_or(def.attributes.len() - 1);
     def.attributes.remove(at);
     def.variables.drop_argument(c.buf);

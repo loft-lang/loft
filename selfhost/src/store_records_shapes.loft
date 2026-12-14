@@ -127,6 +127,7 @@ fn tr_tgt(map: vector<integer>, t: integer) -> integer {
   }
 }
 
+#long "inherited"
 pub fn graph_canon(g: Graph) -> Graph {
   nn = len(g.nodes);
   if nn == 0 {
@@ -177,6 +178,7 @@ pub fn graph_canon(g: Graph) -> Graph {
     }
   }
   qi = 0;
+  #ends "each node enters ord_n once (map marks it), and qi steps through ord_n"
   while qi < len(ord_n) {
     n = ord_n[qi]!;
     depth = ord_d[qi]!;
@@ -333,14 +335,17 @@ fn sort_graph_idx(gs: vector<Graph>) -> vector<integer> {
   }
   tmp: vector<integer> = [for _ in 0..n { 0 }];
   width = 1;
+  #decreases n - width
   while width < n {
     lo = 0;
+    #decreases n - lo
     while lo < n {
       mid = if lo + width < n { lo + width } else { n };
       hi = if lo + 2 * width < n { lo + 2 * width } else { n };
       ia = lo;
       ib = mid;
       k = lo;
+      #decreases mid - ia + hi - ib
       while ia < mid && ib < hi {
         va = idx[ia]!;
         vb = idx[ib]!;
@@ -492,10 +497,12 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
   kidx = sort_graph_idx(keys);
   merged: vector<Graph> = [];
   i = 0;
+  #decreases n_in - i
   while i < n_in {
     first_gi = kidx[i]!;
     mg = clone_graph(gs[first_gi]!);
     j = i + 1;
+    #decreases n_in - j
     while j < n_in && graph_eq(keys[first_gi]!, keys[kidx[j]!]!) {
       gb_g = gs[kidx[j]!]!;
       for ni in 0..len(mg.nodes) {
@@ -514,6 +521,7 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
   if env_on("LOFT_RECORDS_SHAPES_NO_FORGET") {
     return out;
   }
+  #decreases len(out) - SHAPE_CAP
   while len(out) > SHAPE_CAP {
     vkeys: vector<integer> = [];
     for g in out {
@@ -666,6 +674,7 @@ pub fn join_shapes(a: Shapes, b: Shapes, forgot_flag: vector<boolean>) -> Shapes
   ib = 0;
   na = len(a.gs);
   nb = len(b.gs);
+  #decreases na - ia + nb - ib
   while ia < na && ib < nb {
     ga = a.gs[ia]!;
     gb = b.gs[ib]!;
@@ -1068,6 +1077,7 @@ fn minted_at_nid(r: Run, st: State, x: integer, nid: integer, before: vector<Min
 fn tail_nid_of(r: Run, val: ir::Node, val_nid: integer) -> integer {
   cur = binds::unspan_node(val);
   id = unspan_nid(val, val_nid);
+  #ends "cur steps into the last operator of its block each round; the IR is a finite tree"
   while cur is NdBlock {
     match cur {
       NdBlock { block } => {
@@ -1480,9 +1490,13 @@ pub fn shapes_answer(r: Run, st: State, call_node: ir::Node, call_nid: integer, 
   ret_opt = d >= 0 && d < len(r.b.data.definitions) && ((r.b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyOptional);
   may_null = ret_opt && !env_on("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER");
 
+  // A node an alternative did not answer was made on another path: it ends in this copy
+  // (`LOFT_RECORDS_SHAPES_NO_ALT_MINT_END=1` keeps it in every alternative).
+  keep_mints = env_on("LOFT_RECORDS_SHAPES_NO_ALT_MINT_END");
   out: vector<Graph> = [];
   for g0 in st.shapes.gs {
     g = clone_graph(g0);
+    before = len(g.nodes);
     alts: vector<integer> = [];
     if nm == "OpNullRefSentinel" || nm == "OpRefAlias" || nm == "OpFnRefClosure" || nm == "OpGetDbRef" {
       alts = [operand_tgt(r, g, call_node)];
@@ -1535,6 +1549,14 @@ pub fn shapes_answer(r: Run, st: State, call_node: ir::Node, call_nid: integer, 
     }
     for at in alts {
       h = clone_graph(g);
+      if !keep_mints {
+        for n in before..len(h.nodes) {
+          if at != n {
+            nd = h.nodes[n]!;
+            h.nodes[n] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param };
+          }
+        }
+      }
       g_put(h, RESULT_VAR, at);
       out += [h];
     }
@@ -1570,6 +1592,7 @@ fn set_var_in_graph(g: Graph, v: ir::Node, tgt: integer) -> Graph {
   h
 }
 
+#long "inherited"
 fn split_one_graph(r: Run, cond: ir::Node, g: Graph) -> SplitPair {
   u = binds::unspan_node(cond);
   match u {
@@ -1727,6 +1750,7 @@ fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
   f = r.b.data.definitions[r.d_nr]!.variables;
   todo_v: vector<integer> = [c];
   todo_d: vector<integer> = [0];
+  #ends "a depth-bounded walk: each push is one level deeper and nothing is pushed past depth 3"
   while len(todo_v) > 0 {
     n = len(todo_v) - 1;
     v = todo_v[n]!;
@@ -1926,6 +1950,7 @@ fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
   }
 }
 
+#long "inherited"
 fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: vector<ir::Node>) {
   if st.shapes.mode != SHAPES_SET || d < 0 || d >= len(r.b.data.definitions) {
     return;
@@ -2120,11 +2145,14 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     for g0 in st.shapes.gs {
       g = clone_graph(g0);
       t = g_get(g, x);
-      if is_node_tgt(t) && g.nodes[t]!.param != VMAX {
+      sm = same_ops(r, g, args[0]!, w_arg);
+      // A caller's store is judged at a guarded free only where the witness is certainly
+      // another store (`@FR-O-Buffer`).
+      if is_node_tgt(t) && g.nodes[t]!.param != VMAX
+          && !(guarded_rest_reports() && sm != null && !sm!) {
         out += [g];
         continue;
       }
-      sm = same_ops(r, g, args[0]!, w_arg);
       step_gs: vector<Graph> = [];
       if sm != null && sm! {
         step_gs = [g];
@@ -2301,6 +2329,7 @@ pub fn shapes_return(r: Run, st: State) {
     }
     seen: vector<integer> = [];
     todo: vector<integer> = [t];
+    #ends "each node is expanded once: seen marks it, and targets past len(g.nodes) are skipped"
     while len(todo) > 0 {
       nxt = todo[len(todo) - 1]!;
       todo = todo[0..len(todo) - 1];

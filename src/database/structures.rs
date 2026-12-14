@@ -3998,7 +3998,10 @@ impl Stores {
             | Parts::ShortRaw(_, _)
             | Parts::Int(_, _)
             | Parts::IntRaw(_, _) => {
-                let Some(n) = parsed.as_i64() else {
+                let Some(n) = parsed
+                    .as_i64()
+                    .filter(|n| self.narrow_fits(tp, *n) != Some(false))
+                else {
                     return Err(mismatch());
                 };
                 self.write_narrow_value(tp, n, to);
@@ -4432,6 +4435,35 @@ impl Stores {
     /// makes the encoding part of the slot's LAYOUT, so it lives at one address.  A second
     /// writer re-deriving it does not fail loudly: it writes plausible bytes that decode to
     /// the wrong value, or to absence, for present input.
+    /// Whether `n` fits the narrow encoding of `tp`, `None` when `tp` is not narrow.  A value
+    /// read from a document has no author to name its fallback (`@FR-L-Narrow-Spare`), so a
+    /// walker reads one that does not fit as a misfit — as it reads a string in that field —
+    /// and the field keeps what it was given before the walk.  The wide null fits every width.
+    #[must_use]
+    pub fn narrow_fits(&self, tp: u16, n: i64) -> Option<bool> {
+        use crate::store::Store;
+        if tp == u16::MAX || tp <= 6 {
+            return None;
+        }
+        if n == i64::MIN {
+            return Some(true);
+        }
+        let v = i32::try_from(n).ok().filter(|v| *v != i32::MIN);
+        Some(match self.types[tp as usize].parts {
+            // The nullable byte spends its top code, `from + 255`, on null.
+            Parts::Byte(from, nullable) => {
+                v.is_some_and(|v| Store::byte_fits(from, v) && !(nullable && v == from + 255))
+            }
+            Parts::Short(from, _) => v.is_some_and(|v| Store::short_fits(from, v)),
+            Parts::ShortRaw(from, _) => v.is_some_and(|v| Store::short_raw_fits(from, v)),
+            Parts::Int(min, _) => v.is_some_and(|v| v >= min),
+            Parts::IntRaw(min, nullable) => {
+                n >= i64::from(min) && u32::try_from(n).is_ok_and(|u| !nullable || u != u32::MAX)
+            }
+            _ => return None,
+        })
+    }
+
     pub fn write_narrow_value(&mut self, tp: u16, n: i64, slot: &DbRef) -> bool {
         enum Enc {
             Byte(i32, bool),

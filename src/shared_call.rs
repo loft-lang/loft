@@ -276,6 +276,7 @@ pub(crate) fn insert_param(data: &mut Data, def_nr: u32, at: usize, tp: &Type) -
         nullable: true,
         primary: false,
         hidden: false,
+        name_made: def.variables.made(given),
         work_buffer: false,
         pub_field: false,
         value: Value::Null,

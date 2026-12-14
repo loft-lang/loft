@@ -113,22 +113,29 @@ fn kind_from_str(s: &str) -> Option<&'static str> {
 /// are excluded even when a `pub` signature mentions them.
 #[must_use]
 pub fn surface(data: &Data, lib_file: &str) -> Vec<Member> {
+    let passed = passed_on(data, lib_file);
     // A def the compiler minted while parsing the library — the `main_vector<τ>` wrapper a
     // `vector<τ>` parameter registers — carries the library's position but the stdlib's
-    // SOURCE: it is global, and nothing a consumer can name.
+    // SOURCE: it is global, and nothing a consumer can name.  A library a `pub use lib::*`
+    // hands on is this library's surface too (@C98): a consumer's `this::Name` reaches it.
     let in_lib = |d: u32| {
         d < data.definitions()
-            && data.def(d).position.file == lib_file
             && data.def(d).source != crate::data::STD_SOURCE
+            && (data.def(d).position.file == lib_file || passed.every.contains(&data.def(d).source))
+    };
+    // What a signature reaches: the library, and the libraries a single name is handed on from.
+    let in_reach = |d: u32| {
+        in_lib(d) || (d < data.definitions() && passed.named_sources.contains(&data.def(d).source))
     };
 
     let mut members: Vec<Member> = Vec::new();
     let mut seen: HashSet<u32> = HashSet::new();
     let mut work: Vec<u32> = Vec::new();
 
-    // 1. Roots — the `pub`-marked, surface-kind top-level defs of this library.
+    // 1. Roots — the `pub`-marked, surface-kind top-level defs of this library, and each
+    //    name a `pub use lib::name` hands on.
     for d in 0..data.definitions() {
-        if in_lib(d)
+        if (in_lib(d) || passed.names.contains_key(&d))
             && data.def(d).pub_visible
             && classify(data, d).is_some()
             && !is_receiver_alias(data, d)
@@ -141,9 +148,16 @@ pub fn surface(data: &Data, lib_file: &str) -> Vec<Member> {
     // 2. Closure — follow each member's signature into the library types it mentions; a
     //    reachable non-`pub` one is Sealed. Recurse until the reachable set is closed.
     while let Some(d) = work.pop() {
-        let Some((kind, name)) = classify(data, d) else {
+        let Some((kind, mut name)) = classify(data, d) else {
             continue;
         };
+        // `pub use lib::name as bind`: the consumer writes `bind`.
+        if let Some((from, bind)) = passed.names.get(&d)
+            && from != bind
+            && (name == *from || name.starts_with(&format!("{from}.")))
+        {
+            name = format!("{bind}{}", &name[from.len()..]);
+        }
         let tier = if data.def(d).pub_visible {
             Tier::Public
         } else {
@@ -157,7 +171,7 @@ pub fn surface(data: &Data, lib_file: &str) -> Vec<Member> {
             signature,
         });
         for r in referenced_defs_of(data, d, false) {
-            if in_lib(r)
+            if in_reach(r)
                 && classify(data, r).is_some()
                 && !is_receiver_alias(data, r)
                 && seen.insert(r)
@@ -169,6 +183,81 @@ pub fn surface(data: &Data, lib_file: &str) -> Vec<Member> {
 
     members.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.kind.cmp(b.kind)));
     members
+}
+
+/// What a library hands on with `pub use` (@C98), followed through the libraries it hands on.
+pub struct PassedOn {
+    /// The sources whose every `pub` name passes on (`pub use lib::*`).
+    pub every: HashSet<u16>,
+    /// Each def a `pub use lib::name [as bind]` passes on, with `(name, bind)`: the type or
+    /// function of that name and the methods of a type of that name.
+    pub names: std::collections::HashMap<u32, (String, String)>,
+    /// The sources those single names come from: a signature of theirs reaches into them.
+    pub named_sources: HashSet<u16>,
+}
+
+/// `from` and every source a `pub use lib::*` in one of them hands on, followed to its end;
+/// the single names those `pub use` lines hand on, as `(lib, name, bind)`.  A plain `use`
+/// passes nothing on and is not followed.
+fn whole_closure(
+    data: &Data,
+    mut from: HashSet<u16>,
+) -> (HashSet<u16>, Vec<(u16, String, String)>) {
+    let mut singles: Vec<(u16, String, String)> = Vec::new();
+    let mut work: Vec<u16> = from.iter().copied().collect();
+    while let Some(src) = work.pop() {
+        for a in data.applied_imports() {
+            if !a.public || a.into_source != src {
+                continue;
+            }
+            match &a.name {
+                None => {
+                    if from.insert(a.lib_source) {
+                        work.push(a.lib_source);
+                    }
+                }
+                Some((name, bind)) => singles.push((a.lib_source, name.clone(), bind.clone())),
+            }
+        }
+    }
+    (from, singles)
+}
+
+/// The `pub use` lines of the library in `lib_file`, and of each library one of them hands on
+/// whole.
+#[must_use]
+pub fn passed_on(data: &Data, lib_file: &str) -> PassedOn {
+    let own: HashSet<u16> = (0..data.definitions())
+        .filter(|&d| data.def(d).position.file == lib_file)
+        .map(|d| data.def(d).source)
+        .filter(|&src| src != crate::data::STD_SOURCE)
+        .collect();
+    let (mut every, singles) = whole_closure(data, own.clone());
+    every.retain(|src| !own.contains(src));
+    let mut names = std::collections::HashMap::new();
+    let mut named_sources = HashSet::new();
+    for (lib, name, bind) in singles {
+        // the name is the library's own, or one it hands on whole
+        let (within, _) = whole_closure(data, std::iter::once(lib).collect());
+        for d in 0..data.definitions() {
+            let src = data.def(d).source;
+            if !within.contains(&src) {
+                continue;
+            }
+            let Some((_, found)) = classify(data, d) else {
+                continue;
+            };
+            if found == name || found.starts_with(&format!("{name}.")) {
+                names.insert(d, (name.clone(), bind.clone()));
+                named_sources.insert(src);
+            }
+        }
+    }
+    PassedOn {
+        every,
+        names,
+        named_sources,
+    }
 }
 
 /// Is this the bare-name alias a `both` receiver registers — a member no caller can observe?

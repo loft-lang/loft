@@ -50,7 +50,7 @@ fn write_binds(progs: vector<lower::Lowering>) {
     }
   }
   f = file(path);
-  f.write(rows);
+  assert(f.write(rows).ok(), "cannot write {path}");
 }
 
 // A value pushed at `sp` on its kind's stack: overwritten below the length, appended at it.
@@ -161,6 +161,7 @@ STACK_START = 4096;
 // Element type `tp`'s default image (`types::default_image`), derived once a run and kept in
 // `images`; the cache grows to the type on first use.
 fn image_of(b: ir::Bundle, images: vector<vector<u8>>, imaged: vector<boolean>, tp: integer) -> vector<u8> {
+  #decreases tp - len(imaged)
   while len(imaged) <= tp {
     images += [[]];
     imaged += [false];
@@ -249,6 +250,7 @@ pub fn new_stack() -> integer {
 
 // A run on stack store `stk`, which the caller releases (`crt::stack_free`), with the constant
 // stores `consts::build` made.
+#long "inherited"
 pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer, consts: vector<integer>) -> Outcome {
   stk_cap = STACK_START;
   progs: vector<lower::Lowering> = [];
@@ -351,6 +353,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
   pc = 0;
   base = 0;
   prog = progs[entry]!;
+  #ends "the interpreted program ends: a return from the entry frame (fp == 0) or a refused callee returns the outcome"
   while true {
     op = prog.ops[pc]!;
     pc += 1;
@@ -1006,7 +1009,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
               crt::vec_append(io, bs, br, bp, 4);
               crt::set_text(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, 0, if lprev_cr { lc[lfrom..lend - 1] } else { lc[lfrom..lend] });
               crt::vec_finish(bs, br, bp);
-              lfrom = lch#next;
+              lfrom = lch#after;
             }
             lprev_cr = lch == '\r';
           }
@@ -1616,8 +1619,8 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
         put_int(ints, sp_int, if cp == 0 { null } else { cp });
         sp_int += 1;
       }
-      // `OpTextWalkStep` (`State::text_walk_step`): `#index` takes `#next`; the loop variable the
-      // character there, null past the end; `#next` moves by its width, at least by one.
+      // `OpTextWalkStep` (`State::text_walk_step`): `#index` takes `#after`; the loop variable the
+      // character there, null past the end; `#after` moves by its width, at least by one.
       TextWalkStep => {
         ws = prog.walk_slots[op.b]!;
         wat = slot_int(stk, base + ws.next, 0) ?? 0;

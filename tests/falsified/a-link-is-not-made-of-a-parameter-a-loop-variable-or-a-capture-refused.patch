@@ -1,0 +1,428 @@
+diff --git b/src/parser/binder_assign.rs a/src/parser/binder_assign.rs
+index a10eb62d77..e849d0529b 100644
+--- b/src/parser/binder_assign.rs
++++ a/src/parser/binder_assign.rs
+@@ -9,11 +9,6 @@
+ //! spellings that compile — a name of its own for the new value; for a parameter a `&`
+ //! parameter, whose assignment replaces the caller's value; for a loop variable over a
+ //! collection the write that replaces the element.  `⊕=` and a write to a part stay.
+-//!
+-//! Nor is a link made of one of them, whole (`@FR-B-Ref-Source`): not by a bind (`l = &p`),
+-//! an argument to a `&` parameter (`set(p)`), a receiver `self: &τ` (`p.reset()`) or a
+-//! `-> &τ` exit (`{ p }`).  A link is the name that replaces what it names, and these three
+-//! view a value they cannot replace.  A part of one links: it is a place of its own.
+ 
+ use crate::data::{Type, Value};
+ use crate::diagnostics::{Fix, FixKind, Level, diagnostic_format};
+@@ -101,7 +96,7 @@ impl Parser {
+ 
+     fn refuse_loop_var_assign(&mut self, v: u16, pos: &Position) {
+         let name = crate::variables::author_spelling(self.vars.written_name(self.vp_declared(v)));
+-        if let Some(cure) = self.vars.loop_element_place(v).map(replace_spelling) {
++        if let Some(cure) = self.vars.loop_replace_cure(v).map(str::to_string) {
+             crate::diagnostic_at!(
+                 self.lexer,
+                 pos,
+@@ -140,12 +135,12 @@ impl Parser {
+         });
+     }
+ 
+-    /// The element loop variable `name` stands for while it walks `spelling` of type
+-    /// `walked`, spelled as a place of the program's: by its index in a vector
+-    /// (`units[u#index]`), by its key in a keyed collection (`h[u.k]`).  `None` when the walk
+-    /// is not over a place the program names (a call's answer, a slice, a range, a text),
+-    /// where the loop variable stands for no element of the program's own.
+-    pub(crate) fn loop_element_place(
++    /// The spelling that replaces the element loop variable `name` stands for while it walks
++    /// `spelling` of type `walked`: by its index in a vector, through a link by its key in a
++    /// keyed collection.  `None` when the walk is not over a place the program names (a call's
++    /// answer, a slice, a range, a text), where no element of the program's own is replaced.
++    pub(crate) fn loop_replace_cure(
++        &self,
+         name: &str,
+         spelling: Option<&str>,
+         walked: &Type,
+@@ -165,10 +160,10 @@ impl Parser {
+                 .map(|k| format!("{name}.{k}"))
+                 .collect::<Vec<_>>()
+                 .join(", ");
+-            Some(format!("{coll}[{key}]"))
++            Some(format!("l = &{coll}[{key}]; l = …"))
+         };
+         match walked.base() {
+-            Type::Vector(..) => Some(format!("{coll}[{name}#index]")),
++            Type::Vector(..) => Some(format!("{coll}[{name}#index] = …")),
+             Type::Hash(_, keys, _) => keyed(keys.iter().map(String::as_str).collect()),
+             Type::Sorted(_, keys, _) | Type::Index(_, keys, _) => {
+                 keyed(keys.iter().map(|(k, _)| k.as_str()).collect())
+@@ -176,109 +171,4 @@ impl Parser {
+             _ => None,
+         }
+     }
+-
+-    /// Refuse a link made of `v` whole when `v` is a parameter that is not `&`, a loop
+-    /// variable or a pattern capture (`@FR-B-Ref-Source`), at `pos`.  Answers whether it
+-    /// refused.  Each message names the spellings that compile: for a parameter `&`, for a
+-    /// loop variable over a collection the element's own place, and a copy with a name of
+-    /// its own (a place return, which a copy cannot answer, names the value return).
+-    pub(crate) fn refuse_binder_link(&mut self, v: u16, how: &LinkOf, pos: &Position) -> bool {
+-        if self.first_pass {
+-            return false;
+-        }
+-        let kind = match self.vp_binder(v) {
+-            Some("param") => "a parameter",
+-            Some("loopvar") => "a loop variable",
+-            Some("capture") => "a pattern capture",
+-            _ => return false,
+-        };
+-        let d = self.vp_declared(v);
+-        // Only a link that can replace what it names is refused: a `const` parameter and a
+-        // view of a const value (a loop over a `const` collection) have their own refusal in
+-        // every form (`@FR-Const-Value`), and a `-> &const τ` exit writes nothing.
+-        if (kind == "a parameter" && self.vars.is_const_any(d))
+-            || self.const_views.contains_key(&(self.context, d))
+-            || (matches!(how, LinkOf::Return) && self.data.def(self.context).returned_const)
+-        {
+-            return false;
+-        }
+-        let name = crate::variables::author_spelling(self.vars.written_name(d));
+-        let shown = self.vars.tp(d).source_name(&self.data);
+-        let what = match how {
+-            LinkOf::Bind => "no link is made of it".to_string(),
+-            LinkOf::Arg { callee, param } if param.is_empty() => {
+-                format!("is not handed to a `&` parameter of `{callee}`")
+-            }
+-            LinkOf::Arg { callee, param } => {
+-                format!("is not handed to the `&` parameter `{param}` of `{callee}`")
+-            }
+-            LinkOf::Receiver { callee } => {
+-                format!("is not the receiver of `{callee}`, which takes `self: &…`")
+-            }
+-            LinkOf::Return => "is not returned as a place".to_string(),
+-        };
+-        let mut cures = Vec::new();
+-        // A generator takes no `&` parameter (`@FR-G-Yield`), so it is offered none.
+-        let generator = matches!(
+-            self.data.def(self.context).returned.base(),
+-            Type::Iterator(..)
+-        );
+-        if kind == "a parameter" && !self.is_lambda_context() && !generator {
+-            cures.push(format!(
+-                "declare `{name}: &{shown}` to reach the caller's value"
+-            ));
+-        }
+-        // A keyed element is handed to no `&` parameter (@C186: a whole write would move it
+-        // off its key), so only a vector's element is named as the one to hand on.
+-        if kind == "a loop variable"
+-            && let Some(place) = self.vars.loop_element_place(v).map(str::to_string)
+-        {
+-            match how {
+-                LinkOf::Bind => cures.push(format!("link the element, `&{place}`")),
+-                LinkOf::Return => cures.push(format!("return the element, `{place}`")),
+-                _ if place.ends_with("#index]") => {
+-                    cures.push(format!("hand on the element, `{place}`"));
+-                }
+-                _ => {}
+-            }
+-        }
+-        cures.push(if matches!(how, LinkOf::Return) {
+-            format!("return by value (`-> {shown}`)")
+-        } else {
+-            format!("give a copy a name of its own (`copy = {name}`)")
+-        });
+-        crate::diagnostic_at!(
+-            self.lexer,
+-            pos,
+-            Level::Error,
+-            "`{name}` is {kind} and {what}: {}",
+-            cures.join(", or ")
+-        );
+-        true
+-    }
+-}
+-
+-/// How a link would be made of a binder (`@FR-B-Ref-Source`): the four forms the refusal
+-/// tells apart in its message.
+-pub(crate) enum LinkOf {
+-    /// `l = &p`.
+-    Bind,
+-    /// `set(p)`, where `set` takes `param: &τ`; `param` is empty for a function value's
+-    /// parameter, which has no name.
+-    Arg { callee: String, param: String },
+-    /// `p.reset()`, where `reset` takes `self: &τ`.
+-    Receiver { callee: String },
+-    /// A `-> &τ` exit `{ p }`.
+-    Return,
+-}
+-
+-/// The write that replaces the element at `place` (`Parser::loop_element_place`): by index in
+-/// a vector, through a link by its key in a keyed collection, which keeps the key
+-/// (`@FR-Col-Assign`).  A vector's place is the one spelled with `#index`.
+-fn replace_spelling(place: &str) -> String {
+-    if place.ends_with("#index]") {
+-        format!("{place} = …")
+-    } else {
+-        format!("l = &{place}; l = …")
+-    }
+ }
+diff --git b/src/parser/call_args.rs a/src/parser/call_args.rs
+index 4771dc7408..5f21ead3d9 100644
+--- b/src/parser/call_args.rs
++++ a/src/parser/call_args.rs
+@@ -219,35 +219,6 @@ impl Parser {
+                     continue;
+                 }
+             }
+-            // `@FR-B-Ref-Source` — a binder handed whole to a `&` parameter: no link is made of
+-            // it, as a bind makes none.
+-            if report
+-                && matches!(tp.base(), Type::RefVar(_))
+-                && !self
+-                    .data
+-                    .def(d_nr)
+-                    .attributes
+-                    .get(nr)
+-                    .is_some_and(|a| a.value_const)
+-                && let Value::Var(v) = actual_code.unspan()
+-            {
+-                let param = self.data.attr_name(d_nr, nr).to_string();
+-                let how = if param == "self" {
+-                    crate::parser::binder_assign::LinkOf::Receiver {
+-                        callee: callee_name.clone(),
+-                    }
+-                } else {
+-                    crate::parser::binder_assign::LinkOf::Arg {
+-                        callee: callee_name.clone(),
+-                        param,
+-                    }
+-                };
+-                let at = arg_pos.get(nr).copied().unwrap_or(*self.lexer.pos());
+-                if self.refuse_binder_link(*v, &how, &at) {
+-                    actual.push(actual_code);
+-                    continue;
+-                }
+-            }
+             // @PLN236 value-or-place census: a binder handed to a `&` parameter.
+             if !self.first_pass
+                 && crate::vp_census::on()
+diff --git b/src/parser/collections.rs a/src/parser/collections.rs
+index 142a055c0a..835200111a 100644
+--- b/src/parser/collections.rs
++++ a/src/parser/collections.rs
+@@ -5599,8 +5599,8 @@ use #count instead"
+             {
+                 in_type = inner.base().clone();
+             }
+-            let place = Self::loop_element_place(&src_id, in_spelling.as_deref(), &in_type);
+-            self.vars.set_loop_element_place(place);
++            let cure = self.loop_replace_cure(&src_id, in_spelling.as_deref(), &in_type);
++            self.vars.set_loop_replace_cure(cure);
+             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
+             // @PLN244 step 1 — a `for` with no end of its own: an open range, a program's own
+             // iterator, a generator (the coding standard's census).
+diff --git b/src/parser/control.rs a/src/parser/control.rs
+index f5b65af37a..1553f0db56 100644
+--- b/src/parser/control.rs
++++ a/src/parser/control.rs
+@@ -4001,11 +4001,6 @@ impl Parser {
+                 }
+             }
+             Value::Var(v) if !self.vars.is_argument(*v) => {
+-                // `@FR-B-Ref-Source` — a loop variable or a capture returned whole as a place.
+-                if self.refuse_binder_link(*v, &crate::parser::binder_assign::LinkOf::Return, at) {
+-                    *had_error = true;
+-                    return;
+-                }
+                 // @FR-O-Proxy asks oracle — distinguishes an owned local from a view alias for the place-return check.
+                 let user_owned_local = !self.vars.is_compiler_generated(*v)
+                     && !matches!(self.vars.tp(*v).base(), Type::RefVar(_))
+@@ -4060,19 +4055,6 @@ impl Parser {
+                 }
+             }
+             leaf => {
+-                // `@FR-B-Ref-Source` — a binder returned whole as a place.  A parameter no
+-                // place can root (a scalar, a text) is told below, as a copy in the frame.
+-                if let Value::Var(p) = leaf.unspan()
+-                    && Self::param_can_root_place(self.vars.tp(*p))
+-                    && self.refuse_binder_link(
+-                        *p,
+-                        &crate::parser::binder_assign::LinkOf::Return,
+-                        at,
+-                    )
+-                {
+-                    *had_error = true;
+-                    return;
+-                }
+                 // @PLN236 value-or-place census: a place return of a whole binder.
+                 if !self.first_pass
+                     && crate::vp_census::on()
+@@ -17206,19 +17188,6 @@ impl Parser {
+                     callref_pres.extend(setup);
+                     converted[i] = tail;
+                 }
+-                // `@FR-B-Ref-Source` — a binder handed whole to a function value's `&`
+-                // parameter, as to a named function's (a `&const` one writes nothing).
+-                if matches!(expected.base(), Type::RefVar(_))
+-                    && !param_consts.is(i)
+-                    && let Value::Var(v) = converted[i].unspan()
+-                {
+-                    let here = *self.lexer.pos();
+-                    let how = crate::parser::binder_assign::LinkOf::Arg {
+-                        callee: name.to_string(),
+-                        param: String::new(),
+-                    };
+-                    self.refuse_binder_link(*v, &how, &here);
+-                }
+                 self.convert(&mut converted[i], &types[i], expected);
+             }
+             // loft#2146 — the temps `convert` linked an argument through, set up and stored back.
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index c243d6560f..4e01a8ba5f 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -6512,16 +6512,6 @@ use a separate collection or add after the loop"
+         // reads it to tell a re-point of a `&` link from a write through it.
+         let rhs_link = op == "=" && self.amp_pending;
+         self.assign_rhs_link = rhs_link;
+-        // `@FR-B-Ref-Source` — a local bound as a link (`l = &p`, `l: &T = p`) is not made a
+-        // link of a binder whole.  Asked at the bind and not at the `&`: a `&` feeding a
+-        // reference field (`d.r = &o`, `D { r: &o }`) stores the record, as `d.r = o` does.
+-        if rhs_link
+-            && matches!(to.unspan(), Value::Var(_))
+-            && let Value::Var(v) = code.unspan()
+-        {
+-            let at = rhs_at.unwrap_or(*self.lexer.pos());
+-            self.refuse_binder_link(*v, &crate::parser::binder_assign::LinkOf::Bind, &at);
+-        }
+         if !self.first_pass
+             && op == "="
+             && crate::vp_census::on()
+diff --git b/src/parser/operators.rs a/src/parser/operators.rs
+index ddf88a2d7e..e44a168b46 100644
+--- b/src/parser/operators.rs
++++ a/src/parser/operators.rs
+@@ -8014,27 +8014,6 @@ impl Parser {
+                     }
+                 });
+             }
+-            // `@FR-B-Ref-Source` — a parameter linked whole or handed on to a `&` parameter
+-            // keeps its `&`: dropped, the link or the hand-off is refused.
+-            if !reassigned {
+-                reassigned = !crate::parser::closures::whole_var_links(body, data, var).is_empty();
+-            }
+-            if !reassigned {
+-                body.walk(&mut |node| {
+-                    if let Value::Call(fn_nr, args) = node.unspan() {
+-                        let params = data.def(*fn_nr).attributes();
+-                        for (i, arg) in args.iter().enumerate() {
+-                            if matches!(arg.unspan(), Value::Var(v) if *v == var)
+-                                && params
+-                                    .get(i)
+-                                    .is_some_and(|a| matches!(a.typedef, Type::RefVar(_)))
+-                            {
+-                                reassigned = true;
+-                            }
+-                        }
+-                    }
+-                });
+-            }
+             if reassigned {
+                 continue;
+             }
+diff --git b/src/parser/places.rs a/src/parser/places.rs
+index f5a5db2e4b..c1dcfffd20 100644
+--- b/src/parser/places.rs
++++ a/src/parser/places.rs
+@@ -770,26 +770,7 @@ impl Parser {
+         // write anywhere through `p` counts for each place `p` ever named: the refusal can
+         // only fire less, never on a parameter that is written.
+         let mut link_src: HashMap<u16, Vec<u16>> = HashMap::new();
+-        // `@FR-B-Ref-Source` — a parameter linked WHOLE (`cur = &l`) needs its `&`: without it
+-        // no link is made of it, so the `&` is a use however the link is then used.
+-        let mut linked_whole: HashSet<u16> = HashSet::new();
+         code.walk(&mut |n| {
+-            if let Value::Set(v, rhs) = n.unspan() {
+-                match rhs.unspan() {
+-                    Value::Var(src) if vars.is_amp_container_link(*v) => {
+-                        linked_whole.insert(*src);
+-                    }
+-                    Value::Call(op, args)
+-                        if matches!(self.data.def(*op).name(), "OpCreateStack" | "OpVarRef")
+-                            && matches!(args.first().map(Value::unspan), Some(Value::Var(_))) =>
+-                    {
+-                        if let Some(Value::Var(src)) = args.first().map(Value::unspan) {
+-                            linked_whole.insert(*src);
+-                        }
+-                    }
+-                    _ => {}
+-                }
+-            }
+             if let Some((v, src)) = link_bind(&self.data, n) {
+                 let srcs = link_src.entry(v).or_default();
+                 if !srcs.contains(&src) {
+@@ -893,7 +874,6 @@ impl Parser {
+                 && !a.constant
+                 && !refused_already
+                 && !written.contains(&(a_nr as u16))
+-                && !linked_whole.contains(&(a_nr as u16))
+                 && !lambda_written.contains(&a.name)
+                 && !returned_as_place
+             {
+diff --git b/src/variables/mod.rs a/src/variables/mod.rs
+index 438c6427d1..f29f50c113 100644
+--- b/src/variables/mod.rs
++++ a/src/variables/mod.rs
+@@ -136,11 +136,10 @@ struct Iterator {
+     /// a local the lowering ELIDES, so the operand was measured against a slot that does not
+     /// exist and the compile ended in an arithmetic overflow (loft#1272).
+     state_var: u16,
+-    /// `@FR-I-LoopNoAssign`, `@FR-B-Ref-Source` — the element this loop's variable stands
+-    /// for, spelled as a place of the program's (`units[u#index]`, or by its key
+-    /// `h[u.k]`), which the refusals of `u = …` and of a link to `u` name; `None` where the
+-    /// walk has no element of the program's own (a range, a text, an iterator).
+-    element_place: Option<String>,
++    /// `@FR-I-LoopNoAssign` — the spelling that replaces the element this loop's variable
++    /// stands for (`units[u#index] = …`, or a link by its key), which the refusal of `u = …`
++    /// names; `None` where the walk has no element to replace (a range, a text, an iterator).
++    replace_cure: Option<String>,
+     /// `@FR-I-Item` — the compiler-only `{id}#cur` local that receives `iter_next` so a
+     /// disturbed loop variable can copy out of it without turning an undisturbed loop variable
+     /// into a copy; `u16::MAX` until minted.
+@@ -1752,7 +1751,7 @@ impl Function {
+             source_places: Vec::new(),
+             state_var: u16::MAX,
+             step_var: u16::MAX,
+-            element_place: None,
++            replace_cure: None,
+         });
+         self.current_loop = self.loops.len() as u16 - 1;
+         // loft#2676, `@F100` — the body may run zero times, so a write the loop's code makes
+@@ -2159,21 +2158,21 @@ impl Function {
+         out
+     }
+ 
+-    /// Record the place of the element the current loop's variable stands for
+-    /// (`Iterator::element_place`).  No-op when there is no active loop, matching `set_loop`.
+-    pub(crate) fn set_loop_element_place(&mut self, place: Option<String>) {
++    /// Record the spelling that replaces the element the current loop's variable stands for
++    /// (`Iterator::replace_cure`).  No-op when there is no active loop, matching `set_loop`.
++    pub(crate) fn set_loop_replace_cure(&mut self, cure: Option<String>) {
+         if self.current_loop == u16::MAX || self.current_loop as usize >= self.loops.len() {
+             return;
+         }
+-        self.loops[self.current_loop as usize].element_place = place;
++        self.loops[self.current_loop as usize].replace_cure = cure;
+     }
+ 
+-    /// The place of the element the active loop variable `var_nr` stands for.
+-    pub(crate) fn loop_element_place(&self, var_nr: u16) -> Option<&str> {
++    /// The spelling that replaces the element the active loop variable `var_nr` stands for.
++    pub(crate) fn loop_replace_cure(&self, var_nr: u16) -> Option<&str> {
+         let mut c = self.current_loop;
+         while c != u16::MAX {
+             if self.loops[c as usize].variable == var_nr {
+-                return self.loops[c as usize].element_place.as_deref();
++                return self.loops[c as usize].replace_cure.as_deref();
+             }
+             c = self.loops[c as usize].inside;
+         }

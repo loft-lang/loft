@@ -72,7 +72,7 @@ use sha2::{Digest, Sha256};
 /// without them mints a second placeholder for a `<T>` the stdlib already has.
 ///
 /// 15 — `Variable` carries `user_named` (stride 42 → 43, loft#1834): a warm load without it
-/// reads a user's `_`-prefixed parameter as a compiler temporary, and loses F-ParamRebind.
+/// reads a user's `_`-prefixed parameter as a compiler temporary.
 ///
 /// 16 — `Variable` carries `user_appended` and `copy_bound` (stride 43 → 45, loft#1840): a
 /// warm load without them reads a copy the program appended to as unwritten, and loses its
@@ -95,7 +95,14 @@ use sha2::{Digest, Sha256};
 /// 21 — `TyIterator` carries `keeps` (byte 8, `inner` moved 8 → 16): a warm load read an
 /// iterator's inner type from where its attributes now are, and dropped `#break` from a
 /// signature its callers are compiled against.
-const CACHE_FORMAT_VERSION: u8 = 21;
+///
+/// 22 — `NameNr`, `Attribute` and `Variable` carry whether the compiler made the name (C23-R7:
+/// `made` at byte 12, `name_made` at byte 54, `made` at byte 82, strides unchanged): a warm load
+/// without them read every compiler variable back as the program's, and its label empty.
+///
+/// 23 — `Definition` carries whether the compiler made it (C23-R7, `made` at byte 221):
+/// a warm load without it filed a lambda under the name a program writes.
+const CACHE_FORMAT_VERSION: u8 = 23;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -243,9 +250,24 @@ fn exe_identity_of(release: bool, mtime: &dyn Fn() -> String) -> u64 {
 /// Whether the whole-program startup cache is active for
 /// this run: **on**, for an installed `loft` and a development build alike, unless
 /// `LOFT_NO_CACHE` is set — see [`cache_decision`] for the policy.
+///
+/// The value-or-place census (`LOFT_VP_CENSUS`, the compiler's `vp_census`) turns it off as
+/// well: it reports from the parse, and a warm load replaced by a bundle a census run wrote
+/// would be silent, a count of zero no one could tell from a program with no site.  Read here
+/// by name: a runtime module names no compiler module.
+///
+/// A run that reads or writes file headers (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`,
+/// `LOFT_CHECK_HEADERS`, @PLN249) turns it off too: the headers are inputs of the parse the
+/// key does not hold, and writing or checking them is the parse's own work.
 #[must_use]
 pub fn program_cache_enabled() -> bool {
-    cache_decision(std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty()))
+    cache_decision(
+        std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("LOFT_VP_CENSUS").is_some()
+            || ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
+                .iter()
+                .any(|v| std::env::var_os(v).is_some()),
+    )
 }
 
 /// Whether the user has armed a compiler diagnostic for this run.

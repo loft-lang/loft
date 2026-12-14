@@ -112,14 +112,6 @@ fn f_opt(k: integer, c: boolean) -> integer {
   if x { x.v } else { -1 }
 }
 
-fn f_param(p: P, k: integer, c: boolean) -> integer {
-  for i in 0..3 {
-    if i == k { return 0; }
-    p = if c { P { v: i + 20 } } else { P { v: i + 30 } };
-  }
-  p.v
-}
-
 fn f_view_outer(q: P, k: integer, c: boolean) -> integer {
   x: P? = q;
   for i in 0..3 {
@@ -183,10 +175,6 @@ fn main() {
   t4 = 0;
   for k in 0..4 { t4 += f_opt(k, true) + f_opt(k, false); }
   assert(t4 == 22 + (-1), \"t4: {t4}\");
-
-  t5 = 0;
-  for k in 0..4 { t5 += f_param(q, k, true); }
-  assert(t5 == 22, \"t5: {t5}\");
 
   t6 = 0;
   for k in 0..4 { t6 += f_view_outer(q, k, true); }

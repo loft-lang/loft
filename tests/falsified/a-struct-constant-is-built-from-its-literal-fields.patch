@@ -1,0 +1,13 @@
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -2226,9 +2226,7 @@
+                                 .map(|what| format!("is built from {what}")),
+                         });
+                 }
+-                if let Some(v) = built {
+-                    val = v;
+-                }
++                let _ = built;
+             }
+             // loft#702 — the const store pre-builds a vector ELEMENT from the literal
+             // field writes its initialiser emits, so it can hold only what those writes

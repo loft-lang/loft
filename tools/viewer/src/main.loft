@@ -72,8 +72,9 @@ fn main() {
     println("loft-view: http://127.0.0.1:{port}/  (loopback only)");
     println("  remote:  ssh -N -L {port}:127.0.0.1:{port} <host>   then open the URL locally");
 
+    #endless "the viewer's accept loop: serves until the process is stopped"
     while true {
-        req = srv.next();
+        req = srv#next;
         if req == null { continue; }
         route(req);
     }
@@ -134,6 +135,7 @@ fn route(req: server::Request) {
 
 // ── Page templates ───────────────────────────────────────────
 
+#long "inherited"
 fn page_landing() -> text {
     // ── Branch header (read tools/viewer/state/branch.json) ──
     body = "";
@@ -895,6 +897,7 @@ fn render_md_table_row(file_path: text, line_n: integer) -> text {
 
     out = "<article class=\"row-card\">";
     i = 0;
+    #decreases nc - i
     while i < nc {
         label = "Col " + n_to_text(i + 1);
         if i < nh { label = headers[i] ?? ""; }
@@ -927,6 +930,7 @@ fn parse_md_row(raw: text) -> vector<text> {
     segs = raw.split('|');
     out: vector<text> = [];
     i = 1;
+    #decreases segs.len() - (i + 1)
     while i + 1 < segs.len() {
         cell = segs[i].trim();
         // Strip leading `**@P<id>** — ` if present (a body
@@ -1034,6 +1038,7 @@ fn render_problems_row(line_n: integer) -> text {
 // trims all whitespace — fine for our use case).
 fn trim_str(s: text) -> text { s.trim() }
 
+#long "inherited"
 fn render_definition(tag: text, arr: JsonValue) -> text {
     if arr.kind() != "JArray" { return ""; }
     n = arr.len();
@@ -1052,6 +1057,7 @@ fn render_definition(tag: text, arr: JsonValue) -> text {
         // home dir is keyed on just the leading digits.
         i = 0;
         bare = "";
+        #decreases len(plan_num) - i
         while i < len(plan_num) {
             c = plan_num[i];
             if c >= '0' && c <= '9' { bare += "{c}"; i = i + 1; }
@@ -1578,6 +1584,7 @@ fn render_activity_card(sha: text, esc_sha: text, esc_date: text, esc_msg: text)
     inline = 4;
     out += "<ul class=\"act-files\">";
     j = 0;
+    #decreases n_min(nfiles, inline) - j
     while j < n_min(nfiles, inline) {
         out += render_file_row(fjson.item(j));
         j = j + 1;

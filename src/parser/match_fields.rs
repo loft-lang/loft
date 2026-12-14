@@ -161,7 +161,7 @@ impl Parser {
         stmts.append(sub_binds);
         let mut copied: HashSet<String> = HashSet::new();
         for (name, _) in aliases.iter() {
-            let v_nr = self.vars.var(name);
+            let v_nr = self.vars.var(crate::variables::VarName::written(name));
             if v_nr == u16::MAX {
                 continue;
             }
@@ -1468,7 +1468,7 @@ impl Parser {
         // own.  A rule whose answer is always a store it made (no borrowed return) has the copy
         // free it; one that may answer a record of an argument (`p.nodes[0]`) has its answer
         // released after the copy only where it names none of the arguments' stores — the
-        // witnesses the call's free-protection bracket (`n_protect_store_frees`) protects — since
+        // witnesses the copy compares the answer's store against (`protectable_ref_args`) — since
         // the backends differ on whether a borrowed answer bound to `r` is that record or a copy
         // of it.  Freeing a borrowed answer released the caller's whole store.
         // `LOFT_NO_SUBRULE_OWNED_ANSWER=1` frees every answer through the copy, as before.
@@ -1884,12 +1884,24 @@ impl Parser {
     /// (`scopes::link_reaim`), so the refusal reads the re-bound body.
     pub(crate) fn check_reshape_under_reference(&mut self) {
         let forms = crate::scopes::by_index_forms(&mut self.data, &self.database);
+        crate::timeout::checkpoint_phase("parse/reshape-refusals/element-links");
         crate::scopes::reaim_element_links(&mut self.data, &self.database);
+        crate::timeout::checkpoint_phase("parse/reshape-refusals/withdraw-by-index");
         crate::scopes::withdraw_by_index(&mut self.data, &self.database, &forms);
+        // `@FR-H-View-Drop` — the parse unit is finished, so what every fn field's closure
+        // record holds is known: a struct whose closure adopted a store owns a droppable
+        // (`Data::owns_droppable`), and a copy of one this walk sees is refused.  Asked before
+        // `synth_drop_cascades` settled the fields, such a struct read as owning nothing and
+        // its copy shared the closure's store, freed by both (loft#2879).
+        // `LOFT_NO_SETTLED_REFUSAL=1` asks the unsettled answer again.
+        if !crate::env_once!(std::env::var_os("LOFT_NO_SETTLED_REFUSAL").is_some()) {
+            self.data.fn_fields_settled = self.data.definitions();
+        }
         self.refuse_reshape_under_reference();
     }
 
     fn refuse_reshape_under_reference(&mut self) {
+        crate::timeout::checkpoint_phase("parse/reshape-refusals/growth");
         for r in crate::scopes::reshape_refusals(&self.data, &self.database) {
             let pos = crate::lexer::Position {
                 file: crate::lexer::intern_file(&r.file),
@@ -1898,11 +1910,16 @@ impl Parser {
             };
             diagnostic_at!(self.lexer, &pos, Level::Error, "{}", r.message);
         }
-        // `@FR-H-RefHome` — a stored reference whose holder outlives the record it names.
-        // Asked here for the same reason: a callee's half (which arguments it links) is only
-        // complete once every body is parsed.  A home that can move out to the holder's block
-        // does, before the scope pass scopes it; a body that pass already scoped was judged
-        // when it was fresh.
+        self.refuse_stored_reference_homes();
+    }
+
+    /// `@FR-H-RefHome` — a stored reference whose holder outlives the record it names.  Asked
+    /// once every body is parsed, for the same reason as the reshape refusals: a callee's half
+    /// (which arguments it links) is only complete then.  A home that can move out to the
+    /// holder's block does, before the scope pass scopes it; a body that pass already scoped
+    /// was judged when it was fresh.
+    fn refuse_stored_reference_homes(&mut self) {
+        crate::timeout::checkpoint_phase("parse/reshape-refusals/reference-homes");
         let found = crate::scopes::stored_reference_homes(&self.data, &self.database);
         for r in found.refusals {
             let pos = crate::lexer::Position {

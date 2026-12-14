@@ -83,6 +83,7 @@ struct Holder {
   items: vector<integer>,
 }
 
+#test
 fn test_a_forward_typed_capture_beside_a_boolean_vector() {
   w = Holder { items: [0, 2, 7] };
   assert(marked(w) == 2, "marked: {marked(w)}");

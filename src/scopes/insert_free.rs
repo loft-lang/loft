@@ -52,7 +52,7 @@ pub(super) fn free_copied_text_sources(
         {
             continue;
         }
-        let n = function.name(w);
+        let n = function.label(w);
         if n.starts_with("__work_")
             || (n.starts_with("__ncc_") && function.is_skip_free(w))
             || (!function.is_skip_free(w) && !matches!(function.tp(w), Type::RefVar(_)))
@@ -72,7 +72,7 @@ pub(super) fn any_text_return_buffer(function: &Function, data: &Data, d_nr: u32
         .filter(|a| {
             a.hidden && matches!(&a.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
         })
-        .map(|a| function.var(&a.name))
+        .map(|a| function.var(a.var_name()))
         .find(|&v| v != u16::MAX)
 }
 
@@ -106,7 +106,7 @@ pub(super) fn text_return_buffer_for(
         .filter(|a| {
             a.hidden && matches!(&a.typedef, Type::RefVar(t) if matches!(**t, Type::Text(_)))
         })
-        .map(|a| function.var(&a.name))
+        .map(|a| function.var(a.var_name()))
         .find(|&v| v != u16::MAX && !read.contains(&v))
 }
 

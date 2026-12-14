@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// The control of b01 and b02: with the vector read again after the literal there is no fault.
+// EXPECT: 1/[9,9] [9,9]
+struct HV { r: vector<integer>, w: integer }
+fn main() { v = [1, 2, 3]; h = HV { w: { v = [9, 9]; 1 }, r: v }; println("{h.w}/{h.r} {v}"); }

@@ -8,6 +8,7 @@
 // change, so it asks the arms exactly as the native emitter builds its `match`.
 
 use ir;
+use own;
 use cgen_types;
 use narrow;
 use binds;
@@ -121,7 +122,7 @@ pub fn rust_type(t: ir::TypeT, context: integer) -> text {
 fn visible_attrs(d: ir::Definition, user_args: integer) -> vector<ir::Attribute> {
   out: vector<ir::Attribute> = [];
   for a in d.attributes {
-    if a.hidden || a.name == "__closure" {
+    if a.hidden || own::attr_label(a) == "__closure" {
       continue;
     }
     at = a.typedef[0] ?? ir::TyVoid;
@@ -171,7 +172,7 @@ pub fn dispatch_arms(b: ir::Bundle, fn_type: ir::TypeT, n_args: integer, ok: &bo
     if d.def_type != 1 || d.name.starts_with("Op") || (d.name.starts_with("n_") && d.name.find("@") != null) || placeholder_instance(b, d) {
       continue;
     }
-    has_closure = len(d.attributes) > 0 && d.attributes[len(d.attributes) - 1]!.name == "__closure";
+    has_closure = len(d.attributes) > 0 && own::attr_label(d.attributes[len(d.attributes) - 1]!) == "__closure";
     vis = visible_attrs(d, user);
     if len(vis) != user {
       continue;

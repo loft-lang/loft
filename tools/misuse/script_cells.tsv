@@ -1,0 +1,11 @@
+cell	function	rung	answer	report	why
+ctl_glob_match	glob_match	ok	true	-	the right call
+glob_match_args_swapped	glob_match	5	false	-	pattern and name the wrong way round answer false, as a name that does not match does
+ctl_mkdir	mkdir	ok	Ok	-	the right call
+ctl_write	write	ok	Ok	-	the right call
+ctl_walk	walk_sorted	ok	1	-	the right call: one file
+walk_missing_dir	walk_sorted	5	0	-	no files, which an empty directory answers too
+walk_a_file	walk_sorted	5	0	-	no files, which an empty directory answers too
+ctl_copy_to	copy_to	ok	true	-	the right call
+copy_to_missing_source	copy_to	4	false	-	the result says so
+copy_to_a_directory	copy_to	4	false	-	the result says so

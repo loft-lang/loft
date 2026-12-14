@@ -25,12 +25,9 @@
 //! its frees.  The prep goes, and the target's free that skipped the buffer frees the target.
 //! `LOFT_NO_CTOR_LITERAL=1` keeps every call; `LOFT_TRACE_CTOR_LITERAL=1` names each
 //! rewritten call and each declined constructor.
+use crate::ctor_shape::{Ctor, admit, is_var, literal, mentions, name, runs, scalar_expr};
 use crate::data::{Data, DefType, Deps, Type, Value};
 use std::collections::HashMap;
-
-fn off() -> bool {
-    crate::env_once!(std::env::var("LOFT_NO_CTOR_LITERAL").is_ok_and(|v| v != "0"))
-}
 
 /// `@FR-R-LoopRecord` switched off: no local is kept across a loop's passes, so no site
 /// inside a loop is rewritten.
@@ -43,266 +40,6 @@ fn loop_record_off() -> bool {
 
 fn trace() -> bool {
     crate::env_once!(std::env::var("LOFT_TRACE_CTOR_LITERAL").is_ok_and(|v| v != "0"))
-}
-
-/// What a constructor's body writes, over its own variable numbers.
-struct Ctor {
-    name: String,
-    /// The store type the buffer is minted as.
-    tp: i32,
-    /// The hidden return buffer's variable.
-    buf: u16,
-    /// The parameters in call order (the buffer last).
-    params: Vec<u16>,
-    /// The literal group after the mint, in order: zeros, scalar sets, vector fills.
-    group: Vec<Value>,
-    /// The record holds a vector field: no value record can carry it, so the literal
-    /// replaces a store the call minted anyway.
-    has_vectors: bool,
-}
-
-fn name(data: &Data, d: u32) -> &str {
-    if (d as usize) < data.definitions.len() {
-        data.def(d).name()
-    } else {
-        ""
-    }
-}
-
-fn is_var(v: &Value, x: u16) -> bool {
-    matches!(v.unspan(), Value::Var(w) if *w == x)
-}
-
-fn literal(v: &Value) -> bool {
-    matches!(
-        v.unspan(),
-        Value::Int(_)
-            | Value::Long(_)
-            | Value::Float(_)
-            | Value::Single(_)
-            | Value::Boolean(_)
-            | Value::Null
-    )
-}
-
-/// An operator over variables and literals that neither writes nor reads a store: the
-/// operator families of integer, float and boolean arithmetic, comparison and conversion.
-/// Evaluating one earlier or later, or twice, answers the same.
-fn scalar_expr(data: &Data, v: &Value) -> bool {
-    match v.unspan() {
-        Value::Var(_) => true,
-        Value::Call(op, args) => {
-            const FAMILIES: [&str; 22] = [
-                "OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpConv", "OpEq", "OpNe", "OpLt",
-                "OpLe", "OpGt", "OpGe", "OpAnd", "OpOr", "OpNot", "OpNeg", "OpEor", "OpLand",
-                "OpLor", "OpSLeft", "OpSRight", "OpAbs",
-            ];
-            let n = name(data, *op);
-            FAMILIES.iter().any(|f| n.starts_with(f))
-                && !n.contains("Text")
-                && args.iter().all(|a| scalar_expr(data, a))
-        }
-        Value::Block(b) if b.name == "Inline" => {
-            b.operators
-                .iter()
-                .filter(|o| !matches!(o, Value::Line(_)))
-                .count()
-                == 1
-                && b.operators
-                    .iter()
-                    .filter(|o| !matches!(o, Value::Line(_)))
-                    .all(|o| scalar_expr(data, o))
-        }
-        Value::If(c, t, e) => scalar_expr(data, c) && scalar_expr(data, t) && scalar_expr(data, e),
-        other => literal(other),
-    }
-}
-
-fn mentions(v: &Value, x: u16) -> bool {
-    v.any_node(&mut |n| match n {
-        Value::Var(w) | Value::Set(w, _) => *w == x,
-        _ => false,
-    })
-}
-
-/// The type the constructor's prologue mints its buffer as: `if <present> {} else
-/// OpDatabase(buf, tp)`.
-fn mint_type(data: &Data, prologue: &Value, buf: u16) -> Result<i32, &'static str> {
-    match prologue.unspan() {
-        Value::If(_, _, f) => match f.unspan() {
-            Value::Call(op, a)
-                if name(data, *op) == "OpDatabase" && a.len() == 2 && is_var(&a[0], buf) =>
-            {
-                match a[1].unspan() {
-                    Value::Int(t) => Ok(*t),
-                    _ => Err("a mint of a computed type"),
-                }
-            }
-            _ => Err("a mint other than the buffer's prologue"),
-        },
-        _ => Err("a mint other than the buffer's prologue"),
-    }
-}
-
-/// The literal group's writes: a scalar field from operators over the scalar parameters, a
-/// vector field's zero, a vector parameter appended whole into its field — each vector
-/// parameter exactly once.
-fn check_writes(
-    data: &Data,
-    writes: &[&Value],
-    buf: u16,
-    params: &[u16],
-    fv: &crate::variables::Function,
-) -> Result<(), &'static str> {
-    let scalar_params: Vec<u16> = params
-        .iter()
-        .copied()
-        .filter(|p| !matches!(fv.tp(*p).base(), Type::Vector(_, _)))
-        .collect();
-    let mut vec_uses: HashMap<u16, usize> = HashMap::new();
-    for w in writes {
-        let Value::Call(op, a) = w.unspan() else {
-            return Err("a statement in the literal that is not a write");
-        };
-        let n = name(data, *op);
-        if n == "OpAppendVector" {
-            // `OpAppendVector(OpGetField(buf, off, vtp), p, 0)` — a vector parameter, whole.
-            let field_ok = matches!(a.first().map(Value::unspan), Some(Value::Call(g, ga))
-                if name(data, *g) == "OpGetField" && ga.len() == 3 && is_var(&ga[0], buf)
-                    && matches!(ga[1].unspan(), Value::Int(_)) && matches!(ga[2].unspan(), Value::Int(_)));
-            let Some(Value::Var(p)) = a.get(1).map(Value::unspan) else {
-                return Err("a vector field filled from something other than a parameter");
-            };
-            if !field_ok
-                || !params.contains(p)
-                || !matches!(a.get(2).map(Value::unspan), Some(Value::Int(0)))
-            {
-                return Err("a vector field filled from something other than a parameter");
-            }
-            *vec_uses.entry(*p).or_insert(0) += 1;
-            continue;
-        }
-        if !n.starts_with("OpSet") || n.contains("Text") || a.len() != 3 || !is_var(&a[0], buf) {
-            return Err("a write of a kind the literal does not hold");
-        }
-        if !matches!(a[1].unspan(), Value::Int(_)) {
-            return Err("a write at a computed offset");
-        }
-        let val = &a[2];
-        if !scalar_expr(data, val) {
-            return Err("a field computed by more than operators");
-        }
-        let mut bad = false;
-        val.any_node(&mut |x| {
-            if let Value::Var(v) = x
-                && !scalar_params.contains(v)
-            {
-                bad = true;
-            }
-            false
-        });
-        if bad {
-            return Err("a field that reads something other than a scalar parameter");
-        }
-    }
-    // Every vector parameter is used exactly once, by its fill; the unused locals stay unused.
-    for p in params {
-        if matches!(fv.tp(*p).base(), Type::Vector(_, _)) && vec_uses.get(p).copied() != Some(1) {
-            return Err("a vector parameter read other than once, whole");
-        }
-    }
-    Ok(())
-}
-
-/// The constructor a call of `d` is replaced by, or why not.
-fn admit(data: &Data, d: u32) -> Result<Ctor, &'static str> {
-    let def = data.def(d);
-    if def.def_type != DefType::Function {
-        return Err("not a function");
-    }
-    let Value::Block(body) = def.code() else {
-        return Err("no loft body");
-    };
-    let Some(bi) = crate::opt::attrs::ret_buffer_attr(def) else {
-        return Err("no record result");
-    };
-    if bi + 1 != def.attributes.len() {
-        return Err("the return buffer is not the last parameter");
-    }
-    let fv = &def.variables;
-    let mut params = Vec::new();
-    for a in &def.attributes {
-        let v = fv.var(&a.name);
-        if v == u16::MAX || !fv.is_argument(v) || fv.is_captured(v) {
-            return Err("a parameter without its variable");
-        }
-        params.push(v);
-    }
-    let buf = params[bi];
-    // The body: unused locals declared null, then `return <object>` or the object itself.
-    let ops: Vec<&Value> = body
-        .operators
-        .iter()
-        .filter(|o| !matches!(o.unspan(), Value::Line(_)))
-        .collect();
-    let Some((last, init)) = ops.split_last() else {
-        return Err("an empty body");
-    };
-    let mut unused = Vec::new();
-    for s in init {
-        let Value::Set(v, rhs) = s.unspan() else {
-            return Err("a statement before the literal");
-        };
-        if !matches!(rhs.unspan(), Value::Null) {
-            return Err("a statement before the literal");
-        }
-        unused.push(*v);
-    }
-    let object = match last.unspan() {
-        Value::Return(e) => e.unspan(),
-        e => e,
-    };
-    let Value::Block(obj) = object else {
-        return Err("a result other than a record literal");
-    };
-    let group: Vec<&Value> = obj
-        .operators
-        .iter()
-        .filter(|o| !matches!(o.unspan(), Value::Line(_)))
-        .collect();
-    let Some((tail, init)) = group.split_last() else {
-        return Err("an empty literal");
-    };
-    if !is_var(tail, buf) {
-        return Err("a literal that does not answer its buffer");
-    }
-    let Some((prologue, writes)) = init.split_first() else {
-        return Err("no mint");
-    };
-    let tp = mint_type(data, prologue, buf)?;
-    check_writes(data, writes, buf, &params[..bi], fv)?;
-    if unused
-        .iter()
-        .any(|u| writes.iter().any(|w| mentions(w, *u)))
-    {
-        return Err("a local the literal reads");
-    }
-    let has_vectors = match def.returned.peel_link() {
-        Type::Reference(r, _) => data
-            .def(*r)
-            .attributes
-            .iter()
-            .any(|a| matches!(a.typedef.base(), Type::Vector(_, _))),
-        _ => false,
-    };
-    Ok(Ctor {
-        has_vectors,
-        name: def.name().to_string(),
-        tp,
-        buf,
-        params,
-        group: writes.iter().map(|w| (*w).clone()).collect(),
-    })
 }
 
 /// The pushes of a vector-literal argument, retargeted at `field`: `OpPreAllocVector` and
@@ -386,7 +123,7 @@ fn literal_pushes(
                     _ if n.starts_with("OpPush")
                         && a.len() == 2
                         && is_var(&a[0], *view)
-                        && scalar_expr(data, &a[1])
+                        && scalar_expr(data, &a[1], false)
                         && !mentions(&a[1], *view) =>
                     {
                         out.push(Value::Call(*op, vec![field.clone(), a[1].clone()]));
@@ -571,7 +308,7 @@ fn expand(
             Value::Block(b) if b.name == "Vector" => {
                 literal_args.insert(*p, a.clone());
             }
-            _ if scalar_expr(data, a) || literal(a) => {
+            _ if scalar_expr(data, a, false) || literal(a) => {
                 map.insert(*p, a.unspan().clone());
             }
             _ => return Err("an argument other than operators, a vector literal or a variable"),
@@ -710,7 +447,7 @@ fn admitted_sites(
 
 /// `@FR-R-CtorLiteral` over the whole program; answers the number of calls rewritten.
 pub fn rewrite_program(data: &mut Data, stores: &crate::database::Stores) -> usize {
-    if off() || data.open_world || data.observes_entries {
+    if !runs(data) {
         return 0;
     }
     let mut ctors: HashMap<u32, Ctor> = HashMap::new();
@@ -718,7 +455,7 @@ pub fn rewrite_program(data: &mut Data, stores: &crate::database::Stores) -> usi
         if data.def(d).def_type != DefType::Function || !data.def(d).name().starts_with("n_") {
             continue;
         }
-        match admit(data, d) {
+        match admit(data, d, false) {
             Ok(c) => {
                 ctors.insert(d, c);
             }

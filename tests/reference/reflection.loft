@@ -7,6 +7,7 @@
 struct Row { id: integer, name: text }
 struct Person { id: integer, name: text }
 
+#test
 fn test_type_of_names_the_type_and_its_fields() {
   row = Row { id: 1, name: "a" };
   t = type_of(row);
@@ -18,6 +19,7 @@ fn test_type_of_names_the_type_and_its_fields() {
   assert(fields == " id: integer @0 name: text @8", "each field with its type and offset");
 }
 
+#test
 fn test_type_of_a_keyed_collection_names_its_keys() {
   people: hash<Person[id]> = [];
   keys = "";
@@ -29,6 +31,7 @@ fn test_type_of_a_keyed_collection_names_its_keys() {
   assert(t.collection == KeyedHash and keys == "key id @0", "a hash, keyed on id");
 }
 
+#test
 fn test_field_value_reads_by_position() {
   row = Row { id: 1, name: "a" };
   out = "";
@@ -46,6 +49,7 @@ fn test_field_value_reads_by_position() {
   assert(out == "id=1;name=a;", "each field read back through its position");
 }
 
+#test
 fn test_fields_walks_values_with_their_kinds() {
   m = Row { id: 1, name: "a" };
   out = "";

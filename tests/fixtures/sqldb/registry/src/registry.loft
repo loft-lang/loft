@@ -393,7 +393,7 @@ pub fn close(self: AnyRows) {
   }
 }
 
-fn OpDrop(self: AnyRows) { self.close(); }
+operator drop(self: AnyRows) { self.close(); }
 
 // Built INTO a typed local rather than returned out of the match, and the shape
 // is load-bearing twice over.

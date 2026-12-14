@@ -1,0 +1,24 @@
+// @FR-Cap-Deny: a restricted function's every route to a gated host function is refused at
+// load — a direct call (the suite's case), a helper, an operator on a type, a generator, a
+// format hole that calls `operator to_text`.  Each line below that is admitted is a route
+// the gate does not see.
+capability vault
+
+fn peek(x: integer) -> integer vault#read { x + 100 }
+
+fn helper(x: integer) -> integer { peek(x) }
+struct V { n: integer }
+operator plus(self: V, o: V) -> V { V { n: peek(self.n + o.n) } }
+operator to_text(self: V) -> text { "v{peek(self.n)}" }
+fn gen(n: integer) -> iterator<integer> { for i in 0..n { yield peek(i); } }
+
+fn via_direct() -> integer { peek(1) }
+fn via_helper() -> integer { helper(1) }
+fn via_operator() -> integer { (V { n: 1 } + V { n: 2 }).n }
+fn via_generator() -> integer { s = 0; for x in gen(2) { s += x; } s }
+fn via_format() -> text { "{V { n: 3 }}" }
+
+fn main() {
+  println("{via_direct()} {via_helper()} {via_operator()} {via_generator()} {via_format()}");
+}
+// EXPECT: error: sandboxed code rejected — 5 admission violation(s)

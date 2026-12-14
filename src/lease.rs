@@ -262,7 +262,7 @@ impl<'a> Frame<'a> {
         }
         // A buffer the compiler named is its own; a local promoted onto the return buffer keeps
         // the author's name, and the author's reads of it follow the move like any local's.
-        let promoted = self.buffers.contains(&var) && !self.func.name(var).starts_with("__");
+        let promoted = self.buffers.contains(&var) && !self.func.label(var).starts_with("__");
         if self.buffers.contains(&var) && !promoted {
             return;
         }
@@ -569,7 +569,7 @@ impl<'a> Frame<'a> {
 
     /// A vector's own backing store, which the compiler names `__vdb_N`.
     fn is_vector_backing(&self, var: u16) -> bool {
-        self.func.is_compiler_generated(var) && self.func.name(var).starts_with("__vdb_")
+        self.func.is_compiler_generated(var) && self.func.label(var).starts_with("__vdb_")
     }
 
     fn member_owner(&self, root: u16) -> Refusal {
@@ -602,12 +602,12 @@ impl<'a> Frame<'a> {
     /// (`v = OpGetField(__vdb_1, …)`) is the local's storage, not a container it views.
     fn member_container(&self, var: u16) -> Option<u16> {
         self.assigned(var).into_iter().find_map(|leaf| match leaf {
-            Leaf::Member(root) if root != var && !self.func.name(root).starts_with("__vdb") => {
+            Leaf::Member(root) if root != var && !self.func.label(root).starts_with("__vdb") => {
                 Some(root)
             }
             Leaf::Var(v) if self.func.is_compiler_generated(v) && !self.func.is_argument(v) => {
                 let (root, through_member) = self.resolve_view(v);
-                (through_member && root != var && !self.func.name(root).starts_with("__vdb"))
+                (through_member && root != var && !self.func.label(root).starts_with("__vdb"))
                     .then_some(root)
             }
             _ => None,
@@ -855,6 +855,16 @@ impl Pass<'_> {
             self.found = after.map_or(AtSite::Dead, AtSite::Live);
         }
         if self.is_scaffold(node) {
+            // A scaffold reads nothing, so the liveness at a site inside it is the liveness
+            // after it.  Left unvisited, such a site (a guarded release in an exit sequence)
+            // read as unreached, which a caller takes as "read": the C writer then took a
+            // deferred copy there that nothing released.  `LOFT_NO_SCAFFOLD_SITE=1` leaves it
+            // unreached.
+            if !crate::env_once!(std::env::var_os("LOFT_NO_SCAFFOLD_SITE").is_some())
+                && node.any_node(&mut |n| std::ptr::eq(n, self.target))
+            {
+                self.found = after.map_or(AtSite::Dead, AtSite::Live);
+            }
             return after;
         }
         match node {
@@ -952,7 +962,7 @@ impl Pass<'_> {
                     || (*op == self.ops.database && self.names_prefix(args.first(), "__disp_"))
             }
             Value::Set(w, rhs) => {
-                let name = self.func.name(*w);
+                let name = self.func.label(*w);
                 name.starts_with("__hoff_")
                     || name.starts_with("__disp_")
                     || matches!(rhs.unspan(), Value::Call(op, _) if *op == self.ops.null_ref_sentinel)
@@ -1015,7 +1025,7 @@ impl Pass<'_> {
                 })
             }
             Value::Call(op, _) => *op == self.ops.conv_bool_from_ref,
-            Value::Var(w) => self.func.name(*w).starts_with("__hoff_"),
+            Value::Var(w) => self.func.label(*w).starts_with("__hoff_"),
             _ => false,
         }
     }
@@ -1038,7 +1048,7 @@ impl Pass<'_> {
     }
 
     fn names_prefix(&self, arg: Option<&Value>, prefix: &str) -> bool {
-        matches!(arg.map(Value::unspan), Some(Value::Var(v)) if self.func.name(*v).starts_with(prefix))
+        matches!(arg.map(Value::unspan), Some(Value::Var(v)) if self.func.label(*v).starts_with(prefix))
     }
 }
 
@@ -1051,21 +1061,16 @@ pub fn copy_observed(data: &Data, t: &Type) -> bool {
     data.type_owns_droppable_anywhere(t) || copy_reach(data, t).leases
 }
 
-/// A type's own `OpCopy` hook, or `u32::MAX` — resolved the way [`Data::drop_hook_nr`] resolves
-/// `OpDrop`: through the type's own source first, so a library's private hook is found for its
-/// own type.
+/// A type's own `OpCopy` hook, or `u32::MAX` — resolved as [`Data::drop_hook_nr`] resolves
+/// `OpDrop`, by [`Data::type_hook`]: the type's own source first, so a library's private hook
+/// is found for its own type, and never a hook of another type that has the same name.
 #[must_use]
 pub fn copy_hook_nr(data: &Data, type_def: u32) -> u32 {
     if type_def == u32::MAX || type_def as usize >= data.definitions() as usize {
         return u32::MAX;
     }
-    let def = data.def(type_def);
-    let key = Data::mangle_method(def.name(), "OpCopy");
-    let nr = data.source_nr(def.source, &key);
-    if nr != u32::MAX {
-        return nr;
-    }
-    data.def_nr(&key)
+    let key = Data::mangle_method(data.def(type_def).name(), Data::COPY_KEY);
+    data.type_hook(type_def, &key)
 }
 
 /// What a copy of a value of type `t` meets inside it, at any depth.

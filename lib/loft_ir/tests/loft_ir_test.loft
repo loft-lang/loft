@@ -6,6 +6,7 @@
 use ir;
 use narrow;
 
+#test
 fn test_ir_schema_and_narrow_slots() {
   assert(ir::RUN_IMAGE_FORMAT > 0, "run image format exported");
   sp = ir::IntegerSpec { min: 0, max: 255, not_null: true, forced_size: 0 };

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 7).
+// A compound write with the program's operator, whose answer has another key: a local takes the
+// answer; the keyed place is found under neither key afterwards, and nothing is said.
+// TODAY: az 3 | under a: null null | under az: null null
+struct Unit { name: text, hp: integer }
+struct World { units: hash<Unit[name]> }
+operator plus(self: Unit, o: Unit) -> Unit { Unit { name: self.name + o.name, hp: self.hp + o.hp } }
+fn main() {
+  u = Unit { name: "a", hp: 1 }; u += Unit { name: "z", hp: 2 };
+  w = World { units: [Unit { name: "a", hp: 1 }] };
+  w.units["a"] += Unit { name: "z", hp: 2 };
+  a = w.units["a"]; az = w.units["az"];
+  println("{u.name} {u.hp} | under a: {a.name} {a.hp} | under az: {az.name} {az.hp}");
+}

@@ -8,6 +8,7 @@
 // declined loop keeps the vector.
 
 use ir;
+use own;
 use loop_shape;
 use opt_names;
 use opt_non_sentinel;
@@ -76,7 +77,7 @@ pub fn split_call(b: ir::Bundle, d: ir::Definition, call: ir::Node, separator: &
     return -1;
   }
   buf = loop_shape::var_of(loop_shape::unspan(args[2]));
-  if buf < 0 || buf >= len(d.variables.variables) || !d.variables.variables[buf]!.name.starts_with("__ref") {
+  if buf < 0 || buf >= len(d.variables.variables) || !own::label_of(d.variables.variables[buf]!).starts_with("__ref") {
     return -1;
   }
   separator = code;

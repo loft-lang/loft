@@ -69,7 +69,61 @@ pub(crate) struct RenderState {
     /// `OVR_MARK` for the caller to fill with the override's text.  Empty for a DATA render.
     display: Vec<(u16, u32)>,
     overridden: Vec<(DbRef, u32)>,
+    /// `@FR-F-Render-Child` — how many nested [`ShowDb::write`] calls are open, the most a
+    /// [`Stores::render_top`] attempt allows on the stack it runs on (0: no bound), and
+    /// whether the attempt went past it.
+    depth: u32,
+    limit: u32,
+    too_deep: bool,
 }
+
+impl RenderState {
+    /// Start a render attempt that stops descending past `limit` nested writes.
+    fn begin_attempt(&mut self, limit: u32) {
+        self.tail = None;
+        self.closers.clear();
+        self.refs = None;
+        self.overridden.clear();
+        self.depth = 0;
+        self.limit = limit;
+        self.too_deep = false;
+    }
+
+    /// One nested write deeper, unless the attempt's bound is reached.
+    fn enter(&mut self) -> bool {
+        if self.limit > 0 && self.depth >= self.limit {
+            self.too_deep = true;
+            return false;
+        }
+        self.depth += 1;
+        true
+    }
+
+    /// End a render attempt: did it go deeper than its stack allowed?
+    fn end_attempt(&mut self) -> bool {
+        self.depth = 0;
+        self.limit = 0;
+        std::mem::take(&mut self.too_deep)
+    }
+}
+
+/// `@FR-F-Render-Child` — the nested writes a render makes on the stack it was called on before
+/// it starts again on a stack sized to the data: an ordinary thread's stack, a `par` worker's
+/// included, carries this many with room to spare.
+const RENDER_DEPTH_HERE: u32 = 512;
+/// The stack one nested write of a render takes, with margin.
+const RENDER_FRAME: usize = 4 * 1024;
+
+/// A top-level render handed to the thread [`Stores::render_top`] sizes for deep data.
+#[derive(Clone, Copy)]
+struct RenderOn<'a, 'b> {
+    stores: &'a Stores,
+    top: &'b ShowDb<'a>,
+}
+
+// SAFETY: the thread that holds a `RenderOn` is scoped, and the thread that made it waits in
+// `join` for that thread's whole life, so the stores are used by one thread at a time.
+unsafe impl Send for RenderOn<'_, '_> {}
 
 /// The marker an overridden value leaves until its `operator to_text` has answered (`@C177`).
 const OVR_MARK_OPEN: &str = "\u{1}\u{2}O";
@@ -181,6 +235,58 @@ impl Stores {
     /// pointer, and the targets the value does not reach appended under `$refs`.  A nested call
     /// (a render inside a render) and a value that reaches no reference render as before.
     pub fn render_top(&self, s: &mut String, top: &ShowDb) {
+        // `@FR-F-Render-Child` — the walk goes one call deeper per nested record that is not
+        // a record's last field, so a tree as deep as an untrusted document can make would
+        // exhaust the stack.  The render runs here bounded to [`RENDER_DEPTH_HERE`] nested
+        // writes; data deeper than that renders again on a thread whose stack is sized to it,
+        // growing until it fits — as [`Stores::read_text`] reads a deep document.  A render
+        // inside a render runs under the outer one's bound.
+        if self.rendering(|r| r.depth > 0 || r.refs.is_some() || r.tail.is_some()) {
+            self.render_top_here(s, top);
+            return;
+        }
+        let start = s.len();
+        self.rendering(|r| r.begin_attempt(RENDER_DEPTH_HERE));
+        self.render_top_here(s, top);
+        if !self.rendering(RenderState::end_attempt) {
+            return;
+        }
+        let mut levels = RENDER_DEPTH_HERE.saturating_mul(16);
+        loop {
+            s.truncate(start);
+            self.rendering(|r| r.begin_attempt(levels));
+            let stack = (levels as usize).saturating_mul(RENDER_FRAME).max(16 << 20);
+            let on = RenderOn { stores: self, top };
+            let text = std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .name("loft-deep-render".to_string())
+                    .stack_size(stack)
+                    .spawn_scoped(scope, move || {
+                        let on = on;
+                        let mut t = String::new();
+                        on.stores.render_top_here(&mut t, on.top);
+                        t
+                    })
+                    .ok()
+                    .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            });
+            let Some(text) = text else {
+                // No thread could be given that stack: render here, unbounded.
+                self.rendering(|r| r.begin_attempt(0));
+                self.render_top_here(s, top);
+                self.rendering(RenderState::end_attempt);
+                return;
+            };
+            s.push_str(&text);
+            if !self.rendering(RenderState::end_attempt) || levels == u32::MAX {
+                return;
+            }
+            levels = levels.saturating_mul(4);
+        }
+    }
+
+    /// [`Self::render_top`] on the current thread's stack.
+    fn render_top_here(&self, s: &mut String, top: &ShowDb) {
         let nested = self.rendering(|r| r.refs.is_some());
         if nested || !self.reaches_reference(top.known_type, &mut Vec::new()) {
             top.write(s, 0);
@@ -1687,6 +1793,15 @@ impl ShowDb<'_> {
     When the database is not correct.
     */
     pub fn write(&self, s: &mut String, indent: u16) {
+        if !self.stores.rendering(RenderState::enter) {
+            return;
+        }
+        self.write_chain(s, indent);
+        self.stores.rendering(|r| r.depth -= 1);
+    }
+
+    /// [`Self::write`] once the nesting bound allowed it.
+    fn write_chain(&self, s: &mut String, indent: u16) {
         // `@FR-L-OutOfLine` — a chain of out-of-line children is rendered as a LOOP: the last
         // field's child is left in `RENDER_TAIL` by the frame that met it, and the closing
         // text of every frame it leaves waits in `RENDER_CLOSERS` until the chain ends.

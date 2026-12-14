@@ -72,7 +72,7 @@ pub(crate) fn rewrite(data: &Data, d_nr: u32, code: &mut Value) {
     let def = data.def(d_nr);
     let retbuf = def
         .hidden_return_buffer_attr()
-        .map(|i| def.variables().var(&def.attributes()[i].name));
+        .map(|i| def.variables().var(def.attributes()[i].var_name()));
     let names = |ns: &[&str]| ns.iter().map(|n| data.def_nr(n)).collect::<Vec<_>>();
     let cx = Cx {
         data,

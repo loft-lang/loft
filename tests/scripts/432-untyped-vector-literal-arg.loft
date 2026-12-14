@@ -45,6 +45,7 @@ fn take(self: Holder, v: vector<u8>) -> integer {
 }
 
 // Positional free-function argument — the reported shape, across narrow widths.
+#test
 fn test_p432_positional_narrow_widths() {
   assert(s_u8([11, 222, 33]) == 11222033, "u8 arg = {s_u8([11, 222, 33])} (want 11222033)");
   assert(s_u16([11, 222, 33]) == 11222033, "u16 arg = {s_u16([11, 222, 33])} (want 11222033)");
@@ -53,12 +54,14 @@ fn test_p432_positional_narrow_widths() {
 }
 
 // Method-call argument (receiver is attribute 0; the explicit arg is attribute 1).
+#test
 fn test_p432_method_arg() {
   h: Holder = Holder { tag: 1 };
   assert(h.take([11, 222, 33]) == 11222033, "method arg = {h.take([11, 222, 33])} (want 11222033)");
 }
 
 // Named argument — name maps to the parameter, which seeds the width.
+#test
 fn test_p432_named_arg() {
   assert(
     named_sink(label: 7, v: [11, 222, 33]) == 11222033,
@@ -68,6 +71,7 @@ fn test_p432_named_arg() {
 
 // Nested `vector<vector<u8>>`: the outer hint seeds the outer literal, the inner
 // element type threads through `var_tp.content()` to each inner literal.
+#test
 fn test_p432_nested_vector_arg() {
   assert(
     nested([[1, 222, 3], [4, 5, 66]]) == 222066,
@@ -79,6 +83,7 @@ fn test_p432_nested_vector_arg() {
 // element is an abstract type variable, not a concrete narrow integer.  Seeding it
 // regressed this to a "cannot store integer elements in a vector<T>" compile error
 // (the over-wide first cut of the fix).  The seed predicate excludes it.
+#test
 fn test_p432_generic_vector_arg_unaffected() {
   assert(min_of([3, 1, 2]) == 1, "min_of inline = {min_of([3, 1, 2])} (want 1)");
   assert(max_of([3, 1, 2]) == 3, "max_of inline = {max_of([3, 1, 2])} (want 3)");

@@ -9,6 +9,7 @@ use enumlib::make as mk;
 
 fn pick(s: St) -> text { match s { Yay => "y", Boo => "b", Pending => "p" } }
 
+#test
 fn test_phase3_aliases() {
   // library-qualified alias.
   a = el::make();

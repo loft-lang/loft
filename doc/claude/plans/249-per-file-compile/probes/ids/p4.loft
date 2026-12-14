@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a file in a cycle with a parsed file is parsed too: `m` uses `n`, which the
+// `n`/`p` cycle parses.  Prints `6`.
+use n;
+
+fn main() {
+  println("{n::n_depth(6)}");
+}

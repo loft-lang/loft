@@ -13,11 +13,12 @@
 // 562-file-read-missing-null.loft — the suite runs with the repo root as cwd.
 
 // @STD-011 — read a text file line-by-line; CRLF and LF are normalised alike
+#test
 fn test_lines_normalises_crlf() {
-  delete("std011_lines.txt");
+  _ = delete("std011_lines.txt");
   // A Windows file (CRLF) and a Unix file (LF) must read identically: lines()
   // strips the trailing '\r' so downstream code never sees the line-ending.
-  { f = file("std011_lines.txt"); f.write("alpha\r\nbeta\ngamma"); }
+  { f = file("std011_lines.txt"); _ = f.write("alpha\r\nbeta\ngamma"); }
   ls = file("std011_lines.txt").lines();
   assert(len(ls) == 3, "three lines regardless of the ending mix");
   assert(ls[0] == "alpha", "CRLF line has no trailing carriage return");
@@ -27,6 +28,7 @@ fn test_lines_normalises_crlf() {
 }
 
 // @STD-012 — a filesystem mutation answers a CLASSIFIABLE result, not a bool
+#test
 fn test_fileresult_classifies_a_mutation() {
   // delete / move / mkdir return a FileResult, not a boolean: ok() is the quick
   // yes/no, but the specific variant lets a caller tell WHY it failed.
@@ -34,7 +36,7 @@ fn test_fileresult_classifies_a_mutation() {
   assert(!missing.ok(), "deleting an absent file is not ok()");
   assert(missing == FileResult.NotFound, "and the reason is NotFound, not a bare false");
   // A present file deletes cleanly → FileResult.Ok.
-  { g = file("std012_present.txt"); g.write("x"); }
+  { g = file("std012_present.txt"); _ = g.write("x"); }
   present = delete("std012_present.txt");
   assert(present.ok(), "deleting a present file is ok()");
   assert(present == FileResult.Ok, "the Ok variant, matchable like any other");

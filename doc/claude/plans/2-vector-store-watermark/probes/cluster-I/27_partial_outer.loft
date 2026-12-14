@@ -3,4 +3,5 @@ fn f(n: integer) -> integer {
   if n > 0 { v = [1,2,3]; }
   v[0]
 }
+#test
 fn test_p27() { assert(f(5) == 1 && f(-1) == 0, "partial outer (escape)"); }

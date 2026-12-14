@@ -12,4 +12,5 @@ struct Bad {
   next: Bad,
 }
 
+#test
 fn test_unreachable() { }

@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// The sign binds tighter than `**` (LOFT_OPERATORS.md): `-2 ** 2` is 4.
+// EXPECT: 4 -4 4
+fn main() { x = 2; println("{-2 ** 2} {-(2 ** 2)} {-x ** 2}"); }

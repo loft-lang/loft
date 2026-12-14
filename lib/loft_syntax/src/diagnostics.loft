@@ -244,3 +244,62 @@ pub fn compact_lines_outside(d: Diagnostics, excluded_file: text) -> vector<text
   }
   out
 }
+
+// `diagnostics::levenshtein`: the edit distance between two names, counted in characters.
+pub fn levenshtein(a: text, b: text) -> integer {
+  ac: vector<character> = [for c in a { c }];
+  bc: vector<character> = [for c in b { c }];
+  prev: vector<integer> = [for j in 0..len(bc) + 1 { j }];
+  curr: vector<integer> = [for _j in 0..len(bc) + 1 { 0 }];
+  for ca in ac {
+    curr[0] = ca#index + 1;
+    for cb in bc {
+      j = cb#index;
+      cost = if ca == cb { 0 } else { 1 };
+      best = (prev[j] ?? 0) + cost;
+      up = (prev[j + 1] ?? 0) + 1;
+      left = (curr[j] ?? 0) + 1;
+      if up < best {
+        best = up;
+      }
+      if left < best {
+        best = left;
+      }
+      curr[j + 1] = best;
+    }
+    for k in 0..len(curr) {
+      prev[k] = curr[k] ?? 0;
+    }
+  }
+  prev[len(bc)] ?? 0
+}
+
+// The number of characters in `name`.
+pub fn char_count(name: text) -> integer {
+  chars = 0;
+  for _c in name {
+    chars += 1;
+  }
+  chars
+}
+
+// `diagnostics::suggest_similar_capped`: `suggest_similar`, but a name of three characters
+// or fewer never suggests.
+pub fn suggest_similar_capped(name: text, candidates: vector<text>) -> text {
+  if char_count(name) <= 3 { "" } else { suggest_similar(name, candidates) }
+}
+
+// `diagnostics::suggest_similar`: the first candidate nearest to `name` within two edits, ""
+// for none.
+pub fn suggest_similar(name: text, candidates: vector<text>) -> text {
+  best = "";
+  best_d = 3;
+  for c in candidates {
+    d = levenshtein(name, c);
+    if d > 0 && d < best_d {
+      best = c;
+      best_d = d;
+    }
+  }
+  best
+}

@@ -288,12 +288,13 @@ fn build(data: &mut Data, callee: u32, shape: &Shape, name: &str) -> (u32, u16, 
     code.renumber_frame_var(p, el);
     vars.renumber_frame_in_types(p, el);
     let index = format!("__ix_{orig}");
-    vars.rename_binding(p, &index);
-    vars.rename_binding(el, &orig);
+    vars.rename_binding(p, crate::variables::VarName::made(&index));
+    vars.rename_binding(el, crate::variables::VarName::new(&orig, vars.name_kind(p)));
     vars.set_type(p, I32.clone());
     vars.set_amp_link(el);
     let a = &mut def.attributes[j];
     a.name.clone_from(&index);
+    a.name_made = true;
     a.typedef = I32.clone();
     def.attr_names.remove(&orig);
     def.attr_names.insert(index, j);
@@ -342,7 +343,7 @@ fn decide(
         _ => return None,
     };
     let why = if through
-        && (data.def(target).name.starts_with("n___lambda_")
+        && (data.def(target).label().starts_with("n___lambda_")
             || data.def(target).closure_record() != u32::MAX)
     {
         Err("a function value holding a lambda")
@@ -377,12 +378,20 @@ fn decide(
 /// @PLN236 C13 step 2 — give each call that hands a callee an element of a container the
 /// callee grows that callee's by-index form, closed under the calls the forms make.  Runs on
 /// the parser's bodies before the re-aim (@C191) and the refusal read them.
+/// Compute the lazy summaries before the first rewrite, so they describe the bodies as the pass
+/// found them, as eager ones would.
+fn settle_summaries(data: &Data) {
+    crate::parser::settle_param_writes(data);
+    crate::use_analysis::settle_written_params(data);
+}
+
 pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Stores) -> Vec<Made> {
     if !enabled() {
         return Vec::new();
     }
-    let _param_writes = crate::parser::param_writes_summary(data);
-    let _written_params = crate::use_analysis::written_params_summary(data);
+    // Lazy, settled before the first rewrite: a program with nothing to rewrite skips them.
+    let _param_writes = crate::parser::param_writes_summary_lazy(data);
+    let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     let mut queue: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
@@ -402,7 +411,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     while at < queue.len() {
         let caller = queue[at];
         at += 1;
-        crate::timeout::checkpoint_def("parse/reshape-refusals", data, caller);
+        crate::data::checkpoint_def("parse/reshape-refusals/by-index", data, caller);
         let mut hazards: Vec<GrowthHazard> = Vec::new();
         def_reshape_hazards(
             data,
@@ -441,6 +450,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
         if decided.is_empty() {
             continue;
         }
+        settle_summaries(data);
         let mut to: HashMap<*const Value, (u32, Vec<Value>)> = HashMap::new();
         for (node, callee, shape, new_args) in decided {
             let key = (

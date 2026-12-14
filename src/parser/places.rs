@@ -13,7 +13,8 @@ use super::{
 
 impl Parser {
     // Determine if there need to be special enum functions that call enum_value variants.
-    pub fn create_var(&mut self, name: &str, var_type: &Type) -> u16 {
+    #[track_caller]
+    pub fn create_var(&mut self, name: crate::variables::VarName, var_type: &Type) -> u16 {
         if self.context == u32::MAX {
             return u16::MAX;
         }
@@ -45,6 +46,7 @@ impl Parser {
         if self.context == u32::MAX {
             return u16::MAX;
         }
+        let name = self.vars.loop_name(name);
         self.vars.loop_variable(name, var_type, &mut self.lexer)
     }
 
@@ -468,7 +470,7 @@ impl Parser {
             // every fused for-par site with output the user can't
             // act on.  Names starting with `_` are unique-counter
             // generated; user-typed bindings never start with `_`.
-            if var_name.starts_with('_') {
+            if self.vars.label(v).starts_with('_') {
                 continue;
             }
             if streaming == 0 && other == 0 {
@@ -768,7 +770,26 @@ impl Parser {
         // write anywhere through `p` counts for each place `p` ever named: the refusal can
         // only fire less, never on a parameter that is written.
         let mut link_src: HashMap<u16, Vec<u16>> = HashMap::new();
+        // `@FR-B-Ref-Source` — a parameter linked WHOLE (`cur = &l`) needs its `&`: without it
+        // no link is made of it, so the `&` is a use however the link is then used.
+        let mut linked_whole: HashSet<u16> = HashSet::new();
         code.walk(&mut |n| {
+            if let Value::Set(v, rhs) = n.unspan() {
+                match rhs.unspan() {
+                    Value::Var(src) if vars.is_amp_container_link(*v) => {
+                        linked_whole.insert(*src);
+                    }
+                    Value::Call(op, args)
+                        if matches!(self.data.def(*op).name(), "OpCreateStack" | "OpVarRef")
+                            && matches!(args.first().map(Value::unspan), Some(Value::Var(_))) =>
+                    {
+                        if let Some(Value::Var(src)) = args.first().map(Value::unspan) {
+                            linked_whole.insert(*src);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if let Some((v, src)) = link_bind(&self.data, n) {
                 let srcs = link_src.entry(v).or_default();
                 if !srcs.contains(&src) {
@@ -825,7 +846,7 @@ impl Parser {
         // p += 1; }; }` reported both "Cannot modify const parameter 'p' from a closure" and
         // "'p' is const but is never modified".
         for name in self.data.def(self.context).scalars_to_box() {
-            let v = self.vars.var(name);
+            let v = self.vars.var(crate::variables::VarName::written(name));
             if v != u16::MAX {
                 written.insert(v);
             }
@@ -843,10 +864,36 @@ impl Parser {
             let returned_as_place = self.data.def(self.context).returned_ref
                 && (self.data.def(self.context).returned_ref_param == a_nr as u16
                     || self.data.def_type(self.context) == crate::data::DefType::Generic);
+            // @PLN244 step 1 — a record or collection parameter never written, handed to no
+            // writing callee (the interprocedural facts are in `written`) and returned as no
+            // place, without `const` (the coding standard's census).
+            if !self.first_pass
+                && !self.default
+                && crate::cs_census::on()
+                && !a.constant
+                && !refused_already
+                && !a.name.starts_with("__")
+                && matches!(
+                    a.typedef.base(),
+                    Type::Reference(..)
+                        | Type::Vector(..)
+                        | Type::Hash(..)
+                        | Type::Sorted(..)
+                        | Type::Index(..)
+                )
+                && !written.contains(&(a_nr as u16))
+                && !lambda_written.contains(&a.name)
+                && !returned_as_place
+            {
+                let line = self.data.def(self.context).position.line;
+                let detail = format!("{}: {}", a.name, self.data.type_name_str(&a.typedef));
+                crate::cs_census::note(&mut self.data, "no-const", self.context, line, detail);
+            }
             if matches!(a.typedef, Type::RefVar(_))
                 && !a.constant
                 && !refused_already
                 && !written.contains(&(a_nr as u16))
+                && !linked_whole.contains(&(a_nr as u16))
                 && !lambda_written.contains(&a.name)
                 && !returned_as_place
             {
@@ -860,6 +907,12 @@ impl Parser {
                     a.ref_pos
                 };
                 self.lexer.to(src);
+                // @PLN236 value-or-place census: a `&` the body only reads.
+                if crate::vp_census::on() {
+                    let at = *self.lexer.pos();
+                    let tp = a.typedef.source_name(&self.data);
+                    self.vp_report_named("amp-same:read", &a.name, &at, &tp);
+                }
                 // T1.6: a `&` TUPLE parameter — downgrade to warning (DIAGNOSTICS.md
                 // `needless-reference-parameter`); other RefVar types are an error (the & serves
                 // no purpose and misleads).  Both spellings `(T-Ref-Rep)` gives a `&(…)`: the

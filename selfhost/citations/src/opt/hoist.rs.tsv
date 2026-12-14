@@ -1,0 +1,7 @@
+uncarried	38
+port	lib/loft_opt/src/opt_hoist.loft
+port	lib/loft_opt/src/opt_inputs.loft
+port	lib/loft_opt/src/opt_push.loft
+port	lib/loft_opt/src/opt_view.loft
+port	selfhost/src/ir_elem_pairs.loft
+port	selfhost/src/ir_hoist.loft

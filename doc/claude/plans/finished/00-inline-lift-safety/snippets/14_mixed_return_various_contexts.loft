@@ -16,6 +16,7 @@ fn first_or_empty(c: Container, idx: integer) -> Inner {
   Inner { n: 0 }
 }
 
+#test
 fn test_variant_14_condition() {
   h = Holder {
     c: Container { items: [Inner { n: 1 }] },
@@ -26,6 +27,7 @@ fn test_variant_14_condition() {
   }
 }
 
+#test
 fn test_variant_14_return() {
   h = Holder {
     c: Container { items: [Inner { n: 3 }] },
@@ -37,6 +39,7 @@ fn test_variant_14_return() {
   assert(h.sentinel == 42, "return: sentinel; got {h.sentinel}");
 }
 
+#test
 fn test_variant_14_assign() {
   h = Holder {
     c: Container { items: [Inner { n: 5 }] },

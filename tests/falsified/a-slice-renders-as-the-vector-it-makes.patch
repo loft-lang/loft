@@ -1,0 +1,63 @@
+diff --git b/src/parser/collections.rs a/src/parser/collections.rs
+index 6040da70d6..54e0aab6fb 100644
+--- b/src/parser/collections.rs
++++ a/src/parser/collections.rs
+@@ -4074,29 +4074,6 @@ use #count instead"
+             Type::Optional(inner) => *inner,
+             other => other,
+         };
+-        // `@FR-Slice-Value`, `@FR-F-Render` — a slice is the fresh vector a bind would make of
+-        // it, so it renders as that vector wherever it is written: `"{t[1..]}"` reads as
+-        // `a = t[1..]; "{a}"` does, its text elements quoted and a width or `:j` spec applied
+-        // to the whole.  Walked as a cursor it rendered each element bare and padded each one.
+-        // The materialisation is the one every vector-typed position uses
+-        // (`iterator_as_vector`); any other iterator — a format loop `"{for x in v { x }}"`
+-        // among them — keeps its own rendering.
+-        let slice_vec;
+-        let (tp, format) = if let Type::Iterator(elm, ..) = &tp
+-            && Self::vector_slice_marked(format)
+-        {
+-            let want = Type::Vector(elm.clone(), crate::data::Deps::none());
+-            let mut code = format.clone();
+-            match self.iterator_as_vector(&mut code, &tp, &want) {
+-                Some(vt) => {
+-                    slice_vec = code;
+-                    (vt, &slice_vec)
+-                }
+-                None => (tp, format),
+-            }
+-        } else {
+-            (tp, format)
+-        };
+         self.sandbox_read_whole(&tp, format);
+         // `@FR-F-Render` — a tuple has no rendering, and that answer holds wherever the walk
+         // REACHES one.  The refusal below is the `_` arm of the match on this type, so it
+diff --git b/src/parser/convert.rs a/src/parser/convert.rs
+index da29595ab1..9035afac0c 100644
+--- b/src/parser/convert.rs
++++ a/src/parser/convert.rs
+@@ -311,24 +311,6 @@ impl Parser {
+         }
+     }
+ 
+-    /// Is every VALUE position of `code` a VECTOR SLICE, recognised by the step block its
+-    /// builder names (`"Vector Index"`, `parse_vector_index` and a match's rest capture)?
+-    /// [`Parser::slice_shaped`] answers the node shape, and a format hole's loop
+-    /// (`"{for x in v { x }}"`) has that shape too: its step is an `"Iter For"` block, which
+-    /// the format renders element by element (`(F-Render)`, the format loop), never as a
+-    /// materialised vector.  Any leaf another builder made answers no, so its own rendering
+-    /// stays.
+-    pub(crate) fn vector_slice_marked(code: &Value) -> bool {
+-        match code.unspan() {
+-            Value::Iter(_, _, n, _) => {
+-                matches!(n.as_ref(), Value::Block(bl) if bl.name == "Vector Index")
+-            }
+-            Value::If(_, a, b) => Self::vector_slice_marked(a) && Self::vector_slice_marked(b),
+-            Value::Block(bl) => bl.operators.last().is_some_and(Self::vector_slice_marked),
+-            _ => false,
+-        }
+-    }
+-
+     /// Materialise each slice leaf of `code` (see [`Parser::slice_shaped`]) into a hidden
+     /// local read in its place, and retype the blocks and `if`s on the way as the vector.
+     ///

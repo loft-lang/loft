@@ -1,0 +1,17 @@
+diff --git a/src/opt/buffer_guards.rs b/src/opt/buffer_guards.rs
+index 7e6d660e02..fda56dea51 100644
+--- a/src/opt/buffer_guards.rs
++++ b/src/opt/buffer_guards.rs
+@@ -653,11 +653,7 @@ fn answer_slots(code: &Value, bindings: &[Binding], data: &Data, guarded: u32) -
+             continue;
+         }
+         let mine: Vec<&Binding> = bindings.iter().filter(|o| o.v == bd.v).collect();
+-        if mine.iter().any(|o| o.b != bd.b || !o.live)
+-            || mine
+-                .iter()
+-                .any(|o| live_buffer_verdict(data, o.f, &mut Vec::new(), true).is_err())
+-        {
++        if mine.iter().any(|o| o.b != bd.b || !o.live) {
+             continue;
+         }
+         let (v, b) = (bd.v, bd.b);

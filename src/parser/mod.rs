@@ -83,6 +83,22 @@ pub(crate) enum Sign {
     Unknown,
 }
 
+/// `@FR-F-Ends` — a `for` over a collection whose body hands the collection to a call, kept
+/// until every body exists so the callee's growth can be read (`Parser::decide_loop_walks`).
+struct LoopWalk {
+    /// The function the loop is in, for the census.
+    d_nr: u32,
+    /// The loop's keyword, where either warning points.
+    at: crate::lexer::Position,
+    /// The walked collection's place and element depth (`scopes::walk_place`).
+    place: (u16, u32),
+    depth: u8,
+    /// The body as pass 2 built it, before any promotion renumbers a call's arguments.
+    body: Value,
+    /// The loop carries `#ends`, `#bound` or `#endless`.
+    marked: bool,
+}
+
 /// loft#1040 — what a deferred `par` needs that substitution cannot supply: names and
 /// slot numbers, which a monomorph shares with its template because its variable table is
 /// a COPY of the template's.  The types are deliberately absent — they are re-read from
@@ -325,6 +341,10 @@ pub(crate) struct RangeCursorSpec {
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
+    /// @PLN249 B4 — the directory a library's header is placed from instead of parsing the
+    /// library (`Parser::place_from_header`); set only for a parse that runs nothing, since a
+    /// placed library has no bodies.
+    pub headers_dir: Option<String>,
     /// loft#1621 — the last `limit(…)` refused one of its bounds.  The declaration then
     /// recovers as plain `integer`, and a `size(…)` checked against that recovery would name
     /// a missing `limit(…)` over a line that wrote one — so the size check stands down and the
@@ -471,6 +491,13 @@ pub struct Parser {
     /// `(T-Destr)` over places — the value the next `parse_assign_op` stores, read off the
     /// pattern's temp, in place of a right-hand side it would otherwise parse itself.
     pub(crate) preset_rhs: Option<(Value, Type)>,
+    /// `@FR-B-Copy` — the next `parse_object_update` stages its named fields: each
+    /// value is bound to a temporary before any field is written (`Parser::parse_object_update`).
+    pub(crate) update_staged_next: bool,
+    /// `@FR-B-Copy` — the PLACE (`v[i]`, `h.u`) the next `parse_object_update` is assigned to,
+    /// when the update is that assignment's whole value: an update whose base is the same
+    /// place is written into it (`Parser::parse_object_update`).  Taken at the update's entry.
+    pub(crate) update_place: Option<Value>,
     /// The variable whose `x: const T = …` declaration is being parsed: its own initialising
     /// bind sets the value and is not a write `const` forbids (`@FR-Const-ConstructExempt`).
     /// `u16::MAX` outside one.
@@ -674,10 +701,6 @@ pub struct Parser {
     /// `slot = slot.next` it is: the refusal of that spelling and the `walk-or-write` warning
     /// stand aside, since the word says the removal is meant.
     pub(crate) unlink_word: bool,
-    /// The deps of the value the assignment being parsed stores, once its type is final: what
-    /// a lowering that moves the value into a temporary hands that temporary, so the temporary
-    /// owns or views what the value does (`rebind_local_heap_param`).  `None` until then.
-    pub(crate) assign_value_deps: Option<Vec<u16>>,
     /// `@FR-B-Ref-Lvalue` — `x = &E!`: the halt the `!` stands for, kept by `handle_present`
     /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
     /// check and reads `x` present for the rest of the block.  Cleared per statement.
@@ -691,6 +714,10 @@ pub struct Parser {
     /// position of the statement whose left-hand side CREATED the variable, and both passes
     /// read it back to tell a first binding from a rebinding.
     pub(crate) first_bind_at: HashMap<(u32, u16), (u32, u32)>,
+    /// `@FR-H-Move` — per pass, function and local: the stores an EARLIER bind left the local
+    /// viewing that it does not own (`Parser::bind_moves_owned_join`).  A moved bind keeps them,
+    /// so a local that is a view on one bind is never read as the owner of every bind.
+    pub(crate) earlier_views: HashMap<(bool, u32, u16), Vec<u16>>,
     /// `@FR-B-Copy` — the struct literals that are UPDATES (`S { f: e, ..base }`), as
     /// `(function, line, column)` of the literal's `{`: pass 1 meets the `..` after reading the
     /// fields as a fresh record's and records it; pass 2 reads it back and takes the update
@@ -829,6 +856,10 @@ pub struct Parser {
     /// holds its old value while the loop runs — see
     /// [`Parser::comprehension_reads_target`].
     pub(crate) assign_target: u16,
+    /// `@FR-L-CapOwn` (loft#2884) — the fn-field write being parsed REPLACES the closure the
+    /// field held (an assignment, `h.f = …`), so the displaced record is released; a struct
+    /// literal's initialising write displaces nothing.
+    pub(crate) fn_field_displaces: bool,
     /// Whether [`Parser::assign_target`] is being REPLACED (`=`) rather than appended to.
     /// Meaningless while `assign_target` is `u16::MAX`.
     pub(crate) assign_replaces: bool,
@@ -839,16 +870,6 @@ pub struct Parser {
     /// `create_vector`, the field clear — as that site's insertion point, so the detach lands
     /// after the snapshot.  Reset per assignment beside [`Parser::assign_target`].
     pub(crate) build_snapshot_len: usize,
-    /// The user-visible heap PARAMETER whose whole-binding reassignment already carried its
-    /// own `(F-ParamRebind)` lowering; `u16::MAX` otherwise.  Read and cleared by
-    /// [`Parser::parse_assign_op`], which supplies that lowering for every OTHER right-hand
-    /// side (loft#1290).
-    ///
-    /// A struct LITERAL builds IN PLACE, so its detach-and-mint has to sit inside
-    /// `parse_object` between the construction's own ops; every other spelling produces a
-    /// finished value the statement can be wrapped around.  Two sites, one rule, and this
-    /// says which of them ran.
-    pub(crate) rebind_lowered: u16,
     /// @PLN86 step 0.1 — true while parsing the BODY of a sandboxed def.  Gates
     /// the parser nesting guard so it never touches trusted code (zero cost
     /// there); set per-def in `parse_function`, cleared at its end.
@@ -960,6 +981,12 @@ pub struct Parser {
     /// package the author did not write.  Keeping the path is what lets the clash be
     /// reported as a clash, naming both files.
     use_paths: std::collections::HashMap<String, String>,
+    /// @PLN249 — the files placed from their headers (canonical paths): a file placed must
+    /// use placed files only (`place_file`).
+    placed_files: std::collections::HashSet<String>,
+    /// The source the first pass gave each file it loaded (canonical path): the second pass
+    /// loads the file at the same number (`use_add_file`).
+    file_sources: std::collections::HashMap<String, u16>,
     /// loft#968 — packages already reported as resolved-but-undeclared, so one `use`
     /// speaks once.  Deliberately NOT carried by [`Self::seed_from`]: it is a parse-time
     /// side map driving a diagnostic the base parse has already emitted.  Gated with its
@@ -974,6 +1001,12 @@ pub struct Parser {
     /// must resolve the same file, and re-deciding gives them two chances not to.
     #[cfg(feature = "registry")]
     auto_installed: std::collections::HashMap<String, Option<String>>,
+    /// Per published library (`name@version`), the versions its declared ranges resolve to
+    /// together (`install::declared_set`), or `None` where they did not: every `use` inside
+    /// the library lands on that one set (@C166, loft#2866).
+    #[cfg(feature = "registry")]
+    declared_sets:
+        std::collections::HashMap<String, Option<std::collections::BTreeMap<String, String>>>,
     /// Packages already told about in the "this pin has fallen behind" notice (@PLN143
     /// arc E), for the same reason `undeclared_reported` exists: both parse passes walk
     /// the resolution path, and one pin reported twice reads as two.
@@ -1110,6 +1143,9 @@ pub struct Parser {
     /// `@FR-R-WorkBuffer` — every definition given a work-buffer parameter, kept across
     /// `after_pass2` runs so a caller built later (a rebuilt specialisation) is patched too.
     pub(crate) work_buffer_promoted: crate::fxhash::FxHashSet<u32>,
+    /// Phase B is handing out work buffers: `add_defaults` fills a callee's trailing
+    /// work-buffer slots only then.
+    pub(crate) filling_work_buffers: bool,
     /// `@FR-R-WorkBuffer`'s per-frame pool (loft#1697): while callers are patched, the
     /// work-buffer argument a call needs is `(caller, element type, k)` — the k-th of that
     /// element type within ONE call — and every call site of the frame shares it.  Calls in a
@@ -1201,6 +1237,10 @@ pub struct Parser {
     /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
     /// each one of a type on a size cycle its head-node record before pass 1's layout.
     head_marks: Vec<(u32, u16)>,
+    /// `@C183` — the marks of `head_marks` that hand the local to a `&` parameter: a callee
+    /// may re-point and write it, so such a local takes its head node whether or not a link
+    /// of its own steps.
+    head_handed: Vec<(u32, u16)>,
     /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
     /// annotation of a declaration (`head: L? = …`) recognises its name through it.
     head_cell_last: Option<(u16, Value)>,
@@ -1229,6 +1269,10 @@ pub struct Parser {
     /// item)`: the type pass 1 could not give them, read back at its end
     /// (`Parser::late_local_type`).
     late_local_sources: Vec<(u32, u16, String)>,
+    /// `@FR-F-Order` — pass 1's first write of a link, `link = &src`, where `src` has no type
+    /// yet (an item declared below): the link is typed at the end of pass 1
+    /// (`Parser::settle_late_links`).
+    late_link_binds: Vec<(u32, u16, u16)>,
     /// `(F-Order)` — pass 2's links whose last `&` bind named a DENSE head-node local, `(function,
     /// link) → local`: a `null` written whole through one is refused as pass 1 refuses it when
     /// it typed the link `&τ` (`Parser::refuse_null_into_dense_head`).
@@ -1256,6 +1300,10 @@ pub struct Parser {
     pub(crate) late_lambda_returns: Vec<(u32, String, bool)>,
     /// The scratch buffer `parse_call` builds a callee's definition name in on pass 1.
     call_def_name: String,
+    /// `@FR-F-Std` (C23-R6) — the next `call` is of a name the PROGRAM wrote (`parse_call`
+    /// sets it), not one the compiler lowers to: only such a name is held to the standard
+    /// library's `pub` items.  `call` takes it on entry, so a call it builds itself is clear.
+    written_call: bool,
     /// loft#945 — every short `|x|` lambda whose return type is to be read off its own
     /// BODY, because nothing else names it: no `-> τ` (the short form forbids one) and no
     /// return in the hint that placed it (`map`'s callback, whose `U` is free).
@@ -1447,6 +1495,10 @@ pub struct Parser {
     /// when the block is its iterable and walks the items without the vector.
     pub(crate) literal_walk: Option<(Value, Vec<Value>, Type)>,
     pub(crate) last_range_till: Option<Value>,
+    /// The source `parse_in_range` read last: `None` when it was no range, `Some(true)` for
+    /// `a..` before a loop's body, which counts on until the body leaves, `Some(false)` for any
+    /// other range.  Read by the coding standard's census only.
+    pub(crate) last_range_open: Option<bool>,
     /// The default arms of the `??`s built last, each with the type it SYNTHESISED before it
     /// was brought to the coalesce's type.  A store whose value is a `??` checks its default
     /// against the slot (`range_guard_inside_discharge`), and a `u8` field read lowers to an
@@ -1484,6 +1536,9 @@ pub struct Parser {
     /// With the loop ordinal the ended binding was made in, which decides whether loft#1145's
     /// per-loop split owns the bind instead.
     pub(crate) bind_after_end: Option<(u16, Option<u16>)>,
+    /// The slot the last `_ =` target made (`Parser::parse_assign` wraps that bind as the
+    /// statement discard it is).
+    pub(crate) discard_slot: Option<u16>,
     /// The variable the assignment being finished binds after its name's block ended, for
     /// `note_late_call_join`.
     pub(crate) late_join_ended: Option<u16>,
@@ -1524,6 +1579,24 @@ pub struct Parser {
     /// The use region consumed a `pub` that opens a definition rather than a `pub use`;
     /// the definitions loop takes it.  Cleared when the lexer switches files.
     pub_taken: bool,
+    /// C23-R10 — the definition being parsed was marked `#test`; `parse_function` takes it.
+    test_mark: bool,
+    /// @PLN244 — the deviation markers above the definition being parsed, and where the
+    /// first stood; `parse_function` takes them, and one left over is refused.
+    routine_marks: Vec<crate::data::RoutineMark>,
+    routine_marks_at: Option<crate::lexer::Position>,
+    /// @PLN244 — a marker read at a statement's start, which the `for` or `while` after it
+    /// takes (`expression_inner`).
+    pending_loop_mark: Option<crate::data::LoopMarkKind>,
+    /// `@FR-F-Ends` — collection walks whose body hands the walked collection to a call: whether
+    /// the callee adds to it is known only once every body exists (`Parser::decide_loop_walks`).
+    loop_walks: Vec<LoopWalk>,
+    /// `@FR-F-Bound` — the per-round check of a `#bound` loop (`Parser::loop_bound_check`),
+    /// which the loop takes before its header and puts at the start of its body.
+    pub(crate) loop_round: Option<Value>,
+    /// The position of the `for` or `while` keyword `parse_for` or `parse_while` was entered
+    /// after: where the loop's marker is kept and its diagnostics point.
+    pub(crate) loop_keyword_pos: Option<crate::lexer::Position>,
     /// every (for_source, lib_source, ImportSpec) pair that
     /// `apply_pending_imports` applied during this parse pass.  Retained so
     /// that `resolve_deferred_unknowns` can re-apply them with overwrite
@@ -1703,6 +1776,10 @@ pub struct Parser {
     /// the first point that has the ENCLOSING variable table back and can ask whether the
     /// captured name is a parameter (loft#1281).
     pub(crate) rebound_captures: std::collections::HashMap<u32, Vec<String>>,
+    /// @PLN236 value-or-place census: `(lambda, name, is "=", where)` for each `=` / `⊕=` on a
+    /// captured name, judged at the lambda's exit (`vp_closure_census`).  Empty unless
+    /// `LOFT_VP_CENSUS` is on.
+    pub(crate) vp_capture_assigns: Vec<(u32, String, bool, Position)>,
     /// Accumulates captured variable names and types during lambda body parsing.
     /// Reset at the start of each lambda; read after parsing to synthesize the closure record.
     pub(crate) captured_names: Vec<(String, Type)>,
@@ -1726,6 +1803,17 @@ pub struct Parser {
     /// different type ([`Parser::unite_field_closure_records`]).  Read through
     /// [`Parser::capture_attr`].
     pub(crate) capture_alias: std::collections::HashMap<(u32, String), String>,
+    /// loft#2886, `@FR-L-CapOwn` — the function each capturing lambda is written in (its
+    /// FRAME: the body that builds its closure record), recorded on pass 1.
+    pub(crate) lambda_frames: std::collections::HashMap<u32, u32>,
+    /// loft#2886 — `(union record, slot)` → the frame whose lambdas fill that slot.  A slot of a
+    /// fn field's union record belongs to ONE frame ([`Parser::merge_closure_attrs`]).
+    pub(crate) union_slot_frames: std::collections::HashMap<(u32, String), u32>,
+    /// `@FR-L-CapScalar` — definition → the value-struct captures written in it: by its own
+    /// body when it is a lambda, or by a lambda nested in it that captures the name through it
+    /// ([`Parser::note_value_capture_writes`]).  A value struct the closure does not write is
+    /// stored inline in its record ([`Parser::capture_storage`]).
+    pub(crate) value_capture_writes: std::collections::HashMap<u32, Vec<String>>,
     /// Variable number of the __closure parameter inside a lambda body (second pass).
     /// `u16::MAX` when not inside a capturing lambda.
     pub(crate) closure_param: u16,
@@ -1799,6 +1887,13 @@ pub struct Parser {
     // outer variable numbers captured by the most recently parsed lambda.
     // Consumed by try_fn_ref_call to mark them as read at call-injection time.
     pub(crate) last_closure_captured_vars: Vec<u16>,
+    /// `@FR-L-CapTuple` — per (pass, function, closure record local): the outer locals the
+    /// closure captured, so a tuple literal can tell two members that share one.
+    pub(crate) closure_captures: std::collections::HashMap<(bool, u32, u16), Vec<u16>>,
+    /// `@FR-L-CapFields` — per (function, host local): each closure field written and the shared
+    /// locals its closures captured, so a second field over one of them is refused.
+    pub(crate) field_closure_captures:
+        std::collections::HashMap<(u32, u16), Vec<(usize, Vec<u16>)>>,
     /// loft#1676 — per (function, local): how many closure builds captured it, and how many of
     /// those were yielded and took a copy (`yield_owned_closure`).  Equal counts mean the local
     /// is the generator's own again.
@@ -1878,6 +1973,11 @@ pub struct Parser {
     pub(crate) assign_target_discounted: u16,
     /// Whether the route lowering that `=` already took its target's mention back from `uses`.
     pub(crate) assign_target_taken: bool,
+    /// `@FR-Op-Compound` (VP-Q1, ruling QR): the parameters a body writes with `⊕=`, keyed
+    /// (function, attribute index) to the operator spelled, marked on the first pass so a call
+    /// met before its callee's body still knows them.  A variant-typed place handed to such a
+    /// struct-enum parameter is refused at the call (`refuse_variant_for_compound_param`).
+    pub(crate) compound_place_params: std::collections::HashMap<(u32, usize), String>,
     /// The value of the last `=` parsed was spelled with a `&` (`rhs_link` in
     /// `parse_assign_op_inner`).  At a `&` record link, no `&` means the write goes THROUGH
     /// the link (`@FR-B-Ref-Write`), so the lints count it as a read of the binding.
@@ -2261,11 +2361,11 @@ pub(crate) mod fit;
 pub(super) mod objects;
 pub(super) mod operators;
 mod result_buffer;
-pub(crate) use closures::param_writes_summary;
 use closures::{
     callee_param_writes, collect_param_reassigns, collect_param_rebinds_owned, collect_vars_in,
     emit_fn_ref_field_write, lambda_mutated_captures, merge_dependencies,
 };
+pub(crate) use closures::{param_writes_summary, param_writes_summary_lazy, settle_param_writes};
 use imports::{ImportSpec, PendingImport};
 use packages::{file_exists, registry_fn_hint, script_dir};
 
@@ -2286,7 +2386,10 @@ mod call_args;
 mod calls;
 mod closure_flow;
 mod closures;
+pub(crate) use closures::FN_FIELD_REPLACE;
+mod binder_assign;
 mod compare;
+mod compound_place;
 mod condition_facts;
 mod contract;
 mod convert;
@@ -2314,6 +2417,7 @@ mod passes;
 mod place_values;
 mod places;
 mod sandbox;
+mod ship_assertions;
 mod state_trace;
 mod store_check;
 pub(super) mod store_else;
@@ -2322,6 +2426,7 @@ mod suggest;
 mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
+mod vp_census;
 mod walk_follow;
 mod walk_holder;
 pub(crate) mod walk_position;
@@ -2419,6 +2524,7 @@ impl Parser {
         let data = Data::new();
         Parser {
             todo_files: Vec::new(),
+            headers_dir: None,
             track_sources: false,
             parsed_sources: Vec::new(),
             store_handoffs: Vec::new(),
@@ -2447,6 +2553,8 @@ impl Parser {
             rebuild_watch_hit: false,
             in_tuple_lhs: false,
             preset_rhs: None,
+            update_staged_next: false,
+            update_place: None,
             declaring_const: u16::MAX,
             in_const_decl: false,
             sandbox: crate::sandbox::SandboxConfig::default(),
@@ -2495,10 +2603,10 @@ impl Parser {
             pending_param_positions: Vec::new(),
             amp_pending: false,
             unlink_word: false,
-            assign_value_deps: None,
             amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),
+            earlier_views: HashMap::new(),
             update_literals: HashSet::new(),
             effect_free_rhs: HashSet::new(),
             demote_literals: HashMap::new(),
@@ -2523,9 +2631,9 @@ impl Parser {
             eq_rhs_at: None,
             eq_amp_left: None,
             assign_target: u16::MAX,
+            fn_field_displaces: false,
             assign_replaces: false,
             build_snapshot_len: 0,
-            rebind_lowered: u16::MAX,
             in_sandbox: false,
             parse_depth: 0,
             depth_overflowed: false,
@@ -2544,6 +2652,7 @@ impl Parser {
             ambiguity_reported: std::collections::HashSet::new(),
             force_tret: crate::fxhash::FxHashSet::default(),
             work_buffer_promoted: crate::fxhash::FxHashSet::default(),
+            filling_work_buffers: false,
             work_buffer_pool: None,
             work_buffer_pool_kept: std::collections::HashMap::new(),
             store_text_args: false,
@@ -2562,6 +2671,7 @@ impl Parser {
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
             head_marks: Vec::new(),
+            head_handed: Vec::new(),
             head_cell_last: None,
             head_cell_narrowed: Vec::new(),
             head_links: Vec::new(),
@@ -2569,6 +2679,7 @@ impl Parser {
             unresolved_binds: Vec::new(),
             last_forward_value: None,
             late_local_sources: Vec::new(),
+            late_link_binds: Vec::new(),
             dense_head_link: HashMap::new(),
             head_copied: Vec::new(),
             head_refused: Vec::new(),
@@ -2577,6 +2688,7 @@ impl Parser {
             pending_reduce_fwd_init: None,
             late_lambda_returns: Vec::new(),
             call_def_name: String::new(),
+            written_call: false,
             infer_ret_defs: std::collections::HashSet::new(),
             adopted_ret_defs: std::collections::HashSet::new(),
             ref_linked_tuple_locals: std::collections::HashSet::new(),
@@ -2619,6 +2731,7 @@ impl Parser {
             last_range_from: None,
             literal_walk: None,
             last_range_till: None,
+            last_range_open: None,
             coalesce_defaults: Vec::new(),
             block_path: Vec::new(),
             pending_loop_binders: Vec::new(),
@@ -2628,6 +2741,7 @@ impl Parser {
             bound_in_block: std::collections::HashMap::new(),
             block_rebinds: Vec::new(),
             bind_after_end: None,
+            discard_slot: None,
             late_join_ended: None,
             match_cursor: None,
             match_cursor_farthest: None,
@@ -2653,10 +2767,14 @@ impl Parser {
             auto_use_scan_cache: std::collections::HashMap::new(),
             pkg_dep_cache: std::collections::HashMap::new(),
             use_paths: std::collections::HashMap::new(),
+            placed_files: std::collections::HashSet::new(),
+            file_sources: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             undeclared_reported: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
             auto_installed: std::collections::HashMap::new(),
+            #[cfg(feature = "registry")]
+            declared_sets: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             pin_behind_reported: std::collections::HashSet::new(),
             governed: false,
@@ -2684,6 +2802,13 @@ impl Parser {
             pending_imports: Vec::new(),
             use_public: false,
             pub_taken: false,
+            test_mark: false,
+            routine_marks: Vec::new(),
+            routine_marks_at: None,
+            pending_loop_mark: None,
+            loop_walks: Vec::new(),
+            loop_round: None,
+            loop_keyword_pos: None,
             applied_imports: Vec::new(),
             width_decided: std::collections::BTreeSet::new(),
             machine_types: false,
@@ -2712,10 +2837,14 @@ impl Parser {
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
             rebound_captures: std::collections::HashMap::new(),
+            vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             closure_shared_vectors: std::collections::HashMap::new(),
             capture_alias: std::collections::HashMap::new(),
+            lambda_frames: std::collections::HashMap::new(),
+            union_slot_frames: std::collections::HashMap::new(),
+            value_capture_writes: std::collections::HashMap::new(),
             fn_lambdas: std::collections::HashMap::new(),
             closure_param: u16::MAX,
             cur_type_vars: Vec::new(),
@@ -2735,6 +2864,8 @@ impl Parser {
             last_closure_work_var: u16::MAX,
             last_closure_alloc: None,
             last_closure_captured_vars: vec![],
+            closure_captures: std::collections::HashMap::new(),
+            field_closure_captures: std::collections::HashMap::new(),
             closure_capture_builds: std::collections::HashMap::new(),
             capture_records: std::collections::HashMap::new(),
             yield_copied_captures: std::collections::HashMap::new(),
@@ -2755,6 +2886,7 @@ impl Parser {
             assign_target_discounted: u16::MAX,
             assign_rhs_link: false,
             assign_target_taken: false,
+            compound_place_params: std::collections::HashMap::new(),
             is_capture_bindings: Vec::new(),
             is_neg_captures: Vec::new(),
             is_neg_capture_bindings: Vec::new(),
@@ -3025,8 +3157,18 @@ impl Parser {
     pub(super) fn parse_file_directives(&mut self, entry: bool) {
         let src = self.data.source;
         self.width_header();
-        while self.lexer.has_token("#") {
+        loop {
+            let at = self.lexer.link();
+            if !self.lexer.has_token("#") {
+                break;
+            }
             match self.lexer.has_identifier().as_deref() {
+                // C23-R10: `#test` marks the definition below it, so the directives end there;
+                // so does a deviation marker (@PLN244).
+                Some("test" | "recursive" | "long" | "unmeasured" | "allocates") => {
+                    self.lexer.revert(at);
+                    break;
+                }
                 Some("width") => self.width_directive(src),
                 Some("package") => {
                     let file = self.lexer.pos().file;
@@ -3069,6 +3211,295 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// The marks before a definition, in any order: `#test` (answered `true`) and the
+    /// deviation markers (@PLN244, kept in `routine_marks`).  Anything else is left where it is.
+    fn read_definition_marks(&mut self) -> bool {
+        let mut test = false;
+        loop {
+            if self.has_test_mark() {
+                test = true;
+            } else if !self.has_routine_mark() {
+                return test;
+            }
+        }
+    }
+
+    /// `@FR-F-Mark` (@C199) — `#recursive [unbounded] "<why>"`, `#long
+    /// "<why>"`, `#unmeasured "<why>"` or `#allocates "<why>"` before a definition: consumed and
+    /// kept.  The reason is the marker's point, so one without text is refused.
+    fn has_routine_mark(&mut self) -> bool {
+        if !self.lexer.peek_token("#") {
+            return false;
+        }
+        let at = self.lexer.link();
+        let pos = *self.lexer.peek_pos();
+        self.lexer.has_token("#");
+        let word = self.lexer.has_identifier();
+        let Some(word @ ("recursive" | "long" | "unmeasured" | "allocates")) = word.as_deref()
+        else {
+            self.lexer.revert(at);
+            return false;
+        };
+        let word = word.to_string();
+        let mut unbounded = false;
+        if word == "recursive" {
+            let l = self.lexer.link();
+            if self.lexer.has_identifier().as_deref() == Some("unbounded") {
+                unbounded = true;
+            } else {
+                self.lexer.revert(l);
+            }
+        }
+        let why = self.marker_reason(&word, &pos);
+        let mark = match word.as_str() {
+            "recursive" => crate::data::RoutineMark::Recursive { unbounded, why },
+            "long" => crate::data::RoutineMark::Long(why),
+            "unmeasured" => crate::data::RoutineMark::Unmeasured(why),
+            _ => crate::data::RoutineMark::Allocates(why),
+        };
+        self.routine_marks_at.get_or_insert(pos);
+        self.routine_marks.push(mark);
+        true
+    }
+
+    /// The reason a marker carries: a non-empty string after it.  Refused naming the form when
+    /// it is missing or empty; the marker still counts, so nothing after it cascades.
+    pub(crate) fn marker_reason(&mut self, word: &str, at: &crate::lexer::Position) -> String {
+        let text = self.lexer.has_cstring().unwrap_or_default();
+        if text.trim().is_empty() {
+            let what = match word {
+                "recursive" => "what bounds the depth",
+                "long" => "why it is one routine",
+                "unmeasured" => "why measuring it is unnecessary",
+                "allocates" => "what keeps that safe",
+                "ends" => "what ends the loop",
+                _ => "why it runs until something outside stops it",
+            };
+            diagnostic_at!(
+                self.lexer,
+                at,
+                Level::Error,
+                "`#{word}` says {what}, as a text after it: `#{word} \"<{what}>\"`"
+            );
+        }
+        text
+    }
+
+    /// `@FR-F-Mark` (@C199) — a marker at a statement's start: `#ends "<why>"`, `#bound <expression>`,
+    /// `#decreases <expression>` or `#endless "<why>"`, standing above the `for` or `while` that
+    /// takes it.  Anything else
+    /// after a `#` is left where it is.
+    pub(crate) fn has_loop_mark(&mut self) -> bool {
+        if !self.lexer.peek_token("#") {
+            return false;
+        }
+        let at = self.lexer.link();
+        let pos = *self.lexer.peek_pos();
+        self.lexer.has_token("#");
+        let kind = match self.lexer.has_identifier().as_deref() {
+            Some("ends") => crate::data::LoopMarkKind::Ends(self.marker_reason("ends", &pos)),
+            Some("endless") => {
+                crate::data::LoopMarkKind::Endless(self.marker_reason("endless", &pos))
+            }
+            Some(word @ ("bound" | "decreases")) => {
+                let word = word.to_string();
+                let mut v = Value::Null;
+                let tp = self.expression(&mut v);
+                // `@FR-F-Bound`, `@FR-F-Decreases` — an `integer?` is refused too: a null bound
+                // bounds nothing, and a null measure measures nothing.
+                let nullable = matches!(tp, Type::Optional(_));
+                if !self.first_pass && (nullable || !matches!(tp.base(), Type::Integer(_))) {
+                    let what = if word == "bound" {
+                        "the most rounds the loop may run"
+                    } else {
+                        "a measure that falls every round"
+                    };
+                    diagnostic_at!(
+                        self.lexer,
+                        &pos,
+                        Level::Error,
+                        "`#{word}` takes {what}, an integer; this expression is {}",
+                        tp.source_name(&self.data)
+                    );
+                }
+                if word == "bound" {
+                    crate::data::LoopMarkKind::Bound(v)
+                } else {
+                    crate::data::LoopMarkKind::Decreases(v)
+                }
+            }
+            Some(other) => {
+                let other = other.to_string();
+                diagnostic_at!(
+                    self.lexer,
+                    &pos,
+                    Level::Error,
+                    "Unknown marker '#{other}': a loop takes '#ends \"<why>\"', '#bound \
+                     <expression>', '#decreases <expression>' or '#endless \"<why>\"'"
+                );
+                let _ = self.lexer.has_cstring();
+                return true;
+            }
+            None => {
+                self.lexer.revert(at);
+                return false;
+            }
+        };
+        if !self.lexer.peek_token("for") && !self.lexer.peek_token("while") {
+            diagnostic_at!(
+                self.lexer,
+                &pos,
+                Level::Error,
+                "this marker speaks for a loop: write it on the line before its `for` or `while`"
+            );
+            return true;
+        }
+        self.pending_loop_mark = Some(kind);
+        true
+    }
+
+    /// `@FR-F-Bound` — `#bound e` is checked: `e` is read once, before the loop, into a counter's
+    /// limit, and every round adds one where the body starts; past the limit the round fails as
+    /// `assert(false, …)` does at the loop's line — a development run halts, `--production`
+    /// logs and goes on.  Answers the statements that run before the loop and the round's
+    /// check.  A shipped build takes [`Self::loop_mark_shipped`] instead.
+    pub(crate) fn loop_bound_check(
+        &mut self,
+        bound: Value,
+        at: &crate::lexer::Position,
+    ) -> (Vec<Value>, Value) {
+        // Plain `integer` in both passes: a pass that types the bound differently must not
+        // change the counters' type.
+        let tp = crate::data::I32.clone();
+        let limit = self.create_unique("bound", &tp);
+        let rounds = self.create_unique("rounds", &tp);
+        let before = vec![v_set(limit, bound), v_set(rounds, Value::Int(0))];
+        let fail = self.loop_mark_fail("this loop ran past its `#bound`", at);
+        let step = self.cl("OpAddInt", &[Value::Var(rounds), Value::Int(1)]);
+        let past = self.cl("OpLtInt", &[Value::Var(limit), Value::Var(rounds)]);
+        let round = v_block(
+            vec![v_set(rounds, step), v_if(past, fail, Value::Null)],
+            Type::Void,
+            "round",
+        );
+        (before, round)
+    }
+
+    /// A loop marker's failed check: `assert(false, …)` at the loop's line, so it halts or logs
+    /// as a failed assertion does (`@FR-E-Assert`).
+    fn loop_mark_fail(&mut self, message: &str, at: &crate::lexer::Position) -> Value {
+        Value::Call(
+            self.data.def_nr("n___loop_check"),
+            vec![
+                Value::Boolean(false),
+                Value::str(message),
+                self.site_file(at.file.as_str()),
+                Value::Int(at.line as i32),
+            ],
+        )
+    }
+
+    /// `@FR-F-Decreases` (@C203) — `#decreases e` is checked: each round, where the body starts, `e` is
+    /// read; below 0, or not below its value where the round before started, the round fails
+    /// as `assert(false, …)` does at the loop's line.  So a loop that passes its checks ends
+    /// within the first measure's value plus one rounds.  Answers the statements that run
+    /// before the loop and the round's check; a shipped build takes
+    /// [`Self::loop_mark_shipped`] instead.
+    pub(crate) fn loop_decreases_check(
+        &mut self,
+        measure: Value,
+        at: &crate::lexer::Position,
+    ) -> (Vec<Value>, Value) {
+        let tp = crate::data::I32.clone();
+        let before_round = self.create_unique("measure", &tp);
+        let now = self.create_unique("measured", &tp);
+        let started = self.create_unique("measuring", &Type::Boolean);
+        let before = vec![
+            v_set(before_round, Value::Int(0)),
+            v_set(started, Value::Boolean(false)),
+        ];
+        let below = self.loop_mark_fail("this loop's `#decreases` measure is below zero", at);
+        let stayed = self.loop_mark_fail("this loop's `#decreases` measure did not fall", at);
+        let negative = self.cl("OpLtInt", &[Value::Var(now), Value::Int(0)]);
+        let not_less = self.cl("OpLeInt", &[Value::Var(before_round), Value::Var(now)]);
+        let round = v_block(
+            vec![
+                v_set(now, measure),
+                v_if(negative, below, Value::Null),
+                v_if(
+                    Value::Var(started),
+                    v_if(not_less, stayed, Value::Null),
+                    Value::Null,
+                ),
+                v_set(before_round, Value::Var(now)),
+                v_set(started, Value::Boolean(true)),
+            ],
+            Type::Void,
+            "round",
+        );
+        (before, round)
+    }
+
+    /// `@FR-F-Mark` (@C202) — a loop marker's expression in a shipped build: the assertion of
+    /// `0 <= e`, which the shipped build's strip removes when `e` has no effect and reduces to
+    /// `e`'s evaluation when it has one (`ship_assertions`).  So a shipped build answers as the
+    /// loop with its marker deleted.
+    pub(crate) fn loop_mark_shipped(&mut self, e: Value, at: &crate::lexer::Position) -> Value {
+        let test = self.cl("OpLeInt", &[Value::Int(0), e]);
+        Value::Call(
+            self.data.def_nr("n___loop_check"),
+            vec![
+                test,
+                Value::str("a loop marker"),
+                self.site_file(at.file.as_str()),
+                Value::Int(at.line as i32),
+            ],
+        )
+    }
+
+    /// `@FR-F-Bound` — a `#bound` loop's round check, put first in its body; the loop takes it
+    /// before its header, so a marked loop inside that header keeps its own.
+    pub(crate) fn add_loop_round(body: &mut Value, round: Option<Value>) {
+        if let Some(round) = round {
+            Self::prepend_destructure(body, vec![round], &Type::Void);
+        }
+    }
+
+    /// The coding standard's census (`crate::cs_census`): `marked` when the loop whose keyword
+    /// stands at `at` carries a loop marker (`@FR-F-Mark` keeps it at that keyword); empty otherwise.
+    pub(crate) fn loop_mark_detail(&self, at: &crate::lexer::Position) -> String {
+        if self.context == u32::MAX {
+            return String::new();
+        }
+        let marked = self
+            .data
+            .def(self.context)
+            .loop_marks
+            .iter()
+            // The marker's own loop: a second loop that starts on the same line has none.
+            .any(|m| m.at.line == at.line && m.at.pos == at.pos);
+        if marked {
+            "marked".to_string()
+        } else {
+            String::new()
+        }
+    }
+
+    /// C23-R10 — `#test` before a definition: consumed and answered `true`; anything else is
+    /// left where it is.
+    fn has_test_mark(&mut self) -> bool {
+        if !self.lexer.peek_token("#") {
+            return false;
+        }
+        let at = self.lexer.link();
+        self.lexer.has_token("#");
+        if self.lexer.has_identifier().as_deref() == Some("test") {
+            return true;
+        }
+        self.lexer.revert(at);
+        false
     }
 
     /// Parse the lexer's file ([`Self::parse_file_body`]).  loft#665 piece 3 — a panic inside
@@ -3183,6 +3614,9 @@ impl Parser {
                         self.bind_own_module(&id, &pkg, &f, lib_alias.as_ref(), spec, "");
                         continue;
                     }
+                    // @PLN249 B4 — a library with a fresh header is placed from it, and is
+                    // then bound below as a loaded library is.
+                    self.place_from_header(&id);
                     // loft#912 — the name is taken, but by WHICH file?  A package with
                     // its own `<id>.loft` took it above; reaching here means this file
                     // has none, so the import binds whichever package's did load.
@@ -3247,7 +3681,7 @@ impl Parser {
                     if f_exists {
                         let cur = &self.lexer.pos().file;
                         self.todo_files.push((cur.to_string(), self.data.source));
-                        self.data.use_add(&id);
+                        self.use_add_file(&id, &f);
                         self.record_use_path(&id, &f);
                         // @PLN22 Phase 3 — register the library alias now that the lib's
                         // source exists (use_add set self.data.source to it).  The
@@ -3311,10 +3745,12 @@ impl Parser {
                 } else {
                     self.lib_path(&dep_id)
                 };
-                if file_exists(&f) {
+                // @PLN249 B4 — placed from a fresh header, the dependency is loaded.
+                self.place_at(&dep_id, &f);
+                if file_exists(&f) && !self.data.use_exists(&dep_id) {
                     let cur = &self.lexer.pos().file;
                     self.todo_files.push((cur.to_string(), self.data.source));
-                    self.data.use_add(&dep_id);
+                    self.use_add_file(&dep_id, &f);
                     self.record_use_path(&dep_id, &f);
                     self.switch_to_dep(&f);
                 }
@@ -3541,7 +3977,7 @@ impl Parser {
                 // The definitions are already present, so skipping is not a
                 // work-around: the load has nothing left to do.
                 if self.is_current_source(&f) {
-                    self.data.use_add(&n);
+                    self.use_add_file(&n, &f);
                     self.record_use_path(&n, &f);
                     continue;
                 }
@@ -3550,12 +3986,14 @@ impl Parser {
                 }
             }
             for (name, f) in resolved {
+                // @PLN249 B4 — placed from a fresh header, the library is loaded.
+                self.place_at(&name, &f);
                 if self.data.use_exists(&name) {
                     continue;
                 }
                 let cur = self.lexer.pos().file.to_string();
                 self.todo_files.push((cur, self.data.source));
-                self.data.use_add(&name);
+                self.use_add_file(&name, &f);
                 self.record_use_path(&name, &f);
                 self.switch_to_dep(&f);
             }
@@ -3576,7 +4014,10 @@ impl Parser {
         self.file += 1;
         self.line = 0;
         loop {
+            let mark_at = *self.lexer.peek_pos();
+            let marked = self.read_definition_marks();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
+            self.test_mark = self.read_definition_marks() || marked;
             let before = self.data.definitions();
             let adopted_before = self.data.adopted_stub_count();
             if self.lexer.diagnostics().level() == Level::Fatal
@@ -3589,6 +4030,26 @@ impl Parser {
                     && !self.parse_constant())
             {
                 break;
+            }
+            // @PLN244 — the same for a deviation marker.
+            if !self.routine_marks.is_empty() {
+                let at = self.routine_marks_at.take().unwrap_or(mark_at);
+                self.routine_marks.clear();
+                diagnostic_at!(
+                    self.lexer,
+                    &at,
+                    Level::Error,
+                    "this marker speaks for a routine: write it on the line before `fn name(…)`"
+                );
+            }
+            // C23-R10 — `parse_function` took the mark; one still here marked something else.
+            if std::mem::take(&mut self.test_mark) {
+                diagnostic_at!(
+                    self.lexer,
+                    &mark_at,
+                    Level::Error,
+                    "`#test` marks a function: write it on the line before `fn name() {{ … }}`"
+                );
             }
             // @FR-F-Surface: what is `pub` is what a declaration DECLARES, never where the
             // item was first named.  A type named above its declaration is a stub created

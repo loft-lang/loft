@@ -31,6 +31,7 @@ fn segvalue(kind: integer, color: integer, cell_ix: integer,
     + qcoord(x1) * 11 + qcoord(y1) * 13 + qcoord(z1) * 17
 }
 
+#test
 fn test_crystal_chunked_equals_legacy() {
   empty = CrystalState{ main_x: [], main_y: [], main_d: [], birth_tick: [] };
   for side in [1, 3, 5, 8] {

@@ -25,6 +25,7 @@ use el_ex_assign;
 use el_ex_call;
 use el_ex_null;
 use el_ex_pattern;
+use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_bind;
@@ -99,6 +100,7 @@ pub fn block_ends_null(n: ir::Node) -> boolean {
   if !(cur is NdBlock) {
     return false;
   }
+  #ends "each round steps into the last operator of a block: the IR is a finite tree, so another node returns"
   while cur is NdBlock {
     match cur {
       NdBlock { block } => {
@@ -127,26 +129,38 @@ fn replace_block_null(n: ir::Node, nl: ir::Node, tp: ir::TypeT) -> ir::Node {
   }
 }
 
-// `Function::match_subject` (@FR-M-Match, loft#2520): the temp a `match` reads its subject into,
-// named for its SITE — the first pass's number for the site on both passes; a site the first
-// pass did not mint at (its subject typed only on the second) takes `_match_subj_late_N`.
-pub fn match_subject(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
-  key = e.context * 1048576 + vars.match_site;
+// `Function::site_temp` (loft#2520): a compiler temp of `family` named for its SITE, a syntax
+// node — the first pass's number for the site on both passes.  -1 on the second pass for a site
+// the first did not mint at (its value typed only there), which the caller names `_<late>_N`:
+// numbered by the family's counter instead, it took the NEXT site's first-pass name and type.
+pub fn site_temp(e: el::El, vars: el_vars::Vars, family: text, site: integer, t: ir::TypeT) -> integer {
+  key = e.context * 1048576 + site;
   if e.first_pass {
-    v = el_vars::create_unique(vars, "match_subj", t);
-    if vars.match_site >= 0 && !e.subject_sites.contains(key) {
+    v = el_vars::create_unique(vars, family, t);
+    if site >= 0 && !e.subject_sites.contains(key) {
       e.subject_sites += [key];
       e.subject_names += [el_vars::name_of(vars, v)];
     }
     return v;
   }
   for k in e.subject_sites {
-    if k == key && vars.match_site >= 0 {
-      // port: variables/mod.rs match_subject_var (`@FR-O-Borrow-Final`: adopt pass 2's borrows at same shape)
+    if k == key && site >= 0 && (e.subject_names[k#index] ?? "").starts_with("_{family}_") {
+      // port: variables/mod.rs site_temp (`@FR-O-Borrow-Final`: adopt pass 2's borrows at same shape)
       full = e.subject_names[k#index] ?? "";
       el_vars::adopt_remint_deps(vars, full, t);
-      return el_vars::add_variable(vars, full, t);
+      return el_vars::add_variable(vars, full, t, el_vars::Made);
     }
+  }
+  -1
+}
+
+// `Function::match_subject` (@FR-M-Match, loft#2520): the temp a `match` reads its subject into,
+// named for its SITE — the first pass's number for the site on both passes; a site the first
+// pass did not mint at (its subject typed only on the second) takes `_match_subj_late_N`.
+pub fn match_subject(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
+  v = site_temp(e, vars, "match_subj", vars.match_site, t);
+  if v >= 0 {
+    return v;
   }
   // Rust's first pass reads such a match's arms all the same, minting their temporaries; this
   // port's first pass skips an untyped match, so the arms' work texts number otherwise — not
@@ -247,6 +261,7 @@ fn subject_literal(n: ir::Node) -> boolean {
   }
 }
 
+#long "inherited"
 fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_match");
@@ -308,7 +323,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     // `["w"]` — but not a store a literal argument minted for the call, `__vdb_N`.)
     // (And it is held never nullable, as any held subject is.)
     if view_call {
-      ht = el_types::with_deps(el_types::base(ht), [for hd2 in el_types::deps(ht) if hd2 >= len(vars.vars) || !starts_with(el_vars::name_of(vars, hd2), "__vdb_") { hd2 }]);
+      ht = el_types::with_deps(el_types::base(ht), [for hd2 in el_types::deps(ht) if hd2 >= len(vars.vars) || !starts_with(el_vars::label(vars, hd2), "__vdb_") { hd2 }]);
     }
     held = match_subject(e, vars, ht);
     el_vars::set_defined(vars, held);
@@ -369,7 +384,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   out: vector<MArm> = [];
   null_arm = false;
   tuple_joined = false;
-  // `(M-Exhaust)` for a `boolean` (loft#1343): arms naming `true` and `false`, none of them `_`,
+  // `@FR-M-Exhaust` for a `boolean` (loft#1343): arms naming `true` and `false`, none of them `_`,
   // leave nothing to fall through to — the last arm is the fallback, as a trailing `_` would be.
   named_true = false;
   named_false = false;
@@ -575,17 +590,17 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // (At the body's tail, before any arm settled the match, the function's declared vector
         // result is the expectation: `-> vector<integer> { match k { 0 => [], _ => [k] } }`.)
         eexp = expected;
-        if body != null && !(el_types::base(eexp) is TyVector) && el_types::base(vars.arm_expect) is TyVector && el_ex_pattern::syntax_tail_empty(e, body!) {
+        if body != null && !(el_types::base(eexp) is TyVector) && el_types::base(vars.arm_expect) is TyVector && el_ex_literal::syntax_tail_empty(e, body!) {
           eexp = el_types::without_deps(el_types::base(vars.arm_expect));
         }
-        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_pattern::syntax_tail_empty(e, body!) {
+        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_literal::syntax_tail_empty(e, body!) {
           dret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
           if el_types::base(dret) is TyVector {
             eexp = el_types::without_deps(el_types::base(dret));
           }
         }
-        if body != null && el_types::base(eexp) is TyVector && el_ex_pattern::syntax_tail_empty(e, body!) {
-          b = el_ex_pattern::empty_arm(e, vars, b, eexp, ir::TyVoid, syn: body!);
+        if body != null && el_types::base(eexp) is TyVector && el_ex_literal::syntax_tail_empty(e, body!) {
+          b = el_ex_literal::empty_arm(e, vars, b, eexp, ir::TyVoid, syn: body!);
         }
         // The bindings' spellings name what they named before the arm.
         for al in rev(aliases) {
@@ -675,7 +690,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           for vx in outside_deps(e, b.code, el_types::deps(b.tp)) {
             // (The first pass joins the arms' borrows of program locals and parameters only — a
             // call's own hidden buffer, `__ref_N`, keeps the first arm's.)
-            if !vjoined.contains(vx) && (!e.first_pass || vx >= 0 && vx < len(vars.vars) && !starts_with(el_vars::name_of(vars, vx), "_")) {
+            if !vjoined.contains(vx) && (!e.first_pass || vx >= 0 && vx < len(vars.vars) && !starts_with(el_vars::label(vars, vx), "_")) {
               vjoined += [vx];
             }
           }
@@ -735,7 +750,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
       out[oa#index].tp = result;
     }
   }
-  // A record result with a `null` arm is `τ?` on both passes (`(N-Join)`) — over a scalar or a
+  // A record result with a `null` arm is `τ?` on both passes (`@FR-N-Join`) — over a scalar or a
   // text subject.  An enum's `match` (plain or struct) widens only where `null_arm_widens` says,
   // a non-null scalar: its record join keeps the arms' type (`match c { Red => FInt { … },
   // Green => null }` is `ref(FInt)`), the declared `E?` answering the null.
@@ -760,7 +775,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     }
     return ex(el_ir::v_block([fc], p1_res, "scalar_match"), p1_res);
   }
-  // `(M-Exhaust)` for a `boolean`: both values named and no `_` — the last arm is the fallback.
+  // `@FR-M-Exhaust` for a `boolean`: both values named and no `_` — the last arm is the fallback.
   if st is TyBoolean && named_true && named_false && !any_wild && len(out) > 0 {
     out[len(out) - 1].cond = null;
   }
@@ -928,6 +943,7 @@ fn shared_slot_of(shared: vector<SharedCap>, name: text) -> integer {
 // guard) — chained from the last arm back, ending in a wildcard arm's code or the result's null.
 // Alternatives link shared bindings (`@FR-P-Multi`) and promote partial captures to `τ?`
 // (`@FR-P-Alt-Diff`).
+#long "inherited"
 pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, at_bind: boolean) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_tuple_match");
@@ -1105,6 +1121,7 @@ pub struct TPat {
   pub plain: boolean
 }
 
+#long "inherited"
 fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::TypeT>, tmp: integer) -> TPat? {
   cond: ir::Node? = null;
   tnames: vector<el_vars::VarName> = [];
@@ -1406,6 +1423,7 @@ fn match_null_widens(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: vector<integer>) -> Ex {
   result = ir::TyVoid;
   null_arm = false;
@@ -1660,6 +1678,7 @@ pub fn arm_block_deps(n: ir::Node) -> vector<integer> {
 // `Parser::materialise_stream` + `parse_vector_match`: a match over an ITERATOR pulls the whole
 // stream into a buffer vector of its own (`_stream_buf_N`, bounded by `max_lookahead`), then
 // matches the buffer as a vector.  Carried for a plain integer element; any other is refused.
+#long "inherited"
 pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, node: integer) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_vector_match");
@@ -1682,6 +1701,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   if (!e.first_pass || (plain_stream && !plain_int)) && nm != "" && md < 0 && at >= 0 {
     open_at = at;
     depth = 0;
+    #decreases len(e.p.src) - open_at
     while open_at < len(e.p.src) {
       if e.p.src[open_at] is LParen {
         depth += 1;
@@ -1747,7 +1767,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     pos = el::pos_at(e, at);
     append = el_ir::v_block([
       el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: buf }, vk, ir::NdInt { n: 65535 }])),
-      if rec_enum { el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }]) } else { el_ex_pattern::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv }) },
+      if rec_enum { el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }]) } else { el_ex_literal::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv }) },
       el::cl(e, "OpFinishRecord", [ir::NdVar { n: buf }, ir::NdVar { n: elm }, vk, ir::NdInt { n: 65535 }])
     ], ir::TyVoid, "stream append");
     stop = el::cl(e, "n_panic", [ir::NdText { s: "a `match` over an iterator read more than 1000000 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }]);
@@ -1864,7 +1884,7 @@ pub fn cursor_match(e: el::El, vars: el_vars::Vars, x: Ex, cs: vector<integer>, 
 }
 
 // `Parser::mark_slice_element_view`: a slice binding of a record, a vector or a struct enum (a
-// `?` one alike, `(L-Null)`) reads a DbRef INTO the subject's store — never freed itself.
+// `?` one alike, `@FR-L-Null`) reads a DbRef INTO the subject's store — never freed itself.
 pub fn slice_element_view(vars: el_vars::Vars, bv: integer, t: ir::TypeT) {
   if bv < 0 || bv >= len(vars.vars) {
     return;
@@ -1874,6 +1894,7 @@ pub fn slice_element_view(vars: el_vars::Vars, bv: integer, t: ir::TypeT) {
   }
 }
 
+#long "inherited"
 pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, bind: boolean = false) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_vector_match");
@@ -2191,7 +2212,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     out = fixed_arms;
     result = if nullable || result is TyOptional { ir::TyOptional { inner: rt } } else { rt };
   }
-  if len(vars.cursor) == 0 && starts_with(el::def(e, e.context).name, "n___lambda_") && !bind && is_tail_match && el_types::base(result) is TyReference {
+  if len(vars.cursor) == 0 && starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") && !bind && is_tail_match && el_types::base(result) is TyReference {
     lam_nullable = false;
     lam_arms: vector<SMArm> = [];
     for a in out {
@@ -2282,8 +2303,8 @@ fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::T
   codes: vector<ir::Node> = [];
   for a in out {
     c = el_ir::unspan(a.code);
-    if el_ex_pattern::is_empty_literal(c) {
-      c = el_ir::unspan(el_ex_pattern::empty_literal_to(e, vars, vt));
+    if el_ex_literal::is_empty_literal(c) {
+      c = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, vt));
     }
     codes += [c];
   }
@@ -2303,13 +2324,13 @@ fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::T
       continue;
     }
     last = el_ir::unspan(el_ir::last(bl.operators));
-    // loft#1840 — `(B-Copy)`: the local now holds a COPY of the arm's capture, a place, so a
+    // loft#1840 — `@FR-B-Copy`: the local now holds a COPY of the arm's capture, a place, so a
     // `+=` into it that nothing reads is a lost write (`lower_vec_copy_bind`'s
     // `mark_copy_bound`, which the arm's copy stands for; a literal arm builds the local).
     if el_ex_assign::copied_place(e, last) {
       el_vars::mark_copy_bound(vars, r, "lower_vec_copy_bind");
     }
-    st = el_ex_pattern::literal_store(e, vars, r, rows!);
+    st = el_ex_literal::literal_store(e, vars, r, rows!);
     if rdb < 0 {
       rdb = len(vars.vars) - 1;
       for sv in st {
@@ -2317,7 +2338,7 @@ fn sink_bind_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::T
       }
       // (Rust's `vector_db` for the local's store mints its element temp too, named nowhere in
       // the code: `_elm_N` borrowing that store.)
-      el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [rdb] });
+      _ = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [rdb] });
     }
     bl.operators[-1] = ir::NdInsert { items: st + [el::cl(e, "OpAppendVector", [ir::NdVar { n: r }, last, ir::NdInt { n: row }])] };
     bl.result = [ir::TyVoid];
@@ -2351,8 +2372,8 @@ fn buffer_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::Type
   for a in out[1..] {
     code = el_ir::unspan(a.code);
     // (An untyped `[]` arm is the vector's empty literal, built in a store of its own.)
-    if el_ex_pattern::is_empty_literal(code) {
-      code = el_ir::unspan(el_ex_pattern::empty_literal_to(e, vars, ir::TyVector { inner: el_types::without_deps(elm), dep: [] }));
+    if el_ex_literal::is_empty_literal(code) {
+      code = el_ir::unspan(el_ex_literal::empty_literal_to(e, vars, ir::TyVector { inner: el_types::without_deps(elm), dep: [] }));
     }
     match code {
       NdBlock { block } => {
@@ -2469,6 +2490,7 @@ fn both(c: ir::Node?, x: ir::Node) -> ir::Node {
 // with a sub-rule that fails puts the cursor back ("sub-rule miss").  The arm that wins
 // advances the cursor past its last segment.  A rest, a group, and a rule answering anything
 // but a record are refused by name.
+#long "inherited"
 pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> SliceArm? {
   cur = vars.cursor;
   sed = el_types::struct_enum_def(elm);
@@ -2495,11 +2517,11 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
     if rule == -2 {
       fwd = match e.p.nodes[if grp >= 0 { grp } else { el0 }] { PCap { name: fwn } => fwn, _ => "" };
       if grp >= 0 {
-        el_vars::create_unique(vars, "cursor_seg", count_type(e));
-        pattern_bind(vars, fwd, ir::TyUnknown { n: 0 }, names);
+        _ = el_vars::create_unique(vars, "cursor_seg", count_type(e));
+        _ = pattern_bind(vars, fwd, ir::TyUnknown { n: 0 }, names);
       } else {
-        pattern_bind(vars, fwd, ir::TyUnknown { n: 0 }, names);
-        el_vars::create_unique(vars, "cursor_seg", count_type(e));
+        _ = pattern_bind(vars, fwd, ir::TyUnknown { n: 0 }, names);
+        _ = el_vars::create_unique(vars, "cursor_seg", count_type(e));
       }
       seg_names = [];
       seg_pats = [];
@@ -2631,7 +2653,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
           rows = el_ex_base::VecRows { main_def: rmd, main_known: el::def(e, rmd).known_type, vec_known: rvk };
         } else {
           rows = el_ex_base::vector_rows(e, rt, el0, false);
-          el_ex_pattern::vector_of(e, rt);
+          el_ex_literal::vector_of(e, rt);
         }
         rnow = el_ex_base::field_get(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! });
         if rows == null || ocall == null || rnow == null {
@@ -2781,6 +2803,7 @@ pub fn lengths_covered(shapes: vector<SliceShape>) -> boolean {
 }
 
 // `parse_slice_pattern` for plain names, `_` and one `..` / `..rest` over `sv`.
+#long "inherited"
 pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> SliceArm? {
   // A repetition group (`( V )*`, `( V )+`) over a struct enum: `parse_slice_repetition`; an
   // optional group or a multi-element alternation: `parse_multi_element_alternation`.

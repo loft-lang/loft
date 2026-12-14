@@ -275,14 +275,14 @@ cross_mode!(
 // Pre-fix, `assigned_lambda_d_nr` re-accumulated in body-parse order
 // after the inter-pass `data.reset()`, so the earlier-parsed reader
 // baked in the legacy 4B field shape (closure half = null sentinel)
-// → interp SIGSEGV / native OOB u16::MAX.  Covers both the
-// local-copy (`c = k.cb; c(p)`) and direct (`k.cb(p)`) call shapes.
+// → interp SIGSEGV / native OOB u16::MAX.  The field's closure is called where
+// it is read (`k.cb(p)`); a local copy (`c = k.cb`) is refused (`@FR-L-FieldCall`).
 cross_mode!(
     c1_d3_int_capture_field_cross_fn_invoker_first,
     r#"
     struct Counter { n: integer not null }
     struct K { cb: fn(text) }
-    fn fire(k: K, p: text) { c = k.cb; c(p); }
+    fn fire(k: K, p: text) { k.cb(p); }
     fn fire_direct(k: K, p: text) { k.cb(p); }
     fn test() {
         w = Counter { n: 0 };
@@ -301,7 +301,7 @@ cross_mode!(
     c2_d3_text_capture_field_cross_fn_invoker_first,
     r#"
     struct K { cb: fn() }
-    fn fire(k: K) { c = k.cb; c(); }
+    fn fire(k: K) { k.cb(); }
     fn test() {
         msg = "hello";
         k = K { cb: fn() { print("said {msg}\n"); } };

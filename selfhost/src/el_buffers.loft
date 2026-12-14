@@ -16,6 +16,7 @@ use el_types;
 use el_expressions;
 use el_ex_call;
 use el_ex_base;
+use own;
 
 pub struct Pool {
   pub ctx: integer,
@@ -46,6 +47,7 @@ pub fn promote_work_buffers(e: el::El) {
   }
   if any_ref {
     again = runs_again(e);
+    #ends "one pass over the definitions: promoting rewrites a definition's own code and variables, and a definition added past `again` reads false and promotes nothing"
     for d in e.b.data.definitions {
       if def_decline(e, d#index, taken) {
         continue;
@@ -60,18 +62,25 @@ pub fn promote_work_buffers(e: el::El) {
   }
   pool: vector<Pool> = [];
   fresh: vector<integer> = [];
-  patch_callers(e, promoted, pool, fresh);
-  // The transitive clause: a buffer a caller only hands down climbs one frame per round.
+  _ = patch_callers(e, promoted, pool, fresh);
+  // The transitive clause: a buffer a caller only hands down climbs one frame per round.  The
+  // first round reads every definition, a later one only those the last patch changed: no
+  // other definition's refs or calls moved, so it would answer as before.
+  patched: vector<integer> = [];
+  for d in e.b.data.definitions {
+    patched += [d#index];
+  }
   round = 0;
+  #decreases 16 - round
   while round < 16 {
     round += 1;
     next: vector<integer> = [];
-    for d in e.b.data.definitions {
-      if def_decline(e, d#index, taken) {
+    for d in patched {
+      if def_decline(e, d, taken) {
         continue;
       }
-      if promote_refs_in(e, d#index, fresh) > 0 {
-        next += [d#index];
+      if promote_refs_in(e, d, fresh) > 0 {
+        next += [d];
       }
     }
     if len(next) == 0 {
@@ -82,7 +91,7 @@ pub fn promote_work_buffers(e: el::El) {
         promoted += [n];
       }
     }
-    patch_callers(e, promoted, pool, fresh);
+    patched = patch_callers(e, promoted, pool, fresh);
   }
 }
 
@@ -96,7 +105,7 @@ fn hands_result_buffer(e: el::El, n: ir::Node, vars: el_vars::Vars, in_container
           NdVar { n: r } => {
             at = el::def(e, def_nr).attributes[a#index];
             x = vars.vars[r];
-            if at != null && at!.hidden && !at!.work_buffer && x != null && !x!.argument && starts_with(x!.name, "__ref_") {
+            if at != null && at!.hidden && !at!.work_buffer && x != null && !x!.argument && starts_with(el_vars::label(vars, r), "__ref_") {
               match x!.type_def[0] ?? ir::TyVoid {
                 TyVector { inner } => {
                   if el_ex_call::scalar(inner) || in_container && inner is TyReference {
@@ -131,7 +140,7 @@ fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
     return true;
   }
   nm = def.name;
-  if nm == "n_main" || corpus_entry(def) || ends_with(nm, "_OpDrop") || ends_with(nm, "_OpDropAll") || ends_with(nm, "_OpDropAllExcept") || ends_with(nm, "_OpCopy") || starts_with(nm, "n___lambda_") || taken.contains(d) {
+  if nm == "n_main" || corpus_entry(def) || ends_with(nm, "_#drop") || ends_with(nm, "_OpDropAll") || ends_with(nm, "_OpDropAllExcept") || ends_with(nm, "_#copy") || starts_with(nm, "n___lambda_") || taken.contains(d) {
     return true;
   }
   if !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdBlock) {
@@ -143,11 +152,11 @@ fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
 // `Definition::is_corpus_entry_point`: a program function with no authored parameter that
 // answers nothing, which a harness may call on its own.
 fn corpus_entry(def: ir::Definition) -> boolean {
-  if !starts_with(def.name, "n_") || starts_with(def.name, "n___lambda_") || starts_with(def.name, "n___dflt_") {
+  if !starts_with(def.name, "n_") || starts_with(ir::def_label(def), "n___lambda_") || starts_with(ir::def_label(def), "n___dflt_") {
     return false;
   }
   for a in def.attributes {
-    if !starts_with(a.name, "__work_") && !starts_with(a.name, "__ref_") {
+    if !starts_with(own::attr_label(a), "__work_") && !starts_with(own::attr_label(a), "__ref_") {
       return false;
     }
   }
@@ -188,7 +197,8 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
     },
     NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
-      if workers && starts_with(cd.name, "n_parallel_") {
+      // (C23-R2: the standard library's parallel builtin, not a program's `parallel_…`.)
+      if workers && starts_with(cd.name, "n_parallel_") && cd.source == el::STD_SOURCE {
         for a in cd.attributes {
           if a.name == "func" {
             match el_ir::unspan(args[a#index] ?? ir::NdNull) {
@@ -218,6 +228,7 @@ fn promote_in(e: el::El, d: integer) -> integer {
   // so `loft_callee_admits` declines a direct self-call: recursion needs a buffer per frame.)
   e.b.data.definitions[d].code = [ir::NdNull];
   promoted = 0;
+  #ends "one pass over vars.vars: promote_one turns a local into an argument in place and adds no variable"
   for x in vars.vars {
     v = x#index;
     db = candidate(vars, v);
@@ -261,7 +272,7 @@ fn promote_in(e: el::El, d: integer) -> integer {
 // `work_buffer_candidate`: a plain local `v: vector<scalar>` viewing one `__vdb_N`.
 fn candidate(vars: el_vars::Vars, v: integer) -> integer {
   x = vars.vars[v]!;
-  if x.argument || x.caller_hidden_buf || starts_with(x.name, "_") || starts_with(x.name, "__ref_") {
+  if x.argument || x.caller_hidden_buf || starts_with(el_vars::label(vars, v), "_") || starts_with(el_vars::label(vars, v), "__ref_") {
     return -1;
   }
   t = x.type_def[0] ?? ir::TyVoid;
@@ -272,7 +283,7 @@ fn candidate(vars: el_vars::Vars, v: integer) -> integer {
     TyVector { inner, dep } => {
       // (`is_scalar` asks the element's BASE: a `τ?` scalar is stored in `τ`'s own width,
       // `@FR-N-Shape`.)
-      if el_ex_call::scalar(el_types::base(inner)) && !(inner is TyVoid) && len(dep) == 1 && starts_with(el_vars::name_of(vars, dep[0]), "__vdb_") {
+      if el_ex_call::scalar(el_types::base(inner)) && !(inner is TyVoid) && len(dep) == 1 && starts_with(el_vars::label(vars, dep[0]), "__vdb_") {
         return dep[0];
       }
     },
@@ -295,6 +306,7 @@ fn admit(e: el::El, code: ir::Node, vars: el_vars::Vars, v: integer, db: integer
   }
   w = Walk { v: v, db: db, tracked: [v], aliases: [], copy_bound: el_expressions::copy_bound(e, code, v) };
   more = true;
+  #ends "a fixpoint: a round that finds no new alias clears `more`; each other round adds a variable to w.tracked, and a function has finitely many"
   while more {
     w.aliases = [];
     if !walk(e, vars, code, w, code, -1, -1) {
@@ -606,6 +618,7 @@ fn promote_one(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, v: in
   t = el_vars::tp(vars, v);
   buf_tp = el_types::without_deps(t);
   a = el::attribute(el_vars::name_of(vars, v), buf_tp);
+  a.name_made = el_vars::made(vars, v);
   a.hidden = true;
   a.work_buffer = true;
   e.b.data.definitions[d].attributes += [a];
@@ -680,6 +693,7 @@ fn replace_trio(e: el::El, n: ir::Node, v: integer, db: integer, is_null: ir::No
 fn replace_in(e: el::El, ops: vector<ir::Node>, v: integer, db: integer, is_null: ir::Node, free: ir::Node, clear: ir::Node) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   i = 0;
+  #decreases len(ops) - i
   while i < len(ops) {
     if is_trio(e, ops, i, v, db) {
       trio: vector<ir::Node> = [free, ops[i] ?? ir::NdNull, ops[i + 1] ?? ir::NdNull, ops[i + 2] ?? ir::NdNull];
@@ -710,7 +724,8 @@ fn is_trio(e: el::El, ops: vector<ir::Node>, i: integer, v: integer, db: integer
 // Phase B: every call of a promoted definition takes the buffers its callee now declares — a
 // `__ref_N` pooled per frame, element and slot — and each buffer minted gets the top-level
 // null-init the parser's preamble would have given it.
-fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh: vector<integer>) {
+fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh: vector<integer>) -> vector<integer> {
+  patched: vector<integer> = [];
   for c in e.b.data.definitions {
     cd = c#index;
     // (Every definition's calls, as `patch_work_buffer_callers` walks them: a program calling a
@@ -718,6 +733,7 @@ fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh
     if el_ir::is_null(c.code[0] ?? ir::NdNull) || !calls_short(e, c.code[0] ?? ir::NdNull, promoted) {
       continue;
     }
+    patched += [cd];
     vars = el_vars::load(c.variables);
     before = len(vars.vars);
     code = patch_node(e, cd, vars, c.code[0] ?? ir::NdNull, promoted, pool);
@@ -741,6 +757,7 @@ fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh
     e.b.data.definitions[cd].code = [code];
     e.b.data.definitions[cd].variables = el_vars::stored(vars);
   }
+  patched
 }
 
 fn calls_short(e: el::El, n: ir::Node, promoted: vector<integer>) -> boolean {
@@ -885,6 +902,7 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>) -> integer {
     }
     a = el::attribute(x.name, el_types::without_deps(t));
     a.hidden = true;
+    a.name_made = x.made;
     a.work_buffer = true;
     e.b.data.definitions[d].attributes += [a];
     el_vars::become_argument(vars, r);
@@ -981,7 +999,7 @@ fn result_refs(e: el::El, d: integer) -> vector<integer> {
   out: vector<integer> = [];
   for x in f.variables {
     r = x#index;
-    if !x.caller_hidden_buf || x.argument || x.skip_free || f.inline_refs.contains(r) || !starts_with(x.name, "__ref_") {
+    if !x.caller_hidden_buf || x.argument || x.skip_free || f.inline_refs.contains(r) || !starts_with(own::label_of(x), "__ref_") {
       continue;
     }
     match x.type_def[0] ?? ir::TyVoid {
@@ -1008,6 +1026,7 @@ fn runs_again(e: el::El) -> vector<boolean> {
     graph += [callees(e, d.code[0] ?? ir::NdNull)];
   }
   grew = true;
+  #ends "a fixpoint: a round that turns no `again` entry from false to true leaves `grew` false, and there are finitely many entries"
   while grew {
     grew = false;
     for cs in graph {
@@ -1087,6 +1106,7 @@ fn admit_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, 
     return null;
   }
   w = ReadWalk { r: r, vecs: [x], elems: [], grew: false };
+  #ends "a fixpoint: a round that adds no variable to w.vecs or w.elems returns; each other round adds one, and a function has finitely many"
   while true {
     w.grew = false;
     verdict = rw_node(e, vars, w, code, CTX_OTHER);
@@ -1487,6 +1507,7 @@ fn rw_bind(e: el::El, vars: el_vars::Vars, w: ReadWalk, x: integer, rhs: ir::Nod
 // stash and the null road's mint in front of the statement that makes the call.
 fn promote_result_ref(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, buf: integer, elem: ir::TypeT) -> ir::Node {
   a = el::attribute(el_vars::name_of(vars, buf), ir::TyVector { inner: elem, dep: [] });
+  a.name_made = el_vars::made(vars, buf);
   a.hidden = true;
   a.work_buffer = true;
   e.b.data.definitions[d].attributes += [a];

@@ -72,7 +72,7 @@ enum W { WH { h: H }, WNone }
 struct Bag { v: vector<H>, tag: integer }
 struct K { key: integer, h: H }
 struct KBox { hs: hash<K[key]> }
-fn OpDrop(self: H) { println("D{self.id}"); }
+operator drop(self: H) { println("D{self.id}"); }
 fn mk(id: integer) -> H { println("M{id}"); return H { id: id }; }
 fn lit(id: integer) -> integer { println("M{id}"); return id; }
 fn mk_s(id: integer) -> S { return S { h: mk(id) }; }
@@ -1505,7 +1505,7 @@ fn expected_roots(name: &str) -> Option<Vec<&'static str>> {
 
 /// The census lists the copy each generated cell makes: a copy of a structure is reported from
 /// that structure's root, a fresh value is reported from no user variable, and a program whose
-/// resource type has no `OpDrop` reports no site at all.  The census is what @PLN163 P2 turns
+/// resource type has no `operator drop` reports no site at all.  The census is what @PLN163 P2 turns
 /// into the refusal report, so a copy it cannot see is a copy the refusal would let through.
 ///
 /// It is also the oracle for both verdicts in `src/lease.rs` (@PLN163 P2r).  The `lease=` column —
@@ -1603,7 +1603,11 @@ fn the_census_names_the_copy_each_cell_makes() {
     }
 
     // The negative half: the same copies of a type with no hook are nobody's to report.
-    let plain = PRELUDE.replacen("fn OpDrop(self: H) { println(\"D{self.id}\"); }\n", "", 1);
+    let plain = PRELUDE.replacen(
+        "operator drop(self: H) { println(\"D{self.id}\"); }\n",
+        "",
+        1,
+    );
     assert_ne!(plain, PRELUDE, "the prelude's hook line was not found");
     let locals: Vec<Cell> = cross_cells()
         .into_iter()
@@ -1627,8 +1631,8 @@ fn the_census_names_the_copy_each_cell_makes() {
 
 // ── the lease verdicts (@PLN163 P1) ─────────────────────────────────────────────────────────
 
-/// What `formal/heap.md`'s copy-lease rules require of a cell.  `H` declares `OpDrop` and no
-/// `OpCopy`, so every copy of it is refused.
+/// What `formal/heap.md`'s copy-lease rules require of a cell.  `H` declares `operator drop` and no
+/// `operator copy`, so every copy of it is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lease {
     /// Compiles and releases each resource once: every `H` the cell places is fresh, moved by a
@@ -1836,7 +1840,7 @@ fn every_cell_disagreeing_with_the_lease_rules_names_its_open_deviation() {
     ))
     .expect("read formal/heap.md");
     let mut wrong = Vec::new();
-    // `D-heap-9` (`OpCopy` is not a hook) was chained here until it closed on 2026-09-24.
+    // `D-heap-9` (`operator copy` is not a hook) was chained here until it closed on 2026-09-24.
     for dev in LEASE_DEVIATIONS.iter().map(|(d, _)| *d) {
         let header = format!("### {dev} — OPEN");
         // A closed entry's header — `— OPENED 2026-09-15, CLOSED 2026-09-17` — has the open

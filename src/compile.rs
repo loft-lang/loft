@@ -73,6 +73,9 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/arg_copy");
     crate::opt::arg_copy::rewrite_program(data);
     laps.lap("arg_copy");
+    crate::timeout::checkpoint_phase("close/param_value_copy");
+    crate::opt::param_value_copy::rewrite_program(data);
+    laps.lap("param_value_copy");
     crate::timeout::checkpoint_phase("close/value_record");
     crate::value_record::rewrite_program(data, database);
     laps.lap("value_record");
@@ -198,6 +201,15 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     laps.lap("loop_record");
     // `@FR-R-LiftReuse` — the scalar lifts of different top-level statements share their
     // variables, on both backends.  Last: it renumbers variables the passes above name.
+    // @PLN239 P3 S5 — a lift viewer's let-go ahead of a rebind that frees nothing it displaces
+    // guards nothing; asked of `re_bind` on the closed program, so after every pass above.
+    crate::timeout::checkpoint_phase("close/viewer_let_go");
+    crate::opt::viewer_let_go::rewrite_program(data);
+    laps.lap("viewer_let_go");
+    // @PLN239 P3 S5 — a witness release where the witness holds nothing on every path.
+    crate::timeout::checkpoint_phase("close/witness_null");
+    crate::opt::witness_null::rewrite_program(data);
+    laps.lap("witness_null");
     crate::timeout::checkpoint_phase("close/lift_reuse");
     crate::opt::lift_reuse::rewrite_program(data);
     laps.lap("lift_reuse");
@@ -296,7 +308,7 @@ pub fn byte_code_from(
         {
             continue;
         }
-        crate::timeout::checkpoint_def("codegen-bytecode", data, d_nr);
+        crate::data::checkpoint_def("codegen-bytecode", data, d_nr);
         // loft#665 piece 3 — an internal panic in codegen names the user's function rather
         // than only a compiler source line (loft#662 reported `codegen.rs:2955`, which told
         // the reporter nothing about their program).
@@ -1075,11 +1087,8 @@ fn format_op_args(
 /// Find the variable whose stack position matches `slot`.
 fn find_var_at_slot(vars: &Function, slot: u16) -> Option<String> {
     for i in 0..vars.count() {
-        if vars.stack(i) == slot {
-            let name = vars.name(i);
-            if !name.starts_with("__") {
-                return Some(name.to_string());
-            }
+        if vars.stack(i) == slot && !vars.label(i).starts_with("__") {
+            return Some(vars.name(i).to_string());
         }
     }
     None

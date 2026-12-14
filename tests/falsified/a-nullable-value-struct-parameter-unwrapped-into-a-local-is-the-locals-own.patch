@@ -1,0 +1,12 @@
+diff --git a/src/variables/mod.rs b/src/variables/mod.rs
+--- a/src/variables/mod.rs
++++ b/src/variables/mod.rs
+@@ -7295,7 +7295,7 @@ impl Function {
+     /// `@FR-F-ParamValue`) is not one either: it IS the parameter's value under another name,
+     /// a user's variable to every bind that reads it.
+     pub fn is_compiler_generated(&self, v: u16) -> bool {
+-        self.label(v).starts_with('_') && !self.is_value_param_shadow(v)
++        self.label(v).starts_with('_')
+     }
+ 
+     /// `@FR-F-ParamValue` (@C198) — is `v` a value-struct parameter's shadow: the local

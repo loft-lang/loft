@@ -3,4 +3,5 @@ fn f(n: integer) -> integer {
   if n > 0 { a: vector<integer> = [1, 2]; a += [3, 4]; t += a[3]; }
   t
 }
+#test
 fn test_32() { assert(f(5) == 4, "grow in block"); }

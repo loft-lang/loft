@@ -77,7 +77,9 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         clear_vector: data.def_nr("OpClearVector"),
         free_ref: data.def_nr("OpFreeRef"),
     };
+    let mut laps = crate::opt::laps::PassLaps::new(std::env::var_os("LOFT_TIMING").is_some());
     let apr = crate::opt::apart_records::plan(data, stores);
+    laps.lap("apart_plan");
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
@@ -87,14 +89,18 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
             || !def.rust().is_empty()
             || calls_a_generator(data, def.code())
         {
+            laps.lap("skip");
             continue;
         }
         total += literal_clause(data, stores, d, &apr, &ops);
+        laps.lap("literal");
         let found = loop_records(data, stores, d);
+        laps.lap("loop_records");
         if found.recs.is_empty() {
             continue;
         }
         let recs = admit(data, stores, d, found, &apr, &ops);
+        laps.lap("admit");
         if recs.is_empty() {
             continue;
         }
@@ -108,12 +114,14 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
             vars.move_scope(*v, *scope);
         }
         let n = hoisted.len();
+        laps.lap("rewrite");
         if n == 0 {
             continue;
         }
         data.definitions[d as usize].variables.reset_intervals();
         crate::scopes::compute_function_intervals(data, d);
         crate::scopes::assign_function_slots(data, d);
+        laps.lap("intervals");
         let refill = hoisted.keys().filter(|v| recs[v].lr.refill).count();
         if trace() {
             let vars = data.def(d).variables();
@@ -130,6 +138,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         crate::rewrite_census::fired("R-LoopRecord/refill", refill);
         total += n;
     }
+    laps.report("loop_record", data.definitions());
     total
 }
 

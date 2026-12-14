@@ -19,7 +19,7 @@ use crate::variables::Function;
 fn remints_literal_backing(stmt: &Value, function: &Function, data: &Data) -> bool {
     matches!(stmt.unspan(), Value::Call(d, args) if *d == data.def_nr("OpDatabase")
         && matches!(args.first().map(Value::unspan), Some(Value::Var(b))
-            if (*b as usize) < function.count() as usize && function.name(*b).starts_with("__vdb_")))
+            if (*b as usize) < function.count() as usize && function.label(*b).starts_with("__vdb_")))
 }
 
 /// [`walk_unconditional`] inside a tuple's member-write block, which also enters an `if` whose
@@ -69,7 +69,7 @@ fn call_minted_member_handoff(
 ) -> Option<u16> {
     let buf = (*call_mints.get(&base)?.get(&idx)?)?;
     match dest.unspan() {
-        Value::Var(target) if function.name(*target).starts_with("__ref") => {
+        Value::Var(target) if function.label(*target).starts_with("__ref") => {
             copy_moves_drop_from(function, data, *target, buf, true)
         }
         // A PLACE whose container releases what it holds — the return record's field a
@@ -203,7 +203,7 @@ fn first_use_in_seq(ops: &[Value], v: u16) -> Option<FirstUse> {
 fn repointed_literal_accumulator(node: &Value, function: &Function) -> Option<u16> {
     if let Value::Block(bl) = node.unspan()
         && let Some(Value::Var(acc)) = bl.operators.last().map(Value::unspan)
-        && crate::variables::owns_literal_backing_store(function.name(*acc))
+        && crate::variables::owns_literal_backing_store(function.label(*acc))
         && bl.operators.iter().any(|op| {
             matches!(op.unspan(), Value::Set(t, val)
                 if t == acc && !matches!(val.unspan(), Value::Null))
@@ -357,7 +357,9 @@ impl Scopes<'_> {
             let outer_fkeep = std::mem::replace(
                 &mut self.pending_fkeep,
                 call_rebind.as_ref().and_then(|(pre, _)| match pre.first() {
-                    Some(Value::Set(t, _)) if function.name(*t).starts_with("__fkeep_") => Some(*t),
+                    Some(Value::Set(t, _)) if function.label(*t).starts_with("__fkeep_") => {
+                        Some(*t)
+                    }
                     _ => None,
                 }),
             );
@@ -464,7 +466,7 @@ impl Scopes<'_> {
                             }
                             if certain.get(&member.0).and_then(|m| m.get(&member.1)) == Some(&None)
                                 && (matches!(args[1].unspan(),
-                                        Value::Var(dst) if function.name(*dst).starts_with("__ref"))
+                                        Value::Var(dst) if function.label(*dst).starts_with("__ref"))
                                     || copy_hands_off(&args[1], function, data))
                             {
                                 sole_moved.push(member);
@@ -832,7 +834,7 @@ fn collect_consumed_ncc_text(
             for op in &bl.operators {
                 if let Value::Set(v, val) = op.unspan()
                     && function.is_staged_text_temp(*v)
-                    && function.name(*v).starts_with("__ncc_")
+                    && function.label(*v).starts_with("__ncc_")
                     // Only the REAL coalesce-subject assignment (a Call / field
                     // access / nested block — a producer of an owned String)
                     // gets an in-place free.  A right-nested `??` (`a ?? (b ?? c)`)
@@ -881,7 +883,7 @@ fn free_arm_texts(arms: &[Value], function: &Function, data: &Data) -> Vec<Value
             let mut work: Vec<u16> = Vec::new();
             arm.walk(&mut |v| {
                 let w = match v {
-                    Value::Var(w) if function.name(*w).starts_with("__work_") => *w,
+                    Value::Var(w) if function.label(*w).starts_with("__work_") => *w,
                     Value::Set(w, _) => *w,
                     _ => return,
                 };

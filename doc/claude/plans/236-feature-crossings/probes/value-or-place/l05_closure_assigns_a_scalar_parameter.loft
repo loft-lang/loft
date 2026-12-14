@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 8).
+// A closure that assigns a scalar parameter it captures: the parameter's own value changes.
+// TODAY: 3 1
+fn f(n: integer) -> integer { g = fn() { n = 3; }; g(); n }
+fn main() { a = 1; r = f(a); println("{r} {a}"); }

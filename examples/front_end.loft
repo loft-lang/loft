@@ -43,6 +43,7 @@ fn lex(src: text) -> vector<Tok> {
   toks: vector<Tok> = [];
   i = 0;
   n = len(src);
+  #decreases n - i
   while i < n {
     c = src[i];
     if c == ' ' { i += 1; continue; }
@@ -114,6 +115,7 @@ fn fail(self: Parser, msg: text) -> integer { println("{msg} at token {self.pos}
 // expr = term (('+' | '-') term)*
 fn parse_expr(self: Parser) -> integer {
   l = self.parse_term();
+  #decreases len(self.toks) - self.pos
   while self.peek() is Plus || self.peek() is Minus {
     op: Op = if self.peek() is Plus { Add } else { Sub };
     self.advance();
@@ -126,6 +128,7 @@ fn parse_expr(self: Parser) -> integer {
 // term = atom ('*' atom)*
 fn parse_term(self: Parser) -> integer {
   l = self.parse_atom();
+  #decreases len(self.toks) - self.pos
   while self.peek() is Star {
     self.advance();
     r = self.parse_atom();
@@ -152,7 +155,7 @@ fn parse_neg(p: Parser) -> integer { p.advance(); e = p.parse_atom(); p.add(Neg 
 fn parse_group(p: Parser) -> integer {
   p.advance();
   e = p.parse_expr();
-  if p.peek() is RParen { p.advance(); } else { p.fail("expected `)`"); }
+  if p.peek() is RParen { p.advance(); } else { _ = p.fail("expected `)`"); }
   e
 }
 
@@ -234,7 +237,7 @@ struct Opts { show_tree: boolean, fold: boolean }
 fn run(src: text, env: hash<Binding[name]>, o: Opts) -> integer {
   p = new_parser(lex(src));
   root = p.parse_expr();
-  if !(p.peek() is End) { p.fail("trailing input"); }
+  if !(p.peek() is End) { _ = p.fail("trailing input"); }
   value = eval(p.nodes, root, env);
   if o.show_tree { println("{src}  =>  {show(p.nodes, root)}  =  {value}"); } else { println("{src}  =  {value}"); }
   if o.fold {

@@ -22,6 +22,15 @@ to what they say.
   **Revisit when**, the date and the record link), and add its row to the index,
   [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md).  A decision that fits no subject file starts a new
   one.  In the source doc, strike the question (`~~…~~`) and point at the entry.
+- **`C<n>` names a register entry and nothing else.**  A plan, a pass or a page that numbers
+  its own questions, candidates or rulings uses another letter, scoped to its owner: `Q<n>` for
+  an open question, `R<n>` for a ruling, `D<n>` for a defect, with the pass in front where there
+  is one (`P5-Q2`, `P5-R3`, `P5-D4` in @PLN236).  A `C27` read on its own looks like an entry,
+  and `./scripts/idx decision:C<n>` reports it as a bare mention of one.  A question gets its
+  `@C<n>` only when it becomes an entry here.  The same holds for `F<n>`, which names a
+  `loft-lang/features` issue (`@F<n>`).  Ids a plan minted before this rule stay as they are,
+  since commits and probes link them; the plan says so where it defines them, and mints no new
+  one.
 - **A decision is held to what it says (@PLN175).**  Every place that keeps it — the refusal
   site, the code that implements it, the doc that states it, and at least one guard under
   `tests/` that fails on a build breaking it — cites `@C<n>`.  `./scripts/idx tag:@C<n>` lists

@@ -6,6 +6,7 @@
 
 struct Person { id: integer, name: text }
 
+#test
 fn test_a_miss_is_null_and_the_error_text_tells_absence_from_failure() {
   persons: hash<Person[id]> = [];
   verdict = "";

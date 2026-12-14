@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 9).
+// A closure that assigns a `&` record parameter it captures: the caller's record is replaced.
+// TODAY: 9 9
+struct Pos { x: integer }
+fn f(p: &Pos) -> integer { c = fn() { p = Pos { x: 9 }; }; c(); p.x }
+fn main() { a = Pos { x: 1 }; r = f(a); println("{r} {a.x}"); }

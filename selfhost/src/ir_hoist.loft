@@ -96,7 +96,7 @@ fn lb_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, in_loop: boolean, s: LbS
         if (nm == "OpDatabase" || nm == "OpDatabaseNP") && len(args) == 2 {
           v = ir_pass_tree::var_of(args[0]!);
           tp = match scope_fn::unspan(args[1]!) { NdInt { n: k } => k, _ => -1 };
-          if v != null && scope_fn::unspan(args[1]!) is NdInt && var_name(f, v!).starts_with("__vdb") && one_no_heap_vector(b, tp) && !scope_fn::has(s.cand, v!) {
+          if v != null && scope_fn::unspan(args[1]!) is NdInt && scope_fn::fn_label(f, v!).starts_with("__vdb") && one_no_heap_vector(b, tp) && !scope_fn::has(s.cand, v!) {
             s.cand += [v!];
           }
         }
@@ -359,7 +359,7 @@ fn first_named(f: ir::Function, args: vector<ir::Node>, prefix: text) -> boolean
   }
   u = scope_fn::unspan(args[0]!);
   match u {
-    NdVar { n } => var_name(f, n).starts_with(prefix),
+    NdVar { n } => scope_fn::fn_label(f, n).starts_with(prefix),
     _ => false
   }
 }
@@ -379,9 +379,9 @@ fn lit_init_invariant(b: ir::Bundle, val: ir::Node, f: ir::Function, set_counts:
     },
     NdSet { var, inner } => {
       x = scope_fn::unspan(inner);
-      var_name(f, var).starts_with("_vec") && ir_pass_tree::def_name(b, ir_pass_tree::call_def(x)) == "OpGetField" && first_named(f, ir_pass_tree::args_of(x), "__vdb")
+      scope_fn::fn_label(f, var).starts_with("_vec") && ir_pass_tree::def_name(b, ir_pass_tree::call_def(x)) == "OpGetField" && first_named(f, ir_pass_tree::args_of(x), "__vdb")
     },
-    NdVar { n } => var_name(f, n).starts_with("_vec"),
+    NdVar { n } => scope_fn::fn_label(f, n).starts_with("_vec"),
     NdCall { def_nr, args } => {
       if def_nr < 0 || def_nr >= len(b.data.definitions) {
         return false;
@@ -503,7 +503,7 @@ fn lit_flat(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, s: LitScan) {
       continue;
     }
     vdb = ir_pass_tree::var_of(dargs[0]!) ?? -1;
-    if !var_name(f, vdb).starts_with("__vdb") {
+    if !scope_fn::fn_label(f, vdb).starts_with("__vdb") {
       continue;
     }
     si = next_code(ops, i + 1);

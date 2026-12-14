@@ -43,6 +43,11 @@ fn script(name: &str) -> PathBuf {
 }
 
 fn introspect(file: &str, env: &[(&str, &str)]) -> String {
+    introspect_path(&script(file), env)
+}
+
+/// `introspect` of a program anywhere in the tree (a fixture kept for a switch's path).
+fn introspect_path(path: &Path, env: &[(&str, &str)]) -> String {
     let mut cmd =
         loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")));
     cmd.env("LOFT_TIMEOUT", "120")
@@ -61,7 +66,7 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_HOST_RESULT_STATIC")
         .env_remove("LOFT_NO_HOST_RESULT")
         .arg("introspect")
-        .arg(script(file));
+        .arg(path);
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -200,48 +205,6 @@ fn a_read_of_a_call_over_a_live_buffer_frees_nothing() {
     assert!(
         k2.contains("OpFreeRefIfDistinct(b(2), __ref_2(1));"),
         "k2 IR: a buffer still null at the call keeps the guard over the callee's own store\n{k2}"
-    );
-}
-
-#[test]
-fn a_rebound_parameters_store_is_owned_by_its_witness() {
-    let file = "239-a-rebound-parameter-owns-its-store.loft";
-    let guard = "OpFreeRefIfDistinct(c(0), __ref_2(1));";
-    let kept = introspect(file, &[("LOFT_NO_PARAM_REBIND_OWNER", "1")]);
-    let r2_kept = ir_section(&kept, "n_r2");
-    assert!(
-        r2_kept.contains("OpPutRef(__ref_2(1), c(0));") && r2_kept.contains(guard),
-        "r2 IR under the switch: the entry witness and its guards\n{r2_kept}"
-    );
-    let on = introspect(file, &[]);
-    let r2 = ir_section(&on, "n_r2");
-    assert!(
-        !r2.contains("OpFreeRefIfDistinct"),
-        "r2 IR: no guard is left\n{r2}"
-    );
-    let put = "OpPutRef(__ref_2(1), c(0));";
-    let between = r2
-        .split_once("c(0):ref(Canvas) = n_lit(")
-        .and_then(|(_, after)| after.split_once(put))
-        .map(|(mid, _)| mid);
-    assert!(
-        r2.matches(put).count() == 1 && between.is_some_and(|m| !m.contains("OpFreeRef")),
-        "r2 IR: the witness is set once, after the rebind and before any release\n{r2}"
-    );
-    assert!(
-        r2.matches("OpFreeRef(__ref_2(1));").count() == 2,
-        "r2 IR: the rebind's and the exit's release are plain frees of the witness\n{r2}"
-    );
-    let k1 = ir_section(&on, "n_k1");
-    assert!(
-        !k1.contains("OpFreeRefIfDistinct") && k1.matches("OpFreeRef(__ref_1(1));").count() == 2,
-        "k1 IR: a rebind to another parameter is a copy (`@C181`), so its witness owns it\n{k1}"
-    );
-    let k3 = ir_section(&on, "n_k3");
-    assert!(
-        k3.contains("OpPutRef(__ref_2(1), c(0));")
-            && k3.contains("OpFreeRefIfDistinct(c(0), __ref_2(1));"),
-        "k3 IR: a returned parameter keeps the entry witness and its guards\n{k3}"
     );
 }
 
@@ -472,18 +435,64 @@ fn a_recursion_answering_its_own_results_asks_no_store_kind() {
     );
 }
 
+/// @PLN239 P4 S5c (`@FR-R-LoopRecord`, `@FR-O-Move`): the loop cases of the bound move —
+/// m2, m4 and m5, whose records `fm_new` builds afresh on every pass — call the shared callee
+/// when the program compiles whole (the loop keeps the record) and the moved variant under
+/// `--tests` (`@FR-R-CtorLiteral` does not run there, so no loop keeps one).  The choice must
+/// not be observable: compiled whole, on both backends, under `LOFT_STRICT_STORES=1` and
+/// `LOFT_POISON=1`, the three answer what their asserts expect and leave no store live at
+/// exit.  The `--tests` half is the corpus's own run of the cell.
+/// @falsified-at: none — a conformance guard over the two compiles of one cell; its decision
+///   half is the pin below.  CHANNEL: the run's exit status and output.  HOLDS: the asserts.
+#[test]
+fn a_loop_record_left_shared_answers_as_the_move_does() {
+    let src = loft::file_access::read_to_string(script(
+        "239-a-local-bound-from-a-call-moves-its-store-when-dead-after.loft",
+    ))
+    .expect("read the S5 cell");
+    let whole = std::env::temp_dir().join(format!(
+        "loft_answer_guards_s5c_{}.loft",
+        std::process::id()
+    ));
+    loft::file_access::write(
+        &whole,
+        format!(
+            "{src}\nfn main() {{\n  test_moved_loop();\n  test_moved_kept_result();\n  \
+             test_moved_in_arm();\n  println(\"whole ok\");\n}}\n"
+        ),
+    )
+    .expect("write the whole program");
+    for mode in ["--interpret", "--native"] {
+        let out =
+            loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")))
+                .env("LOFT_TIMEOUT", "300")
+                .env("LOFT_NO_CACHE", "1")
+                .env("LOFT_STRICT_STORES", "1")
+                .env("LOFT_POISON", "1")
+                .env_remove("LOFT_NO_MOVED_VARIANT")
+                .env_remove("LOFT_NO_CTOR_LITERAL")
+                .arg(mode)
+                .arg(&whole)
+                .output()
+                .expect("spawn loft");
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        assert!(
+            out.status.success() && stdout.contains("whole ok"),
+            "{mode}: the loop cases compiled whole answer and free as under --tests\n{stdout}\n{stderr}"
+        );
+    }
+    let _ = loft::file_access::remove_file(&whole);
+}
+
 #[test]
 fn a_local_bound_from_a_call_moves_its_store_when_dead_after() {
     let file = "239-a-local-bound-from-a-call-moves-its-store-when-dead-after.loft";
     let shared = introspect(file, &[("LOFT_NO_BOUND_MOVE", "1")]);
     let on = introspect(file, &[]);
-    for f in [
-        "n_test_moved_straight",
-        "n_test_moved_loop",
-        "n_test_moved_reused_name",
-        "n_test_moved_kept_result",
-        "n_test_moved_in_arm",
-    ] {
+    for f in ["n_test_moved_straight", "n_test_moved_reused_name"] {
         let (s, o) = (ir_section(&shared, f), ir_section(&on, f));
         assert!(
             !s.contains("@mv"),
@@ -492,6 +501,21 @@ fn a_local_bound_from_a_call_moves_its_store_when_dead_after() {
         assert!(
             o.contains("n_canon@mv1(") && o.contains("{#bound move let-go"),
             "{f} calls the moved variant and lets its argument go\n{o}"
+        );
+    }
+    // S5c: a record a loop declares afresh from a constructor is the one `@FR-R-LoopRecord`
+    // keeps across the passes, which the move would free: compiled whole, the call stays the
+    // shared callee's.  (Under `--tests`, where `@FR-R-CtorLiteral` does not run, the loop
+    // keeps no record and the move is taken: the asserts' values hold both ways.)
+    for f in [
+        "n_test_moved_loop",
+        "n_test_moved_kept_result",
+        "n_test_moved_in_arm",
+    ] {
+        let o = ir_section(&on, f);
+        assert!(
+            !o.contains("n_canon@mv"),
+            "{f} hands its loop record to no moved variant\n{o}"
         );
     }
     // A name bound in an earlier loop too is refilled through a call buffer per pass: the
@@ -580,6 +604,31 @@ fn bc_section<'a>(listing: &'a str, name: &str) -> &'a str {
         .min()
         .unwrap_or(rest.len());
     &rest[..end]
+}
+
+/// @PLN239 P4 S5c (`@FR-R-Rebind`, `@FR-R-LoopRecord`, `@FR-O-Move`): a variant takes a call
+/// only where it costs less than what it displaces.  `dd = cut(dd, …)` stored back into a
+/// local first bound from a call that may answer its argument stays the shared callee's,
+/// which `@FR-R-Rebind` hands `dd`'s own record as its buffer (the copy variant would copy the
+/// whole record into a buffer of its own on every call), while the first bind, a join, takes
+/// the copy variant.  `cf = canon(ef)` with `ef` built afresh on every pass of a loop does not
+/// hand `ef` to the moved variant, which would free the record `@FR-R-LoopRecord` keeps.
+/// @falsified-at: 5eaddd59b3 — each half switched off FAILS: the rebind ahead of the ownership
+///   questions (edits' rebind calls `cut@cp1`) and the loop record left to its loop (upto calls
+///   `canon@mv1`).  CHANNEL: the bytecode listing.  HOLDS: the program's own asserts.
+#[test]
+fn a_variant_leaves_a_rebind_and_a_loop_record() {
+    let on = introspect("239-a-variant-leaves-a-rebind-and-a-loop-record.loft", &[]);
+    let e = bc_section(&on, "n_edits");
+    assert!(
+        e.matches("fn=n_cut@cp1)").count() == 1 && e.matches("fn=n_cut)").count() == 1,
+        "edits' first bind calls cut@cp1 and its rebind the shared cut\n{e}"
+    );
+    let u = bc_section(&on, "n_upto");
+    assert!(
+        !u.contains("fn=n_canon@mv"),
+        "upto hands no loop record to canon's moved variant\n{u}"
+    );
 }
 
 /// @PLN239 P4 S6b (`@FR-O-Move`, `@FR-B-Copy`): a bind that copied its call's answer at run

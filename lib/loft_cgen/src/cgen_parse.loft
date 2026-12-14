@@ -45,7 +45,7 @@ pub fn parse_type(x: Cx, w: W, tp: integer) {
       }
     },
     PtEnum { values } => {
-      cgen_tables::enum_name(x, tp);
+      _ = cgen_tables::enum_name(x, tp);
       for v in values {
         if v.nr != 65535 && w.why == "" {
           parse_type(x, w, v.nr);
@@ -66,7 +66,7 @@ pub fn parse_type(x: Cx, w: W, tp: integer) {
 }
 
 fn parse_keyed(x: Cx, w: W, tp: integer, content: integer) {
-  cgen_tables::keys_name(x, tp);
+  _ = cgen_tables::keys_name(x, tp);
   cgen_tables::name_types(x);
   cgen_tables::describe_type(x, content);
   parse_type(x, w, content);
@@ -80,14 +80,15 @@ fn parse_record(x: Cx, w: W, tp: integer, fields: vector<ir::DbField>) {
     if len(f.other_indexes) == 0 {
       continue;
     }
-    cgen_ref::member_row(x, w, f.position, f.content);
+    _ = cgen_ref::member_row(x, w, f.position, f.content);
     if w.why != "" {
       return;
     }
     siblings = cgen_ref::group_siblings(x, tp, f#index);
     k = 0;
+    #decreases len(siblings) - (k + 1)
     while k + 1 < len(siblings) {
-      cgen_ref::member_row(x, w, siblings[k]!, siblings[k + 1]!);
+      _ = cgen_ref::member_row(x, w, siblings[k]!, siblings[k + 1]!);
       if w.why != "" {
         return;
       }
@@ -95,7 +96,7 @@ fn parse_record(x: Cx, w: W, tp: integer, fields: vector<ir::DbField>) {
     }
   }
   if !ptypes::zero_default(x.b.types, tp, []) {
-    cgen_tables::default_name(x, tp);
+    _ = cgen_tables::default_name(x, tp);
   }
   for f in fields {
     parse_type(x, w, f.content);
@@ -143,6 +144,7 @@ fn parse_group(x: Cx, out: &text, tp: integer, f: ir::DbField, i: integer) -> te
   }
   rows: vector<text> = [];
   k = 0;
+  #decreases len(members) - (k + 1)
   while k + 1 < len(members) {
     row = cgen_ref::member_text(x, members[k]!, members[k + 1]!);
     if row == "" {

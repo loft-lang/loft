@@ -75,6 +75,7 @@ fn set_insert(s: vector<integer>, x: integer) {
   }
   s += [x];
   k = len(s) - 1;
+  #decreases k
   while k > 0 && s[k - 1]! > s[k]! {
     tmp = s[k - 1]!;
     s[k - 1] = s[k]!;

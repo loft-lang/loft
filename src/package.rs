@@ -925,7 +925,7 @@ mod tests {
         );
         write(
             &pkg.join("tests/web_test.loft"),
-            "fn test_ws() { assert(true, \"ok\"); }\n",
+            "#test\nfn ws() { assert(true, \"ok\"); }\n",
         );
         // The two directories the whitelist forgot, plus a nested file in each.
         write(

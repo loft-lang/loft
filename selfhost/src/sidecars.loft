@@ -34,6 +34,7 @@ fn layout_closure(ts: vector<ir::DbType>, roots: vector<integer>) -> vector<inte
       stack += [r];
     }
   }
+  #ends "each type is expanded once: seen holds it, and only types below len(ts) are pushed"
   while len(stack) > 0 {
     kt = stack[len(stack) - 1]!;
     stack.remove(len(stack) - 1);
@@ -170,10 +171,12 @@ fn render_dump(ts: vector<ir::DbType>, nodes: vector<integer>) -> text {
   sorted: vector<integer> = [for x in nodes { x }];
   // Insertion sort by `(tp_name, id)`.
   i = 1;
+  #decreases len(sorted) - i
   while i < len(sorted) {
     cur = sorted[i]!;
     cnm = tp_name(ts, cur);
     j = i - 1;
+    #decreases j
     while j >= 0 {
       prev = sorted[j]!;
       pnm = tp_name(ts, prev);
@@ -689,6 +692,7 @@ pub fn populate(b: ir::Bundle) {
   }
   old_tps: vector<integer> = [];
   ut_i = 0;
+  #decreases len(b.upgrade_types) - (ut_i + 2)
   while ut_i + 2 < len(b.upgrade_types) {
     old_tps += [b.upgrade_types[ut_i + 1]!];
     ut_i += 3;

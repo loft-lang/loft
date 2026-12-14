@@ -254,7 +254,7 @@ impl Parser {
             if matches!(self.data.def(d_nr).code.unspan(), Value::Null) {
                 continue;
             }
-            crate::timeout::checkpoint_def("parse/moved-vector-walks", &self.data, d_nr);
+            crate::data::checkpoint_def("parse/moved-vector-walks", &self.data, d_nr);
             // Stdlib `sort` and `sort_by` copy keys / elements into temporary vectors and write
             // `self` only after those walks complete; `inject_stdlib_sort_reorder_guards` already
             // guards `self` at entry.
@@ -710,7 +710,7 @@ impl Parser {
             if !is_user_fn(caller) {
                 continue;
             }
-            crate::timeout::checkpoint_def("parse/walk-shared-pairs", &self.data, caller);
+            crate::data::checkpoint_def("parse/walk-shared-pairs", &self.data, caller);
             let def = self.data.def(caller);
             def.code.walk(&mut |n| {
                 if let Value::Call(d, _) = n {
@@ -1008,7 +1008,7 @@ impl Parser {
             if matches!(def.code.unspan(), Value::Null) {
                 continue;
             }
-            crate::timeout::checkpoint_def("parse/walk-effects", &self.data, d_nr);
+            crate::data::checkpoint_def("parse/walk-effects", &self.data, d_nr);
             let links = fn_links.get(&d_nr).unwrap_or(&empty_map);
             let aliases = fn_aliases.get(&d_nr).unwrap_or(&empty_map);
             if is_stdlib_reorder_fn(&self.data, d_nr)
@@ -1069,7 +1069,7 @@ impl Parser {
                 if matches!(def.code.unspan(), Value::Null) {
                     continue;
                 }
-                crate::timeout::checkpoint_def("parse/walk-effects", &self.data, d_nr);
+                crate::data::checkpoint_def("parse/walk-effects", &self.data, d_nr);
                 let links = fn_links.get(&d_nr);
                 let aliases = fn_aliases.get(&d_nr);
                 let (cr, cm, cg) = self.collect_call_effects(
@@ -1579,7 +1579,7 @@ impl Parser {
         };
         let first = lp.operators.first()?;
         if let Value::Set(lhs, _) = first.unspan()
-            && self.vars.name(*lhs).starts_with("_slice_elm")
+            && self.vars.label(*lhs).starts_with("_slice_elm")
         {
             // Compiler-synthesised slice-to-vector copy (`materialize_iterator`), not a walk.
             return None;
@@ -1640,7 +1640,7 @@ impl Parser {
         for s in preceding.iter().rev() {
             s.walk(&mut |n| {
                 if let Value::Set(v, _) = n {
-                    let nm = self.vars.name(*v);
+                    let nm = self.vars.label(*v);
                     if lo_var.is_none() && nm.starts_with("_slice_lo") {
                         lo_var = Some(*v);
                     } else if hi_var.is_none() && nm.starts_with("_slice_hi") {
@@ -3188,7 +3188,7 @@ impl Parser {
             Value::Var(v) => {
                 // A `&` bind at a collection (`bv = &buf`) is a live link to it, as a `&`
                 // local of a reference type is (`@FR-B-Ref-Alias`): the same vector.
-                let view = self.vars.name(*v).starts_with("_vector_")
+                let view = self.vars.label(*v).starts_with("_vector_")
                     || env.links.contains_key(v)
                     || self.vars.is_amp_container_link(*v);
                 if view
@@ -3813,7 +3813,7 @@ fn record_param_or_capture_effect(
     if !vars.is_argument(place.root) {
         return false;
     }
-    let (slot, rest_steps) = if vars.name(place.root) == "__closure" {
+    let (slot, rest_steps) = if vars.label(place.root) == "__closure" {
         let Some(PlaceStep::Field { offset, .. }) = place.steps.first() else {
             return false;
         };

@@ -78,7 +78,7 @@ pub fn dispatch_arms(
         let has_closure = def
             .attributes()
             .last()
-            .is_some_and(|a| a.name == "__closure");
+            .is_some_and(|a| a.label() == "__closure");
         // P227: hidden-attribute detection is TYPE-based, not name-based.  Text-return
         // work buffers ride as `Type::RefVar(Type::Text(_))` attributes that the parser
         // names after the user-visible variable they shadow (e.g. `a` for
@@ -137,7 +137,7 @@ pub fn visible_fnref_attrs(
 ) -> Vec<&crate::data::Attribute> {
     let mut out: Vec<&crate::data::Attribute> = Vec::new();
     for a in &def.attributes {
-        if a.hidden || a.name == "__closure" {
+        if a.hidden || a.label() == "__closure" {
             continue;
         }
         let text_link = matches!(a.typedef.base(), Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)));

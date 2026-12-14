@@ -172,7 +172,7 @@ impl ViewWalk<'_> {
     /// ends one by taking the copy.
     pub(super) fn step_backs(&mut self, stmt: &Value) {
         self.backs_here.clear();
-        if self.pending_backs.is_empty() && self.written_back.is_empty() {
+        if self.leading > 0 || (self.pending_backs.is_empty() && self.written_back.is_empty()) {
             return;
         }
         // The write-back itself: `OpCopyRecord(v, <the bind's place>)`, a statement of the

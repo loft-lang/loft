@@ -8,59 +8,30 @@
 
 use super::{
     Data, DefType, HashMap, HashSet, Level, Parser, Type, Value, callee_param_reassigns,
-    callee_param_rebinds_owned, diagnostic_format, find_written_vars, v_block, v_if, v_set,
+    callee_param_rebinds_owned, diagnostic_format, find_written_vars, v_block, v_set,
 };
 
-/// loft#2284 — wrap the releases of a replaced fn-field record: when the record is one an
-/// earlier build of this frame made (a record local of the same type as `w_var`'s, compared by
-/// identity), empty that local and release nothing — the frame's own conditional release is the
-/// one.  Any other record gives up what it held as before.
-fn own_build_keeps_its_captures(
-    p: &mut Parser,
-    w_var: u16,
-    old: &Value,
-    releases: Vec<Value>,
-) -> Vec<Value> {
-    if releases.is_empty() {
-        return releases;
-    }
-    let Type::Reference(record, _) = p.vars.tp(w_var).base().clone() else {
-        return releases;
-    };
-    let earlier: Vec<u16> = (0..p.vars.count())
-        .filter(|&k| {
-            k != w_var
-                && p.vars.name(k).starts_with("___clos_")
-                && matches!(p.vars.tp(k).base(), Type::Reference(r, _) if *r == record)
-        })
-        .collect();
-    if earlier.is_empty() {
-        return releases;
-    }
-    let null = p.data.def_nr("OpNullRefSentinel");
-    let release_all = Value::Insert(releases);
-    let guarded = earlier.into_iter().fold(release_all, |rest, k| {
-        let same = p.cl("OpEqRef", &[old.clone(), Value::Var(k)]);
-        v_if(same, v_set(k, Value::Call(null, Vec::new())), rest)
-    });
-    vec![guarded]
-}
+/// The block of an assignment's capturing write into a fn field — `fn_ref_field_set` is a
+/// struct literal's, which initialises the field and replaces nothing.
+pub(crate) const FN_FIELD_REPLACE: &str = "fn_ref_field_replace";
 
-/// loft#1874 — for a lambda whose closure record is a fn field's UNION, the releases of the
-/// old record's capture slots this lambda's build does NOT write — `if old is live and the
-/// slot holds a store { free it }` — and those slots' positions, which the new record must
-/// start empty in.  The slots it does write are released against the new capture by the
-/// build's own leading ops, as for any rebuild.
-pub(super) fn displaced_union_captures(
-    p: &mut Parser,
+/// `@FR-L-Escape` — the cure every refusal of a non-inline closure source into a fn-ref struct
+/// field names: the field owns the record a lambda written in place builds, and only that one.
+pub(crate) const FN_FIELD_CURE: &str = "write the lambda inline in the struct literal or the \
+     field assignment, or keep the state it needs in a field beside a plain fn";
+
+/// loft#1874 — for a lambda whose closure record is a fn field's UNION, the capture slots its
+/// build does NOT write: the new record is claimed with whatever bytes the store held there
+/// (C137), and its cascade reads every capture slot of the union, so each starts empty.
+pub(super) fn unwritten_union_slots(
+    p: &Parser,
     lambda_d: u32,
     ops: &[Value],
     w_var: u16,
-    old: &Value,
-) -> (Vec<Value>, Vec<i32>) {
+) -> Vec<i32> {
     let record = p.data.def(lambda_d).closure_record();
-    if record == u32::MAX || !p.data.def(record).name.starts_with("__closure_u_") {
-        return (Vec::new(), Vec::new());
+    if record == u32::MAX || !p.data.def(record).label().starts_with("__closure_u_") {
+        return Vec::new();
     }
     let set_dbref = p.data.def_nr("OpSetDbRef");
     let mut written: Vec<i32> = Vec::new();
@@ -76,31 +47,38 @@ pub(super) fn displaced_union_captures(
         });
     }
     let kt = p.data.def(record).known_type();
-    let attrs: Vec<(String, Type)> = p
-        .data
+    p.data
         .def(record)
         .attributes()
         .iter()
-        .map(|a| (a.name.clone(), a.typedef.clone()))
-        .collect();
-    let mut out = Vec::new();
-    let mut unwritten = Vec::new();
-    for (name, tp) in attrs {
-        if !matches!(tp.base(), Type::Reference(_, deps) if !deps.is_empty()) {
-            continue;
-        }
-        let pos = i32::from(p.database.position(kt, &name));
-        if pos == i32::from(u16::MAX) || written.contains(&pos) {
-            continue;
-        }
-        unwritten.push(pos);
-        let slot = p.cl("OpGetDbRef", &[old.clone(), Value::Int(pos)]);
-        let held = p.cl("OpConvBoolFromRef", std::slice::from_ref(&slot));
-        let free = p.cl("OpFreeRef", &[slot]);
-        let live = p.cl("OpConvBoolFromRef", std::slice::from_ref(old));
-        out.push(v_if(live, v_if(held, free, Value::Null), Value::Null));
+        .filter(|a| matches!(a.typedef.base(), Type::Reference(_, deps) if !deps.is_empty()))
+        .map(|a| i32::from(p.database.position(kt, &a.name)))
+        .filter(|pos| *pos != i32::from(u16::MAX) && !written.contains(pos))
+        .collect()
+}
+
+/// loft#2884, `@FR-L-CapOwn` — the lambda build's release of the store a capture slot
+/// displaces, `OpFreeRefIfDistinct(slot, new)`, in a write into a fn field: the slot is
+/// emptied after it, because the displaced record's cascade (`___oldrec`) runs next and
+/// releases every slot it owns — this one is released once, here, or kept where the new
+/// capture is the store it already held.
+fn detach_refilled_slot(p: &mut Parser, op: &mut Value) {
+    let free_if = p.data.def_nr("OpFreeRefIfDistinct");
+    let get_dbref = p.data.def_nr("OpGetDbRef");
+    if let Value::If(_, then, _) = op.unspan_mut()
+        && let Value::Call(d, args) = then.unspan()
+        && *d == free_if
+        && let [held, _] = args.as_slice()
+        && let Value::Call(g, ga) = held.unspan()
+        && *g == get_dbref
+        && let [rec, pos] = ga.as_slice()
+    {
+        let (rec, pos) = (rec.clone(), pos.clone());
+        let null = p.cl("OpNullRefSentinel", &[]);
+        let detach = p.cl("OpSetDbRef", &[rec, pos, null]);
+        let release = (**then).clone();
+        **then = Value::Insert(vec![release, detach]);
     }
-    (out, unwritten)
 }
 
 /// Every read of variable `v` in `code` becomes `with`.
@@ -197,30 +175,33 @@ pub(super) fn emit_fn_ref_field_write(
                     matches!(op.unspan(), Value::Call(d, args) if *d == database
                         && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == w_var))
                 });
+                let displaces = p.fn_field_displaces && crate::keys::field_write_release();
                 if let Some(at) = build_at {
                     for op in &mut ops[..at] {
                         replace_var(op, w_var, &old);
+                        if displaces {
+                            detach_refilled_slot(p, op);
+                        }
                     }
-                    // loft#1874 — a fn field's UNION record (`unite_field_closure_records`) may
-                    // hold another lambda's captures: each capture slot this build does not
-                    // write is released from the old record as well, so the closure it replaces
-                    // gives up what it held whichever lambda that was.
-                    let (releases, unwritten) =
-                        displaced_union_captures(p, lambda_d as u32, &ops, w_var, &old);
-                    // loft#2284, `@FR-L-CapOwn` — where the record this build replaces is one an
-                    // EARLIER build of this frame made (a `___clos_k` of the same union record,
-                    // by identity), the frame still owns what it captured and releases it at
-                    // its end, conditional on that record local
-                    // (`capture_builds::captures_of_displaced_records`); the local is emptied
-                    // instead, which is what tells that release it is the one.
-                    let releases = own_build_keeps_its_captures(p, w_var, &old, releases);
-                    let n = releases.len();
-                    for (i, r) in releases.into_iter().enumerate() {
-                        ops.insert(at + i, r);
+                    // `@FR-L-CapOwn` — replacing the record releases it: the record the field held
+                    // is bound as `___oldrec`, a view of the host, and the scope pass runs its
+                    // cascade right after the bind, once adoption has decided which slots it
+                    // OWNS (a captured parameter's it only borrows) and unless it is one this
+                    // frame built, whose captures the frame releases at its end (loft#2284).
+                    // So every slot it owns is released, the ones this build writes too
+                    // (loft#2884), whichever lambda and frame built it.
+                    let record = p.data.def(lambda_d as u32).closure_record();
+                    let unwritten = unwritten_union_slots(p, lambda_d as u32, &ops, w_var);
+                    // A struct literal's initialising write displaces nothing: the bind is an
+                    // assignment's alone (`Parser::fn_field_displaces`).
+                    let bound = usize::from(displaces);
+                    if displaces {
+                        ops.insert(
+                            at,
+                            p.bind_displaced_closure(&ref_code, field.clone(), record),
+                        );
                     }
-                    // …and the slots it does not write start as nothing: the new record is
-                    // claimed with whatever bytes the store held there (C137), and its cascade
-                    // reads every capture slot of the union.
+                    // …and the slots it does not write start as nothing (loft#1874).
                     let null = p.data.def_nr("OpNullRefSentinel");
                     for (i, pos) in unwritten.into_iter().enumerate() {
                         let clear = p.cl(
@@ -231,7 +212,7 @@ pub(super) fn emit_fn_ref_field_write(
                                 Value::Call(null, Vec::new()),
                             ],
                         );
-                        ops.insert(at + n + 1 + i, clear);
+                        ops.insert(at + bound + 1 + i, clear);
                     }
                 }
                 for op in &mut ops {
@@ -252,7 +233,14 @@ pub(super) fn emit_fn_ref_field_write(
             // `__closure_rec` vector at pos+4.  We need the host's
             // closure_rec field as a DbRef + the closure record's
             // known_type for `OpAppendVector`'s type parameter.
-            v_block(ops, Type::Void, "fn_ref_field_set")
+            // An assignment's write is `fn_ref_field_replace`: it replaces the record the field
+            // held, which the store records hold to its `___oldrec` release (loft#2884).
+            let name = if p.fn_field_displaces {
+                FN_FIELD_REPLACE
+            } else {
+                "fn_ref_field_set"
+            };
+            v_block(ops, Type::Void, name)
         }
         Value::Var(v) => {
             // Allow variable-to-field writes when both sides are non-capturing:
@@ -271,7 +259,7 @@ pub(super) fn emit_fn_ref_field_write(
                 false
             };
             let source_is_noncapturing =
-                matches!(p.vars.tp(v), Type::Function(..)) && p.vars.closure_var_of(v).is_none();
+                matches!(p.vars.tp(v), Type::Function(..)) && !p.fn_local_captures(v);
             if target_is_4b && source_is_noncapturing {
                 return p.cl("OpSetInt4", &[ref_code, pos_val, Value::FnRefDnr(v)]);
             }
@@ -288,9 +276,8 @@ pub(super) fn emit_fn_ref_field_write(
                 diagnostic!(
                     p.lexer,
                     Level::Error,
-                    "only inline lambda literals can be stored in fn-ref struct fields; \
-                     non-inline (variable / call) sources are not yet supported when the \
-                     source closure may capture (P215-deferred)"
+                    "a closure held in a variable cannot be stored in a struct field: {}",
+                    FN_FIELD_CURE
                 );
             }
             // Emit a no-op so the rest of construction proceeds.
@@ -303,8 +290,8 @@ pub(super) fn emit_fn_ref_field_write(
                 diagnostic!(
                     p.lexer,
                     Level::Error,
-                    "only inline lambda literals can be stored in fn-ref struct fields in this release; \
-                     bind the lambda directly inside the struct constructor"
+                    "a closure answered by a call cannot be stored in a struct field: {}",
+                    FN_FIELD_CURE
                 );
             }
             p.cl("OpSetInt4", &[ref_code, pos_val, Value::Int(0)])
@@ -322,20 +309,10 @@ pub(super) fn emit_fn_ref_field_write(
             // different arms of the same program.  The two spellings that WERE enumerated
             // got a diagnostic; the ones nobody thought of got the crash, which is the
             // difference this arm removes.
-            // loft#1869 — a closure record relaying a captured fn-ref from the record of the
-            // lambda it is built in: the d_nr half of that record's read lands here, and the
-            // closure half fills the `<name>__clos` capture beside it.
-            let relays_fn_ref = (d_nr as usize) < p.data.definitions.len()
-                && f_nr < p.data.def(d_nr).attributes().len()
-                && p.data
-                    .attr(d_nr, &format!("{}__clos", p.data.attr_name(d_nr, f_nr)))
-                    != usize::MAX;
             let d_nr_only = match other {
-                Value::Block(bl)
-                    if relays_fn_ref
-                        && bl.name == "fn_ref_field_read"
-                        && !bl.operators.is_empty() =>
-                {
+                // A fn read out of another struct's field: a plain one is four bytes, and one
+                // that can hold a closure was refused where it was read (`@FR-L-FieldCall`).
+                Value::Block(bl) if bl.name == "fn_ref_field_read" && !bl.operators.is_empty() => {
                     bl.operators[0].clone()
                 }
                 Value::FnRef(d, _, tp) => return p.fn_number_write(ref_code, pos_val, d, &tp),
@@ -350,10 +327,9 @@ pub(super) fn emit_fn_ref_field_write(
                         diagnostic!(
                             p.lexer,
                             Level::Error,
-                            "only inline lambda literals can be stored in fn-ref struct \
-                             fields; a non-inline source (a variable, a call, an \
-                             `if`/`match` arm) is not yet supported when the source \
-                             closure may capture (P215-deferred)"
+                            "a closure chosen by an `if`, `match` or `??` cannot be stored \
+                             in a struct field: {}",
+                            FN_FIELD_CURE
                         );
                     }
                     // Emit a no-op so the rest of construction proceeds, exactly as the
@@ -1038,12 +1014,12 @@ impl Parser {
         if ra == u32::MAX || rb == u32::MAX || ra == rb {
             return;
         }
-        let union = if self.data.def(ra).name.starts_with("__closure_u_") {
+        let union = if self.data.def(ra).label().starts_with("__closure_u_") {
             ra
         } else {
             let name = format!("__closure_u_{}", self.data.def(ra).name);
             let pos = *self.data.def(ra).position();
-            let u = self.data.add_def(&name, &pos, DefType::Struct);
+            let u = self.data.add_made_def(&name, &pos, DefType::Struct);
             self.merge_closure_attrs(u, ra, a);
             u
         };
@@ -1053,10 +1029,82 @@ impl Parser {
         }
     }
 
+    /// loft#2889, `@FR-L-CapOwn` — give every heap capture of a fn field's closure record an
+    /// EXIT slot beside it, `<slot>__exit`, hidden and owning.
+    ///
+    /// A frame that hands the struct holding the field to a call cannot know which record the
+    /// field holds when the struct leaves: the callee may write the field again and release the
+    /// record the frame built.  So that record only borrows what it captured, the frame keeps
+    /// each store, and at the store's release the frame writes it into this slot of whatever
+    /// record the field holds then (`Scopes::exit_handover`).  That record's cascade frees it,
+    /// once, on every run.  A slot nobody hands a store stays null and releases nothing.
+    /// Added after every file's field assignments are recorded and before the layout, so the
+    /// union record (loft#1874) and a single lambda's record get the same slots.
+    pub(super) fn add_field_exit_slots(&mut self) {
+        if !self.first_pass || !crate::keys::exit_capture_handover() {
+            return;
+        }
+        let mut records: Vec<u32> = Vec::new();
+        for d in 0..self.data.definitions() {
+            if self.data.def(d).def_type != DefType::Struct {
+                continue;
+            }
+            for a in self.data.def(d).attributes() {
+                if a.assigned_lambda_d_nr == u32::MAX
+                    || !matches!(a.typedef.base(), Type::Function(..))
+                {
+                    continue;
+                }
+                let rec = self.data.def(a.assigned_lambda_d_nr).closure_record();
+                if rec != u32::MAX && !records.contains(&rec) {
+                    records.push(rec);
+                }
+            }
+        }
+        for rec in records {
+            let slots: Vec<(String, Type)> = self
+                .data
+                .def(rec)
+                .attributes()
+                .iter()
+                .filter(|at| {
+                    !at.hidden
+                        && !at.name.starts_with("__")
+                        && !at.name.ends_with("__own")
+                        && !at.name.ends_with("__exit")
+                        && !at.name.ends_with("__clos")
+                        && matches!(at.typedef.base(), Type::Reference(held, deps)
+                            if !deps.is_empty()
+                                && !self.data.def(*held).label().starts_with("__cell_")
+                                && self.data.def(*held).name != crate::parser::vectors::FN_RECORD)
+                })
+                .map(|at| (at.name.clone(), at.typedef.clone()))
+                .collect();
+            for (slot, tp) in slots {
+                let exit = format!("{slot}__exit");
+                if self.data.attr(rec, &exit) != usize::MAX {
+                    continue;
+                }
+                if let Some(frame) = self.union_slot_frames.get(&(rec, slot.clone())).copied() {
+                    self.union_slot_frames.insert((rec, exit.clone()), frame);
+                }
+                let at = self.data.add_attribute(&mut self.lexer, rec, &exit, tp);
+                self.data.definitions[rec as usize].attributes[at].hidden = true;
+            }
+        }
+    }
+
     /// Add closure record `from`'s attributes — lambda `lambda`'s captures — to `into` by name.
-    /// A name `into` already holds as another type gets an attribute of its own for this
-    /// lambda, `<name>__<lambda>`, recorded in [`Self::capture_alias`].
+    ///
+    /// loft#2886, `@FR-L-CapOwn` — a slot belongs to ONE frame, the function whose body builds
+    /// the record: whether a capture is owned or borrowed is that frame's verdict, and the
+    /// record's one cascade reads it per slot.  So a name `into` already holds for another
+    /// frame gets a slot of its own, `f<frame>__<name>` ([`crate::scopes::capture_slot`] finds
+    /// it from the frame); lambdas of one frame share the name's slot.  A name `into` holds as
+    /// another type in the same frame gets `<name>__<lambda>`.  Both are recorded in
+    /// [`Self::capture_alias`].
     pub(super) fn merge_closure_attrs(&mut self, into: u32, from: u32, lambda: u32) {
+        let frame = self.lambda_frames.get(&lambda).copied().unwrap_or(u32::MAX);
         let attrs: Vec<(String, Type, bool)> = self
             .data
             .def(from)
@@ -1066,8 +1114,30 @@ impl Parser {
             .collect();
         for (name, tp, value_const) in attrs {
             let at = self.data.attr(into, &name);
+            let other_frame = at != usize::MAX
+                && crate::keys::frame_capture_slots()
+                && frame != u32::MAX
+                && self
+                    .union_slot_frames
+                    .get(&(into, name.clone()))
+                    .is_some_and(|f| *f != frame);
+            let framed = format!("f{frame}__{name}");
             let slot = if at == usize::MAX {
                 name.clone()
+            } else if other_frame {
+                let fa = self.data.attr(into, &framed);
+                if fa != usize::MAX && self.data.attr_type(into, fa) == tp {
+                    self.capture_alias.insert((lambda, name.clone()), framed);
+                    continue;
+                }
+                let alias = if fa == usize::MAX {
+                    framed
+                } else {
+                    format!("{name}__{lambda}")
+                };
+                self.capture_alias
+                    .insert((lambda, name.clone()), alias.clone());
+                alias
             } else if self.data.attr_type(into, at) == tp {
                 continue;
             } else {
@@ -1076,6 +1146,7 @@ impl Parser {
                     .insert((lambda, name.clone()), alias.clone());
                 alias
             };
+            self.union_slot_frames.insert((into, slot.clone()), frame);
             let at = self.data.add_attribute(&mut self.lexer, into, &slot, tp);
             self.data.definitions[into as usize].attributes[at].value_const = value_const;
             if let Some(shared) = self
@@ -1181,6 +1252,26 @@ pub(crate) type ParamWrites = crate::fxhash::FxHashMap<u32, Vec<bool>>;
 
 /// Compute the summary for `data` and answer [`callee_param_writes`] from it until dropped.
 pub(crate) fn param_writes_summary(data: &Data) -> ParamWritesSummary {
+    data.param_writes
+        .open(crate::data::Lazy::Ready(param_writes_of(data)))
+}
+
+/// [`param_writes_summary`], computed on the span's first read: for a span whose code holds
+/// the `Data` shared, where a phase that never asks should not pay for it.
+pub(crate) fn param_writes_summary_lazy(data: &Data) -> ParamWritesSummary {
+    data.param_writes
+        .open(crate::data::Lazy::<ParamWrites>::Pending)
+}
+
+/// Compute a lazy [`param_writes_summary_lazy`] span now, if it is still pending: a pass that
+/// changes bodies calls it before its first change, so the summary describes the bodies the
+/// pass found, as an eager one would.
+pub(crate) fn settle_param_writes(data: &Data) {
+    data.param_writes
+        .with_lazy(|| param_writes_of(data), |_: Option<&mut ParamWrites>| ());
+}
+
+fn param_writes_of(data: &Data) -> ParamWrites {
     let mut cur: crate::fxhash::FxHashMap<u32, Vec<bool>> = crate::fxhash::FxHashMap::default();
     let fns: Vec<u32> = (0..data.definitions())
         .filter(|&d| *data.def(d).code() != Value::Null && !data.def(d).attributes().is_empty())
@@ -1237,11 +1328,196 @@ pub(crate) fn param_writes_summary(data: &Data) -> ParamWritesSummary {
             }
         }
     }
-    data.param_writes.open(cur)
+    cur
 }
 
 /// The summary's answer for `fn_nr`, when one is open for this `Data` and holds it.
 fn summarised_param_writes(data: &Data, fn_nr: u32) -> Option<Vec<bool>> {
-    data.param_writes
-        .with(|m: Option<&mut ParamWrites>| m.as_ref()?.get(&fn_nr).cloned())
+    data.param_writes.with_lazy(
+        || param_writes_of(data),
+        |m: Option<&mut ParamWrites>| m.as_ref()?.get(&fn_nr).cloned(),
+    )
+}
+
+impl Parser {
+    /// `@FR-L-CapScalar` (@C198) — is `tp`, an attribute of a closure record, a value struct
+    /// held INLINE: the record's own copy (`Reference` with no deps), or the tagged slot of a
+    /// `V?` (`__nullable<V>`)?  A shared capture is a `Reference` with the share marker.
+    pub(crate) fn inline_value_capture(&self, tp: &Type) -> bool {
+        // `@FR-N-Shape`: a `τ?` is τ's own layout, so the wrapper is peeled first.
+        match tp.base() {
+            Type::Enum(syn, true, _) => self
+                .nullable_payload_struct(*syn)
+                .is_some_and(|d| self.data.is_value_struct(d)),
+            _ => matches!(tp.base(), Type::Reference(d, deps)
+                if self.data.is_value_struct(*d) && deps.is_empty()),
+        }
+    }
+
+    /// `@FR-L-CapScalar` (@C198) — a closure that reads a value struct answers the value the
+    /// variable had at the build.  Where nothing can change the variable from the build on, the
+    /// variable's own store holds exactly that value for as long as the closure can be called,
+    /// so the record shares it instead of holding a copy (GOALS.md § No gun to shoot yourself
+    /// in the foot with: the code says what is wanted, how is loft's).  At `parent_d`'s pass-1
+    /// body end, before `fill_all` lays the records out.
+    ///
+    /// The copy stays where the variable can change: a write that can run after a build that
+    /// captures it ([`writes_after_build`]: a later statement, anything in a loop around the
+    /// build), a closure that writes it, a parameter (whose store is the caller's while the
+    /// call runs and after a closure escapes it), a variable that is a view of another place
+    /// (its type carries deps), and one a written view depends on.  A rebind counts as a write.
+    pub(crate) fn share_unchanged_value_captures(&mut self, parent_d: u32) {
+        if !self.first_pass
+            || parent_d == u32::MAX
+            || (parent_d as usize) >= self.data.definitions.len()
+            || crate::keys::value_capture_share_off()
+        {
+            return;
+        }
+        let Some(direct) = self.fn_lambdas.get(&parent_d).cloned() else {
+            return;
+        };
+        let mut nested: Vec<u32> = Vec::new();
+        let mut todo: Vec<u32> = direct
+            .iter()
+            .filter_map(|d| self.fn_lambdas.get(d).cloned())
+            .flatten()
+            .collect();
+        while let Some(lam) = todo.pop() {
+            if nested.contains(&lam) || direct.contains(&lam) {
+                continue;
+            }
+            nested.push(lam);
+            if let Some(inner) = self.fn_lambdas.get(&lam) {
+                todo.extend(inner.iter().copied());
+            }
+        }
+        let code = self.data.def(parent_d).code().clone();
+        let closure_writes = self
+            .value_capture_writes
+            .get(&parent_d)
+            .cloned()
+            .unwrap_or_default();
+        // (lambda, attribute, name) of every inline value-struct capture of a direct lambda.
+        let mut inline: Vec<(u32, String)> = Vec::new();
+        for lam in &direct {
+            let rec = self.data.def(*lam).closure_record();
+            if rec == u32::MAX {
+                continue;
+            }
+            for a in 0..self.data.attributes(rec) {
+                if self.inline_value_capture(&self.data.attr_type(rec, a)) {
+                    inline.push((*lam, self.data.attr_name(rec, a)));
+                }
+            }
+        }
+        let mut names: Vec<String> = inline.iter().map(|(_, n)| n.clone()).collect();
+        names.sort();
+        names.dedup();
+        for name in names {
+            let v = self.vars.var(crate::variables::VarName::written(&name));
+            // @FR-O-Proxy asks copy — a view of another place may change with it: keep the copy.
+            if v == u16::MAX
+                || self.vars.is_argument(v)
+                || self.vars.is_value_param_shadow(v)
+                || closure_writes.contains(&name)
+                || !self.vars.tp(v).depend().is_empty()
+            {
+                continue;
+            }
+            let mut unchanged = true;
+            for (lam, _) in inline.iter().filter(|(_, n)| *n == name) {
+                // A build this body does not show is no proof of anything: the copy stays.
+                if !builds_lambda(&code, *lam) {
+                    unchanged = false;
+                    break;
+                }
+                let after = writes_after_build(&code, *lam, &self.data, &self.vars);
+                if after.contains(&v)
+                    || after
+                        .iter()
+                        .any(|w| *w != v && self.vars.tp(*w).depend().contains(&v))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+            if !unchanged {
+                continue;
+            }
+            let shared = self.closure_attr_type(&self.vars.tp(v).clone());
+            for lam in direct.iter().chain(nested.iter()) {
+                let rec = self.data.def(*lam).closure_record();
+                if rec == u32::MAX {
+                    continue;
+                }
+                let a = self.capture_attr(*lam, rec, &name);
+                if a != usize::MAX && self.inline_value_capture(&self.data.attr_type(rec, a)) {
+                    self.data.retype_capture_attr(rec, a, shared.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Does `code` build lambda `lambda`'s closure — hold its `FnRef`?
+fn builds_lambda(code: &Value, lambda: u32) -> bool {
+    if let Value::FnRef(d, _, _) = code
+        && u32::try_from(*d) == Ok(lambda)
+    {
+        return true;
+    }
+    let mut found = false;
+    code.for_each_child(&mut |c| found = found || builds_lambda(c, lambda));
+    found
+}
+
+/// The variables a write can reach after lambda `lambda`'s closure is built in `code`: every
+/// later statement of each block around the build, everything in a loop around it (a later pass
+/// runs after it), and the rest of the statement that holds it.  An over-count only keeps a
+/// copy, so a statement whose order inside is not followed counts whole.
+fn writes_after_build(
+    code: &Value,
+    lambda: u32,
+    data: &Data,
+    vars: &crate::variables::Function,
+) -> crate::fxhash::FxHashSet<u16> {
+    let mut out = crate::fxhash::FxHashSet::default();
+    let mut cache = crate::fxhash::FxHashMap::default();
+    collect_after(code, lambda, data, vars, &mut out, &mut cache);
+    out
+}
+
+fn collect_after(
+    code: &Value,
+    lambda: u32,
+    data: &Data,
+    vars: &crate::variables::Function,
+    out: &mut crate::fxhash::FxHashSet<u16>,
+    cache: &mut crate::fxhash::FxHashMap<u32, Vec<bool>>,
+) -> bool {
+    if !builds_lambda(code, lambda) {
+        return false;
+    }
+    match code {
+        Value::Block(block) => {
+            let mut built = false;
+            for item in &block.operators {
+                if built {
+                    find_written_vars(item, data, vars, out, cache);
+                } else {
+                    built = collect_after(item, lambda, data, vars, out, cache);
+                }
+            }
+        }
+        Value::If(cond, then, els) if !builds_lambda(cond, lambda) => {
+            collect_after(then, lambda, data, vars, out, cache);
+            collect_after(els, lambda, data, vars, out, cache);
+        }
+        Value::Span(b) => {
+            collect_after(&b.1, lambda, data, vars, out, cache);
+        }
+        _ => find_written_vars(code, data, vars, out, cache),
+    }
+    true
 }

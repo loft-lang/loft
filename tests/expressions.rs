@@ -544,12 +544,12 @@ fn coroutine_create_basic() {
     // A generator function should return an iterator without executing the body.
     code!(
         "fn count() -> iterator<integer> { yield 1; yield 2; yield 3; }
-         fn test_count() -> integer {
+         fn first_count() -> integer {
             gen = count();
-            next(gen)
+            gen#next
          }"
     )
-    .expr("test_count()")
+    .expr("first_count()")
     .result(Value::Int(1));
 }
 
@@ -560,9 +560,9 @@ fn coroutine_next_sequence() {
         "fn count() -> iterator<integer> { yield 10; yield 20; yield 30; }
          fn sum_three() -> integer {
             gen = count();
-            a = next(gen);
-            b = next(gen);
-            c = next(gen);
+            a = gen#next;
+            b = gen#next;
+            c = gen#next;
             a + b + c
          }"
     )
@@ -577,8 +577,8 @@ fn coroutine_exhausted() {
         "fn one_val() -> iterator<integer> { yield 42; }
          fn check() -> boolean {
             gen = one_val();
-            next(gen);
-            next(gen);
+            gen#next;
+            gen#next;
             exhausted(gen)
          }"
     )
@@ -593,7 +593,7 @@ fn coroutine_for_loop() {
         "fn range3() -> iterator<integer> { yield 1; yield 2; yield 3; }
          fn sum_gen() -> integer {
             total = 0;
-            for n in range3() { total += n; }
+            #ends \"range3() runs out\" for n in range3() { total += n; }
             total
          }"
     )
@@ -614,7 +614,7 @@ fn coroutine_call_helper_between_yields() {
             yield double(10);
          }"
     )
-    .expr("total = 0; for n in gen() { total += n; }; total")
+    .expr("total = 0; #ends \"gen() runs out\" for n in gen() { total += n; }; total")
     .result(Value::Int(30));
 }
 
@@ -631,7 +631,7 @@ fn coroutine_text_param_survives_yield() {
          }
          fn sum_lens() -> integer {
             total = 0;
-            for n in gen_len(\"hello\") { total += n; }
+            #ends \"the walk runs out\" for n in gen_len(\"hello\") { total += n; }
             total
          }"
     )
@@ -654,7 +654,7 @@ fn coroutine_text_local_survives_yield() {
          }
          fn joined() -> text {
             result = \"\";
-            for w in gen_words() { result += w; result += \" \"; }
+            #ends \"gen_words() runs out\" for w in gen_words() { result += w; result += \" \"; }
             result
          }"
     )
@@ -684,7 +684,7 @@ fn coroutine_yield_from() {
          fn outer() -> iterator<integer> { yield 1; yield from inner(); yield 2; }
          fn sum_all() -> integer {
             total = 0;
-            for n in outer() { total += n; }
+            #ends \"outer() runs out\" for n in outer() { total += n; }
             total
          }"
     )
@@ -716,7 +716,7 @@ fn coroutine_frame_freed_after_exhaustion() {
         "fn up_to_two() -> iterator<integer> { yield 1; yield 2; }
          fn sum_many() -> integer {
              total = 0;
-             for _ in 0..1000 { for n in up_to_two() { total += n; } }
+             for _ in 0..1000 { #ends \"up_to_two() runs out\" for n in up_to_two() { total += n; } }
              total
          }"
     )
@@ -740,7 +740,7 @@ fn coroutine_text_positions_save_restore() {
         "fn gen_ints() -> iterator<integer> { yield 1; yield 2; yield 3; }
          fn sum_with_label(label: text) -> integer {
              total = 0;
-             for n in gen_ints() { total += n; }
+             #ends \"gen_ints() runs out\" for n in gen_ints() { total += n; }
              len(label) + total
          }"
     )
@@ -897,7 +897,7 @@ fn coroutine_text_arg_dynamic_serialised() {
          }
          fn sum_dynamic_lens(n: integer) -> integer {
              total = 0;
-             for v in gen_label(\"item {n}\") { total += v; }
+             #ends \"the walk runs out\" for v in gen_label(\"item {n}\") { total += v; }
              total
          }"
     )
@@ -928,7 +928,7 @@ fn coroutine_text_arg_freed_at_return() {
          }
          fn sum_twice(n: integer) -> integer {
              total = 0;
-             for v in gen_len_twice(\"item {n}\") { total += v; }
+             #ends \"the walk runs out\" for v in gen_len_twice(\"item {n}\") { total += v; }
              total
          }"
     )
@@ -954,7 +954,7 @@ fn coroutine_early_break_frame_freed() {
     code!(
         "fn count3() -> iterator<integer> { yield 1; yield 2; yield 3; }
          fn take_first() -> integer {
-             for v in count3() {
+             #ends \"count3() runs out\" for v in count3() {
                  return v;
              }
              0
@@ -986,7 +986,7 @@ fn coroutine_text_local_early_break() {
              yield greeting;
          }
          fn take_first_len() -> integer {
-             for g in gen_greet() {
+             #ends \"gen_greet() runs out\" for g in gen_greet() {
                  return len(g);
              }
              0
@@ -1016,7 +1016,7 @@ fn coroutine_text_local_declared_after_first_yield() {
              yield len(label);
          }
          fn take_first_int() -> integer {
-             for n in gen_late_text() {
+             #ends \"gen_late_text() runs out\" for n in gen_late_text() {
                  return n;
              }
              0
@@ -1148,7 +1148,7 @@ fn p324_integer_generator_with_concurrent_store_mutation_no_longer_panics() {
              lst = BoxList {};
              lst.items += [Box { val: 0 }];
              total = 0;
-             for n in count_up() {
+             #ends \"count_up() runs out\" for n in count_up() {
                  lst.items += [Box { val: n }];
                  total += n;
              }
@@ -1556,7 +1556,7 @@ fn coroutine_yield_from_range_loop() {
     .expr(
         "{
         total = 0;
-        for x in yield_range() { total = total + x };
+        #ends \"yield_range() runs out\" for x in yield_range() { total = total + x };
         total
     }",
     )
@@ -1576,7 +1576,7 @@ fn coroutine_yield_from_vector_loop() {
     .expr(
         "{
         total = 0;
-        for x in yield_items([10, 20, 30]) { total = total + x };
+        #ends \"yield_items([10, 20, 30]) runs out\" for x in yield_items([10, 20, 30]) { total = total + x };
         total
     }",
     )
@@ -1597,7 +1597,7 @@ fn coroutine_yield_from_text_loop() {
     .expr(
         "{
         count = 0;
-        for _ch in yield_chars(\"ab\") { count = count + 1 };
+        #ends \"the walk runs out\" for _ch in yield_chars(\"ab\") { count = count + 1 };
         count
     }",
     )
@@ -1617,7 +1617,7 @@ fn coroutine_character_iterator_exhausts() {
     .expr(
         "{
         count = 0;
-        for _c in gen_chars() { count = count + 1 };
+        #ends \"gen_chars() runs out\" for _c in gen_chars() { count = count + 1 };
         count
     }",
     )
@@ -1637,7 +1637,7 @@ fn coroutine_yield_from_struct_vector_loop() {
     .expr(
         "{
         total = 0;
-        for v in yield_values([Node{value:10}, Node{value:20}, Node{value:30}]) {
+        #ends \"yield_values runs out\" for v in yield_values([Node{value:10}, Node{value:20}, Node{value:30}]) {
             total = total + v
         };
         total
@@ -1659,7 +1659,7 @@ fn coroutine_yield_from_field_text_loop() {
     .expr(
         "{
         count = 0;
-        for _ch in yield_name_chars(Item{name: \"hi\"}) { count = count + 1 };
+        #ends \"yield_name_chars runs out\" for _ch in yield_name_chars(Item{name: \"hi\"}) { count = count + 1 };
         count
     }",
     )
@@ -1680,7 +1680,7 @@ fn coroutine_multi_text_params() {
     .expr(
         "{
         count = 0;
-        for _c in join_chars(\"he\", \"lo\") { count = count + 1 };
+        #ends \"the walk runs out\" for _c in join_chars(\"he\", \"lo\") { count = count + 1 };
         count
     }",
     )
@@ -1700,7 +1700,7 @@ fn coroutine_text_local_after_yield() {
     .expr(
         "{
         total = 0;
-        for v in lazy_labels() { total = total + v };
+        #ends \"lazy_labels() runs out\" for v in lazy_labels() { total = total + v };
         total
     }",
     )
@@ -1721,7 +1721,7 @@ fn coroutine_text_local_nested_block() {
     .expr(
         "{
         total = 0;
-        for n in text_lens([\"hi\", \"bye\"]) { total = total + n };
+        #ends \"the walk runs out\" for n in text_lens([\"hi\", \"bye\"]) { total = total + n };
         total
     }",
     )

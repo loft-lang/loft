@@ -36,6 +36,9 @@ LOFT_C_LINT=1 loft --native-c p.loft  # compile afresh with -Wall -Wextra instea
 loft --emit-c out.c prog.loft      # write the C; exit 2 with "does not carry this program
                                    #   yet: <fn>: <why>" for a construct not carried
 cc -std=c11 out.c -o prog -lm && ./prog
+loft --emit-c out.c --emit-c-lines prog.loft   # the same code with a `#line` per statement:
+                                   #   built `-g`, a profiler, a debugger or the allocation probe
+                                   #   (bench/portal/alloc_steady.py) names the loft line
 python3 scripts/c_sweep.py         # every corpus program: C against the interpreter
 python3 scripts/c_sweep.py --asan  # the same, built with AddressSanitizer + UBSan
 python3 scripts/c_sweep.py --poison  # the store poison modes, against the interpreter's
@@ -509,7 +512,7 @@ bytes served from a 4 KB buffer that a miss refills with one `fread`, and the po
 back on every exit — the loop's end, a `break` or `continue` past it, a `return` (loft has no
 exception, so these are all of them; Rust's guard does the same by its drop).  The stream's
 own position is recorded as it stands, so a read through the record afterwards seeks to its
-`#next`.  An unheld read of up to 15 bytes lands in a stack buffer.  `LOFT_NO_FILE_HOLD=1`
+`#after`.  An unheld read of up to 15 bytes lands in a stack buffer.  `LOFT_NO_FILE_HOLD=1`
 reads every value through the record, as on native.
 
 **Text walks.**  Four native rewrites, each read from the analysis native uses.  A

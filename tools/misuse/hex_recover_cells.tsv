@@ -1,0 +1,20 @@
+cell	function	rung	answer	report	why
+ctl_rebuild_with	rebuild_with	ok	1 0 1	-	the right call: the smallest triangle is one of the forms of level 1, recovered exactly and once
+rebuild_with_no_candidates	rebuild_with	4	2 -1 0	-	a candidate set never built answers R2 with a rho of -1, and -1 is no count of cells
+rebuild_with_form_above_candidates	rebuild_with	4	2 3 0	-	a triangle of side 2 against the forms of level 1 answers R2, as a blob does, though a form draws it; documented
+rebuild_with_candidates_twice	rebuild_with	4	2 0 2	-	a candidate set that holds each form twice answers R2 for the smallest triangle: two matches, and R2 is the refusal
+ctl_rebuild_construct	rebuild_construct	ok	1 0 1 1 0 1	-	the right calls: both triangles are read off their fields exactly
+rebuild_construct_before_drawing	rebuild_construct	4	2 0 0	-	a field nothing was drawn into answers R2, the refusal, with the rho 0 an exact answer has
+ctl_rebuild_construct_text	rebuild_construct_text	ok	roof 3	-	the right call: the text reads back as its name and a form of three sides
+rebuild_construct_text_name_two_words	rebuild_construct_text	5	my 0	-	a name of two words answers a text, as a name of one word does, and `form_read` refuses it: no side reads back
+ctl_digest_eq	digest_eq	ok	true true	-	the right calls: `field_norm` is the same wherever the shape sits, `field_digest` however it is turned
+digest_eq_exact_against_norm	digest_eq	5	false	-	the exact digest and the normalised one of one field answer false, as two different shapes do
+field_norm_text_of_a_turned_copy	field_norm_text	5	false	-	a copy turned 60 degrees answers another text, as another shape does; its doc comment says the same shape however it is turned
+ctl_orient	orient_k	ok	1 3 -1 3	-	the right calls: (2, 0) turned 60 degrees is (1, 3), and orientation 6 mirrors (1, 3) to (-1, 3)
+orient_given_a_cell	orient_k	5	0 1	-	the cell (1, 0) given for its lattice point (2, 0) answers (0, 1), which is no lattice point, as plain numbers
+orient_orientation_12	orient_m	5	-1 3	-	orientation 12, one past the last, answers as orientation 6 does
+ctl_side_heading	side_heading	ok	2 2	-	the right calls: (2, 6) is two steps of heading 2
+side_heading_dk_dm_swapped	side_heading	4	-1	-	dk and dm the wrong way round run along no heading, and -1 is no heading; documented
+side_len_of_no_heading	side_len	5	2	-	the -1 of `side_heading` given on as the heading is read as heading 11 and answers 2 steps, as a side that long does
+ctl_forms_sides	forms_sides	ok	1 0 1	-	the right call: the forms of 3 sides and length 1 hold the smallest triangle once
+forms_sides_sides_length_swapped	forms_sides	5	0	-	sides and length the wrong way round answer no form, as a side count nothing closes on does

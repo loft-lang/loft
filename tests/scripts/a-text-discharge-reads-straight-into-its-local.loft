@@ -47,6 +47,7 @@ fn default_names_the_target(v: const vector<text>) -> text {
   w
 }
 
+#test
 fn test_reads_straight_in() {
   v = ["x", "yy", "zzz"];
   assert(bind(v, 1) == "[yy]", "in range {bind(v, 1)}");
@@ -56,6 +57,7 @@ fn test_reads_straight_in() {
   assert(lengths(v, 10) == 15, "a loop of binds {lengths(v, 10)}");
 }
 
+#test
 fn test_the_target_in_the_read_or_the_default() {
   v = ["x", "yy", "zzz"];
   assert(read_names_the_target(v) == "zzz", "read by len(w) {read_names_the_target(v)}");

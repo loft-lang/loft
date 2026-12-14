@@ -1,11 +1,13 @@
 use p144_pkg;
 
+#test
 fn test_box_ensure() {
   b = Box { items: [] };
   box_ensure(b);
   assert(len(b.items) == 1, "one item");
 }
 
+#test
 fn test_box_set() {
   b = Box { items: [] };
   box_set(b, 0, 42);

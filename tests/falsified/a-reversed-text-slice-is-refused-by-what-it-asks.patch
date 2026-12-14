@@ -1,0 +1,67 @@
+diff --git b/src/parser/fields.rs a/src/parser/fields.rs
+index 8a36fcad1e..5762d4bf34 100644
+--- b/src/parser/fields.rs
++++ a/src/parser/fields.rs
+@@ -2067,19 +2067,6 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
+             let index_t = if self.lexer.peek_token("..") {
+                 p = Value::Int(0);
+                 self.count_type()
+-            } else if self.text_rev_subscript() {
+-                // `@FR-Slice-Value` — a text is not reversed (`rev` takes a range, a vector, a
+-                // sorted or an index, and no rule reverses a text): `s[rev(a..b)]` is
+-                // refused by what it asks, where it failed inside a call's arguments with
+-                // "Expect token )".  The range is read and the subscript stands in as `s[0]`.
+-                diagnostic!(
+-                    self.lexer,
+-                    Level::Error,
+-                    "a text slice is not reversed — `rev` reverses a range, a vector, a sorted or \
+-                     an index; collect the characters first: `rev([for c in s[a..b] {{ c }}])`"
+-                );
+-                p = Value::Int(0);
+-                self.count_type()
+             } else {
+                 self.expression(&mut p)
+             };
+diff --git b/src/parser/hints.rs a/src/parser/hints.rs
+index f1ba1bd952..bd1878a11d 100644
+--- b/src/parser/hints.rs
++++ a/src/parser/hints.rs
+@@ -502,38 +502,6 @@ impl Parser {
+         found
+     }
+ 
+-    /// `@FR-Slice-Value` — is a text's subscript `rev(a..b)` (no user `rev` in scope)?  Consumes
+-    /// the `rev( … )` when it is, so the subscript's `]` follows; leaves the lexer untouched
+-    /// otherwise.
+-    pub(crate) fn text_rev_subscript(&mut self) -> bool {
+-        if self.vars.name_exists("rev")
+-            || !matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(t) if t == "rev")
+-        {
+-            return false;
+-        }
+-        let link = self.lexer.link();
+-        self.lexer.has_identifier();
+-        if !self.lexer.has_token("(") {
+-            self.lexer.revert(link);
+-            return false;
+-        }
+-        let mut from = Value::Null;
+-        if !self.lexer.peek_token("..") {
+-            self.expression(&mut from);
+-        }
+-        if !self.lexer.has_token("..") {
+-            self.lexer.revert(link);
+-            return false;
+-        }
+-        self.lexer.has_token("=");
+-        if !self.lexer.peek_token(")") {
+-            let mut till = Value::Null;
+-            self.expression(&mut till);
+-        }
+-        self.lexer.token(")");
+-        true
+-    }
+-
+     /// `@FR-I-Cursor` — the refusal [`Self::range_end_casts_to_cursor`] answers yes to.
+     pub(crate) fn refuse_range_end_cast(&mut self) {
+         diagnostic!(

@@ -22,6 +22,7 @@ use hex_world;
 // ── chunk addressing ─────────────────────────────────────────────
 
 // chunk_idx_32 returns floor(v / 32), correct for negative v.
+#test
 fn test_chunk_idx_positive() {
   assert(chunk_idx_32(0)  == 0,  "0 → 0");
   assert(chunk_idx_32(31) == 0,  "31 → 0");
@@ -30,6 +31,7 @@ fn test_chunk_idx_positive() {
   assert(chunk_idx_32(64) == 2,  "64 → 2");
 }
 
+#test
 fn test_chunk_idx_negative() {
   assert(chunk_idx_32(-1)  == -1, "-1 → -1 (floor, not trunc)");
   assert(chunk_idx_32(-31) == -1, "-31 → -1");
@@ -38,6 +40,7 @@ fn test_chunk_idx_negative() {
   assert(chunk_idx_32(-64) == -2, "-64 → -2 (boundary)");
 }
 
+#test
 fn test_hex_idx_in_range() {
   assert(hex_idx_32(0)   == 0,  "0 → 0");
   assert(hex_idx_32(31)  == 31, "31 → 31");
@@ -50,11 +53,13 @@ fn test_hex_idx_in_range() {
 
 // ── aggregates ──────────────────────────────────────────────────
 
+#test
 fn test_cell_count_empty() {
   w = world_empty();
   assert(cell_count(w) == 0, "empty world has 0 cells");
 }
 
+#test
 fn test_cell_count_after_set() {
   w = world_empty();
   set_cell(w, 0, 0, Cell{c_color: 1, c_height: 0, c_age: 0});
@@ -70,6 +75,7 @@ fn test_cell_count_after_set() {
   assert(cell_count(w) == 2, "clearing brings count to 2");
 }
 
+#test
 fn test_neighbour_count_isolated() {
   w = world_empty();
   set_cell(w, 0, 0, Cell{c_color: 1, c_height: 0, c_age: 0});
@@ -77,6 +83,7 @@ fn test_neighbour_count_isolated() {
   assert(neighbour_count(w, 0, 0) == 0, "isolated cell: 0 neighbours");
 }
 
+#test
 fn test_neighbour_count_full() {
   w = world_empty();
   // Centre at (0,0); fill all six axial-hex neighbours.
@@ -92,6 +99,7 @@ fn test_neighbour_count_full() {
 
 // ── save / load round-trip ───────────────────────────────────────
 
+#test
 fn test_save_load_empty_world() {
   w = world_empty();
   world_save(w, "tests/_tmp_empty.bin");
@@ -102,6 +110,7 @@ fn test_save_load_empty_world() {
   assert(cell_count(loaded) == 0, "loaded has 0 cells");
 }
 
+#test
 fn test_save_load_single_cell() {
   w = world_empty();
   set_cell(w, 5, 7, Cell{c_color: 42, c_height: 9, c_age: 100});
@@ -115,6 +124,7 @@ fn test_save_load_single_cell() {
   assert(c.c_age == 100,   "age preserved, got {c.c_age}");
 }
 
+#test
 fn test_save_load_many_cells_across_chunks() {
   w = world_empty();
   // 4 cells in 4 different chunks (q crosses 32, r crosses 32, and
@@ -137,6 +147,7 @@ fn test_save_load_many_cells_across_chunks() {
   assert(c4.c_color == 4 && c4.c_age == 4, "(-10,-10) color=4 age=4");
 }
 
+#test
 fn test_save_load_tick_preserved() {
   w = world_empty();
   set_cell(w, 0, 0, Cell{c_color: 1, c_height: 0, c_age: 0});
@@ -153,6 +164,7 @@ fn test_save_load_tick_preserved() {
   assert(loaded.tick == 3, "tick preserved, got {loaded.tick}");
 }
 
+#test
 fn test_save_load_negative_coords() {
   w = world_empty();
   set_cell(w, -50, -50, Cell{c_color: 5, c_height: 0, c_age: 50});
@@ -169,6 +181,7 @@ fn test_save_load_negative_coords() {
 
 // ── world_load failure modes ─────────────────────────────────────
 
+#test
 fn test_load_missing_returns_zero() {
   loaded = world_empty();
   n = world_load(loaded, "tests/no_such_world_a8b3c7d.bin");
@@ -177,6 +190,7 @@ fn test_load_missing_returns_zero() {
   assert(cell_count(loaded) == 0, "no cells loaded");
 }
 
+#test
 fn test_load_wrong_magic_returns_zero() {
   // Write a 16-byte garbage header (wrong magic) and confirm
   // world_load bails without panicking.
@@ -195,6 +209,7 @@ fn test_load_wrong_magic_returns_zero() {
   assert(n == 0, "wrong magic returns 0, no panic");
 }
 
+#test
 fn test_load_wrong_version_returns_zero() {
   // Correct magic, but unsupported version.
   {

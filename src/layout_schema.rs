@@ -88,9 +88,11 @@ pub fn program_roots(data: &crate::data::Data) -> Vec<u16> {
 /// dependency's own layout, held against its own data floor: counting it here made a
 /// dependency's declared break read as a break of every dependent (LIBRARY_DEPENDENCIES.md
 /// § What moves, 3).  A type an own record holds in any field is still reached, through the
-/// layout closure of that record.
+/// layout closure of that record.  A record the package hands on with `pub use` (`entry` is its
+/// entry file) is the package's own surface (@C98), so it is a root too: its reshape in the
+/// other package is a layout change of this one.
 #[must_use]
-pub fn package_roots(data: &crate::data::Data, own_dir: &std::path::Path) -> Vec<u16> {
+pub fn package_roots(data: &crate::data::Data, own_dir: &std::path::Path, entry: &str) -> Vec<u16> {
     let own_dir = crate::file_access::plain_canonical(own_dir);
     let mut under: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
     let mut own = |d: u32| {
@@ -102,8 +104,13 @@ pub fn package_roots(data: &crate::data::Data, own_dir: &std::path::Path) -> Vec
     let owned: std::collections::HashSet<u32> =
         (0..data.definitions()).filter(|&d| own(d)).collect();
     let named = crate::api_surface::defs_named_by_pub_items(data, &owned);
+    let passed = crate::api_surface::passed_on(data, entry);
+    let handed_on = |d: u32| {
+        data.def(d).pub_visible
+            && (passed.every.contains(&data.def(d).source) || passed.names.contains_key(&d))
+    };
     root_defs(data)
-        .filter(|d| owned.contains(d) || named.contains(d))
+        .filter(|&d| owned.contains(&d) || named.contains(&d) || handed_on(d))
         .map(|d_nr| data.def(d_nr).known_type)
         .collect()
 }

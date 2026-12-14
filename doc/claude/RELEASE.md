@@ -38,6 +38,14 @@ rewrite, a feature round, a validated batch) waits for the next cycle, even a st
 owner asked to include earlier: every join brings join-only reds and restarts the gate, so a
 branch that keeps taking batches never ships.  A batch already joined and verified stays.
 
+**A staged language change counts a DAILY release as a release** (owner).  Some changes are
+ruled in steps: first the new spelling with the old one steered away from, the old one
+dropped "in the release after".  Here the step may follow once a daily build of `main`
+carries the step before it; it does not wait for the monthly release.  loft has little
+public use yet, so a language enhancement is not held for the month's end.  The owner may
+change this rule once outside programs depend on loft.  The promise in
+[COMPATIBILITY.md](COMPATIBILITY.md), which keeps a program working, is not affected.
+
 ### Documentation validation — required for EVERY release
 
 **No release is tagged until its documentation has been validated against the build it ships,
@@ -553,7 +561,7 @@ Check definitions: [API_SURFACE.md § S7](API_SURFACE.md).
 
 | # | Check | Command | Status |
 |---|---|---|---|
-| 0a | **Stdlib API surface** — no missing docs, no doc-quality (plan-tag/history) violations, no duplicate `pub fn`s | `scripts/api_lint.py --check default/*.loft` → `0 active` | **[now]** |
+| 0a | **Stdlib API surface** — no missing docs, no doc-quality (plan-tag/history) violations, no duplicate `pub fn`s, no swap or flag signature outside the baseline | `scripts/api_lint.py --check default/*.loft` → `0 active` | **[now]** |
 | 0b | **Guide-page code runs** — every example in `tests/docs/*.loft` executes on both backends (they are tests) | `make test` (the `docs` suite) | **[now]** |
 | 0c | **No stale language in prose** — temporal/hedge words (`currently`, `planned`, `for now`, `not yet`, `TODO`, `Qn`) in guide + comparison prose; each removed or justified | `api_lint --check` over the doc corpus | **[build]** — fallback: `grep -rnEi '(currently\|planned\|for now\|not yet\|TODO\|coming soon)' tests/docs/*.loft doc/*.md` |
 | 0d | **References resolve** — every `` `make <target>` `` / `--flag` named in prose is a real Makefile target / CLI flag; ([build]) every function/type/symbol too | `doc_review` (target+flag resolution) | **[now]** targets/flags · **[build]** API symbols |

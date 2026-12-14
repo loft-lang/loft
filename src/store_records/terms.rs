@@ -55,7 +55,7 @@ impl Terms {
             if is_source(vars, t) {
                 continue;
             }
-            if let Some(x) = vars.name(t).strip_prefix("__own_") {
+            if let Some(x) = vars.label(t).strip_prefix("__own_") {
                 add(&mut temps, vars, t, 0, format!("`{x}`"));
                 continue;
             }

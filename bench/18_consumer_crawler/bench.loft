@@ -272,6 +272,7 @@ fn heap_swap(hk: vector<integer>, hv: vector<integer>, a: integer, b: integer) {
 fn heap_sift_up(hk: vector<integer>, hv: vector<integer>, start: integer) {
   i = start;
   done = false;
+  #decreases i
   while !done {
     if i <= 0 {
       done = true;
@@ -290,6 +291,7 @@ fn heap_sift_up(hk: vector<integer>, hv: vector<integer>, start: integer) {
 fn heap_sift_down(hk: vector<integer>, hv: vector<integer>, size: integer) {
   i = 0;
   done = false;
+  #decreases size - i
   while !done {
     l = 2 * i + 1;
     r = 2 * i + 2;
@@ -330,6 +332,7 @@ fn hydro_pitfill(rgn: const Region) -> vector<integer> {
       }
     }
   }
+  #ends "each cell is pushed once: `seen` marks it as it goes in"
   while size > 0 {
     lvl = hk[0] ?? 0;
     idx = hv[0] ?? 0;
@@ -404,6 +407,7 @@ fn talus_relax(bed: vector<float>, rub: &vector<float>, g: integer) -> integer {
   sr = REPOSE_TAN * DETAIL_CELL_M;
   it = 0;
   sweeps = 0;
+  #decreases TALUS_ITERS - it
   while it < TALUS_ITERS {
     moved = 0.0;
     for r in 0..g {
@@ -449,6 +453,7 @@ fn measure_text(str: text) -> float {
 fn fit_text(str: text, max_w: float) -> text {
   if measure_text(str) <= max_w { return str; }
   out = str;
+  #decreases len(out)
   while len(out) > 1 && measure_text("{out}…") > max_w {
     out = out[..(len(out) - 1)];
   }
@@ -554,7 +559,7 @@ fn c_quadratic_out(vs: const vector<float>) -> integer {
 // ── crawler `read_i16_vec`: `bf#read(2) as i16`, one element at a time ─────────────────
 fn write_region_bin(path: text, salt: integer, n: integer) {
   f = file(path);
-  f.set_file_size(0);
+  _ = f.set_file_size(0);
   f#format = LittleEndian;
   for i in 0..n {
     v = ((i * 7919 + salt * 131) & 65535) - 32768;
@@ -677,6 +682,7 @@ fn arg_n(dflt: integer) -> integer {
   an_args = arguments();
   an_n = dflt;
   an_i = 0;
+  #decreases len(an_args) - an_i
   while an_i < len(an_args) {
     if an_args[an_i]? == "--n" && an_i + 1 < len(an_args) {
       an_n = (an_args[an_i + 1]? as integer?)?;

@@ -4,4 +4,5 @@ fn f(n: integer) -> integer {
   if n > 0 { a: vector<integer> = [1, 2, 3]; b = Bag { items: a }; }
   b.items[0] + b.items.len()
 }
+#test
 fn test_31() { assert(f(5) == 4, "vec into escaping struct"); }

@@ -232,7 +232,7 @@ fn c9() {
 fn c10() {
   s = 0;
   for i in 0..4 {
-    scan(3, i);
+    _ = scan(3, i);
     m = scan(3, i + 1);
     s += val(m);
   }

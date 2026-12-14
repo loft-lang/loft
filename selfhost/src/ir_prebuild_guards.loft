@@ -106,10 +106,12 @@ fn patch_list(ops: Ops, list: vector<ir::Node>, once: vector<integer>, c: Count)
   out: vector<ir::Node> = [];
   i = 0;
   total = len(list);
+  #decreases total - i
   while i < total {
     w = prebuild_guard_of(ops, list[i]!);
     if w >= 0 && scope_fn::has(once, w) {
       j = i;
+      #decreases total - j
       while j < total && prebuild_guard_of(ops, list[j]!) == w {
         j += 1;
       }
@@ -165,7 +167,7 @@ pub fn rewrite_program(b: ir::Bundle) {
     f = d.variables;
     once: vector<integer> = [];
     for w in 0..scope_fn::count(f) {
-      if scope_fn::name(f, w).starts_with("___clos_") && !scope_fn::is_argument(f, w) && built_once(ops, d.code[0]!, w) {
+      if scope_fn::fn_label(f, w).starts_with("___clos_") && !scope_fn::is_argument(f, w) && built_once(ops, d.code[0]!, w) {
         once += [w];
       }
     }

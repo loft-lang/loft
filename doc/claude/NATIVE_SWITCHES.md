@@ -217,7 +217,7 @@ rest. **`LOFT_NO_FLAT_COPY=1`** (`@FR-R-FlatCopy`, default-ON, runtime and gener
 where the block holds both — and is the first bisect step for a wrong value or a leak right
 after a record copy. **`LOFT_NO_CHAR_WALK=1`** (`@FR-R-CharWalk`, default-ON, generation time,
 `--native` only) makes `for c in text` take every character through the step as written again —
-with it off, an ASCII byte other than NUL is one move (the byte is `c`, `c#next` steps by one;
+with it off, an ASCII byte other than NUL is one move (the byte is `c`, `c#after` steps by one;
 every other byte, a NUL — whose read notes a fault — and the end take the written step in the
 `else` arm), and where nothing in the loop writes the text its null test — a content compare of
 the whole text LLVM does not hoist — is asked ONCE before the loop — and is the first bisect
@@ -449,9 +449,9 @@ wrong element after a frame-built record is appended; cells `tests/scripts/158-a
 
 **`LOFT_NO_FILE_HOLD=1`** (`@FR-R-FileHold`, default-ON, generation time, `--native` only)
 sends every scalar file read through the `File` record again — with it off, a loop that
-reads one file and names nothing else that can hold a `File` moves `#index` and `#next` in a
+reads one file and names nothing else that can hold a `File` moves `#offset` and `#after` in a
 guard local (the held cursor in `loft_io.h`) and writes the record when the loop is left.  The
-first bisect step for a wrong `f#next` or `f#index` after a loop that reads `f`, or a value
+first bisect step for a wrong `f#after` or `f#offset` after a loop that reads `f`, or a value
 read from the wrong offset inside one.  `LOFT_HOIST_VERIFY=1` is its falsifier: every held
 read and the guard's drop assert that the record still says what it said when the hold began.
 

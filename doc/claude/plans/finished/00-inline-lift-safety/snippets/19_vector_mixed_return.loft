@@ -30,6 +30,7 @@ fn first_items_or_empty(c: Container) -> vector<Inner> {
   empty
 }
 
+#test
 fn test_variant_19_vector_mixed() {
   h = Holder {
     c: Container { items: [Inner { n: 1 }, Inner { n: 2 }] },

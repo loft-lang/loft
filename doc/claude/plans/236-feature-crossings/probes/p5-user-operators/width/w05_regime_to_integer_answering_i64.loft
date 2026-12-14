@@ -1,0 +1,7 @@
+#width 32
+// The spelling w02's refusal points to: a regime file names its 64-bit conversion `to_integer`
+// and writes `-> i64`; `as i64` reaches it.
+struct K { ms: i64 }
+operator to_integer(self: K) -> i64 { self.ms }
+fn main() { k = K { ms: 5000000000l }; println("{k as i64}"); }
+// EXPECT: 5000000000

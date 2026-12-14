@@ -310,6 +310,7 @@ fn read_after(ops: vector<ir::Node>, j: integer, run: Run, vdb: integer, cx: Cx)
   protected: vector<integer> = [run.t, run.v, vdb];
   collect_guard_vars(run.guard, protected);
   k = j + 1;
+  #decreases len(ops) - k
   while k < len(ops) {
     op = ops[k]!;
     if holds_read(op, run.t, cx) {

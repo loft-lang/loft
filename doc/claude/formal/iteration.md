@@ -54,8 +54,16 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
                before x — the compiler writes the fix-up beside the move, so a use reads
                nothing at run time; the removal of x itself leaves x#index the position x
                was removed at.  A move inside a callee is not followed.  (A text's or text
-               slice's c#index and c#next are its byte offsets in the underlying text t,
-               (I-Text).)
+               slice's c#index and c#after are its byte offsets in the underlying text t,
+               (I-Text).)  The word is the loop's on every value a loop walks: on a File loop
+               variable f, f#index is the loop's position, and the File's own offset is
+               f#offset — a `#` word has one meaning on every value.
+  (I-LoopWord) x#index, x#count, x#first, x#last and a text loop's x#after are values the
+               loop answers, never places: assigning one (`=`, `+=`), handing it to a `&`
+               parameter and linking it (`i = &x#index`) are refused when the program is
+               built.  A jump through a vector is written with `while` and an index of the
+               program's own.  (A File's f#after is no loop word: it is the File's seek
+               position, and `f#after = pos` seeks.)
   (I-Count)    in the body, x#count is the number of passes of THIS loop before this one, and
                x#first ≡ x#count == 0 — on every loop: a collection, a slice, a range, a text,
                a keyed collection, a generator, a type's `operator next`, a filtered loop (its
@@ -229,11 +237,18 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         run after a removal in one step — no move written
                                         after it, no removal inside a loop of the body;
                                         anywhere else x keeps the copy above.
-                                        A WHOLE write to x (`x = …`: a literal, an update, a
-                                        variable, a call) gives x a value of its own and
-                                        leaves the collection, as calls.md F-ParamRebind does
-                                        for a parameter; a later field write reaches x's own
-                                        record.  Only a `&` name writes its place (@C194).
+  (I-LoopNoAssign) a loop variable — of every type, over every source — is never the target
+                                        of `=` in the body: how a name is bound is part of its
+                                        type, as calls.md F-ParamNoAssign says of a parameter.
+                                        The program gives the new value a name of its own
+                                        (`next = …`), or replaces the element where the
+                                        collection is to hold it: `v[x#index] = …` in a
+                                        vector, or a link by the key in a keyed collection
+                                        (`l = &c[x.k]; l = …`, which keeps the key,
+                                        collections.md Col-Assign, and does not disturb the
+                                        walk).  `⊕=` and a write to a part stay (I-Item,
+                                        operators.md Op-Compound).  Only a `&` name writes its
+                                        place (@C194).
 ```
 
 **In words.** A loop and a cursor are one walk, and a write between its steps is classified
@@ -267,7 +282,12 @@ author wrote, so it is the one place a loop's own operand runs once a step
 
 ```
   (I-Range)    for x in a..b { body }   iterates the integers a, a+1, …, b-1 (empty if a ≥ b);
-                                        x is the value, not an index.
+                                        x is the value, not an index.  A range starts at an
+                                        integer, a character or a variant of an enum without
+                                        fields (I-Enum); any other start — a float, a text, a
+                                        boolean, a record, a collection, a variant that carries
+                                        fields — is refused at compile time, in a loop and as
+                                        a cursor alike.
   (I-RangeIncl) for x in a..=b { body } iterates a, a+1, …, b — b INCLUDED (empty if a > b).
                                         The stop is decided on the value just YIELDED, so the
                                         sequence is exact when b is the type's MAXIMUM and the
@@ -295,17 +315,23 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         value until its fields are given.
   (I-Cursor)   a CURSOR — a generator, or a value whose type has `operator next` — is a
                                         place.  `for x in c` steps c itself, as a handler
-                                        holding c and a later `next(c)` see: after the loop c is
+                                        holding c and a later `c#next` see: after the loop c is
                                         where the loop left it (past its last item, or where a
-                                        `break` stopped it).  `next(c)` and its method spelling
-                                        `c.next()` step it once — the step form; `next` has no
-                                        symbol and `for` is the walk.  In a generic, a bound
+                                        `break` stopped it).  `p#next` steps the cursor held at
+                                        the place p once — a variable `c#next`, a field
+                                        `h.g#next`, an element `v[i]#next` — and answers its
+                                        item, null past the end; `for` is the walk.  `next(c)`
+                                        and `c.next()` are no step: they are refused, naming
+                                        `c#next`, so a type's `operator next` is reached only
+                                        by `#next` and `for` (Op-Name).  In a generic, a bound
                                         that declares `operator next` steps T the same way.  A
                                         value-`const` cursor is refused: walk a copy,
                                         `d = c; for x in d`.
                                         `x as iterator<T>` makes a cursor of any source a `for`
                                         walks — a vector (a slice, a literal, `rev`), a range
-                                        (`(a..b)`, `(a..=b)`, `(a..)`, `rev(a..b)`, `rev(a..=b)`),
+                                        (`(a..b)`, `(a..=b)`, `(a..)`, `rev(a..b)`, `rev(a..=b)`;
+                                        the parentheses are needed, as `as` binds tighter than
+                                        `..`, and `a..b as iterator<T>` is refused),
                                         a plain enum or variant range (`E`, `rev(E)`, `(A..B)`),
                                         a text or text slice (`T` is `character`), a type with
                                         `operator next` (stepped in place) — stepping the same
@@ -373,9 +399,10 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         a positioned source (vector, slice, text, text slice, `rev`):
                                         `it#index` is the position of the item last TAKEN (`null`
                                         before the first take and after the end; never a peeked one,
-                                        I-Peek), on a text cursor `it#next` is the byte offset past
+                                        I-Peek), on a text cursor `it#after` is the byte offset past
                                         that codepoint (`it#index + width`, I-Text), and in `for x in
-                                        it` `x#index` and `c#next` read them.
+                                        it` `x#index` and `c#after` read them.  `it#next` is no
+                                        position but the step (I-After, I-Cursor).
                                         `#remove` is KEPT on a cursor made by `as` from a mutable
                                         collection (vector, slice, sorted, index, hash, spatial,
                                         trie): `it#remove` and `x#remove` in `for x in it` remove
@@ -399,10 +426,15 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the
                                         codepoint's UTF-8 width (1–4), so `c#index` is that
-                                        codepoint's starting byte offset in t and `c#next = c#index
-                                        + width`.  Over a slice `t[a..b]`, `c#index` and `c#next`
-                                        are the byte offsets in `t` (`t[c#index..c#next] == "{c}"`),
+                                        codepoint's starting byte offset in t and `c#after = c#index
+                                        + width`.  Over a slice `t[a..b]`, `c#index` and `c#after`
+                                        are the byte offsets in `t` (`t[c#index..c#after] == "{c}"`),
                                         matching `v[a..b]` under (I-Index).
+  (I-After)    x#after is the position after the item last taken: a text loop variable's
+                                        and a text cursor's byte offset, and a File's position
+                                        the next read or write lands at.  `#next` names no
+                                        position on any value: it is refused, naming `#after`,
+                                        and on a cursor it is the step (I-Cursor).
 ```
 
 **In words.** A range `a..b` yields the half-open integer sequence (never includes `b`); an
@@ -429,7 +461,7 @@ one: `for c in "e" + U+0301 + "X"` runs **three** times with `c#index = 0, 1, 3`
 accent is its own codepoint at byte 1, 2 bytes wide), because loft iterates **codepoints, not
 grapheme clusters**. This is the load-bearing text choice — it is what both backends must agree
 on (a grapheme-cluster walk in either one would be a divergence). The cursor is a byte position
-that jumps by each codepoint's UTF-8 width (a 4-byte emoji advances by 4), so `c#index`/`c#next`
+that jumps by each codepoint's UTF-8 width (a 4-byte emoji advances by 4), so `c#index`/`c#after`
 expose byte offsets and the offset sequence is not `0,1,2,…` for non-ASCII text. Same cursor
 shape as a vector, differing only in `elem` (decode one codepoint) and the stride (its width).
 

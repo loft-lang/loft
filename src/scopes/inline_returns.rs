@@ -568,7 +568,7 @@ impl Scopes<'_> {
     fn is_record_literal_buffer(jb: &Block, w: u16, function: &Function) -> bool {
         matches!(jb.name, "Object" | "EnumUnitLit")
             && function.is_compiler_generated(w)
-            && function.name(w).starts_with("__ref_")
+            && function.label(w).starts_with("__ref_")
             && !function.is_skip_free(w)
     }
 
@@ -648,7 +648,7 @@ impl Scopes<'_> {
                         && (jb.name == "join-arm-owner"
                             || (*w < function.count()
                                 && (crate::variables::owns_literal_backing_store(
-                                    function.name(*w),
+                                    function.label(*w),
                                 ) || Self::is_record_literal_buffer(jb, *w, function)))) =>
                 {
                     if !bases.contains(w) {

@@ -503,9 +503,7 @@ bad value. They are correct stopgaps; the stable future **retires** them when A 
 | Guard | loft2 location | What it hides | Tracking |
 |---|---|---|---|
 | `free_named` OOB-refuse | `src/database/allocation.rs:191` | a wrong/stale free with an out-of-range `store_nr` — refused (release) instead of not-produced | #405 (cluster II) |
-| `free_protected` call-bracket | `src/database/allocation.rs:680` + `lock_store` | "safety net for `is_borrowed_view` mis-detection" (its own @P290 words) — runtime locking to stop the wrong free landing | @P290 (retire when dep inference is complete) |
 | `["??"]` one-buffer return marker | `src/data.rs` (`Deps::pointer_marker()`) | a placeholder dep standing in for the unresolved return-ownership fact | OWNERSHIP_MODEL `"??"` row |
-| `n_protect_store_frees` `rec != 0` guard | `src/native.rs` (per @P377) | a half-state `free_protected` leak across `unlock`/`init` | @P377 |
 
 ---
 

@@ -186,6 +186,7 @@ pub fn close_window(x: Cx, w: W, ind: integer) {
 }
 
 // `windowed`: a reservation on, or a scalar push onto, a path a window is open for.
+#long "inherited"
 pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = false;
   if name == "OpPreAllocVector" {
@@ -222,7 +223,7 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
   root = -1;
   if name == "OpNewRecord" || name == "OpNewRecordNP" || name == "OpFinishRecord" {
     vtp = 0;
-    opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
+    _ = opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
     minting = if path == "" { -1 } else { window_at(w, path) };
     if minting < 0 {
       return none();
@@ -392,6 +393,7 @@ fn views(f: ir::Function, x: integer) -> vector<boolean> {
   set: vector<boolean> = [for _ in 0..len(f.variables) { false }];
   set[x] = true;
   grew = true;
+  #ends "a fixpoint: set[v] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
     for v in 0..len(f.variables) {

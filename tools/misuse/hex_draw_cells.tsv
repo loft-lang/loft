@@ -1,0 +1,26 @@
+cell	function	rung	answer	report	why
+ctl_details	details_add	ok	1 24 900 2100	-	the right call: one opening cut, a door's 24 faces, 0.9 wide and 2.1 high (in thousandths)
+details_add_before_details_cut	details_add	5	0 0 0 0	-	faces asked for before the cuts answer none: the buffers stay as an empty composition leaves them
+details_cut_twice	details_cut	5	2 24 900 2100	-	the cuts taken twice leave the door's opening on its wall twice, the faces as for one
+placed_absent_kind	placed	5	0 0 0 0	-	a detail of a kind that is not there is passed over: nothing cut, nothing drawn, as for no detail
+placed_door_on_the_roof	placed	5	1 24 900 2100	-	a door placed `ON_ROOF` is cut into wall 0 and drawn as the door on the wall is: what it stands on is not read
+placed_width_height_swapped	placed	5	1 24 2100 900	-	width and height the wrong way round answer a door 2.1 wide and 0.9 high
+ctl_detail_set	detail_set	ok	true 0.3	-	the right call
+detail_set_absent_parameter	detail_set	4	false 0.3	-	false: no parameter by that name, and nothing set; documented
+ctl_stair_steps	stair_steps	ok	15 180 200	-	the right call: 2.7 in rises of 0.18 is 15 steps, each going 0.2
+stair_steps_drop_run_swapped	stair_steps	5	17 176 159	-	drop and run the wrong way round answer 17 steps of another stair
+stair_steps_drop_negative	stair_steps	5	1 -2700 3000	-	a negative drop answers one step with a rise of -2.7
+ctl_stair_height_at	stair_height_at	ok	true 1350	-	the right call: halfway down a drop of 2.7
+stair_height_at_way_not_unit	stair_height_at	5	true 0	-	a way of length 2 reads the stair's middle as its foot: on it, at the floor below
+ctl_shell_of	shell_of	ok	4 -3.5 -1.5	-	the right call: four walls, the inner corner 0.5 inside the outline's
+shell_of_thick_negative	shell_of	5	4 -4.5 -2.5	-	a negative thickness answers a shell with its inner corners outside the outline
+ctl_shell_wall_quads	shell_wall_quads	ok	5	-	the right call: two faces, a top and two ends
+shell_wall_quads_absent_wall	shell_wall_quads	4	0	-	no quads: no wall that is there is drawn in none
+ctl_spiral_height_at	spiral_height_at	ok	true 1530	-	the right call: a rise over half of 2.7
+spiral_height_at_heading_in_degrees	spiral_height_at	5	true -219	-	a heading of 180 given for pi answers a height under the floor the stair starts from
+spiral_height_at_pitch_zero	spiral_height_at	4	true null	-	null is no height, though the point is said to be on the stair
+ctl_cells_place_opening	cells_place_opening	ok	true 1 false	-	the right call: placed, one opening read back, narrower than its wall
+cells_place_opening_absent_kind	cells_place_opening	5	true 0	-	a kind that is no door and no window is placed, answers true, and reads back as no opening
+opening_sizes_door_wider_than_its_wall	opening_sizes	5	true 1 true	-	a door 50 wide is placed on a wall under 10 long and reads back 50 wide
+ctl_balustrade_quads	balustrade_quads	ok	true 0 0.9	-	the right call: its line from its foot at 0 to its top at 0.9
+balustrade_quads_foot_top_swapped	balustrade_quads	5	true 0.9 0	-	foot and top the wrong way round answer faces and a line whose foot is over its top

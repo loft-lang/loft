@@ -29,6 +29,7 @@ fn push_and_report(b: &Bucket, n: integer) -> Inner {
   Inner { n: len(b.items) }
 }
 
+#test
 fn test_variant_09_owned_with_aliasing() {
   h = Holder {
     b: Bucket { items: [] },

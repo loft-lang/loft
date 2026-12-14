@@ -53,6 +53,7 @@ fn ints(n: integer) -> vector<integer> {
   v
 }
 
+#test
 fn test_integer_loop() {
   v = ints(25);
   assert(len(v) == 25, "len {len(v)}");
@@ -60,6 +61,7 @@ fn test_integer_loop() {
   assert(sum(v) == 900, "sum {sum(v)}");
 }
 
+#test
 fn test_return_buffer_twice() {
   a = ints(4);
   b = ints(13);
@@ -67,6 +69,7 @@ fn test_return_buffer_twice() {
   assert(len(b) == 13 && b[12] == 36, "b {len(b)} {b[12]}");
 }
 
+#test
 fn test_narrow_bytes() {
   v: vector<u8> = [];
   for i in 0..300 { v += [(i & 255) as u8]; }
@@ -77,6 +80,7 @@ fn test_narrow_bytes() {
   assert(v[299] as integer == 43, "last {v[299]}");
 }
 
+#test
 fn test_records() {
   v: vector<P> = [];
   for i in 0..20 { v += [P { x: i as float * 0.5, id: i * 2 }]; }
@@ -87,6 +91,7 @@ fn test_records() {
   assert(t == 95.0, "x sum {t}");
 }
 
+#test
 fn test_nested() {
   g: vector<vector<integer>> = [];
   for r in 0..5 { g += [[r, r * 2]]; }
@@ -95,6 +100,7 @@ fn test_nested() {
   assert(len(g[2]) == 2, "row {len(g[2])}");
 }
 
+#test
 fn test_text() {
   v: vector<text> = [];
   for i in 0..15 { v += ["w{i}"]; }
@@ -105,6 +111,7 @@ fn test_text() {
   assert(v[14] == "w14", "last {v[14]}");
 }
 
+#test
 fn test_eleven_and_twelve() {
   a: vector<integer> = [];
   a += [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -116,6 +123,7 @@ fn test_eleven_and_twelve() {
   assert(len(b) == 13 && b[12] == 13 && sum(b) == 91, "b {b}");
 }
 
+#test
 fn test_cleared_refill() {
   v: vector<integer> = [];
   for i in 0..30 { v += [i]; }
@@ -125,6 +133,7 @@ fn test_cleared_refill() {
   assert(v[0] == 100 && v[6] == 106, "v {v}");
 }
 
+#test
 fn test_field() {
   b = Bag { items: [] };
   for i in 0..14 { b.items += [i + 1]; }
@@ -134,6 +143,7 @@ fn test_field() {
 
 // A vector whose element type a keyed collection also holds is an `array`: its slots are
 // record ids and each element is a record of its own.
+#test
 fn test_array() {
   c = Cat { by_id: [] };
   c.by_id += [Item { id: 7, name: "seven" }];

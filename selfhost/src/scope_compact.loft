@@ -143,6 +143,7 @@ struct Rebuild {
 fn visit_list(start: vector<ir::Node>, o: Ops, whole: ir::Node) -> vector<ir::Node> {
   ls: vector<ir::Node> = [for x in start { x }];
   i = 0;
+  #decreases len(ls) - i
   while i < len(ls) {
     sig = significant(ls, i);
     r: Rebuild? = null;

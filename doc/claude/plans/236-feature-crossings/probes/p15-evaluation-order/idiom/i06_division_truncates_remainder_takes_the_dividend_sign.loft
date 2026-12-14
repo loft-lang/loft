@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (E-Op-IntDivMod): the six rows of the rule.
+// EXPECT: -3 -3 3 -1 1 -1
+fn main() { println("{-7 / 2} {7 / -2} {-7 / -2} {-7 % 2} {7 % -2} {-7 % -2}"); }

@@ -352,6 +352,8 @@ def peels_span(body):
     return (
         ".unspan()" in body
         or ".unspan_mut()" in body
+        # The path form, handed to `map`/`and_then`: `l.last().map(Value::unspan)`.
+        or "Value::unspan)" in body
         or "Value::Span" in body
         or bool(PEELED_SCRUTINEE.search(body))
     )

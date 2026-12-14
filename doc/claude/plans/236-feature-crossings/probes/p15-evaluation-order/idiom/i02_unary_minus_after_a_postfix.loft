@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// A method call, a field and an index bind tighter than the sign: `-5.abs()` is `-(5.abs())`.
+// EXPECT: -5 5 -3 9
+struct Q { a: integer }
+fn main() { p = Q { a: 3 }; println("{-5.abs()} {(-5).abs()} {-p.a.abs()} {-p.a ** 2}"); }

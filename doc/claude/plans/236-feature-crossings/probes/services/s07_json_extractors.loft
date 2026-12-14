@@ -1,0 +1,12 @@
+// (N-Domain): an operation that can yield null from a reachable input types its result τ?.
+// STDLIB.md: the JSON extractors answer "null on kind mismatch".  Each is read through its
+// declared type; the EXPECT is the null the prose gives.
+fn main() {
+  v = json_parse("[1]");
+  a = v.as_text();
+  b = v.as_number();
+  c = v.as_bool();
+  d = v.as_long();
+  println("{a == null} {b == null} {c == null} {d == null}");
+}
+// EXPECT: true true true true

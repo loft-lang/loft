@@ -1,0 +1,11 @@
+--- a/src/parser/objects.rs	2026-12-09 15:49:52.432901056 +0100
++++ b/src/parser/objects.rs	2026-12-09 15:49:52.447900955 +0100
+@@ -8879,7 +8879,7 @@
+                 }
+                 _ => false,
+             });
+-            if runs_a_function_value {
++            if runs_a_function_value && false {
+                 return true;
+             }
+             crate::parser::find_written_vars(

@@ -3,12 +3,12 @@
 // @F94 — GENERATED from loft-lang/features#94 by tools/features/gen.loft — DO NOT EDIT.
 struct Query { text: text, values: vector<text> }
 
-pub fn lit(self: Query, s: text) { self.text += s; }
-pub fn hole_text(self: Query, v: text) {
+pub operator lit(self: Query, s: text) { self.text += s; }
+pub operator hole_text(self: Query, v: text) {
     self.text += "?";
     self.values += [v];
 }
-pub fn hole_int(self: Query, v: integer) {
+pub operator hole_int(self: Query, v: integer) {
     self.text += "?";
     self.values += ["{v}"];
 }

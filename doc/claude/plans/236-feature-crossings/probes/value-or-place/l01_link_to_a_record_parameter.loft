@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 8).
+// A link to a plain record parameter, written whole: the parameter is cut from the caller's record.
+// TODAY: 9 1
+struct Pos { x: integer }
+fn f(p: Pos) -> integer { l = &p; l = Pos { x: 9 }; p.x }
+fn main() { a = Pos { x: 1 }; r = f(a); println("{r} {a.x}"); }

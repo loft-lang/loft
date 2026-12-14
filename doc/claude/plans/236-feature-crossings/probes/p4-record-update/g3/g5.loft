@@ -1,0 +1,19 @@
+struct S { t: vector<text> }
+struct K { k: integer, v: text }
+fn mk() -> vector<text> { ["dd", "ee", "ff"] }
+fn lo(b: boolean) -> integer { if b { 1 } else { null } }
+fn main() {
+  t = ["aa", "bb", "cc"];
+  println("a null-bound   {t[lo(false)..2]}");
+  println("b real-bound   {t[lo(true)..2]}");
+  println("c call         {mk()[1..]}");
+  s = S { t: ["x", "y"] };
+  println("d field        {s.t[0..1]}");
+  acc = "";
+  for i in 0..3 { acc += "{t[i..]};"; }
+  println("e loop         {acc}");
+  println("f two          {t[0..1]}{t[2..]}");
+  h: sorted<K[k]> = [K { k: 1, v: "p" }, K { k: 2, v: "q" }];
+  println("g keyed        {len(h)}");
+  println("h ints-rev     {[1, 2, 3][rev(0..3)]}");
+}

@@ -10,6 +10,7 @@ fn take(p: P) -> integer {
   p.x
 }
 
+#test
 fn test_a_trusted_index_reads_the_element_type() {
   v = [P { x: 1 }, P { x: 2 }, P { x: 3 }];
   first = take(v[0]);                    // a constant
@@ -30,6 +31,7 @@ fn test_a_trusted_index_reads_the_element_type() {
     "{first} {last} {total} {mid} {end} {each}");
 }
 
+#test
 fn test_any_other_index_is_discharged() {
   v = [P { x: 1 }, P { x: 2 }];
   n = len(v);

@@ -7,14 +7,25 @@ fn tsum(t: Tree?) -> integer { if t == null { 0 } else { tsum(t.left) + t.key + 
 fn walk(t: Tree?) -> iterator<integer> { if t != null { yield from walk(t.left); yield t.key; yield from walk(t.right); } }
 fn split(t: Tree) -> (Tree?, integer) { (t.left, t.key) }
 fn kid(t: Tree) -> &Tree? { t.left }
+#test
 fn test_walk() { assert(tsum(mk()) == 28, "sum"); }
+#test
 fn test_copy() { t = mk(); t.right = t.left; t.right.key = 9; assert(t.left.key == 2 && t.right.key == 9, "copy"); }
+#test
 fn test_update() { t = mk(); u = Tree { key: 9, ..t }; u.left.key = 50; assert(t.left.key == 2 && tsum(t) == 28, "update"); }
+#test
 fn test_swap_update() { t = mk(); t = Tree { left: t.right, right: t.left, ..t }; assert(t.left.key == 6 && tsum(t) == 28, "swap"); }
+#test
 fn test_place() { t = mk(); kid(t).key = 42; assert(tsum(t) == 68, "place"); }
+#test
 fn test_gen() { s = 0; for k in walk(mk()) { s = s * 10 + k; } assert(s == 1234567, "gen {s}"); }
+#test
 fn test_closure() { t = mk(); f = fn() -> integer { t.left.key }; t.left.key = 77; assert(f() == 77, "closure"); }
+#test
 fn test_vec() { v = [mk(), mk(), mk()]; n = 0; for t in v { n += tsum(t); } assert(n == 84, "vec"); }
+#test
 fn test_tuple() { t = mk(); (l, k) = split(t); l.key = 99; assert(k == 4 && t.left.key == 2, "tuple"); }
+#test
 fn test_null_write() { t = mk(); t.right = null; assert(tsum(t) == 10, "null write {tsum(t)}"); }
+#test
 fn test_roundtrip() { t = mk(); u = Tree.parse("{t:j}"); assert(u == t, "roundtrip"); }

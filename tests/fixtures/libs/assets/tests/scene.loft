@@ -40,6 +40,7 @@ fn fixture(p: Pack) {
                         pd_x: 0.0, pd_y: 0.0 }];
 }
 
+#test
 fn test_an_action_and_a_facing_name_a_sequence() {
   p = new_pack();
   fixture(p);
@@ -52,6 +53,7 @@ fn test_an_action_and_a_facing_name_a_sequence() {
   assert(anim_of(p, "nobody", "walk", 0) == "", "a definition it does not have");
 }
 
+#test
 fn test_a_scene_names_the_blobs_it_draws_from() {
   p = new_pack();
   fixture(p);
@@ -71,6 +73,7 @@ fn test_a_scene_names_the_blobs_it_draws_from() {
   assert(len(keys_near(p, "nowhere", 0.0, 0.0, -1.0)) == 0, "an unknown scene");
 }
 
+#test
 fn test_a_light_is_placed_but_never_fetched() {
   p = new_pack();
   fixture(p);

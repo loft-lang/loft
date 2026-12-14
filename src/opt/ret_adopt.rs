@@ -80,7 +80,7 @@ pub fn ret_adopt(data: &Data, def_nr: u32) -> Option<RetAdopt> {
     }
     let attr = def.hidden_return_buffer_attr()?;
     let vars = def.variables();
-    let buf = vars.var(&def.attributes()[attr].name);
+    let buf = vars.var(def.attributes()[attr].var_name());
     if buf == u16::MAX {
         return None;
     }
@@ -151,7 +151,7 @@ pub fn ret_adopt(data: &Data, def_nr: u32) -> Option<RetAdopt> {
                     && data.def(*d).name() == "OpGetField"
                     && let Some(Value::Var(w)) = gargs.first().map(Value::unspan)
                     && (*w as usize) < vars.count() as usize
-                    && vars.name(*w).starts_with("__vdb")
+                    && vars.label(*w).starts_with("__vdb")
                     // A PARAMETER bound to a backing is a work buffer taking its null
                     // road (`@FR-R-WorkBuffer`), never the result local: skipped, so the
                     // first bind found is the first a local could be adopted through.
@@ -394,7 +394,7 @@ fn buffer_complete(data: &Data, stores: &Stores, f: u32) -> bool {
     let def = data.def(f);
     let Some(rb) = def
         .hidden_return_buffer_attr()
-        .map(|i| def.variables().var(&def.attributes()[i].name))
+        .map(|i| def.variables().var(def.attributes()[i].var_name()))
     else {
         return false;
     };

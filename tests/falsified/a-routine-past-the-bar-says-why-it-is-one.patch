@@ -1,0 +1,13 @@
+diff --git a/src/parser/advice.rs b/src/parser/advice.rs
+index 8f383e36e4..04b833fb81 100644
+--- a/src/parser/advice.rs
++++ b/src/parser/advice.rs
+@@ -161,7 +161,7 @@ impl Parser {
+             let detail = format!("{lines} lines{}", if marked { " marked" } else { "" });
+             crate::cs_census::note(&mut self.data, "long", self.context, fn_line, detail);
+         }
+-        if (lines > bar) == marked || !crate::cs_census::long_routine_warned() {
++        if (lines >= bar) == marked || !crate::cs_census::long_routine_warned() {
+             return;
+         }
+         let name = self.data.def(self.context).original_name().clone();

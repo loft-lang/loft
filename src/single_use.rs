@@ -105,7 +105,7 @@ fn rewrite_in(
         };
         let tmp = *tmp;
         // The name and capture tests first: only a comprehension temporary is a candidate.
-        if !vars.name(tmp).starts_with("_comp_") || vars.is_captured(tmp) {
+        if !vars.label(tmp).starts_with("_comp_") || vars.is_captured(tmp) {
             at += 1;
             continue;
         }
@@ -139,7 +139,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             continue;
         }
         let vars = def.variables.clone();
-        if !(0..vars.count()).any(|v| vars.name(v).starts_with("_comp_")) {
+        if !(0..vars.count()).any(|v| vars.label(v).starts_with("_comp_")) {
             continue;
         }
         let name = def.name().to_string();

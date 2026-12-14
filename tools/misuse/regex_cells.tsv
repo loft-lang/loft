@@ -1,0 +1,9 @@
+cell	function	rung	answer	report	why
+ctl_search	search	ok	6	-	the right call
+ctl_search_no_match	search	ok	null	-	a pattern that matches nowhere answers null
+search_bad_pattern	search	3	null	does not compile	the cause is in the run's log; the answer is the one for no match
+search_subject_pattern_swapped	search	5	null	-	subject and pattern the wrong way round answer null, as no match does
+search_empty_pattern	search	4	0	-	an empty pattern matches at the start
+ctl_replace_on	replace_on	ok	order # shipped	-	the right call
+replace_on_pattern_replacement_swapped	replace_on	5	order 4711 shipped	-	pattern and replacement the wrong way round leave the text as it was
+replace_on_bad_pattern	replace_on	3	order 4711 shipped	does not compile	the cause is in the run's log; the text is left as it was

@@ -554,7 +554,9 @@ loft-suite/rules/collections/Slice-Open/a-spatial-slice-answers-the-records-its-
                 KEEPS the room: the length goes to 0 and the record stays, so a loop that refills
                 the vector with about as many elements claims nothing; a vector that is its store's
                 root is cleared by resetting the whole store in one step and made again with the
-                room it had reached.  A smaller reservation never shrinks the room.  A text has no
+                room it had reached.  A smaller reservation never shrinks the room, and one no
+                store can hold — a negative count, or one whose bytes pass 32 bits — reserves
+                nothing: a reservation is a hint, for a vector as for a hash.  A text has no
                 room of its own: a stored text is written over its block when it fits and claimed
                 again at exactly its size when it does not.  Room is never observable — length,
                 indexing, copies and images read only the length.

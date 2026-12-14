@@ -605,13 +605,13 @@ fn emit_to_material(meshes: vector<Mesh>, mat: integer, q: integer, r: integer, 
   mat_name = "{mat}";
   for em in meshes {
     if em.name == mat_name {
-      emit_hex_surface(em, q, r, height);
+      _ = emit_hex_surface(em, q, r, height);
       return;
     }
   }
   meshes += [mesh(mat_name)];
   nm = &meshes[len(meshes) - 1];
-  emit_hex_surface(nm, q, r, height);
+  _ = emit_hex_surface(nm, q, r, height);
 }
 
 fn c_emit_to_material(map: Map) -> integer {
@@ -924,6 +924,7 @@ fn arg_n(dflt: integer) -> integer {
   an_args = arguments();
   an_n = dflt;
   an_i = 0;
+  #decreases len(an_args) - an_i
   while an_i < len(an_args) {
     if an_args[an_i]? == "--n" && an_i + 1 < len(an_args) {
       an_n = (an_args[an_i + 1]? as integer?)?;

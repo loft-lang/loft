@@ -1,0 +1,226 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The canvas library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `canvas_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No window
+// and no GPU: a canvas is pixels in memory.  The font is one this program writes itself, in the
+// current directory.  A `Font` that was never loaded has no cell of its own: `Font { }` is
+// refused when the program is compiled, so the cells hand on the null `load_font` answered.
+use canvas;
+
+fn u16be(b: &vector<u8>, v: integer) {
+  b += [((v >> 8) & 255) as u8, (v & 255) as u8];
+}
+fn u32be(b: &vector<u8>, v: integer) {
+  u16be(b, (v >> 16) & 65535);
+  u16be(b, v & 65535);
+}
+fn zeros(b: &vector<u8>, n: integer) {
+  for _ in 0..n { b += [0 as u8]; }
+}
+fn table(b: &vector<u8>, tag: text, at: integer, size: integer) {
+  for i in 0..4 { b += [(tag.byte_at(i) & 255) as u8]; }
+  u32be(b, 0);
+  u32be(b, at);
+  u32be(b, size);
+}
+
+// A TrueType font of 282 bytes: 1000 units to the em, ascender 800, descender -200; `A` is a
+// square of 500 units standing on the baseline at the pen, with an advance of 750; the
+// missing-glyph box has no outline and an advance of 500.
+fn mini_font(path: text) -> boolean {
+  b: vector<u8> = [];
+  u32be(b, 65536); u16be(b, 6); zeros(b, 6);
+  table(b, "head", 108, 54);
+  table(b, "hhea", 162, 36);
+  table(b, "hmtx", 198, 8);
+  table(b, "cmap", 206, 40);
+  table(b, "loca", 246, 12);
+  table(b, "glyf", 258, 24);
+  // head: unitsPerEm at 18, indexToLocFormat (long) at 50
+  zeros(b, 18); u16be(b, 1000); zeros(b, 30); u16be(b, 1); zeros(b, 2);
+  // hhea: ascender, descender, line gap at 4; two advances at 34
+  zeros(b, 4); u16be(b, 800); u16be(b, 65336); u16be(b, 0); zeros(b, 24); u16be(b, 2);
+  // hmtx: the missing glyph, then `A`
+  u16be(b, 500); u16be(b, 0); u16be(b, 750); u16be(b, 0);
+  // cmap: one Unicode subtable, format 12, one group: `A` is glyph 1
+  u16be(b, 0); u16be(b, 1); u16be(b, 0); u16be(b, 3); u32be(b, 12);
+  u16be(b, 12); u16be(b, 0); u32be(b, 28); u32be(b, 0); u32be(b, 1);
+  u32be(b, 65); u32be(b, 65); u32be(b, 1);
+  // loca: glyph 0 is empty, glyph 1 is the 24 bytes of glyf
+  u32be(b, 0); u32be(b, 0); u32be(b, 24);
+  // glyf: one contour of four on-curve points (0,0) (0,500) (500,500) (500,0)
+  u16be(b, 1); u16be(b, 0); u16be(b, 0); u16be(b, 500); u16be(b, 500);
+  u16be(b, 3); u16be(b, 0);
+  b += [49 as u8, 17 as u8, 33 as u8, 17 as u8];
+  u16be(b, 500);
+  u16be(b, 500); u16be(b, 65036);
+  write_bytes(path, b)
+}
+
+// How many pixels of `cv` have any red in them: the cells draw in red or white on black.
+fn lit(cv: const canvas::Canvas) -> integer {
+  n = 0;
+  for y in 0..cv.height {
+    for x in 0..cv.width {
+      if canvas::color_r(cv.get_pixel(x, y)) > 0 { n += 1; }
+    }
+  }
+  n
+}
+
+fn is_lit(cv: const canvas::Canvas, x: integer, y: integer) -> boolean {
+  canvas::color_r(cv.get_pixel(x, y)) > 0
+}
+
+fn fresh(w: integer, h: integer) -> canvas::Canvas {
+  canvas::canvas(w, h, canvas::rgb(0, 0, 0))
+}
+
+fn colours() {
+  c = canvas::rgb(255, 128, 0);
+  println("ctl_rgb|{c} {canvas::color_r(c)} {canvas::color_g(c)} {canvas::color_b(c)} {canvas::color_a(c)}");
+  // meant as alpha 255, then red 10, green 20, blue 30
+  m = canvas::rgba(255, 10, 20, 30);
+  println("rgba_alpha_first|{canvas::color_r(m)} {canvas::color_g(m)} {canvas::color_b(m)} {canvas::color_a(m)}");
+  println("rgb_channel_past_255|{canvas::color_r(canvas::rgb(256, 0, 0))}");
+  black = canvas::rgb(0, 0, 0);
+  half = canvas::rgba(255, 0, 0, 128);
+  over = canvas::blend(black, half);
+  println("ctl_blend|{canvas::color_r(over)} {canvas::color_a(over)}");
+  under = canvas::blend(half, black);
+  println("blend_dst_src_swapped|{canvas::color_r(under)} {canvas::color_a(under)}");
+  cv = fresh(4, 3);
+  cv.blend_pixel(1, 1, half);
+  println("ctl_blend_pixel|{canvas::color_r(cv.get_pixel(1, 1))}");
+  cv.blend_pixel(2, 1, 0xFF0000);
+  println("blend_pixel_colour_without_alpha|{canvas::color_r(cv.get_pixel(2, 1))}");
+}
+
+fn pixels() {
+  red = canvas::rgb(200, 0, 0);
+  cv = canvas::canvas(4, 3, red);
+  println("ctl_canvas|{cv.width} {cv.height} {len(cv.data)} {canvas::color_r(cv.get_pixel(3, 2))}");
+  neg = canvas::canvas(-4, -3, red);
+  println("canvas_negative_size|{neg.width} {neg.height} {len(neg.data)} {neg.get_pixel(0, 0)}");
+  cv.set_pixel(2, 1, canvas::rgb(50, 0, 0));
+  println("ctl_get_pixel|{canvas::color_r(cv.get_pixel(2, 1))}");
+  println("get_pixel_x_y_swapped|{canvas::color_r(cv.get_pixel(1, 2))}");
+  println("get_pixel_outside|{cv.get_pixel(4, 1)}");
+  dark = fresh(4, 3);
+  dark.set_pixel(2, 1, red);
+  println("ctl_set_pixel|{lit(dark)}");
+  dark.set_pixel(4, 1, red);
+  dark.set_pixel(1, -1, red);
+  println("set_pixel_outside|{lit(dark)}");
+}
+
+fn shapes() {
+  red = canvas::rgb(200, 0, 0);
+  a = fresh(8, 8);
+  a.fill_rect(1, 1, 2, 2, red);
+  println("ctl_fill_rect|{lit(a)}");
+  b = fresh(8, 8);
+  b.fill_rect(3, 3, -2, -2, red);
+  println("fill_rect_negative_size|{lit(b)}");
+  c = fresh(8, 8);
+  c.hline(2, 6, 1, red);
+  println("ctl_hline|{lit(c)} {is_lit(c, 2, 1)} {is_lit(c, 6, 1)}");
+  d = fresh(8, 8);
+  d.hline(6, 2, 1, red);
+  println("hline_reversed|{lit(d)}");
+  // meant as row 1 from 2 to 6, written y first
+  e = fresh(8, 8);
+  e.hline(1, 2, 6, red);
+  println("hline_y_first|{lit(e)} {is_lit(e, 2, 1)}");
+  f = fresh(8, 8);
+  f.vline(1, 2, 6, red);
+  println("ctl_vline|{lit(f)}");
+  // meant as column 1 from 2 to 6, written x last
+  g = fresh(8, 8);
+  g.vline(2, 6, 1, red);
+  println("vline_x_last|{lit(g)}");
+  h = fresh(8, 8);
+  h.draw_rect(1, 1, 4, 3, red);
+  println("ctl_draw_rect|{lit(h)}");
+  i = fresh(8, 8);
+  i.draw_rect(5, 4, -4, -3, red);
+  println("draw_rect_negative_size|{lit(i)}");
+  j = fresh(8, 8);
+  j.draw_line(0, 0, 7, 3, red);
+  println("ctl_draw_line|{lit(j)} {is_lit(j, 7, 3)}");
+  k = fresh(8, 8);
+  k.draw_line(0, 0, 3, 7, red);
+  println("draw_line_x_y_swapped|{lit(k)} {is_lit(k, 7, 3)}");
+  l = fresh(8, 8);
+  l.draw_circle(4, 4, 2, red);
+  println("ctl_draw_circle|{lit(l)}");
+  m = fresh(8, 8);
+  m.draw_circle(4, 4, -2, red);
+  println("draw_circle_negative_radius|{lit(m)}");
+  n = fresh(8, 8);
+  n.fill_circle(4, 4, 2, red);
+  println("ctl_fill_circle|{lit(n)}");
+  o = fresh(8, 8);
+  o.fill_circle(4, 4, -2, red);
+  println("fill_circle_negative_radius|{lit(o)}");
+  p = fresh(16, 16);
+  p.fill_ellipse(8, 8, 6, 2, red);
+  println("ctl_fill_ellipse|{is_lit(p, 14, 8)} {is_lit(p, 8, 14)}");
+  q = fresh(16, 16);
+  q.fill_ellipse(8, 8, 2, 6, red);
+  println("fill_ellipse_radii_swapped|{is_lit(q, 14, 8)} {is_lit(q, 8, 14)}");
+}
+
+fn resizing() {
+  src = canvas::canvas(4, 4, canvas::rgb(255, 0, 0));
+  half = src.resize_bicubic(2, 2);
+  println("ctl_resize_bicubic|{half.width} {half.height} {canvas::color_r(half.get_pixel(1, 1))} {canvas::color_a(half.get_pixel(1, 1))}");
+  none = src.resize_bicubic(0, 0);
+  println("resize_bicubic_size_zero|{none.width} {none.height} {none.get_pixel(0, 0)}");
+  less = src.resize_lanczos(-2, -2);
+  println("resize_lanczos_size_negative|{less.width} {less.height} {less.get_pixel(0, 0)}");
+  empty = canvas::canvas(0, 0, canvas::rgb(255, 0, 0));
+  grown = empty.resize_lanczos(2, 2);
+  println("resize_lanczos_of_no_pixels|{grown.width} {grown.height} {grown.get_pixel(1, 1)}");
+  println("ctl_save_png|{src.save_png("ok.png")}");
+  println("save_png_canvas_of_no_pixels|{empty.save_png("empty.png")} {exists("empty.png")}");
+  println("save_png_no_such_directory|{src.save_png("no_such_dir/out.png")}");
+}
+
+fn fonts() {
+  mini_font("mini.ttf");
+  white = canvas::rgb(255, 255, 255);
+  f = canvas::load_font("mini.ttf") ?? return;
+  println("ctl_load_font|{f.units_per_em} {f.ascender} {f.descender}");
+  println("load_font_no_such_file|{canvas::load_font("nope.ttf")}");
+  note = file("text.ttf");
+  note.write("this is not a font");
+  println("load_font_not_a_font|{canvas::load_font("text.ttf")}");
+  println("ctl_measure|{f.measure("AA", 8.0)} {f.ascent(8.0)} {f.line_height(8.0)}");
+  println("measure_size_negative|{f.measure("AA", -8.0)}");
+  a = fresh(12, 12);
+  a.draw_text(f, "A", 8.0, 6, 1, white);
+  println("ctl_draw_text|{lit(a)} {is_lit(a, 6, 3)}");
+  b = fresh(12, 12);
+  b.draw_text(f, "A", 8.0, 1, 6, white);
+  println("draw_text_x_y_swapped|{lit(b)} {is_lit(b, 6, 3)}");
+  d = fresh(12, 12);
+  d.draw_text(f, "A", -8.0, 6, 1, white);
+  println("draw_text_size_negative|{lit(d)}");
+  // the answer of `load_font` handed on unchecked
+  no = canvas::load_font("nope.ttf");
+  println("measure_font_not_loaded|{no.measure("AA", 8.0)} {no.line_height(8.0)}");
+  e = fresh(12, 12);
+  e.draw_text(no, "A", 8.0, 6, 1, white);
+  println("draw_text_font_not_loaded|{lit(e)}");
+}
+
+fn main() {
+  colours();
+  pixels();
+  shapes();
+  resizing();
+  fonts();
+}

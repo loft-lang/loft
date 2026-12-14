@@ -40,8 +40,8 @@ pub(crate) fn declared_params(def: &Definition) -> Vec<u16> {
 /// that is a scalar, nothing, a text, a store-held value or a tuple of scalars and store-held
 /// values (the kinds the scope pass delivers through a temporary or a buffer); no `&` local; every argument a tail self-call hands to a
 /// parameter held in a store is a pointer the frame does not own (a parameter or a projection
-/// of one), a text or `&` parameter only itself; no parameter rebound in the body; no
-/// generator, `parallel` block or closure in the body.  A local may be held in a store — the
+/// of one), a text or `&` parameter only itself (a parameter is never rebound,
+/// `@FR-F-ParamNoAssign`); no generator, `parallel` block or closure in the body.  A local may be held in a store — the
 /// jump releases it.  `params` is `declared_params`' list.  `Err` names what blocks it, with
 /// the variable and its type, for the refusal's text.
 pub(crate) fn admit_frame(
@@ -153,27 +153,6 @@ pub(crate) fn admit_frame_at(
             }
         }
     }
-    // A heap parameter REBOUND in the body (`p = S { … }`, `(F-ParamRebind)`) holds a store
-    // this frame owns, which the epilogue releases: passed through at the jump it would be read
-    // into its temporary and then freed under it.  A `&` parameter written through keeps its
-    // pointer, so the write is no rebind.
-    for &p in params {
-        let tp = vars.tp(p);
-        if is_scalar(tp) || matches!(tp.base(), Type::RefVar(_)) {
-            continue;
-        }
-        if writes_variable(code, p, data) {
-            return Err((
-                None,
-                "a parameter rebound in the body",
-                format!(
-                    "parameter `{}` (a `{}`) is rebound in the body, so this frame owns its store",
-                    vars.name(p),
-                    tp.source_name(data)
-                ),
-            ));
-        }
-    }
     let blocked = code.any_node(&mut |n| {
         matches!(
             n,
@@ -190,18 +169,8 @@ pub(crate) fn admit_frame_at(
     Ok(())
 }
 
-/// Does the body write the VARIABLE `v` itself — not a field or element through it?  A `Set`,
-/// or an op that takes the variable as its destination: the parser lowers a record rebind to
-/// `OpInitRefSentinel(p); OpDatabase(p, …)` and a text one to a clear and appends, and the
-/// scope pass marks a rebindable parameter with `OpFreeRefIfDistinct(p, witness)`.  A field
-/// write (`OpSetInt(p, …)`) is a mutation through the pointer, which `(F-ParamGrow)` allows,
-/// and is not one of these.
-fn writes_variable(code: &Value, v: u16, data: &Data) -> bool {
-    code.any_node(&mut |n| matches!(n, Value::Set(x, _) if *x == v))
-        || op_writes_variable(code, v, data)
-}
-
-/// `writes_variable` without the `Set`s: an op that takes the variable as its destination.
+/// An op that takes the variable `v` as its destination — not a field or element written
+/// through it (`OpSetInt(p, …)` is a mutation through the pointer, `(F-ParamGrow)`).
 fn op_writes_variable(code: &Value, v: u16, data: &Data) -> bool {
     code.any_node(&mut |n| match n {
         Value::Call(op, items) if !items.is_empty() => {
@@ -321,7 +290,7 @@ pub(crate) fn last_value(ops: &[Value]) -> Option<usize> {
 /// user local promoted to the buffer keeps its own name, so `t = f(…); t` stays the bound
 /// spelling that keeps a call, whatever the result's type.
 fn is_delivery_place(x: u16, vars: &Function) -> bool {
-    x < vars.count() && vars.name(x).starts_with("__")
+    x < vars.count() && vars.label(x).starts_with("__")
 }
 
 /// The scope pass's delivery shape in a block: the terminal at `ops[j]` — `return x`, or in

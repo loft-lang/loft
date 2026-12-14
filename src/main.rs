@@ -335,6 +335,11 @@ fn print_help() {
     println!("                                (default: .loft/<script>.c beside the script)");
     println!("  --emit-image <out.store>      write the program's compiled IR image and exit");
     println!("  --emit-run-image <out.store>  write the program's bytecode image and exit");
+    println!("  --emit-c <out.c>              write the program as one C unit and exit");
+    println!(
+        "  --emit-c-lines                with --emit-c: mark each statement with its loft line,"
+    );
+    println!("                                so a debugger or profiler names the loft source");
     println!("  --emit-c-bodies <out.c>       write the compiled standard-library bodies the loft");
     println!("                                runner's C shim includes, and exit");
     println!("  --native-c                    the same as --native (the C compiler: LOFT_CC,");
@@ -445,8 +450,9 @@ fn print_help() {
     println!("  fmt [--check|--write] <file…> format loft source (parser-driven, written in loft)");
     println!("                                default prints; --write rewrites in place; --check");
     println!(
-        "                                exits non-zero if unformatted (CI gate); `-` = stdin"
+        "                                exits non-zero if unformatted (CI gate); `-` = stdin;"
     );
+    println!("                                a directory stands for every .loft file under it");
     println!("  symbols <file> [--json]       list a file's top-level definitions (outline)");
     println!("  def <name> [file] [--json]    signature + doc + location of a symbol by name");
     println!("                                (free fn / type / const + every `Type.name` method)");
@@ -609,6 +615,17 @@ fn print_help() {
         "                                doc graphics  — an installed library, into ~/.loft/doc"
     );
     println!("                                output: <pkg>/doc/*.html");
+    println!();
+    // @C200 — the exit codes, by the phase that stopped the run.
+    println!("Exit codes (running, checking or testing a program):");
+    println!("  0    it ran, and every check held");
+    println!("  1    it ran and failed: an assert, a fault, a failed test");
+    println!("  2    the command line names nothing to run (an unknown option, a missing file)");
+    println!("  3    refused before anything ran: an error in the program");
+    println!("  4    refused only because warnings are denied (--deny-warnings)");
+    println!("  124  it passed its time bound (LOFT_TIMEOUT)");
+    println!("  101  a defect in loft itself");
+    println!("  A run with several outcomes exits with the most severe: 101, 3, 4, 124, then 1.");
 }
 
 fn handle_generate_log_config(path_opt: Option<&str>) {
@@ -3229,7 +3246,8 @@ fn scaffold_library(name: &str, native: bool, chunk: bool) -> i32 {
     let mut test_loft = format!(
         "// Smoke test for {name}.\n\
          use {name};\n\n\
-         fn test_hello() {{\n  \
+         #test\n\
+         fn hello_greets() {{\n  \
            greeting = {name}::hello();\n  \
            assert(greeting == \"hello from {name}\", \"hello() returned {{greeting ?? \\\"null\\\"}}\");\n\
          }}\n"
@@ -3250,7 +3268,7 @@ fn scaffold_library(name: &str, native: bool, chunk: bool) -> i32 {
         );
         let _ = write!(
             test_loft,
-            "\nfn test_answer() {{\n  \
+            "\n#test\nfn answer_is_42() {{\n  \
                assert({name}::answer() == 42, \"answer() returned {{{name}::answer()}}\");\n\
              }}\n"
         );
@@ -4183,7 +4201,7 @@ fn report_parse_diagnostics(
                      plain `float` a `single`; `--width 64` builds this program as a 64-bit one"
                 );
             }
-            std::process::exit(1);
+            std::process::exit(loft::exit_code::REFUSED);
         }
     }
 }
@@ -5235,7 +5253,7 @@ fn api_surface_of(
     // The package's own records and the ones its `pub` items name — not every record of
     // every dependency the parse reached (LIBRARY_DEPENDENCIES.md § What moves, 3).
     let own_dir = entry.parent().unwrap_or(std::path::Path::new("."));
-    let roots = loft::layout_schema::package_roots(&p.data, own_dir);
+    let roots = loft::layout_schema::package_roots(&p.data, own_dir, &abs_str);
     // @PLN102 arc-E F9 — `Data` is live here, so pin full-width nullability too
     // (`integer` vs `integer?` share a byte layout; the schema axis distinguishes them).
     let identity = loft::layout_schema::of_scoped(&p.database, &roots, &p.data);
@@ -5490,18 +5508,34 @@ fn run_compat_command(args: &[String]) -> i32 {
     }
     print_verdict(&api, &layout, json);
     // Advisory: report the two floors beside the two verdicts, so the author sees which claim
-    // each axis is measured against rather than having to remember.
+    // each axis is measured against rather than having to remember.  A floor the verdict above
+    // contradicts — a break against the very release it names — is said to be one, with the
+    // release it must name instead: read bare, it looked like a proposal to keep it (loft#2864).
     if !json {
-        println!(
-            "  api_compatible_with  = {}",
-            manifest.api_compatible_with.as_deref().unwrap_or("<unset>")
+        let own = manifest.version.as_deref().unwrap_or("this release");
+        let floor_line = |axis: &str, floor: Option<&str>, broke: bool| {
+            let shown = floor.unwrap_or("<unset>");
+            if broke && floor == Some(target.as_str()) {
+                println!(
+                    "  {axis} = {shown}   — declared, and broken above: name {own} (`loft compat \
+                     check` fails until it does)"
+                );
+            } else {
+                println!("  {axis} = {shown}   — declared");
+            }
+        };
+        floor_line(
+            "api_compatible_with ",
+            manifest.api_compatible_with.as_deref(),
+            matches!(api, loft::api_diff::Verdict::Break(_)),
         );
-        println!(
-            "  data_compatible_with = {}",
+        floor_line(
+            "data_compatible_with",
             manifest
                 .data_compatible_with
                 .as_deref()
-                .unwrap_or("<unset>")
+                .or(manifest.api_compatible_with.as_deref()),
+            layout_reshaped(&layout),
         );
     }
     0
@@ -6949,7 +6983,7 @@ fn run_fmt_command(args: &[String]) -> i32 {
             "--check" => check = true,
             "--write" | "-w" => write = true,
             "--help" | "-h" => {
-                println!("usage: loft fmt [--check|--write] <file…>   (`-` = stdin→stdout)");
+                println!("usage: loft fmt [--check|--write] <file|dir…>   (`-` = stdin→stdout)");
                 return 0;
             }
             "-" => files.push("-".to_string()),
@@ -6957,11 +6991,12 @@ fn run_fmt_command(args: &[String]) -> i32 {
                 eprintln!("loft fmt: unknown option `{s}`");
                 return 1;
             }
+            s if fa::is_dir(s) => fmt_dir_files(s, &mut files),
             s => files.push(s.to_string()),
         }
     }
     if files.is_empty() {
-        eprintln!("loft fmt: usage: loft fmt [--check|--write] <file…>   (`-` = stdin→stdout)");
+        eprintln!("loft fmt: usage: loft fmt [--check|--write] <file|dir…>   (`-` = stdin→stdout)");
         return 1;
     }
     if check && write {
@@ -7041,6 +7076,30 @@ fn run_fmt_command(args: &[String]) -> i32 {
         return 1;
     }
     exit
+}
+
+/// The `.loft` files under `dir`, in name order: what `loft fmt <dir>` formats.  Build output
+/// and caches are not source, so `native-auto`, `target`, `node_modules` and a directory whose
+/// name starts with a dot (`.loft`, `.git`) are not entered.
+fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
+    let Ok(entries) = fa::read_dir(dir) else {
+        return;
+    };
+    for entry in &entries {
+        let Some(name) = fa::file_name(entry) else {
+            continue;
+        };
+        let name = name.as_str();
+        let path = format!("{}/{name}", dir.trim_end_matches(['/', '\\']));
+        if fa::is_dir(path.as_str()) {
+            if !name.starts_with('.') && !matches!(name, "native-auto" | "target" | "node_modules")
+            {
+                fmt_dir_files(&path, out);
+            }
+        } else if fa::extension(entry).as_deref() == Some("loft") {
+            out.push(path);
+        }
+    }
 }
 
 // ── agent-facing code-intelligence queries (@PLN63) ──────────────────────────
@@ -7507,6 +7566,9 @@ fn main() {
     let mut introspect_mode = false;
     // `--emit-c <out.c>`: write the program as C (the C backend) and exit.
     let mut emit_c: Option<String> = None;
+    // `--emit-c-lines`: the `--emit-c` unit marks each statement with its loft line (`#line`),
+    // so a tool that reads the binary's debug information names the loft source.
+    let mut emit_c_lines = false;
     // @PLN91 — `--emit-c-bodies <out.c>`: the compiled standard-library bodies the loft runner's
     // C runtime shim includes (`c::bodies`).
     let mut emit_c_bodies: Option<String> = None;
@@ -7697,6 +7759,8 @@ fn main() {
             emit_c = Some(out);
             i += 1;
             native_mode = false;
+        } else if a == "--emit-c-lines" {
+            emit_c_lines = true;
         } else if a == "--emit-c-bodies" {
             let Some(out) = argv.get(i).cloned() else {
                 eprintln!("loft: --emit-c-bodies needs the path to write the C bodies to");
@@ -9170,7 +9234,7 @@ fn main() {
                 println!("unknown option: {a}");
                 println!("usage: loft [options] <file>");
                 println!("Try `loft --help` for more information.");
-                std::process::exit(1);
+                std::process::exit(loft::exit_code::USAGE);
             }
         } else if file_name.is_empty() {
             file_name = a.to_string();
@@ -9397,7 +9461,15 @@ fn main() {
                 &deps_skip,
                 strict_deps,
             );
-            i32::from(exit_code != 0 || dep_fail != 0)
+            // @C200 — the host's own outcome, or a failed dependency's run, whichever ranks.
+            loft::exit_code::worst(
+                exit_code,
+                if dep_fail == 0 {
+                    loft::exit_code::OK
+                } else {
+                    loft::exit_code::RAN_AND_FAILED
+                },
+            )
         } else {
             exit_code
         };
@@ -9412,6 +9484,10 @@ fn main() {
         std::process::exit(2);
     }
 
+    if emit_c_lines && emit_c.is_none() {
+        eprintln!("loft: --emit-c-lines marks the unit --emit-c writes; give --emit-c <out.c> too");
+        std::process::exit(2);
+    }
     if file_name.is_empty() {
         for (flag, set) in [
             ("--emit-image", emit_image.is_some()),
@@ -9445,6 +9521,15 @@ fn main() {
         // or `node`).  Works for a terminal and for piped input; the banner
         // advertises `:help`.
         start_repl();
+    }
+    // @C200 — a program file that is not there is a command line that names nothing to run,
+    // not a program loft refused: the lexer's own words, with its nearest-sibling suggestion.
+    if !file_access::exists(file_name.as_str()) {
+        match loft::suggest_sibling_file(&file_name) {
+            Some(s) => eprintln!("loft: no such file: {file_name} — did you mean '{s}'?"),
+            None => eprintln!("loft: no such file: {file_name}"),
+        }
+        std::process::exit(loft::exit_code::USAGE);
     }
     // Resolve the script path to absolute before potentially changing directory.
     let abs_file = file_access::plain_canonical(std::path::Path::new(&file_name));
@@ -9686,6 +9771,19 @@ fn main() {
     // `@FR-R-InlineLeaf`'s lambda clause: the native live tier is open for live reload, not
     // for a debugger, so its lambda literals still inline (`--html --debug` is a debugger).
     p.data.inline_open_lambdas = ships_live_tier && html_out.is_none();
+    // @PLN249: writing or checking headers builds each file's signatures as a per-file build
+    // would, so headers written by two programs can be compared.
+    // `LOFT_HEADERS=<dir>` places each library with a fresh header there instead of parsing
+    // it, for `--check`, which runs nothing: a placed library has no bodies.
+    let headers = std::env::var("LOFT_HEADERS").ok();
+    if headers.is_some() && !check_only {
+        eprintln!("loft: LOFT_HEADERS is read by --check only; every file is parsed");
+    } else {
+        p.headers_dir = headers;
+    }
+    p.data.per_file = std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        || std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+        || p.headers_dir.is_some();
     let mut warm_store: Option<(loft::database::Stores, loft::keys::DbRef)> = None;
     if html_out.is_some() {
         loft::interp::extensions::set_browser_target();
@@ -9775,7 +9873,7 @@ fn main() {
                     // The message carries its own cure; the path hint below would
                     // send the reader looking for a directory that is right there.
                     eprintln!("loft: {e}");
-                    std::process::exit(1);
+                    std::process::exit(loft::exit_code::REFUSED);
                 }
                 eprintln!(
                     "loft: cannot load standard library from `{}`: {e}",
@@ -9913,10 +10011,20 @@ fn main() {
              lints={lints_ms:.2}ms front_end={:.2}ms",
             t_parse_default.elapsed().as_secs_f64() * 1000.0
         );
+        eprint!("{}", loft::timeout::phase_samples_report());
     }
     // @PLN102 build step 2/3 — report-only link oracles (no-op unless LOFT_DUMP_LINK_SAFE/OBS).
     loft::use_analysis::dump_link_safety(&p.data);
     loft::use_analysis::dump_link_observability(&p.data);
+    // @PLN249 B2 — each used file's header written, or read back against this program.
+    #[cfg(feature = "mmap")]
+    if std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        || std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+    {
+        for line in loft::headers::check_all(&p.data, &p.database) {
+            eprintln!("{line}");
+        }
+    }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI
     // checks its examples and guides this way, and a deny that only the test runner honoured
@@ -9933,7 +10041,7 @@ fn main() {
             .count();
         if warnings > 0 {
             eprintln!("loft: --check failed: {warnings} warning(s) with warnings denied");
-            std::process::exit(1);
+            std::process::exit(loft::exit_code::WARNINGS_DENIED);
         }
     }
     // @PLN86 F12 — `sandbox-check`: report the admission verdict and STOP, never
@@ -11791,7 +11899,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
              ({reason}); refusing to fall back to the interpreter.  Fix what that names, or \
              unset LOFT_REQUIRE_NATIVE to allow interpreter fallback."
         );
-        std::process::exit(1);
+        std::process::exit(loft::exit_code::REFUSED);
     }
 
     // Initialize the runtime logger
@@ -11848,6 +11956,12 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 .and_then(|(data, db)| {
                     loft::c::emit_program(&data, &db, &expected).map_err(|r| r.message())
                 })
+        } else if emit_c_lines {
+            // The same unit with `#line` markers: the code is the unmarked unit's, and the
+            // binary's line table names the loft source.
+            loft::c::emit_program_with_source_lines(&p.data, &state.database, &expected)
+                .map(|c| loft::c::resolve_line_resets(&c, &out))
+                .map_err(|r| r.message())
         } else {
             loft::c::emit_program(&p.data, &state.database, &expected).map_err(|r| r.message())
         };
@@ -11946,28 +12060,16 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         //
         // `--dump` skips this path — it dumps the bytecode of the user functions
         // as parsed, without executing them.
-        let mut test_names: Vec<String> = Vec::new();
-        for d_nr in start_def..data.definitions() {
-            let def = data.def(d_nr);
-            // The no-`main` fallback runs every zero-param void user function
-            // (the #358 contract — see `tests/arc_e_program_cache.rs`).  The one
-            // exclusion is `#native` host imports: a used LIBRARY's zero-param
-            // host imports (`gl_swap_buffers`, `gl_destroy_window`, …) have no
-            // loft body, so running one via `execute_argv` hit a `def(u32::MAX)`
-            // "Unknown definition" panic.  `def.native.is_empty()` filters them
-            // out — the name is NOT gated (a bare `check_me()` must still run).
-            if def.name.starts_with("n_")
-                && !def.is_compiler_written_fn()
-                && matches!(def.def_type, data::DefType::Function)
-                && def.native.is_empty()
-                && def.attributes.is_empty()
-                && matches!(def.returned, data::Type::Void)
-                && !file_access::is_stdlib_source(def.position.file.as_str())
-            {
-                let name = def.name.strip_prefix("n_").unwrap_or(&def.name);
-                test_names.push(name.to_string());
-            }
-        }
+        // @FR-F-Test (C23-D1): the functions the C backend runs for the same program.  The
+        // #358 contract (no test anywhere: every zero-parameter function runs) is part of it.
+        let test_names: Vec<String> = data
+            .program_tests()
+            .into_iter()
+            .map(|d| {
+                let name = &data.def(d).name;
+                name.strip_prefix("n_").unwrap_or(name).to_string()
+            })
+            .collect();
         if !test_names.is_empty() {
             // Per-test isolation pattern (mirrors `src/test_runner.rs:997`):
             // `Stores::clone` only clones the TYPE SCHEMA (allocations + runtime

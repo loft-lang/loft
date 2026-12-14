@@ -443,7 +443,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         let mut vars = data.definitions[d as usize].variables.clone();
         let n = rewrite_in(data, &ops, &mut vars, &mut code, &fname);
-        data.definitions[d as usize].variables = vars;
+        data.set_body(d, vars);
         data.definitions[d as usize].code = code;
         if n > 0 {
             data.definitions[d as usize].variables.reset_intervals();

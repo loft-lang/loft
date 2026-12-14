@@ -1,6 +1,7 @@
 // MO.2: tests for map_to_json / map_from_json.
 use moros_map::*;
 
+#test
 fn test_to_from_json_empty() {
   m = map_empty();
   j = map_to_json(m);
@@ -10,11 +11,13 @@ fn test_to_from_json_empty() {
   assert(len(m2.m_chunks) == 0, "no chunks");
 }
 
+#test
 fn test_from_json_empty_string() {
   m = map_from_json("");
   assert(m.m_name == "untitled", "empty string fallback");
 }
 
+#test
 fn test_roundtrip_full_map() {
   m = map_empty();
   m.m_name = "dungeon_1";
@@ -68,6 +71,7 @@ fn test_roundtrip_full_map() {
   assert(m2.m_npc_routines[0].nr_waypoints[0].wp_note == "main hall", "wp note");
 }
 
+#test
 fn test_roundtrip_rotation_flags() {
   m = map_empty();
   hexes: vector<Hex> = [];
@@ -87,6 +91,7 @@ fn test_roundtrip_rotation_flags() {
   assert(h.h_wall_se == 3, "wall_se");
 }
 
+#test
 fn test_roundtrip_npc_waypoints() {
   m = map_empty();
   wps: vector<NpcWaypoint> = [];

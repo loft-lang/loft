@@ -68,6 +68,10 @@ struct SKey {
     older: bool,
 }
 
+/// The slot a store the callee made sits in, in each store a call's answer names
+/// (`Run::held_by_answer`): no field's offset, and not `i32::MIN`, an unknown offset.
+const HELD_SLOT: i32 = i32::MIN + 1;
+
 /// The statuses a store may have, as bits.
 const ABSENT: u8 = 1;
 const LIVE: u8 = 2;
@@ -148,6 +152,10 @@ struct State {
     /// Such a record takes its captures over at the capture; a guarded free reads a slot as
     /// its witness (`OpFreeRefIfDistinct(v, OpGetDbRef(___clos_1, 0))`).
     field_captures: BTreeMap<u16, Pts>,
+    /// loft#2889 — record locals a callee that writes their fn field again may have released
+    /// (`call_field_rewrites`), on some path here: the local does not name the field's record,
+    /// and a record minted in its place can compare equal to it.
+    stale_records: BTreeSet<u16>,
     /// Boolean locals whose value this path knows: an ownership flag (`__rbo_<buf>`, a
     /// `__lbo_` displacement flag) written a constant, and read by the guard of a free.
     flags: BTreeMap<u16, bool>,
@@ -434,6 +442,13 @@ fn rule_out_holder(info: &mut SInfo, x: u16) {
 fn borrowed_capture_hold() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD").is_none())
+}
+
+/// `LOFT_RECORDS_NO_EXIT_SLOT_HAND=1`: a store written into a slot the cascade of a fn field's
+/// record frees, the record read in place, stays the frame's (loft#2889's exit hand-over).
+fn exit_slot_hand() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_EXIT_SLOT_HAND").is_none())
 }
 
 /// `LOFT_RECORDS_NO_FIELD_RECORD_HOLDS=1`: a fn field's record is no holder of a store its slot
@@ -756,6 +771,7 @@ fn join_state(a: &State, b: &State) -> State {
         slots,
         slot_src,
         field_captures,
+        stale_records: a.stale_records.union(&b.stale_records).copied().collect(),
         flags,
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
@@ -899,6 +915,39 @@ enum Origin {
     /// `OpPlaceRecord` with a null host: the record is the root of a fresh store, which
     /// `OpFreeRecordIn` releases whole (`@FR-R-Place`).
     Place,
+    /// A store the answer of a call to this function holds in a record's slot, which the
+    /// callee made (`Run::held_by_answer`).
+    Held(u32),
+}
+
+/// What one run of a function answers: its summary, and whether some return answers a store
+/// whose slots hold a store the function made (`Run::holds`).
+#[derive(Clone, Copy)]
+struct Answer {
+    summary: Summary,
+    holds: bool,
+}
+
+/// Join one run's answer into the fixpoint's state (`analyse_all`): whether either changed.  An
+/// imprecise run answers `Unknown` and holds nothing it can name.
+fn settle(
+    sum: &mut BTreeMap<u32, Summary>,
+    holds: &mut BTreeSet<u32>,
+    d: u32,
+    answer: Answer,
+    imprecise: bool,
+) -> bool {
+    let new = if imprecise {
+        Summary::Unknown
+    } else {
+        sum[&d].join(answer.summary)
+    };
+    let mut changed = new != sum[&d];
+    sum.insert(d, new);
+    if answer.holds && !imprecise && holds.insert(d) {
+        changed = true;
+    }
+    changed
 }
 
 /// A function's answer, as its callers see it.
@@ -952,7 +1001,23 @@ impl Summary {
             (Join(i), Arg(j) | Buf(j)) | (Arg(j) | Buf(j), Join(i)) if i == j => Join(i),
             (Buf(b), Arg(a)) | (Arg(a), Buf(b)) if b != a && buf_arg_summary() => BufArg(b, a),
             (BufArg(b, a), Buf(c)) | (Buf(c), BufArg(b, a)) if b == c => BufArg(b, a),
-            (BufArg(b, a), Arg(c)) | (Arg(c), BufArg(b, a)) if a == c => BufArg(b, a),
+            // The buffer handed back as it came is the buffer, as `Buf(i)` with `Arg(i)` says: a
+            // callee whose literal arms build into the buffer and one arm answers a parameter
+            // returns the mint, the buffer and the parameter, and in whichever order they are
+            // met — the two arguments collected in `Args` first — the answer is `BufArg`.
+            (BufArg(b, a), Arg(c)) | (Arg(c), BufArg(b, a)) if c == a || c == b => BufArg(b, a),
+            (BufArg(b, a), Args(m)) | (Args(m), BufArg(b, a))
+                if bit(a).zip(bit(b)).is_some_and(|(x, y)| m & !(x | y) == 0) =>
+            {
+                BufArg(b, a)
+            }
+            (Buf(b), Args(m)) | (Args(m), Buf(b))
+                if buf_arg_summary()
+                    && bit(b).is_some_and(|y| m & y != 0 && (m & !y).is_power_of_two()) =>
+            {
+                let rest = m & !bit(b).unwrap_or(0);
+                BufArg(b, rest.trailing_zeros() as u16)
+            }
             (Fresh, Slot(i, o) | JoinSlot(i, o)) | (Slot(i, o) | JoinSlot(i, o), Fresh) => {
                 JoinSlot(i, o)
             }
@@ -1088,6 +1153,10 @@ struct Run<'a> {
     data: &'a Data,
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
+    /// `@FR-L-CapOwn` — the functions whose answer holds, in a record's slot, a store the
+    /// function made (a closure's capture in a returned payload): the caller's cascade of the
+    /// answer is what releases it (`Run::held_by_answer`).
+    holds: &'a BTreeSet<u32>,
     d_nr: u32,
     /// `@PLN239` P1c — the closure records of a Confined or OneHolder build: no other name
     /// takes one over, so a null one holds nothing in its slots (`decide.rs`).
@@ -1125,7 +1194,7 @@ struct Run<'a> {
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
     /// The function's answer, joined over every return.
-    answer: Summary,
+    answer: Answer,
     /// The analysis lost track somewhere (a construct it does not follow, or its budget):
     /// the function draws no findings and answers `Unknown`.
     imprecise: bool,
@@ -1181,6 +1250,14 @@ struct Run<'a> {
     /// a fn-ref names them so a call through it reads them, but its own release frees its
     /// closure record, never them.
     factory_shared: BTreeSet<u32>,
+    /// `@FR-L-CapOwn` — the sites of the stores a record copy shares with its source because a
+    /// closure in it captured them (`Run::share_closure_captures`, loft#2879).  The heap graphs
+    /// do not follow a copy into its closures' captures, so they veto no finding about one.
+    copy_shared: BTreeSet<u32>,
+    /// The sites of the stores a tuple value hands on (`eval`'s `Value::Tuple`, no tuple local
+    /// taking it).  `@FR-L-CapOwn` — the heap graphs do not follow a tuple's members (the
+    /// value register reads unknown there), so they veto no finding about such a store.
+    tuple_handed: BTreeSet<u32>,
     /// `@FR-H-FreeTwice` — the findings the release of a frame stopped at a yield made
     /// (`Run::stop_at_yield`).  The heap graphs follow no such stop, so they veto none of them.
     stop_found: BTreeSet<Finding>,
@@ -1199,9 +1276,6 @@ struct Run<'a> {
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
     leaving: BTreeSet<u16>,
-    /// The variables inside an IR `n_protect_store_frees` bracket: a source-free
-    /// in it declines the stores they name.
-    protected: Vec<u16>,
     /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
     /// work-ref): each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
@@ -1256,7 +1330,12 @@ impl Run<'_> {
     }
 
     fn site(&mut self, node: &Value, origin: Origin) -> u32 {
-        let key = std::ptr::from_ref(node) as usize;
+        self.site_at(std::ptr::from_ref(node) as usize, origin)
+    }
+
+    /// [`Self::site`] by a key of the caller's choosing: an IR node's address, or one beside
+    /// it for a second store the same node makes.
+    fn site_at(&mut self, key: usize, origin: Origin) -> u32 {
         if let Some(&s) = self.site_of.get(&key) {
             return s;
         }
@@ -1268,6 +1347,30 @@ impl Run<'_> {
         });
         self.site_of.insert(key, s);
         s
+    }
+
+    /// A finding the heap graphs may not veto, because they do not follow what it is about:
+    /// a store a factory's closure shares (@C180), one a tuple value handed on
+    /// (`tuple_handed`), or one the release of a frame stopped at a yield made.
+    fn unvetoable(&self, f: &Finding) -> bool {
+        self.factory_shared.contains(&f.site)
+            || self.copy_shared.contains(&f.site)
+            || self.stop_found.contains(f)
+            || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
+    }
+
+    /// `@FR-B-Name` — the label of the variable [`Self::var_name`] names (a followed tuple
+    /// member's holder for a member key): what a test of a compiler prefix reads, empty for a
+    /// name the program wrote and for the placeholder keys.
+    fn var_label(&self, v: u16) -> &str {
+        let vars = &self.data.def(self.d_nr).variables;
+        if v == FREED_NAME || v == FREED_NAME - 1 {
+            ""
+        } else if v >= MEMBER_BASE {
+            vars.label((v & !MEMBER_BASE) >> 4)
+        } else {
+            vars.label(v)
+        }
     }
 
     fn var_name(&self, v: u16) -> String {
@@ -1587,6 +1690,7 @@ fn run_fn<'a>(
     data: &'a Data,
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
+    holds: &'a BTreeSet<u32>,
     d_nr: u32,
 ) -> Run<'a> {
     let def = data.def(d_nr);
@@ -1596,7 +1700,7 @@ fn run_fn<'a>(
         st.vars.insert(p, [Pt::Param(p)].into());
     }
     st.records = (0..def.variables.count())
-        .filter(|&v| def.variables.name(v).starts_with("___clos_"))
+        .filter(|&v| def.variables.label(v).starts_with("___clos_"))
         .collect();
     let plain_records = crate::scopes::closure_classes(data, &def.variables, &def.code)
         .into_iter()
@@ -1613,6 +1717,7 @@ fn run_fn<'a>(
         data,
         ops,
         summaries,
+        holds,
         d_nr,
         plain_records,
         site_of: BTreeMap::new(),
@@ -1625,7 +1730,10 @@ fn run_fn<'a>(
         field_views: BTreeMap::new(),
         escape_moved: BTreeSet::new(),
         distinct_guards: Vec::new(),
-        answer: Summary::Bottom,
+        answer: Answer {
+            summary: Summary::Bottom,
+            holds: false,
+        },
         imprecise: false,
         in_field_reset: 0,
         in_walk_switch: 0,
@@ -1644,12 +1752,13 @@ fn run_fn<'a>(
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
         factory_shared: BTreeSet::new(),
+        copy_shared: BTreeSet::new(),
+        tuple_handed: BTreeSet::new(),
         stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),
         fn_fresh_sites: BTreeSet::new(),
         fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
-        protected: Vec::new(),
         freed_temps: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
@@ -1742,7 +1851,7 @@ fn run_fn<'a>(
     closure_records(data, vars, &body, &mut run.fn_record, &mut run.leaving);
     run.own_moved_params(&mut st);
     if let Some((mut s, value)) = run.eval(&body, st) {
-        run.answer = run.answer.join(run.summary_of(&value.pts));
+        run.answer_with(&s, &value.pts);
         run.leaving(&s, &value, Run::tail_var(&body));
         Run::hand_on(&mut s, &value);
         run.exit(&mut s, "the end of the function");
@@ -1767,7 +1876,7 @@ fn released_records(
             && *op == free_op
             && let Some(Value::Var(v)) = a.first().map(Value::unspan)
             && *v < vars.count()
-            && vars.name(*v).starts_with("___clos_")
+            && vars.label(*v).starts_with("___clos_")
         {
             out.insert(*v);
         }
@@ -1799,7 +1908,7 @@ fn standdown_drops(
             && let Some(Value::Call(cl, b)) = a.first().map(Value::unspan)
             && *cl == closure
             && let Some(Value::Var(f)) = b.first().map(Value::unspan)
-            && !(keep_drop_cascade() && *f < vars.count() && vars.name(*f).starts_with("__fkeep_"))
+            && !(keep_drop_cascade() && *f < vars.count() && vars.label(*f).starts_with("__fkeep_"))
         {
             Some(*f)
         } else {
@@ -1839,7 +1948,7 @@ fn closure_records(
     let child_rec = data.def_nr("OpChildRec");
     body.walk(&mut |n| {
         if let Value::Set(g, rhs) = n {
-            if vars.name(*g).starts_with("___clos_")
+            if vars.label(*g).starts_with("___clos_")
                 && matches!(rhs.unspan(), Value::Call(d, _) if *d == child_rec)
             {
                 leaving.insert(*g);
@@ -1957,6 +2066,7 @@ fn analyse_all(
     data: &Data,
     ops: &Ops,
     sum: &mut BTreeMap<u32, Summary>,
+    holds: &mut BTreeSet<u32>,
 ) -> BTreeMap<u32, (Vec<String>, bool, ShapeOut)> {
     let fns: Vec<u32> = (0..data.definitions())
         .filter(|&d| is_analysed(data, d))
@@ -1978,7 +2088,7 @@ fn analyse_all(
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
                 let (answer, imprecise, lines, shape) = {
-                    let run = run_fn(data, ops, sum, d);
+                    let run = run_fn(data, ops, sum, holds, d);
                     let mut shape = shape_out(&run);
                     let mut lines: Vec<String> = Vec::new();
                     let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
@@ -1997,14 +2107,13 @@ fn analyse_all(
                         let subject = f.detail.split('`').nth(1).unwrap_or_default();
                         // @C180 — not a store a factory's closure shares: the graphs do not
                         // follow a call's answer into the arguments it captured.
-                        let vetoed =
-                            if run.factory_shared.contains(&f.site) || run.stop_found.contains(f) {
-                                false
-                            } else if f.kind == "leak" {
-                                run.shape.vetoes_leak(f.site)
-                            } else {
-                                run.shape.vetoes(f.kind, subject, *line)
-                            };
+                        let vetoed = if run.unvetoable(f) {
+                            false
+                        } else if f.kind == "leak" {
+                            run.shape.vetoes_leak(f.site)
+                        } else {
+                            run.shape.vetoes(f.kind, subject, *line)
+                        };
                         if f.kind == "leak"
                             && run.shape.explain
                             && let Some(why) = run.shape.leak_kept_by(f.site)
@@ -2031,15 +2140,7 @@ fn analyse_all(
                     }
                     slow.push((us, d));
                 }
-                let new = if imprecise {
-                    Summary::Unknown
-                } else {
-                    sum[&d].join(answer)
-                };
-                if new != sum[&d] {
-                    sum.insert(d, new);
-                    changed = true;
-                }
+                changed |= settle(sum, holds, d, answer, imprecise);
                 found.insert(d, (lines, imprecise, shape));
             }
             if !changed {
@@ -2070,7 +2171,8 @@ fn analyse_all(
 pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
-    let found = analyse_all(data, &ops, &mut sum);
+    let mut holds = BTreeSet::new();
+    let found = analyse_all(data, &ops, &mut sum, &mut holds);
     let mut out = Vec::new();
     for (d, (lines, imprecise, shape)) in &found {
         if !imprecise {
@@ -2100,7 +2202,7 @@ pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
     let found = {
         let ops = Ops::new(data);
         let mut sum = BTreeMap::new();
-        analyse_all(data, &ops, &mut sum)
+        analyse_all(data, &ops, &mut sum, &mut BTreeSet::new())
     };
     shapes::set_facts(false);
     found
@@ -2167,7 +2269,8 @@ pub fn observe(data: &Data) {
     }
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
-    let found = analyse_all(data, &ops, &mut sum);
+    let mut holds = BTreeSet::new();
+    let found = analyse_all(data, &ops, &mut sum, &mut holds);
     let mut reds = 0usize;
     let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed, mut vetoed) =
         (0usize, 0, 0, 0, 0);
@@ -2180,7 +2283,7 @@ pub fn observe(data: &Data) {
             continue;
         }
         if shown {
-            let run = run_fn(data, &ops, &sum, d);
+            let run = run_fn(data, &ops, &sum, &holds, d);
             print_records(&run, &name, sum[&d]);
         }
         if check && let Some((lines, false, _)) = found.get(&d) {
@@ -2258,6 +2361,11 @@ fn site_label(run: &Run, site: u32) -> String {
                 let f = f.strip_prefix("n_").unwrap_or(f);
                 format!("[the store `{f}(…)` answers{at}] ")
             }
+            Some(Origin::Held(d)) => {
+                let f = run.data.def(*d).name();
+                let f = f.strip_prefix("n_").unwrap_or(f);
+                format!("[a store the answer of `{f}(…)` holds{at}] ")
+            }
             None => String::new(),
         };
     }
@@ -2268,13 +2376,24 @@ fn site_label(run: &Run, site: u32) -> String {
         Some(Origin::Call(d)) => {
             format!("[store #{site}, answered by {}] ", run.data.def(*d).name())
         }
+        Some(Origin::Held(d)) => {
+            format!(
+                "[store #{site}, held by the answer of {}] ",
+                run.data.def(*d).name()
+            )
+        }
         None => String::new(),
     }
 }
 
 fn print_records(run: &Run, name: &str, sum: Summary) {
     eprintln!(
-        "[stores] fn {name}: answers {sum:?}{}",
+        "[stores] fn {name}: answers {sum:?}{}{}",
+        if run.answer.holds {
+            ", holding a store it made"
+        } else {
+            ""
+        },
         if run.imprecise {
             " (imprecise: no findings)"
         } else {
@@ -2340,6 +2459,32 @@ mod tests {
     use super::*;
     use crate::data::{Type, v_block, v_if};
 
+    /// A callee whose arms build into its buffer and answer a parameter returns three things:
+    /// the store it mints into a null buffer, the buffer handed back, and the parameter.  The
+    /// answer is `BufArg` in every order they are met in; read as `Unknown` in one of them,
+    /// the store a caller's discarded answer leaked went unreported (`@FR-H-Free`).
+    #[test]
+    fn a_buffer_its_parameter_and_its_mint_join_in_any_order() {
+        use Summary::{Arg, Buf, BufArg};
+        let parts = [Buf(2), Arg(0), Arg(2)];
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let got = order
+                .iter()
+                .fold(Summary::Bottom, |acc, &i| acc.join(parts[i]));
+            assert_eq!(got, BufArg(2, 0), "order {order:?}");
+        }
+        // A third argument is not the buffer or the parameter: not followed.
+        assert_eq!(BufArg(2, 0).join(Arg(1)), Summary::Unknown);
+        assert_eq!(Buf(2).join(Summary::Args(0b011)), Summary::Unknown);
+    }
+
     /// A callee answering a stored reference's referent on one path and a fresh store on the
     /// other answers `JoinSlot` (loft#2511), whichever order the returns are met in; the same
     /// slot of another argument, or a plain argument beside it, is not followed.
@@ -2373,7 +2518,7 @@ mod tests {
         p.data.definitions[d as usize].code = code;
         let ops = Ops::new(&p.data);
         let mut sum = BTreeMap::new();
-        analyse_all(&p.data, &ops, &mut sum)
+        analyse_all(&p.data, &ops, &mut sum, &mut BTreeSet::new())
             .remove(&d)
             .map(|(lines, _, _)| lines)
             .unwrap_or_default()
@@ -2386,7 +2531,7 @@ mod tests {
     }
 
     /// A plain free of a variable that names the caller's store on one path and its own on the
-    /// other releases the caller's store on the first (`@FR-F-ParamRebind`): `x` is bound to
+    /// other releases the caller's store on the first (`@FR-F-ParamHeap`): `x` is bound to
     /// parameter `p` where `c` holds and minted where it does not, then freed.  Falsified by
     /// `LOFT_RECORDS_NO_MAYBE_PARAM_END` (the finding goes away), and by binding `x` only
     /// to its own store (no `Param` point to report).
@@ -2397,7 +2542,7 @@ mod tests {
                    fn main() { t(S2 { a: 2 }, true); }\n";
         let found = findings(src, "n_t", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let tp = Value::Int(i32::from(data.def(data.def_nr("S2")).known_type()));
             v_block(
                 vec![
@@ -2436,13 +2581,13 @@ mod tests {
                    fn main() { remint_q(); look(Bag { n: 2 }); }\n";
         let found = findings(src, "n_remint_q", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
             v_block(
                 vec![
                     call(data, "OpDatabase", vec![var("q"), bag.clone()]),
                     crate::data::v_set(
-                        vars.var("h"),
+                        vars.var(crate::variables::VarName::written("h")),
                         call(
                             data,
                             "OpGetField",
@@ -2477,12 +2622,12 @@ mod tests {
                    fn main() { b = Bag { m: [], n: 1 }; remint_b(b); }\n";
         let found = findings(src, "n_remint_b", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let bag = Value::Int(i32::from(data.def(data.def_nr("Bag")).known_type()));
             v_block(
                 vec![
                     crate::data::v_set(
-                        vars.var("h"),
+                        vars.var(crate::variables::VarName::written("h")),
                         call(
                             data,
                             "OpGetField",
@@ -2519,7 +2664,7 @@ mod tests {
                    fn main() { t(true); }\n";
         let found = findings(src, "n_t", |data, d| {
             let vars = &data.def(d).variables;
-            let var = |name: &str| Value::Var(vars.var(name));
+            let var = |name: &str| Value::Var(vars.var(crate::variables::VarName::written(name)));
             let tp = Value::Int(i32::from(data.def(data.def_nr("S1")).known_type()));
             v_block(
                 vec![

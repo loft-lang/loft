@@ -2741,6 +2741,30 @@ channel (`m55,55,V56,56` here, `m55,55,V56,56,56` with the witness disabled), wh
 bisect this family on: the loft#1336 guard only reports as a hang, and a control that can only
 time out cannot say which tree moved.
 
+### D-heap-53 — OPENED AND CLOSED (2026-12-12, @PLN239 P3): a local bound to an owned coalesce was a view of its temps
+
+- **Violates:** (H-Move) — a FRESH value placed where it is produced moves there, and a `??`
+  whose every arm is fresh (a call's answer, a literal, an owned call) is one.  So
+  `x = rk(i) ?? R { … }` makes `x` the record's one owner: a rebind of `x` releases it, a
+  `return` hands it out, the frame releases what `x` holds last.
+- **Where:** the parser typed such a binding as a VIEW of the `??`'s subject temp `__ncc_N`
+  (`set_owned_join` marks the temp, loft#2737), and only the `return` leg read it as an owner.
+  Everywhere else the temp kept the store: a rebind of `x` released nothing; a returned local
+  renamed onto the return buffer was rebuilt in place over a record without its hook; a temp and
+  the binding both ran a hook; a closure capturing `x` read a record the temp had freed.
+- **Effect:** measured on main d80d3f343c, a 25-shape matrix (the subject a record or an enum;
+  the default a literal, a unit variant, an owned call, a nested `??`; the rebind after a nested
+  `return`, in a loop, in an `if` block; read by a `return`, a field, a capturing closure):
+  **12 shapes wrong on both backends** — leaks (up to 14 stores in one run), lost hooks, a hook
+  run twice, and a use after free (the closure), none with a diagnostic.
+- **Closed:** the bind MOVES the join into the local (`Parser::bind_moves_owned_join`): the
+  binding's deps lose the temps, which are marked `Function::is_join_moved`.  The scope pass
+  resets the subject temp and the temps holding the defaults behind the bind (`moved_temps`), the
+  owner witness reads the bind as a mint, the `owned_refs` record keeps the local an owner, and
+  the literal-buffer pairing skips a work-ref the bind took.  Switch
+  `LOFT_NO_OWNED_JOIN_BIND=1`.  After: 25 of 25 on both backends.  Guard: the suite cell
+  `heap/H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind`.
+
 ### D-heap-52 — OPENED AND CLOSED (2026-10-30, @PLN91 1b-reference.md E-1): the interpreter named a vector root at two positions
 
 `(H-ClearRelease)` reads the vector a store-root clear releases from the `main_vector<T>`
@@ -3066,3 +3090,32 @@ Probed before the change on both backends under `LOFT_STRICT_STORES=1` — a rec
 type, rebound from a copying call: every answer equal to the copy path's
 (`LOFT_NO_STORE_SWAP=1`), the hand-computed ones exact.  Guard:
 `tests/store_swap.rs::a_record_holding_keyed_collections_or_children_moves_whole_on_both_backends`.
+
+## H-Free: the call-bracket marker (removed by @PLN239 P4 S6e, 2026-12-09)
+
+Until S6e, H-Free's fourth discipline was "never a `free_protected` store (a caller's argument
+during a call)", enforced at run time by a per-store count (`Store::free_protect_depth`, C
+`loft_store_t.protect`) that the natives `protect_store_frees` / `unprotect_store_frees` raised
+around a call's reference arguments.  `Stores::free_displaced`, the copy's and the keyed
+writes' source-frees and the content swap declined a store whose count was non-zero.  The
+paragraph the working rules carried:
+
+> **The `free_protected` side condition is the one a CALLEE cannot decide for itself, and it is
+> enforced where the decision is made.** A free releases a store the *frame doing the freeing*
+> believes it owns, and one construct hands that belief across a frame boundary: a `&`
+> parameter's whole-value write-back installs a store the callee minted and displaces whatever
+> the caller's binding named. The callee sees a `DbRef` and nothing else — not whether the
+> caller OWNS that store. Where the caller's binding is a plain heap PARAMETER it does not
+> (`calls.md` F-ParamHeap: the parameter aliases *its* caller's argument), so the store belongs
+> to a frame two below and the free is an `H-FreeTwice` waiting for the real owner's own
+> release, with every read in between a use-after-free. The call site is the only place that
+> knows, so it MARKS the store for the duration of the call and `Stores::free_displaced`
+> refuses it — the marker is how a static ownership fact reaches a callee compiled once for
+> every caller (loft#1287, `scopes::scan_args`). Nothing widens: the mark names one store, the
+> parameter's ENTRY store, so a REPEATED call still releases the fresh store the previous one
+> installed, which the frame does own.
+
+S6a–S6c replaced each emitter with a static answer (the copy's store compare, @C188's forwarder
+copy and refusal, the sibling refusal); a census over 8716 programs found none reached before
+the readers went.
+

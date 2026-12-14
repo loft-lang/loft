@@ -2,6 +2,7 @@
 // overflows.  This is the G′ composition argument.  If `??` catches
 // the overflow → G′ is viable.  If not → G′ is unsafe; ship G.
 
+#test
 fn test_probe_08_nullcoalesce_on_arithmetic() {
   p08_a = 2147483647;
   // a * 2 overflows → expect null.  `?? 42` should produce 42 if `??`

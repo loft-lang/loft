@@ -3,7 +3,7 @@
 // @I60 — Scope & dependency/lifetime tracker (deps)
 
 //! How an assignment is LOWERED — the one decision of what `Set(v, value)` does to stores
-//! (doc/claude/STORE_RECORDS.md § What the IR does not say yet).
+//! (doc/claude/STORE_RECORDS_LOWERING.md).
 //!
 //! An IR `Set` does not say whether it binds `v` to the value, deep-copies the value into a
 //! fresh store of `v`'s own, adopts a store a callee minted, or copies-or-adopts per run.  The
@@ -15,6 +15,7 @@
 
 use crate::data::{Data, Type, Value};
 use crate::variables::Function;
+use std::collections::HashMap;
 
 /// The lowering of a FIRST assignment `v = value` (the variable has no slot yet).  The order
 /// of the tests in [`first_arm`] is the order of the old condition chain, and it decides:
@@ -254,7 +255,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     if let Some(rec) = tp.base().heap_def_nr()
         && tp.depend().is_empty()
         && (function.owner_witness(v).is_none() || function.copies_captured_projection(v))
-        && crate::use_analysis::projection_container_var(data, value).is_some()
+        && crate::use_analysis::is_copyable_projection(data, value)
     {
         return FirstArm::ElementCopy { d_nr: rec };
     }
@@ -502,6 +503,10 @@ pub struct ReBind {
     /// The call MOVES `v` in (`variants`, `@FR-F-ParamHeap`): the store `v` held is the
     /// callee's from the call on, freed on every exit that does not answer it.
     pub moved_in: bool,
+    /// A plain bind's stash whose store the new value can never name: the value reads neither
+    /// `v` nor a view of it, and the call's buffer witness, if any, cannot hold it (the bind
+    /// runs once per frame).  The stashed free after the bind is then plain (@PLN239 P3 S5).
+    pub stash_distinct: bool,
 }
 
 impl ReBind {
@@ -589,8 +594,8 @@ impl ReBind {
             || (self.moved_in && crate::keys::moved_fresh_enabled())
     }
 
-    /// Is `v`'s OLD store protected across the copy (`n_protect_store_frees` through a stashed
-    /// reference), so the copy's source-free cannot release it?  Where `v` is one of the call's
+    /// Is `v`'s OLD store spared by the copy (compared through a stashed reference), so the
+    /// copy's source-free cannot release it?  Where `v` is one of the call's
     /// protectable reference arguments (`v_is_ref_arg`) and the value reads it: a witnessed
     /// local, and a copy into a fresh store — there the stashed free is the old store's one
     /// release (`LOFT_NO_FRESH_PROTECTS_OLD` leaves it out of the bracket).
@@ -616,7 +621,7 @@ pub(crate) fn is_promoted_return_buffer(
     v: u16,
 ) -> bool {
     let name = function.name(v);
-    name != "__retbuf"
+    function.label(v) != "__retbuf"
         && data
             .def(d_nr)
             .attr_names
@@ -628,7 +633,7 @@ pub(crate) fn is_promoted_return_buffer(
 /// name only hidden return buffers: each arm's bind copies into it, so it owns what an arm
 /// displaces.
 fn is_return_temp_owning_its_arms(data: &Data, d_nr: u32, function: &Function, v: u16) -> bool {
-    let name = function.name(v);
+    let name = function.label(v);
     if !name.starts_with("__ret_") {
         return false;
     }
@@ -638,7 +643,7 @@ fn is_return_temp_owning_its_arms(data: &Data, d_nr: u32, function: &Function, v
             (d as usize) < function.count() as usize && {
                 let n = function.name(d);
                 let def = data.def(d_nr);
-                n == "__retbuf"
+                function.label(d) == "__retbuf"
                     || def
                         .attr_names
                         .get(n)
@@ -841,7 +846,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
             .def(d_nr)
             .attributes()
             .iter()
-            .any(|a| a.hidden && function.var(&a.name) == v);
+            .any(|a| a.hidden && function.var(a.var_name()) == v);
     // Enforces @FR-O-Detach — this is the site that gets the order right, and the
     // one the other three are measured against: the free is DEFERRED past the
     // assignment when the RHS reads `v`, rather than the slot being prepared first.
@@ -1128,6 +1133,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         buffer_witness,
         exchange: false,
         moved_in,
+        stash_distinct: false,
     };
     rb.arm = re_arm(data, d_nr, function, v, value, &rb);
     let first = match rb.free {
@@ -1137,7 +1143,409 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     }
     .is_some_and(|witness| witness.is_none_or(|w| Some(w) == rb.buffer_witness));
     exchange_if_free(data, d_nr, value, &mut rb, first);
+    // @PLN239 P3 S5 — a slot that receives one store in the whole body holds only its null
+    // before that store's bind, on every run: the free that goes first frees nothing.
+    // @PLN239 P3 S5 — the witness of a free that goes first can hold the displaced store only
+    // if this statement ran before in the frame: outside every loop, with the witness's store
+    // reaching nothing else, the identity test always answers "distinct".
+    if let DisplacedFree::Pre { witness: Some(w) } = rb.free
+        && !crate::keys::env_set("LOFT_NO_SOLE_WITNESS")
+        && witness_is_this_statements(data, d_nr, function, v, value, w)
+    {
+        rb.free = DisplacedFree::Pre { witness: None };
+    }
+    // @PLN239 P3 S5 — the slot holds no live store at this bind on any path: the last write on
+    // each was a reference's null bind or a plain free.  The free, first or stashed, frees
+    // nothing; only where the free decides nothing else (a plain bind, or a free that goes first).
+    if (matches!(rb.free, DisplacedFree::Pre { .. })
+        || (rb.free == DisplacedFree::Stash && rb.arm == ReArm::Plain))
+        && !crate::keys::env_set("LOFT_NO_RELEASED_BIND")
+        && released_at(data, d_nr, function, v, value)
+    {
+        rb.free = DisplacedFree::None;
+    }
+    if matches!(rb.free, DisplacedFree::Pre { .. })
+        && !crate::keys::env_set("LOFT_NO_BOUND_ONCE")
+        && crate::use_analysis::bound_once(data, d_nr, || bound_once_locals(data, d_nr, function))
+            .contains(&v)
+    {
+        rb.free = DisplacedFree::None;
+    }
+    // @PLN239 P3 S5 — the value cannot name the stashed store: it reads neither `v` nor a view
+    // of it (a nullable local stashed for nothing but the null it may hold), or it is a store
+    // it mints (`Own::Owned`; `Unknown` is no such answer), not written into `v`'s own (`s1`).
+    let reads_nothing_of_v = !rhs_reads_v && !reads_view;
+    let mints_its_store = !s1_substituted
+        && !crate::keys::env_set("LOFT_NO_STASH_DISTINCT_MINT")
+        && matches!(
+            crate::use_analysis::ownership_of(data, d_nr, value),
+            crate::use_analysis::Own::Owned
+        );
+    // @PLN239 P3 S5 — the call is handed `v` as its return buffer and answers that buffer on
+    // every exit (`answers_its_buffer`): `v` gets back the store it held, re-initialised in
+    // place, or a store minted into its null.  The stashed free would always find the same
+    // store, or a null, so there is none.
+    if rb.free == DisplacedFree::Stash
+        && rb.arm == ReArm::Plain
+        && let Value::Call(fn_nr, args) = value.unspan()
+        && let Some(at) = data.def(*fn_nr).hidden_return_buffer_attr()
+        && matches!(args.get(at).map(Value::unspan), Some(Value::Var(x)) if *x == v)
+        && crate::use_analysis::answers_its_buffer(data, *fn_nr)
+    {
+        rb.free = DisplacedFree::None;
+    }
+    rb.stash_distinct = rb.free == DisplacedFree::Stash
+        && rb.arm == ReArm::Plain
+        && !rb.exchange
+        && (reads_nothing_of_v || mints_its_store)
+        && !rb.rhs_may_alias_v
+        && !witnessed
+        && entry_w.is_none()
+        && !function.is_captured(v)
+        && !crate::keys::env_set("LOFT_NO_STASH_DISTINCT")
+        && stash_carrier(function, v, value, rb.buffer_witness)
+            .is_none_or(|w| witness_is_this_statements(data, d_nr, function, v, value, w));
     rb
+}
+
+/// The compiler temporary whose store `v = value` hands `v`, which `v` may already hold from an
+/// earlier pass of the frame: a call's return buffer (`buffer_witness`), or the local a value
+/// answers as its tail — a record literal built in a buffer of its own (`{#Object …;
+/// __ref_p2_N}`), as an arm of a choice that may answer null builds it.  The frame re-uses that
+/// buffer, so in a loop the stash and the new value can be one store, and a plain free of the
+/// stash released the value just bound (`@FR-H-FreeTwice`).  `LOFT_NO_STASH_DISTINCT_TAIL=1`
+/// reads only the call's buffer, as before.
+fn stash_carrier(
+    function: &Function,
+    v: u16,
+    value: &Value,
+    buffer_witness: Option<u16>,
+) -> Option<u16> {
+    buffer_witness.or_else(|| match delivered_tail(value) {
+        Value::Var(w)
+            if *w != v
+                && function.is_compiler_generated(*w)
+                && !crate::keys::env_set("LOFT_NO_STASH_DISTINCT_TAIL") =>
+        {
+            Some(*w)
+        }
+        _ => None,
+    })
+}
+
+/// Can the store `w` holds reach `v` only through the bind `v = value` itself, and has that bind
+/// not run before in this frame?  `w` is a compiler temporary whose store leaves its slot in
+/// one place only ([`sole_uses`]), and that place is this bind, outside every loop.  A bind not
+/// found so keeps the test.
+fn witness_is_this_statements(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    v: u16,
+    value: &Value,
+    w: u16,
+) -> bool {
+    if d_nr == u32::MAX
+        || d_nr as usize >= data.definitions() as usize
+        || !function.is_compiler_generated(w)
+        || function.is_argument(w)
+        || function.is_captured(w)
+    {
+        return false;
+    }
+    let uses = crate::use_analysis::sole_uses(data, d_nr, || sole_uses(data, d_nr));
+    uses.get(&w).is_some_and(|u| {
+        u.count == 1 && u.bind == Some(v) && !u.in_loop && u.value.unspan() == value.unspan()
+    })
+}
+
+/// Per local of `d_nr`, where its store leaves its slot: every appearance but as the slot an
+/// operator mints, clears, writes into, frees or tests (a projection of it, a call argument, a
+/// copy, a tuple or iterator use).  Each is counted, with the innermost `Set` that holds it, its
+/// value, and whether a loop encloses it.
+fn sole_uses(data: &Data, d_nr: u32) -> HashMap<u16, crate::use_analysis::SoleUse> {
+    // An operator that takes the slot it works on as its first argument without handing the
+    // store on.
+    fn keeps_slot(name: &str) -> bool {
+        [
+            "OpDatabase",
+            "OpFree",
+            "OpClear",
+            "OpSet",
+            "OpInit",
+            "OpAppend",
+        ]
+        .iter()
+        .any(|p| name.starts_with(p))
+            || matches!(
+                name,
+                "OpDistinctStore" | "OpConvBoolFromRef" | "OpRefIsNull"
+            )
+    }
+    struct Walk<'a> {
+        data: &'a Data,
+        uses: HashMap<u16, crate::use_analysis::SoleUse>,
+    }
+    impl Walk<'_> {
+        fn escape(&mut self, x: u16, bind: Option<(u16, &Value)>, in_loop: bool) {
+            let u = self
+                .uses
+                .entry(x)
+                .or_insert_with(|| crate::use_analysis::SoleUse {
+                    count: 0,
+                    bind: bind.map(|(b, _)| b),
+                    value: bind.map_or(Value::Null, |(_, val)| val.clone()),
+                    in_loop,
+                });
+            u.count += 1;
+        }
+        fn walk(&mut self, node: &Value, bind: Option<(u16, &Value)>, in_loop: bool, slot: bool) {
+            let in_loop = in_loop || matches!(node, Value::Loop(_) | Value::Iter(..));
+            match node {
+                Value::Var(x) if !slot => self.escape(*x, bind, in_loop),
+                Value::Call(op, args) => {
+                    let keeps = keeps_slot(self.data.def(*op).name());
+                    for (i, a) in args.iter().enumerate() {
+                        self.walk(a.unspan(), bind, in_loop, keeps && i == 0);
+                    }
+                }
+                Value::Set(x, val) => self.walk(val, Some((*x, val)), in_loop, false),
+                // The node a span wraps is walked in the span's place.
+                Value::Span(_) => node.for_each_child(&mut |c| self.walk(c, bind, in_loop, slot)),
+                Value::Iter(x, ..)
+                | Value::TupleGet(x, _)
+                | Value::TuplePut(x, _, _)
+                | Value::FnRef(_, x, _)
+                | Value::FnRefDnr(x) => {
+                    self.escape(*x, bind, in_loop);
+                    node.for_each_child(&mut |c| self.walk(c, bind, in_loop, false));
+                }
+                _ => node.for_each_child(&mut |c| self.walk(c, bind, in_loop, false)),
+            }
+        }
+    }
+    let mut cx = Walk {
+        data,
+        uses: HashMap::new(),
+    };
+    cx.walk(data.def(d_nr).code(), None, false, false);
+    cx.uses
+}
+
+/// Does `v` hold no live store at every bind `v = value` of `d_nr` (`released_binds`)?  A bind
+/// not found answers no.
+fn released_at(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Value) -> bool {
+    if d_nr == u32::MAX
+        || d_nr as usize >= data.definitions() as usize
+        || v >= function.count()
+        || function.is_argument(v)
+        || function.is_captured(v)
+    {
+        return false;
+    }
+    let binds =
+        crate::use_analysis::released_binds(data, d_nr, || released_binds(data, d_nr, function));
+    let value = value.unspan();
+    let mut found = false;
+    for (val, released) in binds.get(&v).into_iter().flatten() {
+        if val.unspan() == value {
+            if !released {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
+/// The walk [`released_binds`] runs: the binds found so far, per local.
+struct ReleasedWalk<'a> {
+    data: &'a Data,
+    function: &'a Function,
+    binds: HashMap<u16, Vec<(Value, bool)>>,
+}
+impl ReleasedWalk<'_> {
+    fn leaves_null(&self, x: u16, value: &Value) -> bool {
+        is_null_value(self.data, value)
+            && x < self.function.count()
+            && matches!(
+                self.function.tp(x).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+    }
+    /// Every local a node under `n` may write a store into.
+    fn live_writes(&self, n: &Value, out: &mut std::collections::HashSet<u16>, all: &mut bool) {
+        n.walk(&mut |c| match c {
+            Value::Set(x, value) => {
+                if !self.leaves_null(*x, value) {
+                    out.insert(*x);
+                }
+            }
+            Value::Call(d, _) if self.data.def(*d).name().starts_with("OpFree") => {}
+            Value::Span(_) => {}
+            _ => crate::use_analysis::slots_written_here(c, self.data, false, &mut |w| match w {
+                Some(x) => {
+                    out.insert(x);
+                }
+                None => *all = true,
+            }),
+        });
+    }
+    fn walk(&mut self, n: &Value, facts: &mut std::collections::HashSet<u16>) {
+        match n {
+            Value::Block(bl) => {
+                for op in &bl.operators {
+                    self.walk(op, facts);
+                }
+            }
+            Value::Insert(ops) => {
+                for op in ops {
+                    self.walk(op, facts);
+                }
+            }
+            Value::Loop(_) | Value::Iter(..) => {
+                let mut written = std::collections::HashSet::new();
+                let mut all = false;
+                self.live_writes(n, &mut written, &mut all);
+                if all {
+                    facts.clear();
+                } else {
+                    facts.retain(|x| !written.contains(x));
+                }
+                let mut inner = facts.clone();
+                n.for_each_child(&mut |c| self.walk(c, &mut inner));
+            }
+            Value::If(c, t, f) => {
+                self.walk(c, facts);
+                let mut tf = facts.clone();
+                self.walk(t, &mut tf);
+                self.walk(f, facts);
+                facts.retain(|x| tf.contains(x));
+            }
+            Value::Set(x, value) => {
+                self.walk(value, facts);
+                self.binds
+                    .entry(*x)
+                    .or_default()
+                    .push(((**value).clone(), facts.contains(x)));
+                if self.leaves_null(*x, value) {
+                    facts.insert(*x);
+                } else {
+                    facts.remove(x);
+                }
+            }
+            Value::Call(d, args) if self.data.def(*d).name().starts_with("OpFree") => {
+                for a in args {
+                    self.walk(a, facts);
+                }
+                if self.data.def(*d).name() == "OpFreeRef"
+                    && let [arg] = &args[..]
+                    && let Value::Var(x) = arg.unspan()
+                {
+                    facts.insert(*x);
+                }
+            }
+            // The node a span wraps is walked in the span's place.
+            Value::Span(_) => n.for_each_child(&mut |c| self.walk(c, facts)),
+            _ => {
+                n.for_each_child(&mut |c| self.walk(c, facts));
+                crate::use_analysis::slots_written_here(n, self.data, false, &mut |w| match w {
+                    Some(x) => {
+                        facts.remove(&x);
+                    }
+                    None => facts.clear(),
+                });
+            }
+        }
+    }
+}
+
+/// Per local of `d_nr`, each of its binds with whether the slot holds no live store there on
+/// every path: the last write before it on each path was a reference's null bind (the sentinel,
+/// `first_arm`'s `RefNull`) or a plain `OpFreeRef` of it, and nothing wrote it since
+/// (`slots_written_here`, every spelling).  A forward fact over the structured body: an `if`
+/// keeps what both arms keep, a loop starts without every local its body writes a store into,
+/// and a conditional free (`OpFreeRefIfDistinct`, …) changes nothing: it releases a store or
+/// leaves it held, and a released slot stays released.  A call through a function value may
+/// write any slot, which ends every fact.
+fn released_binds(data: &Data, d_nr: u32, function: &Function) -> HashMap<u16, Vec<(Value, bool)>> {
+    let mut cx = ReleasedWalk {
+        data,
+        function,
+        binds: HashMap::new(),
+    };
+    cx.walk(data.def(d_nr).code(), &mut std::collections::HashSet::new());
+    cx.binds
+}
+
+/// The locals of `d_nr` whose slot receives exactly one store in the whole body: one `Set` of a
+/// non-null value, outside every loop, and no other write of the slot but a reference's null
+/// bind or a free (`slots_written_here`, every spelling: a mint, a `&` argument, an init, a
+/// put).  The body runs that `Set` at most once per frame — a loop is the only way back, and a
+/// tail self-call is a loop by now (`opt::tail_self` wraps the body in one) — so before it the
+/// slot holds the null its declaration wrote.  An argument (the caller's value) and a captured
+/// local (another frame's) are never in it.  A non-reference's null bind mints an empty store
+/// (`first_arm`: the vector, keyed and tuple null arms), so it counts as a store.
+fn bound_once_locals(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+) -> std::collections::HashSet<u16> {
+    fn walk(
+        data: &Data,
+        function: &Function,
+        node: &Value,
+        in_loop: bool,
+        stores: &mut std::collections::HashMap<u16, u32>,
+    ) {
+        let in_loop = in_loop || matches!(node, Value::Loop(_) | Value::Iter(..));
+        match node {
+            Value::Set(x, value) => {
+                // Only a reference's null bind writes the sentinel (`first_arm`'s `RefNull`):
+                // a vector's, a keyed collection's or a tuple's null bind mints an empty store.
+                let leaves_null = is_null_value(data, value)
+                    && *x < function.count()
+                    && matches!(
+                        function.tp(*x).base(),
+                        Type::Reference(_, _) | Type::Enum(_, true, _)
+                    );
+                if !leaves_null {
+                    *stores.entry(*x).or_default() += if in_loop || is_null_value(data, value) {
+                        2
+                    } else {
+                        1
+                    };
+                }
+            }
+            Value::Call(d, _) if data.def(*d).name().starts_with("OpFree") => {}
+            // The node a span wraps is counted as its child.
+            Value::Span(_) => {}
+            _ => crate::use_analysis::slots_written_here(node, data, false, &mut |w| {
+                if let Some(x) = w {
+                    *stores.entry(x).or_default() += 2;
+                } else {
+                    // A call through a function value may write any slot.
+                    *stores.entry(u16::MAX).or_default() += 2;
+                }
+            }),
+        }
+        node.for_each_child(&mut |c| walk(data, function, c, in_loop, stores));
+    }
+    let mut stores = std::collections::HashMap::new();
+    if d_nr == u32::MAX || d_nr as usize >= data.definitions() as usize {
+        return std::collections::HashSet::new();
+    }
+    walk(data, function, data.def(d_nr).code(), false, &mut stores);
+    if stores.contains_key(&u16::MAX) {
+        return std::collections::HashSet::new();
+    }
+    stores
+        .into_iter()
+        .filter(|&(x, n)| {
+            n == 1 && x < function.count() && !function.is_argument(x) && !function.is_captured(x)
+        })
+        .map(|(x, _)| x)
+        .collect()
 }
 
 /// The rebind exchanges the call's answer into the store `v` holds, in place of the displaced
@@ -1262,7 +1670,7 @@ fn re_arm(
         && !rb.rhs_reads_v
         && !rb.rhs_is_new_record
         && let Some(rec) = tp.base().heap_def_nr()
-        && crate::use_analysis::projection_container_var(data, value).is_some()
+        && crate::use_analysis::is_copyable_projection(data, value)
     {
         return ReArm::ElementCopy { d_nr: rec };
     }
@@ -1348,7 +1756,7 @@ fn re_arm(
         && let Some(rec) = tp.base().heap_def_nr()
         && (!rb.rhs_reads_v || reads_v_on_exit_only)
         && !rb.rhs_is_new_record
-        && crate::use_analysis::projection_container_var(data, value).is_some()
+        && crate::use_analysis::is_copyable_projection(data, value)
     {
         return ReArm::ElementCopy { d_nr: rec };
     }
@@ -1362,11 +1770,29 @@ fn re_arm(
         && rb.rhs_reads_v
         && !rb.rhs_is_new_record
         && let Some(rec) = tp.base().heap_def_nr()
-        && answers_a_view_to_copy(data, d_nr, value)
+        && answers_a_view_to_copy(data, d_nr, function, value)
     {
         return ReArm::ElementCopy { d_nr: rec };
     }
     ReArm::Plain
+}
+
+/// `@FR-H-Move` — is `value` an owned-join `??` a bind moved into its local
+/// (`Function::is_join_moved` on the "ncc" block's subject temp)?  Its subject temp holds the
+/// call's answer in a store of its own (a borrowed answer is copied at the temp's `Set`) and
+/// every default is a store this frame mints, so the join answers a fresh store on every path,
+/// whatever the call's signature lends: the local takes it, and the scope pass resets the temps
+/// behind the bind.  Copied instead, as a view is, the store the copy read was owned by no one.
+/// The fallback is `false` — any other value keeps the copy its view reading asks for.
+fn binds_a_moved_join(function: &Function, value: &Value) -> bool {
+    let Value::Block(b) = value.unspan() else {
+        return false;
+    };
+    b.name == "ncc"
+        && b.operators.iter().any(|op| {
+            matches!(op.unspan(), Value::Set(t, _)
+                if *t < function.count() && function.is_join_moved(*t))
+        })
 }
 
 /// The record a runtime JOIN bind (`OpBindOrCopy`: adopt a fresh answer, copy a borrowed one)
@@ -1518,11 +1944,11 @@ pub(crate) fn choice_var_arm(
                     // type's `OpDrop` (loft#2552).  One that VIEWS what a projection reads keeps
                     // its deps and is copied from, as any view is.
                     // `LOFT_NO_NCR_ARM_MOVE=1` joins on it again.
-                    && (!function.name(*w).starts_with("_ncr_")
+                    && (!function.label(*w).starts_with("_ncr_")
                         || !function.tp(*w).depend().is_empty()
                         || crate::env_once!(std::env::var_os("LOFT_NO_NCR_ARM_MOVE").is_some()))
-                    && (!function.name(*w).starts_with("__")
-                        || (function.name(*w).starts_with("__ncc_")
+                    && (!function.label(*w).starts_with("__")
+                        || (function.label(*w).starts_with("__ncc_")
                             && !crate::keys::ncc_choice_join_off())) =>
             {
                 if var.is_some_and(|x| x != *w) {
@@ -1533,7 +1959,7 @@ pub(crate) fn choice_var_arm(
             a if crate::use_analysis::holds_no_store(data, a) => {}
             // A construction's work-ref (`{ OpDatabase(__ref_N); …; __ref_N }`) or a call that
             // answers a store of its own.
-            Value::Var(w) if function.name(*w).starts_with("__ref_") => {}
+            Value::Var(w) if function.label(*w).starts_with("__ref_") => {}
             a if matches!(
                 crate::use_analysis::ownership_of(data, d_nr, a),
                 crate::use_analysis::Own::Owned
@@ -1645,10 +2071,12 @@ pub fn lazy_buffer_mints_at(function: &Function, v: u16, value: &Value) -> bool 
 /// `Body::reading_view_copy`): a value that answers a VIEW on some path — another local, a
 /// stored reference's record — and is not a call's answer, whose delivery is its own (bare, or
 /// the tail of the insert that hands it a literal: `s = me(Bx { … })`, where a copy orphans the
-/// handed store).  `LOFT_NO_READING_VIEW_COPY=1` answers no.
+/// handed store).  An owned-join `??` a bind moved answers no view (`binds_a_moved_join`).
+/// `LOFT_NO_READING_VIEW_COPY=1` answers no.
 #[must_use]
-pub fn answers_a_view_to_copy(data: &Data, d_nr: u32, value: &Value) -> bool {
+pub fn answers_a_view_to_copy(data: &Data, d_nr: u32, function: &Function, value: &Value) -> bool {
     !crate::keys::reading_view_copy_off()
+        && !binds_a_moved_join(function, value)
         && !matches!(
             delivered_tail(value).unspan(),
             Value::Var(_) | Value::Call(_, _) | Value::CallRef(_, _)

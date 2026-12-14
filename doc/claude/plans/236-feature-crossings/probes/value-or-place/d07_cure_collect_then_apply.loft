@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 3).
+// Cure: collect what is to be added, add it after the walk.
+// TODAY: 11 11 11 500 4
+struct U { n: integer, grow: boolean }
+fn main() {
+  v = [U { n: 0, grow: false }, U { n: 0, grow: true }, U { n: 0, grow: false }];
+  extra = [];
+  for u in v { u.n += 1; if u.grow { extra += [U { n: 500, grow: false }]; } u.n += 10; }
+  v += extra;
+  println("{v[0].n} {v[1].n} {v[2].n} {v[3].n} {len(v)}");
+}

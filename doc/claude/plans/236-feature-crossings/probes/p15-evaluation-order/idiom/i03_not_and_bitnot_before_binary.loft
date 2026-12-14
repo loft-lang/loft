@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// `!` and `~` bind tighter than every binary operator.
+// EXPECT: false true 2 -2
+fn main() { a = true; b = false; c = 5; d = 3; println("{!a && b} {!(a && b)} {~c & d} {~(c & d)}"); }

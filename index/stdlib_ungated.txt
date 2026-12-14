@@ -76,7 +76,6 @@ OpConvRefFromNull
 OpConvSingleFromInt
 OpConvSingleFromNull
 OpConvTextFromNull
-OpCopyClosure
 OpCopyRecord
 OpCopyRefOrNull
 OpCoroutineCreate
@@ -389,6 +388,7 @@ n___cursor_text
 n___cursor_text_slice
 n___ledger
 n___ledger_div
+n___loop_check
 n_assert
 n_chr
 n_float_from_bits

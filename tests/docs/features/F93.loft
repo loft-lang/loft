@@ -7,13 +7,13 @@ fn main() {
     all: hash<Part[id]> = [];
     all += Part { id: 7, name: "bolt" };
     all += Part { id: 91, name: "washer" };
-    store_persist_copy(all, "parts.store");
+    _ = store_persist_copy(all, "parts.store");
 
     // Read back ONE entry — over HTTP this fetches only the pages it needs.
     one: hash<Part[id]> = [];
     if store_load_key(one, "parts.store", 91) {
         for p in one { println("found: {p.id} {p.name}"); }   // found: 91 washer
     }
-    delete("parts.store");
-    delete("parts.store.dschema");
+    _ = delete("parts.store");
+    _ = delete("parts.store.dschema");
 }

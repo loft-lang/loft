@@ -1,0 +1,11 @@
+--- a/src/parser/objects.rs	2026-12-09 15:27:18.946534812 +0100
++++ b/src/parser/objects.rs	2026-12-09 15:27:18.960534695 +0100
+@@ -9199,7 +9199,7 @@
+             self.update_staged_next = true;
+             return self.parse_object_update(td_nr, code, Some(dest), literal_pos);
+         }
+-        if staged && !self.first_pass && self.stages_need_the_copy(&staged_values, dest) {
++        if staged && !self.first_pass && false && self.stages_need_the_copy(&staged_values, dest) {
+             self.lexer.revert(link);
+             self.abandon_work_refs(work, work_p2);
+             return self.parse_object_update(td_nr, code, None, literal_pos);

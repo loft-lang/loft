@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § The other uses of the link).
+// A `&` parameter re-pointed to its sibling and then written whole: the first argument is left,
+// the second replaced.
+// TODAY: 1 9
+struct Pos { x: integer }
+fn f(a: &Pos, b: &Pos) { a = &b; a = Pos { x: 9 }; }
+fn main() { p = Pos { x: 1 }; q = Pos { x: 2 }; f(p, q); println("{p.x} {q.x}"); }

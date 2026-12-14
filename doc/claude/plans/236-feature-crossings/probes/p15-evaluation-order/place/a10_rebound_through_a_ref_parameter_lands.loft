@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// The control of a07: the same replacement through a `&` parameter keeps the write.
+// EXPECT: [5,9] [5,9]
+struct B { v: vector<integer>, n: integer }
+fn rep(v: &vector<integer>) -> integer { v = [9, 9]; 5 }
+fn main() { v = [1, 2, 3]; v[0] = rep(v); b = B { v: [1, 2, 3], n: 0 }; b.v[0] = { b.v = [9, 9]; 5 }; println("{v} {b.v}"); }

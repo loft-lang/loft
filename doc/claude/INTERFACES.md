@@ -452,11 +452,11 @@ than it gets credit for. Measured on the current tree, not recalled:
 | `for x in <value>` | **yes** | `operator next(self: T) -> τ?` on the type — a struct iterates like a collection |
 | bounded generics | **yes** | structural satisfaction, no `impl` block |
 | **default interface methods** | **yes** | `fn m(self: Self, …) { … }` inside `interface`; inherited when omitted, overridden by `fn m(self: T, …)` (`@FR-G-Default`) |
-| **receive the parts of `"{…}"`** | **yes** | `fn lit(self: T, s: text)` + `fn hole_<kind>(self: T, v: τ)` — the target type decides (@PLN124). A hole may be a scalar OR a value of a named type, whose kind is its own name in method case (`SqlIdent` → `hole_sql_ident`) |
+| **receive the parts of `"{…}"`** | **yes** | `operator lit(self: T, s: text)` + `fn hole_<kind>(self: T, v: τ)` — the target type decides (@PLN124). A hole may be a scalar OR a value of a named type, whose kind is its own name in method case (`SqlIdent` → `hole_sql_ident`) |
 | **associated types** | **yes** | `type Rows: Cursor` in an interface body; `Self.Rows` in its signatures (@PLN125 arc A) |
 | `x[i]` indexing | **no, by decision** | `[…]` belongs to the built-in collections; a type reads through a named method, `x.at(i)` (@C132, see below) |
-| **run at scope end** | **yes** | `fn OpDrop(self: T)` — runs when the value's OWNER dies (@PLN125 arc B, @PLN139) |
-| **lease a copy** | **yes** | `fn OpCopy(self: T)` — runs on the new structure a copy makes (@PLN163 P4) |
+| **run at scope end** | **yes** | `operator drop(self: T)` — runs when the value's OWNER dies (@PLN125 arc B, @PLN139) |
+| **lease a copy** | **yes** | `operator copy(self: T)` — runs on the new structure a copy makes (@PLN163 P4) |
 
 One row is a NO by decision rather than a gap: `x[i]` (below).  Each arc landed **inert first** — the
 contract declared, every existing program proved byte-identical in IR and native
@@ -464,7 +464,7 @@ Rust, before any new behaviour was routed through it. That ordering is what kept
 each language change from being a rewrite: the proof that nothing changed is a
 smaller and much earlier step than the feature.
 
-**Running at scope end — `OpDrop`** — see [INTERFACES_DROP.md](INTERFACES_DROP.md).
+**Running at scope end — `operator drop`** — see [INTERFACES_DROP.md](INTERFACES_DROP.md).
 
 ---
 
@@ -593,13 +593,13 @@ the interpolated values **separately**, instead of appending them into a text
 buffer:
 
 ```loft
-fn lit(self: T, s: text)              // a literal chunk the AUTHOR wrote
-fn hole_text(self: T, v: text?)       // an interpolated VALUE
-fn hole_int(self: T, v: integer)
-fn hole_float(self: T, v: float)
-fn hole_single(self: T, v: single)
-fn hole_boolean(self: T, v: boolean)
-fn hole_character(self: T, v: character)
+operator lit(self: T, s: text)              // a literal chunk the AUTHOR wrote
+operator hole_text(self: T, v: text?)       // an interpolated VALUE
+operator hole_int(self: T, v: integer)
+operator hole_float(self: T, v: float)
+operator hole_single(self: T, v: single)
+operator hole_boolean(self: T, v: boolean)
+operator hole_character(self: T, v: character)
 ```
 
 So
@@ -621,8 +621,8 @@ type's own name in the case a loft method is spelled in — an acronym run break
 the last capital:
 
 ```loft
-fn hole_sql_ident(self: SqlText, v: SqlIdent?)   // SqlIdent / SQLIdent -> hole_sql_ident
-fn hole_level(self: Trace, v: Level)             // Level               -> hole_level
+operator hole_sql_ident(self: SqlText, v: SqlIdent?)   // SqlIdent / SQLIdent -> hole_sql_ident
+operator hole_level(self: Trace, v: Level)             // Level               -> hole_level
 ```
 
 The name is DERIVED rather than chosen, so a target and the parser cannot disagree

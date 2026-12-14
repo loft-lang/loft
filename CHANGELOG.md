@@ -16,6 +16,59 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**The exit code says what stopped the run.**  Running, checking or testing a program now exits
+0 when it ran and every check held, 1 when it ran and failed (an `assert`, a fault, a failed
+test), 2 when the command line names nothing to run (an unknown option, a missing file), 3 when
+loft refused the program before anything ran (an error in it), and 4 when it was refused only
+because warnings are denied.  A program loft refused used to exit 1, like one that ran and
+failed: a script that checks for exactly 1 after a refusal now sees 3.  A run with several
+outcomes, such as `loft test` over a directory, exits with the most severe.  `loft --help`
+lists the codes.
+
+**A function over 100 lines says why it is one.**  Counted from its `fn` line to the `}` that
+ends it, a function longer than 100 lines without `#long "<why it is one routine>"` on the
+line above it is warned (`long-routine`), and `#long` on a function of 100 lines or fewer is
+warned as stale (`stale-long-mark`).  Both are warnings, so `LOFT_DENY_WARNINGS=1` and a
+library's own CI fail on them; a program is not warned about the libraries it uses, and a
+library is warned only once its `loft` floor is a loft that reads `#long`.  Split
+the function, or write its reason; `LOFT_NO_LONG_ROUTINE=1` silences both for a run.
+
+**A call whose result nothing reads is warned.**  A statement such as `delete(tmp);` that
+calls a function answering a value and does nothing with it is warned
+(`dropped-result`): a failed `delete` or an absent optional would otherwise pass unseen.
+Read the result, or write `_ = delete(tmp);` to drop it on purpose; `loft fix --apply`
+writes the `_ = ` for you.  As with the long functions above, a program is not warned about
+its libraries, and a library only once its `loft` floor is this loft.
+`LOFT_NO_DROPPED_RESULT=1` silences it for a run.
+
+**`_ = value` releases where `value;` does.**  A value with an `operator drop` bound to `_`
+now runs its hook at the end of the statement, as a value dropped without `_` always did;
+before, it ran at the end of the function.
+
+**Two closures over one value no longer travel in one tuple.**  `(fn() { v += [1]; },
+fn() -> integer { len(v) })`, and the same tuple built from fn locals or from calls that
+answer closures over `v`, is refused: the tuple's members are released separately, and the
+program freed `v` twice.  Two closure fields of one struct are refused the same way,
+whether the struct literal fills both or they are assigned one after the other.  Return one
+closure that takes a selector argument, or a struct that holds `v` with plain methods.
+Closures over different values, or over scalars, and two separate structs over `v`, are
+unchanged.
+
+**A closure in a variable no longer goes into a collection or a struct field.**  `g = mkf();
+fs += [g]` and `H { f: g }`, where `g` holds a closure a call made or one read out of a tuple,
+are refused as a lambda written there was: the stored function lost what it captured and
+answered `0` or crashed.  Write the lambda inline in the struct literal, or keep the state in
+a field beside a plain fn.  A plain function and a copy of a fn parameter are stored as
+before.
+
+**A closure in a struct field is called where it is read.**  `g = h.f`, `return h.f`, `yield
+h.f`, `run(h.f)`, `(h.f, 1)` and `K { f: h.f }` are refused when the field can hold a closure,
+and so is a pattern binding of it (`H { f } =>`); the same holds for an enum variant's payload
+field (`e.f`, `F { f } =>`).  The kept closure pointed into the struct, and a rebind of the
+struct or an overwrite of the field freed it under the program.  Call it where you read it —
+`h.f(…)`, `(h.f)(…)`, `e.f(…)`, or `F { f: _ } => e.f(…)` in a `match` — or pass the struct
+itself.  A field that only ever holds plain functions is read, bound and stored as before.
+
 **A bind copies; `&` is the link.**  `c = o.inner`, `e = v[i]`, `e = v[i]?`, `a = vv[0]` and
 `e = first(s)` — and `u = t.next` on a recursive record — now give `c` its own value, as `d = v` always did: a write through `c` no longer
 reaches `o`, and a later write to `o.inner` no longer shows in `c` — in this function or in one it calls.  Write `c = &o.inner` where
@@ -25,6 +78,54 @@ read stays as cheap as before.  Where `&` cannot be written (on `v[i]!`, a `??` 
 variable, a `match` capture, a parameter and a closure's capture are unchanged: they still name
 the place they were given.  A program that read a write through a plain binding now reads the
 value at the bind; the `lost-write` warning names a copy that is written and then dropped.
+
+**The position after an item is `#after`; a File's offset is `#offset`.**  In a text loop and on a
+text cursor, `c#next` is now `c#after` — the byte offset past the character last taken
+(`t[c#index..c#after]`); on a `File`, `f#next` is `f#after`, and `f#after = pos` seeks.  `#next`
+is refused on all three with a message naming `#after`: the word is kept for a cursor's step.
+Where a File's last read started, `f#index`, is now `f#offset`, so `f#index` on a File that a
+loop walks is the loop's position, as on every other loop variable.  `f.position()` and
+`f.seek(pos)` answer the same on this release and earlier ones.
+
+**The standard library's private names are yours.**  A name the standard library keeps
+without `pub` — its operator functions (`OpAddInt`), the operator table's group names
+(`OpAdd`), and what the compiler lowers to (`struct_to_json`, `get_store_lock`,
+`parallel_for`) — is no longer in your program's namespace.  You may define a function under
+a name such as `struct_to_json` and your calls reach it; a `+`, a `:j` format, a write's
+`else` arm and a `par` loop keep using the standard library's.  A function's name is lower
+case, so `fn OpAdd` is refused like `fn FooBar`, and the message names the `operator` to
+write.  A call such as `OpAdd(1, 2)` or
+`get_store_lock(x)` is now an unknown function: write `1 + 2`, or the write's `else` arm.
+A function of yours whose name starts with `parallel_` is no longer taken for a parallel
+builtin.
+
+**A test is marked `#test`.**  Write `#test` on the line before a zero-parameter function to
+make it a test; its name means nothing, so a helper named `test_data` stays a helper.
+`loft --tests` runs the marked functions, and a program without `main` runs the same functions
+on the interpreter and in a compiled build — before, a compiled build could run fewer.  A file
+that marks no test runs every zero-parameter function, whatever its name, so mark your tests:
+write `#test` on the line before each one.  `loft new` writes its smoke test with the mark.
+
+**A cursor steps with `#next`.**  `c#next` takes one item from a cursor — a generator, or a
+value of a type with `operator next` — and answers null past the end; `h.g#next` and
+`tasks[i]#next` step a cursor kept in a field or an element, and a generic steps its parameter
+through a bound the same way.  `next(c)` and `c.next()` are refused, naming `c#next`; `loft fix
+--apply` makes the edit.  A function of your own named `next` is unchanged, and `peek(g)` and
+`exhausted(g)` stay as they are.
+
+**A hook is an `operator`.**  The three definitions the compiler calls on its own are written
+`operator drop(self: T)`, `operator copy(self: T)` and `operator lit(self: T, s: text)` /
+`operator hole_<kind>(self: T, v: τ)`.  None is called by name — `t.drop()`, `t.OpDrop()` and
+`q.lit("x")` are refused, saying what the hook is — and `drop`, `copy` and `lit` stay free as
+names of your own.  `fn OpDrop` and `fn OpCopy` are refused, naming the `operator` to write
+(`loft fix --apply` makes the edit); a method `fn lit` / `fn hole_<kind>` is an ordinary method,
+so write `operator lit` / `operator hole_<kind>` for a format target.  A statement built piece
+by piece calls an ordinary method of its own that the operator calls too.
+
+**A loop word is read, never written.**  `x#index = 2`, `x#count += 1`, `x#first = false`, a
+loop word passed to a `&` parameter and `i = &x#index` no longer build: they are the loop's own
+state.  Copy the word into a local of your own (`i = x#index`); to jump through a vector, walk
+it with `while` and an index you keep.
 
 **`#lock` is removed.**  `x#lock = true` and reading `x#lock` no longer build; the message says
 what to write instead: declare the value `const` (a parameter `p: const T`, a local `const x =
@@ -184,7 +285,41 @@ writes the collection whole on only some paths, that hand-off is now refused wit
 that says what to write: declare the parameter `&`, or hand the callee a copy
 (`c = h; set(c)`).
 
+**A parameter is no longer the target of `=`.**  `fn f(n: integer) { n = n + 1; … }`, and the
+same of a text, a vector, a record, an enum or a member of a tuple destructuring
+(`(n, m) = (m, n)`), is refused: the new value looked like a write to the caller's value and
+was not one.  Give the new value a name of its own (`next = n + 1`, or `cur = start` first and
+then `cur = cur.next`), or declare the parameter `&` where the caller's value is meant to
+change.  A `const` parameter's message names the first cure only.  A compound write
+(`n += 1`, `v += [x]`) and a write to a part (`p.x = 7`) are unchanged.
+
+**A loop variable and a `match` capture are no longer the target of `=` either.**
+`for x in v { x = x * 2; … }`, `for u in units { u = respawn(u); }` and
+`match s { Circle { r } => { r = 0; } }` (an `is` capture too), of any type, are refused: the
+write looked like it changed the element or the matched value and did not.  Give the new value
+a name of its own (`y = x * 2`), or replace the element where it lives — the message names
+`v[x#index] = …` for a vector, and a link by key, `l = &units[u.name]; l = …`, for a hash, a
+sorted or an index; for a capture, write the subject's field.  A compound write (`x += 1`) and
+a write to a part (`u.hp = 0`) are unchanged, and a name the loop or the arm bound is free
+again after it ends.
+
+**A link is no longer made of a parameter, a loop variable or a capture, whole.**  `l = &p`
+(and `l: &T = p`), handing `p` to a `&` parameter (`set(p)`, through a function value too),
+calling a method whose receiver is `self: &T` (`p.reset()`) and a `-> &T` function returning
+`p` are refused where `p` is a parameter that is not `&`, a loop variable or a `match`
+capture: a link is the name that replaces what it names, and these three are never replaced.
+The message says what to write: declare the parameter `&`, link the element itself
+(`l = &v[u#index]`, or hand on `v[u#index]` in a vector), or work on a copy with a name of its
+own (`c = p; set(c)`).  A link to a part (`l = &p.inner`), handing on a `&` parameter, a
+`&const` parameter or return, and a `&` stored into a `reference<T>` field are unchanged.  A
+`&` parameter that is only linked whole (`cur = &l`) or handed on to another `&` parameter is
+no longer told to drop its `&`.
+
 ### New
+
+**`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`
+and names the ones that are not in the canonical format; `--write` formats them.  Build output
+(`native-auto`, `target`) and dot directories are left alone.
 
 **The self-hosted compiler and runner execute `loft test` suites.**  The loft-written front end,
 bytecode runner, and C generator now run multi-function test files (`fn test_*`, selectors,
@@ -250,6 +385,14 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A slice can be written whole through a `&vector` parameter.**  `fn f(v: &vector<integer>, o:
+vector<integer>) { v = o[1..3]; }` was refused as a change of type to an iterator; it now
+replaces the caller's vector with the slice's elements, and `v = v[1..]` keeps the tail of the
+vector itself.
+
+**A closure in an enum variant's payload is released with the variant.**  `F { f: fn() ->
+integer { len(v) } }` built in one function and released in another left `v` allocated.
+
 **A vector handed on to a function that replaces it stays the caller's.**  With
 `fn set(h: &vector<E>) { h = [...] }`, a function `fwd(h: vector<E>) { set(h); … }` changed
 the vector of whoever called `fwd`, where the replacement belongs to `fwd` alone.  `fwd` now
@@ -263,6 +406,11 @@ vector on only some paths, the call is refused with a message that says what to 
 and then stopped the program with "a store was freed twice": the write released the record
 the field lives in.  The field now holds what was written, and the record is untouched
 (loft#2857).
+**`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
+`a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
+
+**`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
+`a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
 
 **A loop keeps the collection it walks when the body replaces it, with the changes made before.**
 `for e in db.bags["m"]!.items { … db.bags += [Bag { name: "m", … }]; … }` replaces the record

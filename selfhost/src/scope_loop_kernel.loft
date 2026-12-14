@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/loop_kernel_rewrite.rs` transcribed: `(R-BoundedNest)`'s reduction, a loop
+// @PLN91 — `src/loop_kernel_rewrite.rs` transcribed: `@FR-R-BoundedNest`'s reduction, a loop
 // `{#For end = len(v); idx = -1; loop { i = {#Iter idx = idx + 1; if end <= idx break; idx};
 // { acc = acc + v[i] } } }` over an integer vector — or the walk `for x in v { acc += x }` — is
 // `acc = vector_sum_int(v, acc)`.  Admitted only when the loop body is that one statement and the

@@ -64,7 +64,7 @@ pub fn cell_name(e: el::El, t: ir::TypeT) -> text {
 // `boxed_cell_def`: the cell a type points at, or -1 — the one home for "is this a boxed scalar?".
 pub fn cell_of(e: el::El, t: ir::TypeT) -> integer {
   match t {
-    TyReference { n, dep: _ } => if n >= 0 && starts_with(el::def(e, n).name, "__cell_") { n } else { -1 },
+    TyReference { n, dep: _ } => if n >= 0 && starts_with(ir::def_label(el::def(e, n)), "__cell_") { n } else { -1 },
     _ => -1
   }
 }
@@ -76,11 +76,11 @@ pub fn ensure_cell(e: el::El, t: ir::TypeT, pos: ir::Position) -> integer {
   if nm == "" {
     return -1;
   }
-  d = el::def_nr(e, nm);
+  d = el::made_nr(e, nm);
   if d >= 0 {
     return d;
   }
-  d = el::add_def(e, nm, pos, el::DT_STRUCT);
+  d = el::add_made_def(e, nm, pos, el::DT_STRUCT);
   e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
   vt = value_type(t);
   a = el::attribute("value", vt);
@@ -102,7 +102,7 @@ pub fn box_in(e: el::El, owner: integer, name: text) {
 // `flip_scalars_to_box_types` (pass 2, before the body): each boxed local takes its cell's type.
 // A parameter cannot change its slot's type (the call's layout): it is promoted to a shadow
 // local `__bx_<name>` the spelling names from here on, seeded from the parameter where the body
-// opens (`promote_boxed_scalar_arg`, #685) — the seeds are answered for `seed_cells`.
+// opens (`promote_boxed_scalar_arg`, loft#685) — the seeds are answered for `seed_cells`.
 pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
   seeds: vector<ir::Node> = [];
   for n in el::def(e, e.context).scalars_to_box {
@@ -110,12 +110,12 @@ pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
     if v < 0 || cell_of(e, el_vars::tp(vars, v)) >= 0 {
       continue;
     }
-    cd = el::def_nr(e, cell_name(e, el_vars::tp(vars, v)));
+    cd = el::made_nr(e, cell_name(e, el_vars::tp(vars, v)));
     if cd < 0 {
       continue;
     }
     if vars.vars[v].argument {
-      sh = el_vars::add_variable(vars, "__bx_{n.name}", el_vars::tp(vars, v));
+      sh = el_vars::add_variable(vars, "__bx_{n.name}", el_vars::tp(vars, v), el_vars::Made);
       el_vars::set_var_type(vars, sh, ir::TyReference { n: cd, dep: [] });
       el_vars::set_defined(vars, sh);
       el_vars::in_use(vars, v, true);
@@ -140,6 +140,7 @@ pub fn seed_cells(code: ir::Node, seeds: vector<ir::Node>) -> ir::Node {
     NdBlock { block } => {
       b = block[0];
       at = 0;
+      #decreases len(b.operators) - at
       while at < len(b.operators) && match el_ir::unspan(b.operators[at]!) { NdSet { var: _, inner } => inner is NdNull, _ => false } {
         at += 1;
       }
@@ -197,7 +198,10 @@ fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
       if e.closure_var < 0 || e.closure_rec < 0 {
         return if e.first_pass { Place { place: ir::NdNull, cd: -2, v: -1 } } else { null };
       }
-      cslot = if e.context >= 0 && attr_nr(el::def(e, e.closure_rec), "{name}__{e.context}") >= 0 { "{name}__{e.context}" } else { name };
+      // (`el_ex_closure::capture_slot`: the lambda's own alias, then its frame's own slot of a
+      // union record, `f<frame>__<name>` — `@FR-L-CapOwn`, loft#2886.)
+      cfr = if e.context >= 0 { el::lambda_frame(e, e.context) } else { -1 };
+      cslot = if e.context >= 0 && attr_nr(el::def(e, e.closure_rec), "{name}__{e.context}") >= 0 { "{name}__{e.context}" } else if cfr >= 0 && attr_nr(el::def(e, e.closure_rec), "f{cfr}__{name}") >= 0 { "f{cfr}__{name}" } else { name };
       a = attr_nr(el::def(e, e.closure_rec), cslot);
       if a < 0 {
         return null;
@@ -241,7 +245,7 @@ pub fn declared_assign(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer)
   // the write itself still folds the constant.  Measured on `a: u8? = 1` boxed.)
   dvt = value_of(e, cd);
   if dvt is TyOptional && match el_types::base(dvt) { TyInteger { spec: dsp } => el_types::narrow_width(dsp) > 0 || dsp.forced_size != 0, _ => false } {
-    el_vars::create_unique(vars, "_dn4", ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
+    _ = el_vars::create_unique(vars, "_dn4", ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
   }
   out
 }
@@ -266,7 +270,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       if c.v >= 0 {
         // (`assign_var_nr`'s text arm mints its `_field_N` here too, unused — the cell's text is
         // built in a work text — and `parse_assign_inner` marks the local appended.)
-        el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
+        _ = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
         el_vars::mark_user_appended(vars, c.v, "parse_assign_inner");
         w = el_vars::work_text(vars);
         return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);
@@ -275,7 +279,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       fv = ir::NdVar { n: f };
       return ex(ir::NdInsert { items: [el_ir::v_set(f, cur.code), el::cl(e, "OpAppendText", [fv, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
     }
-    r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp]);
+    r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp], spelled: op);
     if el_types::is_unknown(r.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }

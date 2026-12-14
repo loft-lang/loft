@@ -1,0 +1,13 @@
+diff --git a/src/opt/param_value_copy.rs b/src/opt/param_value_copy.rs
+index bb55f85226..ea90b8bc1e 100644
+--- a/src/opt/param_value_copy.rs
++++ b/src/opt/param_value_copy.rs
+@@ -238,7 +238,7 @@ pub fn rewrite_program(data: &mut Data) {
+                 strip_frees(&mut trial, own, &ops);
+             }
+             let writer = if shaped {
+-                own_written(&trial, own, data).or_else(|| own_escapes(&trial, own, data))
++                own_written(&trial, own, data)
+             } else {
+                 None
+             };

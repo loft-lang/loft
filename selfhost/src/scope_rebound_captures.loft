@@ -16,6 +16,7 @@ use scope_capture_builds;
 use scope_capture_adoption;
 use scope_closure_keep;
 use ir_pass_tree;
+use scope_drops;
 
 struct Slot {
   record: integer,
@@ -236,7 +237,7 @@ fn built_backing(rhs: ir::Node, database: integer, get_field: integer) -> intege
 // port: rebound_captures.rs fn rebound_facts
 fn rebound_facts(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> Rebound? {
   rebound: vector<integer> = [];
-  scope_capture_builds::captures_rebound_in_a_loop(code, ops.set_dbref, rebound);
+  scope_capture_builds::captures_rebound_in_a_loop(code, ops.set_dbref, -1, rebound);
   if len(rebound) == 0 {
     return null;
   }
@@ -303,8 +304,8 @@ fn rebound_walk(root_code: ir::Node, n: ir::Node, f: ir::Function, ops: scope_sc
         w = ir_pass_tree::var_of(args[0]!);
         off = ir_pass_tree::int_of(args[1]!);
         x = ir_pass_tree::var_of(args[2]!);
-        if w != null && off != null && x != null && scope_fn::name(f, w!).starts_with("___clos_") {
-          xname = scope_fn::name(f, x!);
+        if w != null && off != null && x != null && scope_fn::fn_label(f, w!).starts_with("___clos_") {
+          xname = scope_fn::fn_label(f, x!);
           if xname.starts_with("__own_") {
             cap = xname[6..len(xname)];
             for c in rebound {
@@ -504,7 +505,7 @@ fn slots_written_by(op: ir::Node, rb: Rebound) -> vector<SlotLocal> {
       },
       _ => {}
     },
-    NdBlock { block } => if block[0]!.name == "fn_ref_field_set" {
+    NdBlock { block } => if block[0]!.name == "fn_ref_field_set" || block[0]!.name == "fn_ref_field_replace" {
       build = u;
     },
     _ => {}
@@ -646,17 +647,19 @@ fn expand_rebuild_ops(ops: vector<ir::Node>, rb: Rebound) -> vector<ir::Node> {
   out
 }
 
-// port: rebound_captures.rs fn release_confined_at_end (let-go point 4)
-fn release_confined_at_end(code: ir::Node, rb: Rebound) -> ir::Node {
+// port: rebound_captures.rs fn release_confined_at_end (let-go point 4): the record's cascade
+// stays the statement right before its free and the releases follow it, so the cascade placed
+// before a record's free is found there and runs once (`@FR-L-CapOwn`, `@FR-H-FreeTwice`).
+fn release_confined_at_end(code: ir::Node, rb: Rebound, b: ir::Bundle, ops: scope_scan::Ops) -> ir::Node {
   if len(rb.confined) == 0 {
     return code;
   }
-  wrap_outside_confined(code, rb)
+  wrap_outside_confined(code, rb, b, ops)
 }
 
-fn wrap_outside_confined(n: ir::Node, rb: Rebound) -> ir::Node {
+fn wrap_outside_confined(n: ir::Node, rb: Rebound, b: ir::Bundle, sops: scope_scan::Ops) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(inner, rb) },
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: wrap_outside_confined(inner, rb, b, sops) },
     NdLoop => return n,
     _ => {}
   }
@@ -680,8 +683,12 @@ fn wrap_outside_confined(n: ir::Node, rb: Rebound) -> ir::Node {
                 }
               }
               if len(extra) > 0 {
-                extra += [op];
-                wrapped = ir::NdInsert { items: extra };
+                if len(ops) > 0 && env_variable("LOFT_NO_RELEASE_AFTER_CASCADE") == null && scope_drops::hook_var(sops, b, ops[len(ops) - 1]!) == w! {
+                  ops[len(ops) - 1] = ir::NdInsert { items: [ops[len(ops) - 1]!] + extra };
+                } else {
+                  extra += [op];
+                  wrapped = ir::NdInsert { items: extra };
+                }
               }
             }
           },
@@ -697,7 +704,7 @@ fn wrap_outside_confined(n: ir::Node, rb: Rebound) -> ir::Node {
   if len(kids) == 0 {
     return m;
   }
-  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(ch, rb) }])
+  ir_pass_tree::with_children(m, [for ch in kids { wrap_outside_confined(ch, rb, b, sops) }])
 }
 
 // port: rebound_captures.rs fn leaving_records
@@ -727,7 +734,7 @@ fn put_holder(holders: vector<HolderPair>, w: integer, h: integer) {
 fn leaving_walk(n: ir::Node, f: ir::Function, rb: Rebound, holders: vector<HolderPair>, returned: vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
-    NdSet { var: w, inner: rhs } => if scope_fn::name(f, w).starts_with("___clos_") {
+    NdSet { var: w, inner: rhs } => if scope_fn::fn_label(f, w).starts_with("___clos_") {
       match scope_fn::unspan(rhs) {
         NdCall { def_nr: d, args } => if d == rb.op_child_rec && len(args) > 0 {
           match scope_fn::unspan(args[0]!) {
@@ -761,7 +768,7 @@ fn leaving_walk(n: ir::Node, f: ir::Function, rb: Rebound, holders: vector<Holde
 fn leaving_fnref_walk(n: ir::Node, f: ir::Function, g: integer, holders: vector<HolderPair>) {
   u = scope_fn::unspan(n);
   match u {
-    NdFnRef { var: w } => if w >= 0 && w != 65535 && w < scope_fn::count(f) && scope_fn::name(f, w).starts_with("___clos_") {
+    NdFnRef { var: w } => if w >= 0 && w != 65535 && w < scope_fn::count(f) && scope_fn::fn_label(f, w).starts_with("___clos_") {
       put_holder(holders, w, g);
     },
     _ => {}
@@ -1023,7 +1030,7 @@ pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<bo
     code = d.code[0]!;
     code = detach_held_backing(code, rb);
     code = release_on_rebuild(code, false, rb);
-    code = release_confined_at_end(code, rb);
+    code = release_confined_at_end(code, rb, b, ops);
     leaving = leaving_records(code, d.variables, rb);
     if len(leaving) > 0 {
       code = keep_leaving_captures(code, rb, leaving);

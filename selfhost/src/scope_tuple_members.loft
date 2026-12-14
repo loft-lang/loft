@@ -66,7 +66,7 @@ fn carries_text(t: ir::TypeT) -> boolean {
 // promoted copy, `__tp_<name>`) owns its text members.
 pub fn tuple_owns_text(f: ir::Function, v: integer) -> boolean {
   v < scope_fn::count(f) && !scope_fn::is_argument(f, v)
-    && (!scope_fn::is_compiler_generated(f, v) || scope_fn::name(f, v).starts_with("__tp_"))
+    && (!scope_fn::is_compiler_generated(f, v) || scope_fn::fn_label(f, v).starts_with("__tp_"))
     && scope_fn::base(scope_fn::tp(f, v)) is TyTuple
 }
 
@@ -107,6 +107,7 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
   owned = owned_elements(elems);
   free_ref = scope_fn::def_nr(b, "OpFreeRef");
   k = len(owned) - 1;
+  #decreases k
   while k >= 0 {
     idx = owned[k]!;
     k -= 1;
@@ -121,7 +122,7 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
     }
     elem = ir::NdTupleGet { var: v, idx: idx };
     if claim != -2 {
-      // loft#1511 / `(H-Drop)` — a member its own call minted runs the type's cascade before
+      // loft#1511 / `@FR-H-Drop` — a member its own call minted runs the type's cascade before
       // the free, then the call's buffer is disarmed.
       handed_off = claim >= 0 && scope_fn::has(facts.handed, claim);
       d = own::heap_def_nr(scope_fn::base(elems[idx]!));
@@ -415,12 +416,12 @@ fn member_mint(b: ir::Bundle, m: ir::Node, f: ir::Function) -> integer {
   u = scope_fn::unspan(m);
   if u is NdBlock && env_variable("LOFT_NO_NULL_MEMBER_OWNED") == null {
     t = scope_backings::block_tail_var(m);
-    if t >= 0 && binds::owns_literal_backing_store(scope_fn::name(f, t)) && !scope_fn::is_skip_free(f, t) {
+    if t >= 0 && binds::owns_literal_backing_store(scope_fn::fn_label(f, t)) && !scope_fn::is_skip_free(f, t) {
       return t;
     }
   }
   match u {
-    NdVar { n: x } => if binds::owns_literal_backing_store(scope_fn::name(f, x)) && scope_fn::is_skip_free(f, x) {
+    NdVar { n: x } => if binds::owns_literal_backing_store(scope_fn::fn_label(f, x)) && scope_fn::is_skip_free(f, x) {
       return -1;
     },
     _ => {}
@@ -481,6 +482,7 @@ pub fn written_tuple_members_in(code: ir::Node) -> vector<integer> {
 // port: backings.rs fn tuple_projection_of — `(var * 65536 + idx)` or -1.
 fn tuple_projection_of(v: ir::Node) -> integer {
   cur = scope_fn::unspan(v);
+  #ends "cur steps into the last operator of its block or insert each round; the IR is a finite tree"
   while true {
     match cur {
       NdTupleGet { var, idx } => return var * 65536 + idx,
@@ -503,7 +505,7 @@ fn tuphold_walk(n: ir::Node, f: ir::Function, parent: vector<integer>, member: v
   u = scope_fn::unspan(n);
   match u {
     NdSet { var: h, inner } => if h >= 0 && h < len(parent) {
-      nm = scope_fn::name(f, h);
+      nm = scope_fn::fn_label(f, h);
       if nm.starts_with("_tuphold_") {
         match scope_fn::unspan(inner) {
           NdVar { n: pb } => {
@@ -544,6 +546,7 @@ pub fn tuphold_origins_in(code: ir::Node, f: ir::Function, parent: vector<intege
 
 fn field_arg_root(n: ir::Node, get_field: integer) -> integer {
   cur = scope_fn::unspan(n);
+  #ends "cur steps into the first argument of a field read each round; the IR is a finite tree"
   while true {
     match cur {
       NdVar { n: v } => return v,
@@ -560,6 +563,7 @@ fn field_arg_root(n: ir::Node, get_field: integer) -> integer {
 
 fn peel_tuple_node(n: ir::Node) -> ir::Node {
   cur = scope_fn::unspan(n);
+  #ends "cur steps into the last operator of its block or insert each round; the IR is a finite tree"
   while true {
     match cur {
       NdBlock { block } => {
@@ -713,6 +717,13 @@ pub fn member_write(s: scope_scan::Scopes, b: ir::Bundle, v: integer, idx: integ
     return put;
   }
   claim = member_mint(b, value, f);
+  // `@FR-H-FreeTwice` — a null leaves the member owning nothing, so the tuple still owns it alone:
+  // the pairing stays, and the next value written is released and disarmed as the first was.
+  writes_null = match scope_fn::unspan(value) {
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && def_nr == scope_fn::def_nr(b, "OpNullRefSentinel"),
+    _ => false
+  };
   ops: vector<ir::Node> = [];
   if !scope_fn::names_var(value, v) {
     ops += release;
@@ -724,7 +735,7 @@ pub fn member_write(s: scope_scan::Scopes, b: ir::Bundle, v: integer, idx: integ
   }
   if claim >= 0 {
     ops += [scope_fn::v_set(claim, sentinel(b))];
-  } else if claim == -3 {
+  } else if claim == -3 && !writes_null {
     scope_scan::tmap_unput(s.tuple_call_mint, v, idx);
   }
   ir::NdInsert { items: ops }

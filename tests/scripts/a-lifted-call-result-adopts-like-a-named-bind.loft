@@ -80,7 +80,7 @@ fn c6(n: integer) -> text {
   return "";
 }
 // c7 the result discarded as a statement
-fn c7(n: integer) -> integer { mk(n); mk(n + 1); return n; }
+fn c7(n: integer) -> integer { _ = mk(n); _ = mk(n + 1); return n; }
 // c8 a lift inside a `??` value block
 fn c8(n: integer) -> integer { x = mk(n).items[1] ?? 99; return x; }
 // c9 a fresh (dep-empty) callee's result lifted — the control that already adopts

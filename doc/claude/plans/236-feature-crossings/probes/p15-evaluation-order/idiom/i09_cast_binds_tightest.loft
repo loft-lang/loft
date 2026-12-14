@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (G-Prec) level 11: `7 / 2 as float` divides by `2 as float`.
+// EXPECT: 3.5 3.5 -1.5
+fn main() { x = 3; println("{7 as float / 2} {7 / 2 as float} {-x as float / 2}"); }

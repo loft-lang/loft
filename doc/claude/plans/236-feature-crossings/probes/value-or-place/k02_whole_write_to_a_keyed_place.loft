@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 7).
+// A whole write to a keyed place with a record of another key: the place keeps its key and
+// takes the other fields (Col-Assign).
+// TODAY: under a: a 2 | under z: null null | walk [a 2]
+struct Unit { name: text, hp: integer }
+struct World { units: hash<Unit[name]> }
+fn show(w: World) -> text { a = w.units["a"]; z = w.units["z"]; r = ""; for u in w.units { r += "[{u.name} {u.hp}]"; } "under a: {a.name} {a.hp} | under z: {z.name} {z.hp} | walk {r}" }
+fn main() { w = World { units: [Unit { name: "a", hp: 1 }] }; w.units["a"] = Unit { name: "z", hp: 2 }; println("{show(w)}"); }

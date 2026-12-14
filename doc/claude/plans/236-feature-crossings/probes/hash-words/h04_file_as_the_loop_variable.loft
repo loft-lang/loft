@@ -1,0 +1,13 @@
+// The loop variable IS a File: `f#index` names the loop's position (@FR-I-Item) and the File's
+// last-read offset (STDLIB: `f#index` is where the last read started).  Two files, one i16
+// read from each: the loop reading gives 0 and 1, the File reading 0 and 0.
+fn main() {
+  a = file("h04a.bin"); a#format = LittleEndian; a += 11 as i16;
+  b = file("h04b.bin"); b#format = LittleEndian; b += 22 as i16;
+  fs = [file("h04a.bin"), file("h04b.bin")];
+  s = "";
+  for f in fs { f#format = LittleEndian; x = f#read(2) as i16; s += " {x}:{f#index}"; }
+  println("{s.trim()}");
+}
+// EXPECT: 11:0 22:1
+// TODAY, before C23-R11 (a File's word is `#offset`): 11:0 22:0

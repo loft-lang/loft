@@ -1,0 +1,5 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md).
+// A width pads up to it and never cuts; a multi-line text is padded by its whole length, so only
+// its last line moves.
+fn main() { s = "abcdef"; m = "line1\nline2"; println("[{s:3}] [{s:>3}] [{m:14}]"); }
+// EXPECT: line2   ]

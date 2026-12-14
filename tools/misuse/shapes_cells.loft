@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The shapes library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `shapes_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use shapes;
+
+fn main() {
+  a = shapes::Rect { rx: 0.0, ry: 0.0, rw: 10.0, rh: 10.0 };
+  b = shapes::Rect { rx: 8.0, ry: 5.0, rw: 10.0, rh: 10.0 };
+  far = shapes::Rect { rx: 40.0, ry: 40.0, rw: 10.0, rh: 10.0 };
+  println("ctl_rects_overlap|{shapes::rects_overlap(a, b)} {shapes::rects_overlap(a, far)}");
+  // two boxes that are apart, each written as its two corners: (20,20)-(30,30) and (40,40)-(50,50)
+  c1 = shapes::Rect { rx: 20.0, ry: 20.0, rw: 30.0, rh: 30.0 };
+  c2 = shapes::Rect { rx: 40.0, ry: 40.0, rw: 50.0, rh: 50.0 };
+  println("rects_overlap_corners_for_size|{shapes::rects_overlap(c1, c2)}");
+  // the box (0,0)-(10,10) written from its far corner with a negative size
+  neg = shapes::Rect { rx: 10.0, ry: 10.0, rw: -10.0, rh: -10.0 };
+  inner = shapes::Rect { rx: 2.0, ry: 2.0, rw: 5.0, rh: 5.0 };
+  println("rects_overlap_negative_size|{shapes::rects_overlap(neg, inner)}");
+  println("ctl_rect_overlap_depth|{shapes::rect_overlap_depth(a, b).ox} {shapes::rect_overlap_depth(a, b).oy}");
+  println("rect_overlap_depth_negative_size|{shapes::rect_overlap_depth(neg, inner).ox} {shapes::rect_overlap_depth(neg, inner).oy}");
+
+  k1 = shapes::Circle { cx: 0.0, cy: 0.0, cr: 5.0 };
+  k2 = shapes::Circle { cx: 8.0, cy: 0.0, cr: 5.0 };
+  k3 = shapes::Circle { cx: 20.0, cy: 0.0, cr: 3.0 };
+  println("ctl_circles_overlap|{shapes::circles_overlap(k1, k2)} {shapes::circles_overlap(k1, k3)}");
+  n1 = shapes::Circle { cx: 1.0, cy: 0.0, cr: -5.0 };
+  println("circles_overlap_negative_radius|{shapes::circles_overlap(k1, n1)}");
+  n2 = shapes::Circle { cx: 0.0, cy: 0.0, cr: -5.0 };
+  n3 = shapes::Circle { cx: 8.0, cy: 0.0, cr: -5.0 };
+  println("circles_overlap_both_radii_negative|{shapes::circles_overlap(n2, n3)}");
+  in_a = shapes::Circle { cx: 5.0, cy: 5.0, cr: 2.0 };
+  out_a = shapes::Circle { cx: 30.0, cy: 30.0, cr: 2.0 };
+  println("ctl_rect_circle_overlap|{shapes::rect_circle_overlap(a, in_a)} {shapes::rect_circle_overlap(a, out_a)}");
+  neg_in = shapes::Circle { cx: 5.0, cy: 5.0, cr: -2.0 };
+  println("rect_circle_overlap_negative_radius|{shapes::rect_circle_overlap(a, neg_in)}");
+  println("rect_circle_overlap_negative_size|{shapes::rect_circle_overlap(neg, in_a)}");
+
+  println("ctl_aabb_overlap|{shapes::aabb_overlap(0.0, 50.0, 10.0, 10.0, 5.0, 55.0, 10.0, 10.0)}");
+  println("aabb_overlap_x_y_swapped|{shapes::aabb_overlap(0.0, 50.0, 10.0, 10.0, 55.0, 5.0, 10.0, 10.0)}");
+  println("aabb_overlap_corners_for_size|{shapes::aabb_overlap(20.0, 20.0, 30.0, 30.0, 40.0, 40.0, 50.0, 50.0)}");
+  println("aabb_overlap_size_before_position|{shapes::aabb_overlap(10.0, 10.0, 0.0, 0.0, 10.0, 10.0, 5.0, 5.0)}");
+  println("ctl_aabb_depth|{shapes::aabb_depth_x(0.0, 0.0, 10.0, 10.0, 8.0, 5.0, 10.0, 10.0)} {shapes::aabb_depth_y(0.0, 0.0, 10.0, 10.0, 8.0, 5.0, 10.0, 10.0)}");
+  println("aabb_depth_x_y_swapped|{shapes::aabb_depth_x(0.0, 0.0, 10.0, 10.0, 5.0, 8.0, 10.0, 10.0)}");
+  println("aabb_depth_y_corners_for_size|{shapes::aabb_depth_y(20.0, 20.0, 30.0, 30.0, 40.0, 40.0, 50.0, 50.0)}");
+
+  p = shapes::Proxy { boxes: [shapes::Rect { rx: 0.0, ry: 0.0, rw: 10.0, rh: 10.0 },
+                              shapes::Rect { rx: 10.0, ry: 0.0, rw: 10.0, rh: 5.0 }] };
+  pb = shapes::bounds(p);
+  println("ctl_proxy|{shapes::proxy_hits(p, shapes::Rect { rx: 15.0, ry: 2.0, rw: 2.0, rh: 2.0 })} {shapes::area(p)} {pb.rx} {pb.ry} {pb.rw} {pb.rh} {shapes::overshoot(p, 100.0)}");
+  empty = shapes::Proxy { boxes: [] };
+  eb = shapes::bounds(empty);
+  println("bounds_empty_proxy|{eb.rx} {eb.ry} {eb.rw} {eb.rh}");
+  println("overshoot_solid_zero|{shapes::overshoot(p, 0.0)}");
+  println("overshoot_solid_negative|{shapes::overshoot(p, -100.0)}");
+  // the second box is (0,10)-(10,20), written from its right edge with a negative width
+  q = shapes::Proxy { boxes: [shapes::Rect { rx: 0.0, ry: 0.0, rw: 10.0, rh: 10.0 },
+                              shapes::Rect { rx: 10.0, ry: 10.0, rw: -10.0, rh: 10.0 }] };
+  println("area_negative_width_box|{shapes::area(q)}");
+  r = shapes::Proxy { boxes: [shapes::Rect { rx: 10.0, ry: 0.0, rw: -10.0, rh: 10.0 },
+                              shapes::Rect { rx: 20.0, ry: 0.0, rw: 5.0, rh: 10.0 }] };
+  rb = shapes::bounds(r);
+  println("bounds_negative_width_box|{rb.rx} {rb.ry} {rb.rw} {rb.rh}");
+}

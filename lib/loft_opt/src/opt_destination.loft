@@ -285,6 +285,7 @@ fn no_site() -> Site {
 
 fn skip_lines(ops: vector<ir::Node>, i: integer) -> integer {
   j = i;
+  #decreases len(ops) - j
   while j < len(ops) && (ops[j]! is NdLine) {
     j += 1;
   }
@@ -659,6 +660,7 @@ fn rewrite(b: ir::Bundle, op: ir::Node, before_mint: boolean, e: integer, rs: ve
 // `site`: the window chain from statement `i` of `ops`, in function `d`, when every call in it
 // has a twin, the last `ok` arm mints one element and moves each call's result into it once,
 // and the results are read otherwise only as scalars.
+#long "inherited"
 pub fn site(b: ir::Bundle, ops: vector<ir::Node>, i: integer, d: integer, m: Memo) -> Site {
   cuts: vector<integer> = [];
   wins = chain(b, ops, i, cuts);

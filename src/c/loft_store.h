@@ -243,6 +243,10 @@ typedef struct {
     void (*release)(void *bytes, size_t n);
 } loft_fowner;
 
+/* The owner's block: a text-pool class, so a mapping made once per op takes the block the last
+ * one gave back (plans/244 F9). */
+#define LOFT_FOWNER_CAP (sizeof(loft_fowner) <= 16 ? 16 : sizeof(loft_fowner) <= 32 ? 32 : 64)
+
 /* `ForeignSpan`: `len` elements of `elem` bytes at `base`, and their owner (shared). */
 typedef struct { const uint8_t *base; uint32_t len, elem; loft_fowner *owner; } loft_fspan;
 
@@ -255,15 +259,13 @@ typedef struct { loft_fspan span; uint8_t header[8]; uint32_t slot_rec, slot_pos
  * order and with its types (`#[repr(C)]`), so both allocators read and write one store with one
  * meaning — `tests/store_layout.rs` compares every offset; a flag is a `uint8_t` holding 0 or 1,
  * a Rust `bool`.  The fields after `hgen` are this runtime's alone.  (`known`: the type of the
- * store's root record, 0xFFFF for none; `protect`: the calls in flight that hold this store as
- * an argument.) */
+ * store's root record, 0xFFFF for none.) */
 typedef struct loft_store_t {
     uint8_t *buf;
     uint32_t size;
     uint8_t live;
     uint16_t known;
     uint8_t pinned;
-    uint32_t protect;
     /* `Store::read_only` set by the author's `#lock = true` (`@FR-H-WriteLocked`). */
     uint8_t read_only;
     uint64_t serial;
@@ -296,12 +298,6 @@ typedef struct loft_store_t {
      * own file-backed store keeps 0 here (its mapping is `Store::file`). */
     size_t mapped;
     intptr_t map_file;
-    /* `src/database/closure_share.rs` — the closure-copy share count, the one reference count in
-     * the store layer and for that case ONLY: a fn-ref copied out of a struct field shares the
-     * stores its closure record owns, and the last holder releases them (loft#2273).  Raised by
-     * `loft_copy_closure` alone, taken back by `loft_free_ref` alone; nothing else may read or
-     * write it — find the store's owner instead. */
-    uint32_t closure_shares;
     /* `@FR-R-TableHandle`: the store's table generation — a new value whenever a table in it
      * changes shape or its content is replaced (`loft_h_reshaped`).  A handle resolved under
      * another value resolves again.  Never persisted. */
@@ -964,8 +960,9 @@ static void loft_resize_store(loft_cx *cx, loft_store_t *s, uint32_t to_size) {
     uint64_t inc64 = (uint64_t) s->size * 7;
     uint32_t inc = inc64 > UINT32_MAX ? UINT32_MAX / 3 : (uint32_t) (inc64 / 3);
     uint32_t size = to_size > inc ? to_size : inc;
+    if (size > (uint32_t) INT32_MAX) size = (uint32_t) INT32_MAX; /* the step stays inside the word limit */
     /* Where an address is 32 bits, the bytes of a store this size do not fit one. */
-    if ((uint64_t) size * 8 > (uint64_t) SIZE_MAX) { fputs("loft: store offset overflow\n", stderr); abort(); }
+    if ((uint64_t) size * 8 > (uint64_t) (SIZE_MAX / 2)) { fputs("loft: store offset overflow\n", stderr); abort(); }
     /* `Store::resize_store`: a mapped store grows its file, which reads zero past the old end,
      * and is not counted against the heap ceiling — its bytes are the file's. */
     if (s->mapped) {
@@ -1469,7 +1466,7 @@ static void loft_st_release_foreign(loft_cx *cx, loft_store_t *s) {
     loft_st_set_u32(cx, s, s->foreign.slot_rec, s->foreign.slot_pos, 0);
     if (--o->refs == 0) {
         if (o->release) o->release(o->bytes, o->n);
-        free(o);
+        loft_tp_give(cx, (char *) o, LOFT_FOWNER_CAP);
     }
 }
 #endif

@@ -13,6 +13,7 @@ use store_records_state::*;
 use store_records_pairs;
 use store_records_shapes;
 
+#long "inherited"
 pub fn bind_var(r: Run, st: State, v: integer, val_in: Val) {
   f = r.b.data.definitions[r.d_nr]!.variables;
   val = if v >= 0 && v < len(f.variables) && is_scalar_tp(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
@@ -148,6 +149,7 @@ pub fn end_var(r: Run, st: State, v: integer, how: text, report: boolean) {
   end_only(r, st, v, how, report, false, []);
 }
 
+#long "inherited"
 pub fn end_only(r: Run, st: State, v: integer, how: text, report: boolean, has_only: boolean, only: vector<integer>) {
   next_s0: vector<SInfo> = [];
   for info0 in st.stores {
@@ -369,6 +371,7 @@ fn slot_srcs_put(m: vector<StoreSlotSrcs>, sk: integer, at: integer, src: intege
   out
 }
 
+#long "inherited"
 pub fn hold_slot(r: Run, st: State, w: integer, off: integer?, value: Val, src: integer?) {
   uncover_all(st, value.pts);
   recs = stores_of(state_pts(st, w));
@@ -406,7 +409,7 @@ pub fn hold_slot(r: Run, st: State, w: integer, off: integer?, value: Val, src: 
   }
   at = off ?? -2147483648;
   vars = r.b.data.definitions[r.d_nr]!.variables.variables;
-  owner_src = src != null && src! >= 0 && src! < len(vars) && vars[src!]!.name.starts_with("__own_");
+  owner_src = src != null && src! >= 0 && src! < len(vars) && own::label_of(vars[src!]!).starts_with("__own_");
   for rk in recs {
     st.slot_src = slot_srcs_put(st.slot_src, rk, at, if strong { src } else { null });
     if strong {
@@ -504,6 +507,7 @@ pub fn end_record_slots(r: Run, st: State, rk: integer, offs: vector<integer>, n
     }
   }
   idx = 0;
+  #ends "each store enters held once (scope_has_int guards it), and idx steps through held"
   while idx < len(held) {
     sub = held[idx]!;
     idx += 1;
@@ -595,6 +599,7 @@ struct SoleSlots {
   offs: vector<integer>,
 }
 
+#long "inherited"
 pub fn end_slots(r: Run, st: State, w: integer, how: text) {
   held: vector<integer> = [];
   if how == "its cascade" {
@@ -605,6 +610,7 @@ pub fn end_slots(r: Run, st: State, w: integer, how: text) {
     }
     recs = stores_of(state_pts(st, w));
     i = 0;
+    #ends "each record enters recs once (scope_has_int guards it), and i steps through recs"
     while i < len(recs) {
       rk = recs[i]!;
       i += 1;
@@ -729,6 +735,85 @@ pub fn hand_on_var(st: State, x: integer?, val: Val) {
   }
 }
 
+// port: ends.rs fn holds_own — whether a store `pts` names holds, in a record's slot or through
+// a record such a slot names (a fn field's record by its `field_captures`), a store of this
+// frame live here or handed to the record that captured it.
+pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
+  queue = stores_of(pts);
+  seen: vector<integer> = [];
+  for k in queue {
+    seen = iset_add(seen, k);
+  }
+  i = 0;
+  #ends "each store enters queue once (seen marks it), and i steps through queue"
+  while i < len(queue) {
+    rk = queue[i]!;
+    i += 1;
+    held: vector<integer> = [];
+    for fc in st.field_captures {
+      if pts_has(state_pts(st, fc.v), pt_store(rk)) {
+        held += stores_of(fc.pts);
+      }
+    }
+    sm = slot_map_get(st.slots, rk);
+    if sm != null {
+      for x in sm! {
+        held += stores_of(x.val.pts);
+      }
+    }
+    for k in held {
+      if iset_has(seen, k) {
+        continue;
+      }
+      info = info_of(st, k);
+      if sinfo_has(info, ST_LIVE) || (sinfo_has(info, ST_HANDED) && len(info.captured_by) > 0) {
+        return true;
+      }
+      seen = iset_add(seen, k);
+      queue += [k];
+    }
+  }
+  false
+}
+
+// port: ends.rs fn held_in_answer — the stores a call's answer `x` names holds for its callee.
+pub fn held_in_answer(st: State, x: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for k in stores_of(state_pts(st, x)) {
+    sm = slot_map_get(st.slots, k);
+    if sm != null {
+      v = slot_val_get(sm!, HELD_SLOT);
+      if v != null {
+        for h in stores_of(v!.pts) {
+          out = iset_add(out, h);
+        }
+      }
+    }
+  }
+  out
+}
+
+// port: ends.rs fn end_held — the free of `x`, whose store holds `held` for a callee: a held store
+// no path released before it (the answer's cascade) is lost with the record that held it.
+pub fn end_held(r: Run, st: State, x: integer, held: vector<integer>) {
+  for h in held {
+    got = info_get(st.stores, h);
+    if got == null || !sinfo_has(got!, ST_LIVE) {
+      continue;
+    }
+    ni = got!;
+    never_ended = !sinfo_has(ni, ST_ENDED);
+    ni.status = (ni.status & ~ST_LIVE) | ST_ENDED;
+    ni.live = [];
+    ni.alts = [];
+    st.stores = stores_put(st.stores, ni);
+    if never_ended {
+      add_finding(r, "leak", skey_site(h), "`{var_name(r, x)}` is freed and no cascade released what its record holds");
+    }
+  }
+}
+
+#long "inherited"
 pub fn hand_on(st: State, val: Val) {
   uncover_all(st, val.pts);
   single = len(val.pts) == 1;
@@ -864,6 +949,7 @@ pub fn hand_on(st: State, val: Val) {
 pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
   todo: vector<integer> = stores_of(value.pts);
   seen: vector<integer> = [];
+  #ends "each record is expanded once: seen marks it"
   while len(todo) > 0 {
     rec = todo[len(todo) - 1]!;
     todo = todo[0..len(todo) - 1];
@@ -954,6 +1040,7 @@ pub fn normalize_state(r: Run, st: State) {
   }
   queue = [for sk in named { sk }];
   qi = 0;
+  #ends "each record enters queue once (named marks it), and qi steps through queue"
   while qi < len(queue) {
     rk = queue[qi]!;
     qi += 1;
@@ -961,7 +1048,13 @@ pub fn normalize_state(r: Run, st: State) {
     if sm != null {
       for sv in sm! {
         for sk in stores_of(sv.val.pts) {
-          if slot_map_get(st.slots, sk) != null && !iset_has(named, sk) {
+          // `@FR-L-CapOwn` — a store a named record's slot holds is reachable through it, a
+          // record or not: kept once ended, a second release through another record holding it
+          // reads as the double end it is (loft#2879).
+          leaf = slot_map_get(st.slots, sk) == null;
+          if leaf && !env_on("LOFT_RECORDS_NO_SLOT_STORE_KEPT") {
+            named = iset_add(named, sk);
+          } else if !leaf && !iset_has(named, sk) {
             named = iset_add(named, sk);
             queue += [sk];
           }

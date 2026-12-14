@@ -25,6 +25,7 @@ fn first_or_empty(c: Container, idx: integer) -> Inner {
   Inner { n: 0 }                 // owned fresh
 }
 
+#test
 fn test_variant_07_mixed_return() {
   h = Holder {
     c: Container { items: [Inner { n: 1 }] },

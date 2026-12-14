@@ -30,6 +30,7 @@ name = "Bob";    // text — a different variable, not a rebind
 assert(x == 43 and name == "Bob", "two variables, each fixed to its first value's type");
 fn takes_const(v: const vector<integer>) -> integer { len(v) }
 
+#test
 fn test_first_assignment_declares_and_infers() {
   x = 42;
   x += 1;
@@ -42,6 +43,7 @@ fn test_first_assignment_declares_and_infers() {
   assert(size(t) == 9, "a text local inferred from its first value");
 }
 
+#test
 fn test_const_is_opt_in_and_reaches_a_const_parameter() {
   const y = 42;
   assert(y == 42, "`const` marks a value that does not change");

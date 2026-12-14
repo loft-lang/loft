@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 12).
+// A `&` parameter that is only read: refused.
+// TODAY: error: Parameter 'p' has & but is never modified; remove the &
+struct Pos { x: integer, tags: vector<integer> }
+fn rd(p: &Pos) -> integer { p.x }
+fn main() { a = Pos { x: 1, tags: [] }; println("{rd(a)}"); }

@@ -299,7 +299,7 @@ fn a_copied_field_is_not_advised_as_its_record_native() {
 /// the drop trace printed one release each.  A non-droppable copy beside them is the control.
 const MOVED_DROPPABLES: &str = r#"
 struct H { id: integer }
-fn OpDrop(self: H) { print("D{self.id} "); }
+operator drop(self: H) { print("D{self.id} "); }
 fn mk(i: integer) -> H { H { id: i } }
 struct S { h: H, tag: integer }
 struct Holder { v: vector<integer> }

@@ -9,6 +9,7 @@
 
 // @FTR-074 — the resolver's constant work: a cast and a folded arithmetic result keep the
 // full i64 value, identically on both backends
+#test
 fn test_439_float_to_integer_cast() {
   assert(3000000000.0 as integer == 3000000000, "folded float-literal cast over i32");
   f: float = 9000000000.0;
@@ -16,6 +17,7 @@ fn test_439_float_to_integer_cast() {
   assert(-5000000000.0 as integer == -5000000000, "negative float cast");
 }
 
+#test
 fn test_439_const_fold_no_overflow() {
   // operands fit i32 but the result does not — must widen, not wrap
   assert(2147483647 + 1 == 2147483648, "i32::MAX + 1");

@@ -8,11 +8,11 @@ fn main() {
     src: hash<Part[id]> = [];
     src += Part { id: 7, name: "bolt" };
     src += Part { id: 91, name: "washer" };
-    store_persist_copy(src, "inventory.store");
+    _ = store_persist_copy(src, "inventory.store");
 
     // Bind an EMPTY collection to that image. Nothing is loaded yet.
     parts: hash<Part[id]> = [];
-    store_bind_lazy(parts, "inventory.store");
+    _ = store_bind_lazy(parts, "inventory.store");
     println("resident: {parts.len()}");                 // resident: 0
 
     p = &parts[91];                                     // a miss fetches this one entry
@@ -28,6 +28,6 @@ fn main() {
     println("missing: {missing == null}, faults: {store_lazy_faults(parts)}");
                                                         // missing: true, faults: 0
 
-    delete("inventory.store");
-    delete("inventory.store.dschema");
+    _ = delete("inventory.store");
+    _ = delete("inventory.store.dschema");
 }

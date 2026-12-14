@@ -1,0 +1,8 @@
+// A service edge against a type promise.  STDLIB.md: `as_long` answers "null on kind mismatch";
+// default/06_json.loft declares it `-> i64`, a non-null integer (@FR-N-Plain: a plain slot holds
+// no null).  The answer the prose gives, read through the declared type.
+fn main() {
+  x = json_parse("\"abc\"").as_long();
+  println("{x == null} {x ?? 7} {x + 1}");
+}
+// EXPECT: true 7 null

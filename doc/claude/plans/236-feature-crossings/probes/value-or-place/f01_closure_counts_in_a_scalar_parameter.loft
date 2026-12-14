@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 9).
+// A closure that counts in a scalar parameter it captures: the parameter's own value counts.
+// TODAY: 3 1
+fn f(n: integer) -> integer { c = fn() { n += 1; }; c(); c(); n }
+fn main() { a = 1; r = f(a); println("{r} {a}"); }

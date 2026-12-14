@@ -24,7 +24,6 @@ fn rust_offsets() -> Vec<(&'static str, usize)> {
         ("live", offset_of!(Store, live)),
         ("known", offset_of!(Store, known_type)),
         ("pinned", offset_of!(Store, pinned)),
-        ("protect", offset_of!(Store, free_protect_depth)),
         ("read_only", offset_of!(Store, read_only)),
         ("serial", offset_of!(Store, alloc_serial)),
         ("claims", offset_of!(Store, claims)),
@@ -60,7 +59,6 @@ fn rust_offsets() -> Vec<(&'static str, usize)> {
         ("legacy_nul", offset_of!(Store, legacy_nul)),
         ("mapped", offset_of!(Store, mapped)),
         ("map_file", offset_of!(Store, map_file)),
-        ("closure_shares", offset_of!(Store, c_share_count)),
         ("hgen", offset_of!(Store, hgen)),
     ]
 }

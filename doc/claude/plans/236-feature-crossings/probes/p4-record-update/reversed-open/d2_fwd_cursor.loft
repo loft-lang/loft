@@ -1,0 +1,3 @@
+// @PLN236 P4-D26 probe — a reversed open plain-enum range walks down from the last variant (`@FR-I-Enum`).
+enum C { Ra, Gr, Bl, Ye }
+fn main() { s = ""; for c in Gr.. as iterator<C> { s += "{c} "; } println("[{s}]"); }

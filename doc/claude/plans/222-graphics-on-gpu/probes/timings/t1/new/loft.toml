@@ -1,0 +1,9 @@
+[package]
+name = "t1new"
+version = "0.0.1"
+loft = ">=0.8"
+[dependencies]
+graphics = "=0.16.1"
+gpu = "=0.6.0"
+gpu_gl = "=0.3.9"
+gpu_metal = "=0.2.5"

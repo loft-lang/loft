@@ -6,6 +6,7 @@ use enumlib::(Status as St, make as mk);
 
 fn pick(s: St) -> text { match s { Yay => "y", Boo => "b", Pending => "p" } }
 
+#test
 fn test_phase4_grouped_import() {
   // grouped import bound both names under their aliases.
   s = mk();

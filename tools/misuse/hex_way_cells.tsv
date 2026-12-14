@@ -1,0 +1,24 @@
+cell	function	rung	answer	report	why
+ctl_track_straight	track_straight	ok	10 3	-	the right call: 10 long, and (5, 3) is 3 from it
+track_straight_x1_y0_swapped	track_straight	5	10 5	-	`track_straight(t, x0, x1, y0, y1)` is a straight of the same length up the y axis, 5 from the point
+track_distance_no_segments	track_distance	5	1000000	-	a track of no segments is a million away, as a point that far from a real one is
+ctl_seg_distance	seg_distance	ok	4	-	the right call: (3, 4) is 4 from the x axis
+seg_distance_absent_segment	seg_distance	5	5	-	a segment that is not there answers the point's distance from the origin
+ctl_seg_point	seg_point	ok	5 0	-	the right call: halfway along
+seg_point_past_the_end	seg_point	5	25 0	-	25 along a straight 10 long answers a point 15 past its end
+seg_point_absent_segment	seg_point	4	null null	-	null is no point
+ctl_way_param	way_param	ok	4	-	the right call: (4, 1) is nearest the way 4 along it
+way_param_x_y_swapped	way_param	5	1	-	x and y the wrong way round answer the milepost of the point (1, 4)
+way_param_no_segments	way_param	5	0	-	a way of no segments answers 0, the milepost of a way's start
+ctl_track_arc	track_arc	ok	6283	-	the right call: half a turn of radius 2 is 2 pi long, in thousandths
+track_arc_angles_in_degrees	track_arc	5	360000	-	180 given for pi answers an arc 360 long, some 28 turns
+track_arc_radius_negative	track_arc	5	3717	-	an arc of radius -2 has a length of -2 pi, and the track's 10 comes out 3.717
+ctl_way_stamp	way_stamp	ok	3 14 false	-	the right call: three cells in a row, the 14 edges round them, the edge north of the first blocked
+way_stamp_surface_zero	way_stamp	5	3 0 true	-	a first surface of 0 marks the cells and blocks no edge: every wall carries surface 0, which is passable
+way_stamp_halfwidth_negative	way_stamp	5	0 0	-	a negative half width marks no cell and no edge, as a way outside the window does
+ctl_cut_arb	cut_arb	ok	14	-	the right call: `nsurf` one past the last surface
+cut_arb_last_surface_for_the_bound	cut_arb	5	0	-	`nsurf` given the last surface's id leaves that surface out: no edge is cut, as for an empty footprint
+ctl_way_steps	way_steps	ok	5 2 4	-	the right call: five cells 1.732 apart, a step up of 1 every 1.5
+way_steps_rise_tread_swapped	way_steps	5	4.5 9	-	rise and tread the wrong way round answer a stair 1.5 up every 1 along
+way_steps_tread_zero	way_steps	5	0 0	-	a tread of 0 answers level ground, as a rise of 0 does
+way_steps_tread_negative	way_steps	5	-2 -4	-	a negative tread answers the same stair going down

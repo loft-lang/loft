@@ -723,7 +723,7 @@ pub(crate) fn null_buffer_alloc(
     let Some(Value::Var(b)) = args.first().map(Value::unspan) else {
         return None;
     };
-    if *b >= vars.count() || !vars.name(*b).starts_with("__ref_p2_") {
+    if *b >= vars.count() || !vars.label(*b).starts_with("__ref_p2_") {
         return None;
     }
     plain_record_type(data, vars.tp(*b))
@@ -750,7 +750,7 @@ pub(crate) fn discharge_buffer_set(
     let Some(Value::Var(b)) = args.first().map(Value::unspan) else {
         return None;
     };
-    if *b >= vars.count() || !vars.name(*b).starts_with("__ref_p2_") {
+    if *b >= vars.count() || !vars.label(*b).starts_with("__ref_p2_") {
         return None;
     }
     plain_record_type(data, vars.tp(*b))
@@ -1011,7 +1011,7 @@ pub(crate) fn blocks_header_hoist(
                 && matches!(data.def(*d).name(), "OpDatabase" | "OpDatabaseNP")
                 && matches!(args.first().map(Value::unspan), Some(Value::Var(b))
                     if vars.is_some_and(|vs| vs.is_argument(*b)
-                        && (vs.name(*b) == "__retbuf" || vs.name(*b).starts_with("__ref_"))));
+                        && (vs.label(*b) == "__retbuf" || vs.label(*b).starts_with("__ref_"))));
             let buffer_alloc = known
                 && (dead_buffer_op(data.def(*d).name(), args, owned)
                     || own_retbuf_mint
@@ -1281,7 +1281,7 @@ pub(crate) fn retbuf_only_writer(
     if !all_scalar_record(data, record) {
         return false;
     }
-    let buf = def.variables().var(&def.attributes()[attr].name);
+    let buf = def.variables().var(def.attributes()[attr].var_name());
     if buf == u16::MAX {
         return false;
     }

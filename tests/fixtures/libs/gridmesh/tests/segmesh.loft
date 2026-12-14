@@ -10,6 +10,7 @@
 use gridmesh::*;
 
 // A fresh mesh is empty across all nine arrays.
+#test
 fn test_seg_mesh_new_empty() {
   m = seg_mesh_new();
   assert(seg_len(m) == 0, "new mesh has no segments");
@@ -22,6 +23,7 @@ fn test_seg_mesh_new_empty() {
 }
 
 // One segment reads back field-for-field; coords are exact f32 values.
+#test
 fn test_emit_one_reads_back() {
   m = seg_mesh_new();
   emit_segment(m, 1, 0.0, 0.5, 0.25, 1.0, 2.0, 4.0, 200, 7);
@@ -37,6 +39,7 @@ fn test_emit_one_reads_back() {
 }
 
 // Several emits keep all nine arrays the same length AND in append order.
+#test
 fn test_emit_many_aligned() {
   m = seg_mesh_new();
   for e in 0..5 {
@@ -61,6 +64,7 @@ fn test_emit_many_aligned() {
 }
 
 // u8 storage holds the full unsigned byte range at the boundary.
+#test
 fn test_u8_boundary() {
   m = seg_mesh_new();
   emit_segment(m, 255, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 255, 0);

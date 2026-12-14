@@ -133,6 +133,7 @@ fn body_loud(b: ir::Bundle, n: ir::Node, params: vector<integer>, quiet: vector<
 fn quiet_functions(b: ir::Bundle) -> vector<boolean> {
   quiet: vector<boolean> = [for _ in b.data.definitions { false }];
   changed = true;
+  #ends "a fixpoint: each round that goes on marks one more definition quiet, and none is unmarked"
   while changed {
     changed = false;
     for d in b.data.definitions {

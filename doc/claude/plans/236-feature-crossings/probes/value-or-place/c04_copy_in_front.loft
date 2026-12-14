@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 5).
+// c01 and c02 with a bind in front of the call: what a `const` parameter that held its contents
+// would answer.
+// TODAY: 1 9 | 1 9
+struct Pos { x: integer }
+struct W { items: vector<Pos> }
+fn both(a: const Pos, b: Pos) -> integer { b.x = 9; a.x }
+fn peek(a: const Pos, w: W) -> integer { w.items[0].x = 9; a.x }
+fn main() {
+  p = Pos { x: 1 }; q = p; r = both(q, p);
+  w = W { items: [Pos { x: 1 }] }; e = w.items[0]; s = peek(e, w);
+  println("{r} {p.x} | {s} {w.items[0].x}");
+}

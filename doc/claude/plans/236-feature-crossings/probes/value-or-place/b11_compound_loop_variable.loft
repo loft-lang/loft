@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Still open, point 2).
+// A compound write through a loop variable: a row of a grid grows; a record with its own
+// `operator plus` does not (warning never-read).
+// TODAY: [[1,0],[2,0]] | 1 1
+struct Path { steps: vector<integer> }
+operator plus(self: Path, o: Path) -> Path { r = Path { steps: [] }; for s in self.steps { r.steps += [s]; } for s in o.steps { r.steps += [s]; } r }
+fn main() {
+  grid = [[1], [2]];
+  for row in grid { row += [0]; }
+  paths = [Path { steps: [1] }, Path { steps: [2] }];
+  more = Path { steps: [9] };
+  for p in paths { p += more; }
+  println("{grid} | {len(paths[0].steps)} {len(paths[1].steps)}");
+}

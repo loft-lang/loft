@@ -615,7 +615,7 @@ impl Claims {
 }
 
 // A low-level heap store: the several flags (live / read_only /
-// free_protected / borrowed) are independent state bits on the same
+// borrowed) are independent state bits on the same
 // allocation, not a bundle that should become an enum.
 /// The fields up to `hgen` match the C runtime's `loft_store_t` in order and types
 /// (`#[repr(C)]`), so both allocators read and write one store with one meaning;
@@ -639,15 +639,6 @@ pub struct Store {
     /// Const/global stores are PINNED — `free_named` never frees them (they live
     /// for the whole program).
     pub pinned: bool,
-    /// SOFT lock nesting depth: when non-zero, `do_copy_record` and `replace_keyed`
-    /// skip their `0x8000` source-free on a caller's argument during a call bracket,
-    /// while `addr_mut`, `claim`, and `delete` remain allowed (for example sort
-    /// scratch claimed in a hash's own store per C60, or a callee growing a
-    /// container field in place).  Incremented via `set_free_protected` and
-    /// decremented via `clear_free_protected`: tracking depth rather than a boolean
-    /// lets nested call brackets (`b = outer(a)` calling `c = inner(a)`) lift
-    /// protection only when the outermost bracket closes.
-    pub free_protect_depth: u32,
     /// HARD lock: when non-zero, the store is immutable.  All `addr_mut`,
     /// `claim`, and `delete` calls panic.  Set by CONST_STORE init
     /// (`compile.rs`), the JSON null sentinel (`native.rs`), and worker
@@ -761,10 +752,6 @@ pub struct Store {
     mapped: usize,
     /// The C runtime's open mapped file.  0 here, as `mapped`.
     map_file: isize,
-    /// The C runtime's closure-copy share count (`loft_copy_closure`), at its offset.  Not the
-    /// interpreter's count, which `closure_share.rs` keeps beside the table: this stays 0, and a
-    /// hosted call is never made on a closure's store (`p3-p4-design.md`, failure path 5).
-    c_share_count: u32,
     /// The C runtime's table-handle generation (`@FR-R-TableHandle`, `loft_h_reshaped`).  The
     /// interpreter caches no table handle and leaves it 0.
     hgen: u64,
@@ -1442,7 +1429,6 @@ impl Store {
             read_only: 0,
             user_locked: false,
             foreign: None,
-            free_protect_depth: 0,
             borrowed: false,
             stack_buffer: false,
             runtime_own: false,
@@ -1471,7 +1457,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined,
@@ -1648,7 +1633,6 @@ impl Store {
             read_only: 0,
             user_locked: false,
             foreign: None,
-            free_protect_depth: 0,
             free_root: 0,
             wild: 0,
             wilderness: wilderness_enabled(),
@@ -1667,7 +1651,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: true,
@@ -1767,7 +1750,6 @@ impl Store {
             read_only: 0,
             user_locked: false,
             foreign: None,
-            free_protect_depth: 0,
             borrowed: false,
             stack_buffer: false,
             runtime_own: false,
@@ -1798,7 +1780,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: true,
@@ -1894,7 +1875,6 @@ impl Store {
             read_only: 0,
             user_locked: false,
             foreign: None,
-            free_protect_depth: 0,
             borrowed: false,
             stack_buffer: false,
             runtime_own: false,
@@ -1923,7 +1903,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: true,
@@ -2861,11 +2840,7 @@ impl Store {
     pub fn delete(&mut self, rec: u32) {
         crate::store_census::note(crate::store_census::Work::Delete, 1);
         // Hard `read_only` (`CONST_STORE`, worker borrows, user `d#lock`) forbids all
-        // mutations including `delete`.  Call-bracket `free_protected` does NOT block
-        // `delete` (loft#760): `do_copy_record` and `replace_keyed` check
-        // `is_free_protected` before freeing a whole argument store, whereas a callee
-        // mutating a passed-by-value container field must remain free to `delete` old
-        // internal blocks as the container regrows.
+        // mutations including `delete`.
         if self.is_locked() {
             self.refuse_locked("Delete on locked store", rec, 0);
             return;
@@ -3246,9 +3221,19 @@ impl Store {
             MAX_STORE_WORDS,
             u64::from(MAX_STORE_WORDS) * 8
         );
-        // saturating_mul prevents u32 overflow when the store is very large
+        // saturating_mul prevents u32 overflow when the store is very large; the step never
+        // passes the word limit the request itself was held to.
         let inc = self.size.saturating_mul(7) / 3;
-        let size = if to_size > inc { to_size } else { inc };
+        let size = to_size.max(inc).min(MAX_STORE_WORDS);
+        // Where an address is 32 bits (wasm32, Tanmatsu), the bytes of a store this size do not
+        // fit one: refused before any `size as usize * 8` below can wrap to a smaller block than
+        // `size` claims (`loft_resize_store` refuses it the same way).
+        assert!(
+            (size as usize)
+                .checked_mul(8)
+                .is_some_and(|b| isize::try_from(b).is_ok()),
+            "store offset overflow: {size} words do not fit this target's address space"
+        );
         #[cfg(feature = "mmap")]
         if let Some(f) = &mut self.file {
             f.resize(size as usize * 8).expect("Resize");
@@ -3487,67 +3472,25 @@ impl Store {
         self.lock_origin = std::borrow::Cow::Borrowed("");
     }
 
-    /// Mark the store as protected-from-free for the duration of a fn-call
-    /// deep-copy bracket.  Writes, claims, and deletes stay legal (loft#760);
-    /// only the `0x8000` whole-store source-free in `do_copy_record` and
-    /// `replace_keyed` is blocked.  Cleared by `clear_free_protected()`.
-    pub fn set_free_protected(&mut self, origin: impl Into<std::borrow::Cow<'static, str>>) {
-        let origin = origin.into();
-        if self.free_protect_depth == 0 && crate::log_config::lock_trace_enabled() {
-            crate::loft_eprintln!("[locks] FREE_PROTECT origin={origin:?}");
-        }
-        self.free_protect_depth = self.free_protect_depth.saturating_add(1);
-        self.lock_origin = origin;
-    }
-
-    /// Decrement the call-bracket free-protection depth, clearing `lock_origin`
-    /// when the outermost bracket closes.
-    pub fn clear_free_protected(&mut self) {
-        self.free_protect_depth = self.free_protect_depth.saturating_sub(1);
-        if self.free_protect_depth > 0 {
-            // An enclosing bracket still holds this store; keep its origin.
-            return;
-        }
-        if crate::log_config::lock_trace_enabled() {
-            crate::loft_eprintln!("[locks] FREE_UNPROTECT origin-was={:?}", self.lock_origin);
-        }
-        // Clear lock_origin only if the hard read_only lock isn't also
-        // holding it (it shouldn't be — but be defensive).
-        if !self.is_locked() {
-            self.lock_origin = std::borrow::Cow::Borrowed("");
-        }
-    }
-
     /// Return whether this store is HARD-locked (read-only).
-    /// CONST_STORE / worker borrow / JSON null sentinel.  Does NOT
-    /// include the call-bracket free-protection.
+    /// CONST_STORE / worker borrow / JSON null sentinel.
     #[must_use]
     #[inline]
     pub fn is_locked(&self) -> bool {
         self.read_only != 0
     }
 
-    /// Return whether this store is currently protected from whole-store frees
-    /// by a fn-call deep-copy bracket.
-    #[must_use]
-    pub fn is_free_protected(&self) -> bool {
-        self.free_protect_depth > 0
-    }
-
     /// `@FR-H-SwapIn` — may this store's CONTENT be exchanged with another's: an ordinary
     /// in-memory store nothing pins to its slot (no file, no foreign bytes, no recording,
     /// no lock, no borrow, not the interpreter's stack, no record placed in it from outside
-    /// its root collection — `@FR-H-RootExtent`).  A free protection (a call's
-    /// deep-copy bracket) guards the slot against a FREE, so it refuses only the side the
-    /// exchange then frees: `released` is that side.
-    pub(crate) fn content_swappable(&self, released: bool) -> bool {
+    /// its root collection — `@FR-H-RootExtent`).
+    pub(crate) fn content_swappable(&self) -> bool {
         self.live
             && !self.is_locked()
             && !self.user_locked
             && !self.borrowed
             && !self.stack_buffer
             && !self.pinned
-            && (!released || self.free_protect_depth == 0)
             && !self.is_file_backed()
             && self.foreign.is_none()
             && self.recording.is_none()
@@ -3717,7 +3660,6 @@ impl Store {
             // Foreign bytes are read-only and shared through their owner, so a worker's
             // snapshot serves the same span the parent does, uncopied.
             foreign: self.foreign.clone(),
-            free_protect_depth: 0,
             free_root: 0, // workers never claim/delete; no free tree needed
             wild: 0,
             wilderness: self.wilderness,
@@ -3734,7 +3676,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: self.defined,
@@ -3782,7 +3723,6 @@ impl Store {
         // the original store (`LOFT_HOSTED_VERIFY`'s twin).
         c.claimed_end = self.claimed_end;
         c.frame_holds = self.frame_holds;
-        c.c_share_count = self.c_share_count;
         c.hgen = self.hgen;
         c
     }
@@ -3818,7 +3758,6 @@ impl Store {
             user_locked: false,
             // A checkpoint of a foreign store keeps serving its span (shared).
             foreign: self.foreign.clone(),
-            free_protect_depth: self.free_protect_depth,
             borrowed: false,
             stack_buffer: self.stack_buffer,
             runtime_own: self.runtime_own,
@@ -3847,7 +3786,6 @@ impl Store {
             placed: self.placed.clone(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: self.defined,
@@ -3895,7 +3833,6 @@ impl Store {
             // Foreign bytes are read-only and shared through their owner, so the worker's
             // view serves the same span the parent does.
             foreign: self.foreign.clone(),
-            free_protect_depth: 0,
             free_root: self.free_root,
             wild: self.wild,
             wilderness: self.wilderness,
@@ -3912,7 +3849,6 @@ impl Store {
             placed: U32List::default(),
             mapped: 0,
             map_file: 0,
-            c_share_count: 0,
             hgen: 0,
             claimed_end: 0,
             defined: self.defined,
@@ -4939,8 +4875,7 @@ impl Store {
         fld: u32,
         in_record: bool,
     ) -> Option<isize> {
-        // Only hard `read_only` blocks writes.  Call-bracket
-        // `free_protected` lets writes through (only frees are blocked).
+        // Only hard `read_only` blocks writes.
         //
         // @FR-H-WriteLocked — the write half of the lock, and the last place that can refuse:
         // a locked store never takes a write, so the rule's "never a silent successful write"
@@ -6741,29 +6676,6 @@ mod tests {
         assert_eq!(store.read::<i64>(rec, 4), -0x0123_4567_89ab_cdef);
         store.write::<i32>(rec, 12, -7);
         assert_eq!(store.read::<i32>(rec, 12), -7);
-    }
-
-    /// loft#760 — the call bracket's `free_protected` marker must NOT block a delete.
-    ///
-    /// It means "do not FREE my argument", and the two `0x8000` source-frees that could
-    /// (`do_copy_record`, `replace_keyed`) refuse on it themselves. Blocking `delete` as
-    /// well was wider than the marker's job and caught the wrong thing: a container the
-    /// callee is legitimately mutating releases its own old block when it regrows, so
-    /// appending to a passed-by-value struct's field aborted the interpreter with
-    /// "Delete on locked store" while `--native`, which has no such check, was correct
-    /// on the same source.
-    ///
-    /// Written against `Store` rather than as a `.loft` program on purpose: the shape
-    /// that reaches this needs a whole consumer package to arise (the reduction attempts
-    /// on the issue and here all came out clean), while the invariant itself is one bit.
-    #[test]
-    fn free_protection_permits_a_delete() {
-        let mut store = Store::new(4);
-        store.live = true;
-        let rec = store.claim(2);
-        store.set_free_protected("call_bracket(test)");
-        assert!(store.is_free_protected(), "the marker is set");
-        store.delete(rec); // must not panic — this is the regression
     }
 
     /// loft#810 — a record whose size word is not positive is refused, not wrapped.

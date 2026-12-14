@@ -188,4 +188,86 @@ per-function lints) and per instance in `src/parser/generics.rs`, `admit_frame` 
 `tests/e1_code_set.rs` (`tail-call-not-jumped`), and in loft-suite
 `rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft`.
 **Catalogue:** `formal/rewrites.md` `(R-TailSelf)` · `formal/calls.md` `(F-ParamHeap)`,
-`(F-ParamRebind)` · COMPATIBILITY.md § The error surface is one-directional
+`(F-ParamNoAssign)` · COMPATIBILITY.md § The error surface is one-directional
+
+## C196 — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
+
+**Decision.** Two faults jump out of running code instead of answering null (@C80): a halt that
+ends a test, and an `assert`, `panic` or stack overflow inside a lazy collection's driver, which
+ends that driver call on every build while the program goes on.  The jump skips every
+scope-exit free of the frames it leaves.  At the abandoned call's end, every store made since
+the call began, and not freed by its frames before the fault, is released: the test runner's
+`loft_release_stores_since`, the driver window (`loft_lazy.h` after its `setjmp`, and
+`Stores::lazy_watch_end` on the interpreter).  This is teardown, as a process exit releases
+everything, and RUNTIME_LIFETIME.md's § What counts says so: it chooses no owner, so it needs no
+§ Allowed row.  A store made inside the call that the program keeps lives in a store made before
+the call — a row the driver inserted is in its collection's store — and stays.
+**Why.** Releasing nothing leaks: 1000 contained driver faults left 1000 stores (about 8 MB) in a
+shipped program, and a test expected to fail made a passing suite report a leak.  An exit
+placed in every frame by the compiler is the cleanup block @C80 refuses, and it costs code that
+never faults.  An operating-system process per test exists on neither Windows nor wasm, and a
+driver's fault happens inside a program that keeps running.  The release happens at one point,
+covers everything the call made, and decides between no holders.
+**Revisit when.** A store made inside an abandoned call must outlive it (the sweep would free a
+live store), or a cheaper form needs nothing at run time.  The per-call text hold table
+(`LOFT_HALT_RELEASE`) is the same teardown paid on every call and is not covered here: it is
+@PLN239 P8's.  Decided 2026-12-10 —
+[record](DESIGN_DECISIONS-history.md#c196--a-fault-that-abandons-a-call-releases-what-that-call-made-at-the-calls-end-teardown-not-a-decision-about-an-owner).
+**Holds at:** `@C196` — `loft_release_stores_since` (`src/c/loft_rt.h`), the driver window in
+`src/c/loft_lazy.h`, `Stores::lazy_watch_end` (`src/database/lazy.rs`), RUNTIME_LIFETIME.md
+§ What counts; guards `tests/panic_halts_both_backends.rs`
+(`a_fault_releases_what_the_abandoned_call_made_on_both_backends`, the driver window on both
+backends) and `tests/c_emit.rs` (`a_halted_c_test_releases_the_stores_its_frames_made`, the
+test main).
+
+## C200 — The exit code names the phase that stopped the run; several outcomes give the most severe
+
+**Decision.** Running, checking or testing a program exits with a code that says which phase
+stopped it: 0 it ran and every check held; 1 it ran and failed (an `assert`, a fault, a failed
+test, a program's own `exit(n)` is its own); 2 the command line names nothing to run (an
+unknown option, a program file or tests path that is not there); 3 refused before anything ran
+(an error diagnostic, a library that does not load); 4 refused only because warnings are denied;
+124 past its time bound; 101 a defect in loft (a panic).  A run with several outcomes — a
+`loft test` over many files, `--deps` — exits with the most severe, ranked 101, 3, 4, 124, 2,
+1.  The code never carries a diagnostic: the text names what went wrong.  Other subcommands
+answer 0, 1 for "the command failed", and 2 for a command line they cannot read.
+**Why.** A script, a CI job or a harness can tell "loft refused the program" from "the program
+ran and failed" without reading the text.  With one code for both, a refusal and a failed
+assertion looked alike to every caller, and the self-hosted front end's gate filed 185 of its
+holdouts under one undifferentiated "exit 1".  A diagnostic per code fits neither the 8 bits of
+an exit status nor a run that reports several, and it would freeze every diagnostic twice.
+**Revisit when.** A caller needs a distinction the phases do not make (a refusal of one
+backend only, a missing native toolchain), or a platform reserves one of these codes.  Decided
+2026-12-12 — [record](DESIGN_DECISIONS-history.md#c200--the-exit-code-names-the-phase-that-stopped-the-run-several-outcomes-give-the-most-severe).
+**Holds at:** `@C200` — `src/exit_code.rs` (the table and `worst`), `report_parse_diagnostics`,
+the `--check` deny, the unknown-option and missing-file exits and the `--deps` total
+(`src/main.rs`), `run_tests` (`src/test_runner.rs`), `limit_exceeded`
+(`src/crash_report.rs`); the self-hosted runner's twin (`selfhost/src/lil_test_run.loft`
+`worse_exit`, `lib/loft_testkit/src/lil_test_diag.loft` `DiagVerdict.exit`); `loft --help`;
+LOFT_TEST.md; guard `tests/exit_codes.rs`
+(`the_exit_code_names_the_phase_that_stopped_the_run`).
+
+## C202 — A shipped build carries no assertion; what it skips has no effect
+
+**Decision.** A shipped build (`--ship`) never halts on an assertion and pays for none: an
+`assert`, a field's `assert`, and a call of an assertion helper (a function answering nothing
+that is assertions once they are gone, `assert_eq` and `assert_ne` among them) compile to
+nothing there when nothing they evaluate has an effect.  A condition with an effect keeps its
+evaluation and loses the halt; a helper call with an effectful argument stays.  A development
+or test run halts on a failed assertion, `--production` logs it and goes on (@C66).  An
+assertion's facts (`@FR-N-Guard`) keep their meaning for the compiler in every build: they
+change what it accepts, never which check it emits.
+**Why.** A coding standard that asks for assertions — invariants, progress checks, a loop's
+bound — must not make the code that ships slower: production is the build that values safety,
+a shipped one the build that values speed.  Removing only what has no effect keeps one program
+with one answer: a shipped build answers as the program with its assertions deleted.  Warning
+an effectful condition instead would gate correct programs on a judgment the compiler can make
+itself.
+**Revisit when.** A shipped program needs one assertion kept (a check whose failure must stop
+it), which wants a spelling of its own rather than an exception to this rule.  Decided
+2026-12-13 — [record](DESIGN_DECISIONS-history.md#c202--a-shipped-build-carries-no-assertion-what-it-skips-has-no-effect).
+**Holds at:** `@C202` — `src/parser/ship_assertions.rs` (the strip, the effect test, the
+helpers), `Parser::parse_main` (`src/parser/passes.rs`, run once when the program's parse
+ends), `unused_texts` (`src/c/body.rs`); formal/operational.md (E-Assert), formal/types.md
+(N-Guard), NATIVE.md § Optimisation tiers, STDLIB.md; guards `tests/panic_halts_both_backends.rs`
+(`a_shipped_build_carries_no_assertion`, `a_shipped_build_keeps_the_effect_of_an_assertion`).

@@ -535,7 +535,7 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
                     let v = cdef
                         .attributes()
                         .get(*idx)
-                        .map_or(u16::MAX, |a| cvars.var(&a.name));
+                        .map_or(u16::MAX, |a| cvars.var(a.var_name()));
                     let empty = HashSet::new();
                     let offs = view_offs.get(tp).unwrap_or(&empty);
                     if v == u16::MAX
@@ -806,7 +806,7 @@ impl PresenceWalk<'_> {
             .find(|(idx, _)| {
                 def.attributes()
                     .get(**idx)
-                    .is_some_and(|a| vars.var(&a.name) == v)
+                    .is_some_and(|a| vars.var(a.var_name()) == v)
             })
             .map(|(idx, key)| (*idx, *key))
     }
@@ -1017,7 +1017,7 @@ pub(crate) fn value_shape(node: &Value, ctx: &ShapeCtx) -> Option<u16> {
             // un-minted bind as Borrowed of its source — the one answer a leaf must not
             // rest on: read as a view, the store the lowering mints is nobody's, one
             // leaked record per call (t15).  A lift is a leaf only as a VALUE LOCAL, above.
-            if vars.name(*var).starts_with("__lift_") {
+            if vars.label(*var).starts_with("__lift_") {
                 return None;
             }
             let tp = vars.tp(*var);
@@ -1029,10 +1029,10 @@ pub(crate) fn value_shape(node: &Value, ctx: &ShapeCtx) -> Option<u16> {
             // the oracle reads it through the call as Borrowed of `a`: read as a view the copy
             // was freed by nobody, one record per call on `--native` alone, in a concrete
             // function and an instance alike (Found-via loft#1820).  A parameter is exempt —
-            // the frame never owns it — unless the body REBINDS it: then it may hold a store
-            // of its own (`@FR-F-ParamRebind`), which the record form hands to the caller to
-            // release and the tuple form hands to nobody (`fn f(p: S, q: S) -> S { p = q; p }`,
-            // one record per call, loft#1871).
+            // the frame never owns it — unless the body REBINDS it, which only a hidden buffer
+            // is (`@FR-O-Buffer`; a visible parameter never is, `@FR-F-ParamNoAssign`): then it
+            // may hold a store of its own, which the record form hands to the caller to
+            // release and the tuple form hands to nobody (loft#1871).
             if !vars.is_argument(*var) && !vars.is_skip_free(*var)
                 || vars.rebind_orig(*var).is_some()
             {

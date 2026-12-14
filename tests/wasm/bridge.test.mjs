@@ -166,10 +166,10 @@ test('binary seek and partial read', () => {
      }
      {f = file("/project/seek.bin");
       f#format = LittleEndian;
-      f#next = 4;
+      f#after = 4;
       v = f#read(4) as i32;
       println("{v}");
-      n = f#next;
+      n = f#after;
       println("{n}");
      }
     }

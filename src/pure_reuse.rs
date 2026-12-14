@@ -160,7 +160,7 @@ fn params(data: &Data, f: u32) -> HashSet<u16> {
         .iter()
         .enumerate()
         .filter(|(i, _)| Some(*i) != retbuf)
-        .map(|(_, a)| def.variables().var(&a.name))
+        .map(|(_, a)| def.variables().var(a.var_name()))
         .filter(|&v| v != u16::MAX)
         .collect()
 }
@@ -273,7 +273,7 @@ fn inner_call(data: &Data, w: u32, free: &HashSet<u32>, call: &Value) -> Option<
         };
         let pos = wattrs
             .iter()
-            .position(|at| def.variables().var(&at.name) == *x)?;
+            .position(|at| def.variables().var(at.var_name()) == *x)?;
         args.push(pos);
     }
     Some((*inner, args))

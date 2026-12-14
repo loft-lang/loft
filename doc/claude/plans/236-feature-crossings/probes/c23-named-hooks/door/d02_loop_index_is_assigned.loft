@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C23 probe — what a program reaches by a word after `#` (c23-internal-names.md).
+// A program assigns the loop's position: the loop ends after one round, and nothing is said.
+// EXPECT: error:
+// TODAY, before C23-R5 is built: 1
+fn main() { v = [1, 2, 3]; t = 0; for x in v { x#index = 2; t += x; } println("{t}"); }

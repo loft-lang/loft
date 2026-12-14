@@ -140,7 +140,7 @@ fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
     return -1;
   }
   def = b.data.definitions[type_def]!;
-  nr = opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_OpDrop");
+  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_OpDrop"), type_def, opt_names::NONE);
   if nr == opt_names::NONE { -1 } else { nr }
 }
 
@@ -153,7 +153,7 @@ fn drop_cascade_except_nr(b: ir::Bundle, type_def: integer) -> integer {
   if def.def_type == opt_names::ENUM_VALUE && def.parent != opt_names::NONE && def.parent >= 0 && def.parent < len(b.data.definitions) {
     spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
   }
-  nr = opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAllExcept");
+  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAllExcept"), type_def, opt_names::NONE);
   if nr == opt_names::NONE { -1 } else { nr }
 }
 
@@ -322,6 +322,7 @@ fn is_pointer_marker_ref(t: ir::TypeT) -> boolean {
 }
 
 // port: capture_takeover.rs fn owner_place
+#long "inherited"
 fn owner_place(b: ir::Bundle, ops: Ops, f: ir::Function, arg: ir::Node) -> Place? {
   u = scope_fn::unspan(arg);
   match u {
@@ -808,7 +809,7 @@ fn walk_escape_stmt(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vector
   u = scope_fn::unspan(op);
   match u {
     NdSet { var: g, inner: v } => {
-      nm = scope_fn::name(f, g);
+      nm = scope_fn::fn_label(f, g);
       stash = nm.starts_with("__fkeep_") || nm.starts_with("__fdisp_");
       h = ir_pass_tree::var_of(v) ?? -1;
       if h >= 0 && holder_any(holders, h) && !stash {
@@ -1601,6 +1602,7 @@ fn visit_list(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntr
       _ => {}
     }
   }
+  #decreases len(held) - mark
   while len(held) > mark {
     held.remove(len(held) - 1);
   }
@@ -1627,10 +1629,12 @@ fn visit_in(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>
       nc = visit_in(b, ops, f, owners, cond, held, in_loop);
       mark = len(held);
       nt = visit_in(b, ops, f, owners, t, held, in_loop);
+      #decreases len(held) - mark
       while len(held) > mark {
         held.remove(len(held) - 1);
       }
       ne = visit_in(b, ops, f, owners, e, held, in_loop);
+      #decreases len(held) - mark
       while len(held) > mark {
         held.remove(len(held) - 1);
       }

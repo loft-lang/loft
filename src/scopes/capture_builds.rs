@@ -39,7 +39,7 @@ fn inline_literal_work_ref(rhs: &Value, function: &Function, data: &Data) -> Opt
     if av >= function.count() {
         return None;
     }
-    let name = function.name(av);
+    let name = function.label(av);
     if !name.starts_with("__ref_") && !name.starts_with("__rref_") {
         return None;
     }
@@ -146,7 +146,7 @@ pub(crate) fn capture_adoption_owns_free(
     !built_with.reassigned_after_build.contains(&v)
         && !rebound_fn_in_loop
         && !copied
-        && ((function.is_captured(v) && !captured_only_by_confined(data, function, built_with, v))
+        && ((function.is_captured(v) && !captured_only_by_borrowers(data, function, built_with, v))
             || backs_an_adopted_capture(data, function, built_with, v))
         && (crate::data::is_dbref(function.tp(v).base()) || fn_ref_half_captured(data, function, v))
 }
@@ -162,30 +162,32 @@ fn fn_ref_half_captured(data: &Data, function: &Function, v: u16) -> bool {
     (0..function.next_var()).any(|w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(rec, _)
-                if data.attr(*rec, &half) != usize::MAX)
+                if capture_slot(data, function, *rec, &half) != usize::MAX)
     })
 }
 
-/// loft#1610 — is every closure record that captures local `v` confined to one loop pass
-/// ([`pass_confined_records`])?  Then no record adopts `v` and the frame's release stands.  A
-/// local captured by no record this frame can see keeps the old answer (`false`).
-fn captured_only_by_confined(
+/// loft#1610 — is every closure record that captures local `v` one that BORROWS its captures:
+/// confined to one loop pass ([`pass_confined_records`]), or built in a fn field of a struct
+/// the frame hands to a call (loft#2885, `CaptureBuilds::handed_host`)?  Then no record adopts
+/// `v` and the frame's release stands.  A local captured by no record this frame can see keeps
+/// the old answer (`false`).
+fn captured_only_by_borrowers(
     data: &Data,
     function: &Function,
     built_with: &CaptureBuilds,
     v: u16,
 ) -> bool {
-    if built_with.pass_confined.is_empty() {
+    let handed = crate::keys::handed_host_borrows() && !built_with.handed_host.is_empty();
+    if built_with.pass_confined.is_empty() && !handed {
         return false;
     }
-    // A boxed `__cell_` a closure mutates is minted FOR the record, which adopts it confined
-    // or not (it is the cell's only owner): the frame's release would be a second one, and
-    // the next pass's displaced record released the store again after the frame had handed
-    // its number to the new cell (LOFT_POISON: the pass read a poisoned counter).
-    if matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).name.starts_with("__cell_"))
-    {
-        return false;
-    }
+    // A boxed `__cell_` a closure mutates is minted FOR the record, which adopts it when the
+    // record is confined to a pass (it is the cell's only owner there): the frame's release
+    // would be a second one, and the next pass's displaced record released the store again
+    // after the frame had handed its number to the new cell (LOFT_POISON: the pass read a
+    // poisoned counter).  A record in a handed struct borrows the cell as it borrows any
+    // capture: the callee may release that record while the frame still reads the cell.
+    let cell = matches!(function.tp(v).base(), Type::Reference(r, _) if data.def(*r).label().starts_with("__cell_"));
     let name = function.name(v);
     let mut any = false;
     for w in 0..function.next_var() {
@@ -195,12 +197,14 @@ fn captured_only_by_confined(
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        if !data.def(*record).name.starts_with("__closure_")
-            || data.attr(*record, name) == usize::MAX
+        if !data.def(*record).label().starts_with("__closure_")
+            || capture_slot(data, function, *record, name) == usize::MAX
         {
             continue;
         }
-        if !built_with.pass_confined.contains(record) {
+        let borrows = (handed && built_with.handed_host.contains(record))
+            || (!cell && built_with.pass_confined.contains(record));
+        if !borrows {
             return false;
         }
         any = true;
@@ -246,10 +250,10 @@ pub(super) fn escaping_record_holds(
             return false;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
-        let a = data.attr(record, name);
+        let a = capture_slot(data, function, record, name);
         // …and the record's death has to REACH the store: the cascade follows an attribute
         // holding a 12-byte DbRef, which is what `capture_attr_is_cascade_relevant` asks.  A
         // capture it does not follow — a record `Enum`, whose attribute is not a `Reference` —
@@ -298,10 +302,10 @@ pub(super) fn escaping_record_holds_buffer(
             return false;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             return false;
         }
-        let a = data.attr(record, function.name(capture));
+        let a = capture_slot(data, function, record, function.name(capture));
         a != usize::MAX
             && record_adopts_capture(data, function, built_with, record, a)
             && capture_attr_is_cascade_relevant(data, record, a)
@@ -366,7 +370,14 @@ pub(crate) fn capture_build_backings(
     } else {
         HashMap::default()
     };
-    let mut out = CaptureBuilds::default();
+    let mut out = CaptureBuilds {
+        captured: Some(
+            (0..function.next_var())
+                .filter(|&c| function.is_captured(c))
+                .collect(),
+        ),
+        ..CaptureBuilds::default()
+    };
     // Only a body that builds a closure record asks which locals it assigns
     // (`record_adopts_capture`), so only such a body collects them: the set costs every other
     // function nothing (the front end's allocation pins).
@@ -381,6 +392,7 @@ pub(crate) fn capture_build_backings(
     captures_built_in_a_loop(code, set_dbref, fn_closure, false, &mut out.rebuilt_in_loop);
     captures_rebound_in_a_loop(code, set_dbref, fn_closure, &mut out.rebound_in_loop);
     out.pass_confined = pass_confined_records(data, function, code);
+    out.handed_host = super::capture_adoption::handed_host_records(data, function, code);
     captures_built_conditionally(
         code,
         set_dbref,
@@ -544,7 +556,211 @@ pub(crate) fn capture_build_backings(
         }
         _ => {}
     });
+    pick_exit_hands(data, function, code, &mut out);
     out
+}
+
+/// loft#2889, `@FR-L-CapOwn` — the builds whose captures the frame keeps and hands, at their
+/// release, to the record the field holds then ([`CaptureBuilds::exit_hands`]).
+///
+/// A record built in a fn field of a struct the frame hands to a call may be released by that
+/// call, which writes the field again; when the struct LEAVES the frame, the record still in
+/// the field on the way out may be this one or another.  Neither adopting nor borrowing at the
+/// build is right on every run, so the frame keeps the store and the exit decides where it
+/// goes, which is the same place on every run: the field's record.  Taken only where every
+/// capture's release is the frame's plain one — a local of this frame, bound once and not by a
+/// join, a literal's buffer or a loop pass — and each store is handed to one field; every other
+/// build keeps the record's adoption.
+///
+/// The same holds, with no call, for two builds into one fn field over one store that can both
+/// run (`h.f = fn() { len(z) }; h.f = fn() { len(z) + 1 }`): the field's records share one
+/// type, so neither owns the store (`shared_owner_slot`), and where the host leaves the frame's
+/// own release would free it under the record the caller reads.
+fn pick_exit_hands(data: &Data, function: &Function, code: &Value, out: &mut CaptureBuilds) {
+    if !crate::keys::exit_capture_handover() || out.adopted.is_empty() {
+        return;
+    }
+    let builds = super::capture_adoption::field_host_builds(data, function, code);
+    let mut picks = Vec::new();
+    let mut handed: HashMap<u16, HashSet<(u16, u32)>> = HashMap::default();
+    for b in &builds {
+        let Type::Reference(record, _) = function.tp(b.record_local).base() else {
+            continue;
+        };
+        let record = *record;
+        let Some(caps) = out.adopted.get(&b.record_local) else {
+            continue;
+        };
+        if !b.handed && !shares_a_store(function, code, out, &builds, b, record) {
+            continue;
+        }
+        let mut heap = Vec::new();
+        let plain = b.leaves
+            && caps.iter().all(|&(c, _)| {
+                match exit_hand_capture(data, function, out, b.record_local, record, c) {
+                    Some(true) => {
+                        heap.push(c);
+                        true
+                    }
+                    Some(false) => true,
+                    None => false,
+                }
+            });
+        if plain && !heap.is_empty() {
+            for &c in &heap {
+                handed.entry(c).or_default().insert((b.host, record));
+            }
+            picks.push((b, record, heap));
+        }
+    }
+    for (b, record, heap) in picks {
+        if heap
+            .iter()
+            .all(|c| handed.get(c).is_some_and(|f| f.len() == 1))
+        {
+            out.handed_host.insert(record);
+            out.exit_hands
+                .insert(b.record_local, (b.field.clone(), b.tp));
+        }
+    }
+}
+
+/// Does another build into a field of record type `record` capture a store `b`'s record
+/// captures — the same local at the same assignment — on a run where `b` is built too?
+fn shares_a_store(
+    function: &Function,
+    code: &Value,
+    out: &CaptureBuilds,
+    builds: &[super::capture_adoption::HandedBuild],
+    b: &super::capture_adoption::HandedBuild,
+    record: u32,
+) -> bool {
+    let Some(mine) = out.adopted.get(&b.record_local) else {
+        return false;
+    };
+    builds.iter().any(|o| {
+        o.record_local != b.record_local
+            && matches!(function.tp(o.record_local).base(), Type::Reference(r, _) if *r == record)
+            && out
+                .adopted
+                .get(&o.record_local)
+                .is_some_and(|theirs| theirs.iter().any(|p| mine.contains(p)))
+            && !super::capture_adoption::builds_are_mutually_exclusive(
+                code,
+                b.record_local,
+                o.record_local,
+            )
+    })
+}
+
+/// loft#2889 — may capture `c` of the build into record local `w` (type `record`) be handed at
+/// its release?  `Some(true)` a heap store the frame releases plainly, with an exit slot;
+/// `Some(false)` a value the record copies (a scalar, a text), nothing to hand; `None` any
+/// other capture, which keeps the record's adoption.
+fn exit_hand_capture(
+    data: &Data,
+    function: &Function,
+    out: &CaptureBuilds,
+    w: u16,
+    record: u32,
+    c: u16,
+) -> Option<bool> {
+    let heap = match function.tp(c).base() {
+        Type::Vector(..) => true,
+        Type::Reference(d, _) => {
+            if data.def(*d).def_type != crate::data::DefType::Struct
+                || data.def(*d).name.starts_with("__")
+            {
+                return None;
+            }
+            true
+        }
+        Type::Text(..)
+        | Type::Integer(..)
+        | Type::Float
+        | Type::Single
+        | Type::Boolean
+        | Type::Character => false,
+        _ => return None,
+    };
+    if !heap {
+        return Some(false);
+    }
+    // (A store that owns a droppable keeps the frame's release: its scope-end hook runs there.)
+    let plain = !function.is_argument(c)
+        && !data.type_owns_droppable_anywhere(function.tp(c))
+        && !out.reassigned_after_build.contains(&c)
+        // (A capture assigned in the loop that builds it gives each pass's record another store;
+        // one assigned outside it gives every pass the same one, which the exit can hand on.)
+        && !out.rebound_in_loop.contains(&c)
+        && !out.join_bound_builds.contains(&(w, c))
+        && !out
+            .buffer_adopted
+            .values()
+            .flatten()
+            .any(|&(r, cc)| r == w && cc == c)
+        && capture_slot(
+            data,
+            function,
+            record,
+            &format!("{}__exit", function.name(c)),
+        ) != usize::MAX;
+    plain.then_some(true)
+}
+
+/// loft#2889, `@FR-L-CapOwn` — the release of `v` where a build in [`CaptureBuilds::exit_hands`]
+/// captured the store it holds: the store goes to the `__exit` slot of the record the field
+/// holds NOW, made where the field holds none (a callee wrote a lambda that captures nothing).
+/// That record's cascade is the store's one release, on every run; the null test picks where
+/// the record comes from, never who releases.
+pub(super) fn exit_handover(
+    data: &Data,
+    database: &crate::database::Stores,
+    function: &Function,
+    builds: &CaptureBuilds,
+    v: u16,
+) -> Option<Value> {
+    let mut hands: Vec<(&u16, &(Value, u16))> = builds.exit_hands.iter().collect();
+    hands.sort_by_key(|(w, _)| **w);
+    for (w, (field, tp)) in hands {
+        let Type::Reference(record, _) = function.tp(*w).base() else {
+            continue;
+        };
+        for &(c, _) in builds.adopted.get(w).into_iter().flatten() {
+            if builds.backing.get(&c).copied().unwrap_or(c) != v {
+                continue;
+            }
+            let a = capture_slot(
+                data,
+                function,
+                *record,
+                &format!("{}__exit", function.name(c)),
+            );
+            if a == usize::MAX {
+                continue;
+            }
+            let pos =
+                database.position(data.def(*record).known_type(), &data.attr_name(*record, a));
+            let current = || Value::Call(data.def_nr("OpRefFromChildRec"), vec![field.clone()]);
+            let made = v_if(
+                Value::Call(data.def_nr("OpRefIsNull"), vec![current()]),
+                Value::Boolean(false),
+                Value::Call(data.def_nr("OpConvBoolFromRef"), vec![current()]),
+            );
+            let mint = Value::Drop(Box::new(Value::Call(
+                data.def_nr("OpChildRec"),
+                vec![field.clone(), Value::Int(i32::from(*tp))],
+            )));
+            return Some(Value::Insert(vec![
+                v_if(made, Value::Null, mint),
+                Value::Call(
+                    data.def_nr("OpSetDbRef"),
+                    vec![current(), Value::Int(i32::from(pos)), Value::Var(v)],
+                ),
+            ]));
+        }
+    }
+    None
 }
 
 /// The local that HOLDS the store `root` reaches, as `latest` stands at this point.
@@ -633,9 +849,12 @@ pub(super) fn join_capture_witness(
     built_with: &CaptureBuilds,
     v: u16,
 ) -> Option<u16> {
-    (0..function.next_var()).find(|&c| {
-        c != v
-            && function.is_captured(c)
+    built_with
+        .captured_locals(function)
+        .iter()
+        .copied()
+        .find(|&c| {
+            c != v
             && !built_with.rebuilt_in_loop.contains(&c)
             && !built_with.reassigned_after_build.contains(&c)
             // The arms read off the assignment at the build name a PROJECTION arm's root too
@@ -647,7 +866,7 @@ pub(super) fn join_capture_witness(
                     .get(&c)
                     .is_some_and(|arms| arms.contains(&v)))
             && capture_is_adopted(data, function, built_with, c)
-    })
+        })
 }
 
 /// Is captured local `w` released by the closure record that adopts it, so a literal work-ref
@@ -747,15 +966,17 @@ pub(super) fn reassigned_join_capture_slot(
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        if !data.def(*record).name.starts_with("__closure_") {
+        if !data.def(*record).label().starts_with("__closure_") {
             continue;
         }
-        if (0..data.attributes(*record)).any(|a| data.attr_name(*record, a) == name) {
+        let a = capture_slot(data, function, *record, name);
+        if a != usize::MAX {
             // Require a single escaping closure record (an in-frame record is freed by the frame).
             if slot.is_some() || !record_store_leaves_frame(data, function, d_nr, w) {
                 return None;
             }
-            let pos = database.position(data.def(*record).known_type(), name);
+            let pos =
+                database.position(data.def(*record).known_type(), &data.attr_name(*record, a));
             slot = Some((w, pos));
         }
     }
@@ -794,11 +1015,15 @@ pub(super) fn rebound_capture_slots(
         let Type::Reference(record, _) = function.tp(w).base() else {
             continue;
         };
-        if data.def(*record).name.starts_with("__closure_")
+        if data.def(*record).label().starts_with("__closure_")
             && built_with.pass_confined.contains(record)
-            && (0..data.attributes(*record)).any(|a| data.attr_name(*record, a) == name)
+            && capture_slot(data, function, *record, name) != usize::MAX
         {
-            slots.push((w, database.position(data.def(*record).known_type(), name)));
+            let a = capture_slot(data, function, *record, name);
+            slots.push((
+                w,
+                database.position(data.def(*record).known_type(), &data.attr_name(*record, a)),
+            ));
         }
     }
     slots
@@ -855,7 +1080,7 @@ fn branch_arm_stores(v: &Value, function: &Function, out: &mut Vec<u16>) {
         // which then releases it instead of the frame; @FR-O-Override's never-free veto
         // answers first.
         Value::Var(x)
-            if function.name(*x).starts_with("__")
+            if function.label(*x).starts_with("__")
                 && !function.is_argument(*x)
                 && !function.is_skip_free(*x)
                 && function.tp(*x).depend().is_empty()
@@ -865,10 +1090,21 @@ fn branch_arm_stores(v: &Value, function: &Function, out: &mut Vec<u16>) {
                 out.push(*x);
             }
         }
+        // An arm's block whose tail is a block or a branch answers what that tail answers: a
+        // `??` inside an arm (`if p { f() ?? g() } else { h() }`) is a block ending in a branch
+        // whose default arm ends in its owner, and that owner is a store the local may hold
+        // (loft#2877, `@FR-H-FreeTwice`).  `LOFT_NO_ARM_TAIL_STORES=1` stops at the arm's block.
         Value::Block(bl) => {
-            if let Some(tail @ Value::If(..)) = bl.operators.last().map(Value::unspan) {
-                branch_arm_stores(tail, function, out);
-            } else {
+            match bl.operators.last().map(Value::unspan) {
+                Some(tail @ Value::If(..)) => branch_arm_stores(tail, function, out),
+                Some(tail @ (Value::Block(_) | Value::Var(_)))
+                    if crate::keys::arm_tail_stores() =>
+                {
+                    branch_arm_stores(tail, function, out);
+                }
+                _ => {}
+            }
+            if !matches!(bl.operators.last().map(Value::unspan), Some(Value::If(..))) {
                 for d in bl.result.depend() {
                     if !out.contains(&d) {
                         out.push(d);
@@ -927,9 +1163,8 @@ pub(crate) fn backs_an_adopted_capture(
     built_with: &CaptureBuilds,
     v: u16,
 ) -> bool {
-    (0..function.next_var()).any(|c| {
+    built_with.captured_locals(function).iter().any(|&c| {
         c != v
-            && function.is_captured(c)
             // loft#1869 — a captured FN-REF's store is its closure record, released through the
             // fn-ref itself; its type deps name what it viewed, never a store it backs.
             && !matches!(function.tp(c).base(), Type::Function(..))
@@ -1004,11 +1239,11 @@ fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, 
             continue;
         };
         let record = *record;
-        if !data.def(record).name.starts_with("__closure_") {
+        if !data.def(record).label().starts_with("__closure_") {
             continue;
         }
         for a in 0..data.attributes(record) {
-            if capture_name(data, record, a) != name {
+            if capture_name(data, function, record, a) != name {
                 continue;
             }
             // A fn-ref capture's d_nr half shares the name and holds no store (loft#1869).
@@ -1499,12 +1734,66 @@ pub(super) fn free_unless_leaver_holds(
 /// The name of the local closure record `record`'s capture attribute `a` holds: the attribute's
 /// own name, or — for the `<name>__clos` half of a captured fn-ref (loft#1869) — the fn-ref
 /// local `<name>`, through which the frame holds that closure's record.
-pub(crate) fn capture_name(data: &Data, record: u32, a: usize) -> String {
-    let name = data.attr_name(record, a);
+///
+/// loft#2886 — read in frame `function`: a fn field's union record gives each frame slots of
+/// its own ([`capture_slot`]), so a slot of another frame names no local here.
+pub(crate) fn capture_name(data: &Data, function: &Function, record: u32, a: usize) -> String {
+    let name = frame_local_name(data, function, record, a);
     match name.strip_suffix("__clos") {
-        Some(base) if data.attr(record, base) != usize::MAX => base.to_string(),
+        Some(base) if capture_slot(data, function, record, base) != usize::MAX => base.to_string(),
         _ => name,
     }
+}
+
+/// loft#2886, `@FR-L-CapOwn` — the definitions frame `function` answers for: its own, and the
+/// template it is an instance of (a template's lambdas were laid out under the template).
+fn frame_ids(data: &Data, function: &Function) -> [u32; 2] {
+    let d = data.fn_def_nr(function);
+    if d == u32::MAX {
+        return [u32::MAX; 2];
+    }
+    [d, data.def(d).instance_of]
+}
+
+/// loft#2886, `@FR-L-CapOwn` — the attribute of closure record `record` that holds capture
+/// `name` of frame `function`.  A fn field's union record gives a frame whose capture name
+/// another frame already used a slot of its own, `f<frame>__<name>`
+/// (`Parser::merge_closure_attrs`), because a slot's owned-or-borrowed mark is one for every
+/// frame that fills it; every other capture's slot is its name.
+pub(crate) fn capture_slot(data: &Data, function: &Function, record: u32, name: &str) -> usize {
+    for f in frame_ids(data, function) {
+        if f != u32::MAX {
+            let a = data.attr(record, &format!("f{f}__{name}"));
+            if a != usize::MAX {
+                return a;
+            }
+        }
+    }
+    data.attr(record, name)
+}
+
+/// loft#2886 — the local name slot `a` of `record` holds a capture of in frame `function`, the
+/// inverse of [`capture_slot`]: a framed slot of this frame is its local's name, a framed slot
+/// of another frame and a name slot this frame has its own framed slot for name no local
+/// (`<name>#other`).
+fn frame_local_name(data: &Data, function: &Function, record: u32, a: usize) -> String {
+    let name = data.attr_name(record, a);
+    let ids = frame_ids(data, function);
+    if let Some((digits, local)) = name.strip_prefix('f').and_then(|r| r.split_once("__"))
+        && !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && data.def(record).label().starts_with("__closure_u_")
+    {
+        return if digits.parse::<u32>().is_ok_and(|f| ids.contains(&f)) {
+            local.to_string()
+        } else {
+            format!("{name}#other")
+        };
+    }
+    if capture_slot(data, function, record, &name) != a {
+        return format!("{name}#other");
+    }
+    name
 }
 
 /// loft#2131 — the capture whose OWNER slot attribute `a` of `record` is
@@ -1524,8 +1813,8 @@ pub(crate) fn has_owner_slot(data: &Data, function: &Function, v: u16) -> bool {
     (0..function.next_var()).any(|w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(rec, _)
-                if data.def(*rec).name.starts_with("__closure_")
-                    && data.attr(*rec, &own) != usize::MAX)
+                if data.def(*rec).label().starts_with("__closure_")
+                    && capture_slot(data, function, *rec, &own) != usize::MAX)
     })
 }
 
@@ -1546,7 +1835,7 @@ fn filled_capture(data: &Data, fill: Option<&Value>) -> Option<(u16, bool)> {
 }
 
 pub(super) fn is_record_local(function: &Function, w: u16) -> bool {
-    !function.is_argument(w) && function.name(w).starts_with("___clos_")
+    !function.is_argument(w) && function.label(w).starts_with("___clos_")
 }
 
 /// The `Set(c, …)` nodes that give a NULL local its store under `if OpRefIsNull(c) { … }`
@@ -1655,8 +1944,8 @@ fn adopting_record(data: &Data, function: &Function, c: u16) -> Option<u16> {
     (0..function.next_var()).find(|&w| {
         is_record_local(function, w)
             && matches!(function.tp(w).base(), Type::Reference(r, _)
-                if data.def(*r).name.starts_with("__closure_")
-                    && (0..data.attributes(*r)).any(|a| capture_name(data, *r, a) == name))
+                if data.def(*r).label().starts_with("__closure_")
+                    && (0..data.attributes(*r)).any(|a| capture_name(data, function, *r, a) == name))
     })
 }
 

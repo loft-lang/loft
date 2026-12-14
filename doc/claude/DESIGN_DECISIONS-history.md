@@ -5418,3 +5418,115 @@ the plan is finished, not parked; the table stays where the compiler cannot prov
 and no other structure is built in its place.  The crossing pass (P5) found loft#2840, a closure
 over the walked vector whose move no map saw.  The path and the measurements:
 [plans/241-walks-at-compile-time/finishing.md](plans/241-walks-at-compile-time/finishing.md).
+
+
+## C196 — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
+
+The question (@PLN239, "owed outside the phases"): RUNTIME_LIFETIME.md allows a run-time
+release only for a circumstance outside the program, and the fault-path unwind tables are not
+one.  Three mechanisms clean up after a fault's jump: the C test runner's store sweep, the lazy
+driver window's store sweep (C and interpreter), and the per-call text hold table
+(`LOFT_HALT_RELEASE`).  Measured 2026-12-10 on the emitted C of probe programs, each mechanism
+cut out in a copy:
+- driver sweep cut: 1000 contained faults left 1000 `Big` stores, 1 004 000 words, at exit;
+- hold table cut: LeakSanitizer reported 2000 texts (96 000 bytes) over the same 1000 faults;
+- test sweep cut: a test expected to fail left `Big×1`, reported after a passing suite;
+- a driver that inserts a row holding a vector and a text and then faults keeps the row:
+  `30400 1` on both backends with strict stores, the hand-computed value;
+- the hold table costs every call in a unit that binds a lazy collection: 0.35 s against
+  0.39 s on a 36-million-call recursion, five runs each, no overlap.
+
+Alternatives weighed: release nothing (leaks, measured above); a compiler-placed exit in every
+frame (the cleanup block @C80 refuses, and a cost on the plain path); a process per test (no
+`fork` on Windows or wasm, and no help for a driver fault inside a running program); the
+release at the abandoned call's end, recorded as teardown.  Ruled 2026-12-10 (owner): the last,
+for the two store sweeps; the hold table's per-call cost stays @PLN239 P8's.
+
+## C194 — A name that views a place is not assigned; only `&` writes its place
+
+The first form of the decision (@PLN236 P4-R1, 2026-12): a whole write to a loop variable, a
+pattern capture or a by-value parameter gave the name a record of its own and left the place,
+whatever the value — built apart by `Parser::rebind_loop_var_apart` (switches
+`LOFT_NO_LOOP_REBIND_APART`, `LOFT_NO_LOOP_REBIND_ABSENT`), and a loop variable's last write that
+nothing read was told (`dead-assignment`, `Variables::report_unread_loop_write`).  Before it, an
+update with constant fields wrote the element or the matched subject and left a parameter
+reading null, while every other value rebound.  The value-or-place build (@PLN236 VP-R1)
+replaced the rebind with the refusal, the parameter in step 3 and the loop variable and the
+capture in step 4 (2026-12-12): a rebind that silently left the place was the same question to
+the reader as a write that silently reached it.  Its guards — `I-Item/a-whole-write-to-a-loop-variable-nothing-reads-is-told`,
+`…/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own`,
+`…/a-loop-variable-rebound-to-a-value-that-may-be-absent-gets-a-record-of-its-own-or-null`,
+`…/a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record` — went with it; the
+plain-name cell moved to `B-Copy`, its names bound from each binder.
+
+## C188 — A plain parameter handed to a callee that writes it whole is rebound at the hand-off
+
+**Decision** (until 2026-12-13, when `(B-Ref-Source)` refused the hand-off and the copy was
+removed). A plain (not `&`) heap parameter handed to a `&` parameter that the callee writes
+whole keeps `(F-ParamRebind)`: the write is the forwarder's own, and the caller two frames up
+keeps its value.  The forwarder copies the parameter into a local of its own at the statement
+of its body that holds the first such hand-off, every later use names that local, and the local
+is released as any local is — no witness, nothing told apart at run time.  That is the answer
+only where nothing can tell the copy from the caller's record, so the compiler refuses at the
+call:
+- a hand-off to a callee whose whole write is not first on every path through it (a write
+  through the parameter before it, or the write on some paths only), or that hands the
+  parameter on to a function value, whose body decides which write comes first (loft#2839);
+- after the copy point, on a path where no hand-off ran yet, a write through the parameter (an
+  operator that writes it, or a callee that writes the parameter it lands in), or a read of it
+  after a call that writes a record another name could share.
+Each refusal names the two cures: declare the parameter `&`, or hand the callee a copy.
+**Why.** @C185 writes a whole write INTO the record the link names, and a plain heap parameter
+names its caller's record (`(F-ParamHeap)`), so the forwarder's rebind reached the caller two
+frames up, in silence (loft#2702, loft#1291).  The callee cannot tell a parameter's place from
+any other; the forwarder can, and a copy before the hand-off is the rebind `(F-ParamRebind)`
+describes.  Placing the copy at a point fixed at compile time keeps the release static (no
+run-time lifetime mechanism, [RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md)); a path that skips
+the hand-off would then work on the copy where the rules say the caller's record, which is why
+those uses are refused rather than answered.
+
+**Revisit when.** A program needs a plain parameter used through a path that skips its hand-off
+— the refusal names both cures.
+**Holds at:** `@C188` — `src/scopes/param_handoff.rs` (`plan`, the copy point and the uses after
+it; `copy_at`, the copy; `handoff_refusals`, the refusal, reached from
+`src/scopes/reshape_refusals.rs`); `(F-ParamRebind)` in [formal/calls.md](formal/calls.md);
+switch `LOFT_NO_PARAM_HANDOFF_COPY=1`; guards: the `loft-suite` cells
+`calls/F-ParamRebind/a-plain-parameter-handed-to-a-callee-that-writes-it-whole-*` (the copy and
+its two callee-side refusals), `calls/F-ParamRebind/a-plain-parameter-used-on-a-path-that-skips-its-hand-off-*`
+(the two forwarder-side refusals), `calls/F-ParamRebind/2839-a-plain-parameter-handed-on-to-a-function-value-is-refused.loft`,
+`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
+and `records_flag_an_unreleased_handoff_copy` (`tests/ownership_oracle.rs`).
+**Catalogue:** narrows `(F-ParamRebind)` · C18 step 4 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C200 — The exit code names the phase that stopped the run; several outcomes give the most severe
+
+The question (owner, 2026-12-12): should loft's exit codes say which error stopped a run?
+Measured 2026-12-12 on b39c597468: a parse error, a type error, a failed `assert` and a failed
+`#test` all exited 1 on both backends; usage errors exited 2, a panic 101, a timeout 124.  The
+self-hosted gate's holdout list then held 185 programs whose two halves both read "exit 1"; 163
+of them were diagnostic cells, a refusal or a warning the self-host missed or worded apart.
+Alternatives weighed: one code per diagnostic (does not fit 8 bits, ambiguous for a run that
+reports several, freezes every diagnostic code a second time); keep exit 1 for everything (the
+text is the only channel, and every harness parses it); a small table by phase, the most severe
+outcome winning.  Ruled 2026-12-12 (owner): the table, implemented on purpose against the soft
+freeze ("we break the freeze daily right now, but on purpose we want to prevent future
+breakage") — moving a refusal from 1 to 3 is the one break, made once, so later callers can
+rely on the phases.
+
+## C202 — A shipped build carries no assertion; what it skips has no effect
+
+The question (owner, 2026-12-13): the coding standard was leaning toward requiring assertions
+(progress assertions and invariants on loops, @PLN244 step 3d), and the owner ruled that no
+mandated check may cost a shipped build anything — "production = we value safety and shipped =
+we value speed" — first for `#bound`, which already held, then for every assertion.
+Measured on 7df3172c4b before the change: under `--ship` an `assert`, a field's `assert` and
+`assert_eq` each still evaluated their condition and halted; `#bound` and the drop marks were
+the only checks a shipped build already left out.  The premise the removal rests on was probed
+first: the C for an index, a divide and a field read behind a proving assertion is the same
+checked call as without it, so an assertion's `N-Guard` facts move no check.
+Alternatives weighed: drop every assertion and warn (gating) one whose condition has an effect
+(the builds could answer apart, and the warning would fall on correct programs); keep the
+condition's evaluation always (a cost on every assertion); drop what has no effect and keep the
+evaluation of what has one (chosen: one answer, no cost where nothing is observable).
+

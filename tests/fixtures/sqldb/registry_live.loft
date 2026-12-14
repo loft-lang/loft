@@ -56,6 +56,7 @@ fn count_rows <D: SqlDb> (d: D) -> integer {
   return n;
 }
 
+#long "inherited"
 fn main() {
   if !sqlite_available() {
     println("SKIP registry_live — libsqlite3 is not installed here");

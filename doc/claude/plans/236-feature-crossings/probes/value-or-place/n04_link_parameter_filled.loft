@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md § Crossings the rules already settle).
+// A `&` parameter whose argument is absent, assigned: the caller's variable takes the record.
+// TODAY: 7
+struct Pos { x: integer }
+fn fill(p: &Pos?) { if p == null { p = Pos { x: 7 }; } }
+fn main() { n: Pos? = null; fill(n); println("{n.x}"); }

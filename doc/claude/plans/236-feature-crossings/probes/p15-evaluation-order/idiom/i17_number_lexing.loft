@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// (G-Lex-Num): a number before a dot is the number.
+// EXPECT: 2 1000 16 1000 2.5 2
+fn main() { t = ((1, 2), 3); println("{1.5.round()} {1e3} {0x10} {1_000} {5.0 / 2} {t.0.1}"); }

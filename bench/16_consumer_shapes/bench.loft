@@ -124,6 +124,7 @@ fn c_flow(tiles: const vector<integer>, w: integer, h: integer, salt: integer) -
   frontier += [start];
   head = 0;
   total = 0;
+  #decreases w * h - head
   while head < len(frontier) {
     cur = frontier[head]?;
     head += 1;
@@ -353,6 +354,7 @@ fn arg_n(dflt: integer) -> integer {
   an_args = arguments();
   an_n = dflt;
   an_i = 0;
+  #decreases len(an_args) - an_i
   while an_i < len(an_args) {
     if an_args[an_i]? == "--n" && an_i + 1 < len(an_args) {
       an_n = (an_args[an_i + 1]? as integer?)?;

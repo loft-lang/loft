@@ -443,11 +443,19 @@ impl Parser {
             return u32::MAX;
         }
         let mangled = crate::data::Data::mangle_method(nm, method);
+        // The key is spelled from the bare name, so either lookup can find the hook of another
+        // type of that name (a program's `Material` beside a library's): keep a candidate only
+        // when it takes THIS type (`Data::type_hook` is the same rule for the drop and copy hooks).
         let found = self.data.def_nr(&mangled);
-        if found != u32::MAX {
+        if found != u32::MAX && self.data.hook_takes(found, d_nr) {
             return found;
         }
-        self.data.source_nr(def.source, &mangled)
+        let own = self.data.source_nr(def.source, &mangled);
+        if own != u32::MAX && self.data.hook_takes(own, d_nr) {
+            own
+        } else {
+            u32::MAX
+        }
     }
 
     /// `@FR-I-Cursor` — the lexer is at `as iterator`: a literal before it is a receiver.
@@ -461,6 +469,101 @@ impl Parser {
         let it = matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(t) if t == "iterator");
         self.lexer.revert(link);
         it
+    }
+
+    /// `@FR-I-Cursor` — does the range END about to be parsed carry `as iterator<…>` at its own
+    /// level (`a.. as iterator<T>`, `a..b as iterator<T>`)?  `as` binds tighter than `..`, so
+    /// that cast is applied to the end bound alone, never to the range: the writer meant
+    /// `(a..b) as iterator<T>`, and the end it leaves behind is a cursor, which only produced
+    /// errors naming an operator.  Looked at, not consumed: the scan stops at the end's own
+    /// closing token at depth 0 (`{` `}` `)` `]` `;` `,`), and after a bounded number of
+    /// tokens.
+    pub(crate) fn range_end_casts_to_cursor(&mut self) -> bool {
+        // The cast is spelled `as iterator<…>`.  Where the rest of the line holds no
+        // `iterator` and a mark that ends the range (`{ ; , ) ] }`), nothing ahead can be
+        // that cast, and the scan's link — which records every token it reads — is not taken.
+        // A range whose end runs past its line is scanned.
+        let at = self.lexer.peek().position;
+        if let Some(line) = self.lexer.source_line(&at) {
+            let col = (at.pos as usize).saturating_sub(1);
+            let rest = line.char_indices().nth(col).map_or("", |(b, _)| &line[b..]);
+            if !rest.contains("iterator") && rest.contains(['{', ';', ',', ')', ']', '}']) {
+                return false;
+            }
+        }
+        let link = self.lexer.link();
+        let mut depth = 0u32;
+        let mut found = false;
+        for _ in 0..64 {
+            if depth == 0 && self.as_iterator_follows() {
+                found = true;
+                break;
+            }
+            if matches!(self.lexer.peek().has, crate::lexer::LexItem::None) {
+                break;
+            }
+            if ["(", "["].iter().any(|t| self.lexer.peek_token(t)) {
+                depth += 1;
+            } else if [")", "]"].iter().any(|t| self.lexer.peek_token(t)) {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            } else if depth == 0
+                && ["{", "}", ";", ","]
+                    .iter()
+                    .any(|t| self.lexer.peek_token(t))
+            {
+                break;
+            }
+            self.lexer.cont();
+        }
+        self.lexer.revert(link);
+        found
+    }
+
+    /// `@FR-Slice-Value` — is a text's subscript `rev(a..b)` (no user `rev` in scope)?  Consumes
+    /// the `rev( … )` when it is, so the subscript's `]` follows; leaves the lexer untouched
+    /// otherwise.
+    pub(crate) fn text_rev_subscript(&mut self) -> bool {
+        if self
+            .vars
+            .name_exists(crate::variables::VarName::written("rev"))
+            || !matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(t) if t == "rev")
+        {
+            return false;
+        }
+        let link = self.lexer.link();
+        self.lexer.has_identifier();
+        if !self.lexer.has_token("(") {
+            self.lexer.revert(link);
+            return false;
+        }
+        let mut from = Value::Null;
+        if !self.lexer.peek_token("..") {
+            self.expression(&mut from);
+        }
+        if !self.lexer.has_token("..") {
+            self.lexer.revert(link);
+            return false;
+        }
+        self.lexer.has_token("=");
+        if !self.lexer.peek_token(")") {
+            let mut till = Value::Null;
+            self.expression(&mut till);
+        }
+        self.lexer.token(")");
+        true
+    }
+
+    /// `@FR-I-Cursor` — the refusal [`Self::range_end_casts_to_cursor`] answers yes to.
+    pub(crate) fn refuse_range_end_cast(&mut self) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`as` binds tighter than `..`, so this casts the range's end alone — put the range in \
+             parentheses to make it a cursor: `(a..b) as iterator<T>`, `(a..) as iterator<T>`"
+        );
     }
 
     /// `@FR-I-Cursor` — whether `as iterator` follows after any enclosing `)`.
@@ -544,7 +647,7 @@ impl Parser {
         if self.data.def_type(*d_nr) != DefType::Struct {
             return u32::MAX;
         }
-        if self.type_method(*d_nr, "lit") == u32::MAX {
+        if self.type_method(*d_nr, crate::data::Data::LIT_KEY) == u32::MAX {
             return u32::MAX;
         }
         *d_nr

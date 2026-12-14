@@ -52,6 +52,7 @@ fn toks(n: integer) -> vector<Tok> {
 /// A counts n, B counts 100 per character of w.
 fn walk(cur: Cur) -> integer {
   s = 0;
+  #decreases cur.src.len() - cur.pos
   while cur.pos < cur.src.len() {
     match cur.src[cur.pos] { A { n } => s += n, B { w } => s += len(w) * 100 }
     cur.pos += 1;
@@ -63,6 +64,7 @@ fn c1(n: integer) -> integer {
   t = toks(n);
   cur = Cur { src: t, pos: 0 };
   s = 0;
+  #decreases cur.src.len() - cur.pos
   while cur.pos < cur.src.len() {
     match cur.src[cur.pos] { A { n } => s += n, B { w } => s += len(w) * 100 }
     cur.pos += 1;
@@ -81,6 +83,7 @@ fn c3(n: integer) -> integer {
   if n == 0 { return -1; }
   t = toks(n);
   cur = Cur { src: t, pos: 0 };
+  #decreases cur.src.len() - cur.pos
   while cur.pos < cur.src.len() {
     if cur.pos == 2 { return 1000 + len(cur.src) }
     cur.pos += 1;
@@ -109,6 +112,7 @@ fn c8(n: integer) -> text {
   cur = Cur { src: t, pos: 0 };
   out = "";
   guard = 0;
+  #decreases cur.src.len() - cur.pos
   while cur.pos < cur.src.len() {
     guard += 1;
     if guard > 100 { break }
@@ -137,6 +141,7 @@ fn c10(n: integer) -> integer {
   cur = Cur { src: t, pos: 0 };
   s = 0;
   guard = 0;
+  #decreases cur.src.len() - cur.pos
   while cur.pos < cur.src.len() {
     guard += 1;
     if guard > 100 { break }

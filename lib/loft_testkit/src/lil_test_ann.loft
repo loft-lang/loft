@@ -148,6 +148,7 @@ fn split_ws(s: text) -> vector<text> {
 fn parse_args_annotation(s: text, ann: Annotations) {
   tokens = split_ws(s);
   i = 0;
+  #decreases len(tokens) - i
   while i < len(tokens) {
     t = tokens[i]!;
     i += 1;
@@ -179,6 +180,7 @@ fn parse_args_annotation(s: text, ann: Annotations) {
       }
     } else {
       ann.user_args += [t];
+      #decreases len(tokens) - i
       while i < len(tokens) {
         ann.user_args += [tokens[i]!];
         i += 1;
@@ -330,6 +332,10 @@ pub fn parse_annotations(src: text) -> Annotations {
       in_header = false;
       pending.ignore = false;
       promote_pending(pending, ann);
+      continue;
+    }
+    // a `#test` mark (@FR-F-Test) belongs to the function below it, as the annotations above it do
+    if trimmed == "#test" {
       continue;
     }
     if !trimmed.starts_with("//") {

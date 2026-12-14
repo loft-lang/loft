@@ -168,6 +168,8 @@ fn de_body(b: ir::Bundle, tp: integer) -> text {
     } else {
       "    *loft_at(cx, s, r.rec, r.pos) = d[0];\n"
     },
+    // A byte that names no variant reads as null (`write_data`).
+    PtEnum { values } => "    *loft_at(cx, s, r.rec, r.pos) = d[0] <= {len(values)} ? d[0] : 0;\n",
     _ => "    *loft_at(cx, s, r.rec, r.pos) = d[0];\n",
   };
   out

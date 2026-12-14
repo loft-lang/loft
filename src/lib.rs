@@ -289,7 +289,9 @@ pub mod const_fn;
 pub mod copy_manifest;
 pub mod copy_view;
 pub mod crash_report;
+pub mod cs_census;
 pub mod ctor_literal;
+pub mod ctor_shape;
 pub mod data;
 pub mod data_ref;
 pub mod data_store;
@@ -300,6 +302,7 @@ pub mod discharge_into;
 pub mod effect_confined;
 pub mod empty_slot;
 pub mod enum_place;
+pub mod exit_code;
 pub mod exit_record;
 pub mod exit_vector;
 pub mod exp_pow;
@@ -331,6 +334,7 @@ pub mod ir_store;
 pub mod json;
 pub mod keys;
 pub mod leaf_inline;
+pub mod leaf_shape;
 pub mod lease;
 pub mod ledger;
 mod lexer;
@@ -484,6 +488,11 @@ pub mod web_bytes;
 // a `wasm32-wasip2` binary links its `[native] crate` statically and still
 // needs the store handle (loft#967).
 pub use extensions::native_call;
+/// The nearest existing sibling of a mistyped `.loft` path, which the CLI names when the
+/// program file it was given is not there (@C200).
+pub use lexer::suggest_sibling_file;
+/// C23-R7 — whose a variable name is, for code that looks a variable up by name.
+pub use variables::{NameKind, VarName};
 pub mod compiled_stdlib;
 pub mod develop;
 #[cfg(any(test, feature = "fuzzing"))]
@@ -493,6 +502,7 @@ pub mod fuzz_oracle;
 #[cfg(feature = "registry")]
 pub mod install;
 pub mod integrity;
+pub mod headers;
 pub mod interp;
 pub mod introspect;
 pub mod layout_schema;
@@ -535,6 +545,7 @@ pub mod store_guard;
 pub mod timeout;
 pub mod triggers;
 pub mod verify_self;
+pub mod vp_census;
 pub mod walks;
 
 pub mod doc_catalogue;

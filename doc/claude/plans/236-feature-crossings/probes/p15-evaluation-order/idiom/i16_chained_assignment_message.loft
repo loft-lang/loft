@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P15 probe — expressions and evaluation order (p15-evaluation-order.md).
+// `x = y = 5` is refused; the message names a token and not the reason.
+// TODAY: error: Expect token ;
+fn main() { x = 0; y = 0; x = y = 5; println("{x} {y}"); }

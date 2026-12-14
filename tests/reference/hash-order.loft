@@ -6,6 +6,7 @@
 struct Entry { name: text, count: integer }
 struct Bag   { data: hash<Entry[name]> }
 
+#test
 fn test_a_hash_walk_is_in_ascending_key_order() {
   seen = "";
   b = Bag { data: [

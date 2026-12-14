@@ -11,6 +11,7 @@
 
 use web;
 
+#test
 fn test_byte_at_ascii() {
   s = "ABC";
   assert(web::byte_at(0, s) == 0x41, "byte 0 = 0x41 'A'");
@@ -18,6 +19,7 @@ fn test_byte_at_ascii() {
   assert(web::byte_at(2, s) == 0x43, "byte 2 = 0x43 'C'");
 }
 
+#test
 fn test_byte_at_after_pack() {
   // Real-world shape: pack_u8 + pack_u16_le, then byte_at to verify.
   web::pack_reset();
@@ -30,6 +32,7 @@ fn test_byte_at_after_pack() {
   assert(web::byte_at(2, buf) == 0x12, "packed byte 2 = 0x12 (LE high)");
 }
 
+#test
 fn test_byte_at_empty() {
   // Out-of-range on empty text: returns the OOB sentinel (currently
   // observed as u32::MAX / 4294967295).  Valid bytes are 0..=255 so
@@ -40,6 +43,7 @@ fn test_byte_at_empty() {
   assert(v5 < 0 || v5 > 255, "byte 5 of empty must be OOB sentinel, got {v5 ?? -1}");
 }
 
+#test
 fn test_byte_at_out_of_range() {
   s = "Hi";
   v2 = web::byte_at(2, s);
@@ -48,6 +52,7 @@ fn test_byte_at_out_of_range() {
   assert(v100 < 0 || v100 > 255, "byte 100 past len must be OOB sentinel, got {v100 ?? -1}");
 }
 
+#test
 fn test_byte_at_extremes() {
   // Bytes at the 0x00 and 0xFF boundary.
   web::pack_reset();

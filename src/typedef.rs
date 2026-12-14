@@ -424,7 +424,7 @@ pub fn actual_types_deferred(
 /// finds no borrowed attribute and changes nothing).
 pub fn sync_capture_ownership(data: &Data, database: &mut Stores) {
     for d in 0..data.definitions() {
-        if !data.def(d).name.starts_with("__closure_") {
+        if !data.def(d).label().starts_with("__closure_") {
             continue;
         }
         let known = data.def(d).known_type();

@@ -259,6 +259,14 @@ impl Scopes<'_> {
         // it standing, `--native` nulls `store_nr`), so a guard placed after it would decline on
         // one and double-free on the other.
         let mut guarded: Vec<Value> = Vec::new();
+        // A keyed walk's snapshot (`_hash_scratch_N`, `@FR-I-Snapshot`) lives in the store of
+        // the collection it walks when the two share one, and its release reads that store
+        // (`@FR-H-Read`: only a live one), so it goes before every release of the sweep.  The
+        // scope registers a walked `__lift_N` after its snapshot, so in registration order a
+        // `return` out of the walk, or a format walk, freed the collection first.
+        // `LOFT_NO_SCRATCH_FIRST=1` keeps the registration order.
+        let mut scratches: Vec<Value> = Vec::new();
+        let scratch_first = !crate::env_once!(std::env::var_os("LOFT_NO_SCRATCH_FIRST").is_some());
         // The owners whose drop a conditional release below already carries — one hook per
         // store, on the FIRST release of it (a view and its backing free one store).
         let mut guarded_hooks: std::collections::HashSet<u16> =
@@ -324,7 +332,10 @@ impl Scopes<'_> {
             let gated_record = crate::keys::plain_rebind_keep()
                 && self.closure_keep.plain_rebound
                 && self.closure_keep.records.contains(&v);
-            if v == ret_var || (suppress_source(function, v) && !gated_record) {
+            if v == ret_var
+                || (suppress_source(function, v) && !gated_record)
+                || self.moved_join_vars.contains(&v)
+            {
                 continue;
             }
             // `@FR-L-CapKeep` — a closure record another live fn-ref still names is that
@@ -388,7 +399,7 @@ impl Scopes<'_> {
                 }
                 let hook = self.scope_end_drop(function, backing, data);
                 if matches!(function.tp(backing).base(), Type::Vector(_, _))
-                    || function.name(backing).starts_with("__vdb_")
+                    || function.label(backing).starts_with("__vdb_")
                 {
                     // Emptied even where a hand-off stopped the hook: the copy that took the
                     // release holds the elements now, and a re-mint of this backing on the next
@@ -449,7 +460,11 @@ impl Scopes<'_> {
             // the var on the complete/break paths, so the two never double-free.
             // (expose-iteration-scratch.md Open question A.)
             if function.name(v).contains("hash_scratch") {
-                ls.push(call("OpFreeScratch", v, data));
+                if scratch_first {
+                    scratches.push(call("OpFreeScratch", v, data));
+                } else {
+                    ls.push(call("OpFreeScratch", v, data));
+                }
                 continue;
             }
             // T1.3: tuple scope exit — free owned elements in reverse index order.  A tuple
@@ -514,7 +529,7 @@ impl Scopes<'_> {
                     deps.entries().any(|e| match e {
                         crate::data::DepEntry::Attr(a) => {
                             (a as usize) < def.attributes.len()
-                                && function.var(&def.attributes[a as usize].name) == v
+                                && function.var(def.attributes[a as usize].var_name()) == v
                         }
                         crate::data::DepEntry::CalleeFrame(w) => w == v,
                     })
@@ -610,7 +625,7 @@ impl Scopes<'_> {
                     && crate::bind_lowering::keyed_null_mints(function, v)
                     && !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_WORK_REF_OWNS").is_some());
                 let is_work_ref = {
-                    let n = function.name(v);
+                    let n = function.label(v);
                     (n.starts_with("__ref_") || n.starts_with("__rref_"))
                         && (dep.is_empty()
                             || dep.contains(&v)
@@ -906,7 +921,23 @@ impl Scopes<'_> {
                                     || self.late_owners.contains(w)
                                     || self.lift_join_witness.contains_key(w))
                         });
-                    if let Some(&jw) = self.lift_join_witness.get(&v) {
+                    if let Some(hand) = super::capture_builds::exit_handover(
+                        data,
+                        self.database,
+                        function,
+                        &self.capture_build_backing,
+                        v,
+                    ) {
+                        // loft#2889, `@FR-L-CapOwn` — the store goes to the record the field
+                        // holds on the way out, which releases it once.
+                        ls.push(hand);
+                    } else if let Some(&jw) = self.lift_join_witness.get(&v)
+                        && self.lift_frees_nothing(v, jw, function)
+                    {
+                        // @PLN239 P3 S5 — every leaf of the lift's value IS a store one of the
+                        // guards below names, so each guard declines on every run: neither the
+                        // hook nor the free can fire.  `LOFT_NO_LIFT_LEAF_GUARDS=1` emits them.
+                    } else if let Some(&jw) = self.lift_join_witness.get(&v) {
                         // loft#1257 — free the lifted collection return only where it is NOT
                         // the caller's own store.  A `Join` is owned on one arm and a borrow
                         // on the other and they are the SAME call, so nothing static separates
@@ -1341,7 +1372,7 @@ impl Scopes<'_> {
                 let local_records: Vec<u16> = carried
                     .iter()
                     .copied()
-                    .filter(|&r| r < function.count() && function.name(r).starts_with("___clos_"))
+                    .filter(|&r| r < function.count() && function.label(r).starts_with("___clos_"))
                     .collect();
                 let arm_released = !local_records.is_empty()
                     && local_records
@@ -1368,9 +1399,9 @@ impl Scopes<'_> {
                     // over runs the hooks as well as freeing the store.  Which lambda it holds
                     // is a run-time fact, so the cascade is dispatched on its `d_nr`
                     // (loft#1609).  A local record releases through itself and needs no op.
-                    let local_record = carried
-                        .iter()
-                        .any(|&r| r < function.count() && function.name(r).starts_with("___clos_"));
+                    let local_record = carried.iter().any(|&r| {
+                        r < function.count() && function.label(r).starts_with("___clos_")
+                    });
                     // `@FR-L-CapKeep` — in a frame whose names are compared by store, the
                     // fn-ref stands down where a record or another live name holds the same
                     // store, and is otherwise the record's LAST name: its release is the whole
@@ -1457,12 +1488,11 @@ impl Scopes<'_> {
         if to_scope == 1 {
             let free_distinct = data.def_nr("OpFreeRefIfDistinct");
             for (param, orig) in function.rebind_params() {
-                // A rebound parameter this exit HANDS OUT is not released here: the caller
-                // takes it (`(F-ParamRebind)`).  Its call site already decides per run — it
+                // A rebound buffer parameter this exit HANDS OUT is not released here: the
+                // caller takes it (`@FR-O-Buffer`).  Its call site already decides per run — it
                 // copies a fresh store with `COPY_FREE_SOURCE` and protects its own argument
-                // — so a release here freed the store the return was about to read
-                // (`fn f(p: S) -> S { p = S { x: 5 }; p }`: a use-after-free on
-                // `--interpret`, a panic on `--native`, loft#1871).
+                // — so a release here would free the store the return is about to read
+                // (loft#1871).
                 if param == ret_var || return_sources.contains(&param) {
                     continue;
                 }
@@ -1507,14 +1537,18 @@ impl Scopes<'_> {
             data,
             &self.closure_keep.classes,
         );
-        let sets = self
+        let found = self
             .captured_fnref_sets
-            .get_or_insert_with(|| captured_fnref_sets(data, self.d_nr));
-        captured_record_stand_down(&mut ls, function, data, self.d_nr, sets);
+            .get_or_insert_with(|| captured_fnref_sets(data, function, self.d_nr));
+        captured_record_stand_down(&mut ls, function, data, self.d_nr, found);
         captured_view_stand_down(&mut guarded, function, data);
         if !guarded.is_empty() {
             guarded.append(&mut ls);
             ls = guarded;
+        }
+        if !scratches.is_empty() {
+            scratches.append(&mut ls);
+            ls = scratches;
         }
         self.pair_literal_buffers(&mut ls, data, function, return_sources);
         ls.extend(pass_records.into_iter().map(|r| v_set(r, Value::Null)));
@@ -1732,7 +1766,7 @@ fn fnref_stand_down(
             .filter(|&r| {
                 r != *v
                     && r < function.count()
-                    && function.name(r).starts_with("___clos_")
+                    && function.label(r).starts_with("___clos_")
                     && find(ls, free, r).is_some()
             })
             .collect();
@@ -1807,10 +1841,17 @@ fn fnref_stand_down(
 /// `R`'s release pair whenever `R` is live (the cascade's own test) and its slot names `r`'s
 /// store — so `r`'s free does nothing.  `LOFT_NO_CAPTURED_RECORD_STAND_DOWN=1` restores the
 /// double release.
-/// Every `OpSetDbRef(R, off, OpFnRefClosure(h, …))` of `d_nr`'s body, in walk order, as
-/// `(R, off, h)`: the syntactic half of [`captured_record_stand_down`]'s search, a function of
-/// the body alone.
-fn captured_fnref_sets(data: &Data, d_nr: u32) -> Vec<(u16, i32, u16)> {
+/// The syntactic half of [`captured_record_stand_down`]'s search, a function of the body (and
+/// of which locals are function-typed) alone, so one scan finds it once.
+pub(super) struct CapturedFnRefs {
+    /// Every `OpSetDbRef(R, off, OpFnRefClosure(h, …))`, in walk order, as `(R, off, h)`.
+    sets: Vec<(u16, i32, u16)>,
+    /// Per function-typed local, every record a fn-ref bound to it was built over — empty
+    /// when there are no `sets` or the rebound clause is switched off.
+    fn_records: super::HashMap<u16, Vec<u16>>,
+}
+
+fn captured_fnref_sets(data: &Data, function: &Function, d_nr: u32) -> CapturedFnRefs {
     let set_dbref = data.def_nr("OpSetDbRef");
     let fn_closure = data.def_nr("OpFnRefClosure");
     let mut sets = Vec::new();
@@ -1825,7 +1866,29 @@ fn captured_fnref_sets(data: &Data, d_nr: u32) -> Vec<(u16, i32, u16)> {
             sets.push((*big, *off, *h));
         }
     });
-    sets
+    let rebound_fix = !crate::env_once!(crate::keys::env_set(
+        "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
+    ));
+    let mut fn_records: super::HashMap<u16, Vec<u16>> = super::HashMap::default();
+    if rebound_fix && !sets.is_empty() {
+        data.def(d_nr).code.walk(&mut |n| {
+            if let Value::Set(f, rhs) = n.unspan()
+                && matches!(function.tp(*f).base(), Type::Function(..))
+            {
+                rhs.walk(&mut |m| {
+                    if let Value::FnRef(_, r, _) = m.unspan()
+                        && *r != u16::MAX
+                    {
+                        let list = fn_records.entry(*f).or_default();
+                        if !list.contains(r) {
+                            list.push(*r);
+                        }
+                    }
+                });
+            }
+        });
+    }
+    CapturedFnRefs { sets, fn_records }
 }
 
 #[expect(
@@ -1837,39 +1900,24 @@ fn captured_record_stand_down(
     function: &Function,
     data: &Data,
     d_nr: u32,
-    sets: &[(u16, i32, u16)],
+    found: &CapturedFnRefs,
 ) {
     if crate::env_once!(std::env::var_os("LOFT_NO_CAPTURED_RECORD_STAND_DOWN").is_some()) {
+        return;
+    }
+    let free = data.def_nr("OpFreeRef");
+    let distinct = data.def_nr("OpDistinctStore");
+    let (sets, all_fn_records) = (&found.sets, &found.fn_records);
+    if sets.is_empty() {
         return;
     }
     let rebound_fix = !crate::env_once!(crate::keys::env_set(
         "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
     ));
-    let free = data.def_nr("OpFreeRef");
-    let distinct = data.def_nr("OpDistinctStore");
-    let mut all_fn_records: super::HashMap<u16, Vec<u16>> = super::HashMap::default();
-    if rebound_fix && !sets.is_empty() {
-        data.def(d_nr).code.walk(&mut |n| {
-            if let Value::Set(f, rhs) = n.unspan()
-                && matches!(function.tp(*f).base(), Type::Function(..))
-            {
-                rhs.walk(&mut |m| {
-                    if let Value::FnRef(_, r, _) = m.unspan()
-                        && *r != u16::MAX
-                    {
-                        let list = all_fn_records.entry(*f).or_default();
-                        if !list.contains(r) {
-                            list.push(*r);
-                        }
-                    }
-                });
-            }
-        });
-    }
     // (capturing record R, slot offset, the record r the captured fn-ref was built over).
     let mut adopted: Vec<(u16, i32, u16)> = Vec::new();
     for &(big, off, h) in sets {
-        if !function.name(big).starts_with("___clos_") {
+        if !function.label(big).starts_with("___clos_") {
             continue;
         }
         let extra = all_fn_records.get(&h).map_or(&[][..], Vec::as_slice);
@@ -1881,7 +1929,7 @@ fn captured_record_stand_down(
         {
             if r != big
                 && r < function.count()
-                && function.name(r).starts_with("___clos_")
+                && function.label(r).starts_with("___clos_")
                 && !adopted.contains(&(big, off, r))
             {
                 adopted.push((big, off, r));
@@ -1905,12 +1953,15 @@ fn captured_record_stand_down(
     };
     let fklink_stmt = |st: &Value| {
         matches!(st.unspan(), Value::Set(v, _)
-            if *v < function.count() && function.name(*v).starts_with("__fklink_"))
+            if *v < function.count() && function.label(*v).starts_with("__fklink_"))
     };
     // A record confined to one loop pass BORROWS what it captured (`@FR-L-CapOwn`): its cascade
-    // releases nothing, so nothing is handed to it.
-    let confined = super::closure_keep::pass_confined_records(data, function, &data.def(d_nr).code);
+    // releases nothing, so nothing is handed to it.  Walked only when a candidate asks.
+    let confined = std::cell::OnceCell::new();
     let big_cascades = |big: u16, ls: &[Value]| -> bool {
+        let confined = confined.get_or_init(|| {
+            super::closure_keep::pass_confined_records(data, function, &data.def(d_nr).code)
+        });
         if matches!(function.tp(big).base(), Type::Reference(rec, _) if confined.contains(rec)) {
             return false;
         }
@@ -1930,7 +1981,7 @@ fn captured_record_stand_down(
     let mut holder_handovers: Vec<(u16, i32, u16)> = Vec::new();
     if rebound_fix {
         for &(big, off, h) in sets {
-            if function.name(big).starts_with("___clos_")
+            if function.label(big).starts_with("___clos_")
                 && h < function.count()
                 && matches!(function.tp(h).base(), Type::Function(..))
                 && plain_free(ls, h).is_some()
@@ -2129,4 +2180,41 @@ fn work_ref_view_frees() -> bool {
 /// the re-free the store records must then report.
 fn rebound_adopter_disarm_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_ADOPTER_DISARM").is_some())
+}
+
+impl Scopes<'_> {
+    /// Is every leaf of lift `v`'s value a store its join free is guarded against — the join
+    /// witness `jw`, a view temporary, an extra witness (each a variable nothing rebinds
+    /// between the lift's bind and its end, `lift_set`'s `lift_store_leaves`)?  Then the
+    /// guards decline on every run and the free emits nothing.  Fallback: an unknown leaf
+    /// keeps the guards; so does a build whose hook runs unguarded.
+    fn lift_frees_nothing(&self, v: u16, jw: u16, function: &Function) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_NO_LIFT_LEAF_GUARDS").is_some())
+            || crate::env_once!(std::env::var_os("LOFT_NO_LIFT_WITNESS_HOOK_GUARD").is_some())
+        {
+            return false;
+        }
+        let Some(Some(leaves)) = self.lift_store_leaves.get(&v) else {
+            return false;
+        };
+        let mut guards: Vec<u16> = vec![jw];
+        if crate::keys::view_temp_scope_end_guard() {
+            guards.extend(
+                self.view_temps
+                    .get(&v)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|&t| t != v && t != jw && !function.is_skip_free(t)),
+            );
+        }
+        guards.extend(
+            self.lift_extra_witnesses
+                .get(&v)
+                .into_iter()
+                .flatten()
+                .copied(),
+        );
+        !leaves.is_empty() && leaves.iter().all(|l| guards.contains(l))
+    }
 }

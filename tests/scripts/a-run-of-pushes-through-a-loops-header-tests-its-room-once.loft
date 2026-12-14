@@ -25,6 +25,7 @@
 // it.  Segment s = [s, s, s, s] on both stacks; a split of s > 1 pushes s - 1 twice (xs) and
 // 10 * (s - 1) twice (ys).  Starting from 3: pops 3, 2, 1, 1, 2, 1, 1 — seven pops, lines at the
 // four 1s, the stacks empty at the end; the x pops sum 3 + 2 + 1 + 1 + 2 + 1 + 1 = 11.
+#test
 fn test_a_stack_cut_back_and_refilled() {
   xs: vector<integer> = [3, 3, 3, 3];
   ys: vector<integer> = [30, 30, 30, 30];
@@ -59,6 +60,7 @@ fn test_a_stack_cut_back_and_refilled() {
 // h2: three pushes per step from empty, 50 steps — the vector passes several capacities, so
 // some runs find no room.  Length 150; element 3i + j is i * 10 + j: sum
 // 30 * (0 + … + 49) + 50 * (0 + 1 + 2) = 36750 + 150 = 36900; v[149] = 492.
+#test
 fn test_runs_that_outgrow_their_room() {
   v: vector<integer> = [];
   for i in 0..50 {
@@ -74,6 +76,7 @@ fn test_runs_that_outgrow_their_room() {
 // pushes per step, 20 steps: 40 each.  Floats i + 0.5 and i + 0.25: sum 2 * 190 + 20 * 0.75 =
 // 395.0.  Singles i and 2i: 190 + 380 = 570.  Bytes i % 7 and 6 - i % 7: sum 20 * 6 = 120.
 // Booleans i % 2 == 0 and true: 10 + 20 = 30 true.
+#test
 fn test_every_width() {
   f: vector<float> = [];
   g: vector<single> = [];
@@ -101,6 +104,7 @@ fn test_every_width() {
 
 // h4: two vectors filled in turn, a run each per step, 30 steps: a gets [i, -i], c gets
 // [i, i, i].  len(a) 60 with sum 0; len(c) 90 with sum 3 * 435 = 1305.
+#test
 fn test_two_vectors_in_turn() {
   a: vector<integer> = [];
   c: vector<integer> = [];
@@ -120,6 +124,7 @@ fn test_two_vectors_in_turn() {
 // h5: values that read the vector's own length — the clause must decline.  Each push sees the
 // length the previous one left: from [7], step one pushes 1 then 2, step two 3 then 4: [7, 1, 2,
 // 3, 4].
+#test
 fn test_values_read_the_vector() {
   v: vector<integer> = [7];
   for _ in 0..2 {
@@ -134,6 +139,7 @@ fn test_values_read_the_vector() {
 // window of its own — the inner runs are the window's, and each length read between them is
 // current.  Per outer step h: [h, -h] then six [h, t, 1]: 20 elements, so len 400 and seen
 // 20 * (1 + … + 20) = 4200; sum 0 + 6 * 190 + 20 * 15 + 120 = 1560.
+#test
 fn test_an_inner_loops_window_keeps_its_runs() {
   v: vector<integer> = [];
   seen = 0;

@@ -28,6 +28,7 @@ fn extend(s: &text) -> integer {
 }
 
 // t1: the index reads "abc"[0] = 'a'; t holds "zzz" after.
+#test
 fn test_an_index_beside_a_callee_that_replaces_it() {
   t = "abc";
   c = t[overwrite(t)];
@@ -36,6 +37,7 @@ fn test_an_index_beside_a_callee_that_replaces_it() {
 }
 
 // t2: the comparison reads "abc" == "abc"; t holds "zzz" after.
+#test
 fn test_a_comparison_beside_a_callee_that_replaces_it() {
   t = "abc";
   same = t == (if overwrite(t) == 0 { "abc" } else { "" });
@@ -44,6 +46,7 @@ fn test_a_comparison_beside_a_callee_that_replaces_it() {
 }
 
 // t3: the index reads "abc"[1] = 'b'; t holds "abcq" after.
+#test
 fn test_an_index_beside_a_callee_that_extends_it() {
   t = "abc";
   c = t[extend(t)];
@@ -52,6 +55,7 @@ fn test_an_index_beside_a_callee_that_extends_it() {
 }
 
 // t4: a later operand that only reads t: "abc"[size - 1] = 'c'.
+#test
 fn test_a_later_operand_that_only_reads() {
   t = "abc";
   c = t[size(t) - 1];
@@ -63,6 +67,7 @@ fn add_twice(s: &text) {
   s += "q";
 }
 
+#test
 fn test_a_destination_is_not_copied() {
   t = "ab";
   add_twice(t);

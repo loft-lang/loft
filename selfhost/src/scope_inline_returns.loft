@@ -353,7 +353,7 @@ fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Def
     }
     ok = false;
     if own::returns_borrowed_view(target) {
-      ok = instance_copies && has_attr(target, "__retbuf");
+      ok = instance_copies && binds::hidden_return_buffer_attr(target) != null;
     } else if monomorph_return_is_fresh(target, null_ref, t) {
       ok = true;
     } else if binds::split_key_kind(target.name) == KEY_INSTANCE && depth < DELEGATION_DEPTH {
@@ -411,7 +411,7 @@ pub fn callref_capture_blocks(s: scope_scan::Scopes, b: ir::Bundle, call: ir::No
   def = b.data.definitions[callee!]!;
   closure_attr = MAX;
   for a in def.attributes {
-    if a.name == "__closure" {
+    if own::attr_label(a) == "__closure" {
       closure_attr = a#index;
       break;
     }
@@ -689,8 +689,8 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
           jops = block[0].operators;
           if len(jops) > 0 {
             lw = match scope_fn::unspan(jops[len(jops) - 1]!) { NdVar { n } => n, _ => -1 };
-            is_lit_buf = (block[0].name == "Object" || block[0].name == "EnumUnitLit") && lw >= 0 && lw < scope_fn::count(f) && scope_fn::is_compiler_generated(f, lw) && scope_fn::name(f, lw).starts_with("__ref_") && !scope_fn::is_skip_free(f, lw);
-            if lw >= 0 && (block[0].name == "join-arm-owner" || (lw < scope_fn::count(f) && (binds::owns_literal_backing_store(scope_fn::name(f, lw)) || is_lit_buf))) {
+            is_lit_buf = (block[0].name == "Object" || block[0].name == "EnumUnitLit") && lw >= 0 && lw < scope_fn::count(f) && scope_fn::is_compiler_generated(f, lw) && scope_fn::fn_label(f, lw).starts_with("__ref_") && !scope_fn::is_skip_free(f, lw);
+            if lw >= 0 && (block[0].name == "join-arm-owner" || (lw < scope_fn::count(f) && (binds::owns_literal_backing_store(scope_fn::fn_label(f, lw)) || is_lit_buf))) {
               w = lw;
             }
           }
@@ -750,6 +750,7 @@ pub fn ncc_fallback_holders(ops: vector<ir::Node>) -> vector<integer> {
 // ── the decision ──
 
 // port: inline_returns.rs fn inline_struct_return — the lifted temp's type, null for `None`.
+#long "inherited"
 pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
   place_ret = match scope_fn::unspan(val) {
     NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref,
@@ -843,6 +844,25 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       _ => {}
     }
   }
+  // `@FR-H-Free` — a plain value block whose TAIL is such a call (`vif({ mk(k) }, …)`): the
+  // callee's fresh record is the block's value, read inline, and owned by nothing.  Lifted
+  // whole, it is the bound spelling `x = { … }; vif(x, …)`, whose local the scope frees.  Only a
+  // call or another plain block is asked.  `LOFT_NO_BLOCK_TAIL_LIFT=1` leaves it inline.
+  if u is NdBlock && bname != "ncc" && bname != "ncr" && bname != "Object" && len(scope_fn::depend(bres)) == 0
+    && len(bops) > 0 && !env_set("LOFT_NO_BLOCK_TAIL_LIFT") {
+    last = bops[len(bops) - 1]!;
+    tail_asked = match scope_fn::unspan(last) {
+      NdCall => true,
+      NdBlock { block: inner } => inner[0].name != "ncc" && inner[0].name != "ncr" && inner[0].name != "Object",
+      _ => false
+    };
+    if tail_asked {
+      tail_tp = inline_struct_return(s, b, last, outer_call, f);
+      if tail_tp != null {
+        return tail_tp;
+      }
+    }
+  }
   // A `!` discharge of a loft call's record answer (`{#ncr _ncr_N = f(…); <check>; _ncr_N }`).
   if bname == "ncr" && is_record_type(bpeel) && len(scope_fn::depend(bpeel)) == 0 && len(bops) > 0 && !env_set("LOFT_NO_NCR_LIFT") {
     borrowing_call = match scope_fn::unspan(bops[0]!) {
@@ -900,7 +920,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   } else if def.name.starts_with("n_") || kind == KEY_FREE_OVERLOAD || kind == KEY_METHOD || monomorph_returns_a_borrow {
     lift_owned_return = true;
   } else if def.name.starts_with("t_") || is_inst {
-    if has_attr(def, "__retbuf") || monomorph_return_is_fresh(def, s.ops.null_ref_sentinel, fn_nr) || delegated_return_is_fresh_at(s, b, def, 0) {
+    if binds::hidden_return_buffer_attr(def) != null || monomorph_return_is_fresh(def, s.ops.null_ref_sentinel, fn_nr) || delegated_return_is_fresh_at(s, b, def, 0) {
       lift_owned_return = true;
     } else if !opt && own::heap_def_nr(returned) != null {
       scope_scan::oracle_guard(s, val);
@@ -908,6 +928,8 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     }
   }
   has_body = binds::has_code(def);
+  // (The return buffer is asked by POSITION, `hidden_return_buffer_attr`: a buffer renamed onto
+  // a local, `RetPromotion::Rename`, is still the callee's buffer, `@FR-O-Oracle`.)
   if lift_owned_return && has_body {
     o = scope_scan::ownership(s, b, val);
     lift_by_oracle = match o {
@@ -916,7 +938,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
       Join { base } => outer_call >= 0 && base != MAX,
       _ => false
     };
-    if own::heap_def_nr(returned) != null && (!own::returns_borrowed_view(def) || has_attr(def, "__retbuf") || monomorph_returns_a_borrow || lift_by_oracle) {
+    if own::heap_def_nr(returned) != null && (!own::returns_borrowed_view(def) || binds::hidden_return_buffer_attr(def) != null || monomorph_returns_a_borrow || lift_by_oracle) {
       return reopt(opt, with_deps(returned, []));
     }
     match returned {
@@ -948,7 +970,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   if binds::is_loft_defined(def) && scope_fn::is_dbref(returned) && !is_record_type(returned) && len(scope_fn::depend(returned)) == 0 {
     return reopt(opt, with_deps(returned, []));
   }
-  // #490 — a native constructor: a struct-enum or a vector minted fresh.
+  // loft#490 — a native constructor: a struct-enum or a vector minted fresh.
   if !has_body && len(scope_fn::depend(returned)) == 0 {
     match returned {
       TyEnum { n, is_ref } => if is_ref {

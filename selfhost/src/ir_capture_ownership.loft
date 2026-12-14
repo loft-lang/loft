@@ -70,7 +70,7 @@ fn borrow_field(b: ir::Bundle, tp: integer, name: text) {
 // port: typedef.rs fn sync_capture_ownership.
 pub fn rewrite_program(b: ir::Bundle) {
   for d in b.data.definitions {
-    if !d.name.starts_with("__closure_") {
+    if !ir::def_label(d).starts_with("__closure_") {
       continue;
     }
     known = d.known_type;

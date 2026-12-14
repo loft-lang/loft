@@ -1180,7 +1180,7 @@ static void loft_proc_control(loft_cx *cx, const char *op, size_t oplen, loft_wo
         char *norm = loft_normalize(cx, raw, "", 0);
         a->code = 0;
         loft_push_cstr(cx, &a->out, norm ? norm : "");
-        free(norm);
+        loft_path_free(cx, norm);
         return;
     }
 #if defined(LOFT_PROC_HOST)

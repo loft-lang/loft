@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 value-or-place probe (value-or-place.md).
+// The shape of selfhost/src/el_ex_assign.loft `fresh_through`: a helper keeps a set in a vector
+// parameter, adding with `+=` and removing by building the vector again.  Its Rust original
+// takes `&mut Vec` and calls `retain`.  The caller sees every add up to the first removal and
+// nothing after it: add 1, add 2, remove 1, add 3 leaves the caller holding 1 and 2.
+// TODAY: [1,2]
+fn note(set: vector<integer>, adds: vector<integer>, drop_at: integer, gone: integer) {
+  for a in adds {
+    if a#index == drop_at { set = [for y in set if y != gone { y }]; }
+    set += [a];
+  }
+}
+fn main() {
+  set: vector<integer> = [];
+  note(set, [1, 2, 3], 2, 1);
+  println("{set}");
+}

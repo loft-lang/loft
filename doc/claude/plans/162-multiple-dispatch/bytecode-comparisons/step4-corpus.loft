@@ -31,6 +31,7 @@ fn total<T: Sized>(v: vector<T>) -> integer { s = 0; for e in v { s += e.size_of
 fn mix(both: P, n: integer) -> text { "dense-arg {n} {both.x}" }
 fn mix(both: P?, n: integer?) -> text { "opt-arg {n ?? -1} {both.x ?? -1}" }
 
+#test
 fn test_receiver_both_directions() {
   d = P { x: 1 };
   o: P? = P { x: 2 };
@@ -42,6 +43,7 @@ fn test_receiver_both_directions() {
   assert(d.only_opt() == 101, "dense receiver reaches the τ? method for free: got {d.only_opt()}");
 }
 
+#test
 fn test_hinted_arguments() {
   b = Bag { items: [], count: 0 };
   n = b.push_all([7, 8]);
@@ -59,6 +61,7 @@ fn test_hinted_arguments() {
   assert(c3 == 1, "every argument defaulted: got {c3}");
 }
 
+#test
 fn test_empty_and_chained() {
   b = Bag { items: [1, 2, 3], count: 0 };
   assert(b.size() == 3, "no arguments: got {b.size()}");
@@ -66,11 +69,13 @@ fn test_empty_and_chained() {
   assert(p.bump().bump().x == 7, "a chained call: got {p.bump().bump().x}");
 }
 
+#test
 fn test_through_a_bound() {
   ps: vector<P> = [P { x: 1 }, P { x: 2 }];
   assert(total(ps) == 6, "a method reached through a bound: got {total(ps)}");
 }
 
+#test
 fn test_two_spellings_with_a_nullable_argument() {
   p = P { x: 1 };
   n: integer? = 9;

@@ -1,0 +1,6 @@
+// @PLN236 C27 — a width a type reads (c27-format-width.md).
+// C's shape, a third parameter for the width, is refused today.
+struct Table { n: integer }
+operator to_text(self: Table, spec: text, width: integer) -> text { "w={width} s={spec}" }
+fn main() { t = Table { n: 3 }; println("[{t:80}]"); }
+// EXPECT: error: `operator to_text` has the wrong shape

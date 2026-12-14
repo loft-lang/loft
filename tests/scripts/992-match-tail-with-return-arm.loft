@@ -39,6 +39,7 @@ fn i992_make(id: integer) -> I992Box {
 /// The reported shape: the arm that RUNS reads a local, the arm that returns is not
 /// taken.  Against the defect this read `null(oob)` on native and panicked on a heavier
 /// value.
+#test
 fn test_992_untaken_return_arm() {
   x = i992_make(1);
   match 0 {
@@ -48,6 +49,7 @@ fn test_992_untaken_return_arm() {
 }
 
 /// The read is in the arm that DOES return, before the `return` itself.
+#test
 fn test_992_taken_return_arm() {
   x = i992_make(2);
   match 0 {
@@ -61,6 +63,7 @@ fn test_992_taken_return_arm() {
 
 /// A TEXT local, which fails differently and silently: the free ran first and the arm
 /// read an EMPTY string rather than a wrong number.  Not in the filed report.
+#test
 fn test_992_text_local_survives_the_arm() {
   n = 1;
   s = "ab{n}cd";
@@ -71,6 +74,7 @@ fn test_992_text_local_survives_the_arm() {
 }
 
 /// Three arms — the arm count is not the axis.
+#test
 fn test_992_three_arms() {
   x = i992_make(3);
   match 0 {
@@ -81,6 +85,7 @@ fn test_992_three_arms() {
 }
 
 /// Two locals: both were released early, in reverse declaration order.
+#test
 fn test_992_two_locals() {
   x = i992_make(4);
   y = i992_make(5);
@@ -95,6 +100,7 @@ fn test_992_two_locals() {
 
 /// `return` in EVERY arm — the block genuinely never completes.  The frees each arm
 /// emits for itself are the only ones that may run.
+#test
 fn test_992_return_in_every_arm() {
   x = i992_make(6);
   match 0 {
@@ -109,6 +115,7 @@ fn test_992_return_in_every_arm() {
 /// An ENUM match, not the scalar one the report used.
 enum I992Kind { Keep, Leave }
 
+#test
 fn test_992_enum_match() {
   x = i992_make(7);
   k: I992Kind = I992Kind.Keep;
@@ -119,6 +126,7 @@ fn test_992_enum_match() {
 }
 
 /// A match nested inside another match's arm, the inner one holding the `return`.
+#test
 fn test_992_nested_match() {
   x = i992_make(8);
   match 0 {
@@ -134,6 +142,7 @@ fn test_992_nested_match() {
 
 /// A value-returning function was always correct — its block result is hoistable, so the
 /// tail already evaluated before the frees.  Kept as the control: it must stay correct.
+#test
 fn test_992_value_returning_function_control() {
   assert(i992_value(9) == 90, "value-returning control");
 }
@@ -148,6 +157,7 @@ fn i992_value(id: integer) -> integer {
 
 /// The two shapes that were always correct, and are the workaround the report names:
 /// a statement after the match, and the match wrapped in an `if`.
+#test
 fn test_992_statement_after_the_match_control() {
   x = i992_make(11);
   match 0 {
@@ -159,6 +169,7 @@ fn test_992_statement_after_the_match_control() {
 
 /// `break` and `continue` in an arm were correct and must stay so — the terminator kind
 /// is what separates this bug from every other early exit.
+#test
 fn test_992_break_and_continue_controls() {
   x = i992_make(12);
   for i in 0..2 {

@@ -45,6 +45,7 @@ fn gw_walk < T: GwKidded > (gw_root: T, gw_cap: integer) -> vector<T> {
   return gw_order;
 }
 
+#test
 fn test_generic_walk_level_order() {
   gt_n4 = GwNode { gwn_v: 4, gwn_kids: [] };
   gt_n5 = GwNode { gwn_v: 5, gwn_kids: [] };
@@ -57,6 +58,7 @@ fn test_generic_walk_level_order() {
   assert(gt_seq == "1,2,3,4,5,6,", "level order: {gt_seq}");
 }
 
+#test
 fn test_generic_walk_cap() {
   gc_leaf = GwNode { gwn_v: 20, gwn_kids: [] };
   gc_root = GwNode { gwn_v: 5, gwn_kids: [gc_leaf, gc_leaf, gc_leaf] };
@@ -83,6 +85,7 @@ fn children(self: SwNode) -> vector<SwNode> {
 // @STD-006 — walk a tree breadth-first via the Walkable interface (a bare
 // `fn children(self: T) -> vector<T>` makes T Walkable; tree_walk returns
 // level order, bounded by the cap)
+#test
 fn test_stdlib_tree_walk_level_order() {
   st_n4 = SwNode { swn_v: 4, swn_kids: [] };
   st_n5 = SwNode { swn_v: 5, swn_kids: [] };
@@ -95,6 +98,7 @@ fn test_stdlib_tree_walk_level_order() {
   assert(st_seq == "1,2,3,4,5,6,", "stdlib level order: {st_seq}");
 }
 
+#test
 fn test_stdlib_tree_walk_cap() {
   sc_leaf = SwNode { swn_v: 20, swn_kids: [] };
   sc_root = SwNode { swn_v: 5, swn_kids: [sc_leaf, sc_leaf, sc_leaf] };
@@ -129,6 +133,7 @@ fn gw_walk_dfs < T: GwKidded > (gd_root: T, gd_cap: integer) -> vector<T> {
   return gd_order;
 }
 
+#test
 fn test_dfs_walk_preorder_no_leak() {
   df_n4 = GwNode { gwn_v: 4, gwn_kids: [] };
   df_n5 = GwNode { gwn_v: 5, gwn_kids: [] };

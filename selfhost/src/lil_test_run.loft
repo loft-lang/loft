@@ -23,6 +23,7 @@ use el_tret;
 use el_drop;
 use el_upgrade;
 use el_walk_position;
+use el_walk_replace;
 use el_refhome;
 use ir;
 use load;
@@ -70,6 +71,9 @@ pub struct FileReport {
   pub ignored: integer,
   pub stop_code: integer,
   pub stop_reason: text,
+  // The exit code this file's failure gives the run (@C200): 3 refused, 4 warnings denied,
+  // 1 otherwise; read only when the file failed.
+  pub exit: integer = 1,
   pub is_script: boolean,
   pub diag_lines: vector<text>,
   pub diag_done: boolean,
@@ -243,6 +247,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
+  el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
   el_refhome::check_stored_reference_homes(e);
   el_refhome::check_later_fresh_binds(e);
@@ -339,12 +344,11 @@ pub fn discover_tests_mode(b: ir::Bundle, has_user_args: boolean, sel: lil_test_
 
 pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector) -> vector<integer> {
   raw: vector<integer> = [];
-  has_test_prefix = false;
   for d in b.data.definitions {
     if d.def_type != 1 || d.source != el::MAIN_SOURCE {
       continue;
     }
-    if !d.name.starts_with("n_") || d.name.starts_with("n___lambda_") || d.name.starts_with("n___dflt_") {
+    if !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || ir::def_label(d).starts_with("n___dflt_") {
       continue;
     }
     if binds::base(d.returned[0] ?? ir::TyVoid) is TyIterator {
@@ -363,9 +367,6 @@ pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::
       continue;
     }
     raw += [d#index];
-    if user_name.starts_with("test_") {
-      has_test_prefix = true;
-    }
   }
   if sel.has_filter {
     filtered: vector<integer> = [];
@@ -377,16 +378,7 @@ pub fn discover_tests(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::
     }
     return filtered;
   }
-  if !has_test_prefix {
-    return raw;
-  }
-  tests: vector<integer> = [];
-  for d in raw {
-    if b.data.definitions[d]!.name.starts_with("n_test_") {
-      tests += [d];
-    }
-  }
-  tests
+  ir::narrow_to_tests(b.data, raw)
 }
 
 fn env_store_limit() -> integer {
@@ -433,6 +425,7 @@ pub fn canonical_path(p: text) -> text {
 // `post_scope_lints` -> `sandbox` -> `store_records`) across up to `MAX_PEEL` error-peeling rounds
 // (`loft#1242`), evaluating `@EXPECT_ERROR` / `@EXPECT_WARNING` / `--deny-warnings` claims and
 // returning the closed `ir::Bundle` when runtime execution should proceed.
+#long "inherited"
 pub fn compile_bundle_with_diags(
   base: ir::Bundle,
   std: ir::Bundle,
@@ -476,6 +469,7 @@ pub fn compile_bundle_with_diags(
   wants_diag = len(ann.expect_errors) > 0 || len(ann.expect_errors_fn) > 0;
 
   depth = 0;
+  #decreases lil_test_diag::MAX_PEEL - depth
   while depth <= lil_test_diag::MAX_PEEL {
     seeded = if sb_cfg.active { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases) };
     p = syntax::prepare(lex::lex(active_src));
@@ -601,6 +595,9 @@ pub fn compile_bundle_with_diags(
     deny_warnings
   );
   rep.diag_lines = verdict.print_lines;
+  if !verdict.ok {
+    rep.exit = verdict.exit;
+  }
   for cfn in verdict.credited_fns {
     rep.passed += 1;
     rep.outcomes += [TestOutcome { fn_name: cfn, passed: true, ignored: false, message: "" }];
@@ -644,6 +641,7 @@ fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, s
 
 fn strip_dot_slash(p: text) -> text {
   cur = p;
+  #decreases len(cur)
   while cur.starts_with("./") {
     cur = cur[2..cur.size()];
   }
@@ -698,6 +696,7 @@ fn display_cov_fn_name(raw: text) -> text {
   if raw.starts_with("t_") {
     i = 2;
     n = 0;
+    #decreases raw.size() - i
     while i < raw.size() {
       b = raw.byte_at(i);
       if b < 48 || b > 57 {
@@ -715,6 +714,7 @@ fn display_cov_fn_name(raw: text) -> text {
   raw
 }
 
+#long "inherited"
 fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
   test_defs = discover_tests_mode(b, len(ann.user_args) > 0, sel, rep.is_script);
   if sel.has_filter && len(test_defs) == 0 && len(rep.outcomes) == 0 {
@@ -816,7 +816,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       if cd.def_type != 1 || cd.source == el::STD_SOURCE || cd.native != "" {
         continue;
       }
-      if cd.name.starts_with("n___lambda_") || cd.name.starts_with("n___dflt_") || cd.name.starts_with("i_") || cd.name.find("<") != null {
+      if ir::def_label(cd).starts_with("n___lambda_") || ir::def_label(cd).starts_with("n___dflt_") || cd.name.starts_with("i_") || cd.name.find("<") != null {
         continue;
       }
       rel = coverage_rel_path(cd.position.file, f, pkg_root);
@@ -1178,6 +1178,8 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
   total_pass = 0;
   total_fail = 0;
   files_failed = 0;
+  // @C200 — the highest-ranked outcome of the run, as `loft::exit_code::worst` ranks them.
+  worst = 0;
   first_stop = 0;
   sb_seen = false;
   sb_files = 0;
@@ -1204,6 +1206,7 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
     total_fail += rep.failed;
     if rep.failed > 0 || rep.stop_code != 0 {
       files_failed += 1;
+      worst = worse_exit(worst, rep.exit);
       if rep.stop_code >= 2 && first_stop == 0 {
         first_stop = rep.stop_code;
       }
@@ -1235,7 +1238,17 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
   if len(specs) == 1 && first_stop >= 2 {
     return first_stop;
   }
-  if files_failed > 0 { 1 } else { 0 }
+  if files_failed > 0 { worse_exit(worst, 1) } else { 0 }
+}
+
+// port: exit_code.rs rank/worst — the code a run with outcomes `a` and `b` exits with (@C200,
+// @F48).
+fn exit_rank(code: integer) -> integer {
+  if code == 0 { 0 } else if code == 101 { 6 } else if code == 3 { 5 } else if code == 4 { 4 } else if code == 124 { 3 } else if code == 2 { 2 } else { 1 }
+}
+
+fn worse_exit(a: integer, b: integer) -> integer {
+  if exit_rank(b) > exit_rank(a) { b } else { a }
 }
 
 pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean) -> integer {

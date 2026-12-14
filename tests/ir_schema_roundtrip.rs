@@ -417,8 +417,8 @@ fn a_const_parameter_survives_both_codecs() {
     let flags = |data: &loft::data::Data| {
         let vars = data.def(data.def_nr("n_f")).variables();
         (
-            vars.is_value_const(vars.var("sp")),
-            vars.is_value_const(vars.var("q")),
+            vars.is_value_const(vars.var(loft::VarName::written("sp"))),
+            vars.is_value_const(vars.var(loft::VarName::written("q"))),
         )
     };
     assert_eq!(
@@ -436,4 +436,235 @@ fn a_const_parameter_survives_both_codecs() {
     );
     let json = data_from_json(&data_to_json(&p.data)).expect("decode");
     assert_eq!(flags(&json), (true, false), "the JSON codec keeps `const`");
+}
+
+/// @PLN249 B2 — a used file's header, written by one program and read by another that numbers
+/// its definitions and types differently, equals the file's declarations there.  `p1` uses
+/// `x` alone; `p2` uses `y` first, which moves every number of `x`.  A field the header's walk
+/// does not map keeps `p1`'s number and differs (`headers::map_definition`).  `x` declares two
+/// enums with a data variant `Dot` each: their types are one key apart only when a variant's
+/// key names its enum (`lib_ids::TypeNames::key`).
+///
+/// The self-hosted loader (`probes/ids/header.loft`) reads the same definitions from it.
+///
+/// @falsified-at: 6ff4a69050 — `known_type` left out of the walk: `x::Box differs`.
+/// @PLN249 B2 — every integer field of the image schema in a record a declaration holds is
+/// in `headers::NUMBERED_FIELDS` with what it numbers.  A field added to the schema without
+/// an entry is one nobody decided to map, and a header carries it into another program as the
+/// writing program's number, which no single-program check can see.
+/// @falsified-at: 2199c34e7f — by hand: `Definition.parent` taken out of the table → "fields a
+/// header holds with no entry in headers::NUMBERED_FIELDS: [\"Definition.parent\"]".
+#[test]
+fn every_number_a_header_holds_says_what_it_numbers() {
+    // The records a declaration holds; a body's (`Function`, `Variable`) and the program's
+    // (`Data`, the database, the run image) are not in a header.
+    const RECORDS: &[&str] = &[
+        "Position",
+        "IntegerSpec",
+        "TypeT",
+        "Node",
+        "Block",
+        "Attribute",
+        "LinkedFieldGroup",
+        "Definition",
+    ];
+    let schema = fa::read_to_string("lib/loft_ir/src/ir.loft").expect("the image schema");
+    let integer = |tp: &str| {
+        tp.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w == "integer")
+    };
+    let mut found: Vec<String> = Vec::new();
+    let mut record: Option<&str> = None;
+    for line in schema.lines() {
+        let code = line.split("//").next().unwrap_or("").trim();
+        let words: Vec<&str> = code.split_whitespace().collect();
+        if let Some(at) = words.iter().position(|w| *w == "struct" || *w == "enum") {
+            record = words
+                .get(at + 1)
+                .map(|n| n.trim_end_matches('{'))
+                .and_then(|n| RECORDS.iter().copied().find(|r| *r == n));
+            continue;
+        }
+        let Some(rec) = record else { continue };
+        if let Some((variant, rest)) = code.split_once('{')
+            && !variant.contains(':')
+        {
+            // `TyEnum { pub n: integer, pub dep: vector<integer> },`
+            let variant = variant.trim();
+            for field in rest.trim_end_matches([',', '}', ' ']).split(',') {
+                if let Some((name, tp)) = field.split_once(':')
+                    && integer(tp.split('=').next().unwrap_or(""))
+                {
+                    let name = name.trim().trim_start_matches("pub ").trim();
+                    found.push(format!("{rec}.{variant}.{name}"));
+                }
+            }
+        } else if let Some((name, tp)) = code.split_once(':')
+            && integer(tp.split('=').next().unwrap_or(""))
+        {
+            let name = name.trim().trim_start_matches("pub ").trim();
+            found.push(format!("{rec}.{name}"));
+        }
+    }
+    assert!(
+        found.len() > 40,
+        "the schema reader found {} fields",
+        found.len()
+    );
+    let listed: Vec<&str> = loft::headers::NUMBERED_FIELDS
+        .iter()
+        .map(|(f, _)| *f)
+        .collect();
+    let missing: Vec<&String> = found
+        .iter()
+        .filter(|f| !listed.contains(&f.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "fields a header holds with no entry in headers::NUMBERED_FIELDS: {missing:?}"
+    );
+    let gone: Vec<&&str> = listed
+        .iter()
+        .filter(|f| !found.iter().any(|g| g == **f))
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "entries naming no field of the schema: {gone:?}"
+    );
+}
+
+/// @PLN249 B4 — a program checked with its libraries placed from their headers
+/// (`LOFT_HEADERS`) holds the declarations the whole parse holds: each library's, read back
+/// through the program's numbers, and the program's own, whose signatures name the placed
+/// declarations.  The programs of `probes/ids`: `y`'s tuples are made by the reader, `x`
+/// names types `y` names too, and `p3`'s callers take the work buffers `w`'s header declares
+/// (`@FR-R-WorkBuffer`): Phase B hands them out and promotes them onward as it does `w`'s
+/// parsed.  In `p4` the `n`/`p` cycle is parsed, and so is `m`, which `n` uses and which uses
+/// `n` back: a placed file uses placed files only, and each file keeps one source on both
+/// passes.
+/// @falsified-at: e55a6255e2 — by hand: `headers::place` leaving a tuple stub's mark unpatched
+/// → `p2.loft` fails (`y`'s tuple types name no definition).
+/// @falsified-at: e09a894172 — by hand: `seed_placed_work_buffers` not seeding → `p3.loft`
+/// fails (`n_total` differs; the bytecode generator finds `n_count` called without its buffer).
+/// @falsified-at: bf01292d45 — by hand: `place_file` not refusing a use of a parsed file →
+/// `p4.loft` fails (`p` and `m` placed).  The one-source-per-file half has no cell here yet:
+/// lil_elab's H5 check reproduces it (`LazySplit` made twice).
+#[cfg(feature = "mmap")]
+#[test]
+fn a_program_checked_against_placed_headers_declares_what_it_parses() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("doc/claude/plans/249-per-file-compile/probes/ids");
+    for (program, libs, parsed) in [
+        ("p1.loft", &["x"][..], &[][..]),
+        ("p2.loft", &["x", "y"][..], &[][..]),
+        ("p3.loft", &["w"][..], &[][..]),
+        ("p4.loft", &[][..], &["n", "p", "m"][..]),
+    ] {
+        let headers =
+            std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));
+        let _ = fa::remove_dir_all(&headers);
+        fa::create_dir_all(&headers).expect("header dir");
+        let run = |env: &[(&str, &std::path::Path)]| {
+            let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+            cmd.current_dir(&dir)
+                .args(["--lib", "lib", "--check", program]);
+            for (k, v) in env {
+                cmd.env(k, v);
+            }
+            let out = cmd.output().expect("run loft");
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let written = run(&[("LOFT_WRITE_HEADERS", &headers)]);
+        let err = run(&[
+            ("LOFT_HEADERS", &headers),
+            ("LOFT_CHECK_HEADERS", &headers),
+            ("LOFT_TRACE_HEADERS", std::path::Path::new("1")),
+        ]);
+        let _ = fa::remove_dir_all(&headers);
+        for lib in libs {
+            assert!(
+                err.lines()
+                    .any(|l| l.starts_with(&format!("[headers] {lib} placed"))),
+                "{program}: {lib} was not placed from its header:\n{written}\n{err}"
+            );
+        }
+        for lib in parsed {
+            assert!(
+                err.lines()
+                    .any(|l| l.starts_with(&format!("[headers] {lib} parsed:"))),
+                "{program}: {lib} was not parsed:\n{written}\n{err}"
+            );
+        }
+        let checked: Vec<&str> = err.lines().filter(|l| l.starts_with("header ")).collect();
+        assert_eq!(
+            checked.len(),
+            libs.len() + parsed.len() + 1,
+            "{program}: files checked:\n{err}"
+        );
+        for line in checked {
+            assert!(line.contains(": ok "), "{program}: {line}\n{err}");
+        }
+    }
+}
+
+// The header is an image, written and opened through the `mmap` store.
+#[cfg(feature = "mmap")]
+#[test]
+fn a_used_files_header_reads_back_as_its_declarations() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("doc/claude/plans/249-per-file-compile/probes/ids");
+    let headers = std::env::temp_dir().join(format!("loft-headers-{}", std::process::id()));
+    let _ = fa::remove_dir_all(&headers);
+    fa::create_dir_all(&headers).expect("header dir");
+    let run = |program: &str, switch: &str| {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .current_dir(&dir)
+            .args(["--lib", "lib", "--check", program])
+            .env(switch, &headers)
+            .env("LOFT_NO_CACHE", "1")
+            .output()
+            .expect("run loft");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let written = run("p1.loft", "LOFT_WRITE_HEADERS");
+    assert!(
+        fa::exists(headers.join("x.hdr")),
+        "p1 wrote no header of x:\n{written}"
+    );
+    // The self-hosted loader reads the same header: the same definitions, in order.
+    let hdr = headers.join("x.hdr");
+    let rust: Vec<String> = loft::headers::load(&hdr.to_string_lossy())
+        .expect("load x.hdr")
+        .data
+        .definitions
+        .iter()
+        .map(|d| d.name.clone())
+        .collect();
+    let lil = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .args(["--lib", &root.join("lib/loft_ir/src").to_string_lossy()])
+        .arg(dir.join("header.loft"))
+        .arg(&hdr)
+        .env("LOFT_NO_CACHE", "1")
+        // Interpreted: the loader's answer is the question, and compiling `loft_ir` first
+        // would take two minutes.
+        .env("LOFT_NO_NATIVE_LIBS", "1")
+        .output()
+        .expect("run header.loft");
+    let lil = String::from_utf8_lossy(&lil.stdout);
+    assert_eq!(
+        lil.lines().collect::<Vec<_>>(),
+        rust.iter().map(String::as_str).collect::<Vec<_>>(),
+        "the self-hosted loader read another header"
+    );
+    let err = run("p2.loft", "LOFT_CHECK_HEADERS");
+    let _ = fa::remove_dir_all(&headers);
+    let line = err
+        .lines()
+        .find(|l| l.starts_with("header x: "))
+        .unwrap_or_else(|| panic!("no header line for x:\n{err}"));
+    let n: u32 = line
+        .strip_prefix("header x: ok ")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{err}"));
+    assert!(n > 10, "x: {n} declarations compared");
 }
