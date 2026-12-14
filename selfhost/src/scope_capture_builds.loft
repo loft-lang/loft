@@ -119,17 +119,23 @@ pub struct CaptureBuilds {
   pub join_bound_builds: vector<integer>,
   pub reassigned_after_build: vector<integer>,
   pub rebuilt_in_loop: vector<integer>,
+  // The captures among `rebuilt_in_loop` assigned inside a loop that holds their build, so each
+  // pass's record may adopt a different store (loft#2352).
   pub rebound_in_loop: vector<integer>,
   // The closure record TYPES confined to one pass of a loop (loft#1610).
   pub pass_confined: vector<integer>,
   // The closure record TYPES built in a fn field of a local struct the frame hands to a call
   // (loft#2885): they borrow every capture.
   pub handed_host: vector<integer>,
+  // Every local this body assigns: a capture's name not among them is no binding of this frame
+  // but a relay out of an enclosing closure's record (loft#2504, `@FR-L-CapOwn`).
   pub assigned: vector<integer>,
   pub built_conditionally: vector<integer>,
   // Per closure-record local: `capture * 65536 + generation` at its build, repeats kept.
   pub adopted: vector<scope_scan::VarList>,
-  // Per literal buffer: `record * 65536 + capture`, repeats kept.
+  // Per literal buffer: `record * 65536 + capture`, repeats kept — keyed by the buffer, which names
+  // one store for its life, not by a capture's name, which a reassignment makes cover two
+  // (loft#1446).
   pub buffer_adopted: vector<scope_scan::VarList>,
   pub join_arms_at_build: vector<scope_scan::VarList>,
   // loft#2889 — the builds whose captures the frame hands, at their release, to the record the

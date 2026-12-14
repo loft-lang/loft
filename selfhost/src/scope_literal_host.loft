@@ -312,7 +312,8 @@ fn count_frees(n: ir::Node, w: integer, o: Ops) -> integer {
   k
 }
 
-// port: literal_host.rs fn check — "" when admitted, else why not.
+// "" when the literal is admitted, else why not.  A store a stored reference names a record of
+// keeps its records: building the literal in it would move them into another value (loft#2118).
 fn check(b: ir::Bundle, f: ir::Function, code: ir::Node, list: vector<ir::Node>, p: Plan, o: Ops, ref_named: vector<integer>) -> text {
   if scope_fn::has(ref_named, p.cur) || scope_fn::has(ref_named, p.src) || scope_fn::has(ref_named, p.owner) {
     return "a stored reference is homed in the literal's or the vector's store";

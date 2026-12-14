@@ -1,4 +1,4 @@
-uncarried	31
+uncarried	26
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/ir.loft

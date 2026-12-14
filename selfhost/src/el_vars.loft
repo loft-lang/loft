@@ -385,7 +385,8 @@ pub struct Vars {
   pub null_line_vars: vector<integer>,
   pub null_line_at: vector<integer>,
   // `Function::rebind_orig`: each rebound heap parameter, by number, and the entry witness
-  // that holds the caller's store (`ensure_rebind_witness`), pairwise
+  // that holds the caller's store (`ensure_rebind_witness`), pairwise — a list, so the releases
+  // emitted from it come in one order on every run (loft#1685)
   pub rebind_params: vector<integer>,
   pub rebind_origs: vector<integer>,
   // the place the place assignment being lowered read, as parsed (`fix_place_before_value`'s `to`)
