@@ -15,6 +15,7 @@ use ir;
 use scope_fn;
 use binds;
 use ir_pass_tree;
+use scope_exit_vector;
 
 struct Ops {
   database: integer,
@@ -415,6 +416,21 @@ fn scan(b: ir::Bundle, cx: Cx, n: ir::Node, is_mint: boolean) -> text {
   ""
 }
 
+// `Cx::call`'s `transient_loft_arg` — `@FR-G-Arg-Rebind`: a generator or closure callee holds
+// its heap argument past the call.  Only a plain non-`&` loft callee whose answer cannot carry a
+// suspended frame, a closure or argument `i` among its heap deps (`keeps_arg`, the exit-vector
+// rewrite's same question) borrows the literal for the call alone.
+fn transient_loft_arg(def: ir::Definition?, i: integer, loft_defined: boolean) -> boolean {
+  if !loft_defined || def == null {
+    return false;
+  }
+  pa = def!.attributes[i];
+  if pa != null && match scope_fn::base(pa!.typedef[0] ?? ir::TyVoid) { TyRefVar { inner: _ } => true, _ => false } {
+    return false;
+  }
+  !scope_exit_vector::keeps_arg(def!.returned[0] ?? ir::TyVoid, i)
+}
+
 // port: literal_host.rs fn Cx::call
 fn call(b: ir::Bundle, cx: Cx, d: integer, args: vector<ir::Node>, is_mint: boolean) -> text {
   o = cx.o;
@@ -441,7 +457,7 @@ fn call(b: ir::Bundle, cx: Cx, d: integer, args: vector<ir::Node>, is_mint: bool
   for i in 0..len(args) {
     a = args[i]!;
     if is_var(a, cx.cur) {
-      if i == 0 || loft_defined {
+      if (!loft_defined && i == 0) || transient_loft_arg(def, i, loft_defined) {
         continue;
       }
       return "the literal is an argument the op may keep";

@@ -545,7 +545,7 @@ fn transient_loft_arg(cx: Cx, d: integer, i: integer, loft_defined: boolean) -> 
 
 // `returned().any_node(…)`: does the result type, or any type inside it, carry argument `p` in
 // its heap deps, or a suspended frame or a closure.
-fn keeps_arg(t: ir::TypeT, p: integer) -> boolean {
+pub fn keeps_arg(t: ir::TypeT, p: integer) -> boolean {
   hd = match scope_fn::base(t) {
     TyReference { dep } => dep,
     TyVector { dep } => dep,
