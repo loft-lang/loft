@@ -428,9 +428,13 @@ pub struct DbField {
   pub name: text,
   pub content: integer, // u16 known_type of the field value
   pub position: integer, // u16 byte offset
+  // The field's declared default folded to a constant, empty when it declares none (loft#876).
   pub default: vector<DbContent>, // Content (box-of-one)
   pub other_indexes: vector<integer>,
   pub nullable: boolean, // @PLN127 arc D — declared nullable; not a layout fact
+  // The known type a stored `reference<T>` names, which content `==` follows (`@FR-E-Eq`).  Like
+  // `default` and `nullable` it is carried, never rendered, so the layout identity (@PLN97) does
+  // not see it.
   pub target: integer, // @C91 — u16 known_type a stored `reference<T>` names; 65535 otherwise
 }
 
