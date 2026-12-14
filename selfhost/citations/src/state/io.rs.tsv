@@ -1,27 +1,14 @@
 uncarried	1
 port	lib/loft_vm/src/files.loft
 port	lib/loft_vm/src/run.loft
+port	lib/loft_vm/src/state.loft
 registered	@C177	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
 registered	@FR-F-Mode	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
 registered	@FR-F-Render-Ref	The port renders a reference as a pointer in its render walk, which `State::format_database` calls.	lib/loft_ir/src/show.loft
-registered	@FR-B-Copy	The port's `bind_fn_ref_result` copies a borrowed answer; a keyed bind's copy is the C runtime's `replace_keyed`.	lib/loft_vm/src/state.loft
-registered	@FR-O-Owner	The port binds a call-through-a-reference answer in `bind_fn_ref_result`.	lib/loft_vm/src/state.loft
-registered	@FR-O-Unknown	The port binds a call-through-a-reference answer in `bind_fn_ref_result`.	lib/loft_vm/src/state.loft
-registered	@FR-O-Opaque	The port binds a call-through-a-reference answer in `bind_fn_ref_result`.	lib/loft_vm/src/state.loft
-registered	@FR-H-SwapRebind	The port resets the destination of an exchange in `copy_ref_or_null`.	lib/loft_vm/src/state.loft
-registered	@PLN150	The port copies a borrowed call-through-a-reference answer in `copy_ref_or_null`.	lib/loft_vm/src/state.loft
-registered	@PLN239	The port keeps the exchange that gives no source up in `copy_ref_or_null`.	lib/loft_vm/src/state.loft
-registered	@FR-R-CompleteWrite	The port's `new_record_n_p` adds the element without its defaults.	lib/loft_vm/src/state.loft
-registered	@FR-R-KeyList	The port derives a keyed type's key kinds once, in `keyed_facts`.	lib/loft_vm/src/state.loft
-registered	@FR-I-Resume	The port's walk that resumes by key is `step_key`, on the C runtime's `keyed_step_key`.	lib/loft_vm/src/state.loft
-registered	@FR-I-Last	The port's `walk_last` asks the C runtime's `keyed_walk_last`.	lib/loft_vm/src/state.loft
-registered	loft#812	The port's `iterate` pushes a bound's key parts of every kind through the C runtime's `walk_key`.	lib/loft_vm/src/state.loft
-registered	loft#900	The port's `hash_remove` passes the view bit to the C runtime, which unlinks only.	lib/loft_vm/src/state.loft
 registered	@FR-Col-Remove	The port removes inside a walk through the C runtime's `walk_remove`, which leaves the cursor on what follows.
 registered	@FR-Col-Assign	The port writes `c[k] = v` through the C runtime's `set_keyed`.
 registered	@FR-Const-Foreign	The port copies a record through the C runtime's `copy_record`, which copies a foreign vector element by element.
 registered	@FR-H-SwapIn	The port copies through the C runtime's `copy_record` and `replace_keyed`, which exchange a given-up source's store.
-registered	@FR-G-Arg-Rebind	The port mints a store through the C runtime's `loft_database`, which mints fresh when a generator frame holds the old one.
 registered	@FR-H-Removed	The port mints a store again through the C runtime's `loft_database`, whose clear entombs a record a reference names.
 registered	@FR-R-HostStore	The port mints through the C runtime's `loft_database_typed`, which claims a store buffer's record in its caller's store.
 registered	@FR-H-Handle	The port frees a store through the C runtime's `free_ref`, which releases a File's handle.
