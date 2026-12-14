@@ -1047,7 +1047,7 @@ impl Scopes<'_> {
                 // argument back must hand back that variable's store, not a temp's.  Copying
                 // the arm there gave D-own-16's `c = maybe_b(c ?? M {}, i)` a temp that died
                 // at the statement while `c` still named it.
-                // The arm names the binding itself through the split `(B-Scope)` made of its name
+                // The arm names the binding itself through the split `@FR-B-Scope` made of its name
                 // (`var_mapping`): the parser's number is the ended binding's, the bound is the
                 // split's.  A split exists only once the earlier binding ended, so an arm naming
                 // the name here can only mean the binding being rebound.  Unmapped, `x = alt(x)

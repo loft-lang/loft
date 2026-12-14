@@ -331,7 +331,7 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
       return call_arm_bind(s, b, def_nr, tail, bound);
     },
     NdVar { n: x } => {
-      // The arm names the binding through the split `(B-Scope)` made of its name (`var_mapping`).
+      // The arm names the binding through the split `@FR-B-Scope` made of its name (`var_mapping`).
       // `LOFT_NO_SELF_REBIND_MAPPED=1` compares the parser's number.
       mapped = if env_variable("LOFT_NO_SELF_REBIND_MAPPED") != null { x } else { scope_scan::mapped(s, x) };
       if bound == scope_fn::NONE || bound < 0 || x == bound || mapped == bound {
