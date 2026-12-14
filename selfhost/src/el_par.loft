@@ -95,6 +95,8 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   }
   extras: vector<ir::Node> = [];
   extra_tps: vector<ir::TypeT> = [];
+  // A worker that does not resolve answers unknown on the first pass, which the second refines,
+  // so a compound step on its result is not pinned to `integer` (loft#988).
   ret = if d < 0 { ir::TyUnknown { n: if e.first_pass { 4294967295 } else { 0 } } } else { el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 } };
   if destr {
     user_vals: vector<ir::Node> = [];
@@ -217,6 +219,8 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if !e.first_pass {
     for j in 0..len(extras) {
       at = extra_tps[j] ?? ir::TyVoid;
+      // A store-carrying extra argument that is no local lives in a `_par_ex` frame slot across
+      // the block, so a result borrowing it views a variable that outlives the body (`@FR-O-Borrow`).
       if !el_types::is_unknown(at) && is_dbref_extra(el_types::base(at)) && !(el_ir::unspan(extras[j]!) is NdVar) {
         kept = [for dep_v in el_types::deps(at) if dep_v >= 0 && dep_v < el_vars::count(vars) && !starts_with(el_vars::label(vars, dep_v), "__ref_p2_") { dep_v }];
         ex_v = el_vars::add_variable(vars, "_par_ex{w.loop_nr}_{j}", el_types::with_deps(el_types::without_deps(at), kept), el_vars::Made);
@@ -233,6 +237,8 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_ex_base::type_kind(ret)}" } else { "a `par` loop over this element: {el_ex_base::type_kind(elem)}" });
     return void;
   }
+  // Only a worker with no queue lane gets a `par_results` slot (plan 06's PRIORITY.md, spine
+  // step 8c).
   if ln.queue == "" {
     pr = el_vars::create_unique(vars, "par_results", ir::TyReference { n: el::def_nr(e, "reference"), dep: [] });
     el_vars::set_defined(vars, pr);
@@ -326,6 +332,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   views: vector<integer> = [];
   code = lower_whole_binds(e, vars, code, lv, acc, views);
   code = el_ir::replace_var(code, lv, acc);
+  // Every bind left a view of the accessor is skip-free (loft#1044).
   for bvv in views {
     el_vars::set_skip_free(vars, bvv, "build_parallel_for_ir");
   }
@@ -365,6 +372,7 @@ fn lower_whole_binds(e: el::El, vars: el_vars::Vars, block: ir::Node, var: integ
   copy_kts: vector<integer> = [];
   for t in binds {
     tp = el_vars::tp(vars, t);
+    // A TEXT bind copies its bytes in its `Set` already: neither a copy nor a view (loft#1357).
     if el_types::base(tp) is TyText {
       continue;
     }
@@ -521,12 +529,13 @@ fn lane_read(e: el::El, ln: Lane, i: ir::Node) -> ir::Node {
 }
 
 // `build_parallel_for_ir`'s route for a worker answering `ret`: the wide lane for an 8-byte
-// integer or a float (its `return_size` the slot's 8 bytes), the text lane (0) for a text.
+// integer or a float (its `return_size` the slot's 8 bytes), the text lane (0) for a text, the
+// narrow lane for a 1/2/4-byte shape (plan 06's ARC.md § A3, A3.5, A3.6).
 fn lane(ret: ir::TypeT) -> Lane {
   none = Lane { queue: "", get: "", drop: "", label: "", size: 0 };
   // `narrow_route_for_declared`: a boolean, character, plain enum, single or 1/2/4-byte integer
   // answer rides the narrow lane, `τ?` alike — but a nullable narrow integer, whose null the
-  // packed row cannot hold, rides the wide one.
+  // packed row cannot hold, rides the wide one (loft#1948).
   shape = match ret { TyOptional { inner: ri } => ri, _ => ret };
   nullable = ret is TyOptional;
   nq = Lane { queue: "n_parallel_queue_narrow", get: "", drop: "n_parallel_buf_drop_narrow", label: " narrow", size: 1, narrow: true };
@@ -549,7 +558,8 @@ fn lane(ret: ir::TypeT) -> Lane {
     _ => {}
   }
   // (`ret_type = declared.base()`: a `τ?` answer rides τ's lane — the `?` is a marker over τ's own
-  // storage, its null in band: a text's null string, a reference's `nullref`, a float's NaN.)
+  // storage, its null in band: a text's null string, a reference's `nullref`, a float's NaN;
+  // `@FR-N-Road`.)
   match shape {
     TyInteger { spec } => {
       if el_ex_base::byte_width(spec, true) != 8 {
@@ -584,6 +594,8 @@ fn element_size(e: el::El, elem: ir::TypeT) -> integer {
     // (A tuple element is its record's store size: `(integer, integer)` strides 16.)
     TyTuple { elems: _ } => if e.first_pass { 4 } else { el_ex_base::element_stride(e, elem) },
     TyOptional { inner } => if el_ex_base::elem_size(elem) > 0 { el_ex_base::elem_size(elem) } else { element_size(e, inner) },
+    // (A record declared below is a stub on the first pass, whose IR is thrown away: pass 2
+    // sizes it, loft#2497.)
     TyReference { n: _ } => if e.first_pass { 0 } else { el_ex_base::record_size(e, elem) },
     TyFloat => 8,
     TySingle => 4,

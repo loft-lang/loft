@@ -3,7 +3,8 @@
 //
 // Expression elaboration, part: loops: `for` over every source (ranges, vectors, texts, keyed collections, key
 // ranges, generators), `par` loops, comprehensions, `yield`, and `map` / `filter` / `reduce`
-// (collections.rs `parse_for`, vectors.rs `parse_vector_for`, control.rs `parse_reduce`).
+// (collections.rs `parse_for`, vectors.rs `parse_vector_for`, control.rs `parse_reduce`).  The
+// for-in loop is feature @F28; `map` / `filter` / `reduce` are the higher-order functions of @F24.
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -60,7 +61,8 @@ pub fn in_token(e: el::El, at: integer) -> integer {
 
 // `in_tok`: the `for`'s `in`, whose start names a destructuring loop's variable.
 // `Parser::nullable_collection_refusal` (`@FR-I-NullSrc`): a nullable collection or text has no
-// implicit unwrap, so walking it is the program's error naming both cures — `verb` what the
+// implicit unwrap, so walking it is the program's error naming both cures, the type's default
+// (`@FR-N-Default`) and `??` (`@FR-N-Coal`) — `verb` what the
 // caller does with it, `capability` what the dense type can, `outcome` what a discharged absent
 // one yields.  True where it fired (reported on the second pass).
 pub fn nullable_collection_refusal(e: el::El, t: ir::TypeT, verb: text, capability: text, outcome: text) -> boolean {
@@ -392,6 +394,8 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // A vector walk's counter is `id#index` for a `_` binding too (`_#index`).
   idx = el_ex_for::loop_index(e, vars, id, named: true);
   lv = loop_var(vars, src_id, id, var_tp);
+  // A loop over a collection of generator handles binds each a view of its element's handle,
+  // which the collection releases (`@FR-G-Hold`).
   if el_types::base(var_tp) is TyIterator && !(el_types::base(in_type) is TyIterator) {
     el_vars::set_skip_free(vars, lv, "parse_for_iter_setup");
   }
@@ -764,7 +768,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
     size = if e.first_pass { 0 } else { record_size(e, elem) };
     record = size >= 0;
     // A template's element of its own variable has no width yet: the read carries the
-    // variable's marker (`type_var_stride`), which each instance rewrites.
+    // variable's marker (`type_var_stride`), which each instance rewrites (@PLN165 C2).
     hv = generic_holder(e, el_types::base(elem));
     if hv >= 0 {
       size = -1 - hv;
@@ -784,7 +788,8 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   // as the inner vector's.
   pk = element_place_type(e, elem);
   // (A tagged `__nullable<S>` element is the slot itself: its tag is at the element's start.)
-  // (A LINKED element is read through its id, `OpVectorRefNullable`: the record itself.)
+  // (A LINKED element is read through its id, `OpVectorRefNullable`: the record itself — a
+  // struct-enum element a `reference<E>` field links among them, `@FR-H-LongRef`.)
   if record && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !linked_record(e, elem) {
     get = el::cl(e, "OpGetField", [get, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
@@ -2518,8 +2523,10 @@ fn text_step(e: el::El, tv: integer, pos: integer, idx: integer, res: integer) -
 // `parse_for` over a text (`walks_text`, `iter_text`): the loop's `x#next` (the byte position)
 // and `x#index` (where the character starts), the text held in `_for_text_N` — borrowing a local
 // it names — and each step reading the character there (`OpTextCharacterNullable`) and moving
-// past it, one byte at least.  The walk ends at an absent text and past its size.  A `_`
-// binding and a `&text` source are refused by name.
+// past it, one byte at least.  Every codepoint is walked, a NUL as any other, so the walk ends
+// on the position and never on the character read (`@FR-I-Text`); the text is held once, and a
+// place it names is recorded so a write to it in the body is reported.  An absent text yields
+// none (`@FR-L-Null-Text`).  A `_` binding and a `&text` source are refused by name.
 pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   // (A `_` binding walks as any other: `_#next`, `_#index`, its character a `___N`.)
   int_t = count_type(e);
@@ -2656,8 +2663,9 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   // read names the local; a capture's first-pass placeholder, typed bare, names nothing.)
   elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, el_types::deps(ct));
   // `keyed_snapshot`: a hash, spatial or trie is walked in key order through a scratch copy of
-  // its records (`n_hash_sorted`; a radix tree's walk is ordered already, `n_radix_sorted`),
-  // released after the loop.
+  // its records (`n_hash_sorted`; a radix tree's walk is ordered already, `n_radix_sorted`,
+  // @PLN48), released after the loop.  A walk over `unordered(h)` takes the slot-order snapshot
+  // (`@FR-C-Order`'s keyed exception, @C151).
   scratch = -1;
   if ct is TyHash || ct is TyRadix || ct is TyTrie {
     scratch = el_vars::create_unique(vars, "hash_scratch", el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, el_types::deps(ct)));
@@ -2755,8 +2763,8 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   pre: vector<ir::Node> = if held_src >= 0 { [held_fill] } else { [] };
   if scratch >= 0 {
     el_vars::set_var_type(vars, scratch, el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, el_types::deps(ct)));
-    // A range slice's call builds the scratch itself (`keyed_slice`); a whole collection is
-    // copied into one.
+    // A range slice's call builds the scratch itself (`keyed_slice`, @PLN48 S3); a whole
+    // collection is copied into one.
     built = match el_ir::unspan(x.code) { NdCall { def_nr } => el::def(e, def_nr).name == "n_trie_prefix" || el::def(e, def_nr).name == "n_spatial_range", _ => false };
     pre += [el_ir::v_set(scratch, if built { x.code } else { el::cl(e, if ct is TyHash { if unordered { "n_hash_unsorted" } else { "n_hash_sorted" } } else { "n_radix_sorted" }, [x.code, ir::NdInt { n: known }]) })];
     src = ir::NdVar { n: scratch };
@@ -2959,6 +2967,8 @@ fn walked_type(src: ir::Node, t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// A combinator's callback over a TUPLE element: the element is unboxed from its record into the
+// stack tuple the callee declares (loft#1074).
 fn tuple_callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v: integer, ttd: integer, elems: vector<ir::TypeT>) -> ir::Node? {
   ub = el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, ttd, elems);
   if ub == null {
@@ -2974,6 +2984,8 @@ fn tuple_callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, 
   cr!.code
 }
 
+// A named callback's per-element call: a callee answering a heap value takes the hidden buffers an
+// ordinary call site fills, through `call_args` (loft#945).
 fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v: integer, elm_t: ir::TypeT) -> ir::Node? {
   def = el::def(e, d);
   if def.def_type != el::DT_GENERIC && len(def.attributes) == 1 && !(def.attributes[0]!.typedef[0] is TyRefVar) {
@@ -3111,6 +3123,8 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
 
 // `Parser::reduce_is_special`: scalar and `text` accumulators fold in place; heap accumulators
 // (`struct`, `vector`, …) route to the stdlib's generic `reduce<T, U>` unless open on a type var.
+// The accumulator is the one the fold names: the init's type, or the callback's first parameter
+// where a bare `[]` says nothing (loft#956).
 pub fn reduce_is_special(e: el::El, types: vector<ir::TypeT>) -> boolean {
   if len(types) != 3 {
     return true;

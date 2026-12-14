@@ -86,7 +86,8 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
   "`{form}` is an `operator` a format string reaches with each piece it builds, and is not called by name — write the format string"
 }
 
-// Does a bound of type variable `tv` declare the member `key`, at any arity?
+// Does a bound of type variable `tv` declare the member `key`, at any arity?  A hole over a type
+// variable renders through `to_text` only where THIS function's bound supplies it (`@FR-G-Sat`).
 fn bound_declares(e: el::El, tv: integer, key: text) -> boolean {
   for iface in el::def(e, tv).bounds {
     for c in e.b.data.definitions {
@@ -906,12 +907,15 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         return;
       }
       kt = el::def(e, n).known_type;
+      // A scalar enum is cast to text before the spec applies, so `:j` renders its name
+      // unquoted (loft#768).
       if kt == el_schema::NO_TYPE || !is_ref {
         list += [format_text_as(e, start, w, el::cl(e, "OpCastTextFromEnum", [val, ir::NdInt { n: kt }]), f)];
       } else {
         list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
       }
     },
+    // A keyed collection formats as the list of its records in its own order (`@FR-Op-Conv`).
     TySorted { n: _ } => {
       list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(tp)) }, ir::NdInt { n: db }])];
     },
@@ -959,7 +963,9 @@ pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir:
 // `try_bound_to_text_call` + `append_user_text_unless_null`: a type's own `operator to_text`
 // renders it — a struct's, an enum's, and a variant held as itself takes its enum's
 // (`display_owner`, `@FR-F-Render`, @C177) — handed a fresh work text for a hidden `&text`
-// buffer (`p242_to_text_work`), its answer appended unless the value is null, the value held in
+// buffer (`p242_to_text_work`), its answer appended unless the value is null — the null test
+// stands before the call, so `to_text` never runs on a null `self` (`@FR-F-FaultSafe`, @C142) —
+// the value held in
 // a `hole_subject` temp unless it is a place a test may read twice.  False when the type has no
 // such operator and the built-in rendering stands; true when it appended or refused.
 #long "inherited"
