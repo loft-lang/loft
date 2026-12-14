@@ -25,8 +25,7 @@ use crate::variables::Function;
 ///
 /// STORE-backed elements only.  A tuple's `text` element is a `Str` VIEW — `put_text`
 /// stores the pointer+length pair, never an owning `String` — so there is nothing to
-/// release, and `OpFreeText` on the element reads that view as a `String` (a SIGSEGV;
-/// loft#1004 was the operand arithmetic underflowing before it got that far).  The
+/// release, and `OpFreeText` on the element reads that view as a `String` (a SIGSEGV).  The
 /// bytes a tuple element views belong to whatever built them: a literal, or a `__ncc_N`
 /// temp its consumer frees.
 /// What the scan knows about a tuple's members when it releases them: which the tuple's latest
@@ -96,7 +95,7 @@ pub(super) fn tuple_owned_elem_frees(
     let mut out = Vec::new();
     for &(_offset, idx) in crate::data::owned_elements(elems).iter().rev() {
         // loft#1532 — a member ASSIGNMENT asks for its ONE element: the same ownership test,
-        // with no pairing handed in, is the bare release `(H-Drop-Not)` gives a displaced field.
+        // with no pairing handed in, is the bare release `@FR-H-Drop-Not` gives a displaced field.
         if only.is_some_and(|o| o != idx) {
             continue;
         }
@@ -264,7 +263,7 @@ pub(super) fn tuple_call_mints(
     function: &Function,
     data: &Data,
 ) -> Option<HashMap<u16, Option<u16>>> {
-    // `formal/coroutines.md` `(G-Own)` — a tuple an ADVANCE produces is the consumer's whole:
+    // `@FR-G-Own` — a tuple an ADVANCE produces is the consumer's whole:
     // every member arrives in a store the generator handed over, so each is its record's only
     // name and its release runs the type's hook, exactly as for an adopting call.
     if let Value::Call(d, args) = rhs.unspan()
@@ -466,8 +465,8 @@ pub(super) fn written_tuple_members_in(code: &Value) -> HashSet<(u16, u16)> {
 impl Scopes<'_> {
     /// loft#1532 — a member ASSIGNMENT `t.i = e` over an element the tuple owns ALONE: its
     /// pairing is `None`, handed over at the literal (see `written_tuple_members`) or a
-    /// bufferless mint.  `layout.md (L-Tuple)` makes the member a field, so the record it
-    /// displaces is released and its hook is not run (`heap.md (H-Drop-Not)`); the claimant of
+    /// bufferless mint.  `@FR-L-Tuple` makes the member a field, so the record it
+    /// displaces is released and its hook is not run (`@FR-H-Drop-Not`); the claimant of
     /// the value written is disarmed after the put, so the element stays the sole owner and the
     /// pairing is the same on every path.  Anything else keeps the plain put: an element with
     /// another claimant, or one this scan cannot pair, releases nothing here.
