@@ -7167,7 +7167,7 @@ use a separate collection or add after the loop"
                 amp_unlowered = false;
                 self.record_heap_member_link(t, i);
                 // A link to a text member of a by-value PARAMETER can write it: the parameter
-                // takes its owned copy first (loft#1278), and on this pass the link names it.
+                // takes its owned copy first (`@FR-F-ParamTuple`), and on this pass the link names it.
                 let mut t = t;
                 if let Type::Tuple(elems) = self.vars.tp(t).base()
                     && elems
@@ -11037,8 +11037,8 @@ use a separate collection or add after the loop"
     ///
     /// The question is about TRANSPORT, not about the top-level shape: a tuple argument is
     /// passed with borrowed text elements however deeply they sit, so `((integer, text), …)`
-    /// needs the owning promotion exactly as `(integer, text)` does (loft#1278, and the same
-    /// one-level-in fact the read side keeps).
+    /// needs the owning promotion exactly as `(integer, text)` does (`@FR-F-ParamTuple`, and the
+    /// same one-level-in fact the read side keeps).
     /// `@FR-Const-Foreign` — does `code`, the assignment just built, bind the value of a call to
     /// a `-> const T` producer (`Definition::returned_const`: a mapped file, a library's adopted
     /// buffer)?  Searched through the wrappers an assignment is built in — the `Set` of the
@@ -11218,7 +11218,7 @@ use a separate collection or add after the loop"
         shadow
     }
 
-    /// loft#1278 — a by-value tuple PARAMETER carrying text whose member is written takes an
+    /// `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text whose member is written takes an
     /// owned shadow local (`__tp_<name>`, seeded at function entry), the first time any write
     /// names it: a plain `t.0 = …` and a compound `t.0 += …` alike.  The parameter itself is
     /// the caller's tuple passed borrowed (`&str` members on `--native`), so a write to it
@@ -12370,7 +12370,7 @@ use a separate collection or add after the loop"
                     self.convert(&mut rhs, &Type::Null, member);
                 }
             }
-            // loft#1278 — a by-value tuple PARAMETER carrying text is promoted to an owned
+            // `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text is promoted to an owned
             // shadow local the first time an element is written, which is the same move a
             // plain `text` argument already makes (`__tp_<name>`, seeded at function entry).
             //
@@ -12474,7 +12474,7 @@ use a separate collection or add after the loop"
         let mut to = code.clone();
         for op in ["=", "+=", "-=", "*=", "%=", "/="] {
             if self.lexer.has_token(op) {
-                // loft#1278's promotion for the routes past the member-assignment branch above:
+                // The `@FR-F-ParamTuple` promotion for the routes past the member-assignment branch above:
                 // a compound write to a parameter tuple's member (`t.0 += "!"`) writes it too.
                 // The second pass reads `t` as the shadow, so the answer is not needed here.
                 if let Value::TupleGet(root, _) = to.unspan() {
@@ -14091,7 +14091,7 @@ use a separate collection or add after the loop"
                         if matches!(inner.base(), Type::Tuple(_))) =>
             {
                 // A link to a text member of a by-value PARAMETER can write it, so the parameter
-                // takes the owned copy a write to the member gives it (loft#1278); the second
+                // takes the owned copy a write to the member gives it (`@FR-F-ParamTuple`); the second
                 // pass reads every mention of it as that copy.
                 // On this (first) pass the link names the copy it just created, so both passes
                 // type the link alike.
