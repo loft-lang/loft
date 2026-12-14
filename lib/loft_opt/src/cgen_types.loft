@@ -173,7 +173,8 @@ pub fn variable_shapes(d: ir::Definition, why: &text) -> vector<text>? {
       _ => whole,
     };
     // A name the first pass met before its declaration, a local only ever bound to `null`,
-    // and a local bound to a value that never arrives: a placeholder nothing reads.
+    // and a local bound to a value that never arrives (`@FR-C-Never`: the parser keeps the
+    // diverging value and nothing after it, loft#2388): a placeholder nothing reads.
     placeholder = match tp {
       TyNull => true,
       TyNever => true,

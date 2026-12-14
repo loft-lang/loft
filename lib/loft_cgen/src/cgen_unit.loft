@@ -100,6 +100,8 @@ pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
     push += "    size_t fm = cx->nfnrefs;\n";
     release = "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n";
   }
+  // A frame that registers a walk raises the depth, so a callee's walk never ends its
+  // caller's walks (`@FR-I-Position`).
   if wr.text.contains("loft_walk_begin(") {
     push += "    uint32_t wm = ++cx->walk_depth;\n";
     release += "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n";
@@ -236,9 +238,14 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
       fetches = true;
     }
     if n == "n_file_map" {
-      // `file_map` is the one producer of a foreign store, and a mapped file is read-only.
+      // `file_map` is the one producer of a foreign store (@PLN174), and a mapped file is
+      // read-only.
       foreign = true;
     } else if d.position.file.ends_with("02_files.loft") && !n.starts_with("Op") && !n.contains("#") {
+      // `@FR-Path-Case`: a unit that reaches the file library's functions compares a name with
+      // its directory's entries through the full lowercase mapping, so it carries the case
+      // table.  An `Op…` and a type's own `operator to_text` (`@C177` reaches every override)
+      // are no file access.
       fold = true;
     } else if n.starts_with("n_json_") || n.starts_with("t_9JsonValue_") || n == "n_struct_from_jsonvalue" {
       json_tree = true;
@@ -293,6 +300,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   if reflects {
     json += "#define LOFT_REFLECT 1\n";
   }
+  // A lazy driver's fault is contained and the program goes on, so its frames' texts are
+  // released at the jump (`LOFT_HOLD`, loft#2198).
   if lazy {
     json += "#define LOFT_LAZY 1\n#ifndef LOFT_HALT_RELEASE\n#define LOFT_HALT_RELEASE 1\n#endif\n";
   }

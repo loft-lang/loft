@@ -6,6 +6,9 @@
 // assembly (doc/claude/plans/91-self-host/12-c-generator.md).  A program image in, the C unit
 // out, byte for byte as the Rust generator writes it — or a refusal that names the first
 // construct this generator does not carry yet, never another unit.
+//
+// The unit starts with the C runtime whole, the test ledger of `@F38`'s checked arithmetic
+// included (`runtime`).
 
 use opt_apart_records;
 use opt_apart_value;
@@ -83,7 +86,8 @@ pub fn runtime(dir: text, missing: &text) -> text? {
     }
     out += part;
   }
-  // A library's native part behind the loft-ffi ABI: the ABI's own header, then the host side.
+  // A library's native part behind the loft-ffi ABI (@PLN205): the ABI's own header, then the
+  // host side.
   ffi = file("{dir}/../../loft-ffi/include/loft_ffi.h").content();
   host = file("{dir}/loft_ffi_host.h").content();
   if ffi == null || host == null {
@@ -147,7 +151,8 @@ pub struct Cx {
   // not carried by this writer (`why_work` says why).
   pub work_twins: vector<integer>,
   pub why_work: text,
-  // The memo of the store-write question (`Cx::hoist_memo.stores_written`).
+  // The memo of the store-write question (`Cx::hoist_memo.stores_written`): the unit's one
+  // answer per callee, which every rewrite reads (`@FR-Fact-One`).
   pub writes: opt_writes::Writes,
   // The operators the ownership oracle reads by number (`own::Ops`).
   pub ops: own::Ops,
@@ -308,7 +313,8 @@ pub fn new_cx(b: ir::Bundle) -> Cx {
   }
 }
 
-// The place twin `t` is called: it is written with the unit (`request_twin`).
+// The place twin `t` is called: it is written with the unit (`request_twin`), once for equal
+// keys (`@FR-Fact-Twin`).
 fn request_twin(x: Cx, t: cgen_names::Twin) {
   for known in x.twins {
     if cgen_names::same_twin(known, t) {
@@ -439,8 +445,8 @@ fn def_index(b: ir::Bundle, name: text) -> integer {
   -1
 }
 
-// The unit of the program in `b` (`emit_program`): the runtime, the program's functions and a
-// `main` that calls the program's.  `runtime_text` is `runtime`'s answer.  The debug unit
+// The unit of the program in `b` (`emit_program`): the runtime — whole, so the unit compiles
+// alone (`@C169`) — the program's functions and a `main` that calls the program's.  `runtime_text` is `runtime`'s answer.  The debug unit
 // (`emit_program_with_source_lines`) marks each statement with a `#line`: a function without a
 // statement has none, so what is carried today is the same text in both forms, and the form
 // becomes a parameter with the first statement written.

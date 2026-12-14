@@ -4100,7 +4100,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   // `variable_shapes`): the function's own tuples, in variable order, before anything its
   // body writes — a twin written on the way, a site tried and declined — names another.
   number_tuples(x, shapes);
-  // `@FR-R-ValueRecord`: the value locals and tuple parameters are structs.
+  // `@FR-R-ValueLocal`: the value locals and tuple parameters take their struct shapes.
   cgen_vr::local_shapes(x, index, shapes);
   number_tuples(x, shapes);
   // `@FR-R-DecodeView`'s structure clause: a producer twin's call variables hold shapes, a
