@@ -53,7 +53,6 @@ registered	@FR-S-Sound	Store runtime code (claims, frees, copies and walks of re
 registered	@FR-Slice-Box	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-Slice-Cap	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-Slice-Open	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
-registered	@I70	The database subsystem's feature tag: the port runs that subsystem on the shared C runtime, and its type table and sidecars only derive what the runtime reads.
 registered	@PLN101	The live-store count the plan's allocation harness reads is kept by the store runtime, which the port runs on the shared C runtime.
 registered	@PLN133	The stores a lazy driver creates are tracked by the store runtime, which the port runs on the shared C runtime.
 registered	ARC.md	The worker slot dispenser of a parallel run is store runtime code, which the port runs on the shared C runtime.

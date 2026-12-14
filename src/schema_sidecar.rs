@@ -10,8 +10,7 @@
 //! separate, self-describing descriptor (the `.dschema` sidecar) written BESIDE
 //! the store, so a later build can read what layout the store was written under
 //! and decide the reload/persistence **handoff**: hand over the raw store when
-//! the layout is unchanged, or serialize-before-handoff / migrate when it moved
-//! ([README](../doc/claude/plans/97-layout-contract/README.md)).
+//! the layout is unchanged, or serialize-before-handoff / migrate when it moved.
 //!
 //! The version/identity is the RUNNING program's live type table (the in-memory
 //! source of truth); the sidecar merely records it.

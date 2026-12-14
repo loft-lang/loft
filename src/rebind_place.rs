@@ -378,7 +378,7 @@ fn admit(
         return Err("the buffer's record type is not the local's");
     }
     // The own buffer shares no store with a sibling parameter — every road that hands a
-    // buffer in refuses one that does (a fresh `__ref_N`; `(R-Rebind)`'s and `(R-Place)`'s
+    // buffer in refuses one that does (a fresh `__ref_N`; `@FR-R-Rebind`'s and `@FR-R-Place`'s
     // argument conditions) — so its viewers are the locals that view IT, never the
     // parameters `store_viewers` must assume of an argument in general.
     let viewers = if own_buffer {
@@ -403,7 +403,7 @@ fn admit(
         }
     }
     let param_idx = param_idx.ok_or("the local is not an argument of the call")?;
-    // `(B-Disturb)` — "no view of x is live across the call": the CALL is now where x's
+    // `@FR-B-Disturb` — "no view of x is live across the call": the CALL is now where x's
     // store changes, so a view of it read after the call — a loop variable over one of its
     // fields, read after the body rebinds x — would read the record the callee rewrote in
     // place.  The call's own arguments are asked above; this asks every other reader.

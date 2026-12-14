@@ -9,6 +9,8 @@
 // What an advance produces is the consumer's, so before it suspends the generator forgets
 // every compiler temp holding it: neither its tail nor its abandonment then releases what the
 // consumer owns.
+//
+// @I84 — the coroutine runtime: what a yield hands across the value channel.
 use ir;
 use bgen;
 use own;

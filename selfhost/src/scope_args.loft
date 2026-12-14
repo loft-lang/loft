@@ -834,7 +834,7 @@ fn place_operand(b: ir::Bundle, outer_call: integer, arg_idx: integer, outer_is_
 
 // port: args.rs fn moved_source_arg — the argument whose store `outer_call` frees for itself
 // (`OpSets::freed_source_arg`), -1 for none: a lift of it would release that store a second
-// time (`@FR-H-FreeAll`).
+// time (`@FR-H-FreeAll`, `@FR-H-FreeTwice`).
 fn moved_source_arg(b: ir::Bundle, outer_call: integer, args: vector<ir::Node>) -> integer {
   if outer_call < 0 {
     return -1;

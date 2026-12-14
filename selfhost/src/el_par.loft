@@ -1,6 +1,7 @@
 // The `for … par(b = f(e, …), threads)` loop (`Parser::parse_parallel_for_loop` and
 // `build_parallel_for_ir`, src/parser/collections.rs; the worker by `parse_parallel_worker_fn`,
 // src/parser/builtins.rs).
+// @I58 — Parser (two-pass recursive descent to IR): the `par` loop and its worker.
 use ir;
 use syntax::*;
 use el;
@@ -41,7 +42,10 @@ pub struct Walk {
 // (`n_parallel_discard`).  The lanes carried: a wide scalar (an 8-byte integer, a float) and a
 // text.  A method worker, a generic worker, a worker of a nullable or struct-enum element, a
 // narrow, record, function, tuple or optional result, and an element that is no plain scalar,
-// text or record are refused by name.
+// text or record are refused by name.  A worker shares its starter's stores read-only
+// (`@FR-C-Shared`, `@C93`): a `&` parameter and a closure or function-variable extra argument are
+// refused, and each extra converts to its parameter as a call's argument does, so the par form
+// answers as the sequential loop does (`@FR-C-Det`).
 #long "inherited"
 pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: integer) -> el_ex_base::Ex {
   void = el_ex_base::Ex { code: ir::NdNull, tp: ir::TyVoid };
@@ -202,6 +206,8 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
       }
     }
   }
+  // A generic worker is instantiated as an ordinary call's is, by the element and the extras, and
+  // its result predicted alike on both passes (loft#1033).
   if d >= 0 && el::def(e, d).def_type == el::DT_GENERIC {
     all_w_tps = [elem] + extra_tps;
     ret = predict_worker_ret(e, d, all_w_tps);
@@ -430,7 +436,9 @@ fn rewrite_whole_binds(e: el::El, n: ir::Node, var: integer, accessor: ir::Node,
   }
 }
 
-// The worker of `par(b = f(e, …), …)`: `n_f`, a function and no template, or -1.
+// The worker of `par(b = f(e, …), …)`: `n_f`, a function or a template, or -1.  A function value
+// travels anywhere (`@FR-L-Escape`) but is no worker: a worker is named at the call, where its
+// safety is checked, and a value chosen at run time is refused (loft#1958).
 fn worker_def(e: el::El, worker: integer) -> integer {
   match e.p.nodes[worker] {
     SCall { at: _, f, args } => {
@@ -455,7 +463,9 @@ fn worker_def(e: el::El, worker: integer) -> integer {
   }
 }
 
-// `parse_parallel_worker_method`: `a.method()` on the element `a` — `t_<len><Type>_<method>` of
+// `parse_parallel_worker_method`: `a.method()` on the element `a` — `elem_name` the loop's source
+// spelling, which differs from the name it binds from the second loop over a name onward
+// (loft#915) — `t_<len><Type>_<method>` of
 // the element's struct (or the method's bare name), a function; -1 for any other worker, -2 for
 // one this port does not carry (an element that is no plain struct, a method that is none).
 fn method_worker_def(e: el::El, worker: integer, elem_name: text, elem: ir::TypeT) -> integer {

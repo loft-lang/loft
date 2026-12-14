@@ -91,6 +91,8 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     cx = Cx { admitted: ro.calls, const_ref: scope_fn::def_nr(b, "OpConstRef"), is_null: scope_fn::def_nr(b, "OpRefIsNull"), buffers: [] };
     out = substitute(b, cx, out, "");
     if len(cx.buffers) > 0 {
+      // (`OpFreeRecordIn`, the exit free of a placed result, releases as `OpFreeRef` does,
+      // `@PLN164`.)
       frees: vector<integer> = [];
       for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefUnlessEntry", "OpFreeRecordIn"] {
         x = scope_fn::def_nr(b, nm);
@@ -185,7 +187,8 @@ fn is_scalar_getter(nm: text) -> boolean {
     || nm == "t_6vector_len"
 }
 
-// port: op_sets.rs fn is_first_arg_write_name
+// The ops that write through their first argument — among them the out-of-line field writes the
+// rewrites lower to, each writing the field its first argument names (`@PLN219`).
 fn is_first_arg_write_name(n: text) -> boolean {
   n.starts_with("OpSet") || n.starts_with("OpPush") || n.starts_with("OpAppendStack") || n.starts_with("OpClearStack")
     || n == "OpNewRecord" || n == "OpAppendCopy" || n == "OpAppendVector" || n == "OpClearVector" || n == "OpClearKeyed"

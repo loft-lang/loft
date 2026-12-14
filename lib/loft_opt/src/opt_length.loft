@@ -19,7 +19,8 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
   if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.name } else { "" }
 }
 
-// `is_len_call`
+// A collection's length, in both its spellings: the `len` method (`t_<LEN><Type>_len`, CODE.md)
+// and the operator `@FR-R-Wrapper` turns it into.
 fn is_len(name: text) -> boolean {
   name == "n_len" || name == "OpLengthVector" || (name.starts_with("t_") && name.ends_with("_len"))
 }

@@ -8,7 +8,8 @@
 // function for function, each named beside its Rust home.  `ownership_report` writes the verdict
 // lines of `loft introspect --show-ownership` (`src/introspect.rs` `fn emit_ownership`) without
 // its overlay lines.  Its classes, Owned | Borrowed | Join, are the over-free fact of @PLN85:
-// a borrowed view that escapes into an owned position.
+// a borrowed view that escapes into an owned position.  Part of the scope and lifetime tracker
+// (`@I60`).
 //
 // Environment switches are read at their DEFAULTS (nothing set): `LOFT_OWN_DECLINE` is empty, so
 // `own_declines("join")` is false and its arm of `Own::join` is not ported.
@@ -180,7 +181,8 @@ pub struct Ops {
   pub projections: vector<integer>,
 }
 
-// src/op_sets.rs:45 fn projection_ops.
+// The ops that answer a view into their argument's store: what one of them answers is BORROWED,
+// never owned (`@FR-O-Oracle`).
 pub fn projection_ops(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for n in ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef", "OpWalkVec"] {

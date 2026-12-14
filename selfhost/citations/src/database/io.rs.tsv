@@ -1,2 +1,12 @@
-uncarried	13
+uncarried	0
 port	lib/loft_vm/src/files.loft
+registered	@C197	the port maps a file through the C runtime's `file_map` (`native_file_map`) and has no function of its own for it
+registered	@FR-Path-Refuse	the port resolves and refuses paths on the shared C runtime (`crt::list_dir`, `crt::read_bytes`, `crt::file_map`) and has no function for it
+registered	@FR-Path-Sep	the port lists a directory on the shared C runtime (`crt::list_dir`) and has no function for it
+registered	@FR-Path-Utf8	the port lists a directory on the shared C runtime (`crt::list_dir`) and has no function for it
+registered	@PLN102	the port answers a missing directory or file on the shared C runtime (`crt::list_dir`, `crt::read_bytes`) and has no function for it
+registered	@PLN174	the port maps a file through the C runtime's `file_map` (`native_file_map`) and has no function of its own for it
+registered	@PLN9	the port re-homes a relative path on the shared C runtime and has no function for it
+registered	loft#1861	the port creates a file on the shared C runtime and has no function for it
+registered	loft#708	the port fills an absent file's record on the shared C runtime and has no function for it
+registered	loft#851	the browser host's file system is the C runtime's and the web shell's, which the port does not replace

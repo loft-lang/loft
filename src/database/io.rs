@@ -455,8 +455,7 @@ impl Stores {
                 }
                 // @FR-L-Narrow-Decode — the file bytes are the VALUE modulo the width; the one
                 // value in the declared range `[min, min + 2^bits)` they name is the one stored.
-                // A `u16` reads 40000 from 0x9C40, an `i16` -25536 (loft#2757: the decode was
-                // signed for every 2-byte type, so a `u16` from 32768 up fell out of range).
+                // A `u16` reads 40000 from 0x9C40, an `i16` -25536.
                 Parts::Byte(min, _) => {
                     store.set_byte(r.rec, r.pos, min, wire_value(i32::from(data[0]), min, 8));
                 }
@@ -704,7 +703,7 @@ impl Stores {
     #[cfg(feature = "png")]
     pub fn get_png(&mut self, file_path: &str, result: &DbRef) -> bool {
         // #255 / @PLN9: re-home against the program anchor.  Outside the project
-        // reads as absent, like any other file (loft#708).
+        // reads as absent, like any other file (`@FR-Path-Refuse`).
         let Some(resolved) = self.resolve_path(file_path) else {
             return false;
         };
@@ -825,7 +824,7 @@ impl Stores {
     pub fn fs_list_dir(&mut self, path: &str) -> DbRef {
         // #255 / @PLN9: re-home a relative dir path against the program anchor.
         // Outside the project reads as absent — the same NULL a missing
-        // directory gives (loft#708).
+        // directory gives (`@FR-Path-Refuse`).
         let Some(resolved) = self.resolve_path(path) else {
             return DbRef::NULL;
         };
@@ -869,7 +868,7 @@ impl Stores {
     pub fn fs_read_bytes(&mut self, path: &str) -> DbRef {
         // #255 / @PLN9: re-home against the program anchor.  Outside the
         // project reads as absent — the same NULL a missing file gives
-        // (loft#708).
+        // (`@FR-Path-Refuse`).
         let Some(resolved) = self.resolve_path(path) else {
             return DbRef::NULL;
         };
@@ -956,7 +955,7 @@ impl Stores {
     #[must_use]
     pub fn fs_write_bytes(&mut self, path: &str, bytes: DbRef) -> bool {
         // #255 / @PLN9: re-home against the program anchor.  A path `file()`
-        // reports absent must not be creatable here (loft#708); `false` is the
+        // reports absent must not be creatable here (`@FR-Path-Refuse`); `false` is the
         // documented failure answer.
         let Some(resolved) = self.resolve_path(path) else {
             return false;

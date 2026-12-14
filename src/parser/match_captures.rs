@@ -192,7 +192,7 @@ impl Parser {
         let Some(field) = field else {
             return false;
         };
-        // The first attribute is the discriminant; a unit variant has none at all (loft#2168).
+        // The first attribute is the discriminant; a unit variant has none at all.
         let is_field = self
             .data
             .def(variant_def_nr)
@@ -562,8 +562,8 @@ impl Parser {
         // the DEF (`attr_type` answers `def.returned` for `usize::MAX`) — and a def cannot carry a
         // width, because the one `integer` def serves all seven.  So a narrow element was read
         // EIGHT bytes wide however the vector was declared, and `[a, .., z]` over a `vector<u8>`
-        // answered `21542142465` = `0x05_04_03_02_01`, the five elements swallowed whole
-        // (loft#1420).  `get_val` already selects the narrow read op from the spec when the alias
+        // answered `21542142465` = `0x05_04_03_02_01`, the five elements swallowed whole.
+        // `get_val` already selects the narrow read op from the spec when the alias
         // is absent; it just has to be given the type the caller still holds.
         if let Some((_, nullable, _)) = crate::data::Data::narrow_vector_element(elm_tp) {
             self.expr_not_null = !nullable;
@@ -571,9 +571,9 @@ impl Parser {
             return self.get_val(elm_tp, nullable, 0, get, u32::MAX);
         }
         // A TUPLE element is stored as a `__tuple<…>` record and lives on the stack as its
-        // members, so the read unboxes the element's DbRef member by member — the one read
-        // `v[i]` makes.  Handed the DbRef itself, a `vector<(…)>` slice binding read garbage on
-        // the interpreter's stack layout and failed to compile on `--native` (loft#1737).
+        // members (`@FR-T-Record`), so the read unboxes the element's DbRef member by member —
+        // the one read `v[i]` makes.  Handed the DbRef itself, a `vector<(…)>` slice binding
+        // read garbage on the interpreter's stack layout and failed to compile on `--native`.
         if let Type::Tuple(elems) = elm_tp.base() {
             return self.unbox_tuple_from_dbref(get, elems);
         }
@@ -618,7 +618,7 @@ impl Parser {
         // Scope cleanup did not know that and emitted `OpFreeRef(_stream_x_1)` at the end of
         // every pull iteration, whole-store freeing a stack-record ref: `BUG (#306)` on each
         // run of `match <iterator<StructEnum>>`, and only the store-0 guard stopped it from
-        // taking the eval stack with it (loft#920).  Same fact as `elm` below, one step
+        // taking the eval stack with it.  Same fact as `elm` below, one step
         // earlier in the same loop.
         //
         // Gated on the record case rather than set for every element type: `skip_free` is one
@@ -662,9 +662,9 @@ impl Parser {
         let exhausted = self.cl("OpCoroutineExhausted", &[Value::Var(gen_var)]);
         // The append a `[for x in <iter> { x }]` comprehension emits, through its one home:
         // this buffer carried its own copy, which wrote a `vector<T>` element as a scalar and
-        // so refused every element type but a scalar, text or struct-enum (loft#1737).
+        // so refused every element type but a scalar, text or struct-enum.
         let mut append_ops = self.append_element_ops(buf, elm_tp, elm, Value::Var(x));
-        // `(G-Own)`: a value the generator hands over is `x`'s own, so the append MOVES it
+        // `@FR-G-Own`: a value the generator hands over is `x`'s own, so the append MOVES it
         // into the buffer — the copy frees `x`'s store (`COPY_FREE_SOURCE`) and runs no drop
         // hook, since the resource went with the copy the buffer releases.  `x` stays
         // `skip_free`: nothing is left for its scope end to release.
@@ -930,7 +930,7 @@ impl Parser {
         // `@FR-H-Alloc` — a HEAP field (a vector, a struct, a struct-enum) is a VIEW into the
         // subject's store, exactly as a whole element is, so the per-element read carries the
         // same borrow dep `materialize_named_rest` gives it: typed as an owned value, its
-        // scope-end free released the SUBJECT's record on every iteration (loft#1735).  Each one
+        // scope-end free released the SUBJECT's record on every iteration.  Each one
         // is deep-copied into the projection; a scalar or text field is unchanged.
         let field_borrowed = Self::element_view_of(field_type, v);
         let iter_tp = Type::Iterator(

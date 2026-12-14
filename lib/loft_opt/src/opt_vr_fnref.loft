@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — the dispatch ARMS of a fn-ref call as `src/fnref.rs` answers them, with the
-// native generator's Rust spelling of a type (`src/rust_spelling.rs::rust_type`), which is what
+// native generator's Rust spelling of a type (`rust_type`, `@I68`), which is what
 // it compares: `@FR-R-ValueRecord`'s gate declines every arm of a dispatch whose ABI would
 // change, so it asks the arms exactly as the native emitter builds its `match`.
 
@@ -42,7 +42,9 @@ fn is_scalar(t: ir::TypeT) -> boolean {
   }
 }
 
-// `native_narrow_int`: the narrow Rust type a value of this range fits unencoded, "" none.
+// `native_narrow_int`: the narrow Rust type a value of this range fits unencoded, "" none.  The
+// VALUES the range holds decide, never its span: the offset encoding is a storage fact
+// (`@FR-L-Narrow-Decode`), and a value in flight is its plain number.
 fn native_narrow_int(s: ir::IntegerSpec) -> text {
   if s.min >= 0 && s.max <= 255 {
     "u8"
@@ -57,7 +59,8 @@ fn native_narrow_int(s: ir::IntegerSpec) -> text {
   }
 }
 
-// `link_base_type`: the Rust type behind a scalar `&τ` pointer.
+// `link_base_type`: the Rust type behind a scalar `&τ` pointer — a narrow integer's storage width,
+// so one pointer names a linked local and a field alike (`@PLN167`).
 fn link_base_type(inner: ir::TypeT) -> text {
   slot = narrow::local_slot(inner);
   if slot != null {
@@ -66,7 +69,10 @@ fn link_base_type(inner: ir::TypeT) -> text {
   rust_type(cgen_types::base(inner), CX_VARIABLE)
 }
 
-// `rust_spelling::rust_type`: the native generator's Rust spelling of type `t` in `context`.
+// The native generator's Rust spelling of type `t` in `context`.  A `&τ` is a raw pointer, which
+// may alias as two `&` parameters to one place do (`@FR-B-Ref-Alias`); every heap value is one
+// `DbRef` (`@FR-O-One-Kind`, `@C125`); a boolean is the tri-state byte in every context this asks
+// (`@PLN17`); a nullable integer is carried full-width and any other `τ?` as its `τ` (`@PLN25`).
 pub fn rust_type(t: ir::TypeT, context: integer) -> text {
   if context == CX_REFERENCE {
     return "&{rust_type(t, CX_ARGUMENT)}";

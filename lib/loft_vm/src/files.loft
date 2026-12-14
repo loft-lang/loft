@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I70 — the database subsystem's binary form of a value in a file.
+//
 // @PLN91 S6 — a value's binary form in a file: `OpWriteFile` and `OpReadFile` (`State::write_file`,
 // `State::read_file`, src/state/io.rs) with `Stores::read_data` / `write_data`
 // (src/database/io.rs) ported over the bundle's types.  The walk is loft's; every byte is the C
@@ -240,7 +242,8 @@ fn de(ts: vector<ir::DbType>, at: crt::Pos, tp: integer, le: boolean, off: integ
     PtInt { start: _, nullable: _ } => crt::de_at(at.s, at.r, at.p, off, 4, le),
     PtIntRaw { start: _, nullable: _ } => crt::de_at(at.s, at.r, at.p, off, 4, le),
     PtVector { content } => {
-      // Two widths (@C138): the element's stride in the store and its width on the wire.
+      // Two widths (@C138): the element's stride in the store, which carries `@FR-L-Align`'s
+      // padding, and its width on the wire, its fields one after another.
       size = ts[content]!.size;
       wire = binary_size(ts, content);
       if wire == 0 {

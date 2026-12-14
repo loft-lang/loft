@@ -1703,7 +1703,8 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   nm = el_types::elem_name(e, elem);
   md = if nm == "" { -1 } else { el::def_nr(e, "main_vector<{nm}>") };
   ops = el_ex_loop::next_operands(elem);
-  // (A struct enum's element is copied into the buffer as a source the copy frees.)
+  // A struct enum's element is the consumer's (`@FR-G-Own`): it moves into the buffer, the copy
+  // freeing its source.
   sen = el_types::struct_enum_def(elem);
   rec_enum = sen >= 0 && !(elem is TyOptional);
   // `materialise_stream`'s `vector_db(elm_tp, buf)`: the buffer's vector type is named where the
@@ -2817,7 +2818,8 @@ pub fn lengths_covered(shapes: vector<SliceShape>) -> boolean {
   true
 }
 
-// `parse_slice_pattern` for plain names, `_` and one `..` / `..rest` over `sv`.
+// `parse_slice_pattern` for plain names, `_` and one `..` / `..rest` over `sv`.  A tuple element is
+// a record, unboxed member by member where a name binds it (`@FR-T-Record`).
 #long "inherited"
 pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> SliceArm? {
   // A repetition group (`( V )*`, `( V )+`) over a struct enum: `parse_slice_repetition`; an
