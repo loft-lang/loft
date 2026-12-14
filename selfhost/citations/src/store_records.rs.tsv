@@ -11,3 +11,4 @@ registered	@FR-H-FreeTwice	the port owes it: the store records' `stop_found`, fi
 registered	@PLN239	the port owes it: the store records' `plain_records` for a null closure record; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#2764	the port owes it: the store records' borrowed-capture case of `OpSetDbRef`; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#2831	the port owes it: the store records' fresh fn answers (`fn_borrowed`, `fn_fresh_sites`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2907	the port owes it: the store records' carried references of a parameter (`State::carried`, `Run::carries`) and a stored reference leaving the frame; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
