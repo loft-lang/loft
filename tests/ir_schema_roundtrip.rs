@@ -546,6 +546,9 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// → `p2.loft` fails (`y`'s tuple types name no definition).
 /// @falsified-at: e09a894172 — by hand: `seed_placed_work_buffers` not seeding → `p3.loft`
 /// fails (`n_total` differs; the bytecode generator finds `n_count` called without its buffer).
+/// @falsified-at: bf01292d45 — by hand: `place_file` not refusing a use of a parsed file →
+/// `p4.loft` fails (`p` and `m` placed).  The one-source-per-file half has no cell here yet:
+/// lil_elab's H5 check reproduces it (`LazySplit` made twice).
 #[cfg(feature = "mmap")]
 #[test]
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {

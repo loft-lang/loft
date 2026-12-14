@@ -265,11 +265,16 @@ fixpoint), the class of the result's ownership (`use_analysis.rs`).
   gives `Data::has_loft_body`, and a parameter's attribute answers `heap_return_delivery`
   where no variable table came with the header.  Guard: `probes/ids/p3.loft` in
   `a_program_checked_against_placed_headers_declares_what_it_parses`.
-- **Measured on lil_elab** (`--check`, 95 libraries placed, 66 parsed): 140 of 162 files
-  declare what the whole parse declares.  The rest: 16 functions whose buffer counts differ
-  where a parsed file's caller meets a placed callee, 3 type numbers in field defaults (B6), 3
-  closures whose reference dependencies list one entry instead of two, and the fill hook
-  `n___fill_El__cap_writes`, made only in the whole parse.
+- **A placed file uses placed files only** (`place_file`): a placed function has no body,
+  so the call-graph questions (`work_buffer::reaches`) are sound only when nothing it can
+  reach is parsed.  A file used by a parsed file that uses it back is parsed.  And a file
+  keeps one source on both passes (`Parser::use_add_file`), whichever name reached it.
+- **Measured on lil_elab** (`--check`, 38 libraries placed, the rest parsed for cycles or
+  for using a parsed file): 140 of 162 files declare what the whole parse declares.  The
+  rest: 12 functions whose buffers differ in files parsed in both runs, decided by the order
+  the files are reached (README `Q12`); 4 type numbers in field defaults (B6); 4 closures whose
+  reference dependencies list one entry instead of two; `el_cell::n_value_of`; and the fill
+  hook `n___fill_El__cap_writes`, made only in the whole parse.
 
 ### B6 — generics, defaults, constants (S each) — README `P3c`
 
