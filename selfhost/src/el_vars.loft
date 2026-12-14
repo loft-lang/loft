@@ -89,7 +89,7 @@ pub struct LoopCounter {
   pub count: integer
 }
 
-// `@FR-B-Scope` (loft#1700): where a variable's binding was last recorded — the innermost open
+// `@FR-B-Scope`: where a variable's binding was last recorded — the innermost open
 // block's ordinal (0: the function's own scope) — on this pass.
 pub struct BoundAt {
   pub nr: integer,
@@ -534,7 +534,8 @@ pub struct Vars {
   // nullable vector is unknown to `unique_elm_var`, so its element temp keeps the bare reference.
   pub bare_literal: integer = -1,
   // `Parser::expected` for the one node a bind is about to read (`expect_node`): the type its
-  // target holds, which an `if` there hands its arms (an untyped `[]` built in its place)
+  // target holds, which an `if` there hands its arms (an untyped `[]` built in its place) — one
+  // channel for the expected type, not a field per use (`formal/types.md` D1)
   pub expect_node: integer = -1,
   pub expect: ir::TypeT = ir::TyVoid,
   // The vector type a `match` answering into an expected vector (a function's tail) hands its

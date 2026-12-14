@@ -17,6 +17,8 @@ use el_types;
 use el_vars;
 use diagnostics;
 
+// A `const` local as its own initialising bind records it: that bind sets the value and is no
+// write `const` forbids (`@FR-Const-ConstructExempt`).
 struct ConstBind {
   name: text,
   kind: text, // "param" | "var" | "view_param"
@@ -821,7 +823,8 @@ fn walk_fn_syn_diags(
           el::diag_error(cx, self_at, "`{plain_lhs}` is read in the statement that binds it");
         }
       }
-      // Check rebinding a plain non-`&` variable to `&place` (`x = &p`):
+      // Check rebinding a plain non-`&` variable to `&place` (`x = &p`): a local keeps the
+      // spelling of its first bind, so a copy never also links a place (`@FR-B-Ref-Alias`):
       if is_amp_rhs {
         match tnd {
           SName { name: tn2 } => {

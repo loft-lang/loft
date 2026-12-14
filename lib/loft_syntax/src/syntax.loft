@@ -565,6 +565,7 @@ fn alias(p: Syntax) -> integer? {
 
 // ImportSpec <- '::' ('*' / '(' ImportName (',' ImportName)* ')' / ImportName), held in a
 // carrier `SUse` (only `star` and `names`).                         imports.rs parse_import_spec
+// Several names are grouped with `()`: a flat comma list is no spec (@C76).
 fn import_spec(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1657,7 +1658,8 @@ pub fn op_expr(p: Syntax) -> integer? {
 }
 
 // `??` — right-associative (`@FR-G-Assoc`): `x ?? y ?? d` is `x ?? (y ?? d)`, every operand an
-// arm of its own coalesce.
+// arm of its own coalesce.  The loosest level, so a default binds after everything it may supply
+// a default for (`@FR-G-Post-Default`).
 fn coalesce_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2233,6 +2235,8 @@ fn field_init(p: Syntax) -> integer? {
   }
 }
 
+// An anonymous record takes `name: value` fields only: the shorthand `{ a, b }` a named literal
+// permits is no record here (`@FR-E-Record`).
 // AnonStruct <- '{' Field (',' Field)* ','? '}'                    control.rs parse_block_inner
 fn anon_struct(p: Syntax) -> integer? {
   at = p.pos;
@@ -2624,6 +2628,8 @@ fn range_pat(p: Syntax) -> integer? {
   }
 }
 
+// A bound is an operand above the `|` level: in a pattern `|` separates alternatives and is
+// never the bitwise or (`@FR-P-Alt`).
 fn bound_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {

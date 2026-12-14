@@ -390,7 +390,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   named_false = false;
   any_wild = false;
   hoisted_caps: vector<ir::Node> = [];
-  // `match_void_arm`: an arm that finishes without a value.
+  // `match_void_arm`: an arm that finishes without a value — in value position that path has
+  // none, so the match must not answer its siblings' type there (loft#1386).
   void_arm = false;
   for an in arms {
     match e.p.nodes[an] {
@@ -409,7 +410,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           // as `w#N`, a view of the subject's own place (`OpGetField(subject, 0, T)`, borrowing
           // its source, never freed), hoisted ahead of the arm chain; the variant the arm tests
           // is proven for its body, so a field read through `w` reads that variant's own field
-          // (`capture_variant`).  The inner pattern is the arm's.
+          // (`capture_variant`, loft#2025).  The inner pattern is the arm's.
           vpats = pats;
           cap_names: vector<el_vars::VarName> = [];
           if len(pats) == 1 {

@@ -51,7 +51,6 @@ registered	@PLN229	The source name a native binary carries, set by the command l
 registered	@PLN237	The stores written beside the scoped image for the comparison with the port; the port reads that image, it does not write it.
 registered	@PLN84	The WebSocket frame-yield of an `--html` page; the port builds no page.
 registered	@PLN86	The `[sandbox]` policy and its admission walk are kept in the port's sandbox; `sandbox-check` and the warm-load bypass are the command line's.	selfhost/src/sandbox.loft
-registered	@PLN9	The path-resolution mode set for a run, which the port's driver does not replace.
 registered	@PLN90	The copy report printed by the command line, which the port's driver does not replace.
 registered	@PLN91	The image flags that hand the Rust compiler's images to the loft-in-loft comparison; the port reads those images, it does not write them.
 registered	@PLN97	`loft layout` and the layout bridges of an `--html` page, which the port does not replace.

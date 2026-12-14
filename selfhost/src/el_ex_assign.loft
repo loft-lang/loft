@@ -2008,7 +2008,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     },
     _ => {}
   }
-  // loft#1205 (`@FR-E-Asgn-Discharge`): `n[i]? += 1` — the `?` is peeled to the element it
+  // `@FR-E-Asgn-Discharge`: `n[i]? += 1` — the `?` is peeled to the element it
   // reads, the compound written through that place (bound once where its index has an effect),
   // and an integer element seeded with its default where it is null first (`discharge_seed`:
   // `if !n[i] { n[i] = 0 }`), so `null? + 1` is 1.  Another element type is refused by name.
@@ -3177,7 +3177,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       x = wx!;
     }
   }
-  // `@FR-B-Scope`, loft#1700: a bind after the name's block ended, at a type its old binding
+  // `@FR-B-Scope`: a bind after the name's block ended, at a type its old binding
   // refuses or that differs from it only in absence, is a new binding with a variable of its
   // own, named by the statement's position (`rebind_after_block`).
   // A loop's variable splits at ANY type, on both passes: it viewed an element of the walked
@@ -3745,7 +3745,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   ex(out_node, ir::TyVoid)
 }
 
-// `@FR-B-Scope`, loft#1700: does this bind, after `old`'s block ended, start a binding of its own
+// `@FR-B-Scope`: does this bind, after `old`'s block ended, start a binding of its own
 // — a loop's variable at any type; a known type its old binding refuses, that the first pass
 // could not type it against yet (`rebind_split_unforced`), or (an undeclared bind only) that
 // differs from it only in absence or views another base (`views_another_base`)?  The new binding (`rebind_after_block`, named by the token

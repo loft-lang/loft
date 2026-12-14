@@ -3130,7 +3130,7 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
     return u;
   }
   // `ended_spelling`: a spelling whose earlier binding has ended names that binding again once
-  // the loop's body is read (`restore_loop_spelling`, in `pop_loop`).
+  // the loop's body is read (`restore_loop_spelling`, in `pop_loop`, loft#2321).
   prior = el_vars::var(vars, src_id);
   lv = el_vars::loop_variable(vars, id, t, el_vars::loop_kind(vars, id));
   if src_id != "_" && prior >= 0 && prior != lv && el_vars::binding_ended(vars, prior) {
