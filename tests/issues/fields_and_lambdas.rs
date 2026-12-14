@@ -390,16 +390,17 @@ fn test() { x = V { v: [1] }; if x is V { _g = 0; x.v[0] = 9; } }"
     );
 }
 
-/// Over-reach guard: a pattern-bound LOCAL from a `const` variant field is a COPY
-/// (B-Copy), so mutating the LOCAL stays legal — only the direct `x.r = …` write on
-/// the enum value is the violation.  Guards against enforcing into the copied local.
+/// Over-reach guard: a copy of a pattern capture of a `const` variant field is a plain local
+/// (B-Copy), so writing it stays legal — only the direct `x.r = …` write on the enum value is
+/// the violation.  The capture itself is not assigned (@PLN236 VP step 4): its copy takes the
+/// new value under a name of its own.  Guards against enforcing const into the copy.
 #[test]
 fn pln40_enum_variant_bound_local_copy_allowed() {
     code!(
         "enum Kx { V { const r: integer }, Other { z: integer } }
 fn test() {
     x = V { r: 5 };
-    if x is V { r } { r = 9; assert(r == 9, \"a copy of a const variant field is mutable\"); }
+    if x is V { r } { n = r; n += 4; assert(n == 9 && r == 5, \"a copy of a const variant field is mutable\"); }
 }"
     )
     .result(loft::data::Value::Null);
