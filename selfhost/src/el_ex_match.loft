@@ -620,7 +620,9 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           b.code = el_ir::v_block(binds + [b.code], atp, if binding_arm { "binding_arm" } else { "match_arm" });
         }
         // Pass 1 counts a written `null` only: an arm's code may be unbuilt there
-        // (`first_pass_null_arm`).
+        // (`first_pass_null_arm`).  The null arm is read off the body's TYPE, so an arm that
+        // binds names first (`PN { name } => { …; null }`, its body wrapped in the bindings'
+        // block above) is still the null arm (loft#2339).
         if b.tp is TyNull || (!e.first_pass && el_ir::is_null(b.code)) {
           null_arm = true;
         }

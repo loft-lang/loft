@@ -459,7 +459,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         vars.walk_write_mark = outer_walk_mark;
         // The `if` after an armed step has been read: where its condition took the fit temp,
         // the step is split — the checked cast binds the temp, and the step's range guard reads
-        // it (`parse_block`'s fit rewrite).  Values are unchanged by construction.
+        // it (the adjacent form of @PLN152 step 5).  The armed step is this block's own: a
+        // nested block keeps its own `fit_at`.  Values are unchanged by construction.
         if fit_at >= 0 && s#index == fit_next {
           if vars.fit_var >= 0 && fit_at < len(l) {
             fb = el_ex_object::range_default_bounds(l[fit_at]!);
@@ -543,6 +544,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           },
           _ => {}
         }
+        // On the first pass a call to a function declared further down is still unknown: it is
+        // not taken for a value, so no `;` is demanded of it and it is not dropped (loft#2312).
         valued = match t {
           TyVoid => false,
           TyNever => false,
@@ -577,6 +580,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           } else {
             l += [ir::NdDrop { inner: x.code }];
           }
+          // A function body whose tail was dropped — a `;`, or no declared result
+          // (`@FR-F-Drop`) — answers nothing.
           if context == "return from block" {
             t = ir::TyVoid;
           }

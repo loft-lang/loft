@@ -1,4 +1,4 @@
-uncarried	163
+uncarried	56
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
@@ -28,3 +28,15 @@ registered	@FR-E-Assert	assert is ported in el_ex_builtin.loft (intrinsic), whic
 registered	loft#2090	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
 registered	@FR-G-Call	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
 registered	@FR-G-Done	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
+registered	@C161	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/P-Cap/a-capture-in-or-of-a-group-binds-what-the-group-matched.loft shows it
+registered	@C182	a call through a function value steps a link-slot return to its record in el_ex_link.loft's wrap_place_call_ref, which cites it	selfhost/src/el_ex_link.loft
+registered	@C63	the port owes it: the loft-in-loft holdout tests/scripts/36-parse-errors.loft shows it
+registered	@FR-Disp-Hint	the port owes it: the loft-in-loft holdout loft-suite/rules/dispatch/Disp-Hint/a-call-into-a-set-gives-no-type-hint-and-the-refusal-names-the-cure-refused.loft shows it
+registered	@FR-E-Is	the guard clause's variant proof is ported in el_ex_proof.loft (statement_proofs), which cites it	selfhost/src/el_ex_proof.loft
+registered	@FR-I-Widen	the port owes it: the loft-in-loft holdout loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft shows it
+registered	@FR-M-Fixed	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/M-Fixed/a-guard-that-can-change-the-subject-is-refused.loft shows it
+registered	loft#1742	the port owes it: the loft-in-loft holdout loft-suite/rules/types/C-Tuple/a-heap-tuple-returned-from-a-call-widens-its-members.loft shows it
+registered	loft#2545	the port owes it: the loft-in-loft holdout loft-suite/rules/types/I-Join/2545-an-empty-literal-arm-beside-a-late-typed-arm-takes-its-type.loft shows it
+registered	LOFT_LITERALS.md	the port owes it: the loft-in-loft holdout tests/reference/interpolation-values.loft shows it
+registered	@PLN196	the types a store call hands over are recorded only for the layout baseline (`Data::surviving`, `loft layout`), host tooling the port does not replace
+registered	STORE_RECORDS.md	both sites document cure-off switches of the store-records checker, which the port does not have

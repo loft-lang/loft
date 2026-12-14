@@ -703,6 +703,8 @@ fn ends_in_return_statement(e: el::El, body: integer) -> boolean {
 }
 
 // `var_bound_to_branch`: `v` is set from an `if` (through a block's or an insert's last operator).
+// Such a local may not be renamed onto the caller's buffer: each arm mints its own store and the
+// set rebinds the slot, so the buffer would be left with no owner (`@FR-O-Owner`).
 fn bound_to_branch(op: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => var == v && rhs_is_branch(inner),
@@ -722,7 +724,8 @@ fn rhs_is_branch(n: ir::Node) -> boolean {
 }
 
 // `var_call_rebound_nested`: inside a loop or a branch, `v` is set from a call that is handed a
-// vector work ref of its own (`__ref_N`).
+// vector work ref of its own (`__ref_N`).  Renamed onto the buffer, such a local would answer
+// the call's store, which its caller never handed in and so never frees (loft#1599).
 pub fn call_rebound_nested(e: el::El, vars: el_vars::Vars, op: ir::Node, v: integer, nested: boolean) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => {
@@ -751,7 +754,9 @@ pub fn call_rebound_nested(e: el::El, vars: el_vars::Vars, op: ir::Node, v: inte
 }
 
 // `var_bound_from_fresh_call`: `v` is set from a call of a function answering a vector that is
-// handed no work ref — the call makes the store.
+// handed no work ref — the call makes the store — the same leak on the straight line
+// (loft#1599).  A file read (`reading file`) fills a temp of its own and answers it, so it is
+// such a call too (loft#2760).
 pub fn bound_from_fresh_call(e: el::El, vars: el_vars::Vars, op: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => {
@@ -787,7 +792,8 @@ pub fn bound_from_fresh_call(e: el::El, vars: el_vars::Vars, op: ir::Node, v: in
 }
 
 // `var_rebound_reading_itself`: `v` is set from a (non-operator) call one of whose arguments
-// reads `v`.
+// reads `v`.  Renamed onto the buffer, `v` would be handed to that call as ITS buffer, which the
+// callee empties while reading it (loft#1895).
 fn rebound_reading_itself(e: el::El, op: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => {
@@ -1265,6 +1271,9 @@ fn record_def(e: el::El, t: ir::TypeT) -> integer {
 
 // A local, named or a work-ref, holding a record of another definition than the return: never the
 // return's buffer (`@FR-F-Ret`; a `[a, ..]` binding of a nullable element is a `__nullable<S>`).
+// Both sides are asked as records through `record_def`, so a record ENUM result counts as a
+// struct one does: bound as the buffer, another record's container freed the caller's store
+// twice (loft#2515).
 pub fn work_ref_of_another_record(e: el::El, vars: el_vars::Vars, v: integer, ret: ir::TypeT) -> boolean {
   vd = record_def(e, el_vars::tp(vars, v));
   rd = record_def(e, ret);
@@ -1336,6 +1345,8 @@ fn defined_by_projection(e: el::El, vars: el_vars::Vars, code: ir::Node, ctx: Ct
   ir_defined_by_projection(e, vars, code, v)
 }
 
+// Every bind of `v` counts, an arm's too: a `match` binds its arm's capture inside the `if` that
+// tests the arm, and any one of them borrowing makes the value a view on that path (loft#2314).
 fn ir_defined_by_projection(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(n) {
     NdSet { var, inner } => (var == v && borrows_local(e, vars, inner)) || ir_defined_by_projection(e, vars, inner, v),
@@ -1347,7 +1358,9 @@ fn ir_defined_by_projection(e: el::El, vars: el_vars::Vars, n: ir::Node, v: inte
 }
 
 // `expr_borrows_local`: a field or an element read rooted at a local that is no parameter and
-// no literal's backing store (or at a call's result).
+// no literal's backing store (or at a call's result).  Only the binding's own backing is
+// exempt: a read into any other local — a match subject, a work ref — is a part of a store the
+// function frees (loft#2314).
 fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   gf = el::def_nr(e, "OpGetField");
   gv = el::def_nr(e, "OpGetVector");

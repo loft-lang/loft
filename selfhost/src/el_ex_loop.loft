@@ -60,7 +60,7 @@ pub fn in_token(e: el::El, at: integer) -> integer {
 
 // `in_tok`: the `for`'s `in`, whose start names a destructuring loop's variable.
 // `Parser::nullable_collection_refusal` (`@FR-I-NullSrc`): a nullable collection or text has no
-// implicit unwrap, so walking it is the program's error naming both cures — `verb` what the
+// implicit unwrap (no `τ? ⤳ τ`: `formal/types.md` N-Coal / N-Default), so walking it is the program's error naming both cures — `verb` what the
 // caller does with it, `capability` what the dense type can, `outcome` what a discharged absent
 // one yields.  True where it fired (reported on the second pass).
 pub fn nullable_collection_refusal(e: el::El, t: ir::TypeT, verb: text, capability: text, outcome: text) -> boolean {
@@ -3216,6 +3216,10 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     el::refuse(e, "a `reduce` whose fold function does not take two arguments");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // The accumulator is the fold's first parameter, on both passes (loft#1959): read off the
+  // fold rather than off the initial value, an empty `[]` init gets its type from it, and an
+  // accumulator neither says is refused rather than left untyped (loft#956).  The initial
+  // value is converted into that type, not the other way round.
   acc_type = if !el_types::is_unknown(fn_args[0]!) { el_types::without_deps(fn_args[0]!) } else { el_types::without_deps(types[1]!) };
   if el_types::is_unknown(acc_type) {
     el::refuse(e, "a `reduce` with an unresolved accumulator type");
@@ -3237,6 +3241,9 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   if fv >= 0 {
     el_vars::set_defined(vars, fv);
   }
+  // A text accumulator is a function-scope work buffer from the second pass's own sequence, so
+  // the block that answers it never outlives it (loft#951); a keyed one a function-scope
+  // `__kvb_N` work ref, a keyed collection having no wrapper record to hand out (loft#703).
   acc = if (ab is TyText) { el_vars::work_text_p2(vars) } else if keyed_kind(ab) { el_vars::work_keyed(vars, acc_type) } else { el_vars::create_unique(vars, "reduce_acc", acc_type) };
   el_vars::set_defined(vars, acc);
   int_t = count_type(e);
@@ -3341,6 +3348,9 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
     el_ir::v_set(step_v, el::cl(e, "OpCoroutineNext", [ir::NdVar { n: mv }] + next_operands(in_elem)))
   };
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
+  // The fold ends as a comprehension's loop does: a vector on its length, a generator when
+  // exhausted, any other source on an absent item — never on the element's value, which ended
+  // a `boolean` walk at `false` (loft#1000, loft#2415).
   break_if_null = if (in_b is TyVector) {
     ir::NdInsert { items: [vector_past_end(e, mv, idx)] }
   } else if (in_b is TyIterator) {
@@ -3348,6 +3358,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   } else {
     el_ir::v_if(el_ex_walk::item_absent_node(e, step_v, elm_t), brk, ir::NdNull)
   };
+  // A tuple element reaches the fold unboxed, as the callee declares it by value (loft#1074).
   is_tup_elem = (in_b is TyVector) && !(in_elem is TyOptional) && (in_elem is TyTuple);
   rtub: Ex? = if is_tup_elem { el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, el_types::tuple_def_of(e, match in_elem { TyTuple { elems: rte2 } => rte2, _ => [] }), match in_elem { TyTuple { elems: rte3 } => rte3, _ => [] }) } else { null };
   elem_arg = if rtub != null { rtub!.code } else { ir::NdVar { n: elm_v } };
@@ -3370,6 +3381,9 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   } else {
     fcall0
   };
+  // A text step goes through a buffer of its own, then into the accumulator: the callee clears
+  // the buffer it writes on entry, so binding the accumulator to it would keep only the last
+  // step (loft#951).
   fstep = if (ab is TyText) {
     fwork = el_vars::work_text_p2(vars);
     ir::NdInsert { items: [el::cl(e, "OpClearText", [ir::NdVar { n: fwork }]), el::cl(e, "OpAppendText", [ir::NdVar { n: fwork }, fcall]), el_ir::v_set(acc, ir::NdVar { n: fwork })] }

@@ -1589,8 +1589,8 @@ pub fn all_in(xs: vector<text>, ys: vector<text>) -> boolean {
 
 // `branch_yields_null`: a written null, or a null literal call, at a branch's end.  On the first
 // pass a bare null is also the placeholder of a call pass 1 cannot type (`first_pass_null_arm`),
-// so it counts on the second only; a forward call's block and a value behind a halt
-// (`give_halt_a_value`) answer nothing.
+// so it counts on the second only; a forward call's block (read as no null arm, loft#2305) and a
+// value behind a halt (`give_halt_a_value`) answer nothing.
 pub fn branch_yields_null(e: el::El, v: ir::Node) -> boolean {
   match v {
     NdSpan { inner } => branch_yields_null(e, inner),
