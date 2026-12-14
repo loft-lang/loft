@@ -1145,6 +1145,8 @@ fn holds_statements(ops: vector<ir::Node>) -> boolean {
   false
 }
 
+// A statement ends at the `Line` marker after it: `h = mk(); h2 = h; h.tag` on one line is three
+// statements, so the read after the move is seen (loft#2283).
 fn flow_block(fl: Flow, ops: vector<ir::Node>, st0: St) -> St {
   st = st0;
   gr = new_group();
@@ -1273,6 +1275,7 @@ fn nested_exits(fl: Flow, node: ir::Node, st: St, inner: integer) {
     },
     _ => {}
   }
+  // The loops of the expression itself between `node` and the exit have exits of their own (loft#2837).
   deeper = if node is NdLoop { inner + 1 } else { inner };
   for c in scope_fn::children(node) {
     nested_exits(fl, c, st, deeper);

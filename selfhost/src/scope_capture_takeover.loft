@@ -6,6 +6,13 @@
 // outlives the owner of a parameter it captured takes that store over, either by the static
 // escape move (`@PLN239 P5 S4`) or by run-time take-over at each release, loop re-mint, or
 // loop-pass vector clear.
+//
+// `fn mk(p: const P) -> fn() -> integer { … }` shares the caller's record (`@FR-L-CapHeap`): where
+// the closure outlives the argument's owner, the owner's release freed the store it still read, or
+// (a loop record reused in place, `@FR-R-LoopRecord`) the next pass wrote over it (loft#2747).  A
+// vector cleared at its own pass's end (`@FR-H-Drop`'s scope-end clause) is taken over like a
+// release, and a fn-ref parameter the same way (loft#2831).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -135,6 +142,9 @@ fn attr_nr(d: ir::Definition, nm: text) -> integer {
   -1
 }
 
+// A taken owner's drop hook (`@FR-H-Drop`) goes inside the take-over, with the free, where the
+// closure runs those hooks itself; it stays in front where the captured value owns nothing
+// droppable.
 fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
     return -1;

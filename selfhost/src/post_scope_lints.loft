@@ -5,6 +5,7 @@
 // @PLN91 — post-scope diagnostics and lints (`src/use_analysis.rs::post_scope_lints`,
 // `src/lease.rs`, `src/spent.rs`), checking `@FR-H-Copy-Refuse`, `@FR-H-Spent`, `lost-write`, and
 // `#superseded` steer diagnostics over the settled program definitions.
+// Part of the scope and lifetime tracker (`@I60`); the spent and lease rules' home is `formal/heap.md`.
 
 use ir;
 use syntax;
@@ -168,8 +169,9 @@ fn def_exists_named(b: ir::Bundle, nm: text) -> boolean {
   false
 }
 
-// True when `tp` owns a droppable resource (declares `OpDrop`/`OpDropAll` or holds a generator)
-// and does NOT lease copies via `OpCopy`/`OpCopyAll` (`@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).
+// True when `tp` owns a droppable resource (declares `OpDrop`/`OpDropAll` or holds a generator,
+// whose handle owns its frame without any hook, `@FR-G-Hold`) and does NOT lease copies via
+// `OpCopy`/`OpCopyAll` (`@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).
 pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
   bt = el_types::base(tp);
   match bt {

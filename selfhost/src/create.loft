@@ -11,6 +11,7 @@
 // A template is plain loft: the generated function binds every operand and argument to a local
 // of the parameter's own name, so the template reads `v1 + v2`, and `s` is the runner's
 // `state::State` (the counterpart of `s: &mut State`).
+// Part of the opcode implementations (`@I67`).
 
 use ir;
 use el;
@@ -193,7 +194,7 @@ fn operator_fn(def: ir::Definition, body: text) -> text {
     a = def.attributes[k]!;
     if !a.name.starts_with("_") && a.mutable {
       w = width(a.typedef[0] ?? ir::TyVoid);
-      // A boolean is tri-state on the stack (0, 1, 255 for null): read as its byte.
+      // A boolean is tri-state on the stack (0, 1, 255 for null): read as its byte (`@PLN17`).
       // An argument its template does not name is popped unbound (`let _ = @r` in `#rust`).
       bind = if body.contains(a.name) { "{a.name} = " } else { "" };
       out += "  {bind}s.get_stack_{if w == "bool" { "u8" } else { w }}();\n";
