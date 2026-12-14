@@ -39,9 +39,9 @@ registered	loft#568	Renumbering a frame variable's type deps with its references
 registered	loft#739	Whether a vector of a type is laid out by reference is the port's `linked_record`, read off the type's definition without minting one.	selfhost/src/el_ex_base.loft
 registered	@FR-E-NullArg	A nullable element is the standard library's `sort` to sort, by `<`'s order, in the port's `sorts_itself`.	selfhost/src/el_ex_builtin.loft
 registered	@FR-G-Select	Which declaration a call selects is the port's dispatch.	selfhost/src/el_dispatch.loft
-registered	loft#1537	An `insert` over a type variable's element is stamped (`tvinsert`) and lowered by each instance in the port's `insert_call`.	selfhost/src/el_ex_object.loft
-registered	@FR-I-Narrow	An inserted element is converted as a store into the slot by the port's `vector_insert` (`stored`).	selfhost/src/el_ex_object.loft
+registered	loft#1537	An `insert` over a type variable's element is stamped (`tvinsert`) and lowered by each instance in the port's `insert_call`.	selfhost/src/el_ex_store.loft
+registered	@FR-I-Narrow	An inserted element is converted as a store into the slot by the port's `vector_insert` (`stored`).	selfhost/src/el_ex_store.loft
 registered	loft#1670	The port refuses an `insert` into a vector member of a linked group (`el_ex_object::vector_insert`: "an `insert` into a vector member of a linked collection group").
 registered	@FR-F-Args	The port refuses an `insert` whose element reads the vector it goes into (`vector_insert` declines it; `insert_call`: "an `insert` into this collection or of this element: …").
 registered	loft#1548	The port refuses an `insert` whose element reads the vector it goes into (`insert_call`: "an `insert` into this collection or of this element: …"), so nothing is staged.
-registered	@PLN135	A hash reserves its bucket table (`OpReserveHash`) in the port's reserve call.	selfhost/src/el_ex_object.loft
+registered	@PLN135	A hash reserves its bucket table (`OpReserveHash`) in the port's reserve call.	selfhost/src/el_ex_store.loft

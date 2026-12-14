@@ -1400,7 +1400,8 @@ pub fn set_field(e: el::El, d: integer, a: integer, r: ir::Node, val: ir::Node) 
   write_at(e, at, r, pos, val)
 }
 
-// A plain field's write at `pos`: an integer through its slot's op, the rest through `write_op`.
+// A plain field's write at `pos`: an integer through its slot's op, at its declared width
+// (`@FR-L-Narrow`), the rest through `write_op`.
 pub fn write_at(e: el::El, at: ir::Attribute, r: ir::Node, pos: ir::Node, val: ir::Node) -> ir::Node {
   match el_types::base(at.typedef[0]) {
     TyInteger { spec } => {
@@ -1452,7 +1453,8 @@ pub fn write_op(at: ir::Attribute) -> text {
   }
 }
 
-// `Parser::parse_place_destructure`, `(a, b) = value`: the tuple held in a fresh `__ref_N`
+// `Parser::parse_place_destructure`, `(a, b) = value` (`@FR-T-Destr`, a `&(…)` binding unpacked
+// as the tuple it names): the tuple held in a fresh `__ref_N`
 // (`work_refs`), then each place assigned its member (`tmp.i`) as a plain `=` assigns it — a
 // name bound or rebound, `_` a fresh `_discard_N`.  A nullable or record-laid tuple, a place that
 // is not a bare name, and a member that is not a plain scalar are refused by name.  An arity
@@ -1643,6 +1645,8 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       _ => false
     };
     read = if declared_scalar && constant { match el_ir::unspan(x.code) { NdTuple { items } => items[i]!, _ => ir::NdNull } } else { ir::NdTupleGet { var: tmp, idx: i } };
+    // A member binds as its own type binds (@C64, @C65): a collection read off an owned tuple
+    // local is copied, anything else is read where it lives.
     if owned_base && el_types::is_collection(etb) && !e.first_pass {
       ocp = el_ex_tuple::member_owned_copy(e, vars, tmp, read, et);
       if ocp != null {

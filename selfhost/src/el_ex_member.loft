@@ -1150,6 +1150,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     if e.first_pass {
       return ex(ir::NdNull, wint);
     }
+    // The fold is a function named at the call, as a worker is: one chosen at run time is
+    // refused (loft#1960).
     pf_ok = len(list) == 4 && el::def_nr(e, "n_parallel_fold") >= 0
       && match types[0]! { TyVector { inner: pfe } => pfe is TyInteger, _ => false }
       && (types[1]! is TyInteger)
@@ -1940,6 +1942,8 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
     }
     return free;
   }
+  // A bare name reaches the receiver type's method, the one spelled for the receiver's own
+  // nullability first and the other spelling otherwise (`@FR-F-Recv`).
   base = td.name;
   optional = "{base}?";
   spellings = if first is TyOptional { [optional, base] } else { [base, optional] };
@@ -1961,10 +1965,11 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
 
 // `Parser::parse_call`'s builtins whose answer the receiver's TYPE decides, met where no
 // definition of the name takes the argument: `len(ix)` counts an `index`'s entries
-// (`index_len`, `OpLengthIndex`), and `size(x)` is a width known at compile time — a record's
-// packed size (`OpSizeStruct`), or a vector's or sorted's buffer as its element count times the
-// element's stride (`OpSizeVector`, @PLN110).  The argument is still evaluated; the width rides
-// as a second operand.  Null for any other call.
+// (`index_len`, `OpLengthIndex`: the count the B+tree keeps, `@FR-Col-Len`), and `size(x)` is
+// a width known at compile time — a record's packed size (`OpSizeStruct`), or a vector's or
+// sorted's buffer as its element count times the element's stride (`OpSizeVector`, @PLN110).
+// The argument is still evaluated; the width rides as a second operand.  Null for any other
+// call.
 pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
   wide = ir::TyInteger { spec: wide_spec() };
   // (A nullable index counts as its dense twin: an absent one has no entries.)

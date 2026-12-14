@@ -1,24 +1,24 @@
 uncarried	11
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_expressions.loft
-registered	@F17	named arguments are resolved in the call by name, ported in el_ex_object.loft	selfhost/src/el_ex_object.loft
+registered	@F17	named arguments are resolved in the call by name, ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
 registered	@F20	the synthesised enum dispatcher is ported in el_dispatch.loft	selfhost/src/el_dispatch.loft
 registered	@FR-B-OutOfLine	wrap_slot_place_call is ported in el_ex_link.loft	selfhost/src/el_ex_link.loft
-registered	@FR-B-Scope	Parser::call is ported in el_ex_object.loft, which waits for pass 2 on a later declaration there	selfhost/src/el_ex_object.loft
-registered	loft#2331	Parser::call is ported in el_ex_object.loft, which waits for pass 2 on a later declaration there	selfhost/src/el_ex_object.loft
-registered	@FR-Disp-Key	Parser::call is ported in el_ex_object.loft (a qualified call reaches its package's own set)	selfhost/src/el_ex_object.loft
-registered	@FR-F-Args	wrap_null_transparent is ported in el_ex_object.loft (null_transparent)	selfhost/src/el_ex_object.loft
-registered	@FR-F-Arity	Parser::call is ported in el_ex_object.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_object.loft
-registered	loft#1719	Parser::call is ported in el_ex_object.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_object.loft
-registered	loft#2537	Parser::call is ported in el_ex_object.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_object.loft
-registered	@FR-F-Recv	the call by name and its receiver are ported in el_ex_object.loft	selfhost/src/el_ex_object.loft
-registered	@FR-F-Std	Parser::call is ported in el_ex_object.loft (written_or_own)	selfhost/src/el_ex_object.loft
+registered	@FR-B-Scope	Parser::call is ported in el_ex_member.loft, which waits for pass 2 on a later declaration there	selfhost/src/el_ex_member.loft
+registered	loft#2331	Parser::call is ported in el_ex_member.loft, which waits for pass 2 on a later declaration there	selfhost/src/el_ex_member.loft
+registered	@FR-Disp-Key	Parser::call is ported in el_ex_member.loft (a qualified call reaches its package's own set)	selfhost/src/el_ex_member.loft
+registered	@FR-F-Args	wrap_null_transparent is ported in el_ex_member.loft (null_transparent)	selfhost/src/el_ex_member.loft
+registered	@FR-F-Arity	Parser::call is ported in el_ex_member.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_member.loft
+registered	loft#1719	Parser::call is ported in el_ex_member.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_member.loft
+registered	loft#2537	Parser::call is ported in el_ex_member.loft, where a refused call answers unknown with no code	selfhost/src/el_ex_member.loft
+registered	@FR-F-Recv	the call by name and its receiver are ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
+registered	@FR-F-Std	Parser::call is ported in el_ex_member.loft (written_or_own)	selfhost/src/el_ex_member.loft
 registered	@FR-I-Cursor	the refusal of next(c) is ported in el_ex_null.loft (refuse_step_by_name, cursor_step)	selfhost/src/el_ex_null.loft
-registered	@FR-Op-Name	the operator called by name is ported in el_ex_object.loft's call	selfhost/src/el_ex_object.loft
-registered	@PLN110	the size(v) fallback is ported in el_ex_object.loft (size_call)	selfhost/src/el_ex_object.loft
-registered	loft#824	the size(v) fallback is ported in el_ex_object.loft (size_call)	selfhost/src/el_ex_object.loft
+registered	@FR-Op-Name	the operator called by name is ported in el_ex_member.loft's call	selfhost/src/el_ex_member.loft
+registered	@PLN110	the size(v) fallback is ported in el_ex_store.loft (size_call)	selfhost/src/el_ex_store.loft
+registered	loft#824	the size(v) fallback is ported in el_ex_store.loft (size_call)	selfhost/src/el_ex_store.loft
 registered	@PLN162	overload selection is ported in el_dispatch.loft	selfhost/src/el_dispatch.loft
-registered	@PLN219	Parser::call is ported in el_ex_object.loft, which keeps a field link handed to a later callee	selfhost/src/el_ex_object.loft
+registered	@PLN219	Parser::call is ported in el_ex_member.loft, which keeps a field link handed to a later callee	selfhost/src/el_ex_member.loft
 registered	@PLN86	the #default parameter locks are ported in sandbox.loft	selfhost/src/sandbox.loft
 registered	loft#1538	the port refuses a template at its declaration (el_dispatch.loft template_ranks: a refused header refuses the program), so no call of one is answered	selfhost/src/el_dispatch.loft
 registered	loft#826	the port refuses this shape: el_diag.loft unknown_function raises "a call of an unknown function" where another library holds the name	selfhost/src/el_diag.loft

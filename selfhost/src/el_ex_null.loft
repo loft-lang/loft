@@ -1234,7 +1234,8 @@ pub fn source_between(e: el::El, from: integer, to: integer) -> text {
 // null), which `OpConvBoolFromEnum` reads both of; the shape comes from the enum's own
 // definition (`is_value_enum`), since a field read of one arrives as a reference.  A nullable
 // struct enum (`Shape?`, loft#1065) is a handle holding the reference sentinel a nullable
-// struct does, and its null is spelled by where it lives: discriminant 0 in an inline `__nullable<S>`, the
+// struct does, and its null is spelled by where it lives: discriminant 0 in an inline `__nullable<S>`
+// (`@PLN25`, which `!` reaches through `unary` too), the
 // slot's record pointer 0 in a field, and in a handle the store sentinel or, for a slot it
 // may view, a zero first word.
 pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT) -> ir::Node? {
@@ -1318,8 +1319,8 @@ pub fn step_of(e: el::El, vars: el_vars::Vars, at: integer, x: Ex) -> Ex {
   r
 }
 
-// `Parser::refuse_step_by_name` (C23-R9): a cursor's step is `#next` after its place; a written
-// `next(c)` / `c.next()` is refused, and still typed as the step.
+// `Parser::refuse_step_by_name` (`@FR-I-Cursor`, C23-R9): a cursor's step is `#next` after its
+// place; a written `next(c)` / `c.next()` is refused, and still typed as the step.
 pub fn refuse_step_by_name(e: el::El, vars: el_vars::Vars, at: integer, recv: ir::Node, method: boolean) {
   if e.first_pass || e.stepping {
     return;

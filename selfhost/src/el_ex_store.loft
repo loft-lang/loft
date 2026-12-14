@@ -91,9 +91,10 @@ pub fn size_call(e: el::El, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
 // it).
 // `Parser::parse_insert`: `insert(v, i, x)` / `v.insert(i, x)` makes room for one element at
 // `i` (`OpInsertVector`, held in `_ins_N`) and writes `x` into it — a primitive by its setter,
-// a record copied into the element.  Over a type variable's element the lowering is each
-// instance's (`tvinsert`).  An element that reads the vector it is inserted into is staged
-// first, a vector of vectors appends, a linked group links the record: not carried.
+// a record copied into the element.  Over a type variable's element the site is stamped and
+// the lowering is each instance's (`tvinsert`, loft#1537).  An element that reads the vector it
+// is inserted into is staged first, a vector of vectors appends, a linked group links the
+// record: not carried.
 pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_insert");
@@ -118,6 +119,8 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
   ex(ir::NdNull, ir::TyVoid)
 }
 
+// The element is a store into the vector's element slot (`stored`): converted as every element
+// write is, a narrowing refused (`@FR-I-Narrow`).
 pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT) -> ir::Node? {
   it = el_types::without_deps(inner);
   ib = el_types::base(it);
@@ -195,7 +198,7 @@ pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
     return ex(ir::NdNull, ir::TyVoid);
   }
   coll = match types[0] ?? ir::TyVoid { TyRefVar { inner } => inner, _ => types[0] ?? ir::TyVoid };
-  // A hash reserves buckets for its schema type.
+  // A hash reserves its bucket table for its schema type, an op of its own (@PLN135).
   if coll is TyHash && len(list) == 2 && el_types::base(types[1] ?? ir::TyVoid) is TyInteger {
     return ex(el::cl(e, "OpReserveHash", [list[0]!, list[1]!, ir::NdInt { n: el_schema::keyed_type(e, coll) }]), ir::TyVoid);
   }
@@ -217,17 +220,20 @@ pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) 
   ex(store_else(e, vars, x.code, orelse!), x.tp)
 }
 
-// `Parser::parse_store_else`, `place = value else { B }` (`@FR-H-Write-Else`): B runs exactly when
-// the write did not take.  The arm is read first, then the statement's steps are rewritten: a
-// write whose PLACE may be missing (an element past the end, a locked store) goes through
-// `_store_target_N`, taken over by the reported null where the place is absent or locked; a
-// narrow integer write whose VALUE may not fit is computed into `_store_value_N`, its range
-// guard reading that.  A statement that writes no place is refused by name (Rust reports it).
+// `Parser::parse_store_else`, `place = value else { B }` (@C130, `@FR-H-Write-Else`): B runs
+// exactly when the write did not take: a missing place, whose write is a no-op
+// (`@FR-H-WriteNull`, `@FR-H-WriteOOB`), a value its narrow slot does not fit
+// (`@FR-E-Uncomp-NN`), a locked store (`@FR-H-WriteLocked`).  The arm is read first, then the
+// statement's steps are rewritten: a write whose PLACE may be missing (an element past the end,
+// a locked store) goes through `_store_target_N`, taken over by the reported null where the
+// place is absent or locked; a narrow integer write whose VALUE may not fit is computed into
+// `_store_value_N`, its range guard reading that.  A statement that writes no place is refused
+// by name (Rust reports it).
 #long "inherited"
 pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer) -> ir::Node {
   arm = el_ex_assign::parse_block(e, vars, orelse, "else", ir::TyVoid).code;
   // (`flatten_inserts`: a nested `Insert` — a compound store's `__place` binding in front of an
-  // append's own steps — is the same statement, its steps read at this level.)
+  // append's own steps, loft#2571 — is the same statement, its steps read at this level.)
   steps: vector<ir::Node> = [];
   flatten_inserts(code, steps);
   // `store_shape`: the one place every write names, and the narrow write's range.
@@ -334,6 +340,10 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   pre_at: vector<integer> = [];
   pre_ops: vector<vector<ir::Node>> = [];
   absent = ir::NdNull;
+  // An absent or locked target is taken over by the reported null (`@FR-E-Report`: the arm is
+  // the report), and the setter skips through its own `rec == 0` test.  A record variable is
+  // bound through the view's projection (`@FR-R-CopyView`'s `OpGetField(a, 0)`): a plain set
+  // from it is a copy (`@FR-B-Copy`), where the write would land.
   if has_target {
     tp = store_target_type(e, vars, target);
     present = el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }]);
@@ -346,6 +356,8 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
     absent = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }])]);
   }
   misfit = ir::NdNull;
+  // The checked value is a full-width `integer?`, so the slot's own top code (`@FR-N-Reserve`)
+  // is never mistaken for a misfit.
   if narrow_at >= 0 {
     fv = el_vars::create_unique(vars, "store_value", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } });
     el_vars::set_defined(vars, fv);

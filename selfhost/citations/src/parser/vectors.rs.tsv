@@ -22,7 +22,6 @@ registered	@FR-B-Ref-AnnotationOnly	The port's syntax tree reads `!&a` as a unar
 registered	@PLN53	The port reports an undefined prefix operand as it reports any undefined name (`el_diag::unknown_variable`); no pass-1 placeholder reaches its code generator.	selfhost/src/el_ex_name.loft
 registered	LOFT_DECLARATIONS.md	The port reads a `&` scalar link as the scalar it names at every name read (`@FR-B-Ref-Uniform`), so a tuple member is never the link.	selfhost/src/el_ex_name.loft
 registered	loft#767	The port tokenizes the whole source before it parses, each hole's tokens marked as they are scanned, so no parser asks the lexer which mode a string was read in.	lib/loft_syntax/src/lex.loft
-registered	loft#1349	The port reads a lambda through `parse_function`, which boxes a lifetime-bearing tuple return in `boxed_tuple_return` as it does a named function's.	selfhost/src/el_definitions.loft
 registered	@PLN115	The port keeps no resolution index: the lambda parameter declaration an editor looks up is recorded by the Rust host.
 registered	loft#2614	The port reads a lambda through `parse_function`, which names its declared parameters the user's (`mark_declared_parameters`) as it does a named function's.	selfhost/src/el_definitions.loft
 registered	@FR-Disp-Hint	The port gives a short lambda no hint where the call names several definitions, and `lambda_expr` refuses it ("a short lambda (`|…|`) with no `fn(…)` its position expects").	selfhost/src/el_dispatch.loft

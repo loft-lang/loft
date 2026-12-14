@@ -1038,7 +1038,8 @@ pub fn halt_null(e: el::El, t: ir::TypeT) -> ir::Node? {
   el_convert::null_of(e, b)
 }
 
-// `void_dropped_statement_arms`: the arms of a branch in statement position, each voided — only
+// `void_dropped_statement_arms`: the arms of a branch in statement position, each voided — what
+// an arm yields is dropped (`@FR-F-Block`) and its work still runs (`@FR-F-Drop`); only
 // a branch's arms, never a bare block, which may be a keyed literal through a capture building
 // straight into its destination (loft#1326).
 pub fn void_dropped_arms(n: ir::Node) -> ir::Node {

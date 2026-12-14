@@ -26,7 +26,7 @@ registered	@FR-C-Var	A variant meets its enum's slot in the port's `convert_stor
 registered	@FR-Cap-Own	The port's sandbox admission walks the syntax tree and judges a write's provenance there, not at the assignment.	selfhost/src/sandbox.loft
 registered	@FR-Cap-Write	The port's sandbox admission walks the syntax tree and judges an append to a caller's collection there, not at the assignment.	selfhost/src/sandbox.loft
 registered	@FR-E-NullArg	A null operand of a text append makes it null in the port's `concat_operand`.	selfhost/src/el_ex_vector.loft
-registered	@FR-F-ParamHeap	Whether a parameter is handed on to a `&` is the port's `argument_view`.	selfhost/src/el_ex_object.loft
+registered	@FR-F-ParamHeap	Whether a parameter is handed on to a `&` is the port's `argument_view`.	selfhost/src/el_ex_member.loft
 registered	@FR-F-Render	The port renders a value through `string_expression`; the assignment does not.	selfhost/src/el_ex_format.loft
 registered	@FR-G-Delegate	The port delegates to a sub-generator in `yield_from`.	selfhost/src/el_ex_loop.loft
 registered	@FR-G-Own	The port copies a yielded value in `rewrite_yield_copy_nodes`.	selfhost/src/el_ex_loop.loft
@@ -59,7 +59,7 @@ registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-
 registered	@PLN163	The copy census (`copy_manifest`) is a Rust-side tool the port does not have.
 registered	@PLN167	The port binds a `&` to a text field or element by its store kind in `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@PLN199	The port marks a `use`d library's functions for the bridge where it numbers them (`fn_number_write`).	selfhost/src/el_ex_object.loft
-registered	@PLN219	The port's slot-link argument is built in `call_expression_inner`.	selfhost/src/el_ex_object.loft
+registered	@PLN219	The port's slot-link argument is built in `call_expression_inner`.	selfhost/src/el_ex_member.loft
 registered	@C127	The port's uncomputable default for a narrow slot without `?` is chosen in the conversion (`uncomputable_default`).	selfhost/src/el_convert.loft
 registered	@C85	The families that keep the in-band sentinel are told apart in the port's conversion (`uncomputable_default`).	selfhost/src/el_convert.loft
 registered	@FR-E-Uncomp	The port's uncomputable result is chosen in the conversion (`uncomputable_default`).	selfhost/src/el_convert.loft

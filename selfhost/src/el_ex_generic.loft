@@ -253,9 +253,11 @@ pub struct Binding { pub vars: vector<integer>, pub types: vector<ir::TypeT>, pu
 
 // Each type variable of `p` bound to the part of `a` it stands for, in the order the variables
 // first appear; a second meeting must agree, and a shape the two do not share fails the bind.
+// The binding half of `@FR-G-Mono`, and the read twin of the declaration check `@FR-G-Gen` asks.
 #long "inherited"
 pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
-  // A `&` link argument or parameter binds on the referent shape (`@FR-F-ParamRef`, `@FR-G-Mono`).
+  // A `&` link argument or parameter binds on the referent shape (`@FR-F-ParamRef`, `@FR-G-Mono`;
+  // a `&τ` is accepted wherever a `τ` is, `@FR-C-Ref`).
   match a {
     TyRefVar { inner: linked } => {
       bind_type_vars(e, p, linked, b);
@@ -282,7 +284,8 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     }
     picked = if p is TyOptional { el_types::base(a) } else { a };
     // `resolve_type_var`: the argument's borrows are the caller's, not part of the shape —
-    // every bound type strips deps via `without_deps` (and unboxes `__tuple<…>` to `TyTuple`).
+    // every bound type strips deps via `without_deps` (and unboxes `__tuple<…>` to `TyTuple`: a
+    // tuple a callback returns arrives boxed, loft#1349).
     at = match picked {
       TyReference { n: btd } => if btd >= 0 && btd < len(e.b.data.definitions) && starts_with(el::def(e, btd).name, "__tuple<") {
         ir::TyTuple { elems: [for bta in el::def(e, btd).attributes { el_types::without_deps(bta.typedef[0] ?? ir::TyVoid) }] }
@@ -414,7 +417,9 @@ pub fn template_binding(e: el::El, d: integer, types: vector<ir::TypeT>) -> Bind
 }
 
 // `Data::mangle_instance`: `i_<LEN><spelling>_<template>`, the bound types' identity spellings
-// joined by `#` — "" for a bound type this port spells no identity for.
+// joined by `#` — "" for a bound type this port spells no identity for.  The template is named
+// by its own definition (`n_head`, `t_6vector_head`), so a method template and a free one bound
+// at the same types never share an instance (loft#1539).
 pub fn instance_name(e: el::El, d: integer, b: Binding, open: boolean = false) -> text {
   spelling = "";
   for t in b.types {
@@ -428,7 +433,7 @@ pub fn instance_name(e: el::El, d: integer, b: Binding, open: boolean = false) -
     spelling = if t#index == 0 { sp } else { "{spelling}#{sp}" };
   }
   // `instance_key`: a library's template names its library (`@<library>`) — a template's name
-  // is unique only within its source, the instance lookup program-wide.
+  // is unique only within its source, the instance lookup program-wide (loft#2435).
   src = el::def(e, d).source;
   if src != el::STD_SOURCE && src != el::MAIN_SOURCE {
     spelling = "{spelling}@{el::source_label(e, src)}";
