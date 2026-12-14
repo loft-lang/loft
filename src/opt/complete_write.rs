@@ -21,7 +21,7 @@
 //!
 //! `LOFT_NO_COMPLETE_WRITE=1` turns the rule off on every backend: every mint prefills.  The
 //! fresh-field flags are written whatever the switch says — they are what a copy owes a
-//! destination just created, not the elision the switch turns off, and rustc's record push
+//! destination just created, not the elision the switch turns off, and the record push
 //! (`@FR-R-PushRec`) mints its element without the prefill either way.
 //! `LOFT_TRACE_IR_COMPLETE_WRITE=1` names each function's mints.
 
