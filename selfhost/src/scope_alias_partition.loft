@@ -3,6 +3,7 @@
 //
 // @PLN91 / @PLN239 P2 S2 — `src/scopes/alias_partition.rs` transcribed: the may-share partition
 // of a function's record locals.  Two locals in different classes never name one store on any run.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;

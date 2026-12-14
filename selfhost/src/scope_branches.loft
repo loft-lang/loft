@@ -5,7 +5,8 @@
 // @PLN91 — `src/scopes/branches.rs` transcribed: an `if` — scan both arms, reconcile what each
 // owns, and establish the slots an arm assigns at the parent scope.  The per-path facts the arms
 // reconcile (`owned_refs`, the backings, the tuple mints) belong to records, vectors and tuples,
-// which `scan_set` refuses, so they stay empty here and their reconcile is a no-op.
+// which `scan_set` refuses, so they stay empty here and their reconcile is a no-op.  Part of
+// the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -58,7 +59,8 @@ fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
 }
 
 // port: branches.rs fn split_variable — a split variable inherits `ov`'s materialise order
-// and buffer where a bind of `ov` in the branches reads the disturbed container.
+// (`@FR-B-View`'s materialise clause) and buffer where a bind of `ov` in the branches reads the
+// disturbed container.
 pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds: vector<ir::Node>) -> integer {
   nv = scope_fn::copy_variable(f, ov);
   f.variables[nv].materialised = false;
@@ -83,7 +85,9 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
   nv
 }
 
-// port: branches.rs fn scan_if
+// port: branches.rs fn scan_if — a name whose earlier binding's scope has ended and that an arm
+// binds at this `if`'s own scope is split and pre-inited here, so both arms name one variable
+// declared before the `if` (loft#1691).
 #long "inherited"
 pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> ir::Node {
   pre_inits: vector<integer> = [];
@@ -393,7 +397,11 @@ fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integ
   }
 }
 
-// port: branches.rs fn find_first_ref_vars
+// port: branches.rs fn find_first_ref_vars — the store-backed locals an `if` arm binds first,
+// pre-inited at the parent scope.  A dep collected earlier in this walk is ready, its null-init
+// written first (loft#2417), and so is the local's own name among its deps, the slot this
+// pre-init declares (loft#2636).  A nested `if`'s test is walked too: a guarded match arm binds
+// in its test (`@FR-M-Once`).
 fn find_first_ref_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
   match scope_fn::unspan(val) {
     NdSet { var } => {
@@ -460,7 +468,8 @@ fn find_split_first_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, 
   }
 }
 
-// port: branches.rs fn needs_pre_init
+// port: branches.rs fn needs_pre_init — through `base`, a nullable local is the same slot
+// (`@FR-L-Null`); a tuple needs it when a member does (loft#2175).
 pub fn needs_pre_init(t: ir::TypeT) -> boolean {
   bt = scope_fn::base(t);
   match bt {

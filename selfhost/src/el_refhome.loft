@@ -669,6 +669,8 @@ fn life_outlives(caller: boolean, p: vector<integer>, home_path: vector<integer>
 }
 
 // A `&` link is the record it reaches (`@FR-B-Ref-Uniform`), as Rust's `record_def` reads it.
+// A struct enum's record is one of its variants, so a variant literal is a holder too
+// (loft#2612).
 fn record_def_kt(e: el::El, tp: ir::TypeT) -> integer {
   match el_types::peel_link(tp) {
     TyReference { n: d } => el::def(e, d).known_type,
@@ -1079,7 +1081,10 @@ fn walk_carry(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<inte
   remember_holds(w, f, h, kept);
 }
 
-// 0 = refuse, 1 = hoist, 2 = place, 3 = evacuate.
+// 0 = refuse, 1 = hoist, 2 = place, 3 = evacuate.  The owners a hoist moves out and an
+// evacuation copies in front of are the home's chain members with no deps (`@FR-O-Proxy`).  A
+// holder that took a new value after its home did has cleared what was placed in its store,
+// so it is no candidate for a place of the home's own record.
 fn resolve_hold(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<integer>, hold: RefHold) -> integer {
   f = el::def(e, w.d_nr).variables;
   site = w.cur_site;

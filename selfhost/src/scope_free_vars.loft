@@ -1076,7 +1076,9 @@ fn inject_per_arm(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: ir::
   mine = arm_hand_off(s, value, f);
   ops: vector<ir::Node> = [];
   for v in sources {
-    // An arm handing the whole record out MOVED it: this arm owes nothing for it.
+    // An arm handing the whole record out MOVED it: this arm owes nothing for it.  One handing
+    // out a member made a copy, which leases a structure of its own (@PLN163 P6), so the record
+    // still owes its whole release there.
     if mine == v * 2 + 1 {
       continue;
     }
@@ -1483,7 +1485,8 @@ pub fn collect_return_sources(s: scope_scan::Scopes, n: ir::Node, out: vector<in
 
 // port: returns.rs fn collect_tuple_fn_members — `@FR-L-CapOwn`: the fn-ref LOCALS a tuple in
 // result position hands out as members (`return (g, 3)` delivers `g`'s closure as `return g`
-// does).  Only fn-typed locals: a heap member is copied into the tuple's own backing.
+// does).  Only fn-typed locals: a heap member is copied into the tuple's own backing
+// (`@FR-T-Cons`).
 pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::Node, out: vector<integer>) {
   match scope_fn::unspan(n) {
     NdTuple { items } => {

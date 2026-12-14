@@ -1,7 +1,8 @@
 #package
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @F11 — Tuples: who releases what a tuple local's fn member holds.
+// @F11 — Tuples: who releases what a tuple local's fn member holds.  Part of the scope and
+// lifetime tracker (`@I60`).
 //
 // @PLN91 — `src/scopes/tuple_fn_mirror.rs` transcribed (`@FR-L-CapKeep`, `@FR-L-CapOwn`): each
 // fn member of a tuple LOCAL gets a MIRROR, a fn local `__tfn_<t>_<i>` re-read after every write

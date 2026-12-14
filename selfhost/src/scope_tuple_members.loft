@@ -5,6 +5,7 @@
 // frees a tuple local owes per member, which members a call minted (`tuple_call_mint`), the
 // claimant work-refs a member's assignments make, and a member assignment over an element the
 // tuple owns alone.  Facts keyed by member are kept as `t * 65536 + i` (`scope_scan::TMap`).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -101,7 +102,8 @@ fn owned_elements(elems: vector<ir::TypeT>) -> vector<integer> {
 }
 
 // port: tuple_members.rs fn tuple_owned_elem_frees — the scope-exit / pre-reassignment frees of
-// a TUPLE local's owned elements, in reverse index order (`only` >= 0: that member alone).
+// a TUPLE local's owned elements, in reverse index order (`only` >= 0: that member alone).  An
+// element with no deps is taken as owned (`@FR-O-Proxy`), vetoed by the tuple's never-free mark.
 pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: integer, f: ir::Function, facts: Facts, only: integer) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   owned = owned_elements(elems);
@@ -148,7 +150,9 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
 }
 
 // port: tuple_members.rs fn claimant_disarms — each claimant work-ref of member `idx` of `v` but
-// `except`, set to the sentinel where it names the store the member's free releases.
+// `except`, set to the sentinel where it names the store the member's free releases.  Without
+// the disarm the claimant still names the freed store, the re-free the store records report
+// (STORE_RECORDS.md § The checks).
 fn claimant_disarms(b: ir::Bundle, claimants: vector<scope_scan::VarList>, v: integer, idx: integer, except: integer) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   if env_variable("LOFT_NO_CLAIMANT_DISARM") != null {
@@ -246,6 +250,7 @@ fn handed_member(e: ir::TypeT) -> boolean {
 
 // port: tuple_members.rs fn tuple_call_mints — the members of a tuple-literal RHS minted by
 // their own initializing call: member → claimant (-1 for a sole owner).  Null for any other RHS.
+// A tuple an advance produces is the consumer's whole, every member a sole owner (`@FR-G-Own`).
 pub fn tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> scope_scan::TMap? {
   u = scope_fn::unspan(rhs);
   match u {
@@ -701,8 +706,8 @@ pub fn tuple_backings_in(code: ir::Node, f: ir::Function, get_field: integer) ->
 }
 
 // port: tuple_members.rs fn Scopes::member_write — loft#1532: a member assignment over an
-// element the tuple owns ALONE releases what it displaces and disarms the claimant of the value
-// written; anything else keeps the plain put.
+// element the tuple owns ALONE releases what it displaces, without its hook (`@FR-H-Drop-Not`),
+// and disarms the claimant of the value written; anything else keeps the plain put.
 pub fn member_write(s: scope_scan::Scopes, b: ir::Bundle, v: integer, idx: integer, value: ir::Node, f: ir::Function) -> ir::Node {
   put = ir::NdTuplePut { var: v, idx: idx, inner: value };
   if scope_scan::tmap_get(s.tuple_call_mint, v, idx) != -1 {

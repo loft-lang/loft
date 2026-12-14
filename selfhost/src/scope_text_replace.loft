@@ -8,7 +8,7 @@
 // decided in its own frame; one owned by a parameter asks the greatest fixpoint over every
 // call of the function (`safe_params`).  A caller the pass refused has no settled body, so the
 // fixpoint is taken twice — its calls refuting, and its calls holding — and a site the two
-// answer differently is refused by name.
+// answer differently is refused by name.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -198,7 +198,9 @@ fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
   }
 }
 
-// port: text_replace.rs `Facts::owner_of` — -1 for a chain that branches or cycles.
+// port: text_replace.rs `Facts::owner_of` — -1 for a chain that branches or cycles.  A text
+// variable is no borrow on this walk: a local `text` is an owned copy, and the native slices
+// that borrow a store's text (`@FR-R-TextBorrow`) are declined where a release can run.
 fn owner_of(f: ir::Function, v: integer) -> integer {
   at = v;
   n = scope_fn::count(f);
@@ -355,7 +357,9 @@ fn collect_calls(b: ir::Bundle, n: ir::Node, under_call: boolean, caller: intege
   }
 }
 
-// port: text_replace.rs fn value_only_text_params
+// port: text_replace.rs fn value_only_text_params — is no `text` parameter of `def` read after a
+// text-field assignment could have released a block it borrows?  The reads are counted per path
+// and in order (loft#2310), an `if` taking the worse arm and a loop body walked twice.
 fn value_only_text_params(def: ir::Definition, replace: integer) -> boolean {
   f = def.variables;
   for x in f.variables {
@@ -377,7 +381,9 @@ struct ReadAfterRelease {
   read_after: boolean
 }
 
-// port: text_replace.rs `ReadAfterRelease::value`
+// port: text_replace.rs `ReadAfterRelease::value` — the replace's own value argument is trusted
+// wherever it stands: a text argument viewing a store the callee writes is copied at the call
+// (`@FR-F-ParamText`).
 fn rar_value(w: ReadAfterRelease, n: ir::Node, released: boolean) -> boolean {
   match n {
     NdSpan { inner } => { return rar_value(w, inner, released); },

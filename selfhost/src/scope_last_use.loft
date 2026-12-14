@@ -6,7 +6,8 @@
 // reclaim — the vector stores (`__vdb_N`) whose data dies before their scope ends, their
 // null-init relocated down to the build and an early free before the next store's build.  The
 // store-identity tags (`tag_stores`) and the guards (`reclaim_unfreed_eligible`,
-// `last_use_guard`) run only under a switch and are not carried.
+// `last_use_guard`) run only under a switch and are not carried.  Part of the scope and lifetime
+// tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -17,6 +18,8 @@ use own;
 
 // port: last_use.rs struct StoreLiveness — which store each local holds, and each store's
 // allocation, rebind-away and last read, in walk order.  Maps are indexed by variable (-1: none).
+// Per path (`@FR-O-Complete`): a store rebound away under a branch or loop is `pinned`, with no
+// death point, since the paths that skip the rebind still hold it.
 struct Liveness {
   db: integer,
   gf: integer,
@@ -338,7 +341,8 @@ fn reclaim_safe(code: ir::Node, f: ir::Function, st: integer) -> boolean {
   !holder_retained(code, holders)
 }
 
-// port: last_use.rs fn bound_to_a_captured_local — `Set(c, <call>(Var(st), …))` with `c` captured.
+// port: last_use.rs fn bound_to_a_captured_local — `Set(c, <call>(Var(st), …))` with `c` captured:
+// the closure keeps the store `c` named at its build past a rebind (`@FR-L-CapRebind`).
 fn bound_to_a_captured_local(code: ir::Node, f: ir::Function, st: integer) -> boolean {
   match code {
     NdSet { var, inner } => if scope_fn::is_captured(f, var) {
@@ -404,7 +408,8 @@ pub fn reclaim_free_intent(code: ir::Node, f: ir::Function, db: integer, gf: int
   plan
 }
 
-// port: last_use.rs fn drop_bearing_stores — the locals whose record type has a drop cascade.
+// port: last_use.rs fn drop_bearing_stores — the locals whose record type has a drop cascade,
+// which reclaim leaves alone: the hook belongs to the store's death (`@FR-H-Drop`).
 pub fn drop_bearing_stores(b: ir::Bundle, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   for v in 0..scope_fn::count(f) {

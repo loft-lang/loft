@@ -8,7 +8,8 @@
 // fresh store and copy into it under a presence test; the local then owns its copy (its view
 // dep and never-free mark cleared).  The ownership oracle reads the callees' parser bodies, as
 // Rust's does here; where a callee's body a refused pre-loop rewrite would have changed is
-// reached, the function is refused by name (`blocked`).
+// reached, the function is refused by name (`blocked`).  Part of the scope and lifetime tracker
+// (`@I60`).
 
 use ir;
 use own;
@@ -82,7 +83,10 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
 
 pub struct Walk { why: text }
 
-// port: value_struct.rs fn vs_source_temp
+// port: value_struct.rs fn vs_source_temp — the view temp the copy's source is bound to, so it
+// is evaluated once.  Typed from a destination with no deps it would read as an owner
+// (`@FR-O-Proxy`), so a projection's temp names the projection's root and is never freed
+// (`@FR-O-Override`).
 fn vs_source_temp(b: ir::Bundle, d_nr: integer, vv: integer, source: ir::Node) -> integer {
   f = &b.data.definitions[d_nr].variables;
   if f == null {
@@ -445,6 +449,8 @@ fn vs_copy_walk(b: ir::Bundle, n: ir::Node, d_nr: integer, ops: VsOps, tainted: 
       kt = b.data.definitions[p]!.known_type;
       src_tmp = vs_source_temp(b, d_nr, vv, rhs);
       cleared += [vv];
+      // A copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`): the mint and the
+      // copy run under a presence test of the source, bound once to its temp.
       ir::NdInsert { items: [
         ir::NdSet { var: src_tmp, inner: rhs },
         ir::NdSet { var: vv, inner: ir::NdNull },

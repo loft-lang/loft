@@ -4,7 +4,8 @@
 // The parts of `src/scopes/stored_refs.rs` (`@FR-H-RefHome`) the scope pass runs on the
 // settled body: `insert_evacuations` and `keep_placed_results`.  The analysis itself
 // (`stored_reference_homes`) is the parser's, which leaves its facts in the image
-// (`Variable.place_buffer`, `Variable.ref_home`, `Definition.ref_evacuations`).
+// (`Variable.place_buffer`, `Variable.ref_home`, `Definition.ref_evacuations`).  Part of the
+// scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;

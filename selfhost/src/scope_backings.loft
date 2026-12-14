@@ -56,7 +56,9 @@ fn other_return(n: ir::Node, returned: integer) -> boolean {
   false
 }
 
-// port: backings.rs fn delivered_work_ref — -1 for none.
+// port: backings.rs fn delivered_work_ref — the work-ref whose record `rhs` delivers: a
+// construction bound directly, or one handed to a callee that hands that parameter back whole
+// (`s = me(Bx { … })`), so the binding and the work-ref name one record (loft#1575); -1 for none.
 pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> integer {
   c = construction_work_ref(rhs, f);
   if c >= 0 {
@@ -151,7 +153,8 @@ pub fn delivered_work_ref(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> inte
 }
 
 // port: backings.rs fn delivered_lift — loft#2697: the `__lift_N` argument a call whose hidden
-// buffer is `v` hands back whole on every return, or -1.
+// buffer is `v` hands back whole on every return, or -1; `v` then names the lift's store as the
+// lift does (`@FR-O-Move`).
 pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer) -> integer {
   tail = scope_fn::unspan(rhs);
   #ends "tail steps into the last operator of its block or insert each round; the IR is a finite tree"
@@ -244,7 +247,8 @@ pub fn delivered_lift(b: ir::Bundle, rhs: ir::Node, f: ir::Function, v: integer)
 }
 
 // port: backings.rs fn construction_work_refs — every arm's construction work-ref of a join,
-// else `delivered_work_ref`'s single answer.
+// else `delivered_work_ref`'s single answer.  Each may be handed off and disarmed after the join
+// whichever arm ran: an arm that did not run left its work-ref holding nothing (`@FR-O-Complete`).
 pub fn construction_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> vector<integer> {
   u = scope_fn::unspan(rhs);
   match u {
@@ -342,9 +346,6 @@ fn is_backing_name(f: ir::Function, bv: integer) -> boolean {
   nm.starts_with("__vdb_") || nm.starts_with("__ref_")
 }
 
-// port: backings.rs fn outer_collection_backing — the backing of vector local `v` that lives in
-// a scope other than the ones being left (`exited`), -1 for none.  `on_this_path` is the backing
-// the latest bind on this path filled (`bind_backing`), -1 for none.
 // port: backings.rs fn member_backing — the backing a tuple member's value lives in, where that
 // is one `__vdb_N` or `__ref_N`: named in the member's type, or through the compiler temp a
 // whole-tuple bind copied a vector member into (`_tupcopy_N`, loft#1361); -1 for none.
@@ -374,6 +375,9 @@ pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
   -1
 }
 
+// port: backings.rs fn outer_collection_backing — the backing of vector local `v` that lives in
+// a scope other than the ones being left (`exited`), -1 for none.  `on_this_path` is the backing
+// the latest bind on this path filled (`bind_backing`, loft#1607), -1 for none.
 pub fn outer_collection_backing(f: ir::Function, v: integer, exited: vector<integer>, on_this_path: integer) -> integer {
   if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) || scope_fn::is_compiler_generated(f, v) {
     return -1;

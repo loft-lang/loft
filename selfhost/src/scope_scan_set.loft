@@ -1534,7 +1534,8 @@ fn every_arm_tail_is_var(value: ir::Node) -> boolean {
 }
 
 // port: returns.rs fn projection_root — the variable an `OpGetField` chain reads a member of,
-// with its path, as `base << 32 | offset << 16 | depth`; -1 for none.
+// with its path, as `base << 32 | offset << 16 | depth`; -1 for none.  Struct members lie
+// inside the record that owns them (`formal/layout.md`), so the chain's offsets add up.
 pub fn field_projection_root(expr: ir::Node, get_field: integer) -> integer {
   match scope_fn::unspan(expr) {
     NdCall { def_nr, args } => {
@@ -2371,7 +2372,9 @@ pub fn rewrite_written_out(b: ir::Bundle, code: ir::Node, f: ir::Function, wv: v
   n
 }
 
-// port: join_rewrite.rs fn branch_tail_vars
+// port: join_rewrite.rs fn branch_tail_vars — the variables a join's arms yield.  A `??` chain's
+// block is not read through: the binding views the chain's own temps, and its `__ncc_N` read as a
+// copied source was freed by the binding and the temp both (loft#2550).
 pub fn branch_tail_vars(n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   tail_walk(n, out);

@@ -5,7 +5,8 @@
 // @PLN91 — `src/scopes/confinement.rs` transcribed (scope-pass-port.md step 4): the block a
 // vector store is provably confined to, so a rescan registers — and frees — it at that block's
 // exit, and the null-init relocation that follows it.  The reporting halves (`rest_store_oracle`,
-// `store_lifetime_guard`) are diagnostics `check` runs only under a switch, not carried.
+// `store_lifetime_guard`) are diagnostics `check` runs only under a switch, not carried.  Part of
+// the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -469,7 +470,8 @@ pub struct Confined {
 }
 
 // port: confinement.rs fn store_confinement — per `__vdb` store, the non-loop block it is
-// provably confined to, in variable order.
+// provably confined to, in variable order.  The order is load-bearing: the caller relocates
+// each store's null-init, and the order of those moves the stack slots under them (loft#750).
 pub fn store_confinement(code: ir::Node, f: ir::Function, free_ref: integer, get_field: integer) -> vector<Confined> {
   out: vector<Confined> = [];
   count = scope_fn::count(f);
