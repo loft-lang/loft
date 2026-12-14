@@ -772,12 +772,16 @@ fn top_field_containing(b: ir::Bundle, tp: integer, off: integer) -> integer {
   -1
 }
 
+// A fixed-width scalar read or write through the address it is given, which moves nothing, so a
+// naming through one reaches its own field and no other (`@FR-R-InPlace`).
 fn in_place_or_getter(nm: text) -> boolean {
   nm == "OpSetBoolean" || nm == "OpSetInt" || nm == "OpSetInt4" || nm == "OpSetInt4Raw" || nm == "OpSetCharacter" || nm == "OpSetSingle" || nm == "OpSetFloat" || nm == "OpSetByte" || nm == "OpSetByteNullable" || nm == "OpSetShort" || nm == "OpSetShortRaw" || nm == "OpSetEnum" || nm == "OpGetInt" || nm == "OpGetInt4" || nm == "OpGetInt4Raw" || nm == "OpGetInt4Full" || nm == "OpGetShort" || nm == "OpGetShortRaw" || nm == "OpGetShortFull" || nm == "OpGetByte" || nm == "OpGetByteNullable" || nm == "OpGetSingle" || nm == "OpGetFloat" || nm == "OpGetBoolean" || nm == "OpGetCharacter" || nm == "OpGetEnum"
 }
 
 // `namings_avoid_place`: does every naming of the watched root in `stmt` leave place
-// `(root, watch_off)` alone?
+// `(root, watch_off)` alone?  A callee that writes through the argument at all is a naming that
+// does not: a write into the viewed vector's elements moves nothing, yet a view sees it where the
+// copy it stands for would not (`@FR-O-ViewField`).
 pub fn namings_avoid_place(b: ir::Bundle, dmap: vector<DPlace>, d: integer, stmt: ir::Node, root: integer, watch_off: integer) -> boolean {
   def = b.data.definitions[d]!;
   parent = type_def_nr(def.variables.variables[root]!.type_def[0] ?? ir::TyVoid);
