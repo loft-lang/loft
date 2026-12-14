@@ -24,8 +24,8 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
     }
     let def = &data.definitions[worker_d_nr as usize];
     let write_taint = visible_param_bits(def, 0);
-    // Root parameter 0 is an element of the `par` source collection, where `@C116` (`loft#247`
-    // and `#318`) already prohibits capturing closures and structs carrying them; standalone
+    // Root parameter 0 is an element of the `par` source collection, where `@C116` already
+    // prohibits capturing closures and structs carrying them; standalone
     // structs passed in extra slots `1..n` have no collection gate and may hold a closure.
     let closure_taint = visible_param_bits(def, 1);
     let links = collect_refvar_links(def, data);
