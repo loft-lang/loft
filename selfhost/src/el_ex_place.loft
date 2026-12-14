@@ -26,6 +26,7 @@ use el_ex_assign;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_operator;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_literal;
@@ -995,7 +996,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // `operator` member and copied INTO the place (`copy_ref`).  A place whose addressing runs a
   // call or a write (`vs[next(c)] -= 1`) is bound once to a `__place_N` view of the element
   // first (@C92), which both the read and the copy reach.
-  if op != "=" && struct_ref(e, el_types::base(pt)) >= 0 && el_ex_null::operator_member(e, el_ex_null::arith_form(op[..-1]), el_types::base(pt), x.tp) >= 0 {
+  if op != "=" && struct_ref(e, el_types::base(pt)) >= 0 && el_ex_operator::operator_member(e, el_ex_operator::arith_form(op[..-1]), el_types::base(pt), x.tp) >= 0 {
     return record_compound(e, vars, op[..-1], el_ir::unspan(p.code), el_types::base(pt), x, e.p.nodes[rhs] is SStructLit);
   }
   if op != "=" {
@@ -1655,7 +1656,7 @@ fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, p
   if e.first_pass && literal_rhs {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  c = el_ex_null::builtin_op(e, vars, bin, ex(at, pb), x);
+  c = el_ex_operator::builtin_op(e, vars, bin, ex(at, pb), x);
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2722,7 +2723,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
         pl = el_vars::create_unique(vars, "plink", ir::TyRefVar { inner: pli });
         el_vars::set_defined(vars, pl);
         rx = el_ex_assign::expression(e, vars, rhs);
-        comb = el_ex_null::builtin_op(e, vars, op[..-1], ex(ir::NdVar { n: pl }, pli), rx);
+        comb = el_ex_operator::builtin_op(e, vars, op[..-1], ex(ir::NdVar { n: pl }, pli), rx);
         return ex(ir::NdInsert { items: [el_ir::v_set(pl, px.code), el_ir::v_set(pl, comb.code)] }, ir::TyVoid);
       }
     }
@@ -2734,7 +2735,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       cr_ref = match el_ir::unspan(crx.code) { NdCall { def_nr: crd } => el::def(e, crd).name == "OpGetDbRef", _ => false };
       if (e.first_pass || cr_ref) && struct_ref(e, crt) >= 0 && !el_convert::struct_enum(crt) {
         cx = el_ex_assign::expression(e, vars, rhs);
-        crc = el_ex_null::builtin_op(e, vars, op[..-1], crx, cx, spelled: op);
+        crc = el_ex_operator::builtin_op(e, vars, op[..-1], crx, cx, spelled: op);
         if e.first_pass || el_types::is_unknown(crc.tp) {
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -3052,13 +3053,13 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // link).
   amp_place = vars.amp_places.contains(v) && !(vt is TyRefVar);
   into_place = compound_writes_place(e, vars, v, el_types::base(lk));
-  if (!(lk is TyOptional) || into_place || amp_place) && (struct_ref(e, el_types::base(lk)) >= 0 || el_convert::struct_enum(lk)) && (el_ex_null::operator_member(e, el_ex_null::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
+  if (!(lk is TyOptional) || into_place || amp_place) && (struct_ref(e, el_types::base(lk)) >= 0 || el_convert::struct_enum(lk)) && (el_ex_operator::operator_member(e, el_ex_operator::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
     el_vars::drop_use(vars, v);
     // (Not on the first pass beside a struct-literal operand, as at a record place.)
     if e.first_pass && e.p.nodes[rhs] is SStructLit {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    rc = el_ex_null::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, if into_place || (amp_place && lk is TyOptional) { el_types::base(lk) } else { vt }), x, spelled: op);
+    rc = el_ex_operator::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, if into_place || (amp_place && lk is TyOptional) { el_types::base(lk) } else { vt }), x, spelled: op);
     if e.first_pass || el_types::is_unknown(rc.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }

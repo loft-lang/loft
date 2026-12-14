@@ -15,6 +15,8 @@ port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_iter_attr.loft
 port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_operator.loft
+port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_ex_walk.loft
 port	selfhost/src/el_schema.loft

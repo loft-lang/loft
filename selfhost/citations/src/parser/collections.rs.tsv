@@ -4,6 +4,8 @@ port	selfhost/src/el_ex_format.loft
 port	selfhost/src/el_ex_iter_attr.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_operator.loft
+port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_walk.loft
 port	selfhost/src/el_par.loft

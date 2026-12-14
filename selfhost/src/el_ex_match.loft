@@ -24,6 +24,8 @@ use own;
 use el_ex_assign;
 use el_ex_call;
 use el_ex_null;
+use el_ex_operator;
+use el_ex_return;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_vector;
@@ -891,7 +893,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // match is the POINTER `S?`, viewing the slot's owner; nothing is read after the join.
   if !e.first_pass && el_ex_base::is_nullable_wrapper(e, result) && len([for a in out if a.tp is TyNull { 1 }]) > 0 {
     npt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(result)), dep: el_types::deps(result) } };
-    tl = el_ex_null::tag_leaves(e, vars, chain, result, npt);
+    tl = el_ex_return::tag_leaves(e, vars, chain, result, npt);
     if tl != null {
       chain = tl!;
       result = npt;
@@ -1176,7 +1178,7 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
                     },
                     _ => {}
                   }
-                  tle_c = el_ex_null::builtin_op(e, vars, "==", ex(tget, et), tlx);
+                  tle_c = el_ex_operator::builtin_op(e, vars, "==", ex(tget, et), tlx);
                   cond = if cond == null { tle_c.code } else { el_ir::v_if(cond!, tle_c.code, ir::NdBoolean { b: false }) };
                   continue;
                 },
@@ -2269,7 +2271,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     if e.first_pass {
       result = npt;
     } else {
-      tl = el_ex_null::tag_leaves(e, vars, chain, result, npt);
+      tl = el_ex_return::tag_leaves(e, vars, chain, result, npt);
       if tl != null {
         chain = tl!;
         result = npt;
@@ -3048,7 +3050,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       hva = attr_nr(el::def(e, penum_def), hvnm);
       if hva >= 0 {
         hord = match el::def(e, penum_def).attributes[hva]!.value[0] { NdEnum { ord: ho } => ho, _ => 0 };
-        hve = el_ex_null::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), ex(ir::NdEnum { ord: hord, tp: penum_def }, elm));
+        hve = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), ex(ir::NdEnum { ord: hord, tp: penum_def }, elm));
         cond = el_ir::v_if(cond, hve.code, ir::NdBoolean { b: false });
       }
     }
@@ -3105,7 +3107,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       alt_binds += va!.binds;
     } else if (head_blit[h#index] ?? -1) >= 0 {
       hbx = el_ex_assign::expression(e, vars, head_blit[h#index] ?? 0);
-      hbe = el_ex_null::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), hbx);
+      hbe = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), hbx);
       cond = el_ir::v_if(cond, hbe.code, ir::NdBoolean { b: false });
     } else if h != "_" {
       bv = pattern_bind(vars, h, named_t, names);
@@ -3133,7 +3135,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       tva = attr_nr(el::def(e, penum_def), tvnm);
       if tva >= 0 {
         tord = match el::def(e, penum_def).attributes[tva]!.value[0] { NdEnum { ord: to0 } => to0, _ => 0 };
-        tve = el_ex_null::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), ex(ir::NdEnum { ord: tord, tp: penum_def }, elm));
+        tve = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), ex(ir::NdEnum { ord: tord, tp: penum_def }, elm));
         cond = el_ir::v_if(cond, tve.code, ir::NdBoolean { b: false });
       }
     }
@@ -3184,7 +3186,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       alt_binds += va!.binds;
     } else if (tail_blit[t#index] ?? -1) >= 0 {
       tbx = el_ex_assign::expression(e, vars, tail_blit[t#index] ?? 0);
-      tbe = el_ex_null::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), tbx);
+      tbe = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), tbx);
       cond = el_ir::v_if(cond, tbe.code, ir::NdBoolean { b: false });
     } else if t != "_" {
       bv = pattern_bind(vars, t, named_t, names);
@@ -3249,7 +3251,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       fp = el_vars::create_unique(vars, "fp_subj", elm);
       el_vars::set_defined(vars, fp);
       lx = el_ex_assign::expression(e, vars, hl);
-      eqx = el_ex_null::builtin_op(e, vars, "==", ex(ir::NdVar { n: fp }, elm), lx);
+      eqx = el_ex_operator::builtin_op(e, vars, "==", ex(ir::NdVar { n: fp }, elm), lx);
       if !e.first_pass && !(eqx.tp is TyBoolean) {
         el::refuse(e, "a slice pattern capture of a literal of another type");
         return null;

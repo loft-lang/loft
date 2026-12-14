@@ -29,6 +29,7 @@ use el_ex_assign;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_operator;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
@@ -2229,7 +2230,7 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
     // (A variable viewing a `vector<E?>` element slot — a `for e in v` loop variable — or a `&`
     // link to an `E?` slot is a sub-reference into the slot: absent where its handle is null or its tag is zero.)
     NdVar { n: sv } => {
-      if vars != null && (el_ex_null::views_nullable_element_slot(vars!, tp) || vars!.amp_places.contains(sv)) {
+      if vars != null && (el_ex_operator::views_nullable_element_slot(vars!, tp) || vars!.amp_places.contains(sv)) {
         absent = el_ir::v_if(el::cl(e, "OpRefIsNull", [code]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [code, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
         return el_ir::v_if(absent, el::cl(e, "OpNullRefSentinel", []), code);
       }

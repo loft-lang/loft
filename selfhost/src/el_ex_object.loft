@@ -34,6 +34,7 @@ use el_ex_into;
 use el_ex_builtin::*;
 use el_diag;
 use diagnostics;
+use el_ex_operator;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -2927,7 +2928,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   if source < 0 && len(types) == 1 && el_types::base(el_types::peel_link(first)) is TyIterator && (name == "next" || name == "exhausted" || name == "peek") {
     if name == "next" {
-      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, false);
+      el_ex_operator::refuse_step_by_name(e, vars, at, list[0]!, false);
     }
     return iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
   }
@@ -2960,9 +2961,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if d < 0 && source < 0 && name == "next" && len(types) == 1 {
-    d = el_ex_null::cursor_step(e, types[0]!);
+    d = el_ex_operator::cursor_step(e, types[0]!);
     if d >= 0 {
-      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, false);
+      el_ex_operator::refuse_step_by_name(e, vars, at, list[0]!, false);
     }
   }
   if d < 0 && source < 0 && name == "size" && len(types) == 1 {
@@ -4073,7 +4074,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if len(list) == 1 && el_types::base(el_types::peel_link(x.tp)) is TyIterator && (name == "next" || name == "exhausted" || name == "peek") {
     if name == "next" {
-      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, true);
+      el_ex_operator::refuse_step_by_name(e, vars, at, list[0]!, true);
     }
     ibc = iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
     return if e.first_pass { ibc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ibc.code }, ibc.tp) };
@@ -4121,9 +4122,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // (A builtin the receiver's TYPE decides, met where no definition takes the receiver — `ix.len()`
   // counts an `index`'s entries — is the call spelling's, `x.m()` being `m(x)`.)
   if d < 0 && name == "next" && len(list) == 1 {
-    d = el_ex_null::cursor_step(e, types[0]!);
+    d = el_ex_operator::cursor_step(e, types[0]!);
     if d >= 0 {
-      el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, true);
+      el_ex_operator::refuse_step_by_name(e, vars, at, list[0]!, true);
     }
   }
   if d < 0 {
@@ -4458,7 +4459,7 @@ pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> bo
       kr_stub = key_rest(el::def(e, def_nr).name);
       is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && kr_stub == "#to_text" && (visible_count(el::def(e, def_nr)) == 1 || visible_count(el::def(e, def_nr)) == 2);
       is_content_eq = stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, type_def_nr(e, el_types::base(bound)))));
-      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::enum_order_stub(e, def_nr, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
+      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::enum_order_stub(e, def_nr, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_operator::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
     },
