@@ -3125,7 +3125,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     return ex(ir::NdNull, ir::TyVoid);
   }
   // The composed value takes the slot's range (`guard_compound_range`): a link steps the slot
-  // it names (`linked_store_target`).
+  // it names (`linked_store_target`, loft#1604).
   code = r.code;
   if !e.first_pass {
     slot = match vt { TyRefVar { inner } => inner, _ => vt };

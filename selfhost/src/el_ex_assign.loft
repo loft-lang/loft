@@ -3590,7 +3590,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // `assign_text`'s self-reference arm: a text value that reads the local it is bound to
   // (`t = "{t}!"`, `t = f(t)`) is built in a work text first, so the bind's clear cannot destroy
   // what the value still reads.
-  // A promoted `&text` result buffer stages it in a second-pass work text.
+  // A promoted `&text` result buffer stages it in a second-pass work text: minted on the second
+  // pass only, it shifts no buffer the first pass numbered (loft#665).
   if promoted_text && !e.first_pass && el_ir::reads_var(x.code, v) {
     w = el_vars::work_text_p2(vars);
     return ex(el_ex_place::text_payload_mirror(e, vars, v, ir::NdInsert { items: [

@@ -137,7 +137,8 @@ pub enum Syn {
 // `pos` the position, `farthest` the deepest position any rule reached — where a parse error
 // points.  `>>` and `>=` arrive split into two tokens, so a type's closing angle is always one
 // token (`prepare`).  `head` is set while a control head (`if` / `while` condition, `for`
-// source, `match` subject) is parsed: a `{` there opens the body, not a struct literal.
+// source, `match` subject) is parsed: a `{` there opens the body, not a struct literal
+// (loft#986).
 pub struct Syntax {
   pub src: vector<Tok>,
   pub pos: integer,
