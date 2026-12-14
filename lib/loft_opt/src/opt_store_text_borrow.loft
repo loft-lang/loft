@@ -1203,7 +1203,8 @@ fn single_dep_param_root(vars: vector<ir::Variable>, v: integer) -> integer {
 
 // `versioned_text_walks` (`@FR-R-TextBorrow`'s versioned clause): a walk declined only for
 // writing the return buffer or stores the frame minted borrows its element while its root
-// parameter's store is not the return buffer's.
+// parameter's store is not the return buffer's — a run-time test of the two store numbers, as
+// `@FR-R-Alias`'s versioned copy tests.
 pub fn versioned_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, tables: vector<opt_split_table::SplitTable>) -> vector<VersionedWalk> {
   out: vector<VersionedWalk> = [];
   def = b.data.definitions[d]!;
