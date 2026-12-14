@@ -934,7 +934,10 @@ analysis directly (the certifier sidesteps it).
   so a local that outlives the pass and views it (`for … { x = alt(x) ?? x }`) would read it
   released.  Such a local is witnessed, and on the run that takes the temp's store the temp hands
   it to the witness and is reset; the witness releases it after the value displacing it is
-  computed.  Guard `loft-suite/rules/ownership/O-Witness/2699-…`.
+  computed.  A local outlives the pass where a bind of it before the rebind sits at a shallower
+  loop depth (the shallowest such bind, not the first: a first bind in an earlier sibling loop
+  is at the rebind's own depth).  Guards `loft-suite/rules/ownership/O-Witness/2699-…` and
+  `…/a-coalesce-rebind-in-a-loop-after-a-sibling-loops-bind-is-witnessed.loft`.
 
 - **A witnessed local's view through a value block keeps its holder alive (`O-Witness`,
   `O-Borrow`)** — a `match` that hands out a capture of a call's answer
