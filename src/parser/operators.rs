@@ -904,7 +904,7 @@ impl Parser {
         // stored as `t_<LEN><Type>_<method>` and allocates exactly as a free function
         // does, so a name-shaped gate would leave `bx.make()` leaking while `mk()` was
         // cured — the same NAME-vs-SHAPE mistake loft#1017 was.
-        if !def.is_loft_defined()
+        if !self.data.loft_defined(*d_nr)
             // A callee answering a borrowed VIEW of its arguments allocated nothing,
             // and this frame may free none of what it points at.
             || def.returns_borrowed_view()
@@ -4844,7 +4844,7 @@ impl Parser {
         ) && matches!(code.unspan(), Value::Call(d, _)
                 if !self.data.def(*d).name().starts_with("Op")
                     && !self.data.def(*d).returned_ref
-                    && (self.data.def(*d).is_loft_defined() || *d == self.context))
+                    && (self.data.loft_defined(*d) || *d == self.context))
             && !crate::env_once!(std::env::var_os("LOFT_NO_NCR_CALL_OWNS").is_some())
         {
             lhs_type.without_deps()
@@ -5706,7 +5706,7 @@ impl Parser {
             {
                 true
             }
-            Value::Call(d, _) => self.data.def(*d).is_loft_defined(),
+            Value::Call(d, _) => self.data.loft_defined(*d),
             Value::CallRef(_, _) => true,
             Value::If(_, a, b)
                 if !crate::env_once!(std::env::var_os("LOFT_NO_NCC_BRANCH_SUBJECT").is_some()) =>

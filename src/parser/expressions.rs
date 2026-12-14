@@ -1294,7 +1294,7 @@ impl Parser {
         };
         // A loft-defined callee: only those take a caller-allocated buffer.
         let def = self.data.def(*fn_nr);
-        if !def.is_loft_defined() {
+        if !self.data.loft_defined(*fn_nr) {
             return None;
         }
         let buf = args.iter().rev().find_map(|a| match a.unspan() {

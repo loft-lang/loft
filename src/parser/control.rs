@@ -8739,7 +8739,7 @@ impl Parser {
             return None;
         }
         let callee = self.data.def(*fn_nr);
-        if !callee.is_loft_defined() || !callee.returns_borrowed_view() {
+        if !self.data.loft_defined(*fn_nr) || !callee.returns_borrowed_view() {
             return None;
         }
         let td = *td;
@@ -10964,7 +10964,7 @@ impl Parser {
                 }
                 // A loft-defined callee that mints its own store hands it up; one whose
                 // return is tied to a passed buffer or argument does not.
-                self.data.def(*d).is_loft_defined() && self.data.def(*d).return_adopts_fresh_store()
+                self.data.loft_defined(*d) && self.data.def(*d).return_adopts_fresh_store()
             }
             // A struct literal builds into a work-ref of this frame, which the return
             // transfers (`collect_return_sources` names it); a block that ends in anything

@@ -470,6 +470,14 @@ pub(super) fn callee_param_writes(
     }
     let def = data.def(fn_nr);
     let n = def.attributes().len();
+    // A function placed from its header has no body here: the header says what it writes
+    // (`Data::written_elsewhere`), as `use_analysis::callee_written_params` reads it.
+    if data.bodied_elsewhere.contains(&fn_nr) {
+        let w = data.written_elsewhere.get(&fn_nr);
+        return (0..n)
+            .map(|i| w.is_some_and(|w| w.contains(&(i as u16))))
+            .collect();
+    }
     // Break recursion: insert a placeholder before walking the body.
     cache.insert(fn_nr, vec![false; n]);
     if *def.code() == Value::Null || n == 0 {

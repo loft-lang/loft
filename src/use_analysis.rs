@@ -5067,7 +5067,7 @@ pub fn nullable_join_first_bind(
         return None;
     };
     let callee = data.def(*fn_nr);
-    if !callee.is_loft_defined() || callee.returned_ref || !callee.returns_borrowed_view() {
+    if !data.loft_defined(*fn_nr) || callee.returned_ref || !callee.returns_borrowed_view() {
         return None;
     }
     // loft#1550 — a borrow of ONE OF SEVERAL arguments has no witness, and the bind copies on
@@ -5473,8 +5473,8 @@ pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
     if name == "OpCoroutineNext" || name == "OpCursorPeek" || name == "OpCoroutineExhausted" {
         return true;
     }
-    def.is_loft_defined()
-        && def.code != Value::Null
+    data.loft_defined(fn_nr)
+        && !def.name().starts_with("Op")
         && !matches!(def.returned.base(), Type::Iterator(..))
 }
 
@@ -5550,7 +5550,8 @@ pub fn binds_the_callees_minted_store(
     {
         return false;
     }
-    if !def.is_loft_defined() || def.return_adopts_fresh_store() || def.returns_borrowed_view() {
+    if !data.loft_defined(*fn_nr) || def.return_adopts_fresh_store() || def.returns_borrowed_view()
+    {
         return false;
     }
     let Some(buf) = def.hidden_return_buffer_attr() else {
@@ -5647,7 +5648,7 @@ pub fn view_elision_bind(
     let Value::Call(fn_nr, _) = value.unspan() else {
         return None;
     };
-    if !data.def(*fn_nr).is_loft_defined() {
+    if !data.loft_defined(*fn_nr) {
         return None;
     }
     let base = match ownership_of(data, d_nr, value) {

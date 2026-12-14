@@ -121,8 +121,8 @@ fn trace_call_facts(
     v: u16,
     value: &Value,
 ) -> Vec<String> {
-    let Some(callee) = crate::use_analysis::callee_of(data, d_nr, value)
-        .filter(|&c| data.def(c).is_loft_defined())
+    let Some(callee) =
+        crate::use_analysis::callee_of(data, d_nr, value).filter(|&c| data.loft_defined(c))
     else {
         return Vec::new();
     };
@@ -318,7 +318,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     if let Type::Reference(rec, _) | Type::Enum(rec, true, _) =
         crate::use_analysis::first_bind_shape(tp).clone()
         && let Some(fn_nr) = crate::use_analysis::callee_of(data, d_nr, value)
-        && data.def(fn_nr).is_loft_defined()
+        && data.loft_defined(fn_nr)
     {
         if crate::keys::join_own_enabled()
             && let Some(join_d_nr) = join_record(crate::use_analysis::first_bind_shape(tp))
@@ -1698,7 +1698,7 @@ fn re_arm(
                     || (rb.copies_into_fresh() && !crate::keys::buffer_fresh_copy_off()))))
         && matches!(value.unspan(), Value::Call(_, _) | Value::CallRef(_, _))
         && let Some(fn_nr) = crate::use_analysis::callee_of(data, d_nr, value)
-        && data.def(fn_nr).is_loft_defined()
+        && data.loft_defined(fn_nr)
         && (if crate::keys::reassign_copy_enabled() {
             !data.def(fn_nr).return_adopts_fresh_store()
         } else {

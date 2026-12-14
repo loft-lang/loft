@@ -853,7 +853,8 @@ impl Parser {
             return false;
         }
         let def = self.data.def(callee);
-        if !def.is_loft_defined() || def.attributes().get(nr).is_none_or(|a| a.value_const) {
+        if !self.data.loft_defined(callee) || def.attributes().get(nr).is_none_or(|a| a.value_const)
+        {
             return false;
         }
         if callee >= self.context {
