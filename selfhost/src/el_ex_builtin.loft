@@ -165,8 +165,9 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
 }
 
 // `Parser::parse_intrinsic_call` and `parse_call_diagnostic`, for `assert` and `panic`: the
-// arguments read in order; `assert` tests its condition and reports the condition's own text
-// where no message is given, a built message only on the failing branch; `panic` reports its
+// arguments read in order; `assert` tests its condition — a condition, converted as `if` and
+// `while` convert theirs (LOFT.md § Conversions) — and reports the condition's own text where
+// no message is given, a built message only on the failing branch (`@FR-E-Assert`, loft#2090); `panic` reports its
 // message.  Both carry the file and the line of the call, and are wrapped in its position on
 // the second pass.  `assert` builds nothing on the first.
 pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: vector<integer>) -> Ex {

@@ -2431,7 +2431,8 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
   }
   // @P227: every text-returning LAMBDA carries one hidden `&text` work buffer, `__work_ret`, so
   // the fn-ref dispatch hands every such lambda exactly one — made on the first pass where the
-  // body promoted none, found again on the second.
+  // body promoted none, found again on the second.  One per lambda: a second text promotion in
+  // the same body takes none (loft#1113).
   if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
     held = false;
     for ha in el::def(e, d).attributes {

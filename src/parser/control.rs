@@ -114,7 +114,7 @@ pub(crate) enum OwnedVia {
     TupleElement,
     /// A fn-REF call in tail position (`f(42)`, `g.fmt(42)` — `Value::CallRef`)
     /// delivering owned text — p227.  Promotable, but the fn-ref dispatch ABI
-    /// is @P387-adaptive, so the wiring must keep it uniform.
+    /// is adaptive, so the wiring must keep it uniform.
     FnRefCall,
 }
 
@@ -226,7 +226,7 @@ enum TextDep {
     Attr(u16),
     /// Captured closure var — read from the closure record; never promoted.
     SkipCaptured,
-    /// A tuple LOCAL (@P330) — no hoist; the B5-L3 temp covers the copy.
+    /// A tuple LOCAL — no hoist; the B5-L3 temp covers the copy.
     SkipTupleLocal,
     /// A non-argument LOCAL (loft#771) — no hoist; promoting it would hand the
     /// free obligation to a caller that never receives the store.
@@ -838,11 +838,11 @@ impl Parser {
     /// Consume the `=>` separator that follows a match-arm pattern.
     ///
     /// If the user wrote `->` instead (a common slip — `->` is the lambda
-    /// return-arrow and the historical TUPLES.md design draft used `->`
+    /// return-arrow and an earlier tuple design draft used `->`
     /// for arms), emit a precise diagnostic and consume the wrong arrow
     /// so the arm-loop can continue and parse the body.  Without this
-    /// recovery the surrounding loop spins on the unconsumed token —
-    /// see PROBLEMS.md P206.
+    /// recovery the surrounding loop spins on the unconsumed token,
+    /// never reaching the body.
     pub(super) fn expect_match_arm_arrow(&mut self) {
         // @PLN46/@PLN25 — `expr_not_null` is a TRANSIENT marker ("the field access just
         // parsed is non-null"), consumed by the very next operator.  A PATTERN reads the
@@ -891,7 +891,7 @@ impl Parser {
             // `x @ N`) leaves the lexer parked on an unexpected token;
             // the surrounding scalar/tuple/enum match loop then
             // re-enters pattern parsing on the same unconsumed token
-            // and spins (PROBLEMS.md plan-18 phase 01 finding).
+            // and spins.
             //
             // `token("=>")` already emitted "Expect token =>"; here we
             // skip ahead until a `,`, `}`, or `;` so the outer loop
@@ -1299,7 +1299,7 @@ impl Parser {
             }
             let mut n = Value::Null;
             last_expr_peek = self.lexer.peek().clone();
-            // @PLN22 Phase 1 — hint the block's expected enum so a bare
+            // Hint the block's expected enum so a bare
             // value-position variant tail (`fn f() -> Light { Red }`, or an
             // `if c { Red } else { Green }` block) resolves against it.  SAVE and
             // RESTORE the prior hint rather than clearing to Unknown, so sibling
@@ -1334,8 +1334,8 @@ impl Parser {
             // nothing to resolve against here, while a DECLARED LOCAL of the same type
             // accepted it — that position reads its destination from `var_tp` and never
             // needed the channel.  `seeds_tuple_hint` is the one home for the tuple
-            // question, asked at the argument sites too; the general census of this
-            // channel's ten push sites and six admission lists is QUALITY-history.md § B6t.
+            // question, asked at the argument sites too; this channel has ten push sites and
+            // six admission lists.
             // loft#1130 — and `yield` is the SAME question about the same declared type,
             // so the list is one home both spellings read (`seed_leaving_value_hint`).
             self.seed_leaving_value_hint(result);
@@ -1745,7 +1745,7 @@ impl Parser {
                 // mismatch and ran; `--native` takes the signature from the DECLARED return
                 // (void, right) and the body's trailing value from the block's INFERRED type,
                 // so it emitted `0 as u8` inside a `()` function and rustc refused the
-                // generated file with a bare `E0308` (loft#1075).  On the interpreter the
+                // generated file.  On the interpreter the
                 // same block type kept a dropped struct-literal tail alive to program exit
                 // ("1 stores not freed").  `fn main() { f(); }` — the same IR down to the
                 // `drop` — always worked on both, because the `;` sent the statement round
@@ -2033,7 +2033,7 @@ impl Parser {
         // Exclude the debugger/REPL's throwaway `replmain_*` eval fns: the
         // frame-reenter eval path (`eval_frame_reenter`) expects an OWNED-text
         // return (it reads the value straight back / serialises with `.to_json()`
-        // that survives frame teardown, @P293), NOT a hidden `&text` buffer — so
+        // that survives frame teardown), NOT a hidden `&text` buffer — so
         // promoting one leaves the eval caller passing no buffer and the callee
         // reading an undefined arg slot (SIGSEGV in `rpc_eval_*`).  A run-once
         // eval fn gains nothing from the leak-opt anyway.
@@ -2092,7 +2092,7 @@ impl Parser {
         // @PLN85 unified fix — a value-yielding `if`/`match` text tail (match
         // lowers to nested `If`).  Do NOT bind the whole `if` as one value
         // (`__tret = (if{a}else{b})`) — native rejects mixed arm Rust types
-        // (E0308, 533/534).  Instead materialise PER-ARM into a text
+        // (533/534).  Instead materialise PER-ARM into a text
         // accumulator: push `Set(__acc, <arm tail>)` into each arm and return
         // `__acc`.  Each arm becomes an independent buffer-write of uniform type
         // (native-safe) and `text_return` promotes `__acc` (BuiltLocal) to the
@@ -2111,7 +2111,7 @@ impl Parser {
         // non-null types and stays silent.  Declining to promote is what used to keep that
         // diagnostic for a nullable tail in a `-> text` function, and it cost the program its
         // `--native` build: with no accumulator each arm stays `&*(callee(…))`, a borrow of
-        // the `Str` temporary its callee returned and dead at the arm's `}` (E0716 — E0308
+        // the `Str` temporary its callee returned and dead at the arm's `}` (and a mismatch
         // once the arms' Rust representations also disagree), while the interpreter ran it.
         //
         // `@FR-N-Store` does not leave that open: storing `e:τ?` into a non-null `τ` slot is a
@@ -2127,7 +2127,7 @@ impl Parser {
         // questions.  Keying on the TAIL excluded a `-> text?` tail from per-arm delivery too,
         // so the whole `match` compiled as ONE Rust expression whose arms must unify — a
         // buffered call yields `Str` where a formatted string yields `&String` (loft#741,
-        // E0308).  Keying on the DECLARED RETURN restored that and left this case refused.
+        // a mismatch).  Keying on the DECLARED RETURN restored that and left this case refused.
         // Neither is needed once the report no longer rides on the gate.
         let nullable_into_nonnull =
             !matches!(result, Type::Optional(_)) && matches!(t, Type::Optional(_));
@@ -2182,7 +2182,7 @@ impl Parser {
             //
             // Refusing the promotion is what USED to keep this diagnostic, and it cost the
             // program its `--native` build: each arm stayed a borrow of the `Str` temporary
-            // its callee returned, which dies at the arm's `}` (E0716 — E0308 once the arms'
+            // its callee returned, which dies at the arm's `}` (and a mismatch once the arms'
             // Rust types also disagree), while the interpreter ran it.  @FR-N-Store does not
             // leave that open: for a type whose null is representable-and-distinct it is a
             // WARNING that compiles and runs, so a backend REFUSING it is a deviation and
@@ -3193,8 +3193,8 @@ impl Parser {
                     // loft#1382 — in STATEMENT position the arm keeps its OWN type.  Taking
                     // the then arm's would tell the native emitter both arms are non-void,
                     // and its `(F-Block)` discard gate (loft#1381) keys on exactly one arm
-                    // being void — so the mirror would parse here and then hand rustc a raw
-                    // E0308.  The `if`'s own join is decided in `parse_if` from the THEN
+                    // being void — so the mirror would parse here and then hand rustc a raw type
+                    // mismatch.  The `if`'s own join is decided in `parse_if` from the THEN
                     // arm and is unaffected.
                     t.clone()
                 } else if sibling_variant || numeric_widen {
@@ -3458,7 +3458,7 @@ impl Parser {
                 // reads as OWNED, so a lambda handing back a captured enum had the caller
                 // free the capture — @FR-L-CapHeap, whose *"a captured heap value is
                 // SHARED"* this arm is what enforces for a record return (loft#1202,
-                // `formal/closures.md` D-clo-17).
+                // a closed deviation of the closure rules).
                 let delivery = self.classify_reference_delivery(&t.base().depend(), l, context);
                 self.state_route_delivery(&delivery);
                 self.dispatch_reference_delivery(delivery, td, l);
@@ -3481,7 +3481,7 @@ impl Parser {
                 // carries its own delivery, returning its store directly rather than
                 // through a `__retbuf` the way a vector does.  `ref_return` treats it as
                 // `signature_only` for exactly that reason, so this records the dep and
-                // makes no placement decision; the runtime @P290 bracket then refuses the
+                // makes no placement decision; the runtime bracket then refuses the
                 // free for a store belonging to a protected argument, which is the
                 // borrow-vs-owned split `use_analysis::protectable_ref_args` describes and
                 // has covered keyed arguments since loft#981.
@@ -4796,7 +4796,7 @@ impl Parser {
         match delivery {
             Delivery::Rename(ws) => {
                 self.ref_return(&ws, l, RetSite::BlockTail);
-                // @P377 / S1: collapse `cv = inner_call(...); cv` so the inner
+                // Collapse `cv = inner_call(...); cv` so the inner
                 // call's hidden buffer arg points at cv directly.
                 self.nrvo_collapse_tail_set(l, &ws);
                 // NOTE: no arm reaching this delivery is a bare `null`: a `[]` arm is typed
@@ -4918,7 +4918,7 @@ impl Parser {
             // So the value is COPIED before it escapes, which is what `MaterializeView` already
             // does for a tail that points into something the callee frees.  The caller then owns
             // an ordinary fresh record and the capture is untouched, at the cost of one record
-            // copy on the forwarding path — the cost `formal/closures.md` D-clo-12 already
+            // copy on the forwarding path — the cost the closure rules already
             // named for closing this.
             return RefDelivery::MaterializeView;
         }
@@ -6286,13 +6286,13 @@ impl Parser {
         }
     }
 
-    /// @P377 / S1 — parse-time NRVO for the intermediate-local return shape.
+    /// Parse-time NRVO for the intermediate-local return shape.
     ///
     /// After `ref_return` has promoted `cv` to the function's hidden return
     /// buffer attribute, an inner heap-returning call inside the body still
     /// targets its own parser-synthesised `__ref_N` work-ref, and the
     /// `Set(cv, …)` then copies that into `cv`.  `__ref_N`'s store has no
-    /// remaining owner — that's the @P377 leak.
+    /// remaining owner — that is the leak.
     ///
     /// S1 substitutes `__ref_N → cv` in the inner Call's hidden-buffer arg
     /// (and anywhere else `__ref_N` is referenced inside the inner Call)
@@ -6441,7 +6441,7 @@ impl Parser {
         // adopt-and-re-return shape, @PLN85 cluster-462 / #462).
         let mut collapsed_refs = vec![work_ref];
 
-        // (6) @PLAN51 Cluster II — extend the substitution backwards to
+        // (6) Extend the substitution backwards to
         //     EARLIER consecutive `Set(cv, Call(_))` ops (probes 02, 21).
         //     Stops at any non-Set/non-Line op (intervening stmt, If,
         //     etc.) — those are unsafe to swap through (the discard's
@@ -6541,7 +6541,7 @@ impl Parser {
     /// VECTOR-only on purpose: a Reference/struct-Enum work-ref is initialised
     /// through `gen_set_first_ref_*` (a deep-COPY path, not the sentinel
     /// branch), where its store is genuinely live and already freed balanced by
-    /// scope analysis (the @P377 `render_struct(p) -> Canvas` shape).  Marking
+    /// scope analysis (the `render_struct(p) -> Canvas` shape).  Marking
     /// THAT skip_free both skips a real alloc and suppresses a real free →
     /// leak.  Skip a work-ref that still has any live use (a defensive guard; a
     /// freshly-minted call buffer never does).
@@ -7035,12 +7035,12 @@ impl Parser {
             // E1 (pre-existing, gate-OFF too): a bare-`null` tuple element must become the
             // field's TYPED null (`OpConvIntFromNull` → the i64 sentinel, etc.), exactly as
             // struct-field construction does. Raw `Value::Null` made native emit `()` into the
-            // typed slot → E0308; interp tolerated it. `self.null` peels `Optional` to the base
+            // typed slot, a type mismatch; interp tolerated it. `self.null` peels `Optional` to the base
             // sentinel, so a `τ?` element types correctly too.
             // A `null` for a nullable COLLECTION member is the reserved ABSENT id in the
             // slot, exactly as `H { xs: null }` writes it (loft#917) — `self.null(&ftp)`
             // appends nothing and leaves an EMPTY collection, so `(null, 2)` read back as
-            // `[]` and `miss.0 == null` answered false, on both backends (QUALITY-history.md B7t).
+            // `[]` and `miss.0 == null` answered false, on both backends.
             // The null arrives as a bare `Value::Null` from a concrete declaration and as the
             // TYPED null a template gave a `T?` element (`OpNullRefSentinel()`, since the
             // template compiled `T` as a record) from a monomorph — one absence, two
@@ -7089,7 +7089,7 @@ impl Parser {
             // A NULLABLE record member is a TAGGED slot (`__nullable<S>`: discriminant +
             // payload), and a dense `S` written into it by the plain field write lands on
             // the discriminant — presence becomes a data byte, and `(x, 1)` read back as
-            // `4294967199` where `x.a` was `7`, on both backends (QUALITY-history.md B7t; the
+            // `4294967199` where `x.a` was `7`, on both backends (the
             // loft#1134 shape, at the tuple return).  The tagged write the element-wise
             // path already uses (`tuple_elem_tag_write`) decides from the STORED type and
             // the member's own spelling, so ask it first and fall back to the field write.
@@ -7267,7 +7267,7 @@ impl Parser {
         // An ALLOW-list of concrete types, not a deny-list of the ones to skip.  The gate is
         // deliberately this way round: a type missing from it costs the LINT, never a false
         // report — the same trade `src/opt/hoist.rs` makes, and the opposite of the
-        // drifted mutation deny-lists PERFORMANCE-history.md § P8 records.  Measured why: a deny-list
+        // drifted mutation deny-lists once made.  Measured why: a deny-list
         // fired on `if got != want` inside the stdlib's own generics, where a comparison on a
         // BOUND type variable types as `AssertValue` rather than `boolean` at parse time — 32
         // false reports on an empty program, and a user generic is the same shape.  A type
@@ -8082,7 +8082,7 @@ impl Parser {
                 TextDep::PromoteHidden
             }
         } else if matches!(tp, Type::Tuple(_)) {
-            // @P330: a tuple local must NOT hoist to a parameter — call sites
+            // A tuple local must NOT hoist to a parameter — call sites
             // would push a 12-byte null DbRef where the slot is 16+ bytes per
             // text element, corrupting the callee frame.  The dep drops; the
             // B5-L3 `__ret_N` deep-copy temp (scopes.rs) covers the value.
@@ -8257,10 +8257,10 @@ impl Parser {
                     | TextDep::SkipTupleLocal
                     | TextDep::SkipOwnedLocal
                     | TextDep::SkipSecondTextBuf => {
-                        // SkipTupleLocal (@P330): the dep drops on purpose — the
+                        // SkipTupleLocal: the dep drops on purpose — the
                         // return type loses this local, which lets scopes'
                         // B5-L3 single-text branch deep-copy the tail into a
-                        // `__ret_N` temp before the local frees (the @P329
+                        // `__ret_N` temp before the local frees (the
                         // family one layer up; hoisting the tuple local was
                         // the wrong escape hatch — call sites would push a
                         // 12-byte null DbRef where the slot is 16+ bytes).
@@ -8302,7 +8302,7 @@ impl Parser {
                             n,
                             Type::RefVar(Box::new(Type::Text(Deps::none()))),
                         );
-                        // @P387 zero-cost: mark the work-buffer HIDDEN so it rides the
+                        // Zero-cost: mark the work-buffer HIDDEN so it rides the
                         // same adaptive hidden-return-buffer dispatch struct/vector use
                         // (`fn_call_ref` pushes one per hidden buf — 0 for a fn with no
                         // promotable local).  This replaces the static `cref_work_buf`
@@ -8343,9 +8343,9 @@ impl Parser {
             // Only LAMBDAS carry a `RefVar(Text)` work-buffer: their fn-ref
             // dispatch (control.rs) is the ONE text path that hands the callee a
             // caller-owned buffer.  Named/literal text fns return owned text (no
-            // buffer) — giving them one (the reverted @P387 option A) broke par
+            // buffer) — giving them one (a reverted option) broke par
             // workers (#273) and the markdown viewer, because not every call site
-            // injects the buffer.  Zero-cost @P387: the fn-ref dispatch no longer
+            // injects the buffer.  Zero-cost: the fn-ref dispatch no longer
             // injects a text buffer (see `text_fn_ref_owned` below), so even a
             // named text fn works as a fn-value without one.
             let is_lambda = self
@@ -8361,7 +8361,7 @@ impl Parser {
                     "__work_ret",
                     work_tp.clone(),
                 );
-                // @P387 zero-cost: hidden like the text_return buffer above, so the
+                // Zero-cost: hidden like the text_return buffer above, so the
                 // runtime fn-ref dispatch pushes it adaptively (no static injection).
                 self.data.definitions[self.context as usize].attributes[a].hidden = true;
                 self.data.definitions[self.context as usize].attributes[a].name_made = true;
@@ -8489,7 +8489,7 @@ impl Parser {
     /// body into that record — the same `synthetic_tuple_return` block a concrete declaration
     /// gets from `block_result`, with the member copies `set_field_no_check` performs.  Signature
     /// without body was the mismatch @PLN85's generic-tuple-return-fix.md measured (a `__tuple`
-    /// signature over a bare-tuple body: garbage on the interpreter, E0308 on native), which
+    /// signature over a bare-tuple body: garbage on the interpreter, a type mismatch on native), which
     /// is why this runs where the signature is rewritten and not elsewhere.
     ///
     /// Runs in the MONOMORPH's frame (the same swap the text twin makes): the work-ref belongs
@@ -8631,7 +8631,7 @@ impl Parser {
     /// return copies in the CALLEE (`borrow_tail_copy`), because a caller never copies a
     /// vector it is handed.  So the instance aliased on both counts — `s = x` bound the
     /// argument's store and the frame then FREED it, `{ x }` handed the argument's store up
-    /// and a write through the result wrote the argument, on both backends (QUALITY-history.md B7t).
+    /// and a write through the result wrote the argument, on both backends.
     ///
     /// Two rewrites, both on the substituted body: a `Set(v, Var(u))` whose target the TEMPLATE
     /// typed as the type variable and both sides now type as vectors becomes
@@ -9814,7 +9814,7 @@ impl Parser {
                     // emits `__tret = (if … { return … } else { return … })` — a store
                     // control can never reach.  The interpreter survives that (the
                     // `return` leaves before the store completes), but rustc cannot type
-                    // `.to_string()` on `!` and rejects the whole function with E0282, so
+                    // `.to_string()` on `!` and rejects the whole function for an unknown type, so
                     // an ordinary shape compiled on one backend and not the other.
                     //
                     // It is the same job the loop above does for every EARLIER operator,
@@ -9855,7 +9855,7 @@ impl Parser {
         //     must be filled by MATERIALISING the view (deep-copy), which Phase A does not
         //     emit — a bare rebind SIGSEGVs both backends (553 `textslice` returns `ts[0][0]`).
         //   - address-taken defs (used as a fn-ref VALUE `FnRef(d,…)`): promotion changes the
-        //     signature, so every fn-pointer to it stops type-checking (native E0308/E0425).
+        //     signature, so every fn-pointer to it stops type-checking (on native).
         let mut addr_taken: std::collections::HashSet<u32> = std::collections::HashSet::new();
         for c in 0..self.data.definitions.len() as u32 {
             self.data.def(c).code.walk(&mut |v| {
@@ -9929,7 +9929,7 @@ impl Parser {
             // pooling counters, so they lag the work names already in `names`.  Sync them
             // ALL first — every retbuf `add_defaults` mints below has to be a FRESH buffer,
             // never an alias of a live buffer in the same call: a stale `__work_N` collides
-            // with a format-arg buffer (native E0506/E0499), and a stale `__work_cN` hands
+            // with a format-arg buffer (on native), and a stale `__work_cN` hands
             // the callee the very buffer holding its own argument (loft#671).
             self.vars.sync_work_counters();
             let mut code =
@@ -10236,7 +10236,7 @@ impl Parser {
     /// The two passes must agree here — the verdict decides whether the function takes a
     /// hidden buffer argument, so a verdict that differed would move the ABI between them.
     /// `match` lowers to nested `If`, so one shape covers both spellings.  (loft#1081,
-    /// D-own-8 in `formal/ownership.md`.)
+    /// a deviation the heap rules record.)
     /// Is the vector local `v` rebound, inside a LOOP or a BRANCH, from a call handed a return
     /// buffer of its own (`v = f(…, __ref_N)`)?  Such a rebind points `v` at that buffer's store
     /// instead of filling `v`'s, and the collapse that hands the call `v` itself fires only for
@@ -11910,7 +11910,7 @@ impl Parser {
             // a bare `if`, just behind the subject-binding wrapper.  Without seeing
             // through it, `do_if_acc` never fires, the arms are not pushed into `__acc`,
             // and `text_return` promotes nothing: native then emits the arm's borrow of a
-            // dead `Str` temporary (E0716) or drops the value and returns `()` (E0599),
+            // dead `Str` temporary or drops the value and returns `()`,
             // while the interpreter — which keeps the value on its stack — is correct.
             // That accept/reject divergence is what the differential oracle caught in
             // `tests/oracle/27-native-tailcall-return-heap.loft`.  `push_text_arms_into`
@@ -11972,13 +11972,13 @@ impl Parser {
     /// writes `av` independently (uniform Rust type on native — no if-expression
     /// to unify) and `av` becomes the single owned text the caller buffer
     /// promotion delivers copy-free.
-    /// Bind-site analogue of `do_if_acc`'s tail promotion (the @P323 sibling, 2026-07-10).
+    /// Bind-site analogue of `do_if_acc`'s tail promotion.
     ///
     /// `q = <branch producing text>` must deliver PER ARM into `q`; it must never lower to
     /// `Set(q, <branch>)`.  Lowered as an expression, each arm emits `&*(callee(…))` — a
     /// borrow of the `Str` temporary the callee returned — and that temporary dies at the
-    /// arm's `}`, so the consumer reads a dangling borrow.  Native rejects with **E0716**
-    /// (`match` on a scalar subject) or **E0308** when the arms' Rust reps disagree (`if`,
+    /// arm's `}`, so the consumer reads a dangling borrow.  Native rejects it
+    /// (`match` on a scalar subject) or mismatches when the arms' Rust reps disagree (`if`,
     /// `??`); the interpreter, which keeps the value on its stack, is correct in all of
     /// them — an accept/reject divergence.
     ///
@@ -11993,7 +11993,7 @@ impl Parser {
     /// The leading `Set(q, "")` is load-bearing, not defensive.  The per-arm `Set`s live
     /// INSIDE the branch, so without it this statement never introduces `q`: the
     /// interpreter silently read an empty text (a wrong ANSWER, worse than the reject it
-    /// replaced) and native emitted an undeclared `var_q` (E0425).  The init defines the
+    /// replaced) and native emitted an undeclared `var_q`.  The init defines the
     /// destination exactly where the old `Set(q, <branch>)` did.
     pub(super) fn try_branch_text_bind(&mut self, code: &mut Value, var_nr: u16) -> bool {
         if self.first_pass
@@ -12648,7 +12648,7 @@ impl Parser {
     /// it, but scopes' `returned_var` sees no `Var`, so the fn epilogue
     /// emits `Return(Null)` and native returns the null sentinel.  The
     /// `Set` is a same-store self-assign at runtime (the call already
-    /// wrote into `w`'s buffer — the @P377 no-op shape every consumer
+    /// wrote into `w`'s buffer — the no-op shape every consumer
     /// understands); a plain `{ call; w }` block would instead make the
     /// call a DISCARD whose result the witness machinery frees.
     /// @PLN85 — true iff a return tail's terminal value is a `match`/`if`,
@@ -13181,7 +13181,7 @@ impl Parser {
             // A CAPTURE read (`OpGetDbRef(__closure, off)`) is a projection out of the
             // closure record exactly as `OpGetField` is one out of a struct, and `(O-Buffer)`
             // asks every arm of a vector return to be delivered into the caller's buffer.
-            // `formal/closures.md` D-clo-7 calls a capture "a separate route" and it was left
+            // The closure rules called a capture "a separate route" and it was left
             // with NO leg at all, so a branch with a captured default answered its own
             // closure's store on that arm while the sibling arm answered the buffer — one
             // return, two provenances, which no caller can tell apart.  Measured (loft#1621):
@@ -15228,7 +15228,7 @@ impl Parser {
             // threads its declared LHS type (parse_assign_op → parse_operators).
             // Without it an EMPTY `return []` types as Unknown, skips the
             // Vector-construction lowering below, and emits `return ()` (native,
-            // E0308) / a garbage DbRef (interpret).  Gated to a `[`-led literal
+            // mismatched) / a garbage DbRef (interpret).  Gated to a `[`-led literal
             // returned from a vector-typed fn so every other return keeps the
             // existing `expression` path verbatim (for a literal, `expression`
             // already reduces to `parse_operators(Unknown)` — only the hint differs).
@@ -15304,7 +15304,7 @@ impl Parser {
                     }
                 }
             }
-            // @P374: mirror block_result's tuple→synthetic-struct rewrite for an
+            // Mirror block_result's tuple→synthetic-struct rewrite for an
             // explicit `return (a, b);` whose declared return type is a
             // `Reference(__tuple<…>)` (a tuple of types with lifetime concerns —
             // e.g. structs — which `parse_function` rewrites that way).  Without
@@ -15425,14 +15425,14 @@ impl Parser {
                 };
                 if let Type::Reference(td, ls) = &t {
                     // ⚠ THREE disjuncts, and two of them arrived from different branches on
-                    // the same line.  @PLN163 P4 added the leasing-copy leg and loft#1659 the
-                    // capture leg, each as `projects_into_local || <its own>`; taking either
+                    // the same line: the leasing-copy leg and the
+                    // capture leg arrived each as `projects_into_local || <its own>`; taking either
                     // side of that merge whole would have silently dropped the other's fix,
                     // which is the join-only defect neither branch's gate could see.  They are
                     // independent reasons a mid-body `return` cannot hand its value back as it
                     // stands, so the condition is their union.
                     //
-                    // loft#1659, `@FR-F-Ret` — a CAPTURE handed back by an explicit `return`
+                    // `@FR-F-Ret` — a CAPTURE handed back by an explicit `return`
                     // is the closure's, not a fresh value: the tail selector's loft#1485 leg,
                     // which no mid-body exit reached.
                     //
@@ -15722,7 +15722,7 @@ impl Parser {
                             (u16::MAX, u16::MAX)
                         };
                     if !vector_bound && buf_var != u16::MAX && !dep.contains(&buf_var) {
-                        // @P314 — narrow-aware element type (see `append_elem_tp`).
+                        // Narrow-aware element type (see `append_elem_tp`).
                         let elm = (**elm_tp).clone();
                         let rec_tp = self.append_elem_tp(&elm);
                         // Clear first: delivery REPLACES the buffer content
@@ -15759,7 +15759,7 @@ impl Parser {
                         return;
                     }
                 }
-                // @PLAN51 probe 39 — Reference parallel of the Vector
+                // Reference parallel of the Vector
                 // arm above.  A function returning a heap struct that
                 // has been ref_return-promoted to a caller-side hidden
                 // buffer (`__ref_1`) leaks ONE store per mid-body
@@ -16230,7 +16230,7 @@ impl Parser {
                     self.expected = expected;
                 }
             }
-            // @PLN22 Phase 1 — hint the expected enum so a bare value-position
+            // Hint the expected enum so a bare value-position
             // variant argument (`f(Red)`) resolves against the parameter's enum.
             // Resolved on BOTH passes (unlike the pass-2-only `fn_def_nr` above):
             // on pass 1 the callee is already registered, and skipping the hint
@@ -16500,7 +16500,7 @@ impl Parser {
     ) -> Option<Type> {
         // CO1.6a: next(gen) — advance a coroutine iterator.
         // Encode value_size as second parameter so codegen can emit it.
-        // @P327 — same encoding as the for-loop's `iterator()` path
+        // Same encoding as the for-loop's `iterator()` path
         // in `parser/collections.rs`: high byte = channel tag
         // (1 = unified `next_into` for tuple yields).  Without this,
         // manual `next()` on `iterator<(integer, integer)>` routes
@@ -16514,7 +16514,7 @@ impl Parser {
                 &yield_tp,
                 &crate::data::Context::Argument,
             ));
-            // @PLAN16 phase 02 — same packed encoding as the
+            // Same packed encoding as the
             // for-loop's `iterator()` path; tag 1 = layout-driven
             // tuple walk (kind codes appended as extra args), tag 2 =
             // fn-ref.  `tuple_kinds` is the shared gate so the consumer
@@ -16523,7 +16523,7 @@ impl Parser {
             // #401 — shared channel decision (float/single/enum get their
             // own tags); the for-loop path uses the same helper, so manual
             // `next()` no longer diverges (it dropped float/single/enum →
-            // native E0308 on `let var: f64 = coroutine_next_i64(..)`).
+            // a native type mismatch on `let var: f64 = coroutine_next_i64(..)`).
             let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
             let value_size: i32 = (channel_tag << 8) | byte_size;
             let op = self.data.def_nr("OpCoroutineNext");
@@ -17094,7 +17094,7 @@ impl Parser {
             types,
             Self::capturing_fnref_var(&self.vars, v_nr),
         ));
-        // loft#1327 — an OPAQUE target's heap return may be one of the arguments, and the fn
+        // `@FR-O-Opaque` — an OPAQUE target's heap return may be one of the arguments, and the fn
         // TYPE cannot say so.
         //
         // `(O-Move)` puts the obligation on the return type: *"if the return borrows a
@@ -17108,7 +17108,7 @@ impl Parser {
         //
         // A fn-typed PARAMETER is the case where the target is unknowable from this body: no
         // assignment in it can be read to resolve one.  So the return borrows what it might
-        // borrow — every heap argument, rooted through the same walk the @P290 bracket uses —
+        // borrow — every heap argument, rooted through the same walk the runtime bracket uses —
         // and a non-empty dep is what stops the free.  It costs the MINTING arm its owner (one
         // store per call, announced at exit); that trade is the standing one, because a leak is
         // recoverable where a premature free is not.
@@ -17387,7 +17387,7 @@ impl Parser {
                 for aid in 0..n_attrs {
                     let cap_name = self.data.attr_name(closure_rec_d, aid).clone();
                     let outer_v = self.vars.var(crate::variables::VarName::written(&cap_name));
-                    // Plan-22 phase 02d-iii.e + @P319 — skip the
+                    // Skip the
                     // write-back for ALL shared-reference captures,
                     // i.e. those stored in the closure record via the
                     // auto-Reference 12-byte DbRef encoding (the
@@ -17396,7 +17396,7 @@ impl Parser {
                     // scalars (02d-iii.e, the original case) AND struct
                     // / reference captures such as a captured `Mesh`
                     // whose `.vertices` vector is appended to inside the
-                    // lambda (@P319).
+                    // lambda.
                     //
                     // For these the closure holds a DbRef into the LIVE
                     // outer value, so body mutations already propagate
@@ -17730,7 +17730,7 @@ impl Parser {
         // FUNCTION scope rather than inside the `reduce` block.  The block's tail is the
         // accumulator, and generated Rust ends a text block with a BORROW of it
         // (`&var…`), so a block-scoped accumulator is dropped while still borrowed:
-        // `error[E0597]: var__reduce_acc_1 does not live long enough`.  Every other
+        // the accumulator does not live long enough.  Every other
         // text-valued block loft emits — a formatted string, say — already builds into a
         // function-scope `__work_N` for exactly this reason.
         //

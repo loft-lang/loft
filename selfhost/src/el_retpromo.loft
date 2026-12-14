@@ -445,7 +445,7 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   }
   // (`jo_arm_skip`, the join pre-pass's delivered bindings — `SkipDelivered` — is not carried.)
   // (`work_ref_of_another_record` — `SkipInnerRef` for a record of another type — not carried.)
-  // A constant's anchor is copied into the buffer, never renamed onto it.
+  // A constant's anchor is copied into the buffer, never renamed onto it (loft#1936).
   if starts_with(ln, "_const_view_") && buf_attr >= 0 {
     return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: false }}", buf_attr);
   }

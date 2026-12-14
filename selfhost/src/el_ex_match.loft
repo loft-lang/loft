@@ -1094,7 +1094,9 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
     chain = fb!;
   }
   // `chain_pattern_arms`: a guarded arm with tests is `guarded_arm`'s `if (if <tests>
-  // <bindings; guard> else false) <body> else <rest>`; one without tests binds in a `match_arm`
+  // <bindings; guard> else false) <body> else <rest>` — the guard is part of the arm's
+  // condition, so `rest` is placed once (`@FR-M-Once`) and a failed guard falls through to it
+  // (`@FR-P-Guard`); one without tests binds in a `match_arm`
   // block around `if <guard> <body> else <rest>`.
   for a in rev(out) {
     if a.guard == null {
@@ -1678,6 +1680,8 @@ pub fn arm_block_deps(n: ir::Node) -> vector<integer> {
 // `Parser::materialise_stream` + `parse_vector_match`: a match over an ITERATOR pulls the whole
 // stream into a buffer vector of its own (`_stream_buf_N`, bounded by `max_lookahead`), then
 // matches the buffer as a vector.  Carried for a plain integer element; any other is refused.
+// The pull stops with a defined error past `max_lookahead` elements (`@FR-P-IterBound`,
+// loft#1678), so an endless source cannot hang the match.
 #long "inherited"
 pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, node: integer) -> Ex {
   if el_trace::on() {

@@ -2160,6 +2160,7 @@ fn collect_displaced_closures(e: el::El, tp: ir::TypeT, path_pos: vector<integer
 
 // `Parser::release_displaced_closures` (`@FR-L-CapOwn`, loft#1877): bind `___oldrec_N` views of
 // any inline closure records overwritten at `to` so their capture cascades run before the copy.
+// No hook runs: `@FR-H-Drop-Not` leaves an overwritten field's droppables to the author.
 pub fn release_displaced_closures(e: el::El, vars: el_vars::Vars, raw_to: ir::Node, to: ir::Node, tp: ir::TypeT) -> ir::Node {
   if e.first_pass {
     return to;

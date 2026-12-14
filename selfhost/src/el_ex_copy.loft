@@ -410,8 +410,9 @@ pub fn views_local(vars: el_vars::Vars, v: integer) -> boolean {
 // `rebind_safe_literal` (`@FR-R-Rebind`): a caller may hand a by-value parameter of the
 // result's record in as the return buffer, so the literal built into it must not read that
 // parameter after overwriting it — a vector field appended is replaced instead, its zeroing
-// dropped, and (pass 2) a field value reading the parameter, or anything viewing its store,
-// is computed into a `__stg_p2_N` before the build.
+// dropped (`OpReplaceVector` costs nothing when the two are one vector, `@FR-H-CopySelf`), and
+// (pass 2) a field value reading the parameter, or anything viewing its store, is computed into
+// a `__stg_p2_N` before the build (`@FR-R-InPlaceLiteral`'s staging clause).
 pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, buf: integer) -> vector<ir::Node> {
   td = heap_def(el_vars::tp(vars, buf));
   params: vector<integer> = [];
