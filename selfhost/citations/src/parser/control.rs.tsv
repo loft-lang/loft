@@ -1,4 +1,4 @@
-uncarried	170
+uncarried	163
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
@@ -26,6 +26,5 @@ port	selfhost/src/scope_place_result.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@FR-E-Assert	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
 registered	loft#2090	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
-registered	LOFT.md	the assert condition's conversion is ported in el_ex_builtin.loft (intrinsic)	selfhost/src/el_ex_builtin.loft
 registered	@FR-G-Call	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
 registered	@FR-G-Done	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
