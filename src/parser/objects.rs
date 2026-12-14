@@ -5034,6 +5034,8 @@ impl Parser {
             let loop_nr = self.vars.start_loop();
             let mut expr = Value::Null;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            // A `&vector` ends on its length, as the vector does (`walk_link_as_vector`).
+            Self::walk_link_as_vector(&mut in_type);
             let orig_coll_expr = expr.clone();
             let walk_src = self.extract_walk_source(&expr, &in_type);
             // A keyed source is walked through its snapshot here as in a `for` statement and a

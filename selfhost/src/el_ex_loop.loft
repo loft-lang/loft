@@ -1904,6 +1904,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     x = el_ex_assign::expression(e, vars, source);
     vars.rev_slice = false;
     vars.slice_node = outer_slice;
+    // (`parse_vector_for`: a `&vector` is walked as the vector, `link_as_vector`.)
+    x = ex(x.code, link_as_vector(x.tp));
   }
   if keyed {
     elem = kr!.elem;
@@ -1931,7 +1933,6 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   scratch_tp = ir::TyVoid;
   gheld = -1;
   gvar = -1;
-  ref_vec = false;
   if sliced {
     ss = el_ex_vector::slice_start(e, vars, x, id);
     elem = ss!.elem;
@@ -1953,47 +1954,40 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     gvar = if gheld >= 0 { gheld } else { el_vars::create_unique(vars, "__gen", el_types::without_deps(x.tp)) };
   } else if !ranged && !keyed {
     in_type = el_types::base(x.tp);
-    rv_inner = match in_type { TyRefVar { inner: rvi0 } => el_types::base(rvi0), _ => ir::TyVoid };
-    if rv_inner is TyVector && !(x.tp is TyOptional) && el_ir::unspan(x.code) is NdVar {
-      ref_vec = true;
-      vec = match el_ir::unspan(x.code) { NdVar { n: rvv } => rvv, _ => -1 };
-      elem = match rv_inner { TyVector { inner: rve } => rve, _ => ir::TyUnknown { n: 0 } };
-    } else {
-      if !(in_type is TyVector) || x.tp is TyOptional {
-        // (A struct walked by its `next` operator has no element type on Rust's first pass: its
-        // wrapper is `main_vector<unknown>`, made at the first such comprehension's `]`.)
-        if e.first_pass && in_type is TyReference && el::def_nr(e, "main_vector<unknown>") < 0 {
-          ctok = match e.p.nodes[n] { SComprehension { at } => at, _ => -1 };
-          if ctok >= 0 {
-            cum = el::add_def(e, "main_vector<unknown>", el::pos_at(e, el_ex_base::closing_bracket(e, ctok)), el::DT_STRUCT);
-            el::make_global(e, cum);
-            e.b.data.definitions[cum].returned = [ir::TyReference { n: cum, dep: [] }];
-            e.b.data.definitions[cum].attributes += [el::attribute("vector", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] })];
-          }
-        }
-        // (One refusal for the source: a nullable collection's names the `?` and both
-        // discharges, the fallback only where that said nothing — loft#1453.)
-        if !el_types::is_unknown(x.tp) && !nullable_collection_refusal(e, x.tp, "iterate over", "is iterable", "zero iterations") {
-          el::refuse(e, "a comprehension over this source: {type_kind(x.tp)}");
-        }
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      match x.code {
-        NdVar { n: sv } => { in_type = el_types::with_deps(in_type, [sv]); },
-        _ => {}
-      }
-      vec = el_vars::create_unique(vars, "vector", in_type);
-      el_vars::set_iteration_source(vars, vec);
-      if !e.first_pass {
-        el_vars::set_var_type(vars, vec, in_type);
-        // (`hold_loop_source`: a KEYED source that is a view — its type names what it borrows — is
-        // written before its one read, so its null init mints no store.)
-        if keyed_kind(el_types::base(in_type)) && len(el_types::deps(in_type)) > 0 {
-          el_vars::mark_inline(vars, vec, "hold_loop_source");
+    if !(in_type is TyVector) || x.tp is TyOptional {
+      // (A struct walked by its `next` operator has no element type on Rust's first pass: its
+      // wrapper is `main_vector<unknown>`, made at the first such comprehension's `]`.)
+      if e.first_pass && in_type is TyReference && el::def_nr(e, "main_vector<unknown>") < 0 {
+        ctok = match e.p.nodes[n] { SComprehension { at } => at, _ => -1 };
+        if ctok >= 0 {
+          cum = el::add_def(e, "main_vector<unknown>", el::pos_at(e, el_ex_base::closing_bracket(e, ctok)), el::DT_STRUCT);
+          el::make_global(e, cum);
+          e.b.data.definitions[cum].returned = [ir::TyReference { n: cum, dep: [] }];
+          e.b.data.definitions[cum].attributes += [el::attribute("vector", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] })];
         }
       }
-      elem = match in_type { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } };
+      // (One refusal for the source: a nullable collection's names the `?` and both
+      // discharges, the fallback only where that said nothing — loft#1453.)
+      if !el_types::is_unknown(x.tp) && !nullable_collection_refusal(e, x.tp, "iterate over", "is iterable", "zero iterations") {
+        el::refuse(e, "a comprehension over this source: {type_kind(x.tp)}");
+      }
+      return ex(ir::NdNull, ir::TyVoid);
     }
+    match x.code {
+      NdVar { n: sv } => { in_type = el_types::with_deps(in_type, [sv]); },
+      _ => {}
+    }
+    vec = el_vars::create_unique(vars, "vector", in_type);
+    el_vars::set_iteration_source(vars, vec);
+    if !e.first_pass {
+      el_vars::set_var_type(vars, vec, in_type);
+      // (`hold_loop_source`: a KEYED source that is a view — its type names what it borrows — is
+      // written before its one read, so its null init mints no store.)
+      if keyed_kind(el_types::base(in_type)) && len(el_types::deps(in_type)) > 0 {
+        el_vars::mark_inline(vars, vec, "hold_loop_source");
+      }
+    }
+    elem = match in_type { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } };
   }
   // A vector walk's counter is `id#index` for a `_` binding too (`_#index`).
   idx = if ranged { rw!.idx } else if sliced { ss!.idx } else if gen { -1 } else { el_ex_for::loop_index(e, vars, if src_id == "_" { "_" } else { id }) };
@@ -2299,8 +2293,6 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     // `character`'s null, loft#755.)
     tbrk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     steps += [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: ttv }])]), tbrk, ir::NdNull), el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpSizeText", [ir::NdVar { n: ttv }]), ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
-  } else if ref_vec {
-    steps += [el_ir::v_if(el_ex_walk::item_absent_node(e, step_v, elem), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
   } else if !ranged && !sliced {
     steps += [vector_past_end(e, vec, idx)];
     if rev {
@@ -2474,7 +2466,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     items += [ir::NdInsert { items: rw_init_ops }, el_ir::v_loop(steps, "For comprehension")];
     return ex(ir::NdInsert { items: items }, ir::TyVoid);
   }
-  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x_code), el_ir::v_set(tpos, ir::NdInt { n: 0 })] } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else if ref_vec { [el_ir::v_set(idx, ir::NdInt { n: -1 })] } else { [el_ir::v_set(vec, x_code), el_ir::v_set(idx, if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
+  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x_code), el_ir::v_set(tpos, ir::NdInt { n: 0 })] } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else { [el_ir::v_set(vec, x_code), el_ir::v_set(idx, if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
   items += [el_ir::v_loop(steps, "For comprehension")];
   if deferred_repoint {
     items += [el_ir::v_set(v, dest)];
@@ -3525,9 +3517,20 @@ pub fn format_for_carried(e: el::El, vars: el_vars::Vars, n: integer) -> boolean
         return true;
       }
       sv = match e.p.nodes[sr] { SName { name: sn, member: sm } => if sm == "" { el_vars::var(vars, sn) } else { -1 }, _ => -1 };
-      sv >= 0 && (el_vars::tp(vars, sv) is TyVector || el_vars::tp(vars, sv) is TyText || el_vars::tp(vars, sv) is TyHash || el_vars::tp(vars, sv) is TySorted || el_vars::tp(vars, sv) is TyIndex)
+      sv >= 0 && (link_as_vector(el_vars::tp(vars, sv)) is TyVector || el_vars::tp(vars, sv) is TyText || el_vars::tp(vars, sv) is TyHash || el_vars::tp(vars, sv) is TySorted || el_vars::tp(vars, sv) is TyIndex)
     },
     _ => false
+  }
+}
+
+// `@FR-B-Ref-Uniform` × `@FR-I-Done` — a `&vector`
+// is walked exactly as the vector it links: hoisted, and ended on its length, never on a null
+// element (loft#2906).  The one home for the comprehension and the format string's `for`; any
+// other type is answered as it is.
+pub fn link_as_vector(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyRefVar { inner } => if el_types::base(inner) is TyVector { el_types::base(inner) } else { t },
+    _ => t
   }
 }
 
@@ -3576,6 +3579,8 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   }
   sv = match e.p.nodes[source] { SName { name: sn, member: sm } => if sm == "" { el_vars::var(vars, sn) } else { -1 }, _ => -1 };
   st = if sv >= 0 { el_vars::tp(vars, sv) } else { ir::TyVoid };
+  // (A `&vector` local is walked as the vector, `link_as_vector`.)
+  st = link_as_vector(st);
   range = e.p.nodes[source] is SRange;
   call_src = !range && sv < 0 && vector_call_source(e, source);
   walks_text = !range && st is TyText;
