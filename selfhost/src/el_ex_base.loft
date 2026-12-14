@@ -2170,13 +2170,16 @@ pub fn linked_record(e: el::El, t: ir::TypeT) -> boolean {
 }
 
 // Does `t` hold placeholder `h` only bare, if at all — the shapes `substitute` carries?
-pub fn bare_over(t: ir::TypeT, h: integer) -> boolean {
+// `tuples`: a tuple over `h` is carried too — a callback's result (`fn(T) -> (T, text)`, boxed
+// at the binding, `box_fn_tuple_return`) always, and a local's where the caller says so (the
+// stash a destructure of that callback's answer binds).
+pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
   match t {
     TyReference { n } => true,
     TyEnum { n } => true,
-    TyRewritten { inner } => bare_over(inner, h),
+    TyRewritten { inner } => bare_over(inner, h, tuples),
     TyVector { inner } => bare_over(inner, h),
-    TyOptional { inner } => bare_over(inner, h),
+    TyOptional { inner } => bare_over(inner, h, tuples),
     TyRefVar { inner } => bare_over(inner, h),
     TyIterator { step, inner } => bare_over(step, h) && bare_over(inner, h),
     TyFunction { args, result } => {
@@ -2185,7 +2188,18 @@ pub fn bare_over(t: ir::TypeT, h: integer) -> boolean {
           return false;
         }
       }
-      bare_over(result, h)
+      bare_over(result, h, true)
+    },
+    TyTuple { elems } => {
+      if !tuples {
+        return !type_mentions(t, h);
+      }
+      for m in elems {
+        if !bare_over(m, h) {
+          return false;
+        }
+      }
+      true
     },
     _ => !type_mentions(t, h)
   }

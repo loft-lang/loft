@@ -245,6 +245,9 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
       at = substitute(at, hv, b.types[hv#index] ?? ir::TyVoid);
     }
     at = el_types::close_open(e, at, tbinds);
+    // (`box_fn_tuple_return`: a callback the binding made answer a lifetime-bearing tuple
+    // names its `__tuple<…>` record, as its concrete twin's type does.)
+    at = el_types::box_fn_tuple_return(e, at);
     na = el::attribute(a.name, at);
     na.name_made = a.name_made;
     na.value = a.value;
@@ -391,6 +394,127 @@ fn mint_nested_of_refused(e: el::El, g: integer, h: integer, bound: ir::TypeT, c
 // the body and the passes this port carries; false, refused by name, where the body holds what
 // a later pass would rewrite.
 #long "inherited"
+// port: monomorph.rs rewrite_generic_type_defaults' `CallRef` and `Set` arms, with generics.rs
+// settle_boxed_callback_calls (`@FR-F-Ret`, `@FR-B-View`).  A call through a callback the
+// instance boxed (`boxed`) answers the `__tuple<…>` record; the template's code reads the stack
+// tuple, so the call is unboxed — except a call a statement discards and one that is the
+// instance's own `__tuple<…>` result (`ret_td`), which hand the record on as their concrete
+// twins do.  A tuple local bound from a call this unboxes holds READS of the record the unbox's
+// work-ref keeps (`unboxed_member_types`): typed for the stack tuple the template parsed, it
+// owned its members, and the member, the local and the work-ref each released one store.
+fn unbox_boxed_callback_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, boxed: vector<integer>, ret_td: integer, tail: boolean) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: unbox_boxed_callback_calls(e, vars, inner, boxed, ret_td, tail) },
+    NdCallRef { var, args } => {
+      na = [for a in args { unbox_boxed_callback_calls(e, vars, a, boxed, ret_td, false) }];
+      call = ir::NdCallRef { var: var, args: na };
+      if !boxed.contains(var) {
+        return call;
+      }
+      td = match el_types::base(el_vars::tp(vars, var)) {
+        TyFunction { result } => match el_types::base(result) { TyReference { n: rtd } => rtd, _ => -1 },
+        _ => -1
+      };
+      if td < 0 || (tail && td == ret_td) {
+        return call;
+      }
+      elems = [for a in el::def(e, td).attributes { a.typedef[0] ?? ir::TyVoid }];
+      ub = el_ex_tuple::unbox_tuple_dbref(e, vars, call, td, elems);
+      if ub == null { call } else { ub!.code }
+    },
+    NdSet { var, inner } => {
+      v0 = unbox_boxed_callback_calls(e, vars, inner, boxed, ret_td, false);
+      was = is_unbox(inner);
+      if !was && is_unbox(v0) {
+        match el_types::base(el_vars::tp(vars, var)) {
+          TyTuple { elems } => {
+            w = match el_ir::unspan(v0) {
+              NdBlock { block } => match el_ir::unspan(block[0]!.operators[0] ?? ir::NdNull) { NdSet { var: uw } => uw, _ => -1 },
+              _ => -1
+            };
+            if w >= 0 {
+              el_vars::set_var_type(vars, var, ir::TyTuple { elems: [for m in elems { if heap_def(m) >= 0 { el_types::with_deps(m, [w]) } else { m } }] });
+            }
+          },
+          _ => {}
+        }
+      }
+      ir::NdSet { var: var, inner: v0 }
+    },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { unbox_boxed_callback_calls(e, vars, a, boxed, ret_td, false) }] },
+    NdBlock { block } => {
+      bl = block[0]!;
+      cnt = len(bl.operators);
+      valued = !(el_types::base(bl.result[0] ?? ir::TyVoid) is TyVoid);
+      ops: vector<ir::Node> = [];
+      for o in bl.operators {
+        is_tail = valued && o#index + 1 == cnt;
+        // (`keep_discarded_callback_calls`: a statement's discarded call stays the bare call.)
+        discarded = !is_tail && match el_ir::unspan(o) {
+          NdCallRef { var: dv } => boxed.contains(dv),
+          NdDrop { inner: di } => match el_ir::unspan(di) { NdCallRef { var: dv2 } => boxed.contains(dv2), _ => false },
+          _ => false
+        };
+        ops += [if discarded { o } else { unbox_boxed_callback_calls(e, vars, o, boxed, ret_td, tail && is_tail) }];
+      }
+      bl.operators = ops;
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { unbox_boxed_callback_calls(e, vars, o, boxed, ret_td, false) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { unbox_boxed_callback_calls(e, vars, o, boxed, ret_td, false) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { unbox_boxed_callback_calls(e, vars, o, boxed, ret_td, false) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { unbox_boxed_callback_calls(e, vars, o, boxed, ret_td, false) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: unbox_boxed_callback_calls(e, vars, cond, boxed, ret_td, false), t: unbox_boxed_callback_calls(e, vars, t, boxed, ret_td, false), f: unbox_boxed_callback_calls(e, vars, f, boxed, ret_td, false) },
+    NdReturn { inner } => ir::NdReturn { inner: unbox_boxed_callback_calls(e, vars, inner, boxed, ret_td, true) },
+    NdDrop { inner } => ir::NdDrop { inner: unbox_boxed_callback_calls(e, vars, inner, boxed, ret_td, false) },
+    NdYield { inner } => ir::NdYield { inner: unbox_boxed_callback_calls(e, vars, inner, boxed, ret_td, false) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: unbox_boxed_callback_calls(e, vars, inner, boxed, ret_td, false) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: unbox_boxed_callback_calls(e, vars, create, boxed, ret_td, false), next: unbox_boxed_callback_calls(e, vars, next, boxed, ret_td, false), init: unbox_boxed_callback_calls(e, vars, init, boxed, ret_td, false) },
+    _ => n
+  }
+}
+
+fn is_unbox(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => block[0]!.name == "tuple_unbox",
+    _ => false
+  }
+}
+
+// Does the fn type `t` answer a tuple its `__tuple<…>` record boxes (`box_fn_tuple_return`)?
+fn fn_result_boxes(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyFunction { result } => match result {
+      TyTuple { elems: _ } => match el_types::base(el_types::box_fn_tuple_return(e, el_types::base(t))) {
+        TyFunction { result: br } => br is TyReference,
+        _ => false
+      },
+      _ => false
+    },
+    _ => false
+  }
+}
+
+// Does template `tmpl` take a callback whose result is a tuple over `h` (`f: fn(T) -> (T, text)`)?
+// Its body's locals then hold that tuple (a destructure's stash), carried as the callback is.
+fn has_fn_tuple_param(tmpl: ir::Definition, h: integer) -> boolean {
+  for a in tmpl.attributes {
+    match el_types::base(a.typedef[0] ?? ir::TyVoid) {
+      TyFunction { result } => {
+        if el_types::base(result) is TyTuple && type_mentions(result, h) {
+          return true;
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
 pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::TypeT, closing: boolean = true, all_hs: vector<integer> = [], all_bounds: vector<ir::TypeT> = []) -> boolean {
   tmpl = el::def(e, g);
   is_tv = el_types::type_var(e, el_types::base(bound)) >= 0;
@@ -408,7 +532,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     if t is TyFunction && type_mentions(t, h) {
       has_fn_var = true;
     }
-    if !bare_over(t, h) || (t is TyFunction && !v.argument) || (wrapper && !writes_carried(e, bound)) {
+    if !bare_over(t, h, tuples: has_fn_tuple_param(tmpl, h)) || (t is TyFunction && !v.argument) || (wrapper && !writes_carried(e, bound)) {
       why_local = if wrapper { "a vector store at {type_kind(el_types::base(bound))}" } else if t is TyFunction { "a function-typed local" } else { "{type_kind(t)}" };
       mint_nested_of_refused(e, g, h, bound, closing);
       el::refuse(e, "a generic local over the type variable in another shape or of a function type: {why_local}");
@@ -460,6 +584,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // `instance_vector_wrapper`: a vector backing's wrapper over the variable (`main_vector<T>`)
   // is the bound element's own wrapper in the instance; its row replaces the template's.
   wrap_rows: vector<integer> = [];
+  boxed_fns: vector<integer> = [];
   vbinds = [el_types::TypeBinding { holder: h, bound: bound }];
   for v in tv.variables {
     orig_deps = el_types::deps(v.type_def[0] ?? ir::TyVoid);
@@ -507,6 +632,13 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
         wrap_rows += [gsk, gck];
       }
     }
+    // `box_instance_fn_vars`: a fn-typed variable whose result the binding made a
+    // lifetime-bearing tuple names the boxed record, as the signature does; a call through it
+    // is unboxed where the template's code reads the tuple (`unbox_boxed_callback_calls`).
+    if fn_result_boxes(e, t) {
+      t = el_types::box_fn_tuple_return(e, t);
+      boxed_fns += [v#index];
+    }
     c = v;
     c.type_def = [t];
     f.variables += [c];
@@ -550,6 +682,27 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   code = substitute_code(e, tmpl.code[0] ?? ir::NdNull, h, bound);
   code = resolve_pending_sizeof(e, code, h, bound);
+  if len(boxed_fns) > 0 && !e.first_pass {
+    bcv = el_vars::load(f);
+    before_refs = [for br in bcv.work_refs { br }];
+    ret_td = match el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) { TyReference { n: rtd } => if starts_with(el::def(e, rtd).name, "__tuple<") { rtd } else { -1 }, _ => -1 };
+    code = unbox_boxed_callback_calls(e, bcv, code, boxed_fns, ret_td, true);
+    // (The record each unbox binds is held by a work ref set null at the body's head, as the
+    // function parse declares its own, so it outlives the member reads that borrow from it.)
+    code = match code {
+      NdBlock { block: ubb } => {
+        ubl = ubb[0]!;
+        for nw in bcv.work_refs {
+          if !before_refs.contains(nw) {
+            ubl.operators = [el_ir::v_set(nw, ir::NdNull)] + ubl.operators;
+          }
+        }
+        ir::NdBlock { block: [ubl] }
+      },
+      _ => code
+    };
+    f = el_vars::stored(bcv);
+  }
   if el_types::base(bound) is TyVector || (keyed_kind(el_types::base(bound)) && !(el_types::base(bound) is TyVector)) {
     cbv = el_vars::load(f);
     cb_decl: vector<integer> = [];

@@ -1,0 +1,144 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Destructuring the tuple a FUNCTION VALUE answers, inside a generic's instance, when the
+// tuple holds a RECORD: `(a, b) = f(x)` with `f: fn(T) -> (T, P)` reads `b` once and
+// releases the record the call answered once.
+//
+// @FR-B-View: the members of an unboxed `__tuple<…>` record are reads of the record its
+// work-ref holds, so a local holding the unboxed tuple BORROWS that work-ref (the parser's
+// `unboxed_member_types`).  @FR-H-FreeTwice: a store is released once.  The instance turns
+// the template's call through `f` into an unbox, but its destructure stash kept the type the
+// template gave it — a stack tuple OWNING its record member — so the member, the stash and
+// the work-ref each released one store: "a store was freed twice" on both backends (and,
+// before the function type was boxed at instantiation, a write into the constant store).
+//
+// Axes this file MOVES:  the read (destructure, bind then destructure, projection — the
+//                        control); the argument (a lambda, a named function); the record's
+//                        position in the tuple (second, first); the record's members (text and
+//                        integer, integer only); what is read (a field, both, the text); the
+//                        template's return shape (mentions `T`, does not — the control);
+//                        cardinality (in a loop); the caller (generic, non-generic wrapper).
+// Axes it HOLDS FIXED:   `T = integer`; the unbox's source is a callback (a `vector<(T, P)>`
+//                        element's, the other spelling the same instance walk unboxes, is not
+//                        here: the self-hosted port refuses a tuple-over-`T` parameter).
+//
+// CHANNEL: the asserts, and the run's clean exit (no store freed twice, none leaked).
+//
+// Expected: every assert holds; no output.
+
+struct P {
+  v: integer,
+  s: text,
+}
+
+struct V {
+  v: integer,
+}
+
+fn kp(n: integer) -> (integer, P) {
+  (n, P { v: n * 5, s: "p" })
+}
+
+fn show<T>(f: fn(T) -> (T, P), x: T) -> text {
+  (a, b) = f(x);
+  "{b.s}{b.v}"
+}
+
+fn field<T>(f: fn(T) -> (T, P), x: T) -> integer {
+  (a, b) = f(x);
+  b.v
+}
+
+fn text_of<T>(f: fn(T) -> (T, P), x: T) -> text {
+  (a, b) = f(x);
+  b.s
+}
+
+fn plain<T>(f: fn(T) -> (T, V), x: T) -> integer {
+  (a, b) = f(x);
+  b.v
+}
+
+fn leading<T>(f: fn(T) -> (P, T), x: T) -> text {
+  (b, a) = f(x);
+  "{b.s}{b.v}"
+}
+
+fn bound<T>(f: fn(T) -> (T, P), x: T) -> text {
+  r = f(x);
+  (a, b) = r;
+  "{b.s}{b.v}"
+}
+
+fn proj<T>(f: fn(T) -> (T, P), x: T) -> text {
+  r = f(x);
+  "{r.1.s}{r.1.v}"
+}
+
+fn unmentioned<T>(f: fn(T) -> (integer, P), x: T) -> text {
+  (a, b) = f(x);
+  "{b.s}{b.v}"
+}
+
+fn summed<T>(f: fn(T) -> (T, P), xs: vector<T>) -> integer {
+  t = 0;
+  for x in xs {
+    (a, b) = f(x);
+    t += b.v;
+  }
+  t
+}
+
+fn wrap(n: integer) -> text {
+  show(fn(m: integer) -> (integer, P) { (m, P { v: m * 5, s: "p" }) }, n)
+}
+
+fn test_a_lambda() {
+  got = show(fn(n: integer) -> (integer, P) { (n, P { v: n * 5, s: "p" }) }, 3);
+  assert(got == "p15", "lambda: {got}");
+}
+
+fn test_a_named_function() {
+  got = show(kp, 3);
+  assert(got == "p15", "named fn: {got}");
+}
+
+fn test_one_field() {
+  a = field(kp, 3);
+  assert(a == 15, "integer field: {a}");
+  b = text_of(kp, 3);
+  assert(b == "p", "text field: {b}");
+}
+
+fn test_a_record_without_text() {
+  got = plain(fn(n: integer) -> (integer, V) { (n, V { v: n * 5 }) }, 3);
+  assert(got == 15, "record of an integer: {got}");
+}
+
+fn test_the_record_first() {
+  got = leading(fn(n: integer) -> (P, integer) { (P { v: n * 5, s: "P" }, n) }, 3);
+  assert(got == "P15", "record as member 0: {got}");
+}
+
+fn test_bound_then_destructured() {
+  got = bound(kp, 3);
+  assert(got == "p15", "bind, then destructure: {got}");
+}
+
+fn test_the_controls() {
+  a = proj(kp, 3);
+  assert(a == "p15", "projection: {a}");
+  b = unmentioned(kp, 3);
+  assert(b == "p15", "a return shape without T: {b}");
+}
+
+fn test_in_a_loop() {
+  got = summed(kp, [1, 2, 3]);
+  assert(got == 30, "5 + 10 + 15: {got}");
+}
+
+fn test_a_non_generic_caller() {
+  got = wrap(3);
+  assert(got == "p15", "through a non-generic wrapper: {got}");
+}
