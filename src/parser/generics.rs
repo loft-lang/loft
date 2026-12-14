@@ -237,6 +237,15 @@ impl Parser {
         if d == u32::MAX || self.data.def_type(d) != DefType::Generic {
             return false;
         }
+        self.shape_mentions_type_var(t)
+    }
+
+    /// Does `t`'s SHAPE mention a type variable — one a later instantiation substitutes?
+    /// Asked of the type alone, so it answers the same wherever the type is written: in a
+    /// generic's own parameter list the enclosing definition is not yet the context
+    /// (`self.context` is set once the parameters are parsed), and a question keyed on the
+    /// context read `fn(T) -> (T, integer)` there as concrete (`parse_fn_type`).
+    pub(super) fn shape_mentions_type_var(&self, t: &Type) -> bool {
         // The variables are read off the return type itself, not off `d`'s parameters: a
         // lambda written inside a template (`fn keep<T>(x: T) -> fn() -> T { fn() -> T { x } }`)
         // is a template too, but `T` belongs to the enclosing one, and a lambda whose

@@ -5221,7 +5221,13 @@ impl Parser {
             ret_ref = rr;
             ret_const = rc;
             if !matches!(tp2.base(), Type::Void) {
-                r_type = if self.return_shape_depends_on_type_var(&tp2) {
+                // `@FR-F-Ret` / `@FR-G-Mono` — a return shaped by a type variable is boxed
+                // at instantiation (`box_fn_tuple_return`), never here: whether `(T, integer)`
+                // carries a lifetime is a fact of `T`'s binding.  Asked of the type, not of
+                // the context, which in a generic's own parameter list is not yet that
+                // generic — boxing there froze `__tuple<T, integer>`, whose instance
+                // `__tuple<integer, integer>` no concrete `fn(…) -> (integer, integer)` names.
+                r_type = if self.shape_mentions_type_var(&tp2) {
                     tp2
                 } else {
                     self.boxed_tuple_return(tp2)

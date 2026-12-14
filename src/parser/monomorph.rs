@@ -2127,6 +2127,28 @@ impl Parser {
                     None => Value::Block(bl),
                 }
             }
+            // `@FR-B-View` — a tuple local whose value this walk turned into an UNBOX (a boxed
+            // callback's call, a type variable's tuple read) holds reads of the record the
+            // unbox's work-ref keeps, as every holder the parser types does
+            // (`unboxed_member_types`: a destructure's stash, an `&` tuple's read).  The
+            // template typed it for the value it parsed — a stack tuple that owned its
+            // members — and left so, the destructure `(a, b) = f(x)` released the member,
+            // the stash released it again, and the work-ref released the record they live
+            // in (`@FR-H-FreeTwice`).
+            Value::Set(lhs, rhs) => {
+                let unbox =
+                    |v: &Value| matches!(v.unspan(), Value::Block(b) if b.name == "tuple_unbox");
+                let was_unbox = unbox(&rhs);
+                let rhs = self.rewrite_generic_type_defaults(*rhs);
+                if !was_unbox
+                    && unbox(&rhs)
+                    && let Type::Tuple(elems) = self.vars.tp(lhs).base().clone()
+                {
+                    let held = Self::unboxed_member_types(&rhs, &elems);
+                    self.vars.set_type(lhs, Type::Tuple(held));
+                }
+                Value::Set(lhs, Box::new(rhs))
+            }
             // loft#1175 — the hidden `&text` work buffers a fn-ref call needs, which the
             // TEMPLATE could not count.  `Data::fnref_text_buffers` reads the count off the
             // fn-type's RETURN, and inside a template that return is the type variable, so

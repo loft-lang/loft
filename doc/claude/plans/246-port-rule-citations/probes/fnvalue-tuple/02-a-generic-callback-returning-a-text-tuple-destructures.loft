@@ -1,0 +1,114 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Destructuring the tuple a FUNCTION VALUE answers, inside a generic's instance, when the
+// tuple holds a `text`: `(a, b) = f(x)` with `f: fn(T) -> (T, text)` reads both members.
+//
+// @FR-F-Ret: a lifetime-bearing tuple result is the boxed `__tuple<…>` record, and the
+// function TYPE says so, but only once `T` is bound — `box_fn_tuple_return` at the
+// instantiation, never the template's parse.  Boxed in the template's parameter list, the
+// template body compiled its destructure against a record of placeholders: the interpreter
+// wrote into the constant store ("Write to read-only store") or answered a pointer's bits
+// (`34359738369` for `a`, `0` for `len(b)`), and `--native` refused the program ("a
+// reference expected, a Int found").
+//
+// Axes this file MOVES:  the read (destructure, bind then destructure, projection — the
+//                        control); the argument (a lambda, a named function); which member is
+//                        read (the `T` one, the text one); the binding of `T` (integer,
+//                        text); cardinality (two calls); the caller (generic, a non-generic
+//                        wrapper of the generic).
+// Axes it HOLDS FIXED:   one heap member, a `text`.
+//
+// CHANNEL: the asserts, and the run's clean exit (no store freed twice, none leaked).
+//
+// Expected: every assert holds; no output.
+
+fn kn(n: integer) -> (integer, text) {
+  (n, "k{n}")
+}
+
+fn twice<T>(f: fn(T) -> (T, text), x: T) -> text {
+  (a, b) = f(x);
+  "{b}{b}"
+}
+
+fn first<T>(f: fn(T) -> (T, text), x: T) -> T {
+  (a, b) = f(x);
+  a
+}
+
+fn bound<T>(f: fn(T) -> (T, text), x: T) -> text {
+  r = f(x);
+  (a, b) = r;
+  "{b}{b}"
+}
+
+fn proj<T>(f: fn(T) -> (T, text), x: T) -> text {
+  r = f(x);
+  "{r.1}{r.1}"
+}
+
+fn both<T: Printable>(f: fn(T) -> (T, text), x: T) -> text {
+  (a, b) = f(x);
+  "{a}{b}"
+}
+
+fn two_calls<T>(f: fn(T) -> (T, text), x: T, y: T) -> text {
+  (a, b) = f(x);
+  (c, d) = f(y);
+  "{b}{d}"
+}
+
+fn length<T>(f: fn(T) -> (T, text), x: T) -> integer {
+  (a, b) = f(x);
+  len(b)
+}
+
+fn wrap(n: integer) -> text {
+  twice(fn(m: integer) -> (integer, text) { (m, "k{m}") }, n)
+}
+
+fn test_a_named_function() {
+  got = twice(kn, 3);
+  assert(got == "k3k3", "named fn: {got}");
+}
+
+fn test_a_lambda() {
+  got = twice(fn(n: integer) -> (integer, text) { (n, "k{n}") }, 3);
+  assert(got == "k3k3", "lambda: {got}");
+}
+
+fn test_the_type_variable_member() {
+  got = first(fn(n: integer) -> (integer, text) { (n + 1, "k{n}") }, 3);
+  assert(got == 4, "the T member: {got}");
+}
+
+fn test_bound_then_destructured() {
+  got = bound(fn(n: integer) -> (integer, text) { (n, "k{n}") }, 3);
+  assert(got == "k3k3", "bind, then destructure: {got}");
+}
+
+fn test_the_projection_control() {
+  got = proj(fn(n: integer) -> (integer, text) { (n, "k{n}") }, 3);
+  assert(got == "k3k3", "projection: {got}");
+}
+
+fn test_t_bound_to_text() {
+  got = both(fn(n: text) -> (text, text) { ("<{n}", "{n}>") }, "q");
+  assert(got == "<qq>", "T = text: {got}");
+}
+
+fn test_two_calls() {
+  got = two_calls(fn(n: integer) -> (integer, text) { (n, "k{n}") }, 3, 4);
+  assert(got == "k3k4", "two destructures: {got}");
+}
+
+fn test_a_member_read_by_a_call() {
+  got = length(fn(n: integer) -> (integer, text) { (n, "k{n}") }, 3);
+  assert(got == 2, "len of the text member: {got}");
+}
+
+fn test_a_non_generic_caller() {
+  got = wrap(3);
+  assert(got == "k3k3", "through a non-generic wrapper: {got}");
+}

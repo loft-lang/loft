@@ -499,10 +499,10 @@ pub mod develop;
 pub mod fuzz_keyed;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzz_oracle;
+pub mod headers;
 #[cfg(feature = "registry")]
 pub mod install;
 pub mod integrity;
-pub mod headers;
 pub mod interp;
 pub mod introspect;
 pub mod layout_schema;
