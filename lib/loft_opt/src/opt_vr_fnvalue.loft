@@ -5,7 +5,8 @@
 // functions a function-value PARAMETER can hold (`src/scopes/fn_param_targets.rs`), whether a
 // callee can end a place inside a value of a type (`reshape_refusals.rs` fn
 // `may_be_disturbed`), and a closure's body with each capture read turned into a variable of
-// its own (`disturbance.rs` fn `capture_view`).
+// its own (`disturbance.rs` fn `capture_view`).  The first is part of the scope and lifetime
+// tracker (`@I60`).
 
 use ir;
 use loop_shape;
