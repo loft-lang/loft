@@ -2705,7 +2705,8 @@ impl Parser {
             return self.block_result(context, &typed, &typed, l, tail_pos);
         }
         let mut tp = t.clone();
-        // loft#2188 — a block VALUE whose tail is a call that may hand back an argument.
+        // @FR-F-Ret — a block VALUE whose tail is a call that may hand back an argument is
+        // copied at the bind that takes it.
         if context != "return from block"
             && let Some(last) = l.len().checked_sub(1)
             && let Some(lifted) = self.lift_borrowing_call_value(t, &mut l[last])
@@ -2803,8 +2804,8 @@ impl Parser {
             // through: the value was dropped, `--interpret` answered an EMPTY sequence with
             // no diagnostic, and `--native` panicked inside `alloc_coroutine`.  That is the
             // tail-expression spelling of the `return <expr>` this file refuses in
-            // `parse_return`; refusing one and not the other would leave the rule asked at
-            // one of its two construction sites, which is the shape loft#1006 already was.
+            // `parse_return`; refusing one and not the other would leave @FR-G-Return asked at
+            // one of its two construction sites.
             //
             // Only a generator's BODY is that: an `if` or `match` arm used as a value whose
             // tail IS a handle (`h = if c { steps(1) } else { steps(2) }`) is expected to be
@@ -2867,8 +2868,9 @@ impl Parser {
             // CHAIN (`parse_if_expecting` passes the enclosing then arm's; a top-level `if`
             // expects `Unknown`).  Every other caller's expected type is a DECLARED one.
             // The three carve-outs below are about the sibling, not about the keyword, so
-            // they read this and not `context == "else"` (loft#1380).
-            // A `match` ARM is an else arm too (loft#1380's twin): the destination checks the
+            // they read this and not `context == "else"` (@FR-I-Narrow: an `else if` arm is
+            // checked against the slot as a plain `else` is).
+            // A `match` ARM is an else arm too: the destination checks the
             // whole construct, so each arm converts to the type its siblings answer in, with
             // the same carve-outs — the sibling-variant join, the statement-position discard,
             // the honest nullability.  Gated on a KNOWN expected type exactly as `if` is: the
@@ -2986,8 +2988,8 @@ impl Parser {
                 // materialising set `returned = Vector[__retbuf]` on a path that yields
                 // null; @PLN25 then let a DECLARED-nullable return through
                 // (`ret_promo_peels`, which keeps the `?` around the buffer-dep'd base).
-                // The remaining exclusion also suppressed the DELIVERY, and that is
-                // loft#1098: at most ONE arm can BE the buffer (the promotion renames it),
+                // The remaining exclusion also suppressed the DELIVERY (@FR-F-Ret: every
+                // arm is a delivery site): at most ONE arm can BE the buffer (the promotion renames it),
                 // so with TWO OR MORE non-null arms the rest are stores nobody delivers —
                 // the callee's `OpFreeRefIfDistinct` sees the returned store and keeps it,
                 // the caller's binding is typed as a borrow of ITS buffer and frees that
@@ -3045,14 +3047,14 @@ impl Parser {
             // @FR-C-Var — an `else` arm that is a SIBLING variant of the then arm's is not
             // a conversion question at all.  `Reference(S) ⤳ Enum(E)` is licensed for each
             // of them and nothing is licensed BETWEEN them, so asking `convert` produced
-            // *"expected A, got B on else"* for a join `match` accepts (loft#1117).  The
+            // *"expected A, got B on else"* for a join `match` accepts.  The
             // arm keeps its own type and `parse_if` joins the two to their enum.
             let sibling_variant = arm_of_sibling && self.arm_joins_to_enum(t, result);
             // @FR-I-Widen — an arm WIDER than its sibling (`if c { 1 } else { 2.5 }`) is not a
             // conversion question either: `float ⤳ integer` is licensed by nothing, and the join
             // is the float (`numeric_join`).  The arm keeps its own type, and the site that owns
             // the join converts the narrower siblings to it — `parse_if` its then arm, a `match`
-            // the arms it already assembled (`join_open_arm`) — loft#1793.
+            // the arms it already assembled (`join_open_arm`).
             let numeric_widen = arm_of_sibling && Self::numeric_join(result, t).is_some();
             // @FR-F-Block — the arms of a construct in STATEMENT position yield nothing
             // anybody reads, so their types need not agree.  Only one ORDER used to compile:
@@ -3171,12 +3173,11 @@ impl Parser {
             // actually delivered, the local read as owned, and scope exit freed the
             // container's record.  Every OTHER caller's expected type is a DECLARED one
             // (`return from block`, a `for` body), whose deps are attribute indices in a
-            // different space entirely — grafting frame vars onto those is the
-            // cross-space read loft#666 was made of, so the shape alone is taken there,
-            // exactly as before.
+            // different space entirely — grafting frame vars onto those would read across
+            // the two spaces, so the shape alone is taken there.
             tp = if arm_of_sibling {
-                // loft#1103 — the SHAPE comes from the expected type, but the arm's own
-                // NULLABILITY does not: `(N-Join)` says a join is optional iff some arm is,
+                // The SHAPE comes from the expected type, but the arm's own
+                // NULLABILITY does not: @FR-N-Join says a join is optional iff some arm is,
                 // and this is the arm whose answer was being dropped.  `x: integer = if c
                 // { 1 } else { maybe(k) }` took the then-arm's `integer` whole, so the join
                 // typed non-null, the destination's `(N-Store)` teeth had nothing to bite,
@@ -3192,7 +3193,7 @@ impl Parser {
                 let honest = if stmt_arm {
                     // loft#1382 — in STATEMENT position the arm keeps its OWN type.  Taking
                     // the then arm's would tell the native emitter both arms are non-void,
-                    // and its `(F-Block)` discard gate (loft#1381) keys on exactly one arm
+                    // and its @FR-F-Block discard gate keys on exactly one arm
                     // being void — so the mirror would parse here and then hand rustc a raw type
                     // mismatch.  The `if`'s own join is decided in `parse_if` from the THEN
                     // arm and is unaffected.
@@ -3414,7 +3415,7 @@ impl Parser {
                 // @PLN104 — restore `a == v` for a late-promoted retbuf (the third-pass
                 // `do_tret_bind` mints it AFTER the inherited `__work_1`, so its variable
                 // index exceeds its attribute index; the returned dep, resolved in BOTH
-                // spaces, then orphans the owned text — loft#568).  Shared with the targeted
+                // spaces, then orphans the owned text @FR-F-Ret hands the caller).  Shared with the targeted
                 // promotion's Phase A (`av_renumber_retbuf`).  Gated on `force_tret`, so the
                 // 2-pass flow is untouched.
                 if self.force_tret.contains(&self.context) && ls.len() == 1 {
@@ -3457,8 +3458,7 @@ impl Parser {
                 // is no return dep, and an empty dep list is what `returns_borrowed_view`
                 // reads as OWNED, so a lambda handing back a captured enum had the caller
                 // free the capture — @FR-L-CapHeap, whose *"a captured heap value is
-                // SHARED"* this arm is what enforces for a record return (loft#1202,
-                // a closed deviation of the closure rules).
+                // SHARED"* this arm is what enforces for a record return.
                 let delivery = self.classify_reference_delivery(&t.base().depend(), l, context);
                 self.state_route_delivery(&delivery);
                 self.dispatch_reference_delivery(delivery, td, l);
@@ -3483,8 +3483,8 @@ impl Parser {
                 // `signature_only` for exactly that reason, so this records the dep and
                 // makes no placement decision; the runtime bracket then refuses the
                 // free for a store belonging to a protected argument, which is the
-                // borrow-vs-owned split `use_analysis::protectable_ref_args` describes and
-                // has covered keyed arguments since loft#981.
+                // borrow-vs-owned split `use_analysis::protectable_ref_args` describes, keyed
+                // arguments included.
                 //
                 // `is_keyed` is the one home for the kind list (@FR-Col-Hash · -Sorted ·
                 // -Index · -Spatial · -Trie), so a sixth keyed kind arrives here already
@@ -4611,7 +4611,7 @@ impl Parser {
 
     /// @PLN104 — restore the `a == v` invariant for a promoted text retbuf `tv` (its return
     /// dep is resolved in BOTH attribute- and variable-space, so the two indices must agree,
-    /// else the owned text orphans on the interpreter — loft#568).  Swap `tv` into the
+    /// else the owned text @FR-F-Ret hands the caller orphans on the interpreter).  Swap `tv` into the
     /// variable slot matching its attribute index (its position among `arguments()`), moving
     /// the body IR `l`, the typedef deps, and the variable table in tandem.  Returns the block
     /// type naming the retbuf's (post-swap) slot.  Shared by `block_result`'s third-pass swap
@@ -4981,8 +4981,8 @@ impl Parser {
                 // of its OWN and never writes the `__retbuf` it was handed. `AsIs`
                 // claims the tail already wrote the buffer, so the call was emitted as
                 // a bare statement and the untouched buffer returned — a null-filled
-                // struct out of `text as Struct` on native (loft#867). Copy the
-                // forwarded record into the buffer instead.
+                // struct out of `text as Struct` on native.  @FR-O-Buffer: the callee may
+                // hand back a store of its own.  Copy the forwarded record into the buffer.
                 if Self::tail_forwards_own_store(last, &self.data) {
                     return RefDelivery::ForwardCopy;
                 }
@@ -5037,9 +5037,9 @@ impl Parser {
             // on it fired on ONE pass while the promotion ran on the other — the lambda then
             // grew a pass-2-only attribute and tripped the H5 two-pass contract
             // (`1179-a-fn-ref-return-buffer-has-an-owner`).  Deciding on pass 2 alone is
-            // decided ONCE, which is what that contract asks; loft#1468's own shape carries
-            // the same deps on both passes, so nothing it needs is lost.
-            // loft#1468, `@FR-F-Ret` — the tail borrows an ARGUMENT's store, so handing it
+            // decided ONCE, which is what that contract asks; the argument-borrowing shape
+            // below carries the same deps on both passes, so nothing it needs is lost.
+            // `@FR-F-Ret` — the tail borrows an ARGUMENT's store, so handing it
             // back is a view where the rule promises a fresh, independent value.  The leg
             // above does not catch it because it does not DANGLE: the store is the caller's
             // and outlives the frame.  It aliases instead, and a write through the result
@@ -8406,7 +8406,8 @@ impl Parser {
     /// arms are pushed into an accumulator rather than bound as one value.  Copying
     /// only the first is what made "identical to its non-generic twin" false for
     /// every `-> T` generic: an `a?` discharge is an `If`, so it landed on the
-    /// missing branch and orphaned one `String` per call (loft#1026).
+    /// missing branch and orphaned one `String` per call (@FR-F-Ret: an instance owes its
+    /// twin's delivery).
     ///
     /// Closes the BOUND/discarded cases (only the monomorph needs promoting); a
     /// RETURNED monomorph result (`run() -> text { first(nums) }`) also needs the
@@ -8414,7 +8415,7 @@ impl Parser {
     /// minted after the caller) — that half awaits the forward-ref pre-pass.
     /// @PLN104 — after pass 2, flag every user text-returning fn that returns `Owned`
     /// text (`use_analysis::return_ownership`) WITHOUT a hidden `&text` retbuf — the
-    /// owned-by-value shape the interpreter orphans (loft-lang/loft#568). Flagged defs
+    /// owned-by-value shape the interpreter orphans, against @FR-F-Ret. Flagged defs
     /// go into `force_tret`, which drives `targeted_tret_promotion` to re-lower them with
     /// a `&text` retbuf (`do_tret_bind` + the `a==v` renumber in `block_result`) IN PLACE
     /// and patch their callers. DEFAULT-ON — opt OUT with `LOFT_NO_TRET_FIX` (a debug escape
@@ -8470,9 +8471,9 @@ impl Parser {
     /// Both halves matter and both come from the parse-time site.  The tail must be a
     /// value-yielding `if`/`match` over text (`if_tail_yields_text` — a guard arm that
     /// `return`s or yields `null` is excluded, so the missing-return diagnostic still
-    /// fires).  And the nullability test reads the DECLARED RETURN, not the tail
-    /// (loft#741): performing the per-arm store for a nullable tail into a non-null
-    /// return is the nullable-into-non-null store `(N-Store)` exists to report, so it
+    /// fires).  And the nullability test reads the DECLARED RETURN, not the tail:
+    /// performing the per-arm store for a nullable tail into a non-null
+    /// return is the nullable-into-non-null store @FR-N-Store exists to report, so it
     /// must stay unpromoted and be reported rather than silently written.
     fn monomorph_if_acc_ok(&self, d_nr: u32, l: &[Value], block_result: &Type) -> bool {
         let returned = self.data.def(d_nr).returned();
@@ -8640,7 +8641,7 @@ impl Parser {
     /// (@FR-O-Oracle, a pure borrow), every such leaf is copied into one fresh local the frame
     /// then returns, so the caller adopts a mint as it does for the concrete twin.  Runs in the
     /// MONOMORPH's frame, like the other two.
-    /// loft#1387 / `@FR-F-Ret` — give a MONOMORPH's return tail the per-arm copy the
+    /// `@FR-F-Ret` — give a MONOMORPH's return tail the per-arm copy the
     /// non-generic path takes (loft#1368).
     ///
     /// A return whose tail is a value BRANCH over two or more PARAMETERS hands back each
@@ -9726,8 +9727,8 @@ impl Parser {
                 // Without it a monomorph kept the owned-by-value tail its non-generic
                 // twin never has: the scope pass materialised it into a `skipfree`
                 // `__ret_N` the callee hands out and nobody frees — one orphaned String
-                // per call (loft#1026, the loft#568 class).  An `a?` discharge is an
-                // `If`, which is why a `-> T` generic reaches this and not the bind above.
+                // per call, where @FR-F-Ret owes each instance its twin's delivery.  An
+                // `a?` discharge is an `If`, which is why a `-> T` generic reaches this and not the bind above.
                 let acc_type = if matches!(self.data.def(d_nr).returned(), Type::Optional(_)) {
                     Type::Optional(Box::new(Type::Text(Deps::none())))
                 } else {
@@ -9938,7 +9939,7 @@ impl Parser {
             // `add_defaults` minted the caller-side retbuf as a fresh work-text but did
             // NOT declare it at the caller's top level; without a top-level first-def
             // `scopes::check` scopes it to the arg block and frees it there — before the
-            // callee fills it — orphaning the delivered text (loft#568).  Re-parse hoists
+            // callee fills it — orphaning the delivered text (@FR-F-Ret).  Re-parse hoists
             // these decls in `expression_value`; post-parse we replay that hoist here for
             // ONLY the newly-minted work-texts, so each frees at the caller's scope exit.
             if let Value::Block(bl) = &mut code {
@@ -10036,7 +10037,7 @@ impl Parser {
                     self.classify_text_return(inner, block),
                     TextReturn::Owned(_) | TextReturn::Borrow(BorrowVia::ForwardArg)
                 )
-                    // loft#1026 — `if a { return a? }` returns a value-yielding branch, the
+                    // `if a { return a? }` returns a value-yielding branch, the
                     // same shape `do_if_acc` promotes in TAIL position.  Its arms are an
                     // argument borrow and a literal, so `classify_text_return` reads `Plain`
                     // and the two verdicts above miss it — while a monomorph's return type
@@ -10948,7 +10949,7 @@ impl Parser {
                     || self.vars.is_argument(*v)
                     // …but a LOCAL that views a parameter is not owned either, and it was
                     // read as owned because `return_views_local` walks PAST an argument dep
-                    // (that store outlives the frame, so nothing dangles).  loft#1468: it
+                    // (that store outlives the frame, so nothing dangles).  It
                     // aliases instead — `match p { [a, ..] => a, … }` binds the element to a
                     // local whose dep is `p`, and the view escaped into the caller, where a
                     // write through the result landed on the argument.  `@FR-F-Ret` asks for
@@ -12596,7 +12597,7 @@ impl Parser {
         }
     }
 
-    /// loft#1468 — do the tail's bindings BORROW an argument's store?
+    /// Do the tail's bindings BORROW an argument's store?
     ///
     /// The `ls` twin of [`Self::return_views_a_caller_store`], and the one that fires for the
     /// filed shape: a `match` arm binds the element to `a` and the tail is then the bare `a`,
@@ -13969,8 +13970,8 @@ impl Parser {
         // the only thing left to say about it is which attr the return borrows.
         // That is a FACT about the signature, not a placement choice — a promotion
         // rule that pre-empts it does not avoid a bad promotion, it deletes the
-        // borrow (loft#677: `fn add(o: Outer, …) -> Outer { o.tags += […];
-        // o.items += […]; o }` scored two child allocations under `o`, tripped the
+        // borrow @FR-O-Move says the return type records (`fn add(o: Outer, …) -> Outer {
+        // o.tags += […]; o.items += […]; o }` scored two child allocations under `o`, tripped the
         // reassignment skip below, and lost the `["o"]` dep — callers then read
         // the returned borrow as owned and freed the CALLER's store).
         if let Some(a) = self.data.def(self.context).attr_names.get(n) {
@@ -14004,7 +14005,7 @@ impl Parser {
         // `TextDep::SkipCaptured` since @PLN85 — one notion, and the ref ladder could not see
         // it, so `{ q.xs }` grew a hidden `q` buffer that the body then ignores.  The
         // interpreter hid that: `State::fn_return` releases any buffer the callee did not hand
-        // back (loft#1179), a runtime check that does not care what the deps claim.  `--native`
+        // back, a runtime check that does not care what the deps claim.  `--native`
         // reads the deps instead — `arm_frees_buf` frees an unfilled `__vc_hbuf` only when the
         // candidate's return deps do NOT name a hidden heap attr, and they do, because the
         // buffer exists — so it leaked one store per call (loft#1182).
@@ -14578,10 +14579,10 @@ impl Parser {
         // promotion pass, so a nullable return matched no arm and `classify_ret_promotion`
         // was never called for it — no output from `LOFT_TRACE_RETPROMO` at all.
         //
-        // loft#974 — it is `ret_dep_shape`, not `ret_promo_base`, because two different
+        // It is `ret_dep_shape`, not `ret_promo_base`, because two different
         // questions were being asked with one selector.  A nullable STRUCT return
         // (`-> Item?` reading `b.items[k]`) still owes its caller the SIGNATURE fact that
-        // the result borrows `b`; what it must NOT get is a second delivery.  Peeling it
+        // the result borrows `b` (@FR-O-Move); what it must NOT get is a second delivery.  Peeling it
         // here with `signature_only` set records the borrow and makes no placement
         // decision — widening the DELIVERY peel instead was measured, and it re-typed the
         // return non-nullable and diverged the backends on a missing key.
@@ -14595,7 +14596,7 @@ impl Parser {
         // signature-only question gets its own answer and `rewrap` keeps reading `peel`.
         let signature_only = peel == crate::data::RetPeel::SignatureOnly
             || crate::parser::vectors::is_keyed(dep_base);
-        // loft#1143 — the NULLABLE spelling takes the same borrow fact as the dense one.
+        // The NULLABLE spelling takes the same borrow fact as the dense one.
         // `hash<T[k]>?` arrives as `Optional(Hash)`, and `ret_dep_shape` peels it to
         // `SignatureOnly` for the same reason @FR-L-Null gives everywhere else: `layout(τ) =
         // layout(τ?)`, so a `?` around a keyed collection changes what the slot may HOLD and
@@ -14710,7 +14711,7 @@ impl Parser {
                     | RetPromotion::SkipCaptured
                     | RetPromotion::SkipJoinArm
                     | RetPromotion::AwaitReservedBuffer => {}
-                    // loft#974 — a shape that carries its own delivery takes the borrow
+                    // @FR-O-Move — a shape that carries its own delivery takes the borrow
                     // fact and nothing else: no buffer rename, no bind, no arity growth.
                     // Every leg below rewrites where the value LIVES, and this return
                     // already has somewhere to live.
@@ -15588,14 +15589,13 @@ impl Parser {
                         );
                     } else if let Some(param_deps) = self.borrowed_param_deps(&ls_own) {
                         // loft#1625 — the VECTOR twin of the keyed arm above, which is
-                        // loft#1140's defect one container kind over, which is loft#677's a
-                        // second time.  The filter above keeps only a call's work-ref, so a
+                        // loft#1140's defect one container kind over.  The filter above keeps only a call's work-ref, so a
                         // return that BORROWS a parameter (`return v[i]`) named no site ref
                         // and `ref_return` was never entered at all — `LOFT_TRACE_RETPROMO`
                         // printed no ENTER line for it, exactly as loft#1140's comment
-                        // describes.  So `(O-Move)`'s *"if the return borrows a parameter,
+                        // describes.  So @FR-O-Move's *"if the return borrows a parameter,
                         // the return type records it (`{Attr(param)}`)"* went unwritten,
-                        // `(O-Opaque)` read the empty list as *"the callee minted this"* —
+                        // @FR-O-Opaque read the empty list as *"the callee minted this"* —
                         // the one reading that licenses a free — and the caller released an
                         // element of its OWN container.  The bare-tail spelling of the same
                         // body records the borrow and is correct, so one callee had two

@@ -2130,7 +2130,8 @@ pub fn early_text_return_orphans(e: el::El, vars: el_vars::Vars, op: ir::Node, b
 
 // port: control.rs monomorph_if_acc_ok
 // `block_result`'s `do_if_acc` gate asked of an instance: a text result, a nullable block only
-// for a nullable result, and a tail `if` / `match` whose every arm answers.
+// for a nullable result (the per-arm store of a nullable tail into a non-null return is what
+// `@FR-N-Store` reports), and a tail `if` / `match` whose every arm answers.
 pub fn monomorph_if_acc_ok(ret: ir::TypeT, l: vector<ir::Node>, block_result: ir::TypeT) -> boolean {
   el_types::base(ret) is TyText && (ret is TyOptional || !(block_result is TyOptional)) && len(l) > 0 && el_expressions::if_tail_yields_text(l[-1]!)
 }

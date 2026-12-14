@@ -198,7 +198,9 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
     copy = el_ir::v_if(el::cl(e, "OpDistinctStore", [x, b]), copy, b);
   }
   // The copy is bare only where its source is PROVEN present (`copy_source_is_present`); any
-  // other source with no user call in it is tested by reading it again.
+  // other source with no user call in it is tested by reading it again, so an absent source
+  // gives the sentinel, never an empty record (guard:
+  // `tests/scripts/2561-a-record-copied-out-of-a-view-is-absent-where-its-source-is.loft`).
   guard = copy_needs_test(e, vars, x);
   if guard {
     copy = el_ir::v_if(el::cl(e, "OpRefIsNull", [if (x is NdVar) { x } else { src }]), el::cl(e, "OpNullRefSentinel", []), copy);

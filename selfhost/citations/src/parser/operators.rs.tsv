@@ -14,7 +14,6 @@ registered	loft#2387	The trailing self-reference temp of a vector concatenation 
 registered	@FR-B-Ref-Write	A whole write through a `&` link is lowered in the port's assignment file (`amp_rhs_is_place` and the vector-link replace).	selfhost/src/el_ex_assign.loft
 registered	@FR-L-CapRebind	The self-concatenation of a local a closure record holds is the port's `vector_concat` held-store branch.	selfhost/src/el_ex_vector.loft
 registered	@P290	The give-away answer for a site with no bracket is the port's `gives_away_its_store`.	selfhost/src/el_ex_link.loft
-registered	@FR-O-Move	The callee-side borrow test of the give-away answer is the port's `gives_away_its_store` (`returns_argument_view`).	selfhost/src/el_ex_link.loft
 registered	loft#1154	The source-free decision for a join is made inline in the port's `keyed_join_copy`.	selfhost/src/el_ex_assign.loft
 registered	loft#1157	The `??` join's arms, its holder read as its assignment, are the port's `join_arms`.	selfhost/src/el_ex_bind.loft
 registered	tests/use_analysis.rs	A Rust test of the Rust's `use_analysis` fixture, run against the Rust only.

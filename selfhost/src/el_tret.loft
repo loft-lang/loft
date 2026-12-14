@@ -248,7 +248,8 @@ fn renumber_list(l: vector<ir::Node>, from: integer, to: integer) -> vector<ir::
 
 // `patch_tret_callers` (Phase B): every call of a promoted function that hands fewer arguments
 // than it now takes is given a fresh `__work_cN` buffer (`add_defaults`' `&text` arm), each new
-// buffer set empty at the head of the caller's body.
+// buffer set empty at the head of the caller's body — never one already live in the call, which
+// would hand the callee the buffer holding its own argument (loft#671).
 fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = false) {
   for c in e.b.data.definitions {
     cd = c#index;
