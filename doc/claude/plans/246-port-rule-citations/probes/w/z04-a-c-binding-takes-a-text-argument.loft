@@ -1,0 +1,15 @@
+// @C170 — a backend stays only while it answers every program as the others do: a `#c` binding's
+// `text` argument reaches C as a NUL-terminated copy of the text (`c_call::dispatch`,
+// `CArg::TextPointer`) on the interpreter as on `--native`, a slice's bytes ending where the
+// slice does.  Values by hand: "hello" 5, "wide é" 7 bytes, its first four 4.
+// @falsified-at: none — plan 246 P3 (port round 3, item 4): the self-hosted bytecode half stopped
+//   "not carried: n_c_len".
+fn c_len(s: text) -> integer;
+#c "strlen" "size_t(const char*)"
+
+fn main() {
+  w = "wide é";
+  r = "len {c_len("hello")} {c_len(w)} {c_len(w[0..4])}";
+  assert(r == "len 5 7 4", r);
+  println(r);
+}

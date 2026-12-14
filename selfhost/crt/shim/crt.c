@@ -872,17 +872,40 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         loft_crt_cfn[idx] = f;
     }
     int64_t a[8] = { 0 };
+    /* A text argument (`t`) is its 16-byte view; C reads to the first NUL, so it gets a
+     * NUL-terminated copy that outlives the call (`c_call::dispatch`'s `CArg::TextPointer`). */
+    char *owned[8] = { 0 };
+    int64_t bytes = 0;
+    for (int64_t k = 0; k < nargs; k++) bytes += args[k] == 't' ? 16 : 8;
+    int64_t at = top - bytes;
     for (int64_t k = 0; k < nargs; k++) {
-        const uint8_t *q = loft_crt_slot_at(cx, stk, top - 8 * (nargs - k));
+        const uint8_t *q = loft_crt_slot_at(cx, stk, at);
+        if (args[k] == 't') {
+            loft_str v;
+            memcpy(&v, q, sizeof v);
+            size_t len = loft_str_is_null(cx, v) ? 0 : v.len;
+            owned[k] = (char *) malloc(len + 1);
+            if (!owned[k]) {
+                for (int64_t j = 0; j < k; j++) free(owned[j]);
+                return 0;
+            }
+            if (len) memcpy(owned[k], v.p, len);
+            owned[k][len] = 0;
+            a[k] = (int64_t) (intptr_t) owned[k];
+            at += 16;
+            continue;
+        }
         if (args[k] == 'b') { uint8_t v; memcpy(&v, q, 1); a[k] = v; }
         else if (args[k] == 'c') { uint32_t v; memcpy(&v, q, 4); a[k] = v; }
         else { memcpy(&a[k], q, 8); }
+        at += 8;
     }
     typedef int64_t (*f0)(void);
     typedef int64_t (*f8)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
     int64_t r;
     if (nargs == 0) r = ((f0) f)();
     else r = ((f8) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    for (int64_t k = 0; k < nargs; k++) free(owned[k]);
     ok[0] = 0;
     switch (ret_bits) {
     case 0: return 0;

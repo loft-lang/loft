@@ -358,6 +358,8 @@ fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
     TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "b" },
     TyCharacter => "c",
     TyInteger { spec: _ } => "i",
+    // A text ARGUMENT crosses as a `char *` (`c_call::dispatch`); a text answer is not carried.
+    TyText { dep: _ } => if allow_void { "" } else { "t" },
     _ => "",
   }
 }
@@ -386,15 +388,18 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     return "";
   }
   inner = sig[open + 1..sig.size() - 1].trim();
-  pcount = 0;
+  // Each C parameter's class (`c_signature::options`): an integer width, or `p` a pointer — where
+  // a loft `text` crosses as a NUL-terminated copy (`CArg::TextPointer`) and a scalar as the
+  // handle convention (`PGconn *` held as an `integer`).
+  cparams: vector<text> = [];
   if inner != "" && inner != "void" {
     for piece in inner.split(',') {
       p = piece.trim();
-      pc = c_int_code(p);
+      pc = if p.ends_with("*") { "p" } else { c_int_code(p) };
       if p == "..." || pc == "" || pc == "v" {
         return "";
       }
-      pcount += 1;
+      cparams += [pc];
     }
   }
   args = "";
@@ -406,9 +411,13 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     if ch == "" {
       return "";
     }
+    cp = cparams[args.size()] ?? "";
+    if cp == "" || (ch == "t" && cp != "p") {
+      return "";
+    }
     args += ch;
   }
-  if args.size() != pcount {
+  if args.size() != len(cparams) {
     return "";
   }
   answer = c_slot_letter(def.returned[0] ?? ir::TyVoid, true);

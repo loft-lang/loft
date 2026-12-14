@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#912 — the module namespace is flat across the files a program loads: `lib/z07_a.loft`
+// loads its own `z07_m` first, so this script's `use z07_m` binds THAT file, not the
+// `z07_m.loft` beside it.  The resolution is unchanged; the collision is said out loud, naming
+// both files (`Parser::module_name_clash`, loft#949: a bare script hears the rename cure).
+// @falsified-at: none — plan 246 P3 (port round 3, item 7): the port bound the library's file
+//   and said nothing.
+// @EXPECT_WARNING: module 'z07_m' is declared by two files
+use z07_a;
+use z07_m;
+
+fn main() {
+  println("{z07_a::a_value()} {z07_m::m_value()}");
+}

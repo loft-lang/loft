@@ -12,7 +12,6 @@ registered	loft#1860	The standard-library directory joined under `--path`; the p
 registered	loft#1357	The resume loop of a frame-driven test and the text-buffer ledger at exit; the port's `yield_frame` hands no control back (lib/loft_vm/src/natives.loft), so a test runs to its end, and it keeps no such ledger.
 registered	loft#860	The profiler of a test run; the port's runner has none.
 registered	loft#907	Linking a library's native symbol under its Rust name for a native test; the port's runner builds no native test.
-registered	loft#948	Duplicate diagnostic lines and the advice of a broken build are kept, and cited, in the test kit's diagnostic evaluation (lib/loft_testkit/src/lil_test_diag.loft), a library the register's port set does not include.
 registered	tests/doc_commands.rs	The guard over the transcripts the reference pages show of the Rust runner; the port's runner is not the one those pages show.
 registered	tests/greet.loft	An example path in a comment, not a citation.
 registered	@FR-R-InlineLeaf	the port owes it: a missing coverage count (a leaf the inliner replaced reads as never entered); the program's answer is the same — loft-in-loft parity, @PLN91
