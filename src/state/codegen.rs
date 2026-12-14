@@ -6470,7 +6470,7 @@ impl State {
             // so only the inner type and the ownership are asked.  Gated on `is_argument`, a `&` LOCAL bind
             // (`pd = &d; pd = S { n: 2 }`) installed the fresh store through the link and
             // orphaned the one it displaced — a leak on the interpreter, and one more
-            // reason the two backends answered this shape differently (loft#1371).
+            // reason the two backends answered this shape differently.
             // `@FR-B-Ref-Intro` — `&τ` is a type for EVERY τ, with no τ excluded (D-bind-17,
             // loft#1372), so a fn-typed link writes like any other.  It cannot go through the
             // allow-list below: a fn-ref is TWENTY bytes on the stack (8 B `d_nr` + 12 B
@@ -6483,8 +6483,8 @@ impl State {
             // local `&` bind — `@FR-B-Ref-Uniform`: a `&τ` variable is used exactly like a τ
             // variable, and how the link was INTRODUCED is not the question.  The one value
             // excluded is the link INSTALL itself (`OpCreateStack(src)`), which gives the
-            // variable its link and is not a fn-ref reaching a slot through one (loft#1454) —
-            // it is the re-point above, and never reaches here.
+            // variable its link and is not a fn-ref reaching a slot through one — it is the
+            // re-point above (`@FR-B-Ref-Repoint`), and never reaches here.
             if matches!(*tp, Type::Function(..)) {
                 self.gen_fn_ref_value_node(IrNode::Native(value), stack);
                 // AFTER the push: `var_pos` is relative to the current stack top, so the

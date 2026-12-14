@@ -920,6 +920,9 @@ fn add_const(g: Gen, tp: ir::TypeT, p: ir::Node, before: integer) {
         _ => { known = false; }
       }
       wide = spec.forced_size != 4 && !(spec.min == 0 && spec.max == 255) && !(spec.min == -128 && spec.max == 127) && !(spec.min == 0 && spec.max == 65535) && !(spec.min == -32768 && spec.max == 32767);
+      // A `size(4)` alias — `i32`, `u32`, the `min` bias of every narrow field op — is written
+      // in the four bytes it is reserved at, asked before the ranges below (loft#654,
+      // loft#1620).
       if spec.forced_size == 4 {
         if known {
           put_i32(g.o, (v ?? 0) & 4294967295);
@@ -982,6 +985,8 @@ fn add_const(g: Gen, tp: ir::TypeT, p: ir::Node, before: integer) {
           for k in keys {
             put_u8(g.o, k.type_nr & 255);
             put_u16(g.o, k.position);
+            // The shift travels with the descriptor, so a ranged scan compares against the
+            // record side's decode (loft#812).
             put_i32(g.o, k.start & 4294967295);
           }
         }
@@ -1759,6 +1764,8 @@ fn assign_text(g: Gen, v: integer, value: ir::Node) {
   if !is_view && bgen_text::set_text_call(g, v, value, "") {
     return;
   }
+  // Appending the empty literal to the just-cleared text is no write, and so no push either
+  // (loft#908).
   if !is_view {
     empty = match value {
       NdText { s: t } => t == "",
@@ -1770,6 +1777,7 @@ fn assign_text(g: Gen, v: integer, value: ir::Node) {
   }
   before = g.position;
   _ = generate(g, value, false);
+  // A bare null pushes nothing; the put pops a text, so it gets the text's null (loft#1026).
   if g.position == before {
     match unspan(value) {
       NdNull => typed_null(g, ir::TyText { dep: [] }),
@@ -2386,6 +2394,8 @@ fn assign(g: Gen, v: integer, value: ir::Node) {
   if bgen_loop::walk_step(g, v, value) || bgen_loop::loop_slot(g, v, value) {
     return;
   }
+  // A text local's shape is asked with its `?` peeled, so a `text?` reaches the `_dest` route a
+  // `_dest`-only native needs (loft#2317).
   text = match base(tp) {
     TyText { dep: _ } => true,
     _ => false,
