@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Surface (loft#1848) — `lib::Type` reaches only what `use lib::*` would: a type the
+// library declares without `pub` is refused through the qualifier, naming the item and the
+// library.  Rust: `Data::qualified_refusal` at `parse_type_inner`'s `::` arm.  The loft-in-loft
+// port read the private type and answered `m=3` (plan 246 W32).
+// @EXPECT_ERROR: `HidS` is not `pub` in `w32_priv_lib`, so `w32_priv_lib::HidS` cannot reach it
+use w32_priv_lib;
+
+fn f(x: w32_priv_lib::HidS) -> integer { x.b }
+
+fn main() {
+  println("m={w32_priv_lib::mk()}");
+}

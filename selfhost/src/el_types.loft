@@ -882,6 +882,16 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         el::refuse(e, "a qualified type the library does not declare before its use");
         return null;
       }
+      // loft#1848 — `lib::Type` reaches only what `use lib::*` would (`qualified_refusal`).
+      if member != "" && el::use_exists(e, name) && !e.first_pass {
+        q_src = el::get_source(e, name);
+        if q_src != e.source {
+          msg = el::qualified_refusal(e, q_src, name, member, e.file);
+          if msg != "" {
+            el::diag_error(e, at, msg);
+          }
+        }
+      }
       // (`not null`, deprecated, changes nothing of a type that is no integer: `text not null`
       // is `text`.)
       // `parse_type_inner`'s `D-Template` arm: a template's arguments read and its instance
