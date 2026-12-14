@@ -542,6 +542,8 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// parsed.
 /// @falsified-at: e55a6255e2 — by hand: `headers::place` leaving a tuple stub's mark unpatched
 /// → `p2.loft` fails (`y`'s tuple types name no definition).
+/// @falsified-at: e09a894172 — by hand: `seed_placed_work_buffers` not seeding → `p3.loft`
+/// fails (`n_total` differs; the bytecode generator finds `n_count` called without its buffer).
 #[cfg(feature = "mmap")]
 #[test]
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {

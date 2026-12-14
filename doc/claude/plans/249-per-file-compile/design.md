@@ -257,6 +257,19 @@ fixpoint), the class of the result's ownership (`use_analysis.rs`).
 - **Each step's guard:** one composition-matrix cell (README § Composition matrix): the user's
   definitions typed through the header equal the whole-program ones, and differ when the fact
   is left out.
+- **Built — the hidden buffers.**  A call takes a callee's trailing work buffers from Phase B
+  (`patch_work_buffer_callers`) whatever declared them: `add_defaults` leaves them out while
+  parsing, and every function declaring one when Phase B starts is patched.  So a caller's
+  refs are numbered after the arguments Phase A adds and pooled per frame, as with the callee
+  parsed.  What a caller asks of a callee's body is a declaration fact: `@bodied` in `.keys`
+  gives `Data::has_loft_body`, and a parameter's attribute answers `heap_return_delivery`
+  where no variable table came with the header.  Guard: `probes/ids/p3.loft` in
+  `a_program_checked_against_placed_headers_declares_what_it_parses`.
+- **Measured on lil_elab** (`--check`, 95 libraries placed, 66 parsed): 140 of 162 files
+  declare what the whole parse declares.  The rest: 16 functions whose buffer counts differ
+  where a parsed file's caller meets a placed callee, 3 type numbers in field defaults (B6), 3
+  closures whose reference dependencies list one entry instead of two, and the fill hook
+  `n___fill_El__cap_writes`, made only in the whole parse.
 
 ### B6 — generics, defaults, constants (S each) — README `P3c`
 
@@ -336,7 +349,9 @@ Every step above has its self-hosted twin (the plans' stage 2: the loft front en
 today; its unit cut is a step of its own before B8's twin.  The twins owed so far: the header
 writer and reader (`src/headers.rs`), the file keys (`FileKeys`), `runs_again`'s per-file
 seed (`selfhost/src/el_buffers.loft`, README `Q11`), and placing a header at a `use`
-(`headers::place`, the tuples it makes), and the API stamp (`headers::api_stamp`).  Then the crossing pass: packages,
+(`headers::place`, the tuples it makes), the API stamp (`headers::api_stamp`), and the
+work buffers a placed callee declares (`seed_placed_work_buffers`, `add_defaults` leaving
+them to Phase B, `Data::has_loft_body`).  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
 
 ## What each part buys, measured where it can be
