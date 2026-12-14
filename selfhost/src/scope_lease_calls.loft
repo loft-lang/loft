@@ -634,7 +634,8 @@ fn all_lifts(f: ir::Function, vars: vector<integer>) -> boolean {
   true
 }
 
-// port: use_analysis.rs Census::scan
+// The census walk over one body: every copy of a record with a release, with the verdict the
+// copy-lease rules give it (@PLN163), which the lease calls are emitted from.
 #long "inherited"
 fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
   node = scope_fn::unspan(raw_node);

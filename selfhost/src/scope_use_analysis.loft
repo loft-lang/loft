@@ -445,6 +445,8 @@ pub fn elision_plans(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir
     if source_base < 0 {
       continue;
     }
+    // The vars that borrow `v`, read off deps with the nullability marker peeled: deps are a
+    // lifetime property, agnostic to `Optional` (@PLN25).
     borrowers: vector<integer> = [];
     for e in 0..n {
       if e != v && scope_fn::has(scope_fn::depend(scope_fn::base(scope_fn::tp(f, e))), v) {

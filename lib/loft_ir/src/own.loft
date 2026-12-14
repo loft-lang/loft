@@ -95,9 +95,9 @@ fn join(a: Own, c: Own) -> Own {
   if a == Unknown && c == Unknown {
     return Unknown;
   }
-  // `own_declines("join")` is false at its default: no absorbing arm.  The Rust joins an
-  // `Unknown` arm as `Owned` (`Own::Owned.join(o)`); below, the two differ only in the first
-  // test — neither is a borrow, and neither has a base.
+  // `own_declines("join")` is false at its default: no absorbing arm.  An underivable arm joins
+  // as the `Owned` it used to be, so the variant changes no lattice result (@PLN155 phase 2);
+  // below, the two differ only in the first test — neither is a borrow, and neither has a base.
   if (a == Owned || a == Unknown) && (c == Owned || c == Unknown) {
     return Owned;
   }
@@ -1073,7 +1073,8 @@ pub fn is_projection_op(b: ir::Bundle, d: integer) -> boolean {
   n == "OpGetField" || n == "OpGetVector" || n == "OpVectorRef" || n == "OpGetRecord" || n == "OpRefFromChildRec" || n == "OpWalkVec"
 }
 
-// src/use_analysis.rs fn bracket_can_name — can the store-lock bracket name the store `arg` lies in?
+// src/use_analysis.rs fn bracket_can_name — can the @P290 store-lock bracket name the store
+// `arg` lies in?  It names a store through a variable, so an argument rooted at none is unnamed.
 pub fn bracket_can_name(b: ir::Bundle, arg: ir::Node) -> boolean {
   out: vector<integer> = [];
   arg_root_slots(b, arg, out)
@@ -1162,7 +1163,8 @@ fn view_roots(b: ir::Bundle, arg: ir::Node, out: vector<integer>, join_arm_buffe
   }
 }
 
-// src/use_analysis.rs:5289 fn is_synth_buffer.
+// src/use_analysis.rs:5289 fn is_synth_buffer — a SYNTHESIZED owned buffer, a variable that owns
+// its own store (the vector-delivery, materialise-copy and return buffers, @PLN103 P1.4).
 fn is_synth_buffer(name: text) -> boolean {
   name.starts_with("__vdb") || name.starts_with("__ref") || name.starts_with("_mvcopy") || name == "__retbuf"
 }
@@ -1940,7 +1942,8 @@ pub fn return_ownership_now(b: ir::Bundle, d_nr: integer) -> Own {
 // src/use_analysis.rs:4955 fn text_return_orphan_risk: the risk kind when text function `d_nr`
 // hands owned text back by value — a frame-local text local, or a tail or early return the
 // oracle finds owned or a view or join of something other than an argument — and no hidden
-// `&text` buffer delivers it; "" when it is safe.
+// `&text` buffer delivers it; "" when it is safe.  The interpreter-orphan predicate of loft#568,
+// in one place for the promotion oracle and the ownership report (@PLN104).
 pub fn text_return_orphan_risk(b: ir::Bundle, d_nr: integer) -> text {
   def = b.data.definitions[d_nr]!;
   if !(peel_optional(def.returned[0] ?? ir::TyVoid) is TyText) {
@@ -2140,7 +2143,9 @@ fn own_fn_matches_filter(def_name: text, fn_filter: vector<text>) -> boolean {
   false
 }
 
-// src/use_analysis.rs:5750 fn heap_return_delivery + src/introspect.rs:875 delivery note.
+// src/use_analysis.rs:5750 fn heap_return_delivery + src/introspect.rs:875 delivery note — how
+// a function delivers a heap return, and so who frees the storage it names (@PLN103 P1.5): read
+// off the return type's deps, the verdict library placement decides from (@PLN119).
 fn heap_delivery_note(d: ir::Definition) -> text {
   ret_t = d.returned[0] ?? ir::TyVoid;
   if !has_heap_dep(ret_t) {

@@ -256,6 +256,8 @@ fn is_captured_var(f: ir::Function, name: text) -> boolean {
   false
 }
 
+// The copy refusal `@FR-H-Copy-Refuse` states: a copy of a droppable takes its own lease or is
+// refused (@C121), worded by what was copied.
 fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
   twice = "so the copy releases it a second time";
   it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };
