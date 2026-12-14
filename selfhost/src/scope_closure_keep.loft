@@ -8,7 +8,7 @@
 // (loft#1610, `@FR-L-CapOwn`), which `capture_build_backings` records.  The `Scopes` methods a
 // GATED keep set drives (`closure_keep_live`, `_links`, `_unless_shared`, `_detach`,
 // `_pass_end`, `_stand_down`, `_backing`, `_rebind`, `fnref_call_rebind`) are not transcribed:
-// the phase refuses a gated frame by name.
+// the phase refuses a gated frame by name.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -1547,7 +1547,7 @@ pub fn closure_keep_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node,
   scope_drops::PrePost { some: true, pre: pre, post: post, waits: false }
 }
 
-// ── `src/scopes/owner_handover.rs` (loft#2363, `@FR-L-CapOne`) ──
+// ── `src/scopes/owner_handover.rs` (`@FR-L-CapOne`) ──
 
 struct Hold {
   cap: integer,
@@ -1611,6 +1611,8 @@ fn walk_owner_slots(n: ir::Node, f: ir::Function, set_dbref: integer, sc: SlotCo
   }
 }
 
+// Per captured local, every record that holds it through an owner slot: the slot a build on the
+// owner-witness path hands the local's store to (`@FR-O-Witness`).
 fn owner_holds(code: ir::Node, f: ir::Function, set_dbref: integer) -> vector<Hold> {
   sc = SlotCollect { s_w: [], s_c: [], s_off: [], o_w: [], o_nm: [], o_off: [] };
   walk_owner_slots(code, f, set_dbref, sc);
