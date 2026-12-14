@@ -1,4 +1,8 @@
-uncarried	26
+uncarried	7
 port	selfhost/src/store_records.loft
 port	selfhost/src/store_records_join.loft
 port	selfhost/src/store_records_types.loft
+registered	@FR-B-Name	the port keeps the variable label a compiler-prefix test reads (run_label) in its state file	selfhost/src/store_records_state.loft
+registered	@PLN228	the port keeps the drop-lease switch (lease_on) in its state file	selfhost/src/store_records_state.loft
+registered	@FR-H-Free	cited only by a Rust unit test of the summary join, and the port keeps no unit tests
+registered	@FR-O-Detach	cited only by two Rust unit tests of the keyed re-mint, and the port keeps the re-mint in its call file	selfhost/src/store_records_call.loft

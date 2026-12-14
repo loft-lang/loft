@@ -4,7 +4,9 @@
 //
 // @PLN237 — Top-level store-records & heap-graph analysis, `Terms` source-term rewriting,
 // `@FR-B-Scope` out-of-scope check, `populate_store_facts`, and `observe` (`LOFT_STORE_TABLE`,
-// `LOFT_STORE_FACTS`, `LOFT_OWN_ORACLE=check-records`, `LOFT_LIFETIME_CHECK`).
+// `LOFT_STORE_FACTS`, `LOFT_OWN_ORACLE=check-records`, `LOFT_LIFETIME_CHECK`).  Part of the
+// scope and dependency/lifetime tracker (`@I60`); what the records hold and how they are read:
+// doc/claude/STORE_RECORDS.md.
 
 use ir;
 use own;
@@ -623,6 +625,8 @@ fn terms_say(terms: Terms, text_in: text, line: integer) -> text {
 
 // ── Pre-scans for `run_fn` (`src/store_records.rs:1420..1671`) ──
 
+// The `OpCoroutineRetain` leaf calls of a bind's value, through its branches and block tails:
+// each mints a hold of its own for the destination (`@FR-G-Hold`).
 fn mark_retain_leaves(sub_size: vector<integer>, rhs: ir::Node, rhs_nid: integer, retain_op: integer, out: vector<boolean>) {
   u = binds::unspan_node(rhs);
   u_nid = unspan_nid(rhs, rhs_nid);

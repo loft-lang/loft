@@ -52,6 +52,7 @@ pub fn identity_test_no_use() -> boolean {
   !env_on("LOFT_RECORDS_NO_IDENTITY_TEST_NO_USE")
 }
 
+// Do the records follow the drop lease (`@PLN228` P9)?
 pub fn lease_on() -> boolean {
   !env_on("LOFT_RECORDS_NO_LEASE")
 }

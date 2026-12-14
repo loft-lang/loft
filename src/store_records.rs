@@ -193,7 +193,7 @@ struct State {
     /// The stores whose lease a code-generator copy took (`x = y` of a type that owns a
     /// droppable and declares no `OpCopy`), with the copy's variable: the copy is the move it
     /// stands for while the source is freed bare, and a hook run on one of them later is the
-    /// second drop of one value (`(H-Lease)`).
+    /// second drop of one value (`@FR-H-Lease`).
     lease_copied: BTreeMap<SKey, u16>,
     /// The stores whose struct-enum tag (offset 0) holds a present variant on every path
     /// reaching here where they are live: written a non-zero constant (`OpSetEnum(x, 0, n)`),
@@ -1030,7 +1030,7 @@ impl Summary {
 }
 
 /// `LOFT_RECORDS_NO_BUF_ARG=1` reads a callee answering its buffer or an argument as `Unknown`
-/// again, as before loft#2677.
+/// (no `Summary::BufArg`).
 fn buf_arg_summary() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_BUF_ARG").is_some())
 }
@@ -1231,7 +1231,7 @@ struct Run<'a> {
     /// The guarded frees of one variable against another, after which the code generator resets
     /// the variable where the free ran (`Codegen::generate_call`, `@FR-O-NoDiverge`).
     cond_resets: BTreeSet<usize>,
-    /// The `OpCoroutineRetain` leaf calls of a `Set` right-hand side (`(G-Hold)`,
+    /// The `OpCoroutineRetain` leaf calls of a `Set` right-hand side (`@FR-G-Hold`,
     /// `scopes::handles`): each mints a hold of its own for the destination (including inside an
     /// `if` / `match` branch), whereas a retain passed straight to a generator call is the
     /// callee's hold.
@@ -1656,7 +1656,7 @@ fn traced(name: &str) -> bool {
 }
 
 /// The `OpCoroutineRetain` leaf calls of a bind's value, through its branches and block tails
-/// (`Run::retain_binds`, `(G-Hold)`).
+/// (`Run::retain_binds`, `@FR-G-Hold`).
 fn mark_retain_leaves(rhs: &Value, retain: u32, out: &mut BTreeSet<usize>) {
     let inner = rhs.unspan();
     match inner {
