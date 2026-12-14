@@ -4807,7 +4807,8 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
 }
 
 // `Function::subst_type`: the variable table's twin of `substitute`, which keeps the
-// placeholder's deps on the bound type.
+// placeholder's deps on the bound type — `[T ↦ C]` applied throughout, at every depth
+// (`@FR-G-Mono`).
 pub fn substitute_var(t: ir::TypeT, h: integer, bound: ir::TypeT) -> ir::TypeT {
   match t {
     TyReference { n, dep } => if n == h { el_types::with_deps(bound, el_types::deps(bound) + dep) } else { t },
@@ -4837,7 +4838,8 @@ pub fn scalar_type(t: ir::TypeT) -> boolean {
 }
 
 // `Function::drop_scalar_deps`: a variable keeps a dep only on what can lend to it — a text on
-// a text or a store, anything else on a store; never on a scalar.
+// a text or a store, anything else on a store; never on a scalar.  Once an instance's types are
+// substituted (`@FR-G-Mono`), a dep the template took on a placeholder record names nothing.
 pub fn drop_scalar_deps(f: ir::Function) {
   lends: vector<integer> = [];
   for v in f.variables {

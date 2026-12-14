@@ -636,7 +636,9 @@ pub struct Vars {
   pub cap_guard_done: boolean = false,
   // Set while `rename_ret_buffer` judges a pass-1 match tail's arms (`arms_rename_candidate`).
   pub match_tail: boolean = false,
-  // `mark_pass2_rebuilt`: the locals a second-pass call bind already re-derived the borrows of.
+  // `mark_pass2_rebuilt`: the locals a second-pass call bind already re-derived the borrows of —
+  // the list is cleared at the first such bind and the later ones union onto it, since a dep list
+  // is flow-insensitive (loft#1466).
   pub rebuilt: vector<integer>,
   pub sunk_vectors: vector<integer> = [],
   // The element type the context gives the vector literal at node `lit_hint_node` (an

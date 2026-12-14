@@ -1,4 +1,4 @@
-uncarried	26
+uncarried	22
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/ir.loft
@@ -52,3 +52,4 @@ registered	loft#1146	The port refuses a local that changes type ("a local that c
 registered	loft#1717	The port binds a `#fields` walk's variable as a loop's where it lowers the walk.	selfhost/src/el_ex_for.loft
 registered	loft#2017	The port answers who owes a local's free in its expression pass, not in its variable table.	selfhost/src/el_expressions.loft
 registered	@FR-I-Keep	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"); it has no refinement test between a declared and an incoming type.
+registered	@FR-G-Mono	The port substitutes an instance's variable types and drops its dangling deps where it instantiates a template.	selfhost/src/el_ex_object.loft
