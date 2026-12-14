@@ -35,7 +35,7 @@ mod validate;
 pub(crate) mod walk_replace;
 
 pub use intervals::compute_intervals;
-// @PLAN53 — the aligned V2 allocator is the only allocator; scopes.rs drives
+// The aligned V2 allocator is the only allocator; scopes.rs drives
 // it directly via `assign_slots_v2` + `apply_v2_result`.
 #[allow(unused_imports)]
 pub use slots_v2::{AllocatorResult, SlotAssignment, SlotKind, apply_v2_result, assign_slots_v2};
@@ -147,7 +147,7 @@ struct Iterator {
     step_var: u16,
 }
 
-/// @PLAN28 C4 — borrowed view of the codegen-read fields of one `Variable`,
+/// Borrowed view of the codegen-read fields of one `Variable`,
 /// produced by [`Function::snapshot_var`] for the snapshot encoder.
 #[allow(clippy::struct_excessive_bools)] // mirrors `Variable`'s codegen-read flags
 pub(crate) struct VarSnapshot<'a> {
@@ -191,7 +191,7 @@ pub(crate) struct VarSnapshot<'a> {
     pub scope: u16,
 }
 
-/// @PLAN28 C4 — owned codegen-read fields of one `Variable`, consumed by
+/// Owned codegen-read fields of one `Variable`, consumed by
 /// [`Function::from_snapshot`] on the decode path.
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct RestoredVar {
@@ -318,7 +318,7 @@ pub struct Variable {
     /// releases only the callee's per-execution minted store, by identity at scope exit.
     /// Set by `scopes::scan_set`, read by both backends' copy arms (`is_view_elided`).
     view_elided: bool,
-    /// @PLN198 (`@FR-R-TextBorrow`) — a text loop variable that BORROWS its element: its
+    /// `@FR-R-TextBorrow` — a text loop variable that BORROWS its element: its
     /// slot holds a 16-byte `Str` view, as a `text` parameter's does, not an owned `String`.
     /// Set when the function is compiled to bytecode, from the native generator's own
     /// predicate, so it is never stored with the IR.  A reader of the slot's layout asks
@@ -470,7 +470,7 @@ pub struct Variable {
     /// as a loop's own variable), and `scope` is the block nesting, which two sibling loops
     /// share.
     pub created_in_loop: u16,
-    /// @PLAN51 Cluster IV: set by `add_defaults` when it synthesises a
+    /// Set by `add_defaults` when it synthesises a
     /// caller-side work-ref for a callee's hidden return-buffer arg.
     /// These work-refs are allocated by the parser as call-site placeholders
     /// (the caller pre-allocates the buffer, the callee writes into it),
@@ -686,7 +686,7 @@ pub(crate) struct CaptureBuilds {
     /// This is the STORE identity `(L-CapOwn)`'s "freed once" needs.  Two records may name one
     /// local and hold two different stores — `s = S{…}; k1 = |…| s.a; s = S{…}; k2 = |…| s.a`
     /// — so the capture NAME cannot decide which of them owns, and grouping by it made one
-    /// borrow a store the other never held (loft#1440's first cut, measured as a leaked `S`).
+    /// borrow a store the other never held (measured as a leaked `S`).
     pub(crate) adopted: crate::fxhash::FxHashMap<u16, Vec<(u16, u32)>>,
     /// Per literal BUFFER: the `(closure record, capture local)` pairs that adopted the store
     /// THAT buffer minted.
@@ -882,7 +882,7 @@ pub struct Function {
     /// Carried like `text_payload_views`.
     pub author_binds: std::collections::HashSet<u16>,
     /// The locals a plain bind made a VIEW of a keyed collection PROJECTION (`g = n.inn.h`,
-    /// `g = vs[0].h` — `(B-View-Depth)`, loft#1759).  The disturbance walk opens each like a
+    /// `g = vs[0].h` — `@FR-B-View-Depth`).  The disturbance walk opens each like a
     /// keyed payload view, and where its container is disturbed while it is still used the
     /// scope pass copies it with `OpReplaceKeyed` (`(H-Materialise)`).  A `&` link is not
     /// here: it is refused at the disturbance, never copied.  Carried like
@@ -1287,7 +1287,7 @@ impl Function {
         }
     }
 
-    // ─── @PLAN28 startup-cache snapshot seam (C4) ────────────────────────
+    // ─── Startup-cache snapshot seam ─────────────────────────────────────
     //
     // The variable table is stored in the snapshot as DEBUG SYMBOLS plus the
     // FINAL `stack_pos`.  The codec lives in `src/ir_schema.rs`; these
@@ -1478,7 +1478,7 @@ impl Function {
         // A snapshot is taken AFTER `scopes::check` ran (the stored `code`
         // already carries its free-ops); mark the reconstructed function
         // `done` so a load-path `scopes::check` skips it and does not
-        // double-insert those frees (@PLN11 arc D / @PLAN28 C4 insight).
+        // double-insert those frees (@PLN11 arc D).
         f.done = true;
         f
     }
@@ -1710,7 +1710,7 @@ impl Function {
             // Starting at 0 here handed `promote_monomorph_tuple_return` the `__ref_1` the
             // template's tuple-member copy had already claimed, retyping the member's backing
             // into the return record while `t` still depended on it — the caller read zeroes
-            // (the join of loft#1361 and the @FR-F-Ret walk, 2026-09-05).  Past the carried
+            // (the join of the tuple-member copy and the @FR-F-Ret walk).  Past the carried
             // names, a monomorph-time mint is always new; the empty sets keep the before/after
             // snapshots the passes take (`work_texts()`) meaning "minted here".
             work_text: Self::highest_minted(other, "__work_"),
@@ -2797,7 +2797,7 @@ impl Function {
             // `τ?` over a substituted `τ` stays `τ?` (@FR-N-Shape: the arm the catch-all
             // below would take, named so the shape test sees the wrapper) — through the
             // idempotent former, because `T? [T ↦ integer?]` is `integer?`, never `integer??`
-            // (@FR-N-Idem, loft#1771).
+            // (@FR-N-Idem).
             Type::Optional(inner) => Type::optional(Self::subst_type(*inner, tv_nr, concrete)),
             // An open instance of a generic ENUM (@PLN165 D8), as `Type::substitute` reads it.
             Type::Enum(d, mixed, deps) if d == tv_nr => match concrete.base() {
@@ -3755,7 +3755,7 @@ impl Function {
         // `_elm_5` can meet pass 1's `_elm_5` at another element SHAPE.  Pass 1's code is
         // discarded, so that type is no fact: pass 2's wins.  Kept the old way, a correct
         // program was refused — `c = v` on a `vector<vector<integer>>` followed by a deeper
-        // literal: "Variable '_elm_5' cannot change type" (found by loft#1739's guard).  Only
+        // literal: "Variable '_elm_5' cannot change type".  Only
         // a SHAPE conflict, and only these families: another family can mint the same site
         // twice on purpose and read pass 1's type (a multi-pattern capture keeps its local `τ?`).
         // loft#2340 — a value literal's accumulator `_vec_N` is the same case: a literal written
@@ -4419,7 +4419,7 @@ impl Function {
         // result is owned; pass 2 knows the body hands back what it CAPTURED and says so.
         // Keeping the first answer is what left the call site with an empty dep for a store
         // the outer scope still owns — the bind adopted it and scope exit released it, while
-        // `(L-CapHeap)` says a captured heap value is shared (loft#1181).  Same base type
+        // `@FR-L-CapHeap` says a captured heap value is shared.  Same base type
         // either way, so the frame the two passes lay out is unchanged.
         let adopt_fnref_ret = matches!(
             (var_tp, type_def),
@@ -4447,7 +4447,7 @@ impl Function {
             self.trace_type_change(var_nr, &met, "change_var_type(fn-ref const parameters)");
             self.variables[var_nr as usize].type_def = met;
         }
-        // @P376 — assigning the `Never` poison (an errored struct construction,
+        // Assigning the `Never` poison (an errored struct construction,
         // pass 2) to an as-yet-`Unknown` variable must OVERWRITE it to `Never`,
         // NOT take the early-return below.  `is_equal(Unknown, Never)` is true,
         // so without this guard the poison is dropped, the variable stays
@@ -4773,7 +4773,7 @@ impl Function {
                 other => other.base(),
             };
             // Through the RIGHT side's `?` too: a branch joining `null` with a variant is that
-            // variant, optional (`(N-Join)`, loft#1714), and whether it may be absent says no
+            // variant, optional (`@FR-N-Join`), and whether it may be absent says no
             // more about which enum it belongs to than the left side's `?` did.  A non-null
             // destination is still told by `(N-Store)` at the store.
             if let (Type::Enum(parent_d, true, _), Type::Reference(rhs_d, _)) =
@@ -4966,7 +4966,7 @@ impl Function {
     /// → `T`) `as` is the right instrument, which is what it was written for.
     fn reject_retype(&self, var_nr: u16, type_def: &Type, data: &Data, lexer: &mut Lexer) {
         let var_tp = &self.variables[var_nr as usize].type_def;
-        // `Never` is the POISON an already-reported expression leaves behind (@P376), not
+        // `Never` is the POISON an already-reported expression leaves behind, not
         // a type the author wrote — there is no source spelling for it, so "cannot change
         // type from integer to never; use a new variable name or cast with 'as'" advertises
         // a cure (`as never`) that cannot be written and buries the root error under it.
@@ -5104,7 +5104,7 @@ impl Function {
         swap_map_indices(&mut self.owner_witness, a, b);
     }
 
-    /// @PLAN59 (H1): drop a var from the argument set — used to retire the
+    /// Drop a var from the argument set — used to retire the
     /// signature-time `__retbuf` placeholder when `ref_return` promotes a
     /// real local into the buffer role (the promoted local takes the
     /// placeholder's attribute; `arguments()` then yields the promoted var
@@ -5475,20 +5475,20 @@ impl Function {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].lazy_buffer
     }
 
-    /// @PLN198 — mark text loop variable `var_nr` as a view of its element
+    /// Mark text loop variable `var_nr` as a view of its element
     /// ([`Self::is_text_view`]).
     pub fn mark_text_view(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].text_view = true;
     }
 
-    /// Whether `var_nr` is a text loop variable that borrows its element (@PLN198).
+    /// Whether `var_nr` is a text loop variable that borrows its element.
     #[must_use]
     pub fn is_text_view(&self, var_nr: u16) -> bool {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].text_view
     }
 
     /// Does `var_nr`'s frame slot hold a 16-byte `Str` — a `text` parameter, or a text view
-    /// (@PLN198) — rather than a 24-byte `String`?  The one question every reader of a text
+    /// — rather than a 24-byte `String`?  The one question every reader of a text
     /// slot's LAYOUT asks; `is_argument` alone answered it until a local could be a view.
     #[must_use]
     pub fn holds_str(&self, var_nr: u16) -> bool {
@@ -5680,7 +5680,7 @@ impl Function {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].captured
     }
 
-    /// @PLAN51 Cluster IV: mark this variable as a caller-side work-ref
+    /// Mark this variable as a caller-side work-ref
     /// synthesised by `add_defaults` for a callee's hidden return-buffer.
     /// Used by `parse_code`'s preamble null-init loop to ensure these
     /// work-refs receive a `Set(r, Null)` IR regardless of their typedef's
@@ -5722,7 +5722,7 @@ impl Function {
     /// variable names no storage at all.  Without this the orphan still gets a
     /// `Set(v, Null)` preamble and a scope-exit free; the presence of FREES then
     /// flips the tail-`If` emission into the discarded-statement + `Return(Null)`
-    /// shape that returns the null sentinel on native (the @P378 trap).
+    /// shape that returns the null sentinel on native.
     ///
     /// Dropping it from the registry is not the whole retirement, because a
     /// producer other than the bare-call site can have minted it: the `inline ref
@@ -6381,7 +6381,7 @@ impl Function {
     ///
     /// So a name that resolves to an argument is STEPPED OVER rather than reused.
     /// Nothing needs that reuse: `__retbuf` is reserved at signature time, so
-    /// `ref_return` no longer re-finds the buffer by work-ref name (@PLAN59 H1), and a
+    /// `ref_return` no longer re-finds the buffer by work-ref name, and a
     /// return site handed a fresh local is delivered into the buffer by the same
     /// `Bind`/substitute leg that already serves every site whose numbering shifted.
     #[track_caller]
@@ -6611,7 +6611,7 @@ impl Function {
     }
 
     /// Record that the store `v` holds may still be NAMED by the work-ref that constructed
-    /// it — the @P378(a) adoption pairing (`Scopes::witness_buffer`), where an inner-scoped
+    /// it — the adoption pairing (`Scopes::witness_buffer`), where an inner-scoped
     /// binding adopts a literal built in a work-ref of an outer scope.
     ///
     /// Two names, one store.  The scope-exit free already asks about it at run time
@@ -7368,7 +7368,7 @@ impl Function {
     ///   non-owning slot (a vector-literal element, a lift temp, a rebind backing);
     /// - `skip_free` — the free-time half of the same fact;
     /// - otherwise a non-empty dep list means the value is a view of something
-    ///   else, and a lone SELF dep is the @P302 owned-keyed-local marker.
+    ///   else, and a lone SELF dep is the owned-keyed-local marker.
     #[must_use]
     pub fn owns_store(&self, v: u16) -> bool {
         // `u16::MAX` reaches here from a file-scope construction with no destination
@@ -7746,7 +7746,7 @@ pub fn size(tp: &Type, context: &Context) -> u16 {
 
 /// Stack alignment (in bytes) a value of type `tp` requires so that an
 /// `addr`/`addr_mut::<T>` into the eval stack / frame slot forms a sound,
-/// aligned reference (@PLAN53 cluster 2).
+/// aligned reference.
 ///
 /// Unlike [`size`], this is **not** context-dependent: stack `text` is
 /// either an align-8 `String` (Variable context) or an align-8 `Str`
@@ -7796,7 +7796,7 @@ pub use crate::call_frames::aligned_stack_step;
 mod align_tests {
     use super::*;
 
-    // S2 (@PLAN53 cluster 2): the stack-alignment table.  Text is align-8
+    // The stack-alignment table.  Text is align-8
     // (both `String` and `Str` hold a raw pointer); small types stay tight
     // (align 1/4) so they pack into the holes alignment leaves.
     #[test]
@@ -7809,7 +7809,7 @@ mod align_tests {
         assert_eq!(align(&crate::data::I64), 8);
     }
 
-    // S4 (@PLAN53 cluster 2): the eval-TOS step — every advance rounds up to
+    // The eval-TOS step — every advance rounds up to
     // the 8-byte max-alignment so typed writes always land on their boundary.
     #[test]
     fn aligned_stack_step_contract() {
@@ -7951,7 +7951,7 @@ mod loop_binding_dep_tests {
 /// One home because a coroutine asks it TWICE — which locals become struct fields that
 /// survive a resume, and which are pre-declared at method scope — and both sites spelled it
 /// as a bare `starts_with("__vdb")`.  A keyed literal could not reach a generator at all
-/// until loft#1130 gave `yield` its expected type, and the moment it could, the local it
+/// until `yield` was given its expected type, and the moment it could, the local it
 /// mints was declared inside one `match` arm and read from another (rustc E0425).
 #[must_use]
 pub fn owns_literal_backing_store(name: &str) -> bool {
