@@ -153,7 +153,9 @@ fn argument_slot(f: ir::Function, tv: integer) -> integer {
 }
 
 // `Function::swap_variables` on the stored table: the two entries, the names resolving to them,
-// the inline marks and every reference a variable or a type keeps to either number.
+// the inline marks and every reference a variable or a type keeps to either number (@PLN104).
+// It moves a late-promoted text return buffer into the slot its attribute index names, the
+// `a == v` the returned type's dep needs (loft#568).
 fn swap_variables(f: ir::Function, a: integer, b: integer) -> ir::Function {
   // Built entry by entry from the source table, each one's types renumbered before it is
   // written into its copy.

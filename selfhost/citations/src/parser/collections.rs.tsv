@@ -15,7 +15,6 @@ registered	@FR-F-ParamRef	A whole write through a `&` record parameter writes in
 registered	@FR-H-RefHome	The port records the home of a record a stored reference names in its own pass.	selfhost/src/el_refhome.loft
 registered	@FR-H-Removed	A tagged value written into a slot whose payload has a home goes in place through the port's `nullable_slot_write_from`.	selfhost/src/el_ex_into.loft
 registered	@FR-E-Uncomp-Seen	The fit status a compound step offers the next `if !place` is the port's assignment's, read off the narrow place's guard (`fit_armed`).	selfhost/src/el_ex_assign.loft
-registered	loft#998	The port refuses `x#break` / `x#continue` on a name that is no enclosing loop's variable with its other attributes (`el_ex_null::var_attr`: "a variable attribute: #break").
 registered	@C179	The port refuses `x#lock` with its other attributes (`el_ex_null::var_attr`: "a variable attribute: #lock").
 registered	BOTH_BACKEND_SWITCHES.md	Names the home of the `LOFT_NO_HOLE_SUBJECT_BORROWS` switch, which the port does not have.
 registered	loft#1950	The port refuses a loop over a struct with a plain `fn next` before its body is read (`el_ex_loop::for_expr`), so the body raises no type error of its own.

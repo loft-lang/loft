@@ -530,6 +530,8 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
 // `StructField` with its name, that value and whether the field is declared nullable, the loop
 // variable set to it, then the body (read once, repeated).  A record, vector or keyed field has
 // no scalar payload and is skipped.  The walk is no loop: `break` and `#count` do not reach it.
+// Its variable is still bound as a loop's, so a later `for f` is no shadowing of a local `f`
+// (loft#1717).
 pub fn fields_for(e: el::El, vars: el_vars::Vars, h: ForHead, name: text) -> Ex {
   sv = el_vars::var(vars, name);
   sd = if sv < 0 { -1 } else { match el_types::base(el_types::peel_link(el_vars::tp(vars, sv))) { TyReference { n } => n, _ => -1 } };

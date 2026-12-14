@@ -434,7 +434,9 @@ pub fn add_temp_var(f: ir::Function, nm: text, t: ir::TypeT) -> integer {
   v
 }
 
-// port: variables/mod.rs fn copy_variable — a second binding of `v`'s name, no scope yet.
+// A second binding of `v`'s name, no scope yet.  It keeps `v`'s never-free mark, which is the
+// binding's: a `??` temp split into a sibling scope is the same temp, and freed there it released
+// a text the consumer still read (loft#2175).
 pub fn copy_variable(f: ir::Function, v: integer) -> integer {
   o = f.variables[v]!;
   n = temp_variable(o.name, o.type_def[0] ?? ir::TyUnknown { n: 0 });

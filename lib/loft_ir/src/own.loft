@@ -418,8 +418,10 @@ pub fn is_loop_step_view(f: ir::Function, v: integer) -> boolean {
   n.starts_with("__cur_") && n.contains("#@")
 }
 
-// src/variables/mod.rs:4077 fn record_copy_source — null for `None`.  `tp` of a variable out of
-// range is `Type::Null`, which answers no record.
+// The record `v = src` copies, or null for none.  A `&S` source reads as its `S` (`@FR-C-Ref`), but
+// is copied only into a destination that owns what it holds; a view the parser overwrites before
+// any read copies nothing, since it releases nothing (loft#1752).  A variable out of range answers
+// no record.
 pub fn record_copy_source(b: ir::Bundle, f: ir::Function, v: integer, src: integer) -> integer? {
   if is_overwritten_view(f, v) {
     return null;

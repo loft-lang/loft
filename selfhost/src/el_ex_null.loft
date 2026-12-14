@@ -798,7 +798,9 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     }
   }
   // `x#break` / `x#continue` leave or restart the loop over `x`, counted out from the innermost
-  // (`Function::loops_out`); a `while` between them is not counted here — refused by name.
+  // (`Function::loops_out`); a `while` between them is not counted here — refused by name.  The
+  // loop is found by the binding `x` names, not its spelling, and a local no open loop walks
+  // names none (loft#998).
   if (attr == "break" || attr == "continue") && arg == null && tp == null {
     lv = el_vars::var(vars, var);
     k = len(vars.active_loops) - 1;

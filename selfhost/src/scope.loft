@@ -7,7 +7,8 @@
 // a body that answers a value answers it through a `return` (`returns.rs`).  The exit sweep frees
 // each block's texts and references where it ends and before a return (`sweep`,
 // doc/claude/plans/91-self-host/scope-frees.md).  Each local then gets its live interval
-// (`variables/intervals.rs`) and its frame slot (`variables/slots_v2.rs`).  What the slices do not
+// (`variables/intervals.rs`) and its frame slot (`variables/slots_v2.rs`, the stack slot
+// allocator @I61).  What the slices do not
 // carry yet — a collection, a `&` variable, a function answering a text or a reference — is
 // refused by name.
 
@@ -400,8 +401,10 @@ fn collect_link_edges(n: ir::Node, f: ir::Function, ops: Ops, links: &vector<int
   }
 }
 
-// A link (`OpCreateStack(v)`, `OpVarRef(l)`) keeps what it names alive as long as itself, to a
-// fixed point along a chain of links: a link copied from a link holds the place behind both
+// A `&` link's place lives as long as the link.  A heap link names its place in its deps
+// (`@FR-O-Borrow`), a scalar link carries none, so the edges are read from the code
+// (`OpCreateStack(v)`, `OpVarRef(l)`) and each target's interval is stretched over its links', to
+// a fixed point along a chain of links: a link copied from a link holds the place behind both
 // (`@FR-O-Borrow-Scalar`), so no later local takes a scalar's slot while a link still reads it.
 fn extend_links_to_their_targets(code: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
   nv = len(f.variables);
@@ -903,7 +906,9 @@ pub fn local_start(f: ir::Function) -> integer {
   at + frame::stepped(4)
 }
 
-// `variables::align`.
+// `variables::align`: a stack tuple aligns to the strongest of its own elements' STACK
+// alignments, recursing here rather than through the record table, where a text is weaker
+// (@PLN114).
 fn align(t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => align(inner),

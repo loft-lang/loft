@@ -446,7 +446,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         } else if e.first_pass && el_types::is_unknown(st) {
           // (`subject_unresolved`: on the first pass a subject whose enum is not typed yet still
           // has its arms read — each variant pattern's field binds its `_mv_<name>_N` at
-          // `Unknown` (`mark_blind_capture`), so the body that names it is read too.)
+          // `Unknown` (`mark_blind_capture`), so the body that names it is read too, and pass 2
+          // types it by its field (loft#2326).)
           for bpn in pats {
             match e.p.nodes[bpn] {
               PName { fields: bfs } => {

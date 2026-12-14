@@ -67,6 +67,8 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
     if f == null {
       continue;
     }
+    // Each local now owns its copy: its deps go and its never-free mark with them, the two being
+    // one question — a `??` temp left marked leaked one record per evaluation (loft#1472).
     for v in cleared {
       match f.variables[v]!.type_def[0] ?? ir::TyVoid {
         TyReference { n: p } => { f.variables[v].type_def = [ir::TyReference { n: p, dep: [] }]; },
