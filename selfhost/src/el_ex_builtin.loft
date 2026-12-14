@@ -17,7 +17,6 @@ use el_trace;
 use el_ex_assign;
 use el_ex_stmt;
 use el_ex_method;
-use el_ex_object::(CLEAR_KEYED_VIEW);
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other
@@ -140,7 +139,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
     ops += [el_ir::v_set(found, el::cl(e, "OpVectorRef", [coll, idx_val]))];
     for m in members {
       if m.off != site!.off {
-        ops += [el::cl(e, "OpHashRemove", [el_ex_stmt::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
+        ops += [el::cl(e, "OpHashRemove", [el_ex_stmt::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + el_ex_stmt::CLEAR_KEYED_VIEW }])];
       }
     }
     ops += [el::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];
