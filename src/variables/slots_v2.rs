@@ -366,8 +366,8 @@ pub fn assign_slots_v2(
 //     `code!("fn test() { … }")` block exercising one shape
 //     (is-capture aliasing, loop-carry, block-return, sibling-scope
 //     reuse, late-local-in-nested-for, …).
-//   - `tests/issues.rs::p178_is_capture_slot_alias`
-//   - `tests/issues.rs::p185_slot_alias_on_late_local_in_nested_for`
+//   - `tests/issues/enhancements.rs::p178_is_capture_slot_alias`
+//   - `tests/issues/enhancements.rs::p185_slot_alias_on_late_local_in_nested_for`
 //
 // A slot-inspection suite can live in a separate integration test
 // that loads specific `.loft` files from `tests/scripts/` and

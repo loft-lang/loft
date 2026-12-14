@@ -62,6 +62,9 @@ fn slice_returns(ops: vector<ir::Node>) -> integer {
   r
 }
 
+// A vector result delivered through the return buffer: its type takes the buffer's deps through
+// `with_deps`, which keeps the declared `?` — the deps belong to the storage, the `?` to the value,
+// so the pass that delivers and the pass that does not publish one type (loft#1347).
 #long "inherited"
 pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node {
   code = code_in;

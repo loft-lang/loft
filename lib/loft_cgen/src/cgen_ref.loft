@@ -808,7 +808,8 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_free_record_in(cx, loft_types, {tp}, {as_ref(w, r)})", kind: K_VOID };
   }
   // `OpSetKeyed(coll, value, tp, n, key…)` (`c[k…] = v`, `set_keyed`): the record copied into
-  // the collection at its keys; the type's high bit says the value is a temporary to free.
+  // the collection at its keys, a deep copy filed under the subscript (@FR-Col-Assign); the type's
+  // high bit says the value is a temporary to free.
   if name == "OpSetKeyed" && count >= 4 {
     in_place = false;
     placed = cgen_keyed::keyed_in_place(x, w, args, ind, in_place);

@@ -1,5 +1,11 @@
-uncarried	9
+uncarried	3
 port	lib/loft_cgen/src/cgen_fn.loft
 port	lib/loft_cgen/src/cgen_keyed.loft
 port	lib/loft_cgen/src/cgen_store.loft
 port	lib/loft_ir/src/lower.loft
+registered	@FR-Col-Group	the port's C writer keeps it in its reference and keyed-operator file, at the operator it governs	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-H-SwapIn	the port's C writer keeps it in its reference and keyed-operator file, at the operator it governs	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-R-SameRead	the port's C writer keeps it in its reference and keyed-operator file, at the operator it governs	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-R-TableHandle	the port's C writer keeps it in its reference and keyed-operator file, at the operator it governs	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-R-TypedKeyed	the port's C writer keeps it in its reference and keyed-operator file, at the operator it governs	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-Col-Assign	the port's C writer keeps it in its reference and keyed-operator file, at the operator it governs	lib/loft_cgen/src/cgen_ref.loft

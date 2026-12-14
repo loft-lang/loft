@@ -1,4 +1,4 @@
-uncarried	5
+uncarried	3
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -59,3 +59,5 @@ registered	@FR-F-Visible	the port owes it: the loft-in-loft holdout loft-suite/r
 registered	DIAGNOSTICS.md	the port owes it: a missing advice (`omitted-field-zero`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1805	the port owes it: a missing error wording (a radix letter in the wrong case, `{42:B}`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#926	the port owes it: a missing advice (one literal filling two members of a linked collection group); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#2085	the port refuses a short lambda whose position types nothing for it (el_ex_closure: "a short lambda (`|…|`) with no `fn(…)` its position expects"), so no read of an untyped lambda parameter reaches a report
+registered	loft#2497	the port does not refuse a bare variant for want of a context type on either pass (it resolves the name by its enum, el_ex_name::global_name), so it has no first-pass report to defer

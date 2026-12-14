@@ -7,6 +7,7 @@
 // back (`@FR-P-Atomic`).  The tree holds syntax only: what a name MEANS (a type, a variant, a
 // binding, a constant) is the elaboration's to decide, as the Rust parser decides it from its
 // definition tables.  The productions and the Rust function each one ports: 1a-grammar.md.
+// Part of the parser (@I58).
 // The loop jumps — `break` with its value, `continue`, and their `??` forms — are `@F31`.
 // The operator productions are @F37's set: arithmetic, comparison, logical, bitwise, unary and
 // `**`.  A call's named argument, `name: expr`, is @F17's.

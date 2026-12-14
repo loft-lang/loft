@@ -1,2 +1,3 @@
-uncarried	7
+uncarried	1
 port	lib/loft_cgen/src/cgen_clibs.loft
+registered	loft#2238	the filter of shipped and shim-defined symbols is the interpreter's library symbol table, read by the trampoline loader; the port writes only the C backend's library tables

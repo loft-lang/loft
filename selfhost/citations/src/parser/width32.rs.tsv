@@ -1,2 +1,9 @@
-uncarried	9
+uncarried	0
 port	lib/loft_syntax/src/syntax.loft
+registered	@FR-W-Regime	the port decides a file's regime in the elaborator, from the `#width` directive the syntax only reads	selfhost/src/el_types.loft
+registered	@FR-W-Store	the port narrows a store under the regime in the elaborator's conversions (`width32_store`)	selfhost/src/el_convert.loft
+registered	@FR-W-Call	the port narrows a call's answer and its arguments across the regime's boundary in the elaborator's call file (`width32_call_result`, `width32_call_argument`)	selfhost/src/el_ex_call.loft
+registered	@FR-W-Count	the port types the compiler's own counts in the elaborator's base file (`count_type`)	selfhost/src/el_ex_base.loft
+registered	@FR-W-Name	the port reads a type name under the regime in the elaborator's type file (`width32_name`'s arm of the name lookup)	selfhost/src/el_types.loft
+registered	loft#2113	the port narrows a call's argument across the boundary in the elaborator's call file (`width32_call_argument`)	selfhost/src/el_ex_call.loft
+registered	@PLN217	the port never puts the standard library under the regime, so a body-less binding needs no look-ahead; the machine width it keeps is the type file's name lookup	selfhost/src/el_types.loft

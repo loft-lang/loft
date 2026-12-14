@@ -2416,7 +2416,8 @@ pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>) {
   }
 }
 
-// `every_return_leaf_views_one_of`: every return leaf of the body views one of `xs`.
+// `every_return_leaf_views_one_of`: every return leaf of the body views one of `xs` — a positive
+// proof read off the rules for each leaf, the tail, each `return` and each branch arm (loft#1484).
 pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector<integer>, whole: boolean) -> boolean {
   sets: vector<VarSet> = [];
   collect_sets(code, sets);
@@ -3645,7 +3646,8 @@ pub fn width32_call_result(e: el::El, x: Ex) -> Ex {
 // plain `integer` for a parameter the regime made a whole-range `i32` is narrowed at the call
 // (`OpNarrow32`, null when it does not fit), a `float` for a `single` one rounded
 // (`OpCastSingleFromFloat`).  An `i64` / `f64` parameter takes the value as it is.  Null when
-// nothing crosses.
+// nothing crosses.  A plain `integer` reports the 32-bit bounds while it holds 64 bits, so whether
+// the store narrows is `narrowing_store`'s answer, not the bounds' (loft#2113).
 pub fn width32_call_argument(e: el::El, arg: ir::Node, at: ir::TypeT, pt: ir::TypeT, d: integer) -> ir::Node? {
   if el_types::regime32(e) || starts_with(el::def(e, d).name, "Op") || !el_ex_base::body_width32(e, d) {
     return null;

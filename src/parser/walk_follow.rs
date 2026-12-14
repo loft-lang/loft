@@ -137,7 +137,7 @@ enum Own {
     /// the element given last was removed since the step: the walk stands in the gap it left,
     /// and an insert at the index is behind it, as the table's `gone` (`@FR-I-Position`).
     Down(Option<u16>),
-    /// A plain forward walk steps to its cursor `n`, `(I-Next)`'s next position, kept beside
+    /// A plain forward walk steps to its cursor `n`, `@FR-I-Next`'s next position, kept beside
     /// the index: `n` is one past the index until the element itself is removed, then the
     /// index itself, where the element after it now is.  Each move shifts `n` by the
     /// lowering table as it shifts the index, so the step reads a number, not a mark.  So

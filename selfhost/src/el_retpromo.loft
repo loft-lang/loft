@@ -1355,7 +1355,9 @@ fn syn_field_base(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
 
 // `var_defined_by_projection`: some bind of `v` reads a field or an element of a LOCAL (not a
 // parameter, not a literal's backing) — `e = vv[0]`.  The defining statement is read because
-// such a local's deps need not say it views anything: it is delivered by a copy (loft#1101).
+// such a local's deps need not say it views anything: it is delivered by a copy (loft#1101), and
+// a read out of an inline call's result records its container dep at a subscript only, not at a
+// bare field read (loft#882).
 fn defined_by_projection(e: el::El, vars: el_vars::Vars, code: ir::Node, ctx: Ctx, v: integer, name: text) -> boolean {
   if e.first_pass {
     return syn_defined_by_projection(e, vars, ctx.body, name);

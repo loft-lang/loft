@@ -459,7 +459,8 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
 }
 
 // `Frame::read_after` (`itself` false) and `read_itself_after` (true) at the statement whose DC
-// ID is `site`: -1 unreached, 0 not read again, 1 read on some path.
+// ID is `site`: -1 unreached, 0 not read again, 1 read on some path.  The C's deferred copy
+// reads it (@FR-R-DeferredCopy): it moves only the views read after a copy point.
 pub fn read_after(b: ir::Bundle, def: ir::Definition, site: integer, var: integer, itself: boolean) -> integer {
   count = len(def.variables.variables);
   uses: vector<boolean> = if itself { [for i in 0..count { i == var }] } else { readers_of(b, def, var) };

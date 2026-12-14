@@ -1,4 +1,4 @@
-uncarried	12
+uncarried	9
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_ir/src/binds.loft
@@ -62,7 +62,6 @@ registered	@PLN166	the plan's definition index and child links are compile-speed
 registered	tests/layout_alignment.rs	a Rust test of the Rust tuple layout functions; it does not run the port
 registered	@PLN226	Why the Rust passes keep their memos in lock-guarded cells on `Data` rather than in thread-locals; the port keeps a pass's state in the values it passes down and never had a thread-local.
 registered	tests/extraction_hygiene.rs	The guard that the Rust core layer names no type of a higher one, which is why its memo holders erase the pass's type; the port has no such layering.
-registered	@FR-R-ValueRecord	the port keeps the closed-program condition of the value-record rewrite at the rewrite itself (`b.open_world`)	selfhost/src/ir_value_record.loft
 registered	@FR-R-InlineLeaf	the port keeps the open-program and observed-entries conditions of the leaf inline at the rewrite itself	selfhost/src/ir_leaf_inline.loft
 registered	@PLN201	The ledger's fault sites are named only under the host's ledger instrument, which the port does not run.
 registered	@PLN133	The port runner fetches nothing through a lazy-store driver; a bound collection runs on the Rust host or the C backend.
@@ -92,3 +91,6 @@ registered	loft#2497	the port owes it: the loft-in-loft holdout tests/scripts/24
 registered	loft#1769	The port keeps the refusal where the Rust names an unimported library that passes the name on (`el_diag`: the rungs this port does not take, `unimported_provider`, keep the refusal).
 registered	loft#1519	Cited by the Rust unit tests of a vector wrapper's naming (`vector_wrapper_is_per_element_def_not_per_spelling`); the port has no unit tests.
 registered	loft#956	Cited by a Rust unit test of a keyed collection's diagnostic spelling; the port has no unit tests.
+registered	loft#1411	the port sizes an element through a `&` in the closure file's `type_elm`, which peels the `&`	selfhost/src/el_ex_closure.loft
+registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it
+registered	loft#826	the port owes it: a missing note (the importer's boundary on an unknown function: el_diag::unknown_function keeps the plain refusal); the program's answer is the same — loft-in-loft parity, @PLN91

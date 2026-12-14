@@ -6,7 +6,8 @@
 // starts, as the Rust compiler builds it (`build_const_vectors`, `src/const_literal.rs`): its
 // literal body read into elements of field writes, folded where the body spells a value as
 // arithmetic (`src/const_eval.rs`), written into a store of its own, then pinned and read-only.
-// `OpConstRef(d)` answers `(store, 1, 8)` of definition `d`'s store.
+// `OpConstRef(d)` answers `(store, 1, 8)` of definition `d`'s store.  Part of the bytecode
+// compiler (@I64).
 use ir;
 use fold::*;
 use lower;
@@ -14,7 +15,9 @@ use types;
 use crt;
 
 
-// One literal field write of an element (`ConstField`), as the C runtime's setter takes it.
+// One literal field write of an element (`ConstField`), as the C runtime's setter takes it.  One
+// arm per field kind, matched exhaustively by the builder, so a kind cannot be dropped and the
+// constant built anyway: a boolean or a character field read back as its zero (loft#1090).
 enum Field {
   // `integer` at full width (`ConstField::Int` and `Long` both write eight bytes).
   FInt { v: integer },
@@ -23,10 +26,13 @@ enum Field {
   FBool { v: boolean },
   FChar { v: integer },
   FText { v: text },
-  // A narrow integer: the `crt::set_w` width of the setter it came from, its bias, its value.
+  // A narrow integer: the `crt::set_w` width of the setter it came from, its bias, its value.  A
+  // constant declared at a narrow element type is built at that width (loft#2240).
   FNarrow { width: integer, min: integer, v: integer? },
 }
 
+// A write at its byte offset within the element: a struct element makes one per field, a
+// scalar element one at 0, and only the offset tells the two apart (loft#702).
 struct Write {
   at: integer,
   f: Field,
@@ -79,7 +85,9 @@ fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
 
 // `fold_const_field`: a field written by `setter`, folded to the literal the store writes, or
 // null.  The OPERATOR decides which literal is admissible; a fold landing on a type's null
-// sentinel is refused, as a null the author never wrote.
+// sentinel is refused, as a null the author never wrote (CODE.md, null sentinels).  A value is
+// written as it is spelled, not as it evaluates, so it is folded: `-5` is a negation of `5`
+// (loft#955), `BASE + 1` an addition under a span per operand (loft#1090).
 fn const_field(b: ir::Bundle, setter: text, v: ir::Node) -> Field? {
   if setter == "OpSetCharacter" {
     at = lower::unspan(v);
@@ -149,7 +157,8 @@ fn narrow_field(b: ir::Bundle, setter: text, min: ir::Node, v: ir::Node) -> Fiel
   if x >= lo && x <= hi { FNarrow { width: width, min: lo, v: x } } else { null }
 }
 
-// A fused scalar append (`OpPush<Kind>(vector, val)`, `FUSED_PUSH_KINDS`): its setter, or null.
+// A fused scalar append (`OpPush<Kind>(vector, val)`, `FUSED_PUSH_KINDS`, @PLN157 § V-m): its
+// setter, or null.  It is a whole element in one op, read through the same fold and refusals.
 fn fused_setter(name: text) -> text? {
   match name {
     "OpPushByte" => "OpSetByte",
@@ -332,7 +341,10 @@ pub fn build_store(b: ir::Bundle, d: integer) -> integer {
 }
 
 // Every vector constant of the image built: the store of each definition, NULL_STORE where
-// it is no constant or its body is no literal this builder reads.
+// it is no constant or its body is no literal this builder reads.  A backend that reads the
+// program image builds them here, since the image carries the IR and not the stores (@PLN205).
+// A struct-valued constant is the one element of a constant vector (@FR-H-ConstRecord), built
+// as any other.
 pub fn build(b: ir::Bundle) -> vector<integer> {
   stores: vector<integer> = [];
   for d in 0..len(b.data.definitions) {

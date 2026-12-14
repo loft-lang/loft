@@ -5,7 +5,8 @@
 // @PLN91 — Debug logging (`LOFT_LOG`) and `loft introspect` parity with the Rust interpreter
 // (`src/log_config.rs`, `src/compile.rs::show_code`, `src/state/debug.rs::dump_code` /
 // `execute_log`, `src/database/format.rs::dump_compact`, and `src/introspect.rs`).
-// Part of the logger runtime (`@I76`) and of introspection (`@F50`).
+// Part of the logger runtime (`@I76`) and of introspection (`@F50`); its code dump and trace are
+// the executor's (@I66).
 
 use ir;
 use crt;
@@ -429,7 +430,9 @@ fn fn_d_nr_for_pos(b: ir::Bundle, starts: vector<u32>, pos: integer) -> integer 
   -1
 }
 
-// Read and format a constant attribute from `code` at `cur[0]`, advancing `cur[0]`.
+// Read and format a constant attribute from `code` at `cur[0]`, advancing `cur[0]`.  The `size(4)`
+// rung reads a four-byte constant (every narrow field op's `min` bias) as the four bytes it is
+// emitted as, or the dump walks off into the next operand (loft#1620).
 fn dump_const_attr(code: vector<u8>, code_held: integer, cur: &vector<integer>, tp: ir::TypeT) -> text {
   p = cur[0] ?? 0;
   match tp {
