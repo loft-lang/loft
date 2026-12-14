@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks.
 // @PLN91 — `src/opt/stream.rs` transcribed (`@FR-R-Stream`): a vector that a comprehension
 // builds and one forward walk then reads, and that nothing else names, is not built — the
 // walk's body runs at the push, its element bound to the pushed value.  The shape, in any
@@ -687,6 +688,8 @@ fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list_in: vector<ir::Node>
     for o in body {
       with += [o];
     }
+    // The element and the body's own locals belong to the walk's scope, whose loop goes: they keep
+    // it as a block at the push, so every use stays inside its scope (`@FR-B-Scope`).
     moved = ir::NdBlock { block: [ir::Block { name: "stream walk", operators: with, result: [ir::TyVoid], scope: lp.scope, var_size: 0 }] };
     new_a = sub_replace(list[a]!, path, 0, [moved], ps!.finish_at);
     out: vector<ir::Node> = [];
