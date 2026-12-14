@@ -1830,7 +1830,7 @@ impl Parser {
                     );
                 }
             }
-            // loft#960 — not for a name in a `( … ) =` LHS.  Those names are BEING
+            // `@C112` — not for a name in a `( … ) =` LHS.  Those names are BEING
             // BOUND, and this check asks whether a name being READ resolves: it
             // reported `(a, b, c) = later(…)` as three unknown variables whenever
             // `later` was declared below the caller, because the binding's type is
@@ -10694,13 +10694,11 @@ use a separate collection or add after the loop"
     ///
     /// A binding name always wins over a definition of the same name: `len = 5`
     /// and `trim = 7` are ordinary locals even though `len` and `trim` are
-    /// stdlib functions.  Two shapes bind, and before loft#756 only the first
-    /// was recognised:
+    /// stdlib functions.  Two shapes bind:
     ///
     /// * `name = …` — the next token is `=` (never `==`).
     /// * the TYPED local `name: T = …`, where the next token is the `:` of the
-    ///   annotation.  loft#1079 — this arm was written into the doc above from
-    ///   the day loft#756 was closed, but only ONE of the three call sites
+    ///   annotation.  Once only ONE of the three call sites
     ///   actually peeked the `:` (in the bare-function-reference path of
     ///   `parse_var`).  The site above it — the flat `def_nr(name)` lookup —
     ///   never did, so a `both:` stdlib function, which registers a `Dynamic`
@@ -11711,7 +11709,7 @@ use a separate collection or add after the loop"
         let stmt_start_pos = *self.lexer.peek_pos();
         let started_with_amp = self.lexer.peek_token("&");
         self.amp_present = None;
-        // loft#756 — mark the names in a `( … ) =` LHS as bindings for the whole
+        // `@C112` — mark the names in a `( … ) =` LHS as bindings for the whole
         // LHS parse.  Only ever SET here (never cleared): a nested parse_assign
         // inside the list must not un-mark the elements around it.  Restored
         // below, so the RHS — parsed further down — sees the outer state again.

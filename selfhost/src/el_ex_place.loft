@@ -1479,7 +1479,8 @@ pub fn vec_lit_len(e: el::El, n: integer) -> integer {
 
 // `Parser::lift_index_temps`: the chain with each effectful `OpGetVector` index read from an
 // `__index_N` set ahead in `vars.place_setup`, in source order; null where an effect stands
-// anywhere else (the chain's root, a keyed lookup's key).
+// anywhere else (the chain's root, a keyed lookup's key).  Read once, an effectful index cannot
+// address one element for the read and another for the write (loft#1825).
 fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::Node? {
   match chain {
     NdSpan { pos, inner } => {
