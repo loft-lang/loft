@@ -1391,7 +1391,8 @@ fn derive_target(self: State, ptp: integer, fld: integer, key: integer) -> integ
   idx
 }
 
-// Type `tp`'s keyed facts (`State.kfacts`), derived on its first use: answers where they start.
+// Type `tp`'s keyed facts (`State.kfacts`), derived on its first use and read from there after,
+// the key parts' kinds among them (`@FR-R-KeyList`): answers where they start.
 pub fn keyed_facts(self: State, tp: integer) -> integer {
   at = tp * 4;
   if (self.kfacts[at] ?? 0) == 1 {
@@ -1467,6 +1468,8 @@ pub fn new_record(self: State) {
   self.new_record_of(true);
 }
 
+// `OpNewRecordNP` (`@FR-R-CompleteWrite`): no defaults, the literal group after it writes every
+// field.
 pub fn new_record_n_p(self: State) {
   self.new_record_of(false);
 }
@@ -1723,8 +1726,10 @@ pub fn clear(self: State, data: DbRef, raw: integer) {
 // The source-free bit also marks an exchange site (`ReBind::exchange`, STORE_MODEL D43): no
 // `OpDatabase` came before, so the variable still holds its old value — or no live store at all,
 // when it gets a fresh one first.  A store holding more than its root is made again, as that
-// `OpDatabase` would, before the copy (whose own exchange then moves the answer in whole).  An
-// answer a call through a reference borrowed (`fn_borrowed`) is copied, never given up.
+// `OpDatabase` would, before the copy (whose own exchange then moves the answer in whole), so
+// the old value leaves with the released store (`@FR-H-SwapRebind`).  An answer a call through
+// a reference borrowed (`fn_borrowed`) is copied, never given up: whose store it is, is a fact
+// of this one call (@PLN150).
 pub fn copy_ref_or_null(self: State) {
   pos = self.code_u16();
   raw = self.code_u16();
@@ -2030,7 +2035,7 @@ pub fn move_field(self: State, data: DbRef, dest: DbRef, tp: integer, record: bo
 
 // `State::hash_remove`: the record and then the collection popped; the record taken out of a
 // sorted, an index, an array or a hash.  The type's top bit marks a linked group's view
-// member, which only unlinks.
+// member, which only unlinks: the record is freed once, by the last member (loft#900).
 pub fn hash_remove(self: State) {
   raw = self.code_u16();
   rec = self.get_stack_dbref();
@@ -2384,8 +2389,11 @@ fn release_fnref_bufs(self: State, fn_stack: integer, value: integer) {
 }
 
 // `State::bind_fn_ref_result`: a call through a reference's answer, popped, bound into the
-// variable at `pos` — a copy into a record of its own when it was borrowed, else the store
-// itself, which the frame stops holding (the bind owns it now).
+// variable at `pos` — a copy into a record of its own when it was borrowed (`@FR-B-Copy`), else
+// the store itself, which the frame stops holding, so the bind is its one owner
+// (`@FR-O-Owner`).  No static fact says which: the target is chosen at run time
+// (`@FR-O-Unknown`), and a fn type records nothing about what its return borrows
+// (`@FR-O-Opaque`).
 pub fn bind_fn_ref_result(self: State) {
   pos = self.code_u16();
   tp = self.code_u16();
@@ -2458,7 +2466,8 @@ pub fn fn_ref_detach_shared(self: State) {
 // `State::iterate`: a walk's start — the key list and the bounds' sizes from the code, then
 // the till bound, the from bound and the collection popped; the walk's state pushed.  A
 // snapshot (kind 4) walks without bounds; an index (1), a sorted (2) or an ordered (3)
-// through `keyed_iterate`.
+// through `keyed_iterate`, its bounds' key parts of any kind, a narrow integer's by the start
+// of its range (loft#812).
 pub fn iterate(self: State) {
   on = self.code_u8();
   arg = self.code_u16();
