@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks: may a statement write a store?
+// @I68 — shared by the C generator's rewrites, which read its answers.
 // @PLN91 strand 12 — the store-write question of `src/opt/writes.rs`: `may_write_store`,
 // `writes_store` (`blocks_header_hoist` with no tier on and no owned buffers),
 // `call_writes_store` with the memo and cycle guard of `src/opt/facts.rs`, and the allowances
@@ -25,7 +26,8 @@ const STRUCT = 5;
 
 // What the question keeps per program (`Facts`): the functions known to write no store — a
 // `true` may come from a broken recursion cycle and is asked again — and the definitions
-// being answered, which a call back into one of them meets as a cycle.
+// being answered, which a call back into one of them meets as a cycle.  The memos and cycle
+// guards of the cross-call questions, on one handle (`@FR-Fact-Engine`, @PLN211 D-fact-1).
 pub struct Writes {
   free: vector<boolean>,
   active: vector<boolean>,
@@ -45,6 +47,8 @@ pub struct Writes {
   inputs: vector<opt_inputs::Inputs>,
 }
 
+// A handle with every memo empty: each callee fact is computed here and read by the rewrites,
+// never walked by them (`@FR-Fact-One`).
 pub fn new_writes(b: ir::Bundle) -> Writes {
   count = len(b.data.definitions);
   Writes { free: [for _ in 0..count { false }], active: [for _ in 0..count { false }], skip_sets: [], skip_bufs: [], in_place: [for _ in 0..count { false }], buffer_guard: [for _ in 0..count { false }], wstate: [], wsets: [], istate: [], inputs: [] }
