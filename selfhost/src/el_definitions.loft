@@ -514,7 +514,8 @@ fn source_loaded_from(e: el::El, f: text) -> integer {
 }
 
 // The library `id` read from `f` and elaborated (this pass) under a new source, then this
-// file's state back.
+// file's state back.  Its name is bound before its body is read, so a call inside it qualified
+// with its own name (`graphics::color_r` in `graphics.loft`) finds it (loft#656).
 fn load_library(e: el::El, id: text, alias: text, f: text) {
   existing = source_loaded_from(e, f);
   if existing >= 0 {

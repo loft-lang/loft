@@ -390,7 +390,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   named_false = false;
   any_wild = false;
   hoisted_caps: vector<ir::Node> = [];
-  // `match_void_arm`: an arm that finishes without a value.
+  // `match_void_arm`: an arm that finishes without a value — in value position that path has
+  // none, so the match must not answer its siblings' type there (loft#1386).
   void_arm = false;
   for an in arms {
     match e.p.nodes[an] {

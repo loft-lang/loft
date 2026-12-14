@@ -306,7 +306,7 @@ pub(crate) struct BodyStart {
     /// The name index beside `attributes`, restored with them.
     pub(crate) attr_names: std::collections::HashMap<String, usize>,
     pub(crate) variables: crate::variables::Function,
-    /// The body pass 1 left, which pass 2 reads as its lookahead (`(N-Index)`'s length locals).
+    /// The body pass 1 left, which pass 2 reads as its lookahead (`@FR-N-Index`'s length locals).
     pub(crate) code: Value,
 }
 
@@ -356,10 +356,6 @@ pub struct Parser {
     /// `type Wide = integer limit(0, 5000000000) size(4); type S = i32 size(1);` measured the
     /// second one SILENT, where it reports its own error alone.  Pinned by
     /// `parse_errors::a_refused_limit_does_not_silence_the_next_declaration`.
-    ///
-    /// (That example was `limit(-100, -1)` until loft#1630 made a range wholly below zero
-    /// DECLARABLE — so it refuses nothing now and demonstrates nothing.  An example inside a
-    /// comment is a cell nobody runs; this one went stale in one join.)
     limit_refused: bool,
     /// @PLN11 arc E — set by the driver (`main.rs`) only when the whole-program
     /// startup cache is enabled; gates [`Parser::parsed_sources`] tracking so a
@@ -475,11 +471,11 @@ pub struct Parser {
     /// ([`crate::variables::Function::store_viewers`]), while one of its COLLECTION members is
     /// parsed; empty otherwise.  Such a member is written through its field after the record
     /// is re-initialised, so a read of the local inside it — by its name or through a view,
-    /// `bl = block[0]` of a `match` on it — would read the cleared record (`(E-Asgn)`: the
+    /// `bl = block[0]` of a `match` on it — would read the cleared record (`@FR-E-Asgn`: the
     /// right-hand side is computed before the store; `@FR-R-InPlaceLiteral`: a field may read
     /// the old value through a view of the same place).  `var_usages` sets
     /// [`Self::rebuild_watch_hit`] when the author names one, and the literal is then built
-    /// apart and bound instead (loft#1574).  Armed by `Parser::arm_rebuild_watch`.
+    /// apart and bound instead.  Armed by `Parser::arm_rebuild_watch`.
     pub(crate) rebuild_watch: Vec<u16>,
     pub(crate) rebuild_watch_hit: bool,
     /// True while parsing the LHS of a tuple destructuring — `(a, b) = expr`.
@@ -488,7 +484,7 @@ pub struct Parser {
     /// rather than resolve to that definition (loft#756).  See
     /// `Parser::at_binding_name`.
     pub(crate) in_tuple_lhs: bool,
-    /// `(T-Destr)` over places — the value the next `parse_assign_op` stores, read off the
+    /// `@FR-T-Destr` over places — the value the next `parse_assign_op` stores, read off the
     /// pattern's temp, in place of a right-hand side it would otherwise parse itself.
     pub(crate) preset_rhs: Option<(Value, Type)>,
     /// `@FR-B-Copy` — the next `parse_object_update` stages its named fields: each
@@ -995,7 +991,7 @@ pub struct Parser {
     #[cfg(feature = "registry")]
     undeclared_reported: std::collections::HashSet<String>,
     /// What an auto-install already answered this run: `id -> Some(version)`, or `None`
-    /// for a name the registry does not carry.  @PLN143 — a bare `use` is decided by
+    /// for a name the registry does not carry.  A bare `use` is decided by
     /// `probe_auto_install` on EVERY parse pass now that no lockfile pins it, and asking
     /// the registry twice is both the cost and a correctness question: the two passes
     /// must resolve the same file, and re-deciding gives them two chances not to.
@@ -1007,16 +1003,16 @@ pub struct Parser {
     #[cfg(feature = "registry")]
     declared_sets:
         std::collections::HashMap<String, Option<std::collections::BTreeMap<String, String>>>,
-    /// Packages already told about in the "this pin has fallen behind" notice (@PLN143
-    /// arc E), for the same reason `undeclared_reported` exists: both parse passes walk
-    /// the resolution path, and one pin reported twice reads as two.
+    /// Packages already told about in the "this pin has fallen behind" notice, for the same
+    /// reason `undeclared_reported` exists: both parse passes walk the resolution path, and
+    /// one pin reported twice reads as two.
     #[cfg(feature = "registry")]
     pin_behind_reported: std::collections::HashSet<String>,
     /// A parse governed by another program's entry (`Parser::govern_by`): that program
     /// installed what it uses and said its notices, so this parse does neither.
     governed: bool,
     /// Newest release per package as the CACHED index knows it, read at most once per run
-    /// and only when a pin is actually in force (@PLN143 arc E).  `None` until asked.
+    /// and only when a pin is actually in force.  `None` until asked.
     #[cfg(feature = "registry")]
     newest_releases: Option<std::collections::BTreeMap<String, String>>,
     /// Module names already reported as captured by another file (loft#912 / loft#949),
