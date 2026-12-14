@@ -1172,7 +1172,8 @@ fn mark_loop(p: Syntax, e: integer, m: integer) -> integer {
   }
 }
 
-// `else { … }` after a statement: a store's failure arm.            store_else.rs parse_store_else
+// `else { … }` after a statement: a store's failure arm (`@FR-H-Write-Else`), the block that runs
+// when the write did not take.
 fn store_else(p: Syntax) -> integer? {
   match p {
     [KwElse, b: block] => b,
