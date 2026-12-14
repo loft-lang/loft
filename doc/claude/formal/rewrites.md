@@ -5091,8 +5091,12 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  reference LIVE after it (`lease::Frame`'s per-path liveness) moves to the
                  same position in the copy (`loft_dc_remap`), each address held for one is
                  derived again (`@FR-R-RecPtr`), and a point after which the local and its
-                 views are dead is not emitted; no header is held for a path rooted at
-                 either.  A static rule: one flag per local, no registry of views.  The copy
+                 views are dead is not emitted — a point inside a guarded release included,
+                 which reads nothing, so it is as live as the statement after it
+                 (`LOFT_NO_SCAFFOLD_SITE=1` reads it as reached nowhere, and a copy taken
+                 there, after the local's witness was released at exit, is never freed;
+                 guard `loft-suite/rules/rewrites/R-DeferredCopy/no-deferred-copy-is-taken-in-an-exit-release-after-the-local-is-dead.loft`);
+                 no header is held for a path rooted at either.  A static rule: one flag per local, no registry of views.  The copy
                  happens once per changed place instead of once per bind — in an
                  interpreter's call loop, once per function lowered instead of once per call
                  — and in the self-host's `run` not at all, since `prog` is bound again

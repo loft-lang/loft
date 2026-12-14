@@ -77,6 +77,7 @@ rules/ownership/O-Detach/2397-a-literal-reads-its-field-under-another-name.loft	
 rules/ownership/O-Detach/a-rebind-or-a-build-reads-its-destination-through-any-view-first.loft	LOFT_NO_TRANSITIVE_VIEW_READ+LOFT_NO_COPY_RULE	MISS
 rules/rewrites/R-DeferredCopy/a-deferred-copy-is-taken-before-every-disturbance-of-its-place.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/rewrites/R-DeferredCopy/a-reference-derived-from-a-deferred-copy-moves-with-the-copy.loft	LOFT_NO_OWNER_WITNESS	MISS
+rules/rewrites/R-DeferredCopy/no-deferred-copy-is-taken-in-an-exit-release-after-the-local-is-dead.loft	LOFT_NO_SCAFFOLD_SITE	CLEAN
 rules/rewrites/R-RefillText/a-kept-elements-text-write-blocks-the-mint-hoist-and-reads-stay-right.loft	LOFT_NO_WORK_BUFFER_POOL	MISS
 rules/types/N-Join/2478-an-inferred-local-bound-from-a-function-declared-below-joins-its-null.loft	LOFT_NO_LATE_CALL_JOIN	MISS
 rules/types/N-Shape/a-nullable-element-of-a-generic-instance-holds-absence.loft	LOFT_NO_INSTANCE_ELEM_ORIGIN	MISS
