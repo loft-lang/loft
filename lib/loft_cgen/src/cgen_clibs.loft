@@ -8,7 +8,9 @@
 // What the Rust writer asks the file system and the toolchain while it writes — the library a
 // package ships, a shim's archive, the link lines, the package's identity — the host resolved
 // into the image (`ImageCLib`, `c::c_library_facts`); this formats it.  A `#c_twin` is not
-// carried: its C routine replaces a loft body the reach still walks.
+// carried: its C routine replaces a loft body the reach still walks.  Part of the CDylib
+// extension loader's surface (@I74): the tables tell a program where to open an optional
+// library.
 
 use ir;
 use binds;
@@ -100,7 +102,9 @@ fn parse_type(src: text) -> CT? {
 }
 
 // A signature `ret(params)` taken apart: the return first, then each parameter's text and
-// type; why not, in `why`.
+// type; why not, in `why`.  The declaration is the sole authority on the C signature: a call
+// through a mismatched one has no run-time failure at the C ABI to reconcile against
+// (tests/fixtures/c_abi).
 struct CSig {
   ret: CT,
   texts: vector<text>,
@@ -140,7 +144,8 @@ fn parse_sig(text_: text, why: &text) -> CSig? {
 }
 
 // `shape_of` (no twin, so never `direct`): "scalar", "pointer", "vector" (its element in
-// `ebytes` / `efloat`, `ebytes` 0 for a record) or "refused".
+// `ebytes` / `efloat`, `ebytes` 0 for a record) or "refused".  A float parameter is refused,
+// while a float result crosses (`result`), as @C109 has it.
 struct Shape {
   kind: text,
   ebytes: integer,
@@ -182,7 +187,9 @@ fn stored_width(spec: ir::IntegerSpec) -> integer {
 }
 
 // `options`: the ways loft parameter shape `s` can take C parameters from `c` on — "s"
-// (scalar), "t" (text pointer), "vc" (vector pointer and count), "v" (vector pointer).
+// (scalar), "t" (text pointer), "vc" (vector pointer and count), "v" (vector pointer).  A
+// vector is taken only at a pointer whose pointee is its own element layout, or an opaque one
+// (@C108).
 fn options(s: Shape, sig: CSig, c: integer) -> vector<text> {
   out: vector<text> = [];
   n = len(sig.params);
@@ -402,7 +409,9 @@ pub fn binding(x: Cx, d: integer) -> Written {
   Written { text: out, refused: "", name: name, ret: held(ret), list: list, storage: "LOFT_HOT_INLINE" }
 }
 
-// `c_binding_result`: the call, its arguments' frees and the answer as loft holds it.
+// `c_binding_result`: the call, its arguments' frees and the answer as loft holds it.  A
+// `char *` result is borrowed: copied into loft's text and never freed, the one default the
+// boundary states (PACKAGES_C_BINDING.md).
 fn result(c_ret: CT, ret: text, call: text, frees: vector<text>) -> text {
   out = "";
   if c_ret.kind == "void" || ret == "void" {
