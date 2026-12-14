@@ -379,25 +379,8 @@ impl Parser {
         if rows.is_empty() && open_rows.is_empty() {
             return;
         }
-        // Which ARGUMENT of each op is a type row, read off the op's declaration rather
-        // than hard-coded — the same source `dispatch_call` fills them from.
-        let mut row_arg: std::collections::HashMap<u32, Vec<usize>> =
-            std::collections::HashMap::new();
-        for (i, def) in self.data.definitions.iter().enumerate() {
-            if !def.name.starts_with("Op") {
-                continue;
-            }
-            let at: Vec<usize> = def
-                .attributes()
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| a.name == "tp" || a.name.ends_with("_tp"))
-                .map(|(k, _)| k)
-                .collect();
-            if !at.is_empty() {
-                row_arg.insert(i as u32, at);
-            }
-        }
+        // Which ARGUMENT of each op is a type row.
+        let row_arg = self.data.type_row_args();
         // `OpCopyRecord` carries two flag bits beside the row in its `tp`
         // ([`crate::keys::COPY_TP_MASK`]): the row is looked up with them masked off and
         // written back with them kept, or a flagged copy of a type built over the variable

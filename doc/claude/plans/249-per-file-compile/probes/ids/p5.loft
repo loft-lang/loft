@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B6 — a field default from a placed file builds its enum under the program's type
+// number.  `main` declares its own types first, so the program numbers types apart from the
+// header.  Prints `12 a 0`.
+use f;
+use k;
+
+struct Local { a: integer, b: text }
+enum Mode { One, Two { n: integer } }
+
+fn main() {
+  l = Local { a: 1, b: "x" };
+  m = Two { n: 2 };
+  p = f::Part { name: "a" };
+  println("{k::area(p.shape)} {p.name} {len(p.tags)}");
+  if l.a == 1 && m is Two { }
+}

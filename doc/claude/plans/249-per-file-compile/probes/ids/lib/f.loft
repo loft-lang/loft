@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B6 — a field whose default builds `k`'s struct-enum: the default's IR carries the
+// enum's database type number as a plain `Int` (an `OpDatabase` row).
+use k;
+
+pub struct Part {
+  pub name: text,
+  pub shape: k::Shape = k::Box { w: 3, h: 4 },
+  pub tags: vector<text> = []
+}

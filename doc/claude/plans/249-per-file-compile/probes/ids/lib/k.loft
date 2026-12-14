@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B6 — a struct-enum another file's field default names.
+pub enum Shape {
+  Dot,
+  Box { pub w: integer, pub h: integer }
+}
+
+pub fn area(s: Shape) -> integer {
+  match s { Box { w, h } => w * h, _ => 0 }
+}

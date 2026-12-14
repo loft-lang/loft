@@ -15453,6 +15453,32 @@ impl Data {
     /// the callee was parsed or placed.  A pass that rewrites `d`'s own body asks whether
     /// the code is here instead.
     #[must_use]
+    /// Which arguments of each operator carry a database type row, read off the operator's
+    /// declaration: a parameter named `tp` or `*_tp`, the source `dispatch_call` fills them
+    /// from.  `OpCopyRecord`'s also carries flag bits beside the row
+    /// ([`crate::keys::COPY_TP_MASK`]).  A row in the IR is a plain `Int`, so a pass that
+    /// renumbers types (a monomorph, a header) finds the rows here.
+    #[must_use]
+    pub fn type_row_args(&self) -> std::collections::HashMap<u32, Vec<usize>> {
+        let mut rows = std::collections::HashMap::new();
+        for (i, def) in self.definitions.iter().enumerate() {
+            if !def.name.starts_with("Op") {
+                continue;
+            }
+            let at: Vec<usize> = def
+                .attributes()
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.name == "tp" || a.name.ends_with("_tp"))
+                .map(|(k, _)| k)
+                .collect();
+            if !at.is_empty() {
+                rows.insert(i as u32, at);
+            }
+        }
+        rows
+    }
+
     pub fn has_loft_body(&self, d: u32) -> bool {
         let def = self.def(d);
         def.def_type() == DefType::Function
