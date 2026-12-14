@@ -5443,7 +5443,30 @@ use a separate collection or add after the loop"
     ) -> Type {
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
         self.mark_vector_replace(code, op, f_type, var_nr);
+        self.refuse_chained_assignment(op);
         tp
+    }
+
+    /// `@FR-E-Asgn` — an assignment answers no value, so it is never the right side of another:
+    /// `x = y = 5` reads `x = y` and then meets a second `=`.  Said once, at that operator, with
+    /// the cure; the rest of the line is read so the statement ends where it does.  Without it
+    /// the line was refused as "Expect token ;", which names a token and not the reason.
+    fn refuse_chained_assignment(&mut self, op: &str) {
+        let Some(next) = ["=", "+=", "-=", "*=", "/=", "%="]
+            .into_iter()
+            .find(|t| self.lexer.peek_token(t))
+        else {
+            return;
+        };
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "An assignment answers no value, so `{op}` cannot be followed by `{next}`: \
+             write each assignment as its own statement"
+        );
+        self.lexer.has_token(next);
+        let mut rest = Value::Null;
+        self.expression(&mut rest);
     }
 
     /// `@C188` — a whole write of a `&vector` parameter is held in a block named

@@ -67,6 +67,9 @@ pub enum Syn {
   SParallel { pub at: integer, pub items: vector<integer> },
   SLet { pub at: integer, pub fixed: boolean, pub name: text, pub amp: boolean, pub tfixed: boolean, pub tp: integer?, pub e: integer? },
   SAssign { pub at: integer, pub fixed: boolean, pub op: text, pub target: integer, pub e: integer? },
+  // An assignment followed by a second assignment operator (`x = y = 5`), read so the elaborator
+  // can say an assignment answers no value; `at` is the second operator.
+  SChained { pub at: integer, pub op: text, pub next: text, pub e: integer },
   SDestructure { pub at: integer, pub places: vector<integer>, pub e: integer? },
   SIf { pub at: integer, pub cond: integer, pub then: integer, pub other: integer? },
   // ── expressions ──
@@ -1415,13 +1418,21 @@ fn assignment(p: Syntax) -> integer? {
       add(p, SLet { at: at, fixed: c != null, name: name, amp: false, tfixed: true, tp: t, e: e }),
     [(c: const_mark)?, Ident { name }, Colon, t: ty, _a: assign_sign, e: expr] =>
       add(p, SLet { at: at, fixed: c != null, name: name, amp: false, tfixed: false, tp: t, e: e }),
-    [(c: const_mark)?, l: op_expr, (t: assign_tail)?] => {
+    [(c: const_mark)?, l: op_expr, (t: assign_tail)?, (ch: assign_tail)?] => {
       if t == null {
         return l;
       }
-      match p.nodes[t ?? 0] {
+      a = match p.nodes[t ?? 0] {
         SOpTail { op, r } => add(p, SAssign { at: at, fixed: c != null, op: op, target: l, e: r }),
         _ => l
+      };
+      if ch == null {
+        return a;
+      }
+      first = match p.nodes[t ?? 0] { SOpTail { op } => op, _ => "" };
+      match p.nodes[ch ?? 0] {
+        SOpTail { at: cat, op: next } => add(p, SChained { at: cat, op: first, next: next, e: a }),
+        _ => a
       }
     },
     _ => null
