@@ -268,7 +268,9 @@ pub fn is_keyed(ts: vector<ir::DbType>, tp: integer) -> boolean {
 }
 
 // `Cx::swap_safe`: may a `tp` collection's element tree move whole — no stored reference
-// (`target`) and no `DbRef` anywhere inside it?  A type met again on the walk answers yes.
+// (`target`) and no `DbRef` anywhere inside it?  A keyed collection, an array or a child record
+// keeps its pointers as record numbers inside the store, so it moves with it and only its element
+// tree is asked (`@FR-H-SwapKeyed`).  A type met again on the walk answers yes.
 pub fn swap_safe(ts: vector<ir::DbType>, tp: integer) -> boolean {
   seen: vector<integer> = [];
   swap_walk(ts, tp, seen)

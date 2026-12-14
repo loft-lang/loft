@@ -413,6 +413,10 @@ fn is_keyed_part(ts: vector<ir::DbType>, t: integer) -> boolean {
   }
 }
 
+// The refusal a paged loader gives when the bound store's root is not the collection kind it
+// needs, naming the fix by cause: a trie or a spatial has a loader of its own, another keyed kind
+// is read whole with `store_load` — the shape is what the author wrote, so no declaration change
+// helps (loft#802) — and anything else is the wrapper-struct shape, whose fix is the declaration.
 fn wrong_collection_reason(ts: vector<ir::DbType>, tp: integer, want: text) -> text {
   name = tp_name(ts, tp);
   if tp >= 0 && tp < len(ts) {
