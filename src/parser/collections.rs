@@ -5394,6 +5394,22 @@ use #count instead"
         *if_step = Value::Insert(ops);
     }
 
+    /// `@FR-B-Ref-Uniform` × `@FR-I-Done`: a `&vector` is walked exactly as the vector it links
+    /// — hoisted, and ended when the cursor reaches the length.  The ONE home for the three
+    /// walks that read a source (`for` statement, comprehension `parse_vector_for`, format
+    /// string `iter_for`): every vector decision after it asks `matches!(in_type,
+    /// Type::Vector)`, so an unpeeled link fell to the item-absent end test and a null ELEMENT
+    /// ended the walk — `[1, null, 3]` through a `&vector<integer?>` parameter walked one
+    /// element, on every backend, with no diagnostic.  Any other type is left as it is: a link
+    /// to a keyed collection or a text is walked by the arms that already peel it.
+    pub(crate) fn walk_link_as_vector(in_type: &mut Type) {
+        if let Type::RefVar(inner) = &*in_type
+            && matches!(inner.base(), Type::Vector(_, _))
+        {
+            *in_type = inner.base().clone();
+        }
+    }
+
     /// *"Has the loop run out?"* for a loop variable `for_var` of type `var_tp`: the question
     /// `x == null` asks, answered where every other spelling of it is — `null_test`, the ONE
     /// place that knows `τ`'s null.  A statement `for` and a format string's `for`
@@ -5582,16 +5598,7 @@ use #count instead"
             if let Value::Var(v) = *expr.unspan() {
                 self.vars.set_loop_cursor(v);
             }
-            // `@FR-B-Ref-Uniform` × `@FR-I-For`: a `&vector` is walked exactly as the vector it
-            // links — hoisted, and ended when the cursor reaches the length.  Every vector
-            // decision below asks `matches!(in_type, Type::Vector)`, so the unpeeled link fell
-            // to the item-absent end test, and a null ELEMENT ended the walk: `[1, null, 3]`
-            // through a `&vector<integer?>` parameter walked one element, on every backend.
-            if let Type::RefVar(inner) = &in_type
-                && matches!(inner.base(), Type::Vector(_, _))
-            {
-                in_type = inner.base().clone();
-            }
+            Self::walk_link_as_vector(&mut in_type);
             let place = Self::loop_element_place(&src_id, in_spelling.as_deref(), &in_type);
             self.vars.set_loop_element_place(place);
             let range_bounds = (self.last_range_from.take(), self.last_range_till.take());

@@ -7638,7 +7638,7 @@ use a separate collection or add after the loop"
         // structurally: a coroutine `yield`-driven iter does NOT carry a
         // `Value::Iter(_, _, Block(_), _)` shape — its `next` is the
         // resume-call.  Materialise only when the `next` is a Block (the
-        // slice / range / collection-iteration shape). 
+        // slice / range / collection-iteration shape).
         // `@FR-Slice-Value` — a slice reached through a block's TAIL (`b = { src[1..3] }`) is
         // the fresh vector the bare spelling binds.  The routes below recognise only a bare
         // `Value::Iter`, so the block's iterator reached the scopes pass outside the loop its
@@ -7672,7 +7672,7 @@ use a separate collection or add after the loop"
         // slice / range / collection-iter shape we can materialise into a
         // vector via the per-element record-allocator loop.  Coroutine
         // iters have a different `next` shape (resume-call) and don't
-        // match. 
+        // match.
         let materialisable_iter_shape = matches!(code,
             Value::Iter(_, _, n, _) if matches!(n.as_ref(), Value::Block(_)));
         // Recover the element type from either s_type or the iter's annotation.
