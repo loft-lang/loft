@@ -491,7 +491,7 @@ fn decide(cx: &SiteCx, v: u16, val: &Value) -> Result<(u32, u64), &'static str> 
         return Err(REBIND_SITE);
     }
     // A fn-ref another local of the frame may share (`g = f`, a closure record the frame
-    // built) is P5's (`(L-CapKeep)`): the move is taken only where `v` is the closure's one name.
+    // built) is P5's (`@FR-L-CapKeep`): the move is taken only where `v` is the closure's one name.
     if fn_ref && fnref_shared(function, v) {
         return Err("another name of the frame may hold the closure");
     }
@@ -606,7 +606,7 @@ fn handed_at(
 /// so the callee may free it or hand it up as the answer; the caller then lets `t` go and binds
 /// the answer as a store it owns, with no run-time test of whether the answer is `t`'s
 /// (`OpBindOrCopy`).  Declined: a type that owns a droppable, whose hook the callee's exit
-/// would run before the caller's later statements (`(H-Drop)`: at `t`'s block end); a view of
+/// would run before the caller's later statements (`@FR-H-Drop`: at `t`'s block end); a view of
 /// `t` held by another local; and the store-back's own refusals.
 fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &'static str> {
     let (data, caller, function) = (cx.data, cx.caller, cx.function);
@@ -1414,7 +1414,7 @@ fn answers_param_whole_in(
     // writes the parameter's slot (`writes_slot_here`, a lowering of the compiler's) stays
     // shared.
     // A call through a fn-ref counts as a write of every slot (a closure may write what it
-    // captured, `(L-CapWrite)`); a parameter no closure of the callee captured is not reached
+    // captured, `@FR-L-CapWrite`); a parameter no closure of the callee captured is not reached
     // that way.  Asked for a fn-ref parameter only, so a record's decision is unchanged.
     let uncaptured = fn_ref && !def.variables.is_captured(p);
     if def.code.any_node(&mut |n| {

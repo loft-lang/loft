@@ -8,7 +8,8 @@
 // the stores of the parameters in `mask`, or the COPY variant `<key>@cp<mask>` whose exits copy
 // those parameters into the return buffer.  A variant is taken only where no program can tell
 // (`@FR-O-Move`), and only where it costs less than what it displaces: `@FR-R-Rebind`'s site
-// and `@FR-R-LoopRecord`'s kept record stay shared (S5c).
+// and `@FR-R-LoopRecord`'s kept record stay shared (S5c).  Part of the scope and lifetime
+// tracker (@I60).
 //
 // Two things differ from the Rust because the image differs:
 //   - Rust names the statement the spent walk asks about by its address; here the candidate
@@ -561,7 +562,9 @@ fn owns_store(f: ir::Function, v: integer, fn_ref: boolean) -> boolean {
   !scope_fn::is_skip_free(f, v) && !scope_fn::is_captured(f, v) && !binds::rebind_keeps_displaced(f, v)
 }
 
-// port: variants.rs fn fnref_shared — can a name other than `v` hold the closure `v` holds?
+// port: variants.rs fn fnref_shared — can a name other than `v` hold the closure `v` holds?  A
+// closure another local of the frame may share is kept by the frame (@FR-L-CapKeep), so the
+// move is taken only where `v` is its one name.
 fn fnref_shared(f: ir::Function, v: integer) -> boolean {
   for u in 0..scope_fn::count(f) {
     if u != v && (scope_fn::fn_label(f, u).starts_with("___clos_") || (is_fn_ref(tp(f, u)) && contains(depend(tp(f, u)), v))) {
@@ -704,7 +707,7 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
   // port: variants.rs — a parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a callee
   // whose body still writes the parameter's slot (a lowering of the compiler's) stays shared.  A call through
   // a fn-ref writes every slot a closure captured, so a fn-ref parameter no closure captured is
-  // not reached that way.
+  // not reached that way (@FR-L-CapWrite).
   uncaptured = fn_ref && !scope_fn::is_captured(def.variables, p);
   body = body_of(b, g);
   if writes_slot_anywhere(b, body, p, false, uncaptured) {
@@ -807,6 +810,7 @@ fn decide_bound(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Func
   if contains(cx.kept, t) {
     return no("a record the loop may keep across its passes");
   }
+  // A droppable's hook runs at the local's block end (@FR-H-Drop), not at the callee's exit.
   if opt_vr_leaves::owns_droppable(b, scope_fn::base(tp(f, t))) {
     return no("the store owns a droppable: its hook runs at the local's end");
   }
@@ -1691,7 +1695,9 @@ fn call(d: integer, args: vector<ir::Node>) -> ir::Node {
   ir::NdCall { def_nr: d, args: args }
 }
 
-// `CopyOps::mint` — the statements that leave the buffer `w` naming a live record.
+// `CopyOps::mint` — the statements that leave the buffer `w` naming a live record.  A live
+// buffer the caller made arrives cleared (@FR-H-ClearRelease), as a literal written into it
+// expects, so the guarded mint reuses it.
 fn mint(co: CopyOps, w: integer, kt: integer) -> vector<ir::Node> {
   db = call(co.db, [ir::NdVar { n: w }, ir::NdInt { n: kt }]);
   if len(co.masked) == 0 {
@@ -1702,7 +1708,8 @@ fn mint(co: CopyOps, w: integer, kt: integer) -> vector<ir::Node> {
 }
 
 // `CopyOps::guard_null` — the copy of `leaf` into the buffer, behind a null test unless the
-// answer is dense.
+// answer is dense: a dense parameter may hold null (@FR-N-Store), and the copy of nothing
+// would be an empty record.
 fn guard_null(co: CopyOps, leaf: ir::Node, copy: ir::Node) -> ir::Node {
   if co.dense && len(co.masked) > 0 {
     return copy;
@@ -1806,7 +1813,8 @@ fn copy_joins(b: ir::Bundle, node: ir::Node, j: integer, params: vector<Param>, 
   ir_pass_tree::with_children(node, [for c in kids { copy_joins(b, c, j, params, w, co) }])
 }
 
-// A definition `g`'s twin under `name`: the same body, no `pub` API, no parent.
+// A definition `g`'s twin under `name`: the same body, no `pub` API, no parent.  A variant is a
+// twin (@FR-Fact-Twin) whose key — the source definition and the mask — is spelled into its name.
 fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[g]!];
