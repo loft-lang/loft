@@ -24,7 +24,7 @@ impl Parser {
 
     /// Resolve a NAME the source wrote, giving the enclosing generic header first refusal.
     ///
-    /// `formal/interfaces.md` `(G-Gen)` — a header `fn f<T: I>` *introduces* `T`, so inside
+    /// `@FR-G-Gen` — a header `fn f<T: I>` *introduces* `T`, so inside
     /// it the spelling names that header's variable and not whatever the flat namespace holds
     /// under the same letter.  Two headers may both write `T` while binding different
     /// placeholders, and the second's is minted under a name no source can spell, so this is
@@ -111,12 +111,12 @@ impl Parser {
     ///
     /// `arity` is the number of arguments the use site passes, INCLUDING the receiver, or
     /// `None` where the caller has no arity to offer (a field, a bare method name). It is not
-    /// decoration: `formal/interfaces.md` (G-Sat) satisfies a bound only when a function with
+    /// decoration: `@FR-G-Sat` satisfies a bound only when a function with
     /// the interface's SIGNATURE is visible, and a name alone is not a signature. `Numeric`
     /// declares `op - (self: Self) -> Self` — UNARY negation — and a binary `a - b` in a
     /// `<T: Numeric>` body desugars to the same `OpMin`, so a name-only test said the bound
     /// covered it. The call then bound one operand too many, dropped `b`, and computed `-a`
-    /// on both backends with no diagnostic (loft#1274).
+    /// on both backends with no diagnostic.
     pub(crate) fn has_bound_for_method(
         &self,
         method: &str,
@@ -214,7 +214,7 @@ impl Parser {
     /// and nothing re-applied it once `T` was concrete — so the copied body returns
     /// a DbRef (the template compiled `T` as a `Reference` dummy) while the declared
     /// return stayed `Tuple`, and the caller read the DbRef inline as garbage
-    /// (interp) / mismatched the Rust tuple ABI (native E0308).  Both the first-pass
+    /// (interp) / mismatched the native tuple ABI.  Both the first-pass
     /// prediction and the second-pass instantiation route through HERE so the
     /// receiving variable's type agrees across passes.  Wide (>8 B) or
     /// lifetime-bearing tuples are rewritten; an 8-byte pure-value tuple and
@@ -538,8 +538,7 @@ impl Parser {
         // `boxed_tuple_return` boxes a concrete declaration, and
         // `promote_monomorph_tuple_return` rewrites the body's tuple tails to match.  Left
         // bare, the instance handed up a stack tuple whose heap member was the ARGUMENT's own
-        // store, on both backends (QUALITY-history.md B7t; loft#1365's collection half,
-        // `formal/tuples.md` D-tup-9).
+        // store, on both backends (`@FR-F-Ret`).
         if !from_type_var {
             if !elems.iter().any(crate::data::has_lifetime_concern) {
                 return returned;
@@ -839,7 +838,7 @@ impl Parser {
         if type_nr == u32::MAX {
             format!("n_{name}")
         } else {
-            // @PLN25 E2 — this mangled name becomes a Rust function identifier in
+            // This mangled name becomes a Rust function identifier in
             // native codegen.  A concrete element type whose NAME carries angle
             // brackets / commas (synthetic wrappers — `__nullable<Row>`,
             // `__tuple<…>`) would emit `fn t_15__nullable<Row>_count(…)`, which
@@ -849,7 +848,7 @@ impl Parser {
             // `find_method_receivers` parse back stays correct.  Plain names
             // (user structs, `vector`) contain none of these and are unchanged.
             //
-            // loft#1024 — key on the CONCRETE type's own name for a collection.  A
+            // Key on the CONCRETE type's own name for a collection (`@FR-G-Mono`).  A
             // collection's type DEF is the bare `vector` / `hash` / … , which erases the
             // element: `T = vector<integer>` and `T = vector<text>` both mangled to
             // `t_6vector_idl`, and that name is the spelling of a METHOD ON `vector`.  So
@@ -859,7 +858,7 @@ impl Parser {
             // and never reached generic resolution.  Order-dependent, and the message
             // named the innocent second call site.
             //
-            // loft#1383 — an INTEGER keys on its own name for the same reason a collection
+            // An INTEGER keys on its own name for the same reason a collection
             // does: its type DEF erases the WIDTH.  Every `Integer(_)` resolves to the one
             // `integer` def, so `T = u8` and `T = u16` both mangled to `t_7integer_id` and
             // the second call was checked against the FIRST instantiation — narrow first
@@ -873,7 +872,7 @@ impl Parser {
             // Non-collection, non-integer concretes are unchanged: a struct's, a float's and
             // a text's type-def name IS their own name.
             //
-            // loft#1418 — the RANGE is not the whole of an integer's identity either, and
+            // The RANGE is not the whole of an integer's identity either, and
             // `IntegerSpec`'s own doc says so: *"Test `forced_size` to tell an alias from a
             // template; the range alone cannot."*  `i32`'s range IS the signed-32
             // template's, so `Type::name` spells both `integer` and the two collided where
@@ -884,7 +883,7 @@ impl Parser {
             let base = if Self::is_collection_type(concrete.base()) {
                 concrete.name(&self.data) // schema-key — the method-name IDENTITY `t_<LEN><Type>_`; @FR-G-Mono wants the range in it
             } else if let Type::Integer(spec) = concrete.base() {
-                // schema-key — same identity; loft#1418's forced WIDTH is part of which
+                // schema-key — same identity; the forced WIDTH is part of which
                 // instantiation this is, so the suffix stays and the two cannot collide.
                 let named = concrete.name(&self.data); // schema-key — the method-name identity, as above
                 match spec.forced_size {
@@ -1199,7 +1198,7 @@ impl Parser {
         // type variable and drops the deps it carried, and those deps are what say *this
         // result borrows argument N*: without them a `fn g<T>(x: T) -> T { x }` instance
         // reads as a fresh owner, the caller binds the raw argument store, and mutating
-        // the result mutated the argument on both backends (QUALITY-history.md B7t) — where the
+        // the result mutated the argument on both backends — where the
         // concrete twin, whose `-> Ctr["x"]` says so, is copied by the caller.  Attribute
         // indices are frame-independent and the instance copies the template's parameters
         // in order, so re-attaching is exact; `expand_deferred_par` does the same for a
@@ -1224,7 +1223,7 @@ impl Parser {
         }
         // Register the new definition.
         let d_nr = self.data.add_def(&mangled, &tmpl_pos, DefType::Function);
-        // @PLN204 — the body is the template's: 64-bit when the template's file is.
+        // The body is the template's: 64-bit when the template's file is.
         if !self.data.width32_source(self.data.def(g_nr).source) {
             self.data.mark_wide_instance(d_nr);
         }
@@ -1492,7 +1491,7 @@ impl Parser {
     }
 
     /// `@FR-G-Mono`, `@FR-B-Copy` — a generic lambda's instance hands its caller a store of the
-    /// caller's own, as its concrete twin does (loft#2883).
+    /// caller's own, as its concrete twin does.
     ///
     /// The twin delivers a record or vector answer through its return buffer, copying a view
     /// (a capture, a parameter, an element of either, or a local bound from one) and placing a
@@ -1777,7 +1776,7 @@ impl Parser {
         });
     }
 
-    /// `(G-Sat-Print)`, `@FR-G-Sat-Print` — lower each marked `.to_text()` / `as text` call on a
+    /// `@FR-G-Sat-Print` — lower each marked `.to_text()` / `as text` call on a
     /// `<T: Printable>` bound whose concrete type has no 1-argument `operator to_text` (a struct,
     /// enum, vector, or 2-parameter `operator to_text(self, spec: text)`) through `append_data`
     /// with the default empty spec, matching concrete `"{x}"`.
@@ -1845,7 +1844,7 @@ impl Parser {
             // `@PLN99` × `@FR-G-Mono` — when the concrete struct defines its own `operator
             // to_text(self, spec: text)`, a single-letter spec like `:j` that the template parsed
             // into `state.radix` belongs in `state.spec`, matching concrete `"{c:j}"`.
-            // `@C177`, `(F-Mode)` — except the JSON radix: `:j` is the DATA form, which never
+            // `@C177`, `@FR-F-Mode` — except the JSON radix: `:j` is the DATA form, which never
             // reaches the override, in an instance as in concrete code.
             if spec.is_empty()
                 && eff_radix != 10
@@ -2054,7 +2053,7 @@ impl Parser {
     }
 
     /// `@FR-G-Mono` — size each pending `sizeof` of a fresh monomorph at the type its holder is
-    /// bound to, with the lowering a concrete `sizeof` gets (loft#2054).
+    /// bound to, with the lowering a concrete `sizeof` gets.
     pub(super) fn resolve_pending_sizeof(&mut self, code: &mut Value, bindings: &[(u32, Type)]) {
         if let Value::Call(_, args) = code.unspan()
             && args.len() == 2
@@ -2450,19 +2449,19 @@ impl Parser {
             self.promote_monomorph_vector_return(d_nr, g_nr, tmpl_vars, &holders);
             self.bind_monomorph_join_return(d_nr);
         }
-        // loft#845 — a `"{v}"` on a `vector<T>` was emitted against the row the TEMPLATE
+        // `@FR-G-Mono`'s schema rows: a `"{v}"` on a `vector<T>` was emitted against the row the TEMPLATE
         // could see, which is a vector over the type variable's own storage.  Substitution
         // replaces the type and leaves that row behind, so the dump walked a
         // `vector<integer>` through the wrong schema and printed `{}`.
         self.retarget_parametric_coroutine_next(d_nr);
         self.retarget_parametric_vector_format(d_nr);
-        // loft#1070 — and any TYPE ROW the template baked as a constant.  Substitution
+        // And any TYPE ROW the template baked as a constant.  Substitution
         // rewrites types, never the `const u16` schema id an op already carries, so a site
         // that was lowered while the element was still `T` kept pointing at
         // `__typevar_T`'s row.
-        // loft#1365 — and drop the tuple-member copy this instantiation does not need,
-        // BEFORE the rows are retargeted: a scalar binding contributes no row mapping, so
-        // the copy left standing would keep the type variable's own row.
+        // And drop the tuple-member copy this instantiation does not need (its concrete twin
+        // has none), BEFORE the rows are retargeted: a scalar binding contributes no row
+        // mapping, so the copy left standing would keep the type variable's own row.
         self.collapse_parametric_tuple_member_copies(d_nr);
         self.retarget_parametric_type_rows(d_nr, bindings, tmpl_vars);
         // loft#1040 — and lower any `par` clause the template could not: it needs the

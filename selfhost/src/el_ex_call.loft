@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the second pass's generic instances, calls
+// and operators.
 //
 // Expression elaboration, part: generic instances, calls and operators (calls.rs,
 // operators.rs, compare.rs).  A format string's holes, specs and appends are `el_ex_format`.
@@ -140,7 +142,10 @@ pub fn fill_all(e: el::El, d: integer, g: integer, hs: vector<integer>, bounds: 
 // scalar or a text (@FR-G-Mono): the instance `i_<LEN><T>_<template>` the second pass makes,
 // its parameters and result the template's with the variable replaced; its body is filled by
 // `fill_instance`, at once or — for a template declared below the call — after the pass.
-// -1, refused by name, for a binding or a signature shape this port does not carry.
+// -1, refused by name, for a binding or a signature shape this port does not carry.  The binding
+// is a LIST of holders: the variables, then each associated type the bounds declare
+// (@PLN125 A2c), and the open instances it closes (`Box<T>` ↦ `Box<integer>`) are minted before
+// the signature is substituted (@PLN165 D5).
 pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if el_trace::on() {
     el_trace::route(e, "try_generic_instantiation");
@@ -226,7 +231,8 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
 
 // The instance `nm` of template `g` at binding `b`, declared with the template's parameters and
 // result, each variable replaced by what `b` binds it to (`instantiate_template`'s `add_def`
-// and its signature); its body is not filled here.
+// and its signature); its body is not filled here.  The result keeps the template's return deps
+// (`@FR-F-Ret`): the substitution drops them, and they say which argument the answer borrows.
 fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text) -> integer {
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
   tbinds: vector<el_types::TypeBinding> = [for hv0 in b.vars { el_types::TypeBinding { holder: hv0, bound: b.types[hv0#index] ?? ir::TyVoid } }];
@@ -279,7 +285,8 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
 }
 
 // `rebuild_stale_monomorphs`, after the second pass: each instance made before its template's
-// second-pass body was read is filled from that body.
+// second-pass body was read — a template declared below its caller — is filled from that body
+// (loft#1023).
 // Template `g`'s second-pass body is read: this run read it, or it came with the standard
 // library's image (the warm start's templates carry their bodies).
 pub fn has_body(e: el::El, g: integer) -> boolean {
@@ -390,7 +397,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   for v in tmpl.variables.variables {
     t = v.type_def[0] ?? ir::TyVoid;
     // A vector backing's wrapper over the variable (`main_vector<T>`) is re-derived per
-    // instance (`instance_vector_wrapper`).
+    // instance (`instance_vector_wrapper`, loft#2156): it names the variable only through its
+    // field.
     wrapper = match el_types::base(t) { TyReference { n } => el::def(e, n).name.starts_with("main_vector<") && type_mentions(el::def(e, n).attributes[0]!.typedef[0] ?? ir::TyVoid, h), _ => false };
     // A parameter of function type (`f: fn(T) -> T`) is substituted as any other; a local of one
     // is not carried.
@@ -546,7 +554,10 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     f = el_vars::stored(cbv);
   }
   // `rewrite_generic_type_defaults`: a null check and a default of the variable take the bound
-  // type's (`coalesce_not_null`, `monomorph_default`).
+  // type's (`coalesce_not_null`, `monomorph_default`) — every `x?` whose default the template
+  // could not decide (loft#1016).  A work text the lowering mints is set empty at the body's
+  // head, not in the argument block it appears in, where the scope pass would free it before
+  // the callee fills it (loft#1175).
   d_ret0 = el::def(e, d).returned[0] ?? ir::TyVoid;
   if (d_ret0 is TyOptional) && el_ex_tuple::every_result_is_a_tuple_read(e, code, true) {
     code = el_ex_tuple::keep_returned_tuple_reads(e, code, d_ret0);
@@ -813,6 +824,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   e.b.data.definitions[d].code = [code];
   el_par::expand_deferred_par(e, d, h, bound);
+  // The return deps again, now that the nested calls name their instances: a tail forwarding
+  // a nested generic's borrow read the template's dep-free result before (loft#1934).
   if !join_bind {
     derive_monomorph_deps(e, d, g);
   }
@@ -820,6 +833,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     if !join_bind {
       el_ex_base::copy_param_returns_of_fresh_instance(e, d);
     }
+    // Only where nothing was promoted yet: a second hidden buffer would move the ABI (loft#1357).
     if text_work_buffers(el::def(e, d)) == 0 {
       promote_monomorph_text_return(e, d);
     }
@@ -867,6 +881,11 @@ fn radix_letter(r: integer) -> text {
   if r == -1 { "j" } else if r == 1 { "e" } else if r == 2 { "b" } else if r == 8 { "o" } else if r == 16 { "x" } else { "X" }
 }
 
+// `resolve_pending_formats`: each format the template deferred over the variable, lowered at
+// the bound type.  A marked `.to_text()` on a `Printable` bound appends the value with the
+// default spec, as a concrete `"{x}"` does (`@FR-G-Sat-Print`); a radix spec on a struct with
+// its own `operator to_text(self, spec)` becomes that spec (@PLN99), except the JSON radix,
+// the data form that never reaches the override (@C177, `@FR-F-Mode`).
 fn resolve_pending_formats(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: resolve_pending_formats(e, vars, inner, h, bound) },
@@ -1794,7 +1813,7 @@ pub fn retarget_rows(e: el::El, n: ir::Node, stale: integer, fresh: integer) -> 
 
 // port: control.rs promote_monomorph_text_return
 // A text instance's answer delivered through a hidden `&text` buffer, decided per instance once
-// its types are known (a template takes none of `block_result`'s promotion).  A tail this frame
+// its types are known (a template takes none of `block_result`'s promotion; @PLN85 category A).  A tail this frame
 // owns or forwards — `tret_bind_ok`, a built local, a forwarded argument's borrow — or an early
 // `return` that orphans (`early_text_return_orphans`) is bound to a fresh `___tret_N`; else a
 // text `if` / `match` tail writes each arm into a fresh `___acc_N` (`monomorph_if_acc_ok`).
@@ -2716,7 +2735,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       return el_ex_link::wrap_predicted_place_call(e, vars, d, ir::NdNull, p ?? ir::TyUnknown { n: 0 });
     }
     // A tuple argument that binds a variable has its `__tuple<…>` record made here, where the
-    // call's statement ends (`ensure_tuple_defs`): the instance is named and laid out by it.
+    // call's statement ends (`ensure_tuple_defs`, loft#943): the instance is named and laid out
+    // by it.
     if vars.call_tok >= 0 {
       for ty in types {
         match el_types::base(ty) {
