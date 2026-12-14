@@ -4,6 +4,7 @@
 //
 // Destination-text native classification and opcode byte-width helpers for `loft_bgen`
 // (@PLN91, @PLN242 L3), mirroring `src/text_calls.rs::is_text_dest_native` and `emit_op`.
+// Part of the bytecode code generator (`@I65`).
 
 pub fn text_dest_native(name: text) -> boolean {
   name == "t_4text_replace" || name == "t_4text_to_lowercase" || name == "t_4text_to_uppercase"

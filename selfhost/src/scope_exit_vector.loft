@@ -8,6 +8,7 @@
 // (`OpMoveVector`) and each free of the wrapper `OpFreeRecordIn`.  The admission walks the body
 // recording each site by its path, as Rust's does, and applies the plans by those paths.  Run
 // by `check` on the settled body after `insert_evacuations`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -65,6 +66,8 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
   }
   plans: vector<Plan> = [];
   for c in cands {
+    // `@FR-H-RefHome`: a stored reference names a record of this store, and its copy-out before the
+    // free tells the store apart by number, so it must stay the local's own.
     if scope_fn::is_ref_home(f, c.vdb) || scope_fn::is_ref_home(f, c.v) {
       continue;
     }
@@ -145,8 +148,10 @@ fn is_var(n: ir::Node, w: integer) -> boolean {
   }
 }
 
-// port: exit_vector.rs fn find_mints — the `OpDatabase(__vdb_N, wtp)` that a `v =
-// OpGetField(__vdb_N, 0, …)` follows, with its path; one inside a loop declines.
+// port: exit_vector.rs fn find_mints — the `OpDatabase(__vdb_N, wtp)` that a
+// `v = OpGetField(__vdb_N, 0, …)` follows, with its path; one inside a loop declines: a
+// per-iteration local claimed in the return buffer's store would free the caller's buffer at its
+// re-bind (loft#1846).
 fn find_mints(b: ir::Bundle, f: ir::Function, node: ir::Node, ops: Ops, in_loop0: boolean, path: vector<integer>, out: vector<Cand>) {
   in_loop = in_loop0 || node is NdLoop;
   stmts: vector<ir::Node> = [];
@@ -522,7 +527,7 @@ fn call(cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
   true
 }
 
-// port: exit_vector.rs fn placed_in — the place buffers claimed in the local's store.
+// port: exit_vector.rs fn placed_in — the place buffers `@FR-R-Place` claimed in the local's store.
 fn placed_in(n: ir::Node, v: integer, ops: Ops, p: Plan) {
   u = scope_fn::unspan(n);
   match u {

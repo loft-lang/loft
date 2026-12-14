@@ -8,6 +8,8 @@
 // Every function that gets bytecode is written in definition order into one stream; a call
 // carries its callee's absolute position, so the functions are written twice — once to learn
 // each one's length, once with every start known.
+// Its `par` workers' facts are the parallel runtime's (`@I72`), its generators' the coroutine
+// runtime's (`@I84`).
 use ir;
 use own;
 use binds;
@@ -568,6 +570,9 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
       }
     }
     // `owned_store_local_slots`: the stores an abandoned suspended frame frees.
+    // An argument is the caller's, except a generator handle, which the frame holds (`@FR-G-Hold`,
+    // loft#1708); a local a closure record adopted is the record's to release (`@FR-L-CapOwn`,
+    // loft#1676).
     iterator = bgen::base(t) is TyIterator;
     if v.argument && !iterator {
       continue;
@@ -955,6 +960,8 @@ fn fallback_tuple_offsets(elems: vector<ir::TypeT>) -> vector<integer> {
   offs
 }
 
+// The `__tuple<…>` record's own finished positions (`@FR-L-Tuple`): the row is storage, so its
+// offsets are the storage view (`@PLN114`).
 fn stored_tuple_offsets_of(b: ir::Bundle, elems: vector<ir::TypeT>) -> vector<integer> {
   for d in b.data.definitions {
     if !d.name.starts_with("__tuple<") || len(d.attributes) != len(elems) || d.known_type < 0 || d.known_type >= len(b.types) {
@@ -988,6 +995,8 @@ fn stored_tuple_offsets_of(b: ir::Bundle, elems: vector<ir::TypeT>) -> vector<in
   fallback_tuple_offsets(elems)
 }
 
+// A worker taking `τ?` reads its argument as one taking `τ`: a nullable value has its plain form's
+// bytes (`@FR-L-Null`), so the class is the base type's.
 fn worker_input_code(def: ir::Definition) -> integer {
   if len(def.attributes) == 0 {
     return 0;

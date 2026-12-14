@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/host_result.rs`'s admission transcribed: `@FR-R-HostStore`'s RESULT clause, a
-// recursion that answers the results of its own calls builds them all in one store.  The
-// rewrite itself (the split local, `place`, `adopt_and_release`, the frame laid out again) is
-// not transcribed: `check` asks `admits` of every settled function after `host_store` and
+// @PLN91 — `src/host_result.rs`'s admission transcribed: `@FR-R-HostStore`'s RESULT clause
+// (`@PLN219`), a recursion that answers the results of its own calls builds them all in one
+// store.  The rewrite itself (the split local, `place`, `adopt_and_release`, the frame laid out
+// again) is not transcribed: `check` asks `admits` of every settled function after `host_store` and
 // refuses the function where it answers yes.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -412,6 +413,7 @@ fn admit_shape(b: ir::Bundle, d_nr: integer, ops: Ops) -> Shape? {
   if ba == null {
     return null;
   }
+  // A `-> τ?` delivers through its own synthetic enum: not admitted (`@FR-N-Shape`).
   td = match d.returned[0] ?? ir::TyVoid {
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
     TyReference { n } => n,

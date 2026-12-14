@@ -1,2 +1,4 @@
-uncarried	5
+uncarried	0
 port	selfhost/src/scope_host_result.loft
+registered	@PLN239	The port refuses an admitted function (`check` asks `admits` and refuses where it answers yes): the rewrite is not transcribed.
+registered	@PLN236	The port refuses an admitted function (`check` asks `admits` and refuses where it answers yes): the rewrite is not transcribed.

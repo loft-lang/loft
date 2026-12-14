@@ -4,8 +4,7 @@
 
 //! Which native calls hand back their `text` through a destination the caller supplies
 //! rather than a buffer they allocate: a fact about a definition's native ABI that the parser,
-//! the bytecode emitter and the native generator all ask, so it sits in the core layer
-//! (@PLN191).
+//! the bytecode emitter and the native generator all ask, so it sits in the core layer.
 use crate::data::Type;
 
 /// Is `def` one of the standard library's destination-passing text natives?  The NAME alone
@@ -29,7 +28,7 @@ pub(crate) fn is_text_dest_native(name: &str) -> bool {
         "t_4text_replace"
             | "t_4text_to_lowercase"
             | "t_4text_to_uppercase"
-            // @PLN10 — text producers with `_dest` variants (registered in
+            // Text producers with `_dest` variants (registered in
             // `native.rs FUNCTIONS`).  `as_text` is INCLUDED (Phase 2): text-null
             // is content-based ("\0"), so a dest record carries it — the premise
             // that "a dest can't represent null" was probe-falsified on both
@@ -52,20 +51,20 @@ pub(crate) fn is_text_dest_native(name: &str) -> bool {
             | "t_9JsonValue_kind"
             | "t_9JsonValue_to_json"
             | "t_9JsonValue_to_json_pretty"
-            // @PLN10 Phase 1 — always-non-null `#rust`-template producers.
+            // Always-non-null `#rust`-template producers.
             | "n_ymd_days_ago"
             | "n_store_memory"
             // Always-non-null: "" IS the healthy answer.
             | "n_store_lazy_error"
-            // @PLN10 Phase 1 batch 2 — always-non-null runtime producers.
+            // Always-non-null runtime producers.
             | "n_struct_to_json"
             | "n_struct_to_json_pretty"
-            // @PLN10 Phase 1 — par-text buffer reader (interp; native is owned
+            // Par-text buffer reader (interp; native is owned
             // String already, native par-text loops are blocked by #273).
             | "n_parallel_buf_get_text"
-            // @PLN10 Phase 2 — as_text (null carried as the "\0" sentinel content).
+            // As_text (null carried as the "\0" sentinel content).
             | "t_9JsonValue_as_text"
-            // @PLN10 Phase 2 — env_variable (non-null; os_variable owns its String).
+            // Env_variable (non-null; os_variable owns its String).
             | "n_env_variable"
             // host_input — non-null program-input reader (stdin / --html host).
             | "n_host_input"
@@ -75,7 +74,7 @@ pub(crate) fn is_text_dest_native(name: &str) -> bool {
     )
 }
 
-/// @PLN10 N2b — a **cdylib FFI** text call: an EXTERNAL `#native "symbol"`
+/// A **cdylib FFI** text call: an EXTERNAL `#native "symbol"`
 /// function returning text.  Built-in text natives are `#pure` / `#rust` (empty
 /// `def.native`); only loaded cdylib functions carry a non-empty native symbol,
 /// so this is disjoint from `is_text_dest_native` (no `default/` decl uses

@@ -312,7 +312,7 @@ fn is_length(ops: Ops, cn: Counter, d: ir::Node) -> boolean {
 }
 
 // An index inside `v` for every turn: a counter, or a counter wrapped at the length
-// (`loop_shape::wrapped_counter`).
+// (`loop_shape::wrapped_counter`), whose value is in `[0, n)` so `@FR-R-InRange` drops its `??`.
 fn in_range(b: ir::Bundle, ops: Ops, cn: Counter, at: ir::Node) -> boolean {
   u = scope_fn::unspan(at);
   match u {

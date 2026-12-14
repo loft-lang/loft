@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/place_result.rs` transcribed: `@FR-R-Place` and `@FR-R-MoveLast`, a call result
-// BUILT WHERE IT WILL LIVE.  A plain local bound once from a loft-defined callee that writes a
-// fresh literal into its hidden return buffer on every exit, read only as a native receiver and
-// stored once into a field of an element appended to a parameter's collection: the buffer's null
-// init becomes `OpPlaceRecord(host, tp)`, the field's copy `OpMoveRecord`, and each exit's free
-// pair one `OpFreeRecordIn` where the record is still held and nothing where it was stored.  The
-// loop clause (a decoder's shape: the bind at the top of a loop turn behind the lazy mint) places
-// the mint in the host's store and turns the store into the shallow `OpMoveField`.  Run by `check`
-// on the settled body after `insert_evacuations` and before `exit_vector`, as Rust's is.  Every
+// @PLN91 — `src/place_result.rs` transcribed (`@PLN164` B2): `@FR-R-Place` and `@FR-R-MoveLast`, a
+// call result BUILT WHERE IT WILL LIVE.  A plain local bound once from a loft-defined callee that
+// writes a fresh literal into its hidden return buffer on every exit, read only as a native
+// receiver and stored once into a field of an element appended to a parameter's collection: the
+// buffer's null init becomes `OpPlaceRecord(host, tp)`, the field's copy `OpMoveRecord`, and each
+// exit's free pair one `OpFreeRecordIn` where the record is still held and nothing where it was
+// stored.  The loop clause (a decoder's shape: the bind at the top of a loop turn behind the lazy
+// mint) places the mint in the host's store and turns the store into the shallow
+// `OpMoveField`.  Run by `check` on the settled body after `insert_evacuations` and before
+// `exit_vector`, as Rust's is.  Every
 // site is recorded by its path through the body (the child index taken at each step down, spans
 // transparent), the one enumeration the admission and the rewrite share.
 //
@@ -17,6 +18,7 @@
 // `callee_keeps_an_offered_record` (the parser's stored-reference placement) are asked outside
 // this pass.  A callee whose exits are read here and which this pass refused is refused by name:
 // Rust reads its settled body, the image holds its parser body.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -1250,7 +1252,8 @@ fn arm_step(node: ir::Node) -> integer {
 }
 
 // port: place_result.rs fn lazy_mint_path — the path of the `OpDatabase` in the lazy mint right
-// before the bind; null where there is none.
+// before the bind (the frame's lazy work-ref, `@FR-O-LazyBuffer` with `@FR-H-ClearRelease`); null
+// where there is none.
 fn lazy_mint_path(body: vector<ir::Node>, bind_path: vector<integer>, idx: integer, buf: integer, tp: integer, ops: Ops) -> vector<integer>? {
   if idx == 0 {
     return null;
@@ -1881,7 +1884,8 @@ fn loop_edited(n: ir::Node, how: integer, p: LoopPlan, ops: Ops) -> ir::Node {
     }
   }
   // A local host's store is released at the exit that already stands there; a parameter host's
-  // store is the caller's, so the block is released on its own (`@FR-R-Place`).
+  // store is the caller's, so the block is released on its own (`@FR-R-Place`).  A local host that
+  // `@FR-R-ExitVector` later moves into the return buffer is released there.
   if p.host_outlives {
     return ir::NdCall { def_nr: ops.free_in, args: [ir::NdVar { n: p.buf }, ir::NdInt { n: p.tp }] };
   }

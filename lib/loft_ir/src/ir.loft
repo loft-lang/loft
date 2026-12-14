@@ -24,6 +24,8 @@
 //   Vec<(String,bool)>   -> vector<SortKey>
 //   Vec<String>          -> vector<text>   (modelled as vector<NameRef>)
 //   Option<T>            -> a sentinel field + the value (loft has no Option)
+//
+// The C libraries a package declares (`ImageCLib`) are read by the extension loader (`@I74`).
 
 // ---- small leaf structs -----------------------------------------------------
 

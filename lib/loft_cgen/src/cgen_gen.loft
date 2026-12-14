@@ -8,6 +8,7 @@
 // The body is written as any other; a `yield` and a `return` are the only statements that read
 // differently.  The runtime half is the generator table in `loft_rt.h`.
 // Part of the native C generator (`@I68`).
+// Part of the coroutine runtime (`@I84`).
 
 use ir;
 use lower;
@@ -736,7 +737,9 @@ fn owns_store(f: ir::Function, v: integer) -> boolean {
 }
 
 // `distinct_free_pairs` (`src/gen_facts.rs:133` `stopped_frame_release`): `(a, w)` pairs of
-// abandoned frame store fields from `Set(a, val)` and `OpFreeRefIfDistinct(a, w)`.
+// abandoned frame store fields from `Set(a, val)` and `OpFreeRefIfDistinct(a, w)`.  Read from the
+// binds, not the guards alone: `opt::buffer_guards` removes the guard where `a` is the buffer
+// (`@PLN239` P4 S1).
 fn distinct_free_pairs(x: Cx, w: W, stores: vector<text>) -> vector<text> {
   out: vector<text> = [];
   code = x.b.data.definitions[w.index]!.code[0]!;

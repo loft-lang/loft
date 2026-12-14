@@ -45,6 +45,9 @@ fn library_text_lib(g: bgen::Gen, op: integer) -> integer {
   if def.native != "" && text { native_nr(g, def.native) } else { -1 }
 }
 
+// The name is not the native: a library may define a free function under a standard-library name
+// (`@C97`), so the definition decides — the standard library's own, or a declared `#native`
+// (loft#2318).
 fn dest_text_lib(g: bgen::Gen, op: integer) -> integer {
   def = bgen::def_of(g, op);
   file = def.position.file;
