@@ -1215,7 +1215,9 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
       }
       // A member of a tuple that is itself a tuple's member (`n.0.1`), or a loft function's answer
       // (`pair().1`): the tuple held in a work ref first (`tuple_tmp`).
-      tcall_subj = match el_ir::unspan(x.code) { NdCall { def_nr: tcd } => !starts_with(el::def(e, tcd).name, "Op"), _ => false };
+      // (A generic's call is, on the first pass, its predicted type over no code, `pair(40).0`,
+      // loft#1365: Rust's temporary-tuple arm takes the work ref there too.)
+      tcall_subj = match el_ir::unspan(x.code) { NdCall { def_nr: tcd } => !starts_with(el::def(e, tcd).name, "Op"), NdNull => e.first_pass, _ => false };
       if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyVector) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, mt) >= 0)) {
         tw = el_vars::work_ref(vars, x.tp);
         if !e.first_pass {

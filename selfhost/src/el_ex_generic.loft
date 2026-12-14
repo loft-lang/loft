@@ -593,7 +593,9 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_copy" || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }
-      if !bare_over(bl.result[0] ?? ir::TyVoid, h) {
+      // (A tuple over the variable — the body a `-> (T, integer)` builds, loft#1365 — is
+      // substituted with the block's result, `substitute_code`.)
+      if !bare_over(bl.result[0] ?? ir::TyVoid, h, tuples: true) {
         return "a block over the variable";
       }
     },

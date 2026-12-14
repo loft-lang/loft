@@ -2832,8 +2832,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           }
         }
       }
-    } else {
+    } else if !mentions_type_var(e, t!) {
       rt = boxed_tuple_return(e, t!);
+    } else {
+      // `generic_return_promotable` (@PLN85, loft#1365): a template whose result's SHAPE depends
+      // on its variable (`-> (T, integer)`) defers the boxing to each instance, whose own tuple
+      // `tuple_return_rewrite` decides (`signature_instance`).
+      rt = t!;
     }
   }
   // `@FR-Op-Def` — checked where it is written, once the result type is read.

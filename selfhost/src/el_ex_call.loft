@@ -204,7 +204,9 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
         why = "a generic parameter over the type variable in another shape";
       }
     }
-    if !bare_over(tmpl.returned[0] ?? ir::TyVoid, hv) && why == "" {
+    // (A tuple result over the variable, `-> (T, integer)`, is the instance's own tuple: its
+    // shape is decided per instance, `tuple_return_rewrite` in `signature_instance`, loft#1365.)
+    if !bare_over(tmpl.returned[0] ?? ir::TyVoid, hv, tuples: true) && why == "" {
       why = "a generic result over the type variable in another shape";
     }
   }
@@ -512,6 +514,11 @@ fn fn_result_boxes(e: el::El, t: ir::TypeT) -> boolean {
 // Does template `tmpl` take a callback whose result is a tuple over `h` (`f: fn(T) -> (T, text)`)?
 // Its body's locals then hold that tuple (a destructure's stash), carried as the callback is.
 fn has_fn_tuple_param(tmpl: ir::Definition, h: integer) -> boolean {
+  // (…or a result, `-> (T, integer)`: the tuple the body builds for it is substituted with it.)
+  rt = el_types::base(tmpl.returned[0] ?? ir::TyVoid);
+  if rt is TyTuple && type_mentions(rt, h) {
+    return true;
+  }
   for a in tmpl.attributes {
     match el_types::base(a.typedef[0] ?? ir::TyVoid) {
       TyFunction { result } => {
