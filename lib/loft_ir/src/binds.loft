@@ -306,7 +306,7 @@ pub fn out_of_line_def(b: ir::Bundle, t: ir::TypeT) -> integer? {
 pub fn link_targets(f: ir::Function, v: integer) -> vector<integer> {
   out: vector<integer> = [];
   todo: vector<integer> = [v];
-  #ends "inherited"
+  #ends "a variable is pushed onto todo only when it first joins out (own::has), so each enters once and a round pops one"
   while len(todo) > 0 {
     x = todo[len(todo) - 1]!;
     todo.remove(len(todo) - 1);
@@ -934,7 +934,7 @@ pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
 pub fn projection_of_constant(b: ir::Bundle, value: ir::Node) -> boolean {
   cur = unspan_node(value);
   projected = false;
-  #ends "inherited"
+  #ends "each round steps cur into a projection's first argument; the IR is a finite tree, and a constant or non-projection returns"
   while true {
     if call_args(b, cur, "OpConstRef") != null {
       return projected;
@@ -954,7 +954,6 @@ pub fn projection_of_constant(b: ir::Bundle, value: ir::Node) -> boolean {
 
 fn slot_read_var(b: ir::Bundle, v: integer, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> integer? {
   at = len(slot_vars) - 1;
-  #ends "inherited"
   while at >= 0 {
     if slot_vars[at]! == v {
       return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);
@@ -977,7 +976,6 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
     NdSpan { pos: _, inner } => projection_container_walk(b, inner, slot_vars, slot_reads),
     NdVar { n: sv } => {
       at = len(slot_vars) - 1;
-      #ends "inherited"
       while at >= 0 {
         if slot_vars[at]! == sv {
           return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);
@@ -1324,7 +1322,7 @@ fn choice_leaves(b: ir::Bundle, n: ir::Node, out: vector<ir::Node>) {
       }
       at = len(ops) - 1;
       if bl.name == "ncc" && !ncc_choice_join_off() {
-        #ends "inherited"
+        #decreases at
         while at >= 0 && is_free_call(b, ops[at]!) {
           at -= 1;
         }
@@ -1881,7 +1879,7 @@ pub fn rhs_reads_a_view_of(f: ir::Function, value: ir::Node, v: integer) -> bool
     views[v] = true;
   }
   grew = true;
-  #ends "inherited"
+  #ends "a fixpoint: views[w] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
     for w in 0..n {

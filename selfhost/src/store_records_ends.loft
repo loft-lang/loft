@@ -507,7 +507,7 @@ pub fn end_record_slots(r: Run, st: State, rk: integer, offs: vector<integer>, n
     }
   }
   idx = 0;
-  #ends "inherited"
+  #ends "each store enters held once (scope_has_int guards it), and idx steps through held"
   while idx < len(held) {
     sub = held[idx]!;
     idx += 1;
@@ -610,7 +610,7 @@ pub fn end_slots(r: Run, st: State, w: integer, how: text) {
     }
     recs = stores_of(state_pts(st, w));
     i = 0;
-    #ends "inherited"
+    #ends "each record enters recs once (scope_has_int guards it), and i steps through recs"
     while i < len(recs) {
       rk = recs[i]!;
       i += 1;
@@ -745,7 +745,7 @@ pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
     seen = iset_add(seen, k);
   }
   i = 0;
-  #ends "inherited"
+  #ends "each store enters queue once (seen marks it), and i steps through queue"
   while i < len(queue) {
     rk = queue[i]!;
     i += 1;
@@ -949,7 +949,7 @@ pub fn hand_on(st: State, val: Val) {
 pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
   todo: vector<integer> = stores_of(value.pts);
   seen: vector<integer> = [];
-  #ends "inherited"
+  #ends "each record is expanded once: seen marks it"
   while len(todo) > 0 {
     rec = todo[len(todo) - 1]!;
     todo = todo[0..len(todo) - 1];
@@ -1040,7 +1040,7 @@ pub fn normalize_state(r: Run, st: State) {
   }
   queue = [for sk in named { sk }];
   qi = 0;
-  #ends "inherited"
+  #ends "each record enters queue once (named marks it), and qi steps through queue"
   while qi < len(queue) {
     rk = queue[qi]!;
     qi += 1;

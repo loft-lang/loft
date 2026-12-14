@@ -400,7 +400,7 @@ pub fn new_state(img: ir::RunImage, size: integer) -> State {
       s.texts_held = crt::hold_bytes(c.bytes);
       continue;
     }
-    #ends "inherited"
+    #decreases c.def - len(s.consts)
     while len(s.consts) <= c.def {
       s.consts += [DbRef { store_nr: NULL_STORE, rec: 0, pos: 0 }];
     }
@@ -1278,7 +1278,7 @@ pub fn default_of(self: State, tp: integer) -> vector<u8> {
 
 // Type `tp`'s default image derived (`images`), for a caller that reads it in place.
 pub fn image_ready(self: State, tp: integer) {
-  #ends "inherited"
+  #decreases tp - len(self.imaged)
   while len(self.imaged) <= tp {
     self.images += [[]];
     self.imaged += [false];
@@ -1295,7 +1295,7 @@ pub fn fact(self: State, k: integer, tp: integer) -> integer? {
   at = tp * F_COUNT + k;
   v = self.tfacts[at] ?? 0;
   if v == 0 {
-    #ends "inherited"
+    #decreases (tp + 1) * F_COUNT - len(self.tfacts)
     while len(self.tfacts) < (tp + 1) * F_COUNT {
       self.tfacts += [0];
     }
@@ -1379,7 +1379,7 @@ fn derive_target(self: State, ptp: integer, fld: integer, key: integer) -> integ
   gheld = false;
   gnull = false;
   gk = 0;
-  #ends "inherited"
+  #decreases len(gm) - (gk + 2)
   while gk + 2 < len(gm) {
     gheld = gheld || (gm[gk + 1] ?? -1) == 0;
     gnull = gnull || self.has(F_NULLABLE_ELEMENT, gm[gk + 2] ?? 0);
@@ -1397,7 +1397,7 @@ pub fn keyed_facts(self: State, tp: integer) -> integer {
   if (self.kfacts[at] ?? 0) == 1 {
     return at;
   }
-  #ends "inherited"
+  #decreases at + 4 - len(self.kfacts)
   while len(self.kfacts) < at + 4 {
     self.kfacts += [0];
   }
@@ -2337,7 +2337,6 @@ fn release_fnref_bufs(self: State, fn_stack: integer, value: integer) {
   }
   since = -1;
   i = len(self.fn_calls) - 2;
-  #ends "inherited"
   while i >= 0 && since < 0 {
     if (self.fn_calls[i] ?? -1) == depth {
       since = self.fn_calls[i + 1] ?? 0;
@@ -2359,7 +2358,7 @@ fn release_fnref_bufs(self: State, fn_stack: integer, value: integer) {
     self.fn_bufs += [FnBuf { depth: depth, at: ret }];
   }
   handed: vector<FnBuf> = [];
-  #ends "inherited"
+  #decreases len(self.fn_bufs)
   while len(self.fn_bufs) > 0 && (self.fn_bufs[len(self.fn_bufs) - 1]?.depth ?? -1) >= depth {
     k = len(self.fn_bufs) - 1;
     b = self.fn_bufs[k]!;
@@ -2405,7 +2404,7 @@ pub fn bind_fn_ref_result(self: State) {
     depth = self.depth;
     k = len(self.fn_bufs) - 1;
     found = -1;
-    #ends "inherited"
+    #decreases k
     while k >= 0 && (self.fn_bufs[k]?.depth ?? -1) >= depth && found < 0 {
       if self.fn_bufs[k]!.depth == depth && self.fn_bufs[k]!.at.store_nr == src.store_nr {
         found = k;
@@ -2759,7 +2758,7 @@ fn co_release(self: State, idx: integer) {
   }
   held = self.cos[idx]!.held;
   k = 0;
-  #ends "inherited"
+  #decreases len(held) - (k + 2)
   while k + 2 < len(held) {
     crt::release_frame_hold(held[k] ?? NULL_STORE, held[k + 1] ?? 0, held[k + 2] ?? 0);
     k += 3;
@@ -3172,7 +3171,7 @@ pub fn push_enum_text(self: State, v: integer, tp: integer) {
   key = tp * 256 + v;
   at = -1;
   k = 0;
-  #ends "inherited"
+  #decreases len(self.interned) - (k + 2)
   while k + 2 < len(self.interned) && at < 0 {
     if (self.interned[k] ?? -1) == key {
       at = k;
@@ -3303,7 +3302,7 @@ pub fn index_group(self: State, primary: DbRef, tp: integer, parent_tp: integer,
   vkind = 0;
   nullable = false;
   k = 0;
-  #ends "inherited"
+  #decreases len(gm!) - (k + 2)
   while k + 2 < len(gm!) {
     mpos = gm![k] ?? 0;
     mkind = gm![k + 1] ?? 0;
@@ -3347,7 +3346,7 @@ pub fn link_record(self: State, data: DbRef, rec: DbRef, parent_tp: integer, fld
   held = false;
   nullable = false;
   k = 0;
-  #ends "inherited"
+  #decreases len(gm!) - (k + 2)
   while k + 2 < len(gm!) {
     held = held || (gm![k + 1] ?? -1) == 0;
     nullable = nullable || self.has(F_NULLABLE_ELEMENT, gm![k + 2] ?? 0);

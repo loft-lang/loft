@@ -15,3 +15,5 @@ port	lib/loft_cgen/src/cgen_w.loft
 port	lib/loft_cgen/src/cgen_win.loft
 port	lib/loft_ir/src/lower.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
+registered	@C202	the port has no shipped tier, so it strips no assertion and leaves no local behind
+registered	@FR-E-Assert	the port has no shipped tier, so it strips no assertion and leaves no local behind

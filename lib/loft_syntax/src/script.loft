@@ -78,12 +78,10 @@ fn is_keyword(w: text) -> boolean {
 pub fn starts_top_level_def(input: text) -> boolean {
   n = input.size();
   i = 0;
-  #ends "inherited"
   while i < n && is_ascii_ws(input.byte_at(i)) {
     i += 1;
   }
   start = i;
-  #ends "inherited"
   while i < n && is_ident_cont_utf8(input.byte_at(i)) {
     i += 1;
   }
@@ -109,7 +107,7 @@ pub fn statement_incomplete(input: text) -> boolean {
   esc = false;
   last = 0;
   i = 0;
-  #ends "inherited"
+  #decreases n - i
   while i < n {
     c = input.byte_at(i);
     if in_str {
@@ -125,7 +123,6 @@ pub fn statement_incomplete(input: text) -> boolean {
       continue;
     }
     if c == 47 && i + 1 < n && input.byte_at(i + 1) == 47 {
-      #ends "inherited"
       while i < n && input.byte_at(i) != 10 {
         i += 1;
       }
@@ -165,14 +162,12 @@ pub fn statement_incomplete(input: text) -> boolean {
 fn skip_trivia(src: text, pos: integer) -> integer {
   n = src.size();
   i = pos;
-  #ends "inherited"
+  #ends "a round that goes around has consumed a // or /* comment, so i grows; the first round at neither returns i"
   while true {
-    #ends "inherited"
     while i < n && is_ascii_ws(src.byte_at(i)) {
       i += 1;
     }
     if i + 1 < n && src.byte_at(i) == 47 && src.byte_at(i + 1) == 47 {
-      #ends "inherited"
       while i < n && src.byte_at(i) != 10 {
         i += 1;
       }
@@ -180,7 +175,7 @@ fn skip_trivia(src: text, pos: integer) -> integer {
     }
     if i + 1 < n && src.byte_at(i) == 47 && src.byte_at(i + 1) == 42 {
       i += 2;
-      #ends "inherited"
+      #decreases n - (i + 1)
       while i + 1 < n && !(src.byte_at(i) == 42 && src.byte_at(i + 1) == 47) {
         i += 1;
       }
@@ -197,7 +192,7 @@ fn scan_string_end(src: text, open: integer) -> integer {
   n = src.size();
   ctx: vector<boolean> = [true];
   i = open + 1;
-  #ends "inherited"
+  #decreases n - i
   while i < n {
     b = src.byte_at(i);
     if b == 92 {
@@ -235,7 +230,7 @@ fn scan_string_end(src: text, open: integer) -> integer {
       } else if b == 39 || b == 96 {
         close = b;
         i += 1;
-        #ends "inherited"
+        #decreases n - i
         while i < n && src.byte_at(i) != close {
           i += if src.byte_at(i) == 92 { 2 } else { 1 };
         }
@@ -263,7 +258,6 @@ fn continues_with_else(src: text, pos: integer) -> boolean {
 fn word_end(src: text, pos: integer) -> integer {
   n = src.size();
   j = pos;
-  #ends "inherited"
   while j < n && is_ident_cont(src.byte_at(j)) {
     j += 1;
   }
@@ -274,14 +268,13 @@ fn file_directive_prefix(item: text) -> integer {
   n = item.size();
   end = 0;
   i = skip_trivia(item, 0);
-  #ends "inherited"
+  #decreases n - i
   while i < n && item.byte_at(i) == 35 {
     name_end = word_end(item, i + 1);
     nm = item[i + 1..name_end];
     j = -1;
     if nm == "width" || nm == "link" {
       a = name_end;
-      #ends "inherited"
       while a < n && (item.byte_at(a) == 32 || item.byte_at(a) == 9) {
         a += 1;
       }
@@ -291,7 +284,6 @@ fn file_directive_prefix(item: text) -> integer {
     } else {
       break;
     }
-    #ends "inherited"
     while j < n && (item.byte_at(j) == 32 || item.byte_at(j) == 9) {
       j += 1;
     }
@@ -307,33 +299,30 @@ fn file_directive_prefix(item: text) -> integer {
 fn strip_leading_annotations(item: text) -> text {
   n = item.size();
   i = skip_trivia(item, file_directive_prefix(item));
-  #ends "inherited"
+  #decreases n - i
   while i < n && item.byte_at(i) == 35 {
     i += 1;
     word = i;
-    #ends "inherited"
     while i < n && is_ident_cont(item.byte_at(i)) {
       i += 1;
     }
     word_end = i;
-    #ends "inherited"
     while i < n && (item.byte_at(i) == 32 || item.byte_at(i) == 9) {
       i += 1;
     }
     // @FR-F-Mark — `#recursive unbounded "<why>"` carries one bare word before its text
     if item[word..word_end] == "recursive" && item[i..].starts_with("unbounded") {
       i += 9;
-      #ends "inherited"
       while i < n && (item.byte_at(i) == 32 || item.byte_at(i) == 9) {
         i += 1;
       }
     }
-    #ends "inherited"
+    #decreases n - i
     while i < n {
       b = item.byte_at(i);
       if b == 34 {
         i += 1;
-        #ends "inherited"
+        #decreases n - i
         while i < n && item.byte_at(i) != 34 {
           i += if item.byte_at(i) == 92 { 2 } else { 1 };
         }
@@ -342,7 +331,7 @@ fn strip_leading_annotations(item: text) -> text {
         }
       } else if b == 40 {
         d = 0;
-        #ends "inherited"
+        #decreases n - i
         while i < n {
           ch = item.byte_at(i);
           if ch == 40 {
@@ -361,7 +350,6 @@ fn strip_leading_annotations(item: text) -> text {
         break;
       }
       j = i;
-      #ends "inherited"
       while j < n && (item.byte_at(j) == 32 || item.byte_at(j) == 9) {
         j += 1;
       }
@@ -373,7 +361,6 @@ fn strip_leading_annotations(item: text) -> text {
     }
     i = skip_trivia(item, i);
   }
-  #ends "inherited"
   while i < n && is_ascii_ws(item.byte_at(i)) {
     i += 1;
   }
@@ -386,11 +373,9 @@ fn is_top_level_const(core: text) -> boolean {
     return false;
   }
   i = 1;
-  #ends "inherited"
   while i < n && is_ident_cont_utf8(core.byte_at(i)) {
     i += 1;
   }
-  #ends "inherited"
   while i < n && is_ascii_ws(core.byte_at(i)) {
     i += 1;
   }
@@ -410,7 +395,7 @@ fn starts_loop_mark(item: text) -> boolean {
     j += 1;
   }
   word = item[i + 1..j];
-  word == "ends" || word == "bound" || word == "endless"
+  word == "ends" || word == "bound" || word == "decreases" || word == "endless"
 }
 
 // Where the statement a loop marker at `start` speaks for begins: past the marker's word and its
@@ -421,18 +406,15 @@ fn loop_mark_end(src: text, start: integer) -> integer {
   }
   n = src.size();
   i = skip_trivia(src, start) + 1;
-  #ends "the word ends"
   while i < n && (is_ascii_alpha(src.byte_at(i)) || src.byte_at(i) == 95) {
     i += 1;
   }
-  #ends "the blanks end"
   while i < n && (src.byte_at(i) == 32 || src.byte_at(i) == 9) {
     i += 1;
   }
   if i < n && src.byte_at(i) == 34 {
     i = scan_string_end(src, i);
   } else {
-    #ends "the line ends"
     while i < n && src.byte_at(i) != 10 {
       i += 1;
     }
@@ -455,7 +437,6 @@ fn is_def_shaped(item: text) -> boolean {
     return false;
   }
   i = 0;
-  #ends "inherited"
   while i < n && is_ident_cont(core.byte_at(i)) {
     i += 1;
   }
@@ -465,7 +446,6 @@ fn is_def_shaped(item: text) -> boolean {
   if i >= n || !is_ascii_ws(core.byte_at(i)) {
     return false;
   }
-  #ends "inherited"
   while i < n && is_ascii_ws(core.byte_at(i)) {
     i += 1;
   }
@@ -482,7 +462,6 @@ fn is_fn_main(item: text) -> boolean {
   if i >= n || !is_ascii_ws(core.byte_at(i)) {
     return false;
   }
-  #ends "inherited"
   while i < n && is_ascii_ws(core.byte_at(i)) {
     i += 1;
   }
@@ -501,7 +480,7 @@ fn scan_item_end(src: text, start: integer, stmt_boundary: boolean, to_semi: boo
   n = src.size();
   i = start;
   depth = 0;
-  #ends "inherited"
+  #decreases n - i
   while i < n {
     b = src.byte_at(i);
     if b == 34 {
@@ -510,7 +489,6 @@ fn scan_item_end(src: text, start: integer, stmt_boundary: boolean, to_semi: boo
     }
     if b == 96 {
       i += 1;
-      #ends "inherited"
       while i < n && src.byte_at(i) != 96 {
         i += 1;
       }
@@ -518,7 +496,6 @@ fn scan_item_end(src: text, start: integer, stmt_boundary: boolean, to_semi: boo
       continue;
     }
     if b == 47 && i + 1 < n && src.byte_at(i + 1) == 47 {
-      #ends "inherited"
       while i < n && src.byte_at(i) != 10 {
         i += 1;
       }
@@ -526,7 +503,7 @@ fn scan_item_end(src: text, start: integer, stmt_boundary: boolean, to_semi: boo
     }
     if b == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
       i += 2;
-      #ends "inherited"
+      #decreases n - (i + 1)
       while i + 1 < n && !(src.byte_at(i) == 42 && src.byte_at(i + 1) == 47) {
         i += 1;
       }
@@ -557,13 +534,12 @@ pub fn split_top_level(src: text) -> vector<TopItem> {
   items: vector<TopItem> = [];
   i = 0;
   if n >= 2 && src.byte_at(0) == 35 && src.byte_at(1) == 33 {
-    #ends "inherited"
     while i < n && src.byte_at(i) != 10 {
       i += 1;
     }
   }
   i = skip_trivia(src, i);
-  #ends "inherited"
+  #decreases n - i
   while i < n {
     start = i;
     rest = src[start..n];
@@ -576,11 +552,9 @@ pub fn split_top_level(src: text) -> vector<TopItem> {
     }
     lo = start;
     hi = i;
-    #ends "inherited"
     while lo < hi && is_ascii_ws(src.byte_at(lo)) {
       lo += 1;
     }
-    #ends "inherited"
     while hi > lo && is_ascii_ws(src.byte_at(hi - 1)) {
       hi -= 1;
     }
@@ -660,7 +634,6 @@ pub fn script_desugar_mapped(src: text) -> Desugared {
     }
     lo = it.start + k;
     hi = it.end;
-    #ends "inherited"
     while lo < hi && is_ascii_ws(src.byte_at(lo)) {
       lo += 1;
     }

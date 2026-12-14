@@ -94,7 +94,7 @@ fn patch_list(cx: Ctx, list: vector<ir::Node>, c: Count) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   i = 0;
   total = len(list);
-  #ends "inherited"
+  #decreases total - i
   while i < total {
     if i + 1 < total {
       v = let_goes_of(cx, list[i]!);

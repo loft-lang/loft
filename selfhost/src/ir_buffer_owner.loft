@@ -84,7 +84,7 @@ pub fn owners(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan) -> Owners
     }
   }
   i = 0;
-  #ends "inherited"
+  #decreases len(apr.owners) - (i + 2)
   while i + 2 < len(apr.owners) {
     if apr.owners[i]! == d {
       claim(out, apr.owners[i + 1]!, APART_RECORD);

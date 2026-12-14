@@ -242,6 +242,7 @@ pub fn eval_last(e: el::El, vars: el_vars::Vars, var: text, lv: integer) -> Ex {
     return cl ?? ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
   k = len(vars.loop_lasts) - 1;
+  #decreases k
   while k >= 0 && vars.loop_lasts[k]!.lv != lv {
     k -= 1;
   }
@@ -512,6 +513,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   }
   // Keyed range walk (`KeyLoop`).
   kl_at = len(vars.key_loops) - 1;
+  #decreases kl_at
   while kl_at >= 0 && vars.key_loops[kl_at]!.lv != lv {
     kl_at -= 1;
   }

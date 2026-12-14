@@ -1273,7 +1273,7 @@ fn region_of(b: ir::Bundle, c: vector<boolean>, p: DvPlan, root: integer, bv: in
   set_put(r.frame, root, bv);
   scanned: vector<VarSet> = [];
   queue: vector<integer> = [root];
-  #ends "inherited"
+  #ends "a definition is queued again only when its frame set changed since its last scan; frame sets only gain parameters (set_put), so the scans are finite"
   while len(queue) > 0 {
     g = queue[len(queue) - 1]!;
     queue = queue[0..len(queue) - 1];

@@ -67,7 +67,6 @@ fn test_a_while_loop_appends_once_per_turn() {
   d = AoBag { c: [1] };
   s: vector<integer> = [7, 8];
   n = 0;
-  #ends "inherited"
   while n < 2 { d.c += s; n += 1; }
   assert(len(d.c) == 5, "while: {d.c}");
   assert((d.c[2] ?? 0) == 8, "while [2]: {d.c}");

@@ -272,7 +272,7 @@ fn with_statements(v: ir::Node, pairs: vector<ir_elem_pairs::ElemFirst>, plan: P
 fn statements(old: vector<ir::Node>, pairs: vector<ir_elem_pairs::ElemFirst>, plan: Plan, ops: Ops, minted: vector<boolean>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   i = 0;
-  #ends "inherited"
+  #decreases len(old) - i
   while i < len(old) {
     i += statement(old, i, pairs, plan, ops, minted, out);
   }

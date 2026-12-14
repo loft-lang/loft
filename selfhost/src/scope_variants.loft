@@ -125,7 +125,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     }
   }
   at = 0;
-  #ends "inherited"
+  #ends "each (callee, mask, copy) variant is built and queued once (built remembers it), and at steps through queue"
   while at < len(queue) {
     caller = queue[at]!;
     at += 1;
@@ -1169,7 +1169,7 @@ fn flow_stmt(fl: Flow, node: ir::Node, st: St) -> St {
     },
     NdLoop { block } => {
       head = st;
-      #ends "inherited"
+      #ends "a fixpoint: head only grows by union over a finite state, and a round that leaves it the same returns"
       while true {
         fl.loops += [LoopSt { breaks: unreachable(), continues: unreachable() }];
         end = flow_block(fl, block[0]!.operators, copy_st(head));

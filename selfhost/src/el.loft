@@ -69,6 +69,21 @@ pub struct StepOver {
   pub site: integer
 }
 
+// `@FR-F-Ends` (`Parser::LoopWalk`) — a `for` over a collection, waiting for its body (`body`,
+// a syntax node) and then for every body of the program (`el_loop_walk::decide`): the function
+// `d`, where the loop's keyword stands, the walked place (`v`, `f`, `depth` as
+// `opt_vr_disturb::Place` names one), whether a marker stands above it, and the body's IR.
+pub struct LoopWalk {
+  pub d: integer,
+  pub pos: ir::Position,
+  pub body: integer,
+  pub v: integer,
+  pub f: integer,
+  pub depth: integer,
+  pub marked: boolean,
+  pub code: ir::Node,
+}
+
 // An instance made before its template's second-pass body was read: filled after the pass.
 pub struct StaleInstance {
   pub d: integer,
@@ -291,6 +306,8 @@ pub struct El {
   // `Parser::pass2_bodies`: the generic templates whose second-pass body has been read
   pub bodies2: vector<integer>,
   pub stale: vector<StaleInstance>,
+  // `Parser::loop_walks`: the collection walks whose body hands the collection to a call
+  pub loop_walks: vector<LoopWalk> = [],
   // Generic instances registered by their signature only, at a call this port refuses (Rust
   // mints them there): every later call of one is refused too, never lowered to a body-less def.
   pub refused_instances: vector<integer>,
@@ -575,10 +592,12 @@ pub fn refuse(el: El, what: text) {
 // the call is read).
 pub fn past_call(e: El, from: integer) -> integer {
   at = from;
+  #decreases len(e.p.src) - at
   while at < len(e.p.src) && !(e.p.src[at] is LParen) {
     at += 1;
   }
   depth = 0;
+  #decreases len(e.p.src) - at
   while at < len(e.p.src) {
     t = e.p.src[at];
     if t is LParen {
@@ -652,6 +671,7 @@ pub fn diag_advice(el: El, code: text, at: integer, msg: text) {
 // The first `Ident { name }` token at or after `from`.
 pub fn name_tok(el: El, from: integer, name: text) -> integer {
   i = from;
+  #decreases len(el.p.src) - i
   while i < len(el.p.src) {
     match el.p.src[i] {
       Ident { name: n } => {
@@ -958,6 +978,7 @@ pub fn note_package_file(el: El, file: text) {
 
 fn as_tested(place: text) -> text {
   d = place;
+  #decreases len(d)
   while d != "" && d != "/" {
     parent = dir_of(d);
     last = if parent == "/" { d[1..] } else if parent == "" { d } else { d[len(parent) + 1..] };
@@ -1105,6 +1126,7 @@ fn method_name_of_key(k: text) -> text {
     return "";
   }
   digits = 0;
+  #decreases len(k) - (digits + 2)
   while digits + 2 < len(k) && k[digits + 2] >= '0' && k[digits + 2] <= '9' {
     digits += 1;
   }
@@ -1544,6 +1566,7 @@ pub fn site_file(el: El, file: text) -> text {
     return mr;
   }
   d = dir_of(file);
+  #decreases len(d)
   while d != "" {
     if exists("{d}/loft.toml") {
       pp = dir_of(d);
@@ -1561,6 +1584,7 @@ pub fn site_file(el: El, file: text) -> text {
 // directory above the entry holding a `loft.toml` (its project root), else the entry's own.
 fn program_dir(entry: text) -> text {
   d = dir_of(entry);
+  #decreases len(d)
   while d != "" {
     if exists("{d}/loft.toml") {
       return d;
@@ -1589,6 +1613,7 @@ fn dir_end(f: text) -> integer {
 // The rest of `file` beneath directory `dir`, or "" where it is not beneath it.
 fn beneath(file: text, dir: text) -> text {
   dd = dir;
+  #decreases len(dd)
   while dd.ends_with("/") {
     dd = dd[..len(dd) - 1];
   }
@@ -1607,6 +1632,7 @@ pub fn expand_interface_bounds(e: El, direct: vector<integer>) -> vector<integer
     }
   }
   idx = 0;
+  #ends "idx advances one per round, and an interface enters out at most once (out.contains guards the push)"
   while idx < len(out) {
     cur = out[idx]!;
     for sup in def(e, cur).bounds {

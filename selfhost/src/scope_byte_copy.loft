@@ -535,7 +535,6 @@ fn guarded(c: Copy, original: ir::Node, tp: integer, o: Ops) -> ir::Node {
   // `if t0 { if t1 { … tN } else false } else false` — the tests folded from the last.
   cond = tests[len(tests) - 1]!;
   k = len(tests) - 2;
-  #ends "inherited"
   while k >= 0 {
     cond = ir::NdIf { cond: tests[k]!, t: cond, f: ir::NdBoolean { b: false } };
     k -= 1;

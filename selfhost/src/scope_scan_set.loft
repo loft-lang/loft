@@ -439,7 +439,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   depend: vector<integer> = [];
   pending = scope_fn::deps(f, v);
   seen: vector<integer> = [];
-  #ends "inherited"
+  #ends "each variable is expanded once: seen holds it, and only variables below count(f) push their deps"
   while len(pending) > 0 {
     d = pending[len(pending) - 1]!;
     pending = pending[0..len(pending) - 1];
@@ -477,7 +477,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   unspanned = scope_fn::unspan(value);
   publishes_through_ref = t is TyRefVar;
   record_target = binds::first_bind_shape(t);
-  #ends "inherited"
+  #ends "record_target unwraps one TyRefVar layer each round; a type is a finite tree"
   while record_target is TyRefVar {
     match record_target {
       TyRefVar { inner } => { record_target = scope_fn::base(inner); },
@@ -688,7 +688,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   built_before = captures_built_in_value(s, value);
   if len(built_before) > 0 && all_witnessed(s, built_before) {
     k = 0;
-    #ends "inherited"
+    #decreases len(built_before) - k
     while k < len(built_before) {
       s.prefix_released += [built_before[k]!];
       k += 2;
@@ -1005,7 +1005,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   built_here = captures_built_in_value(s, value);
   if len(built_here) > 0 && all_witnessed(s, built_here) {
     k = 0;
-    #ends "inherited"
+    #decreases len(built_here) - k
     while k < len(built_here) {
       rec = built_here[k]!;
       c = built_here[k + 1]!;
@@ -1212,7 +1212,7 @@ fn transfer_lift_to_witness(s: scope_scan::Scopes, b: ir::Bundle, set_value: ir:
   projections = own::projection_ops(b);
   root = scope_fn::unspan(set_value);
   moved = false;
-  #ends "inherited"
+  #ends "root steps into the first argument of a projection each round; the IR is a finite tree"
   while true {
     match root {
       NdCall { def_nr, args } => if scope_fn::has(projections, def_nr) && len(args) > 0 {
@@ -1925,7 +1925,7 @@ fn captures_walk(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
 // Every capture of the flattened pairs has an owner witness.
 fn all_witnessed(s: scope_scan::Scopes, pairs: vector<integer>) -> boolean {
   k = 1;
-  #ends "inherited"
+  #decreases len(pairs) - k
   while k < len(pairs) {
     if scope_scan::get(s.owner_witness, pairs[k]!) < 0 {
       return false;
@@ -2371,7 +2371,7 @@ fn local_projection_apart(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
 fn derived_locals(f: ir::Function, code: ir::Node, seeds: vector<integer>) -> vector<integer> {
   reach = seeds;
   grew = true;
-  #ends "inherited"
+  #ends "a fixpoint: reach only grows, by derived variables not in it yet, and a round that adds none ends it"
   while grew {
     grew = false;
     for x in derive_add(f, code, reach) {

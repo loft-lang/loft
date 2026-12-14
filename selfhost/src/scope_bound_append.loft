@@ -89,7 +89,7 @@ fn mentions(v: ir::Node, x: integer) -> integer {
 fn views(f: ir::Function, root: integer) -> vector<integer> {
   set = [root];
   before = 0;
-  #ends "inherited"
+  #ends "a fixpoint: set only grows, by variables of f, and a round that adds none ends it"
   while len(set) != before {
     before = len(set);
     for v in 0..scope_fn::count(f) {
@@ -231,7 +231,7 @@ fn rewrite_in(b: ir::Bundle, v: ir::Node, d_nr: integer, snap: ir::Node) -> ir::
 
 fn rewrite_ops(b: ir::Bundle, v: ir::Node, operators: vector<ir::Node>, d_nr: integer, snap: ir::Node) -> ir::Node {
   ops = [for x in operators { x }];
-  #ends "inherited"
+  #ends "each rewrite drops the append of one bound call result; the sets it adds read lengths, which take no hidden return buffer, so the candidates run out"
   while rewrite_block(b, ops, d_nr, snap) {}
   ir_pass_tree::with_children(v, [for op in ops { rewrite_in(b, op, d_nr, snap) }])
 }

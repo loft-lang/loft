@@ -43,7 +43,7 @@ fn main() {
   // Poll for the echo (up to ~5 s).
   got = "";
   attempts = 0;
-  #ends "inherited"
+  #decreases 1000 - attempts
   while got == "" {
     raw = h.try_recv();
     if raw != null {

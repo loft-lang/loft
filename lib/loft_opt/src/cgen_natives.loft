@@ -11,7 +11,7 @@
 pub fn native_c(name: text) -> text? {
   match name {
     // native_c
-    "n_assert" => "loft_assert",
+    "n_assert" | "n___loop_check" => "loft_assert",
     "n_panic" => "loft_panic",
     "n_exit" => "loft_exit",
     "n___ledger" => "loft_ledger",

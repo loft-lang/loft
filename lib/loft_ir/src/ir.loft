@@ -849,7 +849,7 @@ pub fn source_name_of_key(key: text) -> text {
     }
     body = k[2..];
     digits = 0;
-    #ends "inherited"
+    #decreases len(body) - digits
     while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
       digits += 1;
     }

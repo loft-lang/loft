@@ -456,6 +456,7 @@ fn type_end(e: el::El, tn: integer) -> integer {
   at = match e.p.nodes[tn] { STy { at: ta } => ta, _ => 0 };
   depth = 0;
   i = at;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     if e.p.src[i] is Lt {
       depth += 1;

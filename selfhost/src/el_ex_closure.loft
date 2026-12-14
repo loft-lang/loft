@@ -1420,6 +1420,7 @@ fn tail_place(e: el::El, body: ir::Node) -> boolean {
   if node_place(e, node) {
     return true;
   }
+  #ends "each round steps into a return's value or the last item of an insert or block: the IR is a finite tree, so another node returns"
   while true {
     match node {
       NdReturn { inner } => { node = el_ir::unspan(inner); },
@@ -1435,6 +1436,7 @@ fn tail_place(e: el::El, body: ir::Node) -> boolean {
 // `node_place_root(n).is_some()`.
 fn node_place(e: el::El, n: ir::Node) -> boolean {
   node = el_ir::unspan(n);
+  #ends "each round steps into a return's value, the last item of an insert or block, or an OpGet call's base: the IR is a finite tree, so another node returns"
   while true {
     match node {
       NdReturn { inner } => { node = el_ir::unspan(inner); },
@@ -1715,6 +1717,7 @@ fn writes_rooted(e: el::El, n: integer, name: text, keyed_only: boolean = false)
     SAssign { op: aop, target: t } => if keyed_only && aop == "+=" && e.p.nodes[t] is SName { -1 } else { t },
     _ => -1
   };
+  #ends "each round steps to an index's or member's base, a syntax child: the walk reaches a name or -1"
   while target >= 0 {
     match e.p.nodes[target] {
       SName { name: tn, member: tm } => { return tm == "" && tn == name; },
@@ -2042,6 +2045,7 @@ pub fn share_unchanged_value_captures(e: el::El, vars: el_vars::Vars, parent: in
     todo += nests_of(e, dd);
   }
   ti = 0;
+  #ends "a function joins `nested` once (the contains check) and only then pushes its nests: ti catches up with len(todo)"
   while ti < len(todo) {
     tl = todo[ti]!;
     ti += 1;

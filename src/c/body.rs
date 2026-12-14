@@ -1095,7 +1095,7 @@ impl<'a> FnWriter<'a> {
             wr_call: None,
             cold_on: false,
             cold_arms: std::collections::HashMap::new(),
-            undeclared: std::collections::HashSet::new(),
+            undeclared: unused_texts(def),
             cold_pending: Vec::new(),
             chain_guards: 0,
             rec_ptrs: Vec::new(),
@@ -1169,6 +1169,30 @@ impl<'a> FnWriter<'a> {
         cx.facts.borrow_mut().enter_fn();
         w
     }
+}
+
+/// The text locals of `def` nothing uses: never placed in a scope by the scope pass and never
+/// named in the body (a text is named only by `Var` and `Set`; the other carriers of a
+/// variable number are a tuple's, a function value's and an iterator's).  A shipped build
+/// leaves such a local behind for each assertion it strips (`@FR-E-Assert`, @C202): the work text
+/// its condition or message was formatted into.  Declared, held and freed, it is a cost with
+/// nothing to show for it, so it is not declared at all.
+fn unused_texts(def: &crate::data::Definition) -> std::collections::HashSet<u16> {
+    let vars = def.variables();
+    let mut named = std::collections::HashSet::new();
+    def.code().walk(&mut |n| {
+        if let Value::Var(x) | Value::Set(x, _) = n {
+            named.insert(*x);
+        }
+    });
+    (0..vars.count())
+        .filter(|&v| {
+            !vars.is_argument(v)
+                && vars.scope(v) == u16::MAX
+                && matches!(vars.tp(v).base(), crate::data::Type::Text(_))
+                && !named.contains(&v)
+        })
+        .collect()
 }
 
 impl Drop for FnWriter<'_> {

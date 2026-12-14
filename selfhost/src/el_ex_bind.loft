@@ -496,6 +496,7 @@ pub fn sinkable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, target: int
   // `vec_arm_copies`: a value block or an insert is its last operator; a block that yields
   // nothing (a diverging arm) or nothing at all cannot be written out as a bind.
   c = el_ir::unspan(code);
+  #ends "each round steps into the last operator of a block or insert: the IR is a finite tree, so another node breaks"
   while true {
     next: ir::Node? = null;
     match c {

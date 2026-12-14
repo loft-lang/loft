@@ -1021,6 +1021,10 @@ pub struct ParamDisturbance {
     /// compiler cannot see into (a parameter, a local given two functions): it may grow or
     /// remove, and is counted as the removal.  The refusal names the hand-over, not an event.
     pub opaque: bool,
+    /// The place GROWS, whatever `cause` reports: a callee that removes and appends reports
+    /// the reshape (the cause with a remedy at the container), and still adds to it — the
+    /// one fact a walk over it needs (`@FR-F-Ends`).
+    pub grows: bool,
 }
 
 impl ParamDisturbance {
@@ -1031,6 +1035,7 @@ impl ParamDisturbance {
             at,
             span,
             opaque: false,
+            grows: cause == ViewCause::Grown,
         }
     }
 
@@ -1049,6 +1054,7 @@ impl ParamDisturbance {
             (a, b) => a.or(b),
         };
         self.opaque |= other.opaque;
+        self.grows |= other.grows;
         *self != before
     }
 }
@@ -1118,6 +1124,7 @@ fn disturbed_param_places(
                     at: ContainerAt::at(depth, index),
                     span: None,
                     opaque: false,
+                    grows: false,
                 },
             );
         }
@@ -1151,6 +1158,7 @@ fn disturbed_param_places(
                     at,
                     span: None,
                     opaque: false,
+                    grows: true,
                 },
             );
         }
@@ -1168,6 +1176,7 @@ fn disturbed_param_places(
                     at,
                     span: None,
                     opaque: false,
+                    grows: false,
                 },
             );
         }
@@ -1308,6 +1317,7 @@ fn closure_capture_places(
                     at: ContainerAt::at(depth, index),
                     span: None,
                     opaque: false,
+                    grows: false,
                 },
             );
         }
@@ -1448,6 +1458,7 @@ fn through_fn_values(
                     at,
                     span: None,
                     opaque: true,
+                    grows: false,
                 };
                 opaque.push((place, d));
             }
@@ -1554,6 +1565,7 @@ pub fn disturbed_params_map(
                 at,
                 span: d.span,
                 opaque: d.opaque,
+                grows: d.grows,
             };
             if record_param(out.entry(caller).or_default(), place, up) {
                 if trace {
@@ -1564,4 +1576,231 @@ pub fn disturbed_params_map(
         }
     }
     out
+}
+
+/// `@FR-F-Ends` (@C199) — a `for` over a collection ends of its own unless its body ADDS to it:
+/// the walk gives an element added ahead of it in its turn (`@FR-I-Position`, `@FR-I-Resume`).
+/// `Grown` events only (`ParamDisturbance::grows`): a removal or a write adds nothing.
+///
+/// The walked collection's place inside its root variable, and its element depth — the same
+/// resolver `(B-Disturb)` names a grown container by, so the two cannot disagree about what a
+/// place is.  `None` for a source that names no place (a call's result, a literal).
+pub(crate) fn walk_place(source: &Value, data: &Data) -> Option<((u16, u32), u8)> {
+    super::places::named_place_depth(source, data)
+}
+
+/// Does a container grown at `at` grow the walked one at `depth`?  A growth is kept per place
+/// as the shallowest and the deepest depth it reaches ([`ContainerAt`]), so the answer is the
+/// range: a place grown at depths 0 and 2 may have grown its depth-1 container too, and a
+/// walk is warned rather than missed.
+fn grows_at(at: ContainerAt, depth: u8) -> bool {
+    at.depth <= depth && depth <= at.deepest
+}
+
+/// The body's own growth of the walked collection at `place`, `depth` elements below its root.
+pub(crate) fn body_grows(
+    body: &Value,
+    data: &Data,
+    function: &Function,
+    database: Option<&crate::database::Stores>,
+    place: (u16, u32),
+    depth: u8,
+) -> bool {
+    grown_containers(body, data, function, database)
+        .iter()
+        .any(|(&p, &at)| super::places::same_place(place, p) && grows_at(at, depth))
+}
+
+/// The growth ops [`grown_containers`] counts.
+fn is_growth_op(name: &str) -> bool {
+    name.starts_with("OpPush")
+        || matches!(
+            name,
+            "OpNewRecord"
+                | "OpFillKeyed"
+                | "OpPreAllocVector"
+                | "OpAppendVector"
+                | "OpInsertVector"
+                | "OpHashAdd"
+                | "OpSetKeyed"
+        )
+}
+
+/// `@FR-I-Replace` — the body a walk over `place` is judged on, when it differs from `body`: the
+/// growths that build a REPLACEMENT taken out.  A replace is a rebind of the place's root
+/// (`v = [x, 7]`: the rebind, then its pushes), or a statement the parser marked as replacing a
+/// walk's source (a `walk replace` block before it: `o.items = [7]`, a clear and its pushes).
+/// After one in a block, a growth later in that block, or a call handed the place, fills the new
+/// value, and the walk goes on over the collection it started with, which never sees it.  After
+/// a rebind every growth of the root counts so; after a marker, which may be another walk's,
+/// only the walked place's.  A growth BEFORE the replace, or in another block, is kept: on a
+/// round where the replace does not run it grows what the walk walks.  A block that LEAVES the
+/// walk — it ends in a `return`, or a `break` of the walk itself — is taken out whole: what it
+/// adds is added once, as the walk ends (`return [7]` from a function whose answer is the walked
+/// vector writes that vector).  `None` when the body neither replaces nor leaves.
+pub(crate) fn walked_body(body: &Value, data: &Data, place: (u16, u32)) -> Option<Value> {
+    let root = place.0;
+    let marker = |v: &Value| matches!(v, Value::Block(b) if b.name == "walk replace");
+    let mut has_replace = false;
+    body.walk(&mut |v| has_replace |= marker(v) || matches!(v, Value::Set(r, _) if *r == root));
+    if !has_replace && !leaves(body, 0) {
+        return None;
+    }
+    let mut out = body.clone();
+    drop_leaving(&mut out, 0);
+    if !has_replace {
+        return Some(out);
+    }
+    // Which places a replace fills: a rebind, the root's whole; a marker, the walked place.
+    let filled = |p: (u16, u32), rebind: bool| {
+        if rebind {
+            p.0 == root
+        } else {
+            super::places::same_place(place, p)
+        }
+    };
+    out.map_nodes(&mut |n| {
+        let ops = match n {
+            Value::Block(b) => &mut b.operators,
+            Value::Insert(ops) => ops,
+            _ => return,
+        };
+        // `Some(true)` after a rebind, `Some(false)` after a marker.
+        let mut replaced: Option<bool> = None;
+        for op in ops.iter_mut() {
+            if matches!(op.unspan(), Value::Set(r, _) if *r == root) {
+                replaced = Some(true);
+                continue;
+            }
+            if marker(op.unspan()) {
+                replaced = Some(replaced == Some(true));
+                continue;
+            }
+            let Some(rebind) = replaced else { continue };
+            // (An element pushed as a record is bound first: `_elm = OpNewRecord(root, …)`.)
+            let target = match op.unspan() {
+                Value::Set(w, inner) if *w != root => inner.unspan(),
+                other => other,
+            };
+            let fills = match target {
+                Value::Call(d, args) if is_growth_op(data.def(*d).name()) => args
+                    .first()
+                    .and_then(|a| named_place_depth(a, data))
+                    .is_some_and(|(p, _)| filled(p, rebind)),
+                Value::Call(_, args) | Value::CallRef(_, args) => args
+                    .iter()
+                    .any(|a| call_arg_at(a, data).is_some_and(|(p, _)| filled(p, rebind))),
+                _ => false,
+            };
+            if fills {
+                *op = Value::Null;
+            }
+        }
+    });
+    Some(out)
+}
+
+/// Whether `b`'s block ends the walk it sits in, `depth` loops inside the walk's body: its last
+/// statement is a `return`, or a `break` past every loop between it and the walk.  A `break` of
+/// an inner loop (`depth` above its level) goes on with the walk.
+fn ends_walk(ops: &[Value], depth: u16) -> bool {
+    let last = ops
+        .iter()
+        .rev()
+        .find(|o| !matches!(o.unspan(), Value::Line(_) | Value::Null));
+    match last.map(Value::unspan) {
+        Some(Value::Return(_)) => true,
+        Some(Value::Break(k)) => *k >= depth,
+        _ => false,
+    }
+}
+
+/// Whether a block in `v` leaves the walk ([`ends_walk`]).  `depth` counts the loops crossed.
+fn leaves(v: &Value, depth: u16) -> bool {
+    let v = v.unspan();
+    let inner = match v {
+        Value::Block(b) if ends_walk(&b.operators, depth) => return true,
+        Value::Loop(_) => depth + 1,
+        _ => depth,
+    };
+    let mut found = false;
+    v.for_each_child(&mut |c| found |= leaves(c, inner));
+    found
+}
+
+/// Take out every block in `v` that leaves the walk ([`leaves`]).
+fn drop_leaving(v: &mut Value, depth: u16) {
+    let v = v.unspan_mut();
+    let inner = match v {
+        Value::Block(b) if ends_walk(&b.operators, depth) => {
+            *v = Value::Null;
+            return;
+        }
+        Value::Loop(_) => depth + 1,
+        _ => depth,
+    };
+    v.for_each_child_mut(&mut |c| drop_leaving(c, inner));
+}
+
+/// Whether the body hands the walked collection to any call — the one case the callee map
+/// ([`disturbed_params_map`]) is needed for, so a caller builds it only then.
+pub(crate) fn body_hands_place(body: &Value, data: &Data, place: (u16, u32)) -> bool {
+    let mut found = false;
+    body.walk(&mut |v| {
+        let (Value::Call(_, args) | Value::CallRef(_, args)) = v else {
+            return;
+        };
+        if args.iter().any(|a| {
+            call_arg_at(a, data)
+                .is_some_and(|((slot, off), _)| super::places::same_place(place, (slot, off)))
+        }) {
+            found = true;
+        }
+    });
+    found
+}
+
+/// A callee's growth of the walked collection through the argument the body hands it, composed
+/// onto the argument as `(B-Disturb)` composes it ([`compose_param_at`]); a call through a
+/// function value handed the collection counts too: the compiler cannot see into one, and an
+/// addition is what it would miss.
+pub(crate) fn calls_grow(
+    body: &Value,
+    data: &Data,
+    disturbed: &DisturbedParams,
+    place: (u16, u32),
+    depth: u8,
+) -> bool {
+    let mut found = false;
+    body.walk(&mut |v| match v {
+        Value::Call(d, args) => {
+            let Some(places) = disturbed.get(d) else {
+                return;
+            };
+            for (&(slot, inner), pd) in places {
+                if !(pd.opaque || pd.grows) {
+                    continue;
+                }
+                let Some(arg) = args.get(usize::from(slot)) else {
+                    continue;
+                };
+                let Some((base, base_at)) = call_arg_at(arg, data) else {
+                    continue;
+                };
+                let (p, at) = compose_param_at(base, base_at, inner, pd.at);
+                if super::places::same_place(place, p) && grows_at(at, depth) {
+                    found = true;
+                }
+            }
+        }
+        Value::CallRef(_, args)
+            if args.iter().any(|a| {
+                call_arg_at(a, data).is_some_and(|(p, _)| super::places::same_place(place, p))
+            }) =>
+        {
+            found = true;
+        }
+        _ => {}
+    });
+    found
 }

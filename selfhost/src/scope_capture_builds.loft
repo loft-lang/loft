@@ -26,7 +26,6 @@ fn inline_literal_work_ref(rhs: ir::Node, f: ir::Function, database: integer) ->
   }
   av = -1;
   k = len(ops) - 1;
-  #ends "inherited"
   while k >= 0 {
     o = scope_fn::unspan(ops[k]!);
     if !(o is NdLine) {
@@ -62,7 +61,6 @@ fn inline_literal_work_ref(rhs: ir::Node, f: ir::Function, database: integer) ->
 // The last operator that is not a line marker, or null.
 fn tail_op(ops: vector<ir::Node>) -> ir::Node? {
   k = len(ops) - 1;
-  #ends "inherited"
   while k >= 0 {
     if !(scope_fn::unspan(ops[k]!) is NdLine) {
       return ops[k]!;
@@ -499,7 +497,7 @@ fn capture_join_candidates(f: ir::Function, c: integer) -> vector<integer> {
   work: vector<integer> = [for d in scope_fn::deps(f, c) { d }];
   work += scope_fn::join_owners(f, c);
   seen: vector<integer> = [];
-  #ends "inherited"
+  #ends "each variable is expanded once: seen holds it, and f has finitely many variables"
   while len(work) > 0 {
     v = work[len(work) - 1]!;
     work.remove(len(work) - 1);
@@ -651,7 +649,7 @@ pub fn insert_lift_let_go(b: ir::Bundle, code: ir::Node, f: ir::Function, pairs:
   null_op = scope_fn::def_nr(b, "OpNullRefSentinel");
   out = code;
   i = 0;
-  #ends "inherited"
+  #decreases len(pairs) - (i + 1)
   while i + 1 < len(pairs) {
     v = pairs[i]!;
     c = pairs[i + 1]!;
@@ -870,7 +868,6 @@ pub fn free_unless_record_built(s: scope_scan::Scopes, v: integer, records: vect
   present: ir::Node = ir::NdBoolean { b: false };
   i = len(records) - 1;
   first = true;
-  #ends "inherited"
   while i >= 0 {
     r = records[i]!;
     one = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: r }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: r }] } };
@@ -897,7 +894,7 @@ pub fn free_unless_record_built(s: scope_scan::Scopes, v: integer, records: vect
 pub fn free_unless_leaver_holds(s: scope_scan::Scopes, v: integer, owners: vector<integer>, rets: vector<integer>, hook: ir::Node?) -> ir::Node {
   out: vector<ir::Node> = [];
   k = 0;
-  #ends "inherited"
+  #decreases len(owners) - k
   while k < len(owners) {
     r = owners[k]!;
     off = owners[k + 1]!;
@@ -912,7 +909,6 @@ pub fn free_unless_leaver_holds(s: scope_scan::Scopes, v: integer, owners: vecto
       args: [ir::NdVar { n: r }, ir::NdInt { n: off }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }]
     };
     ri = len(rets) - 1;
-    #ends "inherited"
     while ri >= 0 {
       h = rets[ri]!;
       ri -= 1;
@@ -930,7 +926,6 @@ pub fn free_unless_leaver_holds(s: scope_scan::Scopes, v: integer, owners: vecto
   kept: ir::Node = ir::NdBoolean { b: false };
   first = true;
   j = len(owners) - 2;
-  #ends "inherited"
   while j >= 0 {
     r = owners[j]!;
     off = owners[j + 1]!;
@@ -1173,7 +1168,7 @@ pub fn exit_handover(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: i
   // (Sorted by record local, as the Rust walk takes them.)
   for i in 1..len(order) {
     j = i;
-    #ends "inherited"
+    #decreases j
     while j > 0 && builds.exit_hands[order[j - 1]!]!.w > builds.exit_hands[order[j]!]!.w {
       t = order[j]!;
       order[j] = order[j - 1]!;
@@ -1431,7 +1426,7 @@ fn join_owner_walk(n: ir::Node, f: ir::Function, out: vector<integer>) {
     NdSet { var: t } => if len(scope_fn::join_owners(f, t)) > 0 {
       work = [for o in scope_fn::join_owners(f, t) { o }];
       work += scope_fn::deps(f, t);
-      #ends "inherited"
+      #ends "each variable is expanded once: out holds it, and f has finitely many variables"
       while len(work) > 0 {
         a = work[len(work) - 1]!;
         work = work[0..len(work) - 1];
@@ -1799,7 +1794,7 @@ fn captures_of_displaced_records(f: ir::Function, code: ir::Node, set_dbref: int
   displaced: vector<integer> = [];
   for t in 0..scope_fn::count(f) {
     nm = scope_fn::name(f, t);
-    #ends "inherited"
+    #decreases len(nm)
     while nm.starts_with("_") {
       nm = nm[1..len(nm)];
     }

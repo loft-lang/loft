@@ -151,7 +151,7 @@ fn hot_helpers(x: Cx, candidates: vector<integer>) -> vector<boolean> {
     }
   }
   seen: vector<boolean> = [for _ in 0..count { false }];
-  #ends "inherited"
+  #ends "each definition is walked once (seen): a round pops one entry and a walk pushes only candidate definitions below count"
   while len(work) > 0 {
     f = work[len(work) - 1]!;
     work = work[0..len(work) - 1];
@@ -458,7 +458,7 @@ pub fn assemble_roots(b: ir::Bundle, roots_in: vector<integer>, head: text, name
   }
   // The twins the bodies asked for, and the ones those ask for in turn (`write_twins`).
   done = 0;
-  #ends "inherited"
+  #ends "done advances once per round; request_twin adds only a twin not asked for before, from a finite set of (definition, variant) pairs"
   while done < len(x.twins) {
     why = write_one(x, cgen_names::copy_twin(x.twins[done]!), pieces, candidates);
     if why != "" {
@@ -650,7 +650,7 @@ fn reflect_table(b: ir::Bundle) -> text {
       efields = types::record_fields(ts, elem!);
       whole = true;
       ki2 = 0;
-      #ends "inherited"
+      #decreases len(keys) - (ki2 + 1)
       while ki2 + 1 < len(keys) {
         if efields[keys[ki2] ?? -1] == null {
           whole = false;
@@ -660,7 +660,7 @@ fn reflect_table(b: ir::Bundle) -> text {
       if whole {
         k_items: vector<text> = [];
         ki2 = 0;
-        #ends "inherited"
+        #decreases len(keys) - (ki2 + 1)
         while ki2 + 1 < len(keys) {
           ef = efields[keys[ki2]!]!;
           k_items += ["{{ {cgen::c_string(ef.name)}, {ef.position}, {keys[ki2 + 1]!} }}"];

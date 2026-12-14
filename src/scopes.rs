@@ -141,6 +141,7 @@ pub use closure_keep::{ClosureClass, closure_classes};
 use confinement::{relocate_null_init, rest_store_oracle, store_confinement, store_lifetime_guard};
 use disturbance::Disturbance;
 pub use disturbance::{DisturbedParams, ViewCause, disturbed_params_map};
+pub(crate) use disturbance::{body_grows, body_hands_place, calls_grow, walk_place, walked_body};
 pub(crate) use handles::handle_rhs_kinds;
 use handles::retain_shared_handles;
 pub(crate) use handoff::{

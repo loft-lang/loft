@@ -772,6 +772,7 @@ fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, src: 
 
 fn ends_in_halt_call(e: el::El, n: ir::Node) -> boolean {
   cur = el_ir::unspan(n);
+  #ends "each round steps into the last operator of a block: the IR is a finite tree, so a call or another node returns"
   while true {
     match cur {
       NdBlock { block } => {
@@ -1054,6 +1055,7 @@ fn is_a_lookup(e: el::El, code: ir::Node) -> boolean {
 fn lookup_kind(e: el::El, leaf: ir::Node) -> integer {
   lookup = leaf;
   going = true;
+  #ends "each round steps into an OpGet call's first argument: the IR is a finite tree, so a node that is no such call clears `going`"
   while going {
     going = false;
     match lookup {
@@ -1293,6 +1295,7 @@ fn nstore_place_what(e: el::El) -> text {
   paren_depth = 0;
   commas = 0;
   i = at - 1;
+  #decreases i
   while i >= 0 && (e.p.line[i] ?? -1) == ln {
     tk = e.p.src[i]!;
     if tk is RParen || tk is RBracket || tk is RBrace {
@@ -1340,6 +1343,7 @@ fn nstore_place_what(e: el::El) -> text {
       j = i - 1;
       has_colon = false;
       loc_nm = "";
+      #decreases j
       while j >= 0 && (e.p.line[j] ?? -1) == ln {
         jt = e.p.src[j]!;
         if jt is Semi || jt is LBrace { break; }

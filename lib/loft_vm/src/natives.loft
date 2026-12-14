@@ -114,6 +114,8 @@ N_GET_STORE_LOCK = 226;
 pub fn native_handler(name: text) -> integer {
   match name {
     "n_assert" => N_ASSERT,
+    // @C203 — a loop marker's check: `assert`'s, under a name `@FR-WF-Pure` admits.
+    "n___loop_check" => N_ASSERT,
     "n_stack_trace" => N_STACK_TRACE,
     "n_kernel_listen" => N_KERNEL + 0,
     "n_kernel_pump" => N_KERNEL + 1,
@@ -1020,7 +1022,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
     }
     h = pjobs[k]!.held;
     j = 0;
-    #ends "inherited"
+    #decreases len(h) - (j + 2)
     while j + 2 < len(h) {
       if (kind == PAR_DISCARD || (h[j] ?? -1) != rs) && crt::store_live(h[j] ?? NULL_STORE) {
         crt::free_ref(h[j] ?? NULL_STORE, h[j + 1] ?? 0, h[j + 2] ?? 0);
@@ -1085,7 +1087,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
   if kind == PAR_QUEUE_REF {
     r = pjobs[k]!.refs;
     j = 0;
-    #ends "inherited"
+    #decreases len(r) - (j + 2)
     while j + 2 < len(r) {
       st = r[j] ?? NULL_STORE;
       seen = false;
@@ -1115,7 +1117,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
 // The topmost buffer of a kind.
 fn par_top(pbufs: vector<ParBuf>, kind: integer) -> integer {
   i = len(pbufs) - 1;
-  #ends "inherited"
+  #decreases i
   while i >= 0 && (pbufs[i]?.kind ?? -1) != kind {
     i -= 1;
   }

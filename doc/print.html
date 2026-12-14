@@ -131,7 +131,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t == <span class="nm">54321</span>, <span class="st">"Result was {t} instead of 54321"</span>);</code></pre>
 <p>A range with no upper bound, <code>a..</code>, counts up until the body leaves it with <code>break</code> or <code>return</code> — the first square above 50 is 64, found at i = 8.</p>
 <pre><code>  first = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"the break once i * i passes 50, at i = 8"</span>
   <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">1..</span> {
     <span class="kw">if</span> i * i &gt; <span class="nm">50</span> {
       first = i;
@@ -143,7 +143,6 @@
 <p>Loft has two loop statements: <code>for</code>, which walks a range or a collection, and <code>while</code>, which repeats as long as its condition holds. A <code>for</code> over a BOUNDED range carries its own end, so it is the one to reach for; a <code>while</code> does not, and <code>while true { }</code> runs until something stops it. Because nothing bounds a <code>while</code>, its body must move the condition towards false — here <code>n += 1</code> is what ends the loop. This is the same sum as the <code>for</code> above, written the other way.</p>
 <pre><code>  n = <span class="nm">1</span>;
   t = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
   while n &lt;= <span class="nm">5</span> {
     t += n;
     n += <span class="nm">1</span>;
@@ -2889,7 +2888,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   yield factor * <span class="nm">10</span>;
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">forwards_with_argument</span>() -&gt; iterator&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"scaled_by(4) yields exactly two values"</span>
   <span class="kw">for</span> v <span class="kw">in</span> <span class="fn-call">scaled_by</span>(<span class="nm">4</span>) {
     yield v;
   }
@@ -2909,14 +2908,14 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="iterating-with-a-for-loop">Iterating with a for loop</h2>
 <pre><code>  total = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"count_up(1, 6) yields once per i in 1..6: five values"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">count_up</span>(<span class="nm">1</span>, <span class="nm">6</span>) {
     total += n;
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(total == <span class="nm">15</span>, <span class="st">"sum 1..5: {total}"</span>);</code></pre>
 <p>Squares via for loop with index tracking.</p>
 <pre><code>  idx = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"squares(4) yields once per i in 1..=4: four values"</span>
   <span class="kw">for</span> s <span class="kw">in</span> <span class="fn-call">squares</span>(<span class="nm">4</span>) {
     idx += <span class="nm">1</span>;
     <span class="kw">if</span> idx == <span class="nm">1</span> { <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="nm">1</span>, <span class="st">"sq1: {s}"</span>); }
@@ -2929,7 +2928,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p><code>counted</code> is asked for a thousand values and the loop breaks after six. Its step counter shows the body ran six times, not a thousand — the work for the values nobody asked for was never done.</p>
 <pre><code>  trace = <span class="en">Trace</span> { steps: <span class="nm">0</span> };
   seen = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"the break once seen passes 5; counted(1000, trace) stops after 1000 values anyway"</span>
   <span class="kw">for</span> _ <span class="kw">in</span> <span class="fn-call">counted</span>(<span class="nm">1000</span>, trace) {
     seen += <span class="nm">1</span>;
     <span class="kw">if</span> seen &gt; <span class="nm">5</span> { <span class="kw">break</span>; }
@@ -2950,21 +2949,21 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <h2 id="generators-with-parameters">Generators with parameters</h2>
 <p><code>len_twice</code> takes a text parameter and yields its length twice. The text value is preserved across the yield.</p>
 <pre><code>  lt_total = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"len_twice yields exactly two values"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">len_twice</span>(<span class="st">"hello"</span>) {
     lt_total += n;
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(lt_total == <span class="nm">10</span>, <span class="st">"len_twice: {lt_total}"</span>);</code></pre>
 <h2 id="delegation-with-yield-from">Delegation with yield from</h2>
 <pre><code>  yf_total = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"outer_combined yields four values: 1, inner_vals' two, 2"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">outer_combined</span>() {
     yf_total += n;
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(yf_total == <span class="nm">33</span>, <span class="st">"yield from: 1+10+20+2={yf_total}"</span>);</code></pre>
 <p>A forwarding loop — <code>for v in sub(arg) { yield v; }</code> — means the same thing as <code>yield from sub(arg)</code>; both work on both backends.</p>
 <pre><code>  fwd_total = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"forwards_with_argument passes on scaled_by(4)'s two values"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">forwards_with_argument</span>() {
     fwd_total += n;
   }
@@ -2972,7 +2971,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <h2 id="early-termination-with-break">Early termination with break</h2>
 <p>Stop after the first 5 values from a 1000-element generator.</p>
 <pre><code>  limit_total = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"the break once n passes 5; large_range(1000) stops after 1000 values anyway"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">large_range</span>(<span class="nm">1000</span>) {
     <span class="kw">if</span> n &gt; <span class="nm">5</span> { <span class="kw">break</span>; }
     limit_total += n;
@@ -2989,7 +2988,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(second_pass == <span class="nm">0</span>, <span class="st">"the same generator a second time is empty: {second_pass}"</span>);</code></pre>
 <p>And a generator has no <code>return</code>: values leave it only through <code>yield</code>, so <code>return</code>, <code>return value</code> and a body ending in a value are all refused at compile time.  <code>break</code> is how a body ends early — <code>first_positive</code> yields the first positive element and stops there.</p>
 <pre><code>  fp_seq = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"first_positive yields at most one value: it breaks after its first yield"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">first_positive</span>([-<span class="nm">1</span>, <span class="nm">5</span>, <span class="nm">9</span>]) { fp_seq = fp_seq * <span class="nm">10</span> + n; }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(fp_seq == <span class="nm">5</span>, <span class="st">"first_positive stops after its one value: {fp_seq}"</span>);
 }</code></pre>
@@ -3994,7 +3993,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
     <span class="kw">return</span> <span class="kw">false</span>;
   }
   d = <span class="nm">2</span>;
-  #ends <span class="st">"inherited"</span>
+  #decreases n - d * d
   while d * d &lt;= n {
     <span class="kw">if</span> n % d == <span class="nm">0</span> {
       <span class="kw">return</span> <span class="kw">false</span>;
@@ -4006,7 +4005,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <pre><code><span class="kw">fn</span> <span class="fn-call">nth_prime</span>(n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   found = <span class="nm">0</span>;
   candidate = <span class="nm">1</span>;
-  #ends <span class="st">"inherited"</span>
+  #ends <span class="st">"found reaches n: the primes never run out, so a later candidate is always prime"</span>
   while found &lt; n {
     candidate += <span class="nm">1</span>;
     <span class="kw">if</span> <span class="fn-call">is_prime</span>(candidate) {
@@ -4046,7 +4045,6 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <pre><code><span class="kw">fn</span> <span class="fn-call">walk_to</span>(<span class="kw">limit</span>: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   total = <span class="nm">0</span>;
   step = <span class="nm">0</span>;
-  #ends <span class="st">"inherited"</span>
   while step &lt; <span class="kw">limit</span> {
     step += <span class="nm">1</span>;
     total += <span class="fn-call">fib</span>(step);
@@ -4758,7 +4756,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <h2 id="stdlib-output-and-diagnostics">Output and Diagnostics</h2>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(test: <span class="ty"><a href="stdlib-types.html">boolean</a></span>, message: <span class="ty"><a href="stdlib-types.html">text</a></span>, <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>: <span class="ty"><a href="stdlib-types.html">text</a></span>, line: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>
-<p>Panics with message if test is false. Use to verify invariants during development. In production mode (--production), logs an error instead of aborting. The file and line are injected by the compiler; do not pass them manually. Safe to call from <code>par</code> workers: failures write to the log/stderr sink, which the host serialises across threads.</p>
+<p>Panics with message if test is false. Use to verify invariants during development. In production mode (--production), logs an error instead of aborting.  A shipped build (--ship) does not check it: one whose condition has no effect is gone there. The file and line are injected by the compiler; do not pass them manually. Safe to call from <code>par</code> workers: failures write to the log/stderr sink, which the host serialises across threads.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-output-and-diagnostics.html">panic</a></span>(message: <span class="ty"><a href="stdlib-types.html">text</a></span>, <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>: <span class="ty"><a href="stdlib-types.html">text</a></span>, line: <span class="ty"><a href="stdlib-types.html">integer</a></span>)</code></pre>

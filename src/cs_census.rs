@@ -18,8 +18,9 @@
 //! - `recursive` — a routine on a call cycle, direct or mutual (step 4); `calls-fn-value` — a
 //!   routine that calls through a function value, which may call anything (steps 4 and 7).
 //! - `while`, `while-true`, `for-open-range`, `for-iterator`, `for-generator` — a loop with no
-//!   end of its own (step 3).  A `for` over a collection its body grows through a call is not
-//!   counted here: that needs the scope pass's disturbance fact, and is step 3's to add.
+//!   end of its own (step 3); `for-grown` — a `for` over a collection its body adds to, itself
+//!   or through a call (the scope pass's disturbance fact), detail `marked` when it says what
+//!   ends it.
 //! - `long` — a routine over 100 lines (step 2).
 //! - `no-const` — a record or collection parameter the routine never writes, hands to no
 //!   writing callee and returns no place of, without `const` (step 5).

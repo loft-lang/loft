@@ -98,7 +98,7 @@ fn detach_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, freed: vector<intege
     NdBlock { block } => {
       ops = [for x in block[0].operators { x }];
       at = 0;
-      #ends "inherited"
+      #decreases len(ops) - at
       while at < len(ops) {
         t = owner_takes_buffer(b, ops[at]!, f);
         if t < 0 || !scope_fn::has(freed, t / 65536) || !scope_fn::has(owned, t % 65536) {
@@ -108,7 +108,6 @@ fn detach_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, freed: vector<intege
         bv = t % 65536;
         last = at;
         j = len(ops) - 1;
-        #ends "inherited"
         while j >= at {
           if names_var(ops[j]!, bv) {
             last = j;

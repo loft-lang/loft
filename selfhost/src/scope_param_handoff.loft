@@ -1171,7 +1171,7 @@ fn walk_lined_refusals(
 ) {
   line = line_in;
   cur_node = code;
-  #ends "inherited"
+  #ends "cur_node unwraps one NdSpan layer each round; the IR is a finite tree"
   while cur_node is NdSpan {
     match cur_node {
       NdSpan { pos, inner } => {

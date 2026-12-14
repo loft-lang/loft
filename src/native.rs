@@ -393,6 +393,8 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("t_9JsonValue_keys", n_keys),
     ("t_9JsonValue_fields", n_fields),
     ("t_9JsonValue_has_field", n_has_field),
+    // @C203 — a loop marker's check: `assert`'s, under a name `@FR-WF-Pure` admits.
+    ("n___loop_check", n_assert),
 ];
 
 // ── lib/web natives — wasm-pack build only (TTT v3.5) ────────────────────

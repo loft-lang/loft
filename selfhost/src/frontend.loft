@@ -7,6 +7,7 @@
 // the settled IR.  What the elaboration does not carry yet is recorded in `El.refused`.
 
 use ir;
+use el_loop_walk;
 use lex;
 use syntax;
 use el;
@@ -66,6 +67,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
 // text-return promotion and the work buffers, then the stored-reference checks and the
 // copy, upgrade and drop cascades.
 fn settle(e: el::El) {
+  el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);

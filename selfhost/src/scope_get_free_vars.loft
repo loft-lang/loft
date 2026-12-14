@@ -330,7 +330,6 @@ fn captured_view_stand_down(s: scope_scan::Scopes, f: ir::Function, guarded: vec
     }
   }
   k = len(drop_at) - 1;
-  #ends "inherited"
   while k >= 0 {
     guarded.remove(drop_at[k]!);
     k -= 1;
@@ -541,7 +540,7 @@ fn fnref_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: v
   classed_ok = env_variable("LOFT_NO_CLASSED_STAND_DOWN") == null;
   one_holders: vector<integer> = if classed_ok { scope_closure_keep::one_holder_records(b, f, s.def_code) } else { [] };
   k = len(releases) - 1;
-  #ends "inherited"
+  #decreases k
   while k >= 0 {
     rel = releases[k]!;
     k -= 1;
@@ -593,7 +592,6 @@ fn fnref_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: v
     }
     guarded = ir::NdInsert { items: release };
     j = len(records) - 1;
-    #ends "inherited"
     while j >= 0 {
       r = records[j]!;
       j -= 1;
@@ -709,7 +707,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   if len(per_run) > 0 {
     owners: vector<integer> = [];
     pk = 0;
-    #ends "inherited"
+    #decreases len(per_run) - pk
     while pk < len(per_run) {
       loc = per_run[pk]!;
       rec = per_run[pk + 1]!;
@@ -841,7 +839,6 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     } else {
       free = scope_drops::free_ref(s, v);
       k = len(buffers) - 1;
-      #ends "inherited"
       while k >= 0 {
         free = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: v }, ir::NdVar { n: buffers[k]! }] }, t: free, f: ir::NdNull };
         k -= 1;
@@ -974,7 +971,7 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
     }
   }
   i = 0;
-  #ends "inherited"
+  #ends "each round steps i or removes ls[i]; a free it moves goes to the first statement naming pw, so meeting it again moves it no later than i, and i steps on"
   while i < len(ls) {
     pb = -1;
     pw = -1;
@@ -1184,7 +1181,7 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   // before `r` is nulled; and every stand-down runs ahead of the earliest cascade or free of any
   // participating record.
   ordered: vector<AdoptedRec> = [];
-  #ends "inherited"
+  #decreases len(valid)
   while len(valid) > 0 {
     pos = 0;
     found = false;
@@ -1324,13 +1321,13 @@ fn stand_down_entry_at(s: scope_scan::Scopes, f: ir::Function, ls: vector<ir::No
     p -= 1;
   }
   if rebound_fix {
-    #ends "inherited"
+    #decreases p
     while p > 0 && fklink_stmt(f, ls[p - 1]!) {
       p -= 1;
     }
     if p > 0 && keep_stand_down_of(s, ls[p - 1]!, x) {
       p -= 1;
-      #ends "inherited"
+      #decreases p
       while p > 0 && fklink_stmt(f, ls[p - 1]!) {
         p -= 1;
       }

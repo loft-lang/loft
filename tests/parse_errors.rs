@@ -6126,7 +6126,7 @@ fn a_deviation_marker_without_its_reason_is_refused() {
 #[test]
 fn a_deviation_marker_changes_no_answer() {
     code!(
-        "#recursive \"n falls\"\nfn d(n: integer) -> integer { if n <= 0 { 0 } else { d(n - 1) + 1 } }\nfn test() {\n  n = 0;\n  #ends \"n reaches 3\"\n  while n < 3 { n += 1; }\n  assert(d(n) == 3, \"d\");\n}"
+        "#recursive \"n falls\"\nfn d(n: integer) -> integer { if n <= 0 { 0 } else { d(n - 1) + 1 } }\nfn test() {\n  n = 0;\n  s = 1;\n  #ends \"n reaches 3\"\n  while n < 3 { n += s; }\n  assert(d(n) == 3, \"d\");\n}"
     );
 }
 
@@ -6158,9 +6158,9 @@ fn main() {{
   b = Box {{ items: [1, 2], f: fn(x: integer) -> integer {{ x + 1 }} }};
   grow(b);
   answer();
-  n = 0;
+  n = 0; s = 1;
   #ends \"n reaches 3\"
-  while n < 3 {{ n += 1; }}
+  while n < 3 {{ n += s; }}
   while true {{ n += 1; if n > 5 {{ break; }} }}
   for i in 0.. {{ if i > 2 {{ break; }} }}
   for w in Walk {{ n: 0 }} {{ n += w; }}

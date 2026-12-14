@@ -198,7 +198,7 @@ fn yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<inte
   f = def.variables;
   handed_temps(b, f, value, out);
   i = 0;
-  #ends "inherited"
+  #ends "a closure: out gains only handed temps of f not already in it, and i advances once per round"
   while i < len(out) {
     for dep in own::tp_depend(f, out[i]!) {
       if handed_temp(f, dep) {
@@ -282,7 +282,7 @@ fn handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<int
     _ => {},
   }
   tail = bare;
-  #ends "inherited"
+  #ends "each round descends one block into its last operator; the IR is a finite tree"
   while tail is NdBlock {
     tail = match tail {
       NdBlock { block } => {
@@ -745,7 +745,6 @@ fn gen_node_tail(n: ir::Node) -> ir::Node {
     NdBlock { block } => {
       ops = block[0]!.operators;
       i = len(ops) - 1;
-      #ends "inherited"
       while i >= 0 {
         if !(loop_shape::unspan(ops[i]!) is NdLine) {
           return gen_node_tail(ops[i]!);
@@ -756,7 +755,6 @@ fn gen_node_tail(n: ir::Node) -> ir::Node {
     },
     NdInsert { items } => {
       i = len(items) - 1;
-      #ends "inherited"
       while i >= 0 {
         if !(loop_shape::unspan(items[i]!) is NdLine) {
           return gen_node_tail(items[i]!);

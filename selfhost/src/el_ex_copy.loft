@@ -556,6 +556,7 @@ pub fn buffer_field(e: el::El, n: ir::Node, buf: integer) -> integer? {
 pub fn dep_closure(vars: el_vars::Vars, start: integer) -> vector<integer> {
   seen: vector<integer> = [];
   stack = [start];
+  #ends "each round pops one; a variable is pushed only when it first enters `seen`"
   while len(stack) > 0 {
     v = stack[-1];
     stack = stack[..-1];
@@ -1245,6 +1246,7 @@ pub fn views_an_argument(vars: el_vars::Vars, v: integer) -> boolean {
 pub fn views_a_local(vars: el_vars::Vars, v: integer) -> boolean {
   work: vector<integer> = [v];
   at = 0;
+  #ends "a variable joins `work` once (the contains check): `at` catches up with len(work)"
   while at < len(work) {
     w = work[at]!;
     at += 1;

@@ -1726,6 +1726,7 @@ pub fn ls_views_local(e: el::El, vars: el_vars::Vars, ls: vector<integer>) -> bo
   }
   work: vector<integer> = [for x in ls { x }];
   at = 0;
+  #ends "at advances one per round, and a var enters work at most once (work.contains guards the push)"
   while at < len(work) {
     v = work[at]!;
     at += 1;
@@ -2179,6 +2180,7 @@ fn coalesce_default_var(tail: ir::Node) -> integer {
 // reads (`q.items`, `w[0]`, `w[0].items`) — or -1.
 fn place_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
   at = n;
+  #ends "at descends to the inner expression of a member or index node each round; the syntax tree is finite and anything else sets -1 or returns"
   while at >= 0 {
     match e.p.nodes[at] {
       SMember { e: me, call } => { at = if call { -1 } else { me ?? -1 }; },
@@ -3224,6 +3226,7 @@ pub fn tail_call_into_local(e: el::El, vars: el_vars::Vars, code: ir::Node) -> i
   bl = match code { NdBlock { block } => block[0]!, _ => return code };
   v = match el_ir::unspan(bl.operators[-1]) { NdVar { n } => n, _ => return code };
   at = len(bl.operators) - 2;
+  #decreases at
   while at >= 0 {
     if el_ir::is_line(bl.operators[at]!) {
       at -= 1;
@@ -4081,6 +4084,7 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
         }
         if at < 0 {
           at = 0;
+          #decreases len(bl.operators) - at
           while at < len(bl.operators) && bl.operators[at] is NdLine {
             at += 1;
           }

@@ -1131,7 +1131,7 @@ pub fn introspect <D: SqlDb> (d: D, dial: Dialect, table: text) -> TableDef {
   if !rc.ok() {
     return no_table("cannot read the catalogue: {d.db_last_error()}");
   }
-  #ends "inherited"
+  #ends "rc.next() answers false after the catalogue query's last row"
   while rc.next() {
     cn = rc.col(0) ?? "";
     ct = rc.col(1) ?? "";
@@ -1174,14 +1174,14 @@ pub fn introspect <D: SqlDb> (d: D, dial: Dialect, table: text) -> TableDef {
     // the inner query is simply an inner query.
     qi: SqlText = "SELECT name FROM pragma_index_list({table})";
     ri = d.db_rows(qi);
-    #ends "inherited"
+    #ends "ri.next() answers false after the index list's last row"
     while ri.next() {
       ixn = ri.col(0) ?? "";
       if ixn == "" { continue }
       ixc: vector<IndexColumn> = [];
       qx: SqlText = "SELECT name, \"desc\" FROM pragma_index_xinfo({ixn}) WHERE key = 1 ORDER BY seqno";
       rx = d.db_rows(qx);
-      #ends "inherited"
+      #ends "rx.next() answers false after the index's last key column"
       while rx.next() {
         xn = rx.col(0) ?? "";
         xd = rx.col(1) ?? "0";
@@ -1201,7 +1201,7 @@ pub fn introspect <D: SqlDb> (d: D, dial: Dialect, table: text) -> TableDef {
   qx2 = catalog_indexes(dial, table);
   r2 = d.db_rows(qx2);
   if r2.ok() {
-    #ends "inherited"
+    #ends "r2.next() answers false after the catalogue query's last row"
     while r2.next() {
       i0 = r2.col(0) ?? "";
       i1 = r2.col(1) ?? "";

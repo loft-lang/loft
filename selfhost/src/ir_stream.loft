@@ -509,7 +509,7 @@ fn walk_not_local(b: ir::Bundle, ops: Ops, f: ir::Function, body: vector<ir::Nod
 fn count_all(n: ir::Node, counts: &vector<integer>) {
   x = named_here(n);
   if x >= 0 {
-    #ends "inherited"
+    #decreases x - len(counts)
     while len(counts) <= x {
       counts += [0];
     }
@@ -569,7 +569,7 @@ fn producer_not_local(b: ir::Bundle, ops: Ops, prod: ir::Node, r: integer, store
 fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list_in: vector<ir::Node>, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>) -> vector<ir::Node> {
   list = list_in;
   at = 0;
-  #ends "inherited"
+  #ends "at moves past the statement a examined each round (a fusion also drops two statements); the loop breaks when fewer than three statements remain at or after at"
   while true {
     st = statements(list);
     k = -1;
@@ -1102,7 +1102,7 @@ fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vec
     if scope_fn::unspan(a) is NdNull {
       nl = typed_null(b, scope_fn::tp(callee, a#index));
       if nl is NdNull {
-        #ends "inherited"
+        #decreases len(f.variables) - saved
         while len(f.variables) > saved {
           f.variables.remove(len(f.variables) - 1);
         }
@@ -1136,7 +1136,7 @@ fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vec
   }
   if !fused {
     // The call keeps its arguments, whose own fusions were made before the copy.
-    #ends "inherited"
+    #decreases len(f.variables) - saved
     while len(f.variables) > saved {
       f.variables.remove(len(f.variables) - 1);
     }

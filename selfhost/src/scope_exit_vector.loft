@@ -231,7 +231,7 @@ fn mint_at(b: ir::Bundle, f: ir::Function, stmts: vector<ir::Node>, i: integer, 
 // `Type::peel_link`: `base()`, then every `&` peeled.
 fn peel_link(t: ir::TypeT) -> ir::TypeT {
   u = scope_fn::base(t);
-  #ends "inherited"
+  #ends "u unwraps one TyRefVar layer each round; a type is a finite tree"
   while true {
     match u {
       TyRefVar { inner } => { u = scope_fn::base(inner); },

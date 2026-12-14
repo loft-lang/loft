@@ -1659,7 +1659,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
   for a in args {
     arg_idx = a#index;
     if len(preamble) > 0 {
-      #ends "inherited"
+      #decreases arg_idx - len(hoisted_from)
       while len(hoisted_from) < arg_idx {
         hoisted_from += [0];
       }
@@ -1783,7 +1783,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     ls += [scanned];
   }
   if len(preamble) > 0 && len(ls) == len(args) {
-    #ends "inherited"
+    #decreases len(args) - len(hoisted_from)
     while len(hoisted_from) < len(args) {
       hoisted_from += [0];
     }

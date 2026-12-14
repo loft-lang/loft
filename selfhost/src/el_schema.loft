@@ -120,6 +120,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   // Each `vector<T>` field's `main_vector<T>` wrapper (and `vector<T>`) where no construct made
   // it, at the position the lexer has reached: the end of the file.
   eof = el::pos_at(e, len(e.p.src) - 1);
+  #ends "the walk stops at the end of the definitions; the wrappers it adds are made once per element type (main_vector<T> is looked up first)"
   for d in e.b.data.definitions {
     // Definitions from `start_def` onward belong to the current layout batch (including imported
     // modules laid out in `between_passes` under `@FR-L-Escape`, loft#2749, and generic instances
@@ -143,6 +144,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       }
     }
   }
+  #ends "the walk stops at the end of the definitions; a fill adds only vector rows, which this walk does not fill"
   for d in e.b.data.definitions {
     // (`layout_blocked`: a field whose type still names an unresolved stub — a closure record's
     // `Unknown(0)` or a cyclic `use` stub — waits until the stub resolves.)
@@ -171,6 +173,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   // P191: each keyed local's store type — a `hash`, `index`, `spatial` or `trie`, through a `?` —
   // registered before the schema is finished, in function and variable order; a `sorted` is made
   // where it is met.
+  #ends "the walk stops at the end of the definitions; keyed_type adds only vector rows, which this walk skips"
   for d in e.b.data.definitions {
     if d.def_type != el::DT_FUNCTION || !(d#index >= start_def || d.source == e.source) {
       continue;
@@ -540,6 +543,7 @@ pub fn link_word_row(e: el::El, t: ir::TypeT) -> integer {
 // somewhere to live; a `reference<S>?` keeps the pointer's own null.  Then every enum still
 // without a store type is registered — the synthetic ones this made.
 fn synth_nullable_struct_fields(e: el::El) {
+  #ends "the walk stops at the end of the definitions; the `__nullable<S>` defs it adds are synthetic, which it skips"
   for host in e.b.data.definitions {
     if host.synthetic != "" || !(host.def_type == el::DT_STRUCT || host.def_type == el::DT_ENUM_VALUE && len(host.attributes) > 0) {
       continue;
@@ -664,6 +668,7 @@ fn qualified_type_name(e: el::El, d: integer) -> text {
 fn colons(t: text) -> integer {
   n = 0;
   i = 0;
+  #decreases len(t) - (i + 1)
   while i + 1 < len(t) {
     if t[i..i + 2] == "::" {
       n += 1;
@@ -910,6 +915,7 @@ fn reaches_present(e: el::El, from: integer, goal: integer) -> boolean {
   seen: vector<integer> = [];
   work: vector<integer> = [from];
   next = 0;
+  #ends "next advances one per round, and a struct's fields are queued only the first time it is met (seen guards it)"
   while next < len(work) {
     d = work[next]!;
     next += 1;
@@ -1937,6 +1943,7 @@ fn link_inline_holders(e: el::El, linked: &vector<integer>) {
   if len(linked) == 0 || env_variable("LOFT_NO_INLINE_HOLDER_LINK") != null {
     return;
   }
+  #ends "each round links at least one type not yet linked or returns, and e.b.types is finite"
   while true {
     grown: vector<integer> = [];
     for t in e.b.types {

@@ -59,7 +59,7 @@ fn sum_pts(m: Mk) -> integer {
 /// The shape: chain exits, one literal exit, a chain tail.
 fn scan(n: integer, hit: integer) -> Mk {
   k = 0;
-  #ends "inherited"
+  #ends "k climbs by one each round: the return once k reaches n"
   while true {
     if k >= n { return no_mk() }
     k += 1;
@@ -84,7 +84,7 @@ fn c1() {
 /// `parse_circle` itself: the literal's vector is a local also appended into a parameter.
 fn scan_into(sc: Sk, n: integer, hit: integer) -> Mk {
   k = 0;
-  #ends "inherited"
+  #ends "k climbs by one each round: the return once k reaches n"
   while true {
     if k >= n { return no_mk() }
     k += 1;
@@ -181,7 +181,7 @@ fn c6() {
 /// Two literal exits, each omitting a field (its default), and a `while` condition.
 fn scan_bad(n: integer, bad_at: integer) -> Mk {
   k = 0;
-  #ends "inherited"
+  #decreases n - k
   while k < n {
     k += 1;
     if k == bad_at { return Mk { bad: true, pts: [] } }
@@ -207,7 +207,7 @@ fn no_sc() -> Sc { Sc { ok: false, at: 0, value: 0.0 } }
 /// A scalar record (native's value record) with the same exits.
 fn find(n: integer, want: integer) -> Sc {
   k = 0;
-  #ends "inherited"
+  #ends "k climbs by one each round: the return once k reaches n"
   while true {
     if k >= n { return no_sc() }
     k += 1;
@@ -283,7 +283,7 @@ fn c11() {
 /// Two literal exits and a mid-body chain.
 fn scan2(n: integer, hit: integer) -> Mk {
   k = 0;
-  #ends "inherited"
+  #ends "k climbs by one each round: the return once k reaches n"
   while true {
     if k >= n { return no_mk() }
     k += 1;
@@ -384,7 +384,7 @@ fn scan_fail() -> Scan { Scan { ok: false, at: -1, value: 0.0 } }
 // shape A: a literal exit, a chain tail
 fn find_w(s: text, c: integer, start: integer) -> Scan {
   i = start;
-  #ends "inherited"
+  #decreases len(s) - i
   while i < len(s) {
     if s.byte_at(i) == c { return Scan { ok: true, at: i + 1, value: 0.5 } }
     i += 1;
@@ -395,7 +395,7 @@ fn find_w(s: text, c: integer, start: integer) -> Scan {
 fn digits(s: text, i: integer) -> Scan {
   if i >= len(s) { return scan_fail() }
   j = i;
-  #ends "inherited"
+  #decreases len(s) - j
   while j < len(s) && s.byte_at(j) >= 48 && s.byte_at(j) <= 57 { j += 1; }
   if j == i { return scan_fail() }
   Scan { ok: true, at: j, value: (j - i) as float }

@@ -353,6 +353,7 @@ fn classify_site(e: el::El, vars: el_vars::Vars, code: ir::Node, ls: vector<inte
   buf_v = if bv >= 0 { el_vars::var(vars, ctx.names[bv] ?? "") } else { -1 };
   copied: vector<integer> = [for c in ls if (el_ex_copy::views_an_argument(vars, c) && !el_ex_deliver::marked_vector_borrow(vars, c) && bv >= 0 && buf_v != c) || jo_delivered(e, vars, c, ctx) { c }];
   at = 0;
+  #ends "at advances one per round, and a var enters expanded at most once (expanded.contains guards the push)"
   while at < len(expanded) {
     v = expanded[at];
     at += 1;

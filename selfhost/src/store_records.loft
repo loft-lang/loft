@@ -213,7 +213,7 @@ fn describe_temp_val(b: ir::Bundle, f: ir::Function, t: integer, val: ir::Node, 
       if is_projection_call(b, d) && len(args) > 0 {
         root = args[0]!;
         climbing = true;
-        #ends "inherited"
+        #ends "root steps into the first argument of a projection call each round; the IR is a finite tree"
         while climbing {
           climbing = false;
           match binds::unspan_node(root) {
@@ -446,7 +446,7 @@ fn replace_all_str(s: text, pat: text, rep: text) -> text {
   }
   out = "";
   rest = s;
-  #ends "inherited"
+  #decreases len(rest)
   while len(rest) > 0 {
     pos = rest.find(pat);
     if pos == null {
@@ -465,7 +465,7 @@ fn call_forms_str(s: text, op: text, words: text) -> text {
   out = "";
   rest = s;
   backticked = op.starts_with("`");
-  #ends "inherited"
+  #decreases len(rest)
   while len(rest) > 0 {
     pos = rest.find(op);
     if pos == null {
@@ -507,7 +507,7 @@ fn is_alnum_ascii(s: text) -> boolean {
 fn op_reads_str(s: text) -> text {
   out = "";
   rest = s;
-  #ends "inherited"
+  #decreases len(rest)
   while len(rest) > 0 {
     pos = rest.find("`Op");
     if pos == null {
@@ -532,7 +532,7 @@ fn op_reads_str(s: text) -> text {
 fn rename_terms_str(terms: Terms, s: text, line: integer) -> text {
   out = "";
   rest = s;
-  #ends "inherited"
+  #decreases len(rest)
   while len(rest) > 0 {
     pos = rest.find("`");
     if pos == null {
@@ -570,7 +570,7 @@ fn one_holder_each_str(s: text) -> text {
   list = s[cut..len(s)];
   seen: vector<text> = [];
   rest = list;
-  #ends "inherited"
+  #decreases len(rest)
   while len(rest) > 0 {
     sep = rest.find(", ");
     item = if sep != null { rest[0..sep!] } else { rest };
@@ -1197,7 +1197,7 @@ fn reachable_closure(b: ir::Bundle, roots: vector<integer>) -> vector<integer> {
     }
   }
   qi = 0;
-  #ends "inherited"
+  #ends "a breadth-first walk: each callee enters queue once (seen marks it), and qi steps through queue"
   while qi < len(queue) {
     cur = queue[qi]!;
     qi += 1;
@@ -1258,7 +1258,7 @@ fn tarjan_components(b: ir::Bundle, fns: vector<integer>) -> vector<CompList> {
     stack += [root];
     on_stack[root] = true;
 
-    #ends "inherited"
+    #ends "Tarjan's walk: each round steps a frame's edge index, pushes an unvisited function (idx_of marks it) or pops a finished frame; the call graph is finite"
     while len(work) > 0 {
       top_pos = len(work) - 1;
       wf = work[top_pos]!;
@@ -1293,7 +1293,7 @@ fn tarjan_components(b: ir::Bundle, fns: vector<integer>) -> vector<CompList> {
       if vi == vl {
         comp: vector<integer> = [];
         popping = true;
-        #ends "inherited"
+        #decreases len(stack)
         while popping && len(stack) > 0 {
           w = stack[len(stack) - 1]!;
           stack = stack[0..len(stack) - 1];

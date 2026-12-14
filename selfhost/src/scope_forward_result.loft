@@ -30,7 +30,7 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 // `peel_link()` — through `?`, `&` and `Rewritten`.
 fn peel_link(t: ir::TypeT) -> ir::TypeT {
   at = scope_fn::base(t);
-  #ends "inherited"
+  #ends "at unwraps one TyRefVar or TyRewritten layer each round; a type is a finite tree"
   while at is TyRefVar || at is TyRewritten {
     at = match at { TyRefVar { inner } => scope_fn::base(inner), TyRewritten { inner } => scope_fn::base(inner), _ => at };
   }
@@ -131,7 +131,7 @@ fn is_null_guard(b: ir::Bundle, v: ir::Node, h: integer) -> boolean {
 fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, rb: integer) -> Site? {
   clear = -1;
   k = 0;
-  #ends "inherited"
+  #decreases len(ops) - (k + 1)
   while k + 1 < len(ops) {
     ca = call_args(b, ops[k]!, "OpClearVector");
     aa = call_args(b, ops[k + 1]!, "OpAppendVector");
@@ -150,7 +150,6 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, 
   }
   bind = -1;
   j = clear - 1;
-  #ends "inherited"
   while j >= 0 {
     match scope_fn::unspan(ops[j]!) {
       NdSet { var } => if var == local {
@@ -221,7 +220,6 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, 
   }
   guard = -1;
   g = bind - 1;
-  #ends "inherited"
   while g >= 0 {
     if is_null_guard(b, ops[g]!, h) {
       guard = g;

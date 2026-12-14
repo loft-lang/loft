@@ -238,7 +238,6 @@ fn put_member(g: bgen::Gen, e: ir::TypeT, abs: integer, own: boolean, first: boo
 // the tuple at `base`, last first.
 fn put_all(g: bgen::Gen, elems: vector<ir::TypeT>, base: integer, own: boolean, first: boolean, var: integer) {
   i = len(elems) - 1;
-  #ends "inherited"
   while i >= 0 {
     e = elems[i]!;
     abs = base + offset(elems, i, own);

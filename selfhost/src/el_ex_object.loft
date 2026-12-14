@@ -1219,6 +1219,7 @@ fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer)
     na = el::attribute(slot, fa.typedef[0] ?? ir::TyVoid);
     na.value_const = fa.value_const;
     e.b.data.definitions[into].attributes += [na];
+    #ends "the walk stops at the end of e.shared_vecs; an entry the body adds is named `slot`, never `fa.name`, so it matches nothing and adds no more"
     for sv in e.shared_vecs {
       if sv.rec == from && sv.name == fa.name {
         el_ex_closure::note_shared_vector(e, into, slot, sv.tp);
@@ -3587,6 +3588,7 @@ pub fn write_target_arg(name: text) -> integer {
 // `store_borrow_source`: the variable a place is read out of, or -1.
 pub fn borrow_source(n: ir::Node) -> integer {
   at = el_ir::unspan(n);
+  #ends "at descends into its first argument each round; the IR is a finite tree and any other node returns"
   while !(at is NdVar) {
     match at {
       NdCall { args } => {
@@ -4203,6 +4205,7 @@ pub fn chain_lifts(e: el::El, t: ir::TypeT) -> boolean {
 // The token after a call's `(`: the parser's peek when `parse_call` starts.
 pub fn after_paren(e: el::El, from: integer) -> integer {
   i = from;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     if e.p.src[i] is LParen {
       return i + 1;
@@ -4231,6 +4234,7 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
     return -1;
   }
   tn = type_def_nr(e, first);
+  #ends "at most two rounds: an enum value steps to its parent enum, and that, being no enum value, steps to -1"
   while tn >= 0 {
     for a in el::def(e, tn).attributes {
       if a.name == name {

@@ -451,7 +451,6 @@ pub fn tuple_handle_frees(b: ir::Bundle, owned: vector<integer>, v: integer, f: 
   }
   free = scope_fn::def_nr(b, "OpFreeRef");
   i = n - 1;
-  #ends "inherited"
   while i >= 0 {
     if owned.contains(v * 65536 + i) {
       out += [ir::NdCall { def_nr: free, args: [ir::NdTupleGet { var: v, idx: i }] }];

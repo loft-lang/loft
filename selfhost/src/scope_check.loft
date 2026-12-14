@@ -85,7 +85,7 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites; the
   // clauses not carried refuse their function.
   reuse = scope_pure_reuse::rewrite_program(b, from, free);
-  #ends "inherited"
+  #decreases len(b.data.definitions) - len(free)
   while len(free) < len(b.data.definitions) {
     free += [true];
   }
@@ -439,7 +439,7 @@ fn stale_callees(b: ir::Bundle, from: integer, d_nr: integer, code: ir::Node, re
 fn reaches_refused(b: ir::Bundle, from: integer, d_nr: integer, c: integer, refused_nrs: vector<integer>, memo: vector<integer>, path: vector<integer>) -> boolean {
   todo = [c];
   seen: vector<integer> = [];
-  #ends "inherited"
+  #ends "each definition is expanded once: seen holds it, and the definitions are finite"
   while len(todo) > 0 {
     x = todo[len(todo) - 1]!;
     todo = todo[0..len(todo) - 1];

@@ -41,7 +41,7 @@ fn read_u32_le(buf: text, off: integer) -> integer {
 fn drain_phase(h: web::WsHandler, seen: vector<integer>, expected: integer, label: text) -> integer {
   drained = 0;
   idle = 0;
-  #ends "inherited"
+  #ends "drained reaches expected as blobs arrive, or the return after 600 idle polls in a row"
   while drained < expected {
     raw = h.try_recv();
     if raw == null {

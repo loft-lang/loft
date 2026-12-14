@@ -1612,6 +1612,7 @@ pub fn key_rest(name: text) -> text {
   }
   i = 2;
   n = 0;
+  #decreases len(name) - i
   while i < len(name) && "{name[i]}" >= "0" && "{name[i]}" <= "9" {
     n = n * 10 + ("{name[i]}" as integer ?? 0);
     i += 1;
@@ -1625,6 +1626,7 @@ pub fn key_rest(name: text) -> text {
 pub fn key_spelling(name: text) -> text {
   i = 2;
   n = 0;
+  #decreases len(name) - i
   while i < len(name) && "{name[i]}" >= "0" && "{name[i]}" <= "9" {
     n = n * 10 + ("{name[i]}" as integer ?? 0);
     i += 1;
@@ -1661,6 +1663,7 @@ fn parse_iface_default_parts(name: text) -> vector<text> {
   }
   rest = name[15..len(name)];
   digits = 0;
+  #decreases len(rest) - digits
   while digits < len(rest) && "{rest[digits]}" >= "0" && "{rest[digits]}" <= "9" {
     digits += 1;
   }
@@ -1675,6 +1678,7 @@ fn parse_iface_default_parts(name: text) -> vector<text> {
   after = rest[digits + ilen + 1..len(rest)];
   us = -1;
   i = 0;
+  #decreases len(after) - i
   while i < len(after) {
     if "{after[i]}" == "_" {
       us = i;
@@ -1713,6 +1717,7 @@ pub fn interface_default_fn(e: el::El, child_nr: integer) -> integer {
   }
   hash_at = -1;
   hi = 8;
+  #decreases len(cdef.name) - hi
   while hi < len(cdef.name) {
     if "{cdef.name[hi]}" == "#" {
       hash_at = hi;
@@ -1726,6 +1731,7 @@ pub fn interface_default_fn(e: el::El, child_nr: integer) -> integer {
   tail = cdef.name[hash_at + 1..len(cdef.name)];
   us = -1;
   ui = 0;
+  #decreases len(tail) - ui
   while ui < len(tail) {
     if "{tail[ui]}" == "_" {
       us = ui;
@@ -1857,10 +1863,12 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
 fn iface_or_stub_method(name: text) -> text {
   if name.starts_with("__iface_") {
     hi = 8;
+    #decreases len(name) - hi
     while hi < len(name) {
       if "{name[hi]}" == "#" {
         tail = name[hi + 1..len(name)];
         ui = 0;
+        #decreases len(tail) - ui
         while ui < len(tail) {
           if "{tail[ui]}" == "_" {
             return tail[ui + 1..len(tail)];
@@ -3125,6 +3133,7 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
 pub fn const_view_root(e: el::El, n: ir::Node, bare: boolean) -> integer {
   node = el_ir::unspan(n);
   done = false;
+  #ends "each round steps into the only item of an insert or block: the IR is a finite tree, so another node sets `done`"
   while !done {
     match node {
       NdInsert { items } => if len(items) == 1 { node = el_ir::unspan(items[0]!); } else { done = true; },
@@ -3522,6 +3531,7 @@ pub fn vector_def(e: el::El, t: ir::TypeT, nm: text, lit: integer, declared: boo
 pub fn closing_bracket(e: el::El, lit: integer) -> integer {
   at = lit;
   depth = 0;
+  #decreases len(e.p.src) - at
   while at < len(e.p.src) {
     if e.p.src[at] is LBracket {
       depth += 1;
@@ -4586,6 +4596,7 @@ pub fn check_loop_source_write(e: el::El, vars: el_vars::Vars, at: integer, to: 
   }
   tgt = el_ir::unspan(to);
   k = len(vars.active_loops) - 1;
+  #decreases k
   while k >= 0 {
     lv = vars.active_loops[k]!;
     is_inner = k == len(vars.active_loops) - 1 && (vars.whiles == 0 || (vars.while_marks[-1] ?? 0) < len(vars.active_loops));

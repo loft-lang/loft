@@ -74,7 +74,7 @@ fn walker() {
     b = Node { value: 2, next: null };
     x: Node? = Node { value: 1, next: b };
     i = 0;
-    #ends "inherited"
+    #ends "x follows the finite next chain to its null end: two hops"
     while x != null {
         x = x.next;
         i = i + 1;

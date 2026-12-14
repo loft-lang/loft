@@ -10,7 +10,7 @@ struct N { v: integer, next: N? }
 fn total(n: N) -> integer {
   k = n.v;
   cur = &n.next;
-  #ends "inherited"
+  #ends "cur#remove steps cur to the next child each round; the chain ends in a null next"
   while cur != null {
     k += cur.v;
     cur#remove;

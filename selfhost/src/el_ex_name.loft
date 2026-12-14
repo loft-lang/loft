@@ -624,6 +624,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
 // read twice.
 pub fn repeatable_place(e: el::El, n: ir::Node) -> boolean {
   at = n;
+  #ends "each round steps into a projection's base or a `tvfield` block's place: the IR is a finite tree, so another node returns"
   while !(at is NdVar) {
     match at {
       NdTupleGet { var: _ } => { return true; },

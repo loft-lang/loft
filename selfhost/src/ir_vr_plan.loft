@@ -91,7 +91,7 @@ pub fn param_key(w: World, d: integer, idx: integer) -> integer {
 
 pub fn triple_get(t: vector<integer>, d: integer, idx: integer) -> integer {
   i = 0;
-  #ends "inherited"
+  #decreases len(t) - (i + 2)
   while i + 2 < len(t) {
     if t[i]! == d && t[i + 1]! == idx {
       return t[i + 2]!;
@@ -211,7 +211,7 @@ pub fn callee_shape(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, d:
   tail_calls = [for t in sh.tail_calls { t }];
   returned = [for r in sh.returned { r }];
   todo: vector<integer> = [for r in returned if !scope_fn::has(sh.bound, r) { r }];
-  #ends "inherited"
+  #ends "each local enters todo once: returned remembers it, and a function has finitely many locals"
   while len(todo) > 0 {
     lv = todo[len(todo) - 1]!;
     todo = [for t in todo if t#index < len(todo) - 1 { t }];
@@ -437,7 +437,7 @@ pub struct Plan {
 
 pub fn carrier(p: Plan, v: integer) -> integer {
   i = 0;
-  #ends "inherited"
+  #decreases len(p.carriers) - (i + 1)
   while i + 1 < len(p.carriers) {
     if p.carriers[i]! == v {
       return p.carriers[i + 1]!;
@@ -485,7 +485,7 @@ struct Scan {
 
 fn add_pair(v: vector<integer>, a: integer, b: integer) {
   i = 0;
-  #ends "inherited"
+  #decreases len(v) - (i + 1)
   while i + 1 < len(v) {
     if v[i]! == a && v[i + 1]! == b {
       return;
@@ -497,7 +497,7 @@ fn add_pair(v: vector<integer>, a: integer, b: integer) {
 
 fn has_pair(v: vector<integer>, a: integer, b: integer) -> boolean {
   i = 0;
-  #ends "inherited"
+  #decreases len(v) - (i + 1)
   while i + 1 < len(v) {
     if v[i]! == a && v[i + 1]! == b {
       return true;
@@ -941,7 +941,7 @@ pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: in
     _ => scan(b, cu, false, w, s)
   }
   i = 0;
-  #ends "inherited"
+  #decreases len(s.unserved) - (i + 1)
   while i + 1 < len(s.unserved) {
     add_pair(v.bad_params, s.unserved[i]!, s.unserved[i + 1]!);
     i += 2;
@@ -952,7 +952,7 @@ pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: in
   plan = Plan { carriers: [], buffers: [], reads_at_call: s.reads_place, lent: [] };
   // The admitted parameters of `f` itself.
   i = 0;
-  #ends "inherited"
+  #decreases len(w.params) - (i + 2)
   while i + 2 < len(w.params) {
     d = w.params[i]!;
     idx = w.params[i + 1]!;

@@ -469,6 +469,7 @@ pub fn compile_bundle_with_diags(
   wants_diag = len(ann.expect_errors) > 0 || len(ann.expect_errors_fn) > 0;
 
   depth = 0;
+  #decreases lil_test_diag::MAX_PEEL - depth
   while depth <= lil_test_diag::MAX_PEEL {
     seeded = if sb_cfg.active { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases) };
     p = syntax::prepare(lex::lex(active_src));
@@ -640,6 +641,7 @@ fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, s
 
 fn strip_dot_slash(p: text) -> text {
   cur = p;
+  #decreases len(cur)
   while cur.starts_with("./") {
     cur = cur[2..cur.size()];
   }
@@ -694,6 +696,7 @@ fn display_cov_fn_name(raw: text) -> text {
   if raw.starts_with("t_") {
     i = 2;
     n = 0;
+    #decreases raw.size() - i
     while i < raw.size() {
       b = raw.byte_at(i);
       if b < 48 || b > 57 {

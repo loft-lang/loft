@@ -103,7 +103,6 @@ fn main() {
   // loop is what gives it something to count.
   q5: vector<S1468> = [S1468 { a: 7 }];
   i = 0;
-  #ends "inherited"
   while i < 10 {
     t5 = head_1468(q5);
     if t5 != null { t5.a = i; }

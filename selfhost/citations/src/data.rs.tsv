@@ -41,3 +41,4 @@ registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@FR-F-Bound	the port keeps a #bound loop's round check in el_vars (LoopRound) and builds it in el_ex_assign::bound_check	selfhost/src/el_vars.loft
+registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft

@@ -788,7 +788,7 @@ fn p210_native_coroutine_while_yield() {
     code!(
         "fn count_to(n: integer) -> iterator<integer> {
     i = 0;
-    #ends \"i < n stops holding\" while i < n {
+    while i < n {
         yield i;
         i = i + 1;
     }
@@ -854,7 +854,7 @@ fn p211_coroutine_yield_text_while() {
     code!(
         "fn ticks_for_p211(n: integer) -> iterator<text> {
     i = 0;
-    #ends \"i < n stops holding\" while i < n {
+    while i < n {
         yield \"tick\";
         i = i + 1;
     }
@@ -1023,7 +1023,7 @@ fn p218_coroutine_while_yield_format() {
     code!(
         "fn enumerate_for_p218(label: text, n: integer) -> iterator<text> {
     i = 0;
-    #ends \"i < n stops holding\" while i < n {
+    while i < n {
         yield \"{label}={i}\";
         i = i + 1;
     }

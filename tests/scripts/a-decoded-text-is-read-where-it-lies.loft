@@ -1,7 +1,8 @@
 // `@FR-R-DecodeView` (@C141) instance 1 — a text or byte-string field of a decoded enum value holds a
 // span of the frame it was decoded from, inside the region of functions that decode the frame
 // and only read the result (`--ship`).  Every cell asserts the VALUES a hand
-// computation gives; the interpreter keeps every field owned and is the oracle, and
+// computation gives, each computed outside its `assert`, which a shipped build does not
+// carry (`@FR-E-Assert`, @C202); the interpreter keeps every field owned and is the oracle, and
 // `LOFT_NO_DECODE_VIEW=1` must answer the same.
 //
 // The decoder is cbor's `read_value` in miniature, so the copies `(R-ByteCopy)`,
@@ -259,7 +260,8 @@ fn main() {
   assert(shout(e) == "<!>", "c5: {shout(e)}");
 
   // c6 — three entries, their byte string never read.
-  assert(count_unread(f) == 3, "c6: {count_unread(f)}");
+  c6 = count_unread(f);
+  assert(c6 == 3, "c6: {c6}");
 
   // c7 — the byte string read: 3 bytes.
   assert(bytes_len(f, "st") == 3, "c7: {bytes_len(f, \"st\")}");
@@ -301,7 +303,8 @@ fn main() {
     5, 2, 111, 112,  5, 5, 97, 112, 112, 108, 121,
     5, 2, 115, 116,  6, 4, 4, 3, 2, 1];
   assert(lookup(fs, "op") == "apply", "c17 op: {lookup(fs, \"op\")}");
-  assert(count_unread(fs) == 2, "c17 unread: {count_unread(fs)}");
+  c17 = count_unread(fs);
+  assert(c17 == 2, "c17 unread: {c17}");
   assert(bytes_len(fs, "st") == 4, "c17 bytes_len: {bytes_len(fs, \"st\")}");
   assert(shout([5, 3, 97, 128, 98]) == "<!>", "c17 bad utf8");
   s2: vector<u8> = [5, 2, 104, 105];

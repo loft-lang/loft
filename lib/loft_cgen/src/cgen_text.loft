@@ -765,7 +765,6 @@ pub fn park_work_texts(w: W, d: ir::Definition, c_name: text, body: text) -> tex
       rel = out[pos..out.size()].find(marker) ?? break;
       hit = pos + rel;
       ls = hit;
-      #ends "inherited"
       while ls > 0 && is_ident_byte(out.byte_at(ls - 1)) {
         ls -= 1;
       }

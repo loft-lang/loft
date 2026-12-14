@@ -393,7 +393,7 @@ fn views(f: ir::Function, x: integer) -> vector<boolean> {
   set: vector<boolean> = [for _ in 0..len(f.variables) { false }];
   set[x] = true;
   grew = true;
-  #ends "inherited"
+  #ends "a fixpoint: set[v] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
     for v in 0..len(f.variables) {

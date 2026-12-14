@@ -2120,6 +2120,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   ats: vector<integer> = [at];
   first = l;
   more = true;
+  #ends "first descends to the left operand of a `+` each round; the syntax tree is finite"
   while more {
     more = false;
     match e.p.nodes[first] {
@@ -2443,6 +2444,7 @@ pub fn self_concat_parts(e: el::El, n: integer, name: text) -> vector<integer> {
   parts: vector<integer> = [];
   first = n;
   more = true;
+  #ends "first descends to the left operand of a `+` each round; the syntax tree is finite"
   while more {
     more = false;
     match e.p.nodes[first] {

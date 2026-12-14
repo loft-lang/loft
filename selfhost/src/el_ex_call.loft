@@ -231,6 +231,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
   tbinds: vector<el_types::TypeBinding> = [for hv0 in b.vars { el_types::TypeBinding { holder: hv0, bound: b.types[hv0#index] ?? ir::TyVoid } }];
   ai = 0;
+  #decreases len(el::def(e, g).attributes) - ai
   while ai < len(el::def(e, g).attributes) {
     a = ir::Attribute { ..el::def(e, g).attributes[ai]! };
     at = a.typedef[0] ?? ir::TyVoid;
@@ -287,6 +288,7 @@ pub fn has_body(e: el::El, g: integer) -> boolean {
 }
 
 pub fn rebuild_stale(e: el::El) {
+  #ends "one pass over e.stale: after the second pass fill_all fills an instance at once, and only a template with no body pushes one, which this walk refuses"
   for st in e.stale {
     if !has_body(e, st.g) {
       el::refuse(e, "a generic instance whose template has no second-pass body");
@@ -317,6 +319,7 @@ fn mint_wrappers_of_refused(e: el::El, g: integer, vars: vector<integer>, bounds
     }
   }
   vi = 0;
+  #decreases len(el::def(e, g).variables.variables) - vi
   while vi < len(el::def(e, g).variables.variables) {
     t = el::def(e, g).variables.variables[vi]!.type_def[0] ?? ir::TyVoid;
     _ = el_types::close_open(e, t, binds);
@@ -1221,6 +1224,7 @@ fn apply_vec_fmt_fixes(e: el::El, n: ir::Node, fixes: vector<integer>) -> ir::No
       if (nm == "OpFormatDatabase" || nm == "OpFormatStackDatabase") && len(a2) == 4 {
         sr = match el_ir::unspan(a2[2]!) { NdInt { n: r0 } => r0, _ => -1 };
         fi = 0;
+        #decreases len(fixes) - (fi + 1)
         while fi + 1 < len(fixes) {
           if fixes[fi]! == sr {
             a2[2] = ir::NdInt { n: fixes[fi + 1]! };

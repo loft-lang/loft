@@ -1480,7 +1480,6 @@ pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::N
 pub fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> integer {
   k = len(ops);
   i = k - 1;
-  #ends "inherited"
   while i >= 0 {
     op = ops[i]!;
     if !is_scope_exit_cleanup(s, op) && !(scope_fn::unspan(op) is NdLine) {
@@ -1529,7 +1528,6 @@ fn tail(n: ir::Node) -> ir::Node {
     NdBlock { block } => {
       ops = block[0].operators;
       i = len(ops) - 1;
-      #ends "inherited"
       while i >= 0 {
         if !(scope_fn::unspan(ops[i]!) is NdLine) {
           return tail(ops[i]!);
@@ -1540,7 +1538,6 @@ fn tail(n: ir::Node) -> ir::Node {
     },
     NdInsert { items } => {
       i = len(items) - 1;
-      #ends "inherited"
       while i >= 0 {
         if !(scope_fn::unspan(items[i]!) is NdLine) {
           return tail(items[i]!);
@@ -1724,7 +1721,6 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
   if is_return && !(result is TyVoid) && n > 0 && is_scope_exit_cleanup(s, ops[n - 1]!) {
     found = -1;
     i = n - 1;
-    #ends "inherited"
     while i >= 0 {
       if !is_scope_exit_cleanup(s, ops[i]!) {
         found = i;

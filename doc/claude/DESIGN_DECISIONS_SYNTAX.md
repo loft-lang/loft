@@ -579,3 +579,29 @@ Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` rule 7).
 **Guard:** `loft-suite/rules/calls/F-Unread/a-dropped-result-is-warned.loft`,
 `…/a-result-dropped-on-purpose-is-quiet.loft`.
 **Catalogue:** `formal/calls.md` (F-Unread) · @PLN244.
+
+## C203 — A loop that cannot be proved to end says so with a checked measure; a counted one says nothing
+
+**Decision.** `#decreases e` above a loop is a progress assertion: `e`, an integer, is read
+where each round starts and must be at least 0 and below its value the round before; a failure
+halts a development run at the loop's line and is logged by `--production`, as an `assert`
+is.  A `while` the compiler proves ends — one counter stepped by a constant toward a fixed
+bound in every round, nothing else writing either — needs no marker, and one over it is
+warned stale.  A loop invariant is an `assert` that starts the body, not a marker of its own.
+A shipped build pays for none of it (@C202).  A cursor `match`'s sub-rule may carry a
+`#decreases` or `#bound`, though no other check (`@FR-WF-Pure`): the marker states a fact of the
+loop that ran, so trying the arm on input it rejects makes it no less true (owner, option B).
+**Why.** A marker that only names a reason makes no loop safer; a measure the program checks
+does, and it proves the end: a loop that passes its checks runs at most its first measure plus
+one rounds.  A proof the compiler can make needs no text from the programmer, and a marker
+over it is a doubt the code does not have.  An `assert` at the body's start already states an
+invariant, checked every round and free in a shipped build, so a second spelling would only
+be a second way to say one thing.
+**Revisit when.** The analyzer (@PLN248) needs an invariant it cannot read off a leading
+`assert`, or a loop needs a measure that is not an integer (a pair ordered lexicographically).
+Decided 2026-12-13 (owner, @PLN244 `coding-standard-build.md` step 3d).
+**Guard:** `loft-suite/rules/calls/F-Decreases/` (three cells), `…/F-Counted/` (two cells),
+`tests/panic_halts_both_backends.rs` (`a_shipped_build_pays_nothing_for_a_loop_marker`, the
+production row `decreases`).
+**Catalogue:** `formal/calls.md` (F-Decreases, F-Counted, F-Mark) · @PLN244.
+

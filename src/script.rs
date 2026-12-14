@@ -544,7 +544,7 @@ fn is_def_item(item: &str) -> bool {
     core.is_empty() || Parser::starts_top_level_def(core) || is_top_level_const(core)
 }
 
-/// `@FR-F-Mark` — an item that starts with a loop marker (`#ends`, `#bound`, `#endless`) is
+/// `@FR-F-Mark` — an item that starts with a loop marker (`#ends`, `#bound`, `#decreases`, `#endless`) is
 /// a loose statement: the marker speaks for the loop below it, which runs in the script's
 /// `main`.  Stripped as an annotation, the marker line left nothing, which read as a
 /// definition and hoisted the marker and its loop out of `main`.
@@ -558,12 +558,12 @@ fn starts_loop_mark(item: &str) -> bool {
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect();
-    matches!(word.as_str(), "ends" | "bound" | "endless")
+    matches!(word.as_str(), "ends" | "bound" | "decreases" | "endless")
 }
 
 /// Where the statement a loop marker at `start` speaks for begins: past the marker's word and
 /// its text (`#ends "…"`, `#endless "…"`) or its expression to the end of the line
-/// (`#bound e`).  `None` when no loop marker starts there.
+/// (`#bound e`, `#decreases e`).  `None` when no loop marker starts there.
 fn loop_mark_end(src: &str, start: usize) -> Option<usize> {
     if !starts_loop_mark(&src[start..]) {
         return None;

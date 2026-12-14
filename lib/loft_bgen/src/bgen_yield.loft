@@ -102,7 +102,7 @@ pub fn handed_temps(g: bgen::Gen, val: ir::Node) -> vector<integer> {
   // A temp can be a VIEW of the temp that owns the store (a vector's handle is a field of its
   // `__vdb_N` record): handing the view over leaves the owner holding the store.
   i = 0;
-  #ends "inherited"
+  #ends "a closure: out gains only temps of f not already in it (holds), and i advances once per round"
   while i < len(out) {
     for d in own::depend_of(f.variables[out[i] ?? 0]!.type_def[0] ?? ir::TyVoid) {
       if temp(f, d) && !holds(out, d) {
@@ -165,7 +165,7 @@ fn walk(g: bgen::Gen, f: ir::Function, val: ir::Node, out: vector<integer>) {
   }
   tail = v;
   descending = true;
-  #ends "inherited"
+  #ends "each round descends one block into its last operator; the IR is a finite tree, and a non-block tail clears descending"
   while descending {
     match tail {
       NdBlock { block: bl } => {

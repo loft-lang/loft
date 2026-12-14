@@ -100,6 +100,7 @@ fn w6_grow(v: vector<Ent>, n: integer) { v += [Ent { id: 100 + n, q: 0, r: 0 }];
 fn w6() {
   v = ents(3);
   t = 0; n = 0;
+  #ends "the length check stops the growth at 40"
   for e in v { t += e.id; n += 1; if len(v) < 40 { w6_grow(v, n); } }
   println("w6 {t} {n} {len(v)}");
   assert(n == 40 && len(v) == 40 && t == 4406, "w6 {t} {n}");

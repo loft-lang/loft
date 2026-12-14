@@ -37,6 +37,7 @@ use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;
 use el_ex_literal;
+use el_loop_walk;
 
 // `parse_multi_element_alternation` over a vector (no cursor): the branches of the group, a `?`
 // adding the empty one, each a sequence of variants with their captures.  Whole slice, a branch's
@@ -51,6 +52,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   sed = el_types::struct_enum_def(elm);
   es = element_stride(e, elm);
   gi = 0;
+  #decreases len(elems) - gi
   while gi < len(elems) && el_ex_match::alt_group(e, elems[gi] ?? -1) < 0 {
     gi += 1;
   }
@@ -580,6 +582,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   // The fixed head before the run: its elements at their own positions, their tests ANDed
   // after the run's (`elem_conds`), their bindings ahead of the run's captures.
   gi = 0;
+  #decreases len(elems) - gi
   while gi < len(elems) && rep_group(e, elems[gi] ?? -1) < 0 {
     gi += 1;
   }
@@ -887,6 +890,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
       if pnm != "" && el_schema::wants_vector_def(e, pnm) {
         // (At the arm's `=>`, where Rust's lexer stands once the pattern is read.)
         fa = if e.at >= 0 { e.at } else { 0 };
+        #decreases len(e.p.src) - fa
         while fa < len(e.p.src) && !(e.p.src[fa] is FatArrow) {
           fa += 1;
         }
@@ -1981,7 +1985,7 @@ pub fn condition(e: el::El, c: Ex) -> Ex? {
 
 // `Parser::parse_while`: the condition (a boolean), then a loop that leaves where the condition
 // does not hold — `if !cond { break }` — and runs the body, a block expecting nothing.
-pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?) -> Ex {
+pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?, at: integer, marked: boolean) -> Ex {
   c0 = el_ex_assign::expression(e, vars, cond);
   _ = start_loop(e, vars);
   cc = condition(e, c0);
@@ -2005,6 +2009,13 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?)
   vars.while_marks = vars.while_marks[0..len(vars.while_marks) - 1];
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  // `@FR-F-Ends`, `@FR-F-Counted` — a `while` has no end of its own unless the compiler proves
+  // one: it says what ends it, and a proved one says nothing.
+  if el_loop_walk::while_counted(e, c.code, b.code) {
+    el_loop_walk::stale_while(e, at, marked);
+  } else if !marked {
+    el_ex_assign::check_loop_end(e, "while", at);
   }
   brk = el_ir::v_if(el::cl(e, "OpNot", [c.code]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
   ex(el_ir::v_loop([brk, b.code], "while"), ir::TyVoid)

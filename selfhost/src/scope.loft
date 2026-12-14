@@ -1017,7 +1017,7 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
     idx = x#index;
     pos = round_up(start, x.align);
     searching = true;
-    #ends "inherited"
+    #ends "each round that searches again moves pos to the end of a slot it overlaps, so pos only grows until it clears every placed slot"
     while searching {
       searching = false;
       for p in sorted[..idx] {

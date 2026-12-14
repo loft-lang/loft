@@ -5456,3 +5456,20 @@ outcome winning.  Ruled 2026-12-12 (owner): the table, implemented on purpose ag
 freeze ("we break the freeze daily right now, but on purpose we want to prevent future
 breakage") — moving a refusal from 1 to 3 is the one break, made once, so later callers can
 rely on the phases.
+
+## C202 — A shipped build carries no assertion; what it skips has no effect
+
+The question (owner, 2026-12-13): the coding standard was leaning toward requiring assertions
+(progress assertions and invariants on loops, @PLN244 step 3d), and the owner ruled that no
+mandated check may cost a shipped build anything — "production = we value safety and shipped =
+we value speed" — first for `#bound`, which already held, then for every assertion.
+Measured on 7df3172c4b before the change: under `--ship` an `assert`, a field's `assert` and
+`assert_eq` each still evaluated their condition and halted; `#bound` and the drop marks were
+the only checks a shipped build already left out.  The premise the removal rests on was probed
+first: the C for an index, a divide and a field read behind a proving assertion is the same
+checked call as without it, so an assertion's `N-Guard` facts move no check.
+Alternatives weighed: drop every assertion and warn (gating) one whose condition has an effect
+(the builds could answer apart, and the warning would fall on correct programs); keep the
+condition's evaluation always (a cost on every assertion); drop what has no effect and keep the
+evaluation of what has one (chosen: one answer, no cost where nothing is observable).
+

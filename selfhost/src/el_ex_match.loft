@@ -100,6 +100,7 @@ pub fn block_ends_null(n: ir::Node) -> boolean {
   if !(cur is NdBlock) {
     return false;
   }
+  #ends "each round steps into the last operator of a block: the IR is a finite tree, so another node returns"
   while cur is NdBlock {
     match cur {
       NdBlock { block } => {
@@ -1700,6 +1701,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   if (!e.first_pass || (plain_stream && !plain_int)) && nm != "" && md < 0 && at >= 0 {
     open_at = at;
     depth = 0;
+    #decreases len(e.p.src) - open_at
     while open_at < len(e.p.src) {
       if e.p.src[open_at] is LParen {
         depth += 1;

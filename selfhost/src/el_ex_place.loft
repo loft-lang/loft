@@ -492,6 +492,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   cparts_syn: vector<integer> = [];
   cfirst = rhs;
   cmore = true;
+  #ends "cfirst descends to the left operand of a `+` each round; the syntax tree is finite"
   while cmore {
     cmore = false;
     match e.p.nodes[cfirst] {
@@ -871,6 +872,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if lvdecl != "" {
         place_literal_route(e, vars, el_ir::unspan(p.code), rhs, "decline_place:{lvdecl}");
         rw = rmark;
+        #decreases vars.work_ref - rw
         while rw < vars.work_ref {
           rwv = el_vars::var(vars, "__ref_{rw + 1}", el_vars::Made);
           if rwv >= 0 && !vars.vars[rwv].argument {
@@ -879,6 +881,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
           rw += 1;
         }
         rp = rmark_p2;
+        #decreases vars.work_ref_p2 - rp
         while rp < vars.work_ref_p2 {
           rpv = el_vars::var(vars, "__ref_p2_{rp + 1}", el_vars::Made);
           if rpv >= 0 && !vars.vars[rpv].argument {
@@ -2340,6 +2343,7 @@ pub fn views_of(vars: el_vars::Vars, roots: vector<integer>) -> vector<integer> 
   reach = roots;
   views: vector<integer> = [];
   grew = true;
+  #ends "a fixpoint: a round goes on only when a var not yet in reach is added, and vars.vars is finite"
   while grew {
     grew = false;
     for x in vars.vars {
@@ -2363,6 +2367,7 @@ pub fn views_of(vars: el_vars::Vars, roots: vector<integer>) -> vector<integer> 
 pub fn viewed_by(vars: el_vars::Vars, v: integer) -> vector<integer> {
   out: vector<integer> = [];
   stack = [v];
+  #ends "a var is pushed on stack only when it first enters out, so each var is pushed once"
   while len(stack) > 0 {
     w = stack[-1] ?? -1;
     stack = stack[..-1];
@@ -3426,6 +3431,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   ended_split = false;
   if ended >= 0 && ended == v {
     eq_tok = match e.p.nodes[tn!] { STy { at: tat } => tat, STyFn { at: tat } => tat, STyTuple { at: tat } => tat, _ => 0 };
+    #decreases len(e.p.src) - eq_tok
     while eq_tok < len(e.p.src) && lex::spell(e.p.src[eq_tok]) != "=" {
       eq_tok += 1;
     }

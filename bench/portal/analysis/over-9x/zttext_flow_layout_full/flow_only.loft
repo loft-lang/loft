@@ -114,6 +114,7 @@ fn gen_chars(n: integer, shift: integer) -> vector<character> {
   gc_out: vector<character> = [];
   gc_s = 12345;
   gc_words = 0;
+  #decreases n - len(gc_out)
   while len(gc_out) < n {
     gc_s = lcg(gc_s);
     gc_wl = 3 + (gc_s >> 16) % 14;
@@ -415,6 +416,7 @@ fn main() {
   mn_n = 20;
   mn_args = arguments();
   mn_i = 0;
+  #decreases len(mn_args) - mn_i
   while mn_i < len(mn_args) {
     if mn_args[mn_i]? == "--n" && mn_i + 1 < len(mn_args) {
       mn_n = (mn_args[mn_i + 1]? as integer?)?;

@@ -174,6 +174,7 @@ fn orig_def_name(def: ir::Definition) -> text {
     // `i_<LEN><spelling>_<template>`: strip `i_<LEN><spelling>_` and optional `n_` / `t_<LEN><Type>_`.
     p = 2;
     ln = 0;
+    #decreases nm.size() - p
     while p < nm.size() && nm[p] >= '0' && nm[p] <= '9' {
       ln = ln * 10 + ((nm[p] as integer) - ('0' as integer));
       p += 1;
@@ -655,6 +656,7 @@ fn build_vector_effect_maps(
   }
 
   changed = len(reorder_map) > 0 || len(move_map) > 0 || len(grow_map) > 0;
+  #ends "a fixpoint: a round goes on only when an effect map gains a new (slot, steps) entry, and steps are cut at max_steps"
   while changed {
     changed = false;
     for def in e.b.data.definitions {
@@ -748,6 +750,7 @@ fn store_bases(f: ir::Function, root: integer, ok: &boolean) -> vector<integer> 
   out: vector<integer> = [];
   todo: vector<integer> = [root];
   seen: vector<integer> = [];
+  #ends "at most 33 rounds pass the seen check (more returns), and every other round pops one entry and pushes none"
   while len(todo) > 0 {
     v = todo[-1]!;
     todo = todo[..len(todo) - 1];
@@ -1265,6 +1268,7 @@ fn param_pairs_shared_at_calls(e: el::El) -> hash<SharedKeyEntry[key]> {
     }
   }
   changed = true;
+  #ends "a fixpoint: each round that goes on adds a need_key to shared, and needs is finite"
   while changed {
     changed = false;
     for ed in needs {
@@ -3646,6 +3650,7 @@ fn orig_callee_name_for_diag(nm: text) -> text {
   if nm.starts_with("t_") {
     i = 2;
     n = 0;
+    #decreases len(nm) - i
     while i < len(nm) && nm[i] >= '0' && nm[i] <= '9' {
       n = n * 10 + ((nm[i] as integer) - ('0' as integer));
       i += 1;
@@ -3826,6 +3831,7 @@ fn check_cursor_replace_cross_args(e: el::El) {
     }
   }
   changed = len(replace_map) > 0;
+  #ends "a fixpoint: a round goes on only when replace_map gains a new (slot, steps) entry, and steps are cut at max_steps"
   while changed {
     changed = false;
     for def in e.b.data.definitions {
@@ -3866,6 +3872,7 @@ fn check_cursor_replace_cross_args(e: el::El) {
       continue;
     }
     prop = true;
+    #ends "a fixpoint: a round goes on only when a var gains a place it did not hold, and the places copied are the finite set var_map started with"
     while prop {
       prop = false;
       for cp in copies {

@@ -294,6 +294,7 @@ fn mint_instance(e: el::El, d: integer, mask: integer) -> integer {
   }
   code = el::def(e, nd).code[0]!;
   more = true;
+  #ends "a fixpoint: a round goes on only when collect_derived_links adds a var not yet in links, and the code names finitely many vars"
   while more {
     before = len(links);
     collect_derived_links(e, code, links);
@@ -416,6 +417,7 @@ fn retarget_in(e: el::El, from: integer, node: ir::Node, minted: &vector<integer
 pub fn mint_store_text_instances(e: el::El) {
   work: vector<integer> = [for d in e.b.data.definitions { d#index }];
   wi = 0;
+  #ends "wi advances one per round; a def enters work at most once (work.contains guards it), and mint_instance makes one instance per callee and mask"
   while wi < len(work) {
     c = work[wi]!;
     wi += 1;

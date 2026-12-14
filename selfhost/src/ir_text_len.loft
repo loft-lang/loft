@@ -75,7 +75,7 @@ fn set_insert(s: vector<integer>, x: integer) {
   }
   s += [x];
   k = len(s) - 1;
-  #ends "inherited"
+  #decreases k
   while k > 0 && s[k - 1]! > s[k]! {
     tmp = s[k - 1]!;
     s[k - 1] = s[k]!;
@@ -255,7 +255,6 @@ fn loops_in(b: ir::Bundle, list: vector<ir::Node>, f: ir::Function, ops: Ops) ->
           eprintln("text_len: {f.name} counts {[for t in texts { scope_fn::name(f, t) }].join(", ")} once per write");
         }
         k = len(memo.vars);
-        #ends "inherited"
         while k > 0 {
           k -= 1;
           out += [ir::NdSet { var: memo.vars[k]!, inner: ir::NdInt { n: -1 } }];

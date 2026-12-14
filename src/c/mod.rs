@@ -2154,7 +2154,7 @@ pub(crate) fn cx_params(params: &[String]) -> String {
 )]
 pub(crate) fn native_c(name: &str) -> Option<&'static str> {
     match name {
-        "n_assert" => Some("loft_assert"),
+        "n_assert" | "n___loop_check" => Some("loft_assert"),
         "n_panic" => Some("loft_panic"),
         "n_exit" => Some("loft_exit"),
         // The test ledger's instrumented operators (`loft_ledger.h`).
