@@ -651,7 +651,8 @@ fn binds_of(n: ir::Node, x: integer, out: vector<ir::Node>) {
   }
 }
 
-// port: use_analysis.rs fn ownership_of_with, memoised per function as `scan_set` asks it.
+// port: use_analysis.rs fn ownership_of_with, memoised per function as `scan_set` asks it: one
+// whole-function walk, not one per assignment (loft#854).
 pub fn ownership(s: Scopes, b: ir::Bundle, value: ir::Node) -> own::Own {
   oracle_guard(s, value);
   own::ownership_of_with(b, s.own_ops, s.d_nr, value, defs(s, b))
