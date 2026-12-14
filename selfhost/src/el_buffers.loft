@@ -580,7 +580,33 @@ fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
       return false;
     }
   }
-  !(el_types::base(r) is TyFunction)
+  !answer_can_hold(r, i)
+}
+
+// Can an answer of type `t` hold parameter `i`'s store past the call?  At any depth: a type
+// whose deps name it — a returned record's field may view a parameter on its own
+// (`@FR-O-ViewField`) — or a function value or a generator frame, which can keep the argument
+// it was handed and walk it after the call (`@FR-G-Arg-Rebind`).  A type of no other shape
+// holds a store, so the rest answer no.
+fn answer_can_hold(t: ir::TypeT, i: integer) -> boolean {
+  if t is TyFunction || t is TyIterator || el_types::deps(t).contains(i) {
+    return true;
+  }
+  match t {
+    TyOptional { inner } => answer_can_hold(inner, i),
+    TyRefVar { inner } => answer_can_hold(inner, i),
+    TyRewritten { inner } => answer_can_hold(inner, i),
+    TyVector { inner } => answer_can_hold(inner, i),
+    TyTuple { elems } => {
+      for x in elems {
+        if answer_can_hold(x, i) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
 }
 
 // `dead_store_accesses`' decline, read conservatively: `v` named only by its trio and as the
