@@ -217,6 +217,8 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
     for g in &mut def.field_groups {
         m.type_nr(&mut g.instance);
     }
+    // A constant's value (`declaration`); every other header definition's is `Null`.
+    map_value(&mut def.code, m);
     for a in &mut def.attributes {
         map_type(&mut a.typedef, m);
         map_value(&mut a.value, m);
@@ -228,6 +230,7 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
 }
 
 /// What a header holds of definition `def`: everything but its body and its variable table.
+/// A constant's value is no body: it is what the constant declares, read where it is used.
 ///
 /// A hidden parameter (a work or result buffer, `__ref_<n>`) is named by its position: its
 /// name is the body's local it was promoted from, which depends on the order the body was
@@ -236,7 +239,9 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
 #[must_use]
 pub fn declaration(def: &Definition) -> Definition {
     let mut d = def.clone();
-    d.code = Value::Null;
+    if d.def_type != crate::data::DefType::Constant {
+        d.code = Value::Null;
+    }
     d.variables = crate::variables::Function::new(&def.name, "");
     for (i, a) in d.attributes.iter_mut().enumerate() {
         if a.hidden && a.name.starts_with("__ref_") {
