@@ -6445,6 +6445,11 @@ pub struct Data {
     /// function value's buffer is reachable (`headers::Header::guard_free`): a caller's frame
     /// keeps no guard for a call of one (`@FR-R-GuardFree`).
     pub guard_free_elsewhere: HashSet<u32>,
+    /// @PLN249 — of the functions placed from a header, what each fn-carrying parameter's body
+    /// does with it, by `(function, parameter)` (`headers::Header::closure_params`): bit 1 the
+    /// body only calls it, bit 2 it hands it back or only calls it (`scopes::closure_keep`).
+    /// A placed function's parameter missing here is read as escaping.
+    pub closure_params_elsewhere: HashMap<(u32, u16), u8>,
     /// The closure-record attributes that SHARE a captured vector, by `(record, attribute)`,
     /// with the vector's type.  `closure_attr_type` stores such a capture as a 12-byte `DbRef`
     /// spelled `Reference(element)` — the spelling a shared RECORD capture has too — so the
@@ -7556,6 +7561,7 @@ impl Data {
             written_elsewhere: HashMap::new(),
             loads_elsewhere: false,
             guard_free_elsewhere: HashSet::new(),
+            closure_params_elsewhere: HashMap::new(),
             closure_shared_vectors: std::collections::HashMap::new(),
             inline_open_lambdas: false,
             program_closed: false,

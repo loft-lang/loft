@@ -1533,8 +1533,10 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
         ) {
             HashSet::default()
         } else {
+            // A function placed from a header answers from its header's facts
+            // (`Data::closure_params_elsewhere`) where a parsed one answers from its body.
             (0..data.definitions())
-                .filter(|&d| data.def(d).is_loft_defined())
+                .filter(|&d| data.def(d).is_loft_defined() || data.bodied_elsewhere.contains(&d))
                 .collect()
         },
     }
@@ -1894,6 +1896,9 @@ fn returns_or_calls(
     let Ok(p) = u16::try_from(arg) else {
         return false;
     };
+    if data.bodied_elsewhere.contains(&callee) {
+        return placed_fact(data, callee, p, RETURNS_OR_CALLS);
+    }
     let def = data.def(callee);
     if !def.variables.is_argument(p) || !matches!(def.returned.base(), Type::Function(..)) {
         return false;
@@ -1949,8 +1954,59 @@ fn only_called_in(
     let Ok(p) = u16::try_from(arg) else {
         return false;
     };
+    if data.bodied_elsewhere.contains(&callee) {
+        return placed_fact(data, callee, p, ONLY_CALLED);
+    }
     let def = data.def(callee);
     def.variables.is_argument(p) && !escapes_in(&def.code, p, data, release, loft_fns, asked)
+}
+
+/// Bits of [`closure_param_facts`]: the body only calls the parameter ([`only_called_in`]).
+const ONLY_CALLED: u8 = 1;
+/// …the body hands it back or only calls it ([`returns_or_calls`]).
+const RETURNS_OR_CALLS: u8 = 2;
+
+/// What the header of placed function `callee` says its body does with parameter `p`: a
+/// parameter it does not name escapes, the reading that keeps every run-time test.
+fn placed_fact(data: &Data, callee: u32, p: u16, bit: u8) -> bool {
+    data.closure_params_elsewhere
+        .get(&(callee, p))
+        .is_some_and(|b| b & bit != 0)
+}
+
+/// @PLN249 — what function `d`'s body does with each parameter that can carry a closure, as
+/// [`ONLY_CALLED`] / [`RETURNS_OR_CALLS`] bits: the facts a caller's confinement reads of a
+/// callee's body, written into its file's header so a caller placed against it reads the same.
+/// A parameter with neither bit is left out.
+#[must_use]
+pub fn closure_param_facts(data: &Data, d: u32) -> Vec<(u16, u8)> {
+    let function = &data.def(d).variables;
+    let walk = confinement_walk(data, function);
+    let mut out = Vec::new();
+    for p in function.arguments() {
+        if !type_may_carry_fnref(function.tp(p), data, &mut HashSet::default()) {
+            continue;
+        }
+        let mut asked = HashSet::default();
+        let mut bits = 0;
+        if only_called_in(
+            data,
+            d,
+            usize::from(p),
+            &walk.release_ops,
+            &walk.loft_fns,
+            &mut asked,
+        ) {
+            bits |= ONLY_CALLED;
+        }
+        if returns_or_calls(data, d, usize::from(p), &walk.release_ops, &walk.loft_fns) {
+            bits |= RETURNS_OR_CALLS;
+        }
+        if bits != 0 {
+            out.push((p, bits));
+        }
+    }
+    out
 }
 
 /// Can `val` hold a fn-ref somewhere inside it?  Read from its TYPE, and from the variables it

@@ -5321,6 +5321,14 @@ impl FnWriter<'_> {
             crate::lower::destination::site(ops, i, self.cx.data, self.cx.stores, self.d, &mut memo)
         };
         let Some(site) = site else { return Ok(None) };
+        // Every level's callee answers through its `__d` twin, which reads its body.
+        let mut level = Some(&site.top);
+        while let Some(l) = level {
+            if !self.cx.body_seen(self.d, l.callee) {
+                return Ok(None);
+            }
+            level = l.inner.as_deref();
+        }
         for m in &site.mint {
             self.stmt(m, ind)?;
         }
@@ -5445,6 +5453,9 @@ impl FnWriter<'_> {
         let site = crate::opt::append_twin::call_site(v, self.cx.data, self.d, &mut memo);
         self.ap_memo = memo;
         let Some(site) = site else { return Ok(false) };
+        if !self.cx.body_seen(self.d, site.callee) {
+            return Ok(false);
+        }
         let mut args = site.args.to_vec();
         args[site.at] = site.dest.clone();
         let call = Value::Call(site.callee, args);
@@ -9632,6 +9643,7 @@ impl FnWriter<'_> {
             && twin.is_plain()
             && !tr_named
             && !native
+            && !foreign
             && !crate::env_once!(std::env::var("LOFT_NO_BUFFER_RETURN").is_ok_and(|v| v != "0"))
             && let Some(p) = cx.answers_work(d, true)
             && xs.get(p).is_some_and(|x| plain_place(x))

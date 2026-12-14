@@ -363,8 +363,9 @@ struct Pieces {
 // context `cx` as it is — a prototype names nothing of the body (@PLN249 B8).
 fn proto_list(list: text) -> text {
   out: vector<text> = [];
-  for p in list.split(", ") {
-    i = p#index;
+  for raw in list.split(',') {
+    i = raw#index;
+    p = raw.trim();
     if p == "loft_cx *cx" || p == "void" || p == "" {
       out += [p];
       continue;

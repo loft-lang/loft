@@ -575,6 +575,11 @@ pub struct Header {
     /// value's buffer is reachable (`@FR-R-GuardFree`): a caller's frame keeps no guard for a
     /// call of one, and a declaration has no body to ask.
     pub guard_free: Vec<u32>,
+    /// What each own loft function's fn-carrying parameters' bodies do with them, by
+    /// `(place, parameter, bits)` (`scopes::closure_keep::closure_param_facts`): a caller's
+    /// closure handed to one is released with the call's statement only where the callee
+    /// stores it nowhere, and a declaration has no body to ask.
+    pub closure_params: Vec<(u32, u16, u8)>,
 }
 
 /// The header of file `source` of a compiled program.
@@ -679,6 +684,16 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
         guard_free: guard_free_of(data, &own),
+        closure_params: own
+            .iter()
+            .enumerate()
+            .filter(|&(_, &d)| data.has_loft_body(d))
+            .flat_map(|(i, &d)| {
+                crate::scopes::closure_param_facts(data, d)
+                    .into_iter()
+                    .map(move |(p, bits)| (i as u32, p, bits))
+            })
+            .collect(),
     }
 }
 
@@ -737,6 +752,10 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     }
     data.guard_free_elsewhere
         .extend(header.guard_free.iter().map(|&i| placed[i as usize]));
+    for &(i, p, bits) in &header.closure_params {
+        data.closure_params_elsewhere
+            .insert((placed[i as usize], p), bits);
+    }
 }
 
 /// [`Header::guard_free`]: by place among the file's declarations, each loft function from
@@ -1142,6 +1161,14 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = header.guard_free.iter().map(u32::to_string).collect();
         let _ = writeln!(keys, "@guard_free {}", list.join(" "));
     }
+    if !header.closure_params.is_empty() {
+        let list: Vec<String> = header
+            .closure_params
+            .iter()
+            .map(|(i, p, b)| format!("{i}:{p}:{b}"))
+            .collect();
+        let _ = writeln!(keys, "@closure_params {}", list.join(" "));
+    }
     for (i, attr, tp) in &header.shared {
         let _ = writeln!(
             keys,
@@ -1186,6 +1213,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         loads: false,
         shared: Vec::new(),
         guard_free: Vec::new(),
+        closure_params: Vec::new(),
     };
     for line in lines {
         if let Some(len) = line.strip_prefix("@source ") {
@@ -1216,6 +1244,18 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.api = u64::from_str_radix(api, 16).unwrap_or(0);
         } else if let Some(list) = line.strip_prefix("@bodied ") {
             header.bodied = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+        } else if let Some(list) = line.strip_prefix("@closure_params ") {
+            header.closure_params = list
+                .split(' ')
+                .filter_map(|t| {
+                    let mut n = t.split(':');
+                    Some((
+                        n.next()?.parse().ok()?,
+                        n.next()?.parse().ok()?,
+                        n.next()?.parse().ok()?,
+                    ))
+                })
+                .collect();
         } else if let Some(list) = line.strip_prefix("@guard_free ") {
             header.guard_free = list.split(' ').filter_map(|n| n.parse().ok()).collect();
         } else if let Some(list) = line.strip_prefix("@writes ") {
