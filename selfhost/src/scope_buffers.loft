@@ -432,7 +432,7 @@ fn collect_param_rebinds_owned(b: ir::Bundle, own_ops: own::Ops, code: ir::Node,
 }
 
 // port: buffers.rs fn free_ops
-fn free_ops(b: ir::Bundle) -> vector<integer> {
+pub fn free_ops(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefOrHandUp", "OpFreeRefTag", "OpStoreTag", "OpDistinctStore"] {
     d = scope_fn::def_nr(b, nm);

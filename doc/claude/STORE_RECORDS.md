@@ -583,6 +583,14 @@ that buffer on every exit and writes its slot only by `OpDatabase`
 null: there is no stashed free (`LOFT_NO_S1_STASH=1`).  A wrong answer there is a leak the
 records cannot prove, since the value may still name the old store; the run's leak check is its
 guard.
+A call rebind whose free goes first with the call's hidden return buffer as its witness
+(`d = mk(i)`, `FreeRefIfDistinct(d, __ref_N)`) hands the local itself as that buffer, when the
+buffer is the call's alone (its other mentions only release or compare a store that stays null)
+and the handed bind takes no free: `if OpRefIsNull(d) null else OpClear(d, tp); d = n_mk(i, d)`
+(`opt::rebind_buffer`, ahead of the let-go cut).  The clear releases what the old record owns
+before the callee refills it (`@FR-H-ClearRelease`'s record clause); without it every text or
+element the callee writes is one more record in the store.  `LOFT_NO_REBIND_AS_BUFFER=1` keeps
+the hoisted buffer; `LOFT_TRACE_REBIND_BUFFER=1` names each candidate and the gate that kept it.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member

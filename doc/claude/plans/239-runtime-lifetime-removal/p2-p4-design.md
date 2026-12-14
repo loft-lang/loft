@@ -800,6 +800,64 @@ tests, about one of them cut.  Most of what is left in loops is a call rebind th
 hoisted buffer (`d = mk(i)`: pass one frees the old store, later passes reuse the buffer's), which
 only a lowering that hands `d` itself as the buffer would remove.
 
+*Design (2026-12-14) — a call rebind hands the local as the buffer.*  `d = mk(i)` where `d`
+already holds a store lowers to `FreeRefIfDistinct(d, __ref_N); d = n_mk(i, __ref_N)`.  It is
+the largest class of bytecode store tests: 536 sites in 196 corpus programs are a user local
+beside the call's `__ref_N`, and 536 more a lift temp.  The caller's `__ref_N` stays null (the
+callee fills its own copy of the reference), so the test answers "distinct" on every run: each
+rebind frees `d`'s store and the callee mints a new one.
+
+The first premise was that later passes already rewrite `d`'s store in place, so handing `d`
+as the buffer changes only the first pass.  A store census falsified it (probes `lr/g1`,
+`lr/g2`): today the record count stays flat, and with `d` handed as the buffer it grows by one
+record per pass for a record with a `text`, a vector or a nested collection.  A callee given a
+live buffer skips `OpDatabase` and rewrites the fields in place, and every text or element it
+writes is a new record in the store.  So the lowering hands `d` as the buffer AND releases what
+`d`'s record owns first, as the buffer pool does on reuse (`@FR-R-Reuse`, `OpClear`,
+`@FR-H-ClearRelease`'s record clause):
+
+    if OpRefIsNull(d) null else OpClear(d, tp);  d = n_mk(i, d)
+
+Invariant: the rebind already releases `d`'s store on every run, so no value reads `d`'s old
+store after it — a view of it held across the rebind was copied at its own bind (`@FR-B-View`;
+`c_census`' `t = x.w.p` is copied at line 389), and the hook of a record with one ran on its
+`__disp_N` copy (`@FR-H-Drop`).  Clearing the record in place releases a subset of what the free
+released and hands the store back, so where the free was sound the clear is.  `re_bind` reads
+the result as the S1 shape (`s1_substituted`, no free first), and the callee answering its
+buffer on every exit (`answers_its_buffer`) leaves no stashed free.  The buffer pool's own doc
+names the same widening ("guarding that free against the buffer is the widening that lifts
+this condition"); it is not taken there because the pool keeps `__ref_N` as the buffer and the
+result a view of it, which needs every free of the local guarded, while handing the local
+itself needs none.  An `opt` pass on the closed program (every fact `re_bind` reads is final;
+the scope pass's `__ref_` name tests have run), ahead of `viewer_let_go`, which reads the
+answer this changes.  Failure paths, each with what keeps it:
+
+1. The call reads `d`'s store (`d = g(d)`, `d = g(d.sub)`, an argument viewing `d`): the
+   callee would clear the record it reads.  `re_bind` takes the stash, not `Pre`, for a value
+   that reads `d` or a view of it, a new record or a nullable `d`.
+2. The callee answers another store on some exit: `d`'s store is the callee's argument, which
+   it never frees, so it would leak.  Asked: `answers_its_buffer`.
+3. `__ref_N` serves another site, or the pool minted it: asked, the call is its one use.  Its
+   null-init and the ops that only release a store or compare its identity (the pool's
+   `free_ops`) do not count: an unpooled buffer stays null in the caller, so they read a null
+   whether or not the call is handed `__ref_N`.
+4. `d` holds a view (witnessed, mixed): writing in place overwrites another owner's record.
+   Such a local is never-free, so `re_bind` gives it no `Pre`.
+5. A view of `d`'s store, or a drop hook: copied or run before the rebind, as above.
+6. `d` is null at the call on some path: no clear, and the callee mints into a null buffer.
+7. A callee with more than one hidden argument: only `hidden_return_buffer_attr` is
+   substituted.
+
+`LOFT_NO_REBIND_AS_BUFFER=1` keeps the hoisted buffer.
+
+Built so.  The corpus's bytecode `FreeRefIfDistinct` sites go 4134 -> 3908; the user-local class
+the census named goes 606 -> 517, because most of its sites are not a rebind's free: a
+scope-end guarded free, a bind that already carries no test (`released_at`, `bound_once`), or a
+stash.  `LOFT_TRACE_REBIND_BUFFER=1` tallies the gates over the 196 programs: 150 handed, 115
+already free of a test, 110 stashed, 83 a buffer with another use, 41 a callee that does not
+answer its buffer.  Suite green in all four modes (strict: the two `@STORE_LIMIT` cells), and
+the record census flat for texts, vectors, nested vectors, a view held across and two sites.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
@@ -830,103 +888,10 @@ witnessed local, held until its next mint, null rebind or plain release, or the 
 `LOFT_NO_WITNESS_HOLD=1` keeps the test.  Red: a leak (a captured shape the exclusions miss), a
 hook running late, or a double free where a later release assumed the sentinel.
 
-### Found by the hold's probes (2026-12-12) — a choice of named locals, and a moved store
+### Defects found on the way
 
-Three defects of one mismatch, all on main before this step except the last, which this
-branch's owner-typed locals exposed:
-
-- **The witness read a choice before its arms were lifted.**  `x = alt(n) ?? d` gives the
-  arm `d` a copy in a `__lift_N` (`Scopes::arm_bind`), so once lowered `x` views compiler
-  temps on every path.  The witness scan runs before that lift, saw `Var(d)`, and the oracle
-  called the bind an owned copy: `x` was never mixed.  A view-typed `x` then leaked the store
-  it held before; an owner-typed `x` (a later mint makes it one) released the choice's store
-  beside the temp that holds it.  `witness::held_after_arm_lift` reads such a choice as a
-  view (`LOFT_NO_WITNESS_ARM_LIFT`).
-- **A witnessed local aliased the arm.**  `arm_bind` skipped the lift for a witnessed
-  binding, and nothing else copies into one, so `x.k = …` wrote `d.k` (silent; main crashed
-  on the same shapes first).  A witnessed binding now lifts on every assignment, except where
-  the copy carries a drop hook: that is a move (`@FR-H-Move`), `d` is not read again, and the
-  hook must run at `x`'s displacement (`LOFT_NO_WITNESSED_ARM_LIFT`).
-- **A bound move left the witness holding the moved store.**  `y = keep(x)` with `x` not
-  read again moves `x`'s store into the call; the let-go nulled `x` and its buffer but not
-  `__own_x`, which released `y`'s record at `x`'s next mint.  The let-go now resets the
-  witness too, unreleased (`LOFT_NO_LET_GO_WITNESS`).
-
-Guards: `O-Witness/a-local-bound-from-a-choice-naming-another-local-has-one-owner` (the
-leak, the double frees, the move) and `B-Copy/a-choice-arm-naming-a-local-copies-into-a-
-witnessed-binding` (the alias); the slot matrix's sequence axis reaches the shape through
-its new `co.y` row (`alt_<t>(p) ?? y`).  The static checker reports the first and third
-with the cure off; the second is a value defect it does not model.
-
-### Found by the `??` loop families (2026-12-12) — a bound owned join is a move
-
-`x = rk(i) ?? R { … }` binds a fresh value, so `@FR-H-Move` makes `x` its owner; the parser
-typed `x` as a view of the `??`'s temps instead, and only loft#2737's return leg read it as an
-owner.  On main both backends leaked at a rebind, lost a hook where a renamed return buffer was
-rebuilt over the record, ran a hook twice in a non-renamed loop, and freed a record a capturing
-closure still read (heap-history.md D-heap-53).  The bind now moves the join
-(`Parser::bind_moves_owned_join`, `Function::is_join_moved`, image flag `join_moved`): the
-scope pass resets the subject temp and the default's holders behind the bind, the witness reads
-a mint, the `owned_refs` record keeps the owner, and the literal-buffer pairing skips the moved
-work-ref (`LOFT_NO_OWNED_JOIN_BIND`).  A moved temp holds no store at any exit, so the exit
-sweep releases nothing for it (`Scopes::moved_join_vars`): without that, each kept a guarded
-drop hook, and the ten functions the move reached rose from 143/234 deciders (IR/bytecode) to
-more; with it they fall to 119/205.  A local an earlier bind left viewing a parameter keeps that
-view through the move (`Parser::earlier_views`), so it stays a witnessed mixed local and is never
-renamed onto the return buffer — renamed, its first bind's record was freed twice.  A moved
-join answers a store of its own on every path, so it is no view to copy
-(`bind_lowering::binds_a_moved_join`, asked inside `answers_a_view_to_copy` by both writers):
-copied into a fresh store while the temps were reset, `m = lft(m) ?? N { … }` in a loop left
-the store the copy read with no owner.  The port
-carries every clause, loft#2698's temp-held view and loft#2737's owned-join chain (the flag on
-`??`, the rebind clearing, the return leg), which it had lacked, with it.  Guard:
-`H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind`.
-
-### Found by the sequence gate's baseline (2026-12-14) — three chokepoints
-
-- **A loop's `??` rebind after a sibling loop's bind** (903dfe939e): `loop_coalesce_locals`
-  read "bound before the loop" from the FIRST bind's depth; it keeps the shallowest
-  (`LOFT_NO_COALESCE_SHALLOW_BIND`).  Guard `O-Witness/a-coalesce-rebind-in-a-loop-after-a-
-  sibling-loops-bind-is-witnessed`.
-- **A site inside a release guard** (fb38f2f51b): `lease::Pass::before` returned at a scaffold
-  without visiting it, so a site inside read as unreached (= read) and the C writer took a
-  deferred copy after the witness's exit release (`LOFT_NO_SCAFFOLD_SITE`).  The records cannot
-  see the C writer's copy points: owed in STORE_RECORDS.md.  Guard `R-DeferredCopy/no-deferred-
-  copy-is-taken-in-an-exit-release-after-the-local-is-dead`.
-- **A vector first bound in a join and rebound from itself** (502b27398e): its pre-init at the
-  `if` waited for a dep a later `??` gave it; a vector's null-init reads none
-  (`LOFT_NO_VECTOR_PREINIT_ANY_DEP`).  Guard `B-Scope/a-vector-first-bound-in-a-join-and-
-  rebound-from-itself-is-one-local`.  The port carries it, and with it two delivery legs it
-  lacked for a parameter tail with early literal returns (`param_tail`, and the literal copied
-  at its `return` when the first pass's result names a store).
-- **A loop's arm lift at an early return** (e1f3ffbdb6): the lift a `??` default is copied
-  into is homed outside the loop and made at its bind, so a `return` ahead of the bind in the
-  body freed nothing of it; the loop's pre-pass makes it first (`LOFT_NO_LOOP_PRE_LIFT`).
-- **An arm naming the local it rebinds** (5198de5239): after an ended binding of its name,
-  `x = alt(x) ?? x` compared the unmapped arm with the split bound, copied `x` and dropped
-  the record `x` still held (`@FR-H-Drop`, `LOFT_NO_SELF_REBIND_MAPPED`).
-- **A local renamed at a mid-body `return` and bound from a `??`** (ef2cebae8a, `d8`, the
-  third r-family seq line; `LOFT_NO_MIXED_MID_RETURN_UNRENAME`).  Guard `O-Witness/a-local-a-
-  return-answers-before-a-coalesce-binds-it-is-copied-into-the-buffer`.  `if k { return x; } x = alt(x) ?? y` renames `x` onto the return buffer at the
-  `return` on pass 1, before the `??` bind is parsed.  The bind types `x` as a view of the
-  `??` temp, so no rebind frees what it displaces (a leak), and on a run where `x` takes the
-  temp's store the exit frees it through both (twice; a read after free in a loop).  Matrix
-  (tmp `m01`–`m11`, `n1`–`n6`): every `??` with a call subject and a local or self default,
-  straight-line or in a loop, records and struct-enums, either bind order; a fresh default, a
-  plain rebind, a value branch and a vector (never renamed at a mid-body return) are clean.
-  The rule settles the cure: `O-Witness` witnesses a local whose binds mix ownership and puts
-  every copy into it in a fresh store, never in place, and the renamed buffer is written in
-  place.  So such a local is never the renamed buffer.  Pass 1 records each mid-body rename;
-  once the body is whole, a renamed local bound from a `??` anywhere in it gives the buffer its
-  name back, and pass 2 refuses that rename by (function, name), so the return copies the
-  local into the buffer and the scope pass witnesses it (the shape the non-renamed loop case
-  already takes).  No delivery is lost: pass 2 already copied such a tail into a fresh store.
-  Built so: all 23 matrix programs are clean on both backends, values hand-checked.  The port
-  reads the `??` bind off the syntax (its pass-1 IR binds the local from `NdNull`, not an
-  `ncc` block), and its `MaterializeView` tail copies into the buffer that kept its name.
-- Port gaps left, older than these: a vector `x = alt(x) ?? x` keeps `x` on null in the port
-  (Rust binds the `??` value), and a tail `alt(x) ?? x` record return is not materialised.
-  Both run alike; the final IR differs.
+The defects P3's probes and the sequence gate found, each fixed with its switch and guard:
+[p3-found-defects.md](p3-found-defects.md).
 
 ## P4 — callee summaries, conventions, and the reuse caches (R3, D4 A1)
 
