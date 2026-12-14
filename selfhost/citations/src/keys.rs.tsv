@@ -1,6 +1,7 @@
 uncarried	0
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/ir.loft
+port	selfhost/src/el_yield_fn.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@C127	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@C155	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -31,7 +32,6 @@ registered	@FR-H-SwapRebind	Cited on a `LOFT_*` switch's function, which the por
 registered	@FR-H-Write-Else	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-I-Narrow-Opt	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-L-CapKeep	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@FR-L-CapOwn	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-L-CapRebind	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-L-CapScalar	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-M-Once	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -180,4 +180,3 @@ registered	tests/scripts	Cited on a `LOFT_*` switch's function, which the port d
 registered	tests/scripts/06-function.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/scripts/06-structs.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/use_analysis.rs	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	loft#2909	the port owes it: it refuses a generator of fn values first (refused: an iterator of an element other than a plain scalar, a text, a record or a tuple of those); so it has no LOFT_NO_YIELD_FN_REFUSE to switch

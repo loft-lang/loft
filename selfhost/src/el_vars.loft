@@ -404,6 +404,9 @@ pub struct Vars {
   // local it captured, pairwise.
   pub cap_of_w: vector<integer>,
   pub cap_of_v: vector<integer>,
+  // `Parser::yield_copied_captures`: each capture a yielded lambda's record took a copy of, once
+  // per copy (`el_yield_fn::yield_owned_closure`).
+  pub yield_copied: vector<integer>,
   // The name of every capture a closure built in this body takes, inline or shared, in parse
   // order: `Parser::local_captured_by_closure_here` reads its closure records' attributes.
   pub cap_names: vector<text> = [],
@@ -989,6 +992,19 @@ pub fn set_captured(v: Vars, nr: integer, why: text) {
     v.captured += [nr];
   }
   v.vars[nr].captured = true;
+}
+
+// `Function::clear_captured`: every closure that captured the variable took a copy, so its store
+// is the frame's own again.
+pub fn clear_captured(v: Vars, nr: integer) {
+  out: vector<integer> = [];
+  for c in v.captured {
+    if c != nr {
+      out += [c];
+    }
+  }
+  v.captured = out;
+  v.vars[nr].captured = false;
 }
 
 // `Function::mark_caller_hidden_buf`: the work ref is a hidden buffer the caller hands a

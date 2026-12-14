@@ -1583,6 +1583,8 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
     TySingle => true,
     TyBoolean => true,
     TyCharacter => true,
+    // A fn value rides channel 2: its definition and its closure handle (`@FR-G-Own`).
+    TyFunction { args: _ } => true,
     _ => false
   }
 }

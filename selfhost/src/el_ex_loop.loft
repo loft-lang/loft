@@ -44,6 +44,7 @@ use el_ex_walk;
 use el_ex_iter_attr;
 use el_walk_replace;
 use el_loop_walk;
+use el_yield_fn;
 
 // `Parser::parse_for` for one binding over a vector or an integer range.  The loop's variable
 // takes `loop_binding`'s name; the iterated value and the loop parts are built as `parse_for`
@@ -873,6 +874,14 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
   if v == null {
     refuse_known(e, x.tp, "a yielded value its element type converts: {type_kind(x.tp)} to {type_kind(step)}");
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  // A generator of fn values (`@FR-G-Own`): a named function goes over as the whole fn value, a
+  // fn value holding a closure this generator keeps is refused (loft#2909), and a lambda
+  // written at the yield takes copies of what it captures (@C128).
+  if el_types::base(step) is TyFunction {
+    fv = el_yield_fn::whole_fn_value(v!, step);
+    el_yield_fn::refuse_yielded_closure_holder(e, vars, fv, step);
+    return ex(ir::NdYield { inner: el_yield_fn::yield_owned_closure(e, vars, fv) }, ir::TyVoid);
   }
   if step is TyReference || el_types::struct_enum_def(step) >= 0 || step is TyVector || step is TyTuple {
     owned = yield_owned_item(e, vars, v!, x.tp, step);

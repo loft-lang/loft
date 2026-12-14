@@ -16,6 +16,7 @@ port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_store.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_ex_vector.loft
+port	selfhost/src/el_yield_fn.loft
 port	selfhost/src/scope_fn.loft
 port	selfhost/src/scope_free_vars.loft
 registered	@FR-B-Ref-AnnotationOnly	The port's syntax tree reads `!&a` as a unary `&` under the prefix, and `walk_fn_syn_diags` refuses every `&` that is a sub-expression.	selfhost/src/el_diag.loft
@@ -44,7 +45,6 @@ registered	@FR-Col-Spatial	The keyed-kind question is answered by the port's `ke
 registered	@FR-Col-Trie	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
 registered	formal/IMPLEMENTATIONS.md	Its keyed-family note belongs to `is_keyed`, whose port twin `keyed_kind` is kept in the base module.	selfhost/src/el_ex_base.loft
 registered	loft#1070	The port refuses a record member with no store type ("a tuple member copy of a record of this kind") where the Rust keeps a generic's type-variable member uncopied.
-registered	@C128	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/a-link-in-a-generator-is-a-link-and-yielding-it-yields-its-value.loft shows it
 registered	@C74	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-CapWrite/two-closures-reassigning-one-scalar-are-refused.loft shows it
 registered	@FR-F-ParamGrow	the port owes it: the loft-in-loft holdout tests/scripts/1281-a-closure-cannot-replace-a-captured-parameter.loft shows it
 registered	@FR-I-Break	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Break/a-written-break-reaches-pub-lambdas-and-values.loft shows it
@@ -61,4 +61,3 @@ registered	loft#923	the port owes it: it refuses a vector of a keyed collection 
 registered	@C114	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
 registered	loft#2563	the port owes it: a missing error wording (a whole keyed collection appended to another: the port says `No matching operator '+='`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-L-Narrow-Enc	the port owes it: the element write asking the one encoding home (`narrow.loft`'s `slot_of`) rather than its own width test; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	loft#2909	the port owes it: it refuses a generator of fn values first (refused: an iterator of an element other than a plain scalar, a text, a record or a tuple of those)

@@ -28,6 +28,7 @@ use el_expressions;
 use el_ex_assign;
 use el_ex_place;
 use el_ex_object;
+use el_closure_flow;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_store;
@@ -2883,6 +2884,15 @@ fn refuse_variant_for_compound_param(e: el::El, d: integer, p: integer, arg: ir:
   el::diag_error(e, e.at, "expected {want}, got {have} on argument {p + 1} of call to {fname}: `{fname}` writes `{pname}` with `{ops[0]!}`, whose answer may be another {want}; declare the place as the enum (`x: {want} = …`)");
 }
 
+// The first token of a call argument's value (`SArg`'s expression), -1 for none.
+fn arg_start(e: el::El, sn: integer) -> integer {
+  if sn < 0 {
+    return -1;
+  }
+  xn = match e.p.nodes[sn] { SArg { e: ae } => ae ?? -1, _ => sn };
+  if xn >= 0 { el_ex_null::node_start(e, xn) } else { -1 }
+}
+
 pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
   outer_pres = vars.arg_pres;
   outer_posts = vars.arg_posts;
@@ -3256,6 +3266,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
   }
   list = conv;
+  // loft#2492 — each argument that may carry a closure record is noted for the check, once the
+  // program is read, that the callee does not keep it (`@FR-L-Escape`).
+  if !e.first_pass {
+    el_closure_flow::record_closure_arguments(e, vars, d, list, [for sn in vars.arg_syntax { arg_start(e, sn) }]);
+  }
   // `copy_store_text_args` (pass 2, `@FR-F-ParamText`): a text parameter is bound to the
   // argument's value at the call, so one handed a text that lives in a store (a field read, a
   // slice of one) takes a `__work_p2_N` copy of it ("text argument copy") — a callee growing
