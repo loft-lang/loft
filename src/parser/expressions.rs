@@ -5442,8 +5442,7 @@ use a separate collection or add after the loop"
         var_nr: u16,
         skip_validate: bool,
     ) -> Type {
-        let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
-        tp
+        self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate)
     }
 
     #[allow(clippy::too_many_arguments)] // the inner fn's parameter list, forwarded

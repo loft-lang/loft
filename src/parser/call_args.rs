@@ -230,7 +230,7 @@ impl Parser {
                     .is_some_and(|a| a.value_const)
                 && let Value::Var(v) = actual_code.unspan()
             {
-                let param = self.data.attr_name(d_nr, nr).to_string();
+                let param = self.data.attr_name(d_nr, nr).clone();
                 let how = if param == "self" {
                     crate::parser::binder_assign::LinkOf::Receiver {
                         callee: callee_name.clone(),

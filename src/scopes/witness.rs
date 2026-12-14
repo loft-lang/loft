@@ -291,10 +291,6 @@ fn set_in_loops(node: &Value, in_loop: bool, out: &mut HashSet<u16>) {
 /// hands a store of their own (`minted`), the ones some bind hands a view of other storage
 /// (`viewed`), and the viewed ones whose view the copy rule leaves uncopied
 /// (`viewed_uncopied`).  A local in both of the first two mixes ownership (`@FR-O-Witness`).
-#[expect(
-    clippy::too_many_lines,
-    reason = "one recursive walk over every bind, its three answer sets"
-)]
 fn bind_kinds(
     code: &Value,
     function: &Function,
@@ -996,15 +992,17 @@ fn lifted_whole_local(arm: &Value, v: u16, ov: u16, function: &Function) -> bool
         };
         tail = last.unspan();
     }
-    matches!(tail, Value::Var(x)
-    if *x != v
+    let Value::Var(x) = tail else {
+        return false;
+    };
+    *x != v
         && *x != ov
         && (*x as usize) < function.count() as usize
         && !function.is_compiler_generated(*x)
         && matches!(
             function.tp(*x).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
-        ))
+        )
 }
 
 /// The `!` discharge block's tail is its `_ncr_N`, and that temp's own bind in the block leaves

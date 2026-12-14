@@ -7443,6 +7443,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // (`Reference(type_def_nr(parent_tp.content))`) and mis-resolves to an
         // arbitrary def → "Unknown field <wrong-def>.<field>".  Gate-inert: a
         // `__nullable<>` enum only exists when the E2 rewrite is active.
+        // The vector a `vector<T>` element is typed from: the assignment's, else the container's.
+        let vector_tp = if assign_tp.is_unknown() {
+            c_tp.base()
+        } else {
+            assign_tp.base()
+        };
         let elm_tp = if let Type::Reference(rd, _) = assign_tp {
             // @PLN25 E2 — a keyed-collection field's `content()` is
             // `Reference(__nullable<S>)` (not `Enum(..)`), so an anon `{ … }`
@@ -7474,11 +7480,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // `[JCircle { r: 1 }, dot]`) is stored into it as it is; a variant LITERAL is built
             // into it (the object literal's `type_matches`).
             Type::Enum(*e, true, Deps::frame(parent_tp.depend()))
-        } else if let Type::Vector(inner, _) = if assign_tp.is_unknown() {
-            c_tp.base()
-        } else {
-            assign_tp.base()
-        } {
+        } else if let Type::Vector(inner, _) = vector_tp {
             // #555 — a `vector<T>` element keeps its SPECIFIC type (`@FR-N-Shape`: a
             // `vector<T>?` element too — unpeeled it took `was`, loft#1739).  `was` routes through
             // `type_def_nr(vector<T>)`, which collapses EVERY vector to the one generic `vector`
