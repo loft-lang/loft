@@ -15442,6 +15442,32 @@ impl Data {
         names
     }
 
+    /// Which arguments of each operator carry a database type row, read off the operator's
+    /// declaration: a parameter named `tp` or `*_tp`, the source `dispatch_call` fills them
+    /// from.  `OpCopyRecord`'s also carries flag bits beside the row
+    /// ([`crate::keys::COPY_TP_MASK`]).  A row in the IR is a plain `Int`, so a pass that
+    /// renumbers types (a monomorph, a header) finds the rows here.
+    #[must_use]
+    pub fn type_row_args(&self) -> std::collections::HashMap<u32, Vec<usize>> {
+        let mut rows = std::collections::HashMap::new();
+        for (i, def) in self.definitions.iter().enumerate() {
+            if !def.name.starts_with("Op") {
+                continue;
+            }
+            let at: Vec<usize> = def
+                .attributes()
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.name == "tp" || a.name.ends_with("_tp"))
+                .map(|(k, _)| k)
+                .collect();
+            if !at.is_empty() {
+                rows.insert(i as u32, at);
+            }
+        }
+        rows
+    }
+
     /// @FR-F-Surface — a `pub` item, or a forward-reference stub.  A stub is not an item and
     /// has no `pub` of its own: it travels with the import so the importer's declaration can
     /// adopt it (loft#801), and that declaration decides whether it is `pub`.  Its USER's

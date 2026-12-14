@@ -541,7 +541,10 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// (`@FR-R-WorkBuffer`): Phase B hands them out and promotes them onward as it does `w`'s
 /// parsed.  In `p4` the `n`/`p` cycle is parsed, and so is `m`, which `n` uses and which uses
 /// `n` back: a placed file uses placed files only, and each file keeps one source on both
-/// passes.
+/// passes.  In `p5` a field default of `main` builds a value of its own type: placing `k`
+/// numbers the types after it differently from the parse, so the default's type row (a plain
+/// `Int`) is mapped through its key (`@PLN249 B6`), and the default's own work-ref is numbered
+/// in a table of the field's own, whatever was parsed or placed before it.
 /// @falsified-at: e55a6255e2 — by hand: `headers::place` leaving a tuple stub's mark unpatched
 /// → `p2.loft` fails (`y`'s tuple types name no definition).
 /// @falsified-at: e09a894172 — by hand: `seed_placed_work_buffers` not seeding → `p3.loft`
@@ -549,6 +552,10 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// @falsified-at: bf01292d45 — by hand: `place_file` not refusing a use of a parsed file →
 /// `p4.loft` fails (`p` and `m` placed).  The one-source-per-file half has no cell here yet:
 /// lil_elab's H5 check reproduces it (`LazySplit` made twice).
+/// @falsified-at: b29371038b — by hand: `Rows::of` answering no rows → `p5.loft` fails
+/// (`main::Holder`'s default builds type 121 where the program numbers it 119).
+/// @falsified-at: b29371038b — by hand: `parse_field` reading a default in the table it was
+/// called with → `p5.loft` fails (`main::Holder`'s work-ref is `Var(6)` written, `Var(1)` placed).
 #[cfg(feature = "mmap")]
 #[test]
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {
@@ -559,6 +566,7 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
         ("p2.loft", &["x", "y"][..], &[][..]),
         ("p3.loft", &["w"][..], &[][..]),
         ("p4.loft", &[][..], &["n", "p", "m"][..]),
+        ("p5.loft", &["k", "f"][..], &["c1", "c2"][..]),
     ] {
         let headers =
             std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));

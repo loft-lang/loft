@@ -197,10 +197,6 @@ pub struct El {
   // `Parser`'s step lowering (C23-R9): `c#next` reaches the step a written `next(c)` would, and
   // only the written call is refused (`el_ex_null::refuse_step_by_name`).
   pub stepping: boolean,
-  // The struct context's variable table (`Parser::vars` while a struct is read): every field
-  // default of the file is lowered in it, so a default's work ref takes the NEXT index of the
-  // whole pass — the dep a unit-variant default keeps names that index (`@FR-F-Default-Field`).
-  pub dflt_vars: integer = 0,
   // `Parser::default`: parsing the standard library
   pub default: boolean,
   // `@FR-L-Escape` (loft#2749): first definition index whose pass-1 schema layout waits for `between_passes`

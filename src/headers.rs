@@ -124,9 +124,43 @@ pub(crate) struct Numbers<'a> {
     pub def: &'a mut dyn FnMut(u32) -> u32,
     /// A database type number: a definition's `known_type`, an enum value's type.
     pub db_type: &'a mut dyn FnMut(u16) -> u16,
+    /// The operator arguments that are type rows (a field default's `OpDatabase`), when this
+    /// mapping moves type numbers between a header and a program.
+    pub rows: Option<&'a Rows>,
 }
 
-impl Numbers<'_> {
+/// Which arguments of each operator carry a database type row ([`Data::type_row_args`]),
+/// keyed by the PROGRAM's definition number: `program_after` when the mapping takes header
+/// numbers to the program's (the key is the number after it), else before.
+pub(crate) struct Rows {
+    of: std::collections::HashMap<u32, Vec<usize>>,
+    copy_record: u32,
+    program_after: bool,
+}
+
+impl Rows {
+    pub(crate) fn of(data: &Data, program_after: bool) -> Self {
+        Rows {
+            of: data.type_row_args(),
+            copy_record: data.def_nr("OpCopyRecord"),
+            program_after,
+        }
+    }
+}
+
+impl<'a> Numbers<'a> {
+    /// A mapping between numbers of one program, where a type row stays as it is.
+    pub(crate) fn plain(
+        def: &'a mut dyn FnMut(u32) -> u32,
+        db_type: &'a mut dyn FnMut(u16) -> u16,
+    ) -> Self {
+        Numbers {
+            def,
+            db_type,
+            rows: None,
+        }
+    }
+
     /// `u32::MAX` names no definition and stays as it is.
     fn def_nr(&mut self, n: &mut u32) {
         if *n != u32::MAX {
@@ -186,7 +220,27 @@ pub(crate) fn map_type(tp: &mut Type, m: &mut Numbers) {
 /// and a nested node carry.  A variable number is the function's own and stays.
 pub(crate) fn map_value(v: &mut Value, m: &mut Numbers) {
     match v {
-        Value::Call(d, _) => m.def_nr(d),
+        Value::Call(d, args) => {
+            let program = *d;
+            m.def_nr(d);
+            if let Some(rows) = m.rows {
+                let op = if rows.program_after { *d } else { program };
+                for &k in rows.of.get(&op).map_or(&[][..], Vec::as_slice) {
+                    if let Some(Value::Int(row)) = args.get_mut(k) {
+                        // `OpCopyRecord`'s flag bits stay beside the row (`keys::COPY_TP_MASK`).
+                        let mask = if op == rows.copy_record {
+                            i32::from(crate::keys::COPY_TP_MASK)
+                        } else {
+                            -1
+                        };
+                        if let Ok(mut t) = u16::try_from(*row & mask) {
+                            m.type_nr(&mut t);
+                            *row = i32::from(t) | (*row & !mask);
+                        }
+                    }
+                }
+            }
+        }
         Value::Enum(_, t) => m.type_nr(t),
         Value::FnRef(d, _, tp) => {
             if let Ok(mut n) = u32::try_from(*d) {
@@ -513,6 +567,7 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         .map(|(i, &d)| (d, i as u32))
         .collect();
     let keys = Keys::new(data, stores);
+    let rows = Rows::of(data, false);
     let mut stubs: Vec<u32> = Vec::new();
     let mut stub_of: HashMap<u32, u32> = HashMap::new();
     let mut type_keys: Vec<String> = Vec::new();
@@ -564,6 +619,7 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
             &mut Numbers {
                 def: &mut def_fn,
                 db_type: &mut type_fn,
+                rows: Some(&rows),
             },
         );
         if at <= own.len() {
@@ -656,6 +712,7 @@ pub fn api_stamp(data: &Data, keys: &Keys, source: u16) -> u64 {
     // with every declaration added before them.
     let mut defs: BTreeSet<String> = BTreeSet::new();
     let mut tys: BTreeSet<String> = BTreeSet::new();
+    let rows = Rows::of(data, false);
     for (_, d) in &decls {
         map_definition(
             &mut d.clone(),
@@ -672,6 +729,7 @@ pub fn api_stamp(data: &Data, keys: &Keys, source: u16) -> u64 {
                     }
                     t
                 },
+                rows: Some(&rows),
             },
         );
     }
@@ -699,6 +757,7 @@ pub fn api_stamp(data: &Data, keys: &Keys, source: u16) -> u64 {
                                 .map_or(u16::MAX, |i| i as u16)
                         }
                     },
+                    rows: Some(&rows),
                 },
             );
             let json = crate::ir_schema::definition_to_json(&comparable(d));
@@ -830,6 +889,7 @@ fn read_marked(
 ) -> Result<Vec<Definition>, String> {
     let keys = Keys::new(data, stores);
     let (by_key, shared) = definitions_by_key(data, &keys);
+    let rows = Rows::of(data, true);
     let mut types: HashMap<String, u16> = HashMap::new();
     for t in 0..u16::try_from(stores.types.len()).unwrap_or(u16::MAX) {
         types.entry(keys.ty(t)).or_insert(t);
@@ -875,6 +935,7 @@ fn read_marked(
             &mut Numbers {
                 def: &mut def_fn,
                 db_type: &mut type_fn,
+                rows: Some(&rows),
             },
         );
         decl.source = source;
@@ -1060,8 +1121,8 @@ pub fn place(
         let mut unknown = None;
         map_definition(
             &mut stub,
-            &mut Numbers {
-                def: &mut |m: u32| {
+            &mut Numbers::plain(
+                &mut |m: u32| {
                     if m < header.own {
                         placed[m as usize]
                     } else if let Some(&t) = minted.get(&m) {
@@ -1074,8 +1135,8 @@ pub fn place(
                         })
                     }
                 },
-                db_type: &mut |_| u16::MAX,
-            },
+                &mut |_| u16::MAX,
+            ),
         );
         if let Some(key) = unknown {
             return Err(format!("no definition of {key}"));
@@ -1095,16 +1156,16 @@ pub fn place(
         let mut decl = data.definitions[d as usize].clone();
         map_definition(
             &mut decl,
-            &mut Numbers {
-                def: &mut |m: u32| {
+            &mut Numbers::plain(
+                &mut |m: u32| {
                     if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
                         minted[&(m & !TUPLE_MARK)]
                     } else {
                         m
                     }
                 },
-                db_type: &mut |t| t,
-            },
+                &mut |t| t,
+            ),
         );
         data.definitions[d as usize] = decl;
     }
@@ -1190,6 +1251,7 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
                             n
                         },
                         db_type: &mut |t| t,
+                        rows: None,
                     },
                 );
                 seen
