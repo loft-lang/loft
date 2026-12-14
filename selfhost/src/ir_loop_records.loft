@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks; the rules it answers are in `formal/rewrites.md`.
 // @PLN91 — `src/opt/loop_records.rs` transcribed (`@FR-R-LoopRecord`'s analysis): the record
 // locals a loop builds afresh on every pass, with the coverage question `@FR-R-CompleteWrite`
 // asks (`group_covers_type`) and `opt::ret_adopt::complete_writes`, which reads it.
@@ -227,7 +228,7 @@ fn contains_node(list: vector<ir::Node>, n: ir::Node) -> boolean {
 
 // port: loop_records.rs fn group_covers_type — do the statements following `at` in `ops` cover
 // every field position of `tp` with contiguous writes on `target`?  `fresh` holds the
-// fresh-field copies (`CompleteWrites::fresh_fields`).
+// fresh-field copies (`CompleteWrites::fresh_fields`).  The prefill elision of @PLN157 § V-y.
 #long "inherited"
 pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: integer, tp: integer, fresh: vector<ir::Node>) -> boolean {
   if tp < 0 || tp >= len(b.types) {
@@ -262,6 +263,8 @@ pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, targ
         stop = true;
       },
       NdIf { cond, t: then, f: els } => {
+        // `@FR-R-ValueRecord`'s copy out of a nullable carrier: the present arm covers by its
+        // own sets, the absent arm by the whole copy.
         cargs = call_named(b, els, "OpCopyRecord");
         tb = match scope_fn::unspan(then) { NdBlock { block } => block[0]!.operators, _ => [] };
         if !names_target(cond, target) && cargs != null && arg_var(cargs!, 1) == target && (scope_fn::unspan(then) is NdBlock) {
@@ -971,6 +974,7 @@ fn decl_walk(b: ir::Bundle, f: ir::Function, v: ir::Node, ls: integer, bs: integ
     NdLoop { block } => {
       lp = block[0]!;
       if lp.name == "tail_self" {
+        // `@FR-R-TailSelf`'s loop never falls through: transparent, a record in it is per pass.
       } else if nest && ls >= 0 {
         nbs = lp.scope;
       } else {
@@ -1159,7 +1163,8 @@ fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check)
   }
 }
 
-// port: loop_records.rs fn loop_records — the loop records of `d`.
+// port: loop_records.rs fn loop_records — the loop records of `d`: `@FR-R-LoopRecord`, the
+// `@FR-R-LoopBuffer` shape for a plain no-heap record minted inside a loop.
 pub fn loop_records(b: ir::Bundle, d: integer) -> vector<LoopRecord> {
   out: vector<LoopRecord> = [];
   def = b.data.definitions[d]!;
