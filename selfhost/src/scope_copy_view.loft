@@ -6,7 +6,8 @@
 // disturb is a view of it.  A plain bind `t = a` becomes `t = OpGetField(a, 0, tp)`, a join's
 // arms drop their `__lift_N` copies, and the walk clause makes a cursor rebound only to a child
 // of itself a view of what it walks; `t`'s deps name its sources, and frees for the elided
-// copies are stripped.  Run by `check` on the settled body after `literal_append`.
+// copies are stripped.  Run by `check` on the settled body after `literal_append`.  Part of the
+// scope and lifetime tracker (@I60).
 
 use ir;
 use scope_fn;
@@ -45,7 +46,10 @@ fn sources(s: Shape) -> vector<integer> {
   if s.plain >= 0 { [s.plain] } else { s.srcs }
 }
 
-// port: copy_view.rs fn rewrite — every admitted copy of the body; `f` is changed in place.
+// port: copy_view.rs fn rewrite — every admitted copy of the body; `f` is changed in place.  A
+// bind of a record copies it (@FR-B-Copy); where `t` is only read and nothing in its live range
+// can disturb its sources, no program can tell the copy from a view.  Decided on the settled IR,
+// beside @FR-R-Const, and spelled in the IR so both backends read it.
 pub fn rewrite(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_COPY_VIEW") != null {
     return code;
@@ -142,6 +146,8 @@ fn join_arms(arm: ir::Node, out: Shape) -> boolean {
 }
 
 // port: copy_view.rs fn record_of — the plain record `tp` holds (-1 for a nullable one or none).
+// The nullability question is asked on its own (@FR-N-Shape): a `τ?` keeps its copy, since a view
+// of an absent record would have to answer the absence the copy's store answered.
 fn record_of(t: ir::TypeT) -> integer {
   match t {
     TyReference { n } => n,
@@ -204,6 +210,8 @@ fn admit(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, sha
     if record_of(scope_fn::tp(f, a)) != rd {
       return -1;
     }
+    // A parameter source is @FR-R-ValueRecord's: a small record parameter crosses the call as a
+    // tuple of its fields, so a view would need the store the tuple removed.
     if scope_fn::is_argument(f, a) {
       return -1;
     }
@@ -523,7 +531,8 @@ fn apply(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, sha
   out
 }
 
-// The BIND is rewritten, never `t`'s null-init: the first non-null `Set(t, …)` in walk order.
+// The BIND is rewritten, never `t`'s null-init: the first non-null `Set(t, …)` in walk order.  A
+// view of a loop variable declared ahead of the loop that binds it keeps its bind (loft#2265).
 fn view_bind(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, t: integer, shape: Shape, tp_nr: integer, done: vector<boolean>) -> ir::Node {
   if done[0] {
     return n;
