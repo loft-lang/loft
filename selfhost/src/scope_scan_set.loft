@@ -1499,8 +1499,9 @@ pub fn field_projection_root(expr: ir::Node, get_field: integer) -> integer {
   }
 }
 
-// port: use_analysis.rs fn view_elision_bind — the value-const parameter base a read-only
-// record local bound once from a borrowing loft call aliases, or -1.
+// The value-const parameter base a read-only record local bound once from a borrowing loft
+// call aliases, or -1: the copy the caller would make is elided where no program can observe it,
+// and the local is then a value aliasing the argument, carried in its deps (`@FR-O-Borrow`).
 fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> integer {
   if env_variable("LOFT_NO_VIEW_ELISION") != null {
     return -1;
@@ -1993,7 +1994,8 @@ fn callref_join_first_bind(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, v
   }
 }
 
-// port: use_analysis.rs fn opaque_callref_record, asked as a yes/no.
+// Is this a record `CallRef` whose target cannot be resolved?  Its result borrows every heap
+// argument (`@FR-O-Opaque`), so a plain first bind of it is made an OWNER.
 fn opaque_callref_record(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, value: ir::Node) -> boolean {
   if !scope_fn::is_record(t) || !(scope_fn::unspan(value) is NdCallRef) {
     return false;

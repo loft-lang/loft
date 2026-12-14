@@ -1,4 +1,4 @@
-uncarried	115
+uncarried	92
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
@@ -17,3 +17,10 @@ registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is 
 registered	@PLN166	Names the hasher the Rust pass's own maps use; the port's maps are the runtime's and have no hasher to choose.
 registered	COPY_DIAGNOSTICS.md	The copy diagnostic rows and their report (`--report-copies`, `LOFT_WARN_COPIES`) are host tooling the port does not replace, as its header says.
 registered	@PLN131	The copy-site locations and the fixes' tiers serve the diagnostic rows and suggestions, host tooling the port does not replace: its diagnostics carry no fixes.
+registered	@FR-B-Ref-Alias	The in-versus-to fact `view_source_place_indexed` answers is read in the port by the reshape refusal itself, from the view depth.	selfhost/src/scope_reshape_refusals.loft
+registered	@FR-B-View-Depth	The view depth is computed by the port's view walk, which keeps `view_source_place_depth`.	selfhost/src/scope_view_walk.loft
+registered	@FR-N-Index	The nullable element reads counted as projections are counted in the port's view walk, which keeps `view_source_place_depth`.	selfhost/src/scope_view_walk.loft
+registered	@FR-I-Item	The port keeps `links_reach_their_places` in its view walk.	selfhost/src/scope_view_walk.loft
+registered	@FR-L-CapWrite	The port keeps `written_through_locals` in its view walk.	selfhost/src/scope_view_walk.loft
+registered	@FR-L-CapRebind	The port keeps `lambda_written_fields` in its view walk.	selfhost/src/scope_view_walk.loft
+registered	@FR-R-FlatCopy	`copy_allocates_nothing` serves the copy survival split, a diagnostic the port does not carry, as its header says.

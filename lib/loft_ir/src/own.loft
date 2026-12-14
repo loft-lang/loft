@@ -1067,7 +1067,7 @@ fn fnref_target_of(rhss: vector<ir::Node>) -> integer? {
 
 // src/use_analysis.rs fn is_projection_op — the ROOT-naming list.  `OpRefFromChildRec` is the
 // child record an out-of-line field (or a closure record) names, in argument 0's store: a view
-// of a child is a view of its host.
+// of a child is a view of its host, which a null write to the field disturbs (`@FR-B-Disturb`).
 pub fn is_projection_op(b: ir::Bundle, d: integer) -> boolean {
   n = def_name(b, d);
   n == "OpGetField" || n == "OpGetVector" || n == "OpVectorRef" || n == "OpGetRecord" || n == "OpRefFromChildRec" || n == "OpWalkVec"
@@ -1457,7 +1457,8 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   class
 }
 
-// src/use_analysis.rs:2415 fn return_ownership_round.
+// src/use_analysis.rs:2415 fn return_ownership_round — one round of the fixpoint: the class of
+// the tail JOINED with every early `return`, each of which delivers as the tail does (`@FR-F-Ret`).
 fn return_ownership_round(b: ir::Bundle, st: St, d_nr: integer, so_far: Own) -> Own {
   def = b.data.definitions[d_nr]!;
   if !has_body_tail(def.code) {

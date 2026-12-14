@@ -156,6 +156,8 @@ fn is_ref_var(f: ir::Function, v: integer) -> boolean {
 }
 
 // port: reshape_refusals.rs fn names_element_in — does `value` name an ELEMENT inside the place?
+// A reference TO the place (depth 0) re-reads the slot a growth repoints; only one INTO it
+// (`@FR-B-Ref-Alias`'s in-versus-to) is moved by the growth.
 fn names_element_in(b: ir::Bundle, value: ir::Node, pv: integer, pf: integer, f: ir::Function) -> boolean {
   vs = scope_view_walk::view_source_place_depth(b, value);
   if vs != null && vs!.depth == 0 {

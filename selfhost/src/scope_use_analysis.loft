@@ -343,7 +343,8 @@ fn handed_vars(b: ir::Bundle, n: ir::Node, out: vector<boolean>) {
   }
 }
 
-// port: use_analysis.rs fn caller_stores_stable
+// Can nothing in this function write a store its CALLER holds by a route the per-variable
+// `written` fact does not name?  Only then may a copy off a parameter elide (`@FR-H-Elide`).
 fn caller_stores_stable(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, written: vector<boolean>) -> boolean {
   if opaque(code) {
     return false;
