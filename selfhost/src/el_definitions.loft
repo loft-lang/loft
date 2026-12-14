@@ -15,6 +15,7 @@ use el_types;
 use el_retpromo;
 use el_expressions;
 use el_ex_object;
+use el_ex_method;
 use el_ex_closure;
 use el_ex_base;
 use consts;
@@ -3279,7 +3280,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   for tv in tvars {
     match e.p.nodes[tv] {
       STVar { at: tat, name: tn, bounds } => {
-        h = header_var(e, tn, bounds, el::pos_at(e, el_ex_object::after_paren(e, tat)));
+        h = header_var(e, tn, bounds, el::pos_at(e, el_ex_method::after_paren(e, tat)));
         if h < 0 {
           return "";
         }
@@ -3832,7 +3833,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         it = el_types::with_deps(it, ds);
       }
-      if !(ib is TyText) && !el_ex_object::scalar_type(it) && !(ib is TyReference) && !(ib is TyVector) && !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) {
+      if !(ib is TyText) && !el_ex_method::scalar_type(it) && !(ib is TyReference) && !(ib is TyVector) && !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) {
         el::refuse(e, "a short lambda answering a tuple, a keyed collection or a function its position does not name");
       }
       el::set_returned(e, e.context, if !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) { it } else { ir::TyVoid });

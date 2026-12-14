@@ -17,6 +17,9 @@ port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_operator.loft
 port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_ex_call_expr.loft
+port	selfhost/src/el_ex_statement.loft
+port	selfhost/src/el_ex_method.loft
 port	selfhost/src/el_ex_pattern.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft

@@ -1,0 +1,626 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: a statement and its store `else` arm, the place a store writes
+// and the value it borrows, a range's default bounds and operand, and a type named as a parse
+// target.  Split from `el_ex_object.loft`.
+// Catalogue: @F16 (functions & declarations).
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use lex;
+use el;
+use el_ir;
+use scope_fn;
+use fold;
+use el_vars;
+use el_types;
+use el_schema;
+use el_convert;
+use frame;
+use el_length;
+use el_par;
+use el_definitions;
+use el_dispatch;
+use el_trace;
+use own;
+use el_ex_assign;
+use el_ex_place;
+use el_ex_call;
+use el_ex_format;
+use el_ex_match;
+use el_ex_link;
+use el_ex_loop;
+use el_ex_literal;
+use el_ex_name;
+use el_ex_into;
+use el_ex_builtin::*;
+use el_diag;
+use diagnostics;
+use el_ex_operator;
+use el_ex_method::*;
+use el_ex_object::*;
+
+// One statement's expression, and its store `else` arm when it has one (`parse_store_else`).
+pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) -> Ex {
+  x = el_ex_assign::expression(e, vars, se);
+  if orelse == null {
+    return x;
+  }
+  ex(store_else(e, vars, x.code, orelse!), x.tp)
+}
+
+// `Parser::parse_store_else`, `place = value else { B }` (`@FR-H-Write-Else`): B runs exactly when
+// the write did not take.  The arm is read first, then the statement's steps are rewritten: a
+// write whose PLACE may be missing (an element past the end, a locked store) goes through
+// `_store_target_N`, taken over by the reported null where the place is absent or locked; a
+// narrow integer write whose VALUE may not fit is computed into `_store_value_N`, its range
+// guard reading that.  A statement that writes no place is refused by name (Rust reports it).
+#long "inherited"
+pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer) -> ir::Node {
+  arm = el_ex_assign::parse_block(e, vars, orelse, "else", ir::TyVoid).code;
+  // (`flatten_inserts`: a nested `Insert` — a compound store's `__place` binding in front of an
+  // append's own steps — is the same statement, its steps read at this level.)
+  steps: vector<ir::Node> = [];
+  flatten_inserts(code, steps);
+  // `store_shape`: the one place every write names, and the narrow write's range.
+  target = ir::NdNull;
+  has_target = false;
+  write_steps: vector<integer> = [];
+  write_args: vector<integer> = [];
+  // An APPEND is a store too (`is_append_op`, loft#2549): its target is the collection it claims
+  // in, argument 0 of the claim, the push or the filing.  The field writes into the claimed
+  // element (`_elm = OpNewRecord(…)`, then `OpSet…(_elm, …)`) follow from the claim — through a
+  // null collection it answers a null element, whose writes skip (`@FR-H-WriteNull`) — so they
+  // are not a second target.
+  elements: vector<integer> = [];
+  for st in steps {
+    op = -1;
+    args: vector<ir::Node> = [];
+    match el_ir::unspan(st) {
+      NdCall { def_nr, args: ca } => {
+        op = def_nr;
+        args = ca;
+      },
+      NdSet { var, inner } => {
+        match el_ir::unspan(inner) {
+          NdCall { def_nr: sd, args: sa } => {
+            if append_op(e, sd) {
+              elements += [var];
+              op = sd;
+              args = sa;
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+    if op < 0 {
+      continue;
+    }
+    arg = 0;
+    if !append_op(e, op) {
+      arg = write_target_arg(el::def(e, op).name);
+      if arg >= 0 && arg < len(args) {
+        ea = match el_ir::unspan(args[arg]!) { NdVar { n } => n, _ => -1 };
+        if ea >= 0 && len([for x in elements if x == ea { x }]) > 0 {
+          continue;
+        }
+      }
+    }
+    if arg >= 0 && arg < len(args) {
+      t = el_ir::unspan(args[arg]!);
+      if has_target && t != target {
+        el::refuse(e, "a store `else` over writes to two places");
+        return code;
+      }
+      target = t;
+      has_target = true;
+      write_steps += [st#index];
+      write_args += [arg];
+    }
+  }
+  narrow_at = -1;
+  lo = 0;
+  hi = 0;
+  for st in steps {
+    r = range_default_bounds(st);
+    if narrow_at < 0 && r != null {
+      narrow_at = st#index;
+      lo = r!.lo;
+      hi = r!.hi;
+    }
+  }
+  if !has_target {
+    last = ir::NdNull;
+    for st in steps {
+      if !el_ir::is_line(st) {
+        last = el_ir::unspan(st);
+      }
+    }
+    if !(last is NdSet) && !(last is NdTuplePut) {
+      if !e.first_pass {
+        el::refuse(e, "a store `else` after a statement that writes no place");
+      }
+      return code;
+    }
+
+  }
+  // `parse_store_else` runs on the first pass too, and mints its temps there: the second pass
+  // takes `_store_target_N` back by name, with the type the first pass's target gave it
+  // (`Function::unique`).
+  wt = -1;
+  if has_target {
+    wt = store_target(e, vars, target);
+    for w in write_steps {
+      steps[w] = with_arg(steps[w]!, write_args[w#index]!, ir::NdVar { n: wt });
+    }
+  }
+  if e.first_pass {
+    if narrow_at >= 0 {
+      el_vars::set_defined(vars, el_vars::create_unique(vars, "store_value", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } }));
+    }
+    return ir::NdInsert { items: steps };
+  }
+  // The groups put in front of a step: (step, order, statements); the target's first.
+  pre_at: vector<integer> = [];
+  pre_ops: vector<vector<ir::Node>> = [];
+  absent = ir::NdNull;
+  if has_target {
+    tp = store_target_type(e, vars, target);
+    present = el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }]);
+    take_over = el_ir::v_if(el::cl(e, "OpNot", [present]), ir::NdBoolean { b: true }, el::cl(e, "n_get_store_lock", [ir::NdVar { n: wt }]));
+    rd = match el_types::base(tp) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+    bound = if target is NdVar && rd >= 0 { el::cl(e, "OpGetField", [target, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, rd).known_type }]) } else { target };
+    head_ops: vector<ir::Node> = [el_ir::v_set(wt, bound), el_ir::v_if(take_over, el_ir::v_set(wt, el::cl(e, "OpNullReported", [])), ir::NdNull)];
+    pre_at += [write_steps[0]!];
+    pre_ops += [head_ops];
+    absent = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }])]);
+  }
+  misfit = ir::NdNull;
+  if narrow_at >= 0 {
+    fv = el_vars::create_unique(vars, "store_value", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } });
+    el_vars::set_defined(vars, fv);
+    tk = take_range_operand(steps[narrow_at]!, ir::NdVar { n: fv });
+    if tk.taken != null {
+      steps[narrow_at] = tk.node;
+      pre_at += [narrow_at];
+      pre_ops += [[el_ir::v_set(fv, tk.taken!)]];
+      below = el::cl(e, "OpLtInt", [ir::NdVar { n: fv }, ir::NdLong { n: lo }]);
+      above = el::cl(e, "OpLtInt", [ir::NdLong { n: hi }, ir::NdVar { n: fv }]);
+      missing = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: fv }])]);
+      misfit = el_ir::v_if(missing, ir::NdBoolean { b: true }, el_ir::v_if(below, ir::NdBoolean { b: true }, above));
+    }
+  }
+  // Each group goes in front of its step, the target's before the value's at one step.
+  out: vector<ir::Node> = [];
+  for st in steps {
+    for g in pre_at {
+      if g == st#index {
+        out += pre_ops[g#index] ?? [];
+      }
+    }
+    out += [st];
+  }
+  failed = if absent is NdNull { misfit } else if misfit is NdNull { absent } else { el_ir::v_if(absent, ir::NdBoolean { b: true }, misfit) };
+  if !(failed is NdNull) {
+    out += [el_ir::v_if(failed, arm, ir::NdNull)];
+  }
+  ir::NdInsert { items: out }
+}
+
+// The store's place, bound once (`parse_store_else`): `_store_target_N` typed as what the target
+// answers (`store_target_type`), a view of what it names — never freed by this frame — borrowing
+// the variable the place is read out of (`depending`).  On the second pass the name is the first
+// pass's variable, whose type it keeps.
+fn store_target(e: el::El, vars: el_vars::Vars, target: ir::Node) -> integer {
+  wt = el_vars::create_unique(vars, "store_target", store_temp_type(e, vars, target));
+  el_vars::set_defined(vars, wt);
+  el_vars::set_skip_free(vars, wt, "parse_store_else");
+  src = borrow_source(target);
+  if src >= 0 {
+    el_vars::depend(vars, wt, src);
+  }
+  wt
+}
+
+// The type `_store_target_N` takes: what the target answers — but an F2-hoisted element place
+// whose collection field the port writes directly (`field_places`) is written in Rust through
+// `OpGetField(place, off, tp)`, which its `store_target_type` types by the operator's declared
+// result.
+fn store_temp_type(e: el::El, vars: el_vars::Vars, target: ir::Node) -> ir::TypeT {
+  match target {
+    NdVar { n } => if vars.field_places.contains(n) { return el::def(e, el::def_nr(e, "OpGetField")).returned[0] ?? ir::TyVoid; },
+    _ => {}
+  }
+  store_target_type(e, vars, target)
+}
+
+// `store_target_type`: what the store's target answers — a place reached through a discharge
+// (`k[5]?.f`) is the block answering the element or the fallback (loft#2570).
+fn store_target_type(e: el::El, vars: el_vars::Vars, target: ir::Node) -> ir::TypeT {
+  match target {
+    NdVar { n } => el_vars::tp(vars, n),
+    NdCall { def_nr } => el::def(e, def_nr).returned[0] ?? ir::TyVoid,
+    NdBlock { block } => if len(block) > 0 { block[0].result[0] ?? ir::TyVoid } else { ir::TyVoid },
+    _ => ir::TyVoid
+  }
+}
+
+// `write_target_arg`: which argument of a write op names the place it writes, or -1.
+// Does `n`, a chain of calls, hold a call of `name` anywhere among its arguments?
+fn call_under(e: el::El, n: ir::Node, name: text) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == name {
+        return true;
+      }
+      for a in args {
+        if call_under(e, a, name) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+pub fn write_target_arg(name: text) -> integer {
+  if name == "OpCopyRecord" {
+    return 1;
+  }
+  if starts_with(name, "OpSet") && name != "OpSetStackRef" && name != "OpSetStackFnRef" && name != "OpSetKeyed" {
+    return 0;
+  }
+  -1
+}
+
+// `store_borrow_source`: the variable a place is read out of, or -1.
+pub fn borrow_source(n: ir::Node) -> integer {
+  at = el_ir::unspan(n);
+  while !(at is NdVar) {
+    match at {
+      NdCall { args } => {
+        if len(args) == 0 {
+          return -1;
+        }
+        at = el_ir::unspan(args[0]!);
+      },
+      _ => { return -1; }
+    }
+  }
+  match at { NdVar { n: v } => v, _ => -1 }
+}
+
+// A step with its write op's argument `i` replaced (`step_call_args`: a call, or the call a
+// `Set` binds — an append's claim, `_elm = OpNewRecord(…)`).
+pub fn with_arg(st: ir::Node, i: integer, by: ir::Node) -> ir::Node {
+  match st {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: with_arg(inner, i, by) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: with_arg(inner, i, by) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == i { by } else { a } }] },
+    _ => st
+  }
+}
+
+fn replace_target_node(n: ir::Node, target: ir::Node, by: ir::Node) -> ir::Node {
+  if el_ir::unspan(n) == target {
+    return by;
+  }
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_target_node(inner, target, by) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { replace_target_node(a, target, by) }] },
+    _ => n
+  }
+}
+
+fn replace_other_args(st: ir::Node, skip_arg: integer, target: ir::Node, by: ir::Node) -> ir::Node {
+  match st {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_other_args(inner, skip_arg, target, by) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: replace_other_args(inner, skip_arg, target, by) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == skip_arg { a } else { replace_target_node(a, target, by) } }] },
+    _ => st
+  }
+}
+
+pub struct GuardRange {
+  pub lo: integer,
+  pub hi: integer
+}
+
+// `find_range_default`: the bounds of the first range guard (`OpRangeDefault(v, lo, hi, d)`) in
+// a step, or null.
+pub fn range_default_bounds(n: ir::Node) -> GuardRange? {
+  match n {
+    NdSpan { inner } => range_default_bounds(inner),
+    NdSet { inner } => range_default_bounds(inner),
+    NdCall { args } => {
+      if len(args) == 4 {
+        lo = match args[1]! { NdLong { n: l } => l, _ => null };
+        hi = match args[2]! { NdLong { n: h } => h, _ => null };
+        if lo != null && hi != null {
+          return GuardRange { lo: lo!, hi: hi! };
+        }
+      }
+      for a in args {
+        r = range_default_bounds(a);
+        if r != null {
+          return r;
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+// A step with its first range guard's operand replaced, and that operand.
+pub struct Taken {
+  pub node: ir::Node,
+  pub taken: ir::Node?
+}
+
+// `take_range_default_operand`.
+pub fn take_range_operand(n: ir::Node, by: ir::Node) -> Taken {
+  match n {
+    NdSpan { pos, inner } => {
+      t = take_range_operand(inner, by);
+      Taken { node: ir::NdSpan { pos: pos, inner: t.node }, taken: t.taken }
+    },
+    NdSet { var, inner } => {
+      t = take_range_operand(inner, by);
+      Taken { node: ir::NdSet { var: var, inner: t.node }, taken: t.taken }
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 4 && args[1]! is NdLong && args[2]! is NdLong {
+        return Taken { node: ir::NdCall { def_nr: def_nr, args: [by] + args[1..] }, taken: args[0]! };
+      }
+      for a in args {
+        t = take_range_operand(a, by);
+        if t.taken != null {
+          return Taken { node: ir::NdCall { def_nr: def_nr, args: [for b in args { if b#index == a#index { t.node } else { b } }] }, taken: t.taken };
+        }
+      }
+      Taken { node: n, taken: null }
+    },
+    _ => Taken { node: n, taken: null }
+  }
+}
+
+// `Data::routed_types`' receiver (`F-Recv`'s argument clause): where any argument is nullable the
+// receiver is asked as nullable too, so a nullable argument reaches the `τ?` method.
+pub fn routed_receiver(first: ir::TypeT, types: vector<ir::TypeT>) -> ir::TypeT {
+  if first is TyOptional || first is TyNull || el_types::is_unknown(first) {
+    return first;
+  }
+  for t in types {
+    if t is TyOptional {
+      return ir::TyOptional { inner: first };
+    }
+  }
+  first
+}
+
+pub fn in_domain(e: el::El, name: text, args: vector<ir::Node>, vars: el_vars::Vars? = null) -> boolean {
+  a0 = if len(args) > 0 { const_float(e, args[0]) } else { null };
+  a1 = if len(args) > 1 { const_float(e, args[1]) } else { null };
+  const_ok = if name == "sqrt" {
+    a0 != null && a0 >= 0.0
+  } else if name == "asin" || name == "acos" {
+    a0 != null && a0 >= -1.0 && a0 <= 1.0
+  } else if name == "ln" || name == "log2" || name == "log10" {
+    a0 != null && a0 > 0.0
+  } else if name == "log" {
+    a0 != null && a0 > 0.0 && a1 != null && a1 > 0.0 && a1 != 1.0
+  } else if name == "pow" {
+    (a0 != null && a0 >= 0.0) || (a1 != null && a1 == floor(a1))
+  } else {
+    false
+  };
+  if const_ok {
+    return true;
+  }
+  sg = if len(args) > 0 { domain_sign(e, args[0], vars) } else { SIGN_UNKNOWN };
+  if name == "sqrt" || name == "pow" {
+    return sg != SIGN_UNKNOWN;
+  }
+  if name == "ln" || name == "log2" || name == "log10" {
+    return sg == SIGN_POS;
+  }
+  if name == "log" {
+    return sg == SIGN_POS && a1 != null && a1 > 0.0 && a1 != 1.0;
+  }
+  if name == "asin" || name == "acos" {
+    if len(args) == 0 {
+      return false;
+    }
+    b = pm_bounds(e, args[0]);
+    return b.lo >= -1.0 && b.hi <= 1.0;
+  }
+  false
+}
+
+// `Parser::reads_alike_anywhere`: a variable or a literal.
+fn reads_alike_anywhere(v: ir::Node) -> boolean {
+  match el_ir::unspan(v) {
+    NdVar { n: _ } => true,
+    NdNull => true,
+    NdInt { n: _ } => true,
+    NdLong { n: _ } => true,
+    NdFloat { f: _ } => true,
+    NdSingle { f: _ } => true,
+    NdBoolean { b: _ } => true,
+    NdText { s: _ } => true,
+    NdEnum { ord: _ } => true,
+    _ => false
+  }
+}
+
+pub fn null_transparent(e: el::El, vars: el_vars::Vars, call: ir::Node, types: vector<ir::TypeT>, ret: ir::TypeT, spanned: ir::Node) -> Ex {
+  opt = ir::TyOptional { inner: ret };
+  sets: vector<ir::Node> = [];
+  checks: vector<integer> = [];
+  d = 0;
+  args: vector<ir::Node> = [];
+  match call {
+    NdCall { def_nr, args: a } => { d = def_nr; args = a; },
+    _ => { return ex(spanned, opt); }
+  }
+  // `@FR-F-Args`: the held arguments run before the call, so an argument AHEAD of the last
+  // nullable one is held too, in its place in the order — a text in a pass-2 work text (the
+  // answer may view it), anything else in a `__ntp_N`; held, not tested.  A variable or a
+  // literal reads alike anywhere and stays.
+  last = -1;
+  for t in types {
+    if t is TyOptional && t#index < len(args) {
+      last = t#index;
+    }
+  }
+  for t in types {
+    if t#index >= len(args) {
+      continue;
+    }
+    if t is TyOptional {
+      tmp = el_vars::create_unique(vars, "_ntp", t);
+      sets += [el_ir::v_set(tmp, args[t#index])];
+      args[t#index] = ir::NdVar { n: tmp };
+      checks += [tmp];
+    } else if t#index < last && !reads_alike_anywhere(args[t#index]!) {
+      ht = if el_types::base(t) is TyText { el_vars::work_text_p2(vars) } else { el_vars::create_unique(vars, "_ntp", t) };
+      sets += [el_ir::v_set(ht, args[t#index])];
+      args[t#index] = ir::NdVar { n: ht };
+    }
+  }
+  inner = ir::NdNull;
+  match spanned {
+    NdSpan { pos } => { inner = ir::NdSpan { pos: pos, inner: ir::NdCall { def_nr: d, args: args } }; },
+    _ => { inner = ir::NdCall { def_nr: d, args: args }; }
+  }
+  for held in rev(checks) {
+    test = el_convert::convert(e, vars, ir::NdVar { n: held }, el_types::base(el_vars::tp(vars, held)), ir::TyBoolean, false);
+    nl = el_convert::null_of(e, ret);
+    if test == null || nl == null {
+      el::refuse(e, "a null-transparent call of this type: {type_kind(ret)}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    inner = el_ir::v_if(test!, inner, nl!);
+  }
+  sets += [inner];
+  ex(el_ir::v_block(sets, opt, "null_transparent"), opt)
+}
+
+// `vector_hint` (loft#432): a bare non-empty `[…]` argument is built at its PARAMETER's element
+// type, so a `vector<u8>` parameter gets a byte-stride literal.  The arguments here are
+// elaborated before the callee is known, so a literal whose parameter's element is one a
+// literal does not infer — a narrow integer, a `single` — is refused by name, unless the literal
+// was already built at that element type under the call's hint (`built`, per argument).
+// `first` is the parameter the first argument meets (1 past a method's receiver).
+pub fn hinted_literal(e: el::El, d: integer, args: vector<integer>, first: integer, built: vector<ir::TypeT>) -> boolean {
+  for a in args {
+    match e.p.nodes[a] {
+      SArg { e: ae } => {
+        match e.p.nodes[ae ?? 0] {
+          SVecLit { items } => {
+            at = el::def(e, d).attributes[a#index + first];
+            if len(items) > 0 && at != null {
+              pt = at!.typedef[0] ?? ir::TyVoid;
+              if keyed_kind(el_types::base(pt)) {
+                el::refuse(e, "a vector literal argument built as its parameter's keyed collection");
+                return true;
+              }
+              match pt {
+                TyVector { inner } => {
+                  hinted = built[a#index] ?? ir::TyUnknown { n: 0 };
+                  same = !el_types::is_unknown(hinted) && el_types::is_equal(e, hinted, inner);
+                  if !same && (inner is TySingle || (inner is TyInteger && el_convert::narrowing_int(ir::TyInteger { spec: i32_spec() }, inner))) {
+                    el::refuse(e, "a vector literal argument built at its parameter's element type");
+                    return true;
+                  }
+                },
+                _ => {}
+              }
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+// `Parser::parse_method` for `x.name(args)`: the method the receiver's type selects
+// (`find_fn`'s rungs over the receiver), called with the receiver first, as the same call
+// spelled `name(x, args)` is; wrapped on the second pass in the `.`'s position (`wrap_chain`).
+// port: none — `parse_var` reads the name and then the `.parse` after it; here the `.parse(…)` is
+// the node and the name its receiver.  The definition a bare type name `T` in `T.parse(…)`
+// names: a struct or a record variant (not a plain enum's value), or a struct enum; -1 for
+// anything else, a local of that name included.
+pub fn parse_target(e: el::El, vars: el_vars::Vars, re: integer) -> integer {
+  match e.p.nodes[re] {
+    SName { name: tn, member: tm } => {
+      if tm != "" || el_vars::var(vars, tn) >= 0 {
+        return -1;
+      }
+      d = el::def_nr(e, tn);
+      if d < 0 {
+        return -1;
+      }
+      df = el::def(e, d);
+      plain_enum = match df.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => !is_ref, _ => false };
+      if (df.def_type == el::DT_STRUCT || df.def_type == el::DT_ENUM_VALUE) && !plain_enum {
+        return d;
+      }
+      struct_enum = match df.returned[0] ?? ir::TyVoid { TyEnum { is_ref } => is_ref, _ => false };
+      if df.def_type == el::DT_ENUM && struct_enum {
+        return d;
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+// port: objects.rs parse_type_parse
+// `T.parse(x)`: a `JsonValue` argument walks into a `T` (`n_struct_from_jsonvalue`), anything
+// else is read as text by the lenient parse (`OpCastVectorFromText`, plain JSON or loft's bare
+// keys).  Answers a `T` in its own spelling: a struct enum as its enum.  The refusal of a type
+// the parse can leave a field of unfilled (`parse_unfillable`, an error) is not ported: the Rust
+// front end answers no image for such a program.
+pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integer>) -> Ex {
+  arg_n: integer? = null;
+  if len(args) == 1 {
+    arg_n = match e.p.nodes[args[0]!] { SArg { name: an, e: ae } => if an == "" { ae } else { null }, _ => null };
+  }
+  if arg_n == null {
+    el::refuse(e, "a `T.parse` with other than one plain argument");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  arg = el_ex_assign::expression(e, vars, arg_n!);
+  rt = if el::def(e, d).def_type == el::DT_ENUM { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+  if e.first_pass {
+    return ex(ir::NdNull, rt);
+  }
+  kt = el::def(e, d).known_type;
+  is_json = match arg.tp {
+    TyReference { n } => el::def(e, n).name == "JsonValue",
+    TyEnum { n, is_ref } => is_ref && el::def(e, n).name == "JsonValue",
+    _ => false
+  };
+  if is_json {
+    return ex(ir::NdCall { def_nr: el::def_nr(e, "n_struct_from_jsonvalue"), args: [arg.code, ir::NdInt { n: kt }] }, rt);
+  }
+  text_code = arg.code;
+  if !(arg.tp is TyText) {
+    c = el_convert::convert(e, vars, arg.code, arg.tp, ir::TyText { dep: [] }, false);
+    if c == null {
+      el::refuse(e, "a `T.parse` argument that does not convert to text: {type_kind(arg.tp)}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    text_code = c!;
+  }
+  ex(el::cl(e, "OpCastVectorFromText", [text_code, ir::NdInt { n: kt }]), rt)
+}
