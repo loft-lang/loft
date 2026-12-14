@@ -787,8 +787,9 @@ pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node?
 }
 
 // port: data.rs display_type_name (`type_name_with`, named)
-// A type as its reader writes it: an integer by its source spelling, an instance of a generic
-// struct as its template applied to its arguments, any other type by its name.
+// A type as its reader writes it: an integer by its source spelling, inside a collection or a
+// function type too (loft#1824); an instance of a generic struct as its template applied to its
+// arguments, never by its key, which no program can write (loft#2072); any other type by its name.
 pub fn display_type_name(e: el::El, t: ir::TypeT) -> text {
   match t {
     TyOptional { inner } => "{display_type_name(e, inner)}?",
@@ -830,7 +831,8 @@ pub fn instance_display(e: el::El, n: integer) -> text {
 
 // port: data.rs integer_spec_name
 // An integer's source spelling: `integer` / `byte` for the templates (`IntegerSpec::
-// source_name`), a width alias by its range, else an alias some source declares, else the range.
+// source_name`), a width alias by its range — never by width and sign alone (loft#1247) — else
+// an alias some source declares, else the range.
 pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
   if s.forced_size == 0 {
     if s.min == -2147483647 && (s.max == 2147483647 || s.max == 4294967295) {
@@ -854,7 +856,9 @@ pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
 
 // port: data.rs integer_alias_any_source (all sources)
 // The first type alias of exactly this range and width, the standard library's first; "" for
-// none.
+// none.  The range and the width identify the type (a slot's not-null claim does not), the width
+// the alias's own `size(N)` where its range is plain (loft#1938); a user's alias is the fallback,
+// so a message names a spelling the reader can type back (loft#1641).
 pub fn integer_alias_any_source(e: el::El, s: ir::IntegerSpec) -> text {
   for pass in [true, false] {
     for d in e.b.data.definitions {
@@ -1212,7 +1216,9 @@ pub fn reads_field(n: ir::Node, rec: integer, pos: integer) -> boolean {
   }
 }
 
-// `Data::is_nullable_wrapper`: the synthetic `__nullable<S>` an embedded `S?` slot is stored as.
+// `Data::is_nullable_wrapper`: the synthetic `__nullable<S>` an embedded `S?` slot is stored as —
+// the spelling of `τ?` that is not `TyOptional`, so a "may this be absent?" test that matched only
+// `TyOptional` would call a nullable type non-null (loft#1123).
 pub fn is_nullable_wrapper(e: el::El, t: ir::TypeT?) -> boolean {
   if t == null {
     return false;

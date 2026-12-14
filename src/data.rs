@@ -10709,8 +10709,8 @@ impl Data {
     /// What distinguishes one binding of a type variable from another in an instance's key.
     ///
     /// A collection keeps its element (a `vector`'s type def is the bare `vector`, which
-    /// erases it — loft#1024); an integer keeps its range and a forced width (every
-    /// `Integer(_)` resolves to the one `integer` def — loft#1383, loft#1418); any other type
+    /// erases it); an integer keeps its range and a forced width (every
+    /// `Integer(_)` resolves to the one `integer` def); any other type
     /// is its def's name.  `(C-Int)` admits a widening for CONVERSION, which is why this is not
     /// the conversion predicate: identity is exactly what one instance per distinct
     /// instantiation (`@FR-G-Mono`) is keyed by.
@@ -10726,7 +10726,7 @@ impl Data {
         let rec = |t: &Type| self.identity_spelling(t);
         match tp {
             Type::Integer(spec) => {
-                // schema-key — the width is part of which type this is (loft#1418).
+                // schema-key — the width is part of which type this is.
                 let named = tp.name(self);
                 match spec.forced_size {
                     Some(n) => format!("{named}s{n}"),
@@ -10745,7 +10745,7 @@ impl Data {
             // `(integer, text)` before the struct existed and `__tuple<…>` after, and one type
             // minted two instances (@PLN165 D11).  Each member by its own identity, as any
             // other former's: by the registry's member NAMES, `(ma::Fill, integer)` and
-            // `(mb::Fill, integer)` were one key (loft#2435).
+            // `(mb::Fill, integer)` were one key.
             Type::Tuple(elems) => Self::tuple_identity(elems.iter().map(rec)),
             Type::Reference(t, _) if self.def(*t).name.starts_with("__tuple<") => {
                 Self::tuple_identity(self.def(*t).attributes.iter().map(|a| rec(&a.typedef)))
@@ -10835,7 +10835,7 @@ impl Data {
         if is_collection(tp.base()) {
             tp.name(self) // schema-key — the instance's identity; @FR-G-Mono wants the element
         } else if let Type::Integer(spec) = tp.base() {
-            // schema-key — loft#1418's forced WIDTH is part of which instance this is.
+            // schema-key — a forced WIDTH is part of which instance this is.
             let named = tp.name(self);
             match spec.forced_size {
                 Some(n) => format!("{named}s{n}"),
@@ -10854,7 +10854,7 @@ impl Data {
     /// Definition `nr` as an instance key names it (`@FR-G-Key`: each bound type by its full
     /// identity, and one key per template): the bare name for the standard library's and the
     /// program's own, `<library>::<name>` for a library's.  A name is unique only within its
-    /// source — two libraries may each declare a `Fill`, or a private `pick<T>` (loft#2435) —
+    /// source — two libraries may each declare a `Fill`, or a private `pick<T>` —
     /// and the instance lookup is program-wide, so a bare name let the second module's call
     /// reach the first module's instance: refused as "expected vector<Fill>, got vector<Fill>"
     /// at a type, and answered by the other module's body at a template.  The label is the
@@ -12718,7 +12718,7 @@ impl Data {
             return u32::MAX;
         }
         let params = self.definitions[template as usize].type_params.clone();
-        // `never` is a poisoned site's type (@P376), not an argument: no instance holds one.
+        // `never` is a poisoned site's type, not an argument: no instance holds one.
         // An argument mentioning a type variable mints an OPEN instance (@PLN165 D5,
         // `is_open_instance`), which is never laid out.
         if params.len() != args.len()
@@ -12730,8 +12730,7 @@ impl Data {
         let args: Vec<Type> = args.iter().map(Type::without_deps).collect();
         let spelled: Vec<String> = args.iter().map(|a| self.identity_spelling(a)).collect();
         // The template by its identity too: an instance lives in the standard library's
-        // namespace, so two libraries each declaring a `Box<T>` minted one `Box<integer>`
-        // (loft#2435).
+        // namespace, so two libraries each declaring a `Box<T>` minted one `Box<integer>`.
         let name = format!(
             "{}<{}>",
             self.declared_identity(template),
@@ -12842,7 +12841,7 @@ impl Data {
     /// names itself regularly (`t: vector<Lst<T>>` inside `Lst<T>`) mints its open instance
     /// while its own declaration is still being read, so the instance copied a variant before
     /// that variant had the field: `match l { Cons { t } … }` inside `fn f<T>(l: Lst<T>)` read
-    /// "variant Cons has no field 't'" (loft#2058).  An open instance is never laid out, so
+    /// "variant Cons has no field 't'".  An open instance is never laid out, so
     /// adding the missing fields when it is named again is safe; a closed one is minted after
     /// the declaration and is complete.
     fn catch_up_open_instance(
@@ -13682,7 +13681,7 @@ impl Data {
     /// template that the template's own IR calls, never code: `(G-Mono)` specialises at
     /// CONCRETE argument types only, and each monomorph of the caller re-aims the call at the
     /// instance its binding names (`instantiate_nested_generics`).  So neither backend
-    /// generates it (@FR-G-Mono, loft#1841): its body formats, sizes and lays out a type
+    /// generates it (@FR-G-Mono): its body formats, sizes and lays out a type
     /// variable, which `--native` refused with an internal error.
     ///
     /// Asked of the instance KEY (`D-Key`) and the parameters together.  A non-instance
@@ -14724,7 +14723,7 @@ impl Data {
             .map(|c| c.pkg_dir.as_str())
     }
 
-    /// @PLN197 — every REQUIRED C library a package ships itself — its `[c] shim`, which
+    /// Every REQUIRED C library a package ships itself — its `[c] shim`, which
     /// loft built, or a file beside its `loft.toml` — with the file it resolves to on this
     /// host.  These are the C libraries a native program must carry with it: linked into a
     /// static binary, found through `loft::native_bind`'s search order by a dynamic one,
@@ -14898,7 +14897,7 @@ impl Data {
         // Over the definitions, cheapest test first: the kind and the visibility are a byte
         // each, and only a private type's name is ever compared.  Asked once per unresolved
         // struct literal, and a walk over the name index compared every name in the program
-        // first (1.9 % of a compile of the front-end corpus, @PLN166 B4).
+        // first (1.9 % of a compile of the front-end corpus).
         self.definitions.iter().any(|d| {
             matches!(d.def_type, DefType::Struct | DefType::Enum)
                 && !d.pub_visible
@@ -15353,7 +15352,7 @@ impl Data {
     /// of `time::DateTime` must still answer `<`, `-`, `"{dt}"` and `for … in` with the
     /// operators its package declares, as `dt.year()` answers with its methods through the
     /// type's attribute table.  Bound privately — the importer does not pass them on — and
-    /// under their mangled per-type keys, which `(Op-Home)` places in the type's own source,
+    /// under their mangled per-type keys, which `@FR-Op-Home` places in the type's own source,
     /// so they cannot take a name the importer could declare.  Each operator site asks by
     /// name (the forms, the overload set, `to_text`, `next`), and this is the one place the
     /// names arrive.
@@ -15468,7 +15467,7 @@ impl Data {
     /// has no `pub` of its own: it travels with the import so the importer's declaration can
     /// adopt it (loft#801), and that declaration decides whether it is `pub`.  Its USER's
     /// `pub` decided the trip before, so a private function naming the importer's type
-    /// above its declaration was refused where a `pub` one compiled (loft#1856).
+    /// above its declaration was refused where a `pub` one compiled.
     /// @PLN249 B5 — is `d` a function whose body is loft code: no `#rust` template, and its
     /// code here or, placed from a header, in its own file.  What a CALLER asks of a callee
     /// (`@FR-R-WorkBuffer`'s result clause, `loft_callee_admits`): it answers the same whether
@@ -15511,7 +15510,7 @@ impl Data {
         set.contains(&d_nr)
     }
 
-    /// @FR-F-Surface (loft#1848) — the error for a qualified `lib::name` that reaches what `lib`
+    /// @FR-F-Surface — the error for a qualified `lib::name` that reaches what `lib`
     /// does not pass on, or `None` when `lib` passes it on (or does not have it: absence keeps its own
     /// "no such" message).
     ///

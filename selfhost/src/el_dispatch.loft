@@ -1023,7 +1023,8 @@ struct Ranked {
 }
 
 // `Data::routed_types` (`F-Recv`'s argument clause): where any argument is nullable, every other
-// is read as nullable too, so a nullable argument anywhere reaches the `τ?` member.
+// is read as nullable too, so a nullable argument anywhere reaches the `τ?` member.  A `null`
+// literal stays `Null`: an overload set ranks it, as it fits a `τ?` member as it is (loft#2081).
 pub fn routed(types: vector<ir::TypeT>) -> vector<ir::TypeT> {
   if len(types) == 0 {
     return [ir::TyUnknown { n: 0 }];

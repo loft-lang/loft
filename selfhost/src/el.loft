@@ -1121,7 +1121,8 @@ pub fn import_all(el: El, lib: integer, into: integer, public: boolean, over_stu
 }
 
 // `Data::import_operators`: the `operator` definitions `lib` publishes, bound privately in
-// `into` under their own keys, whatever the `use` lists (`@FR-Op-Left`).
+// `into` under their own keys, whatever the `use` lists (`@FR-Op-Left`) — the per-type keys
+// `@FR-Op-Home` places in the type's own source, which no name the importer declares can take.
 pub fn import_operators(el: El, lib: integer, into: integer) {
   for n in exported_names(el, lib) {
     if def(el, n.nr).operator_form {
@@ -1148,7 +1149,8 @@ fn method_name_of_key(k: text) -> text {
 }
 
 // `Data::import_name`: one name of `lib` bound in `into` as `bind` — the definition, the
-// function (`n_<name>`), and, imported under its own name, every `pub` method of that name.
+// function (`n_<name>`), and, imported under its own name, every `pub` method of that name: a
+// method is filed under its receiver's key and has no bare-name definition to find (@C123).
 // False when the library passes on none of them.
 pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, public: boolean, over_stub: boolean = false) -> boolean {
   plain = el.names[key(lib, name)];
