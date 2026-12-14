@@ -7907,6 +7907,10 @@ impl Parser {
     /// by default.  Scalar `&` (always load-bearing) and never-read params (already
     /// covered by `test_used`) are not flagged.  Stdlib exempt; silenceable via
     /// `LOFT_NO_WARN_RUNTIME`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the `&` parameters, each use that keeps the `&` ruled out in turn"
+    )]
     pub(crate) fn warn_redundant_amp(&mut self) {
         if self.default || self.context == u32::MAX {
             return;
@@ -8027,7 +8031,7 @@ impl Parser {
                             if matches!(arg.unspan(), Value::Var(v) if *v == var)
                                 && params
                                     .get(i)
-                                    .is_some_and(|a| matches!(a.typedef, Type::RefVar(_)))
+                                    .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)))
                             {
                                 reassigned = true;
                             }

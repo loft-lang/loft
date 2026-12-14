@@ -43,17 +43,14 @@ fn insert(t: Tree, k: integer) -> boolean {
 }
 
 fn find(t: Tree, k: integer) -> boolean {
-  cur = &t;
-  #ends "each round steps one level down the tree, and a missing child returns"
-  while true {
+  if k == t.k { return true; }
+  // The walk starts at a child: a by-value parameter is never linked whole (`@FR-B-Ref-Source`).
+  cur = &t.left;
+  if k > t.k { cur = &t.right; }
+  #ends "each round steps one level down the tree, and a missing child ends the walk"
+  while cur != null {
     if k == cur.k { return true; }
-    if k < cur.k {
-      if cur.left == null { return false; }
-      cur = &cur.left;
-    } else {
-      if cur.right == null { return false; }
-      cur = &cur.right;
-    }
+    if k < cur.k { cur = &cur.left; } else { cur = &cur.right; }
   }
   false
 }

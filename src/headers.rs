@@ -195,6 +195,8 @@ pub(crate) fn map_value(v: &mut Value, m: &mut Numbers) {
             map_type(tp, m);
         }
         Value::Block(bl) | Value::Loop(bl) => map_type(&mut bl.result, m),
+        // The node a span wraps is its child, mapped with the others below.
+        Value::Span(..) => {}
         _ => {}
     }
     v.for_each_child_mut(&mut |c| map_value(c, m));
@@ -373,9 +375,10 @@ fn spelled(def: &Definition) -> bool {
 /// the type, so the reader finds the program's own or makes the one it would: a tuple's record
 /// (`Data::tuple_def`) from the fields its stub keeps, a struct's `__nullable<S>`
 /// (`Data::nullable_enum_for`) from the struct its stub returns.  Every other stub has no
-/// fields and returns nothing.
+/// fields and returns nothing.  A stub's return is written plain, so `base` changes nothing
+/// here; it keeps the test seeing through `τ?` (`@FR-N-Shape`).
 fn made_by_reader(stub: &Definition) -> bool {
-    !stub.attributes.is_empty() || matches!(stub.returned, Type::Reference(..))
+    !stub.attributes.is_empty() || matches!(stub.returned.base(), Type::Reference(..))
 }
 
 /// Marks a header's made stub in a placed declaration until [`place`] has made it.
@@ -1076,7 +1079,7 @@ pub fn place(
         if let Some(key) = unknown {
             return Err(format!("no definition of {key}"));
         }
-        let d = if let Type::Reference(st, _) = stub.returned {
+        let d = if let Type::Reference(st, _) = *stub.returned.base() {
             data.nullable_enum_for(lexer, st)
         } else {
             let elems: Vec<Type> = stub.attributes.iter().map(|a| a.typedef.clone()).collect();
