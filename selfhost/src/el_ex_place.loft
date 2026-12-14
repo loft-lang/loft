@@ -3475,7 +3475,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if declared == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // `@FR-B-Scope`, loft#1700: a DECLARED bind after the name's block ended starts a binding of
+  // `@FR-B-Scope`: a DECLARED bind after the name's block ended starts a binding of
   // its own as the undeclared one does, named by the position past its `=`.
   ended_split = false;
   if ended >= 0 && ended == v {

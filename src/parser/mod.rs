@@ -1051,7 +1051,7 @@ pub struct Parser {
     /// derived once per top-level parse from the current package's (and its
     /// trigger-enabled dependencies') declared triggers.  `None` until built.
     auto_use_trigger_map: Option<std::collections::HashMap<String, String>>,
-    /// `@FR-Disp-Trigger` (loft#2094) — the method names two trigger-enabled packages of ONE
+    /// `@FR-Disp-Trigger` — the method names two trigger-enabled packages of ONE
     /// search step both derive, with those packages: dropped from the map (no directory order
     /// chooses), and named by the unknown-method refusal.  Built with `auto_use_trigger_map`.
     pub(crate) auto_use_ambiguous: std::collections::HashMap<String, Vec<String>>,
@@ -1094,7 +1094,7 @@ pub struct Parser {
     #[cfg_attr(not(feature = "registry"), allow(dead_code))]
     auto_use_catalog_builders: Option<std::collections::HashMap<String, String>>,
     /// The catalogue's methods two packages provide (`method -> "a,b"`), for the refusal
-    /// that names them (loft#2094).  `None` until first asked.
+    /// that names them (`@FR-Disp-Trigger`).  `None` until first asked.
     #[cfg_attr(not(feature = "registry"), allow(dead_code))]
     auto_use_catalog_ambiguous: Option<std::collections::HashMap<String, String>>,
     /// Is this the first pass on parsing:
@@ -1142,7 +1142,7 @@ pub struct Parser {
     /// Phase B is handing out work buffers: `add_defaults` fills a callee's trailing
     /// work-buffer slots only then.
     pub(crate) filling_work_buffers: bool,
-    /// `@FR-R-WorkBuffer`'s per-frame pool (loft#1697): while callers are patched, the
+    /// `@FR-R-WorkBuffer`'s per-frame pool: while callers are patched, the
     /// work-buffer argument a call needs is `(caller, element type, k)` — the k-th of that
     /// element type within ONE call — and every call site of the frame shares it.  Calls in a
     /// frame never overlap and a callee clears its buffer on entry, so one store per slot of
@@ -1362,7 +1362,7 @@ pub struct Parser {
     /// for a `&` link, `false` for a plain bind (`@FR-B-Ref-Alias`).  Pass 2 only; read by
     /// [`Self::check_bind_spelling`].
     bind_spellings: std::collections::HashMap<(u32, u16), bool>,
-    /// loft#1371 — vector LOCALS bound by a `&` link (`pe = &e`, `pe: &vector<T> = e`),
+    /// Vector LOCALS bound by a `&` link (`pe = &e`, `pe: &vector<T> = e`),
     /// keyed `(function, name)`.  The bind SHARES the source's `DbRef`, which already
     /// aliases every element write and every append; a WHOLE-VALUE write is the one
     /// operation that would re-point the local at a fresh store instead of reaching the
@@ -1375,7 +1375,7 @@ pub struct Parser {
     /// `q -> v` and `v -> q`.
     ///
     /// A vector link SHARES the source's store, so the two names are one place: a read of
-    /// either is a read of the other, which is what `(I-Comp)`'s *"a build reads what its
+    /// either is a read of the other, which is what `@FR-I-Comp`'s *"a build reads what its
     /// destination held when the statement began"* has to be asked about.  `Value::reads_var`
     /// answers for one name, and `a = [for i in 0..r.len() { r[i] }]` under `r = &a` reads the
     /// destination without naming it.
@@ -1506,7 +1506,7 @@ pub struct Parser {
     /// that local.  A local bound inside a block ends at that block's `}` (rustc's rule), so a
     /// read from outside the path is refused.  Written and read in source order within a
     /// pass, on BOTH passes and keyed by the pass: a bind after the block ends starts a new
-    /// binding (loft#1700), and that decision mints a variable, so pass 1 must make it too.
+    /// binding, and that decision mints a variable, so pass 1 must make it too.
     pub(crate) block_path: Vec<u32>,
     /// A destructuring `for (a, b) in …`'s binders, bound by the header like the loop variable
     /// and scoped to the body the next `for` block opens.
@@ -1525,10 +1525,10 @@ pub struct Parser {
     pub(crate) bound_in_block:
         std::collections::HashMap<(bool, u32, u16), (Option<u32>, Option<u16>)>,
     /// Per open block, the spellings a bind after an ended binding re-pointed there, with the
-    /// variable each named before — restored at the block's `}` (loft#1700).
+    /// variable each named before — restored at the block's `}`.
     pub(crate) block_rebinds: Vec<Vec<(String, u16)>>,
     /// The variable a binding name just resolved to when its binding had ENDED — read by the
-    /// assignment, which splits it off once the new value's type is known (loft#1700).
+    /// assignment, which splits it off once the new value's type is known.
     /// With the loop ordinal the ended binding was made in, which decides whether loft#1145's
     /// per-loop split owns the bind instead.
     pub(crate) bind_after_end: Option<(u16, Option<u16>)>,

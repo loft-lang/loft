@@ -2233,6 +2233,8 @@ fn field_init(p: Syntax) -> integer? {
   }
 }
 
+// An anonymous record takes `name: value` fields only: the shorthand `{ a, b }` a named literal
+// permits is no record here (`@FR-E-Record`).
 // AnonStruct <- '{' Field (',' Field)* ','? '}'                    control.rs parse_block_inner
 fn anon_struct(p: Syntax) -> integer? {
   at = p.pos;

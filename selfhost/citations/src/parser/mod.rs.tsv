@@ -1,4 +1,4 @@
-uncarried	103
+uncarried	72
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_call.loft
@@ -58,3 +58,29 @@ registered	@C165	A package's `[c] shim` sources are built by the Rust driver's C
 registered	loft#968	The port refuses a library found only by a manifest or the registry (`use_decl`: "a library found only by a manifest or the registry"), so no registry package is resolved undeclared.
 registered	@C166	The port refuses a library found only by a manifest or the registry (`use_decl`), so no published library's declared ranges are resolved.
 registered	loft#2866	The port refuses a library found only by a manifest or the registry (`use_decl`), so no published library's declared ranges are resolved.
+registered	loft#1687	The port refuses a library found only by a manifest or the registry (`use_decl`: "a library found only by a manifest or the registry"), so no registry cache is asked and no declaration goes unmet.
+registered	@FR-C-Own	The port reports no manifest errors: it reads a manifest's few keys where a `use` resolves (`program_lib_dirs`) and keeps no per-parse error list for the rule to place.
+registered	@FR-R-WorkBuffer	The work-buffer promotion and its per-frame pool are the port's buffers module.	selfhost/src/el_buffers.loft
+registered	@PLN104	The text-return promotion is the port's `__tret` module, which cites the plan.	selfhost/src/el_tret.loft
+registered	@PLN167	The store-kind `&text` parameter twinning is the port's store-text module, which cites the plan.	selfhost/src/el_store_text.loft
+registered	loft#918	The text-return promotion runs once both passes are done in the port's `promote_text_returns`, beside the issue.	selfhost/src/el_tret.loft
+registered	@PLN233	Cited on the snapshot only the `LOFT_RETURN_DRIFT` switch reads, which the port does not have.
+registered	@FR-B-OutOfLine	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field.loft shows it
+registered	@C183	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field.loft shows it
+registered	loft#2492	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-Escape/2492-a-capturing-closure-a-callee-keeps-is-refused-at-the-argument.loft shows it
+registered	loft#1883	The port reads a tuple field's place under a link in `stored_tuple_dest_node` (`tuple_field_place`).	selfhost/src/el_ex_link.loft
+registered	@FR-B-Ref-Alias	The port refuses a link through a local first bound as a copy in its syntax diagnostics walk.	selfhost/src/el_diag.loft
+registered	@FR-B-Ref-Write	A whole write through a `&` link is lowered in the port's assignment file (`amp_rhs_is_place` and the vector-link replace).	selfhost/src/el_ex_assign.loft
+registered	@FR-I-Comp	A build that reads the vector it fills is staged by the port's `literal_reads_dest`.	selfhost/src/el_ex_literal.loft
+registered	loft#1923	A vector literal that receives a chain or a subscript is never built into the bound local in the port's assignment, beside the issue.	selfhost/src/el_ex_assign.loft
+registered	@FR-G-Companion	An associated type's bound names resolve in the port's type resolution.	selfhost/src/el_types.loft
+registered	@FR-E-Record	An anonymous record's fields are read by the port's syntax parser (`anon_struct`), which admits no shorthand.	lib/loft_syntax/src/syntax.loft
+registered	loft#1301	The port refuses two bounds requiring one method at two arities (`bound_stubs`) on the first pass, where it makes the stubs, so it keeps no origin for pass 2.
+registered	@FR-Col-Unordered	An `unordered(c)` walk skips the key sort in the port's loop module.	selfhost/src/el_ex_loop.loft
+registered	@FR-I-Break	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Break/a-written-break-reaches-pub-lambdas-and-values.loft shows it
+registered	@FR-I-Last	A loop's `#last` is answered by the port's iterator attributes.	selfhost/src/el_ex_iter_attr.loft
+registered	@FR-I-Cursor	`x as iterator<T>` is the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
+registered	loft#2673	A return copied into a buffer its source may be is tested in the port's `unless_source_is_buffer`, beside the issue.	selfhost/src/el_ex_copy.loft
+registered	@FR-R-LiteralWalk	A `for` over a short scalar literal is walked through its temps in the port's `literal_walk`.	selfhost/src/el_ex_for.loft
+registered	@PLN35	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/P-Rule/a-sub-rule-reads-between-fixed-elements.loft shows it
+registered	@FR-P-Rule	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/P-Rule/a-sub-rule-reads-between-fixed-elements.loft shows it
