@@ -9,7 +9,7 @@
 //! a copy of it, which is how `for x in v` reads it — is an operand of a vector operator that
 //! reads or writes the vector IN PLACE, `v` becomes a hidden `vector<τ>` parameter marked a
 //! work buffer: every call site supplies it as the per-site work-ref a return buffer already
-//! takes (`add_defaults`' vector arm; minted once per activation by `(O-LazyBuffer)`, freed
+//! takes (`add_defaults`' vector arm; minted once per activation by `@FR-O-LazyBuffer`, freed
 //! at the caller's exit), and the callee CLEARS it where the declaration stood.  A callee
 //! handed the null sentinel takes the rebound-parameter road at that same site — the shape
 //! the parser emits for `if c { v = [] } else { v.clear() }` on a by-value vector parameter:
@@ -297,7 +297,7 @@ impl Parser {
         }
         // A hook is called by the drop and copy sites the scope pass places after this, with
         // the record alone (`Data::drop_hook_nr`, `lease::copy_hook_nr`): no caller there takes a
-        // buffer, so a hidden parameter would be one argument short (loft#2320).
+        // buffer, so a hidden parameter would be one argument short (`@FR-R-WorkBuffer`).
         if self.data.is_drop_function(d) || def.name().ends_with(crate::data::Data::COPY_SUFFIX) {
             return Some("a drop or copy hook");
         }
@@ -1053,9 +1053,10 @@ impl Walk<'_> {
 
     /// A loft-bodied callee may take a tracked vector at parameter `i` BY VALUE when its
     /// answer cannot hold it.  A by-value heap parameter is a view for the call's duration
-    /// (F-ParamHeap) that no store of the callee's retains by identity — a field store or a
-    /// bind copies (B-Copy), a link cannot be stored, and a rebind (F-ParamRebind) is the
-    /// callee's own store, released at its exit against the entry witness — so the store
+    /// (`@FR-F-ParamHeap`) that no store of the callee's retains by identity — a field store
+    /// or a bind copies (`@FR-B-Copy`), a link cannot be stored, and a rebind
+    /// (`@FR-F-ParamRebind`) is the callee's own store, released at its exit against the
+    /// entry witness — so the store
     /// leaves the callee only through its ANSWER: `heap_return_delivery` is the one home of
     /// "does this function's result view an argument" (a `View` names a parameter's store),
     /// a field of a returned record may view a parameter on its own (O-ViewField), which the
