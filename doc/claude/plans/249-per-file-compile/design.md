@@ -368,17 +368,41 @@ only thing written.
   so a unit that calls the function gets the prototype with the linkage the whole build gives
   it.  Only an open program places a file: a closed one rewrites signatures from the bodies.
 - **What a file's unit may name.**  A unit is compiled when its file changes and linked with
-  units compiled at other times, so it names nothing the whole program numbers.  Measured on
-  `probes/ids/p6.loft` with `g` placed, the program's unit differs from the cut in what the
-  link owns: a lambda that only a dispatcher names, and the numbers below.  Each gets one name
-  the link resolves, written by one site of the C writer, in a split build only:
+  units compiled at other times, so it names nothing the whole program numbers.  Each such
+  number gets one name the link resolves, written by one site of the C writer, in a split
+  build only:
   - the type table: the owning unit's alone, another unit reads the runtime's pair
     (`units::unit_head`, A6);
-  - a type's number (A7);
-  - a function value's number, `loft_fn_make(cx, <d>, …)` and the dispatcher's `case <d>`
-    (`Cx::fn_value`);
-  - a dispatcher's number, `loft_call<n>`, given by first use over the whole program
-    (`Cx::fn_sig`): named by the shapes it dispatches instead.
+  - a type's number (A7, open: `probes/ids/p5`, `p7`, `p15` differ in it alone);
+  - a function value's number: `loft_fnid_<name>`, a constant the shared unit defines
+    (`Cx::fn_number`);
+  - a dispatcher: named by the shapes it dispatches, `loft_call_<code>` (`Cx::sig_code`), and
+    kept with external linkage, so the functions it names stay whether or not this build
+    calls through it;
+  - a prototype's parameters, named by place (`a<i>`, `proto_of`), and a unit's prototypes,
+    in name order;
+  - a file's unit, named by its file.
+- **What a file's unit may read of another file.**  Its declarations, from the header: never
+  what its bodies decide.  A question a caller asks of a callee's SIGNATURE — may it answer in
+  a buffer it is handed, is its record result adopted, copied or lifted — asks
+  `Data::loft_defined`, which answers the same whether the callee was parsed or placed.  A
+  question asked of the callee's BODY is answered by a fact the header carries:
+  - which parameters it writes (`@writes`, B5), read by `use_analysis` and the parser's
+    constant-argument copy;
+  - which of its functions keep no fn-ref buffer guard (`@guard_free`);
+  - what it does with a parameter that can carry a closure (`@closure_params`): only calls
+    it, or hands it back;
+  - and no twin of a callee in another file: the work-buffer, transient-producer,
+    append, destination, buffer-return and ranged-call twins are taken only of a callee whose
+    body the unit sees (`Cx::body_seen`).
+- **Open: the flag set.**  The runtime defines every unit's head carries (`LOFT_JSON`,
+  `LOFT_PARSE`, `LOFT_UPGRADE`, `LOFT_PATH_FOLD`, `LOFT_NO_THREADS`, …, `c::unit_defines`) are
+  decided by what the whole program reaches and by what the C writer collects while it writes
+  the bodies (the types parsed and shown, a `par` loop).  A placed file contributes nothing, so
+  `probes/ids/p12` differs in them.  The flag set must be one across the units of a link, so a
+  header has to carry what its file's bodies add to it.
+- **Measured:** `probes/ids/p1`–`p4`, `p6`, `p9`, `p13`, `p14` and the toy program's unit equal
+  the cut; `p5`, `p7`, `p15` differ only in type numbers; `p12` in the flag set.
 
 ### B9 — the link unit from headers (M) — README `P5`
 
