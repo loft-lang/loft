@@ -57,7 +57,6 @@ registered	loft#2131	The store a call arm delivers into is joined with the other
 registered	loft#2306	A slice with a nullable bound is absent in the port's `slice`.	selfhost/src/el_ex_vector.loft
 registered	loft#906	The port's return buffer, released once per loop iteration, is unregistered as a work ref in `unregister_work_ref`.	selfhost/src/el_vars.loft
 registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound in its length-locals pass.	selfhost/src/el_length.loft
-registered	@PLN152	The port's range guard and the `??` that answers an unfitting value are `guard_discharge`.	selfhost/src/el_convert.loft
 registered	@PLN163	The copy census (`copy_manifest`) is a Rust-side tool the port does not have.
 registered	@PLN167	The port binds a `&` to a text field or element by its store kind in `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@PLN199	The port marks a `use`d library's functions for the bridge where it numbers them (`fn_number_write`).	selfhost/src/el_ex_object.loft

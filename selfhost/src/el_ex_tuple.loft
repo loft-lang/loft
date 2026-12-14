@@ -1498,6 +1498,10 @@ pub fn has_tvnull(n: ir::Node) -> boolean {
   }
 }
 
+// Does `v` answer a tuple on the stack at a tail position, so the tail is boxed into the
+// synthetic struct?  A tuple LOCAL counts as a literal does: a `??` binds its subject to a
+// local, so `v[i] ?? (0, "none")` meets the join as a local on one arm and a literal on the
+// other, and both arms are boxed alike (loft#821).
 fn yields_stack_tuple(v: ir::Node, vars: el_vars::Vars, tail: boolean) -> boolean {
   match el_ir::unspan(v) {
     NdReturn { inner } => yields_stack_tuple(inner, vars, true),

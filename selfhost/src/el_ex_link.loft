@@ -595,7 +595,7 @@ fn record_heap_member_link(e: el::El, vars: el_vars::Vars, t: integer, i: intege
   }
 }
 
-// port: control.rs `parse_call` (`@FR-T-Ref-Rep`, loft#1883) — a tuple LOCAL handed to a callee
+// port: control.rs `parse_call` (`@FR-T-Ref-Rep`) — a tuple LOCAL handed to a callee
 // the first pass may not see yet: whether its parameter is a record-backed `&(…)` is judged
 // between the passes (`record_forward_ref_tuple_links`).
 pub fn note_pending_tuple_args(e: el::El, vars: el_vars::Vars, name: text, list: vector<ir::Node>) {
@@ -1631,6 +1631,9 @@ pub fn wrap_predicted_place_call(e: el::El, vars: el_vars::Vars, d: integer, cod
   wrap_refvar_place_call(e, vars, code, ret_tp, store_text, [])
 }
 
+// A call through a function value whose answer is a writable place: a link-slot return hands
+// back the link word, stepped here to the record it names (`@C182`); a place in an out-of-line
+// slot is read through `_plink_N` / `_pslot_N`.
 pub fn wrap_place_call_ref(e: el::El, vars: el_vars::Vars, fv: integer, call: ir::Node, ret_tp: ir::TypeT, pts: vector<ir::TypeT>, consts: integer, actual: vector<ir::Node>) -> Ex {
   ret_ref = ((consts >> 32) & 1) != 0;
   ret_const = ((consts >> 33) & 1) != 0;

@@ -10,6 +10,7 @@
 // The loop jumps — `break` with its value, `continue`, and their `??` forms — are `@F31`.
 // The operator productions are @F37's set: arithmetic, comparison, logical, bitwise, unary and
 // `**`.
+// The module system's `use` and `pub` forms (`use_decl`) are `@F47`, read at file scope only.
 use lex::*;
 
 // A syntax node.  `at` is the index of its first token.  A child is an index into `nodes`;
@@ -2475,6 +2476,8 @@ fn quant_pat(p: Syntax) -> integer? {
 }
 
 // Group <- '(' Seq ('|' Seq)* ')' ('*' / '+' / '?')? RepSep?   (a tuple is tried first)
+// The slice-pattern groups of @PLN35: an alternation, an optional and a repetition with its
+// separator are one node, `PGroup`, told apart by its quantifier and branch count.
 fn group_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {

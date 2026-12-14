@@ -38,7 +38,8 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
     el_trace::route(e, "materialize_return_into");
   }
   // (`leaving_branch`: a branch or a block — not a literal's `Object` — that holds a `return` is
-  // copied arm by arm too, the exit building into the buffer itself.)
+  // copied arm by arm too, the exit building into the buffer itself: the copy sits at each arm's
+  // end, after any `return` the source holds, so a path that leaves copies nothing, loft#2384.)
   ln = el_ir::unspan(n);
   leaving = (ln is NdIf || ln is NdInsert || match ln { NdBlock { block: lb } => lb[0].name != "Object" && lb[0].name != "EnumUnitLit", _ => false }) && returns_in([ln]) > 0;
   if leaving || el_expressions::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n) {
@@ -669,7 +670,8 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
     return true;
   }
   // A view of a collection's element may be absent (`r = v[0]` past the end: `@FR-N-Index` types a
-  // constant index non-null, and an overrun is still null, `@FR-N-Road`) — except a loop's own
+  // constant index non-null, and an overrun is still null — nothing stops a running calculation,
+  // `@C80` — so `r = v[0]; r` answers null for an empty `v`, `@FR-N-Road`) — except a loop's own
   // element, which the loop binds only to one that exists (`LOFT_NO_ELEMENT_VIEW_ABSENT` unset).
   if len(seen) > 0 && el_types::is_collection(el_types::base(t)) && !el_vars::was_loop_var(vars, seen[0]!) {
     return true;
@@ -1246,6 +1248,10 @@ pub fn views_an_argument(vars: el_vars::Vars, v: integer) -> boolean {
   false
 }
 
+// The question is the ownership oracle's (`@FR-O-Oracle`), but the oracle classifies a finished
+// body and the elaborator asks before the body is finished, so this reads the deps instead: a
+// dep on a mint (`__vdb_N`, `__ref_N`) is the local's own store, a dep on any other local a
+// borrow (`@FR-O-Proxy`).
 pub fn views_a_local(vars: el_vars::Vars, v: integer) -> boolean {
   work: vector<integer> = [v];
   at = 0;

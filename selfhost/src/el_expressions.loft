@@ -39,9 +39,10 @@ use el_ex_name;
 // `Parser::parse_code`: the body of the current definition, its result its declared return.
 // `rewrite_tail_tuple_with_work_ref`: the tail of a function answering a boxed tuple, built
 // into the work ref `w` of the `__tuple<…>` record `td` — through an `if`'s arms and a block's
-// tail; a tuple literal's members, or a tuple local's read member by member, are written at
-// their fields (`synthetic_tuple_return`).  Null for a leaf that is neither, or a member that
-// is no plain scalar, text or record.
+// tail; a tuple literal's members, or a tuple local's read member by member (a leaf that is a
+// stack tuple without being written as one, loft#821), are written at their fields
+// (`synthetic_tuple_return`).  Null for a leaf that is neither, or a member that is no plain
+// scalar, text or record.
 #long "inherited"
 pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td: integer) -> ir::Node? {
   owned = ir::TyReference { n: td, dep: [w] };
@@ -83,6 +84,9 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     },
     NdBlock { block } => {
       ab = block[0];
+      // A leaf that unboxes a call answering this same tuple hands the call `w` as its buffer
+      // (`one_buffer_chain`), so nothing follows the call and a self-call there stays a tail
+      // the frame can jump (@C155).
       if !e.first_pass && ab.name == "tuple_unbox" && len(ab.operators) == 2 {
         match el_ir::unspan(ab.operators[0]!) {
           NdSet { inner: uc } => match el_ir::unspan(uc) {
@@ -148,10 +152,14 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       NdCall { def_nr: nd, args: na } => len(na) == 0 && (el::def(e, nd).name == "OpNullRefSentinel" || (starts_with(el::def(e, nd).name, "OpConv") && ends_with(el::def(e, nd).name, "FromNull"))),
       _ => false
     };
+    // (A `null` for a nullable vector member marks the slot absent, as `H { xs: null }` does;
+    // an emptied vector would read back `[]`, not null — loft#917.)
     if (full is TyOptional) && (mt is TyVector) && is_null_elem {
       ops += [el::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: -1 }])];
       continue;
     }
+    // (The member is read from its source, not from the frame-local copy a tuple literal wraps
+    // it in: the field write copies it into the record anyway — loft#1109.)
     raw_m = el_ex_tuple::tuple_member_copy_source(e, m) ?? m;
     um2 = el_ir::unspan(raw_m);
     // (A vector member is appended into the record's own vector field, `OpAppendVector(
@@ -169,6 +177,8 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       ops += [el::cl(e, if from_var { "OpReplaceVector" } else { "OpAppendVector" }, [vplace, raw_m, ir::NdInt { n: vrow }])];
       continue;
     }
+    // (A nullable record member is a tagged slot, written through its tag unless the member is
+    // already the tagged `NullableSome` record — `@FR-L-Null-Tag`.)
     if !e.first_pass && is_nullable_wrapper(e, full) {
       syn = el_types::struct_enum_def(full);
       already_some = match um2 { NdBlock { block: nsb } => nsb[0].name == "NullableSome", _ => false };
@@ -243,6 +253,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       _ => {}
     }
   }
+  // `@FR-T-Chk` — the declared result is the expected type of the body's tail, as a parameter's
+  // is of an argument: what follows hands it to the tail where the tail cannot say what it builds
+  // on its own — a vector or keyed literal, a tuple, a generic struct's instance.
   // (`@FR-T-Chk-Vec`: a vector result reaches a tail `if`'s arms, so an untyped `[]` arm is
   // built as that vector and a `null` arm is its sentinel — as a declared local's type does.)
   kept_node = vars.expect_node;
@@ -395,8 +408,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // `block_result`'s `do_if_acc`: where no `___tret_N` bind was made, a text `if` or `match` at
   // the tail whose every arm answers a text writes each arm's answer into a fresh `___acc_N`
   // (`push_text_arms_into`), set to "" ahead of it, and the body answers that — which
-  // `text_return` below makes the hidden `&text` buffer.  On both passes, so pass 2 reaches the
-  // answer pass 1 published (the attribute it minted).  A lambda's text buffer is not carried.
+  // `text_return` below makes the hidden `&text` buffer.  The bind ahead introduces the
+  // accumulator at the body's scope, which the arms' sets inside the branch cannot (loft#733).  On both passes, so pass 2 reaches the
+  // answer pass 1 published (the attribute it minted): the buffer changes the signature, so the
+  // second pass may not reach another verdict than the first gave every caller (loft#1099).  A
+  // lambda's text buffer is not carried.
   tret_made = false;
   match b.code { NdBlock { block } => { tret_made = len(block[0].operators) > 0 && match el_ir::unspan(el_ir::last(block[0].operators)) { NdVar { n } => starts_with(el_vars::label(vars, n), "___tret_"), _ => false }; }, _ => {} }
   dd = el::def(e, e.context);
@@ -887,9 +903,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     || (len(el_types::deps(b.tp)) > 0 && !ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result))
     || coalesce_view_tail(e, vars, code, b.tp, result)
     || enum_view_local_tail(e, vars, code, result)
-    // (A call through a function-value PARAMETER answers a record of no buffer this frame knows —
-    // it may be the capture of the closure the caller passed, loft#1185: a work ref is minted and the buffer renamed onto it on the first pass — `fn_ref[0](4)` at the
-    // tail; a struct enum's takes `enum_exit_work_ref`.)
+    // (A call through a function value answers a record of no buffer this frame knows: a work
+    // ref is minted and the buffer renamed onto it on the first pass — `fn_ref[0](4)` at the
+    // tail; a struct enum's takes `enum_exit_work_ref`.  Asked of a PARAMETER: its declared
+    // `fn(…) -> τ` says nothing of the closure the caller passed, whose capture the answer may
+    // be, so the answer is copied before it escapes — loft#1185.)
     || (match code { NdBlock { block: frb } => len(frb[0].operators) > 0 && match el_ir::unspan(el_ir::last(frb[0].operators)) { NdCallRef { var: frv } => frv >= 0 && frv < len(vars.vars) && vars.vars[frv].argument, _ => false }, _ => false } && el_ex_copy::record_result(result) && el_types::struct_enum_def(result) < 0 && !(result is TyOptional)));
   // (A body that ends in a `return` statement delivered its value there, `record_return`.)
   expr_tail = el_ex_deliver::tail_syntax(e, vars.body) >= 0 && !(e.p.nodes[el_ex_deliver::tail_syntax(e, vars.body)] is SJump);
@@ -1573,7 +1591,8 @@ fn raw_tail(code: ir::Node) -> ir::Node {
 
 // `Parser::projects_into_local`: does this tail hand up a field or an element of a store the
 // frame frees — a read rooted at a local, or at an inline call's fresh result?  An arm of an
-// `if` is asked where `arms` says so (`every_arm`, or a nullable result).
+// `if` is asked where `arms` says so (`every_arm`, or a nullable result); `every_arm` is the
+// empty-dep leg's question, where no copy leg will copy the arms (loft#2289).
 fn projects_into_local(e: el::El, vars: el_vars::Vars, n: ir::Node, every_arm: boolean, arms: boolean) -> boolean {
   match el_ir::unspan(n) {
     NdReturn { inner } => projects_into_local(e, vars, inner, every_arm, arms),
@@ -1781,6 +1800,11 @@ pub fn ls_views_local(e: el::El, vars: el_vars::Vars, ls: vector<integer>) -> bo
   false
 }
 
+// Can every local of `ls` be the record return buffer?  A parameter always can (the return
+// borrows it).  A collection cannot: the tail indexed it, and renamed onto the buffer it had a
+// vector producer clear the caller's record as a vector (loft#877).  Nor can a record of another
+// definition the tail projects into: kept, nothing freed it once an arm answered another store
+// (loft#2515).
 fn ls_can_be_record_buffer(e: el::El, vars: el_vars::Vars, ls: vector<integer>, ret: ir::TypeT) -> boolean {
   for v in ls {
     if v < 0 || v >= len(vars.vars) || attr_nr(el::def(e, e.context), el_vars::name_of(vars, v)) >= 0 {
@@ -1994,8 +2018,8 @@ fn keyed_copied_roots(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<int
 }
 
 // `Parser::reads_a_stored_reference` (loft#1977): does the tail hand up, on some arm, the record
-// a stored `reference<T>` names (`OpGetDbRef`), or a local of `bound` a block set to such a read
-// (`h.link ?? S { … }` binds the read to its `__ncc` local, loft#2511)?
+// a stored `reference<T>` names (`OpGetDbRef`), or a local of `bound` a block set to such a read?
+// (`h.link ?? S { … }` binds the read to its `__ncc` local and hands the local up, loft#2511.)
 pub fn reads_stored_reference(e: el::El, n: ir::Node, bound: vector<integer>) -> boolean {
   match el_ir::unspan(n) {
     NdReturn { inner } => reads_stored_reference(e, inner, bound),
@@ -2051,7 +2075,9 @@ fn held_subject(n: ir::Node) -> boolean {
   }
 }
 
-// `Parser::projection_base`: a read's operand behind the blocks it is the tail of.
+// `Parser::projection_base`: a read's operand behind the blocks it is the tail of — an inline
+// call's container is bound to a work ref, which leaves a block whose result is that ref where
+// the base was (loft#889).
 fn projection_base(n: ir::Node) -> ir::Node {
   x = el_ir::unspan(n);
   match x {
@@ -2352,7 +2378,10 @@ pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean) -> i
 // `Parser::text_return` for a body whose tail is a text: each variable the tail borrows becomes
 // part of the result's deps — a parameter by its number; a text local (on the first pass, or a
 // compiler buffer on either) promoted to a hidden `&text` parameter (`PromoteHidden`), the caller's
-// buffer, which the body then writes through.  The declared result takes those deps.
+// buffer, which the body then writes through.  The declared result takes those deps.  Any other
+// local the tail borrows — a record the body made, read through a field — is never promoted: it
+// stays a local the frame frees, where as a parameter the caller would never have been handed it
+// and it leaked once per call (loft#771).
 #long "inherited"
 pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = false) {
   d = e.context;
@@ -2505,7 +2534,8 @@ pub fn is_match_wrapper(name: text) -> boolean {
 }
 
 // `if_tail_yields_text`: an `if` (through a `return`, a `??` block or a match wrapper) whose
-// every arm answers a value.
+// every arm answers a value.  A `match` tail is seen through its wrapper as a bare `if` is; the
+// guard `tests/oracle/27-native-tailcall-return-heap.loft` returns text from such tails.
 pub fn if_tail_yields_text(n: ir::Node) -> boolean {
   match n {
     NdSpan { inner } => if_tail_yields_text(inner),

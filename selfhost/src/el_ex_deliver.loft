@@ -232,6 +232,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         }
         code = ir::NdBlock { block: [bl] };
       } else if tail_buf < 0 && el_ex_null::vector_buffer(e, vars) >= 0 && row >= 0 && (((match tail { NdBlock { block: mtb0 } => if (mtb0[0].name == "scalar_match" || mtb0[0].name == "match") && len(mtb0[0].operators) > 0 { el_ir::unspan(mtb0[0].operators[-1]!) } else { tail }, _ => tail }) is NdIf && deliverable_arms(e, vars, match tail { NdBlock { block: mtb1 } => if (mtb1[0].name == "scalar_match" || mtb1[0].name == "match") && len(mtb1[0].operators) > 0 { el_ir::unspan(mtb1[0].operators[-1]!) } else { tail }, _ => tail })) || (calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && vars.vars[place_root(e, tail)]!.argument && !hidden_param(e, vars, place_root(e, tail)))) {
+        // (A tail delivered into the buffer — its arms, or a parameter's field copied in — makes
+        // every early exit deliver into it too, loft#2443.)
         mvb = el_ex_null::vector_buffer(e, vars);
         for op in bl.operators {
           if op#index < len(bl.operators) - 1 {
@@ -262,6 +264,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         bl.result = [el_types::without_deps(el_types::base(result))];
         return ir::NdBlock { block: [bl] };
       } else if tail_buf < 0 || row < 0 || el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], tail_buf) > allowed_nulls {
+        // (An early exit `mid_deliver` left undelivered is refused by name — a `return <branch>`
+        // among them, which Rust delivers arm by arm, loft#1618.)
         el::refuse(e, "a vector `return` before the body's end");
         return code;
       }
@@ -490,6 +494,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     // A trailing `return v` of a local bound from a call that builds into a buffer of its own:
     // the `return` taken off, the buffer renamed onto that call's `__ref_N` on the first pass —
     // the local is the caller's vector then — and the body answers it as the declared `τ?`.
+    // (The local's own type carries the `?` too, so it is read through it, loft#938.)
     rlv = match ctail { NdReturn { inner: rli } => match el_ir::unspan(rli) { NdVar { n: rln } => if !vars.vars[rln].argument { rln } else { -1 }, _ => -1 }, _ => -1 };
     rcref = if rlv >= 0 { call_buffer_of(e, vars, cbl.operators, rlv) } else { -1 };
     if rlv >= 0 && rcref >= 0 && el_ex_copy::returns_in(cbl.operators[0..len(cbl.operators) - 1]) == el_ex_copy::null_returns_in(e, cbl.operators[0..len(cbl.operators) - 1]) {
@@ -2687,7 +2692,8 @@ fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
         return c;
       }
       // A projection is copied in (`is_projection_op`) — and so is a lambda's vector CAPTURE,
-      // read off its closure record (`OpGetDbRef(__closure, pos)`).
+      // read off its closure record (`OpGetDbRef(__closure, pos)`): the answer is the caller's
+      // own, never a view of a store this frame does not own (`@FR-F-Ret`).
       cap_read = el::def(e, def_nr).name == "OpGetDbRef" && e.closure_var >= 0 && len(args) == 2 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var };
       if projection_op(el::def(e, def_nr).name) || cap_read || el::def(e, def_nr).name == "OpConstRef" {
         b = ir::NdVar { n: rb };
@@ -2705,7 +2711,9 @@ fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
     // renamed onto) is the answer as it stands.
     // (`materialize_vector_arms_collect`'s `Var` arm: after the copy, every store the local's one
     // dep list names that this frame owns — a literal's `__vdb_N`, a call's `__ref_N` — is
-    // freed; a parameter's is the caller's.)
+    // freed; a parameter's is the caller's.  So an arm that binds a local from a call before
+    // yielding it, `{ buf = head(n); buf }`, delivers into the buffer and frees the call's own
+    // `__ref_N` rather than handing that store back, loft#1491.)
     NdVar { n: av } => if av == rb { n } else {
       frees: vector<ir::Node> = [];
       if !vars.vars[av].argument && !vars.vars[av].skip_free {
@@ -2720,7 +2728,8 @@ fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
         el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]),
         el::cl(e, "OpAppendVector", [ir::NdVar { n: rb }, n, ir::NdInt { n: rec }])
       ] + frees + [ir::NdVar { n: rb }] };
-      // (A nullable local is copied where present: null answers the sentinel.)
+      // (A nullable local is the same arm, copied where present, null answering the sentinel:
+      // left as it stands it was handed back in the frame's own store, loft#1618.)
       if el_vars::tp(vars, av) is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [n]), el::cl(e, "OpNullRefSentinel", []), lcopy) } else { lcopy }
     },
     _ => n

@@ -623,7 +623,8 @@ pub fn alloc_temps(e: el::El, n: ir::Node, v: integer, temps: vector<integer>) {
 
 // `deliver_mid_vector_walk`: each `return v` of a vector local other than the buffer becomes
 // `{ OpReplaceVector(buf, v, row); return buf }`, through blocks, loops, `if` arms, inserts and
-// a bind's value.
+// a bind's value.  A nullable vector local is the same local one `?` down (`el_types::base`):
+// read as optional it would be returned in the frame's own store (loft#1618).
 pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
   match n {
     NdReturn { inner } => match el_ir::unspan(inner) {
@@ -647,7 +648,8 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
     },
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: mid_deliver(e, vars, inner, buf, row) },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: mid_deliver(e, vars, t, buf, row), f: mid_deliver(e, vars, f, buf, row) },
-    // (Through a bind's value too: `h = if n == 0 { return [] } else { n / 2 }`.)
+    // (Through a bind's value too: `h = if n == 0 { return [] } else { n / 2 }` leaves the
+    // function as a statement's `return` does, and delivers the same way, loft#2555.)
     NdSet { var, inner } => ir::NdSet { var: var, inner: mid_deliver(e, vars, inner, buf, row) },
     NdInsert { items } => ir::NdInsert { items: [for x in items { mid_deliver(e, vars, x, buf, row) }] },
     NdBlock { block } => {

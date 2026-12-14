@@ -1161,6 +1161,10 @@ fn unwrap_sarg(e: el::El, n: integer) -> integer {
   }
 }
 
+// The two reflection calls, their type id a constant resolved here, so no backend looks a name
+// up at run time: `type_of(x)`, the declared shape of x's type (@PLN127), and
+// `field_value(x, position)`, the value at a position (@PLN23 S5) — a vector of positions
+// reading through inline records to a greater depth (@PLN23 S7b).
 pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, args: vector<integer>) -> Ex {
   if name == "type_of" && len(args) == 1 {
     ti = el::def_nr(e, "TypeInfo");

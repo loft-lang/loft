@@ -2107,10 +2107,14 @@ fn link_arm_as(e: el::El, vars: el_vars::Vars, arm: Ex, other: ir::TypeT) -> Ex 
   arm
 }
 
+// An `if` as an expression.  The arms are read against `expected`, handed in and set as the
+// arms' expectation only after the condition is read, so a call in the condition cannot take
+// it away (loft#2409).
 #long "inherited"
 pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, other: integer?, expected: ir::TypeT) -> Ex {
   vars.capture_ok = true;
-  // (`fit_in_condition`: a `!local` here may take an armed fit temp; the body's may not.)
+  // (`fit_in_condition`: a `!local` here may take an armed fit temp; the body's may not — the
+  // fused-fit window closes with the condition, @PLN152 step 5.)
   vars.fit_cond = len(vars.fit_read) > 0;
   c = el_ex_assign::expression(e, vars, cond);
   vars.fit_cond = false;
@@ -2332,6 +2336,8 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
       forget_facts(vars, facts);
       return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyNull);
     }
+    // The `null` arm answers the else's TYPED null — a collection's the reference sentinel —
+    // never a bare null, which pushes nothing for the join to read (loft#936).
     nv = el_convert::null_of(e, el_types::base(f.tp));
     // (A struct enum's null is the reference sentinel, as a record's is: `if t == null { null }
     // else { t }` over `t: Ty?`.)
@@ -2488,6 +2494,8 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
       ft = if variant_lift { ir::TyEnum { n: el_ex_deliver::variant_parent(e, t.tp), is_ref: true, dep: el_types::deps(t.tp) } } else { t.tp };
       return ex(if record_null { el_ir::v_if(c.code, t.code, f.code) } else { ir::NdNull }, ir::TyOptional { inner: ft });
     }
+    // A bare `null` else beside a named-width then arm (read against nothing, `arm_expectation`)
+    // answers that width's typed null (loft#2066).
     nl = if vector_null || enum_rec_null { el::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, t.tp) };
     // A record arm's dep on a store it mints (a literal's `__ref_p2_N`) is its ownership
     // marker, not a borrow (`arm_join_type`, loft#978): the arms are typed without it.
@@ -2995,7 +3003,9 @@ pub fn halt_null(e: el::El, t: ir::TypeT) -> ir::Node? {
   el_convert::null_of(e, b)
 }
 
-// `void_dropped_statement_arms`: the arms of a branch in statement position, each voided.
+// `void_dropped_statement_arms`: the arms of a branch in statement position, each voided — only
+// a branch's arms, never a bare block, which may be a keyed literal through a capture building
+// straight into its destination (loft#1326).
 pub fn void_dropped_arms(n: ir::Node) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: void_dropped_arms(inner) },
@@ -4068,6 +4078,9 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       }
     },
     NdCall { def_nr, args } => {
+      // (Only a callee that answers no view of its arguments is chained into the buffer: one
+      // that does hands back the argument's store, which the chain's bind would alias, where
+      // the answer must be the caller's own, `@FR-F-Ret`.)
       if !returns_argument_view(el::def(e, def_nr)) {
         w = hidden_ref_arg(vars, args);
         chain = true;
@@ -4970,7 +4983,11 @@ pub fn bind_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, w: integer,
 // `Parser::lift_borrowing_call_value`: a call to a loft function whose result may be one of its
 // arguments (`returns_borrowed_view`), met as a value inside a bind's right-hand side, is held
 // in `___arm_call_N` and copied into a fresh `__ref_p2_N` (`materialize_view_value`): the bound
-// local owns its record whichever path the callee took.  Null where it does not apply.
+// local owns its record whichever path the callee took, where binding the arm as it is leaked
+// the callee's store once per call (loft#2188).  A self call is left alone: it is
+// `@FR-R-TailSelf`'s to judge — a jump, or the @C155 warning — and bound into a local it would
+// no longer stand in tail position.
+// Null where it does not apply.
 pub fn lift_borrowing_call(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir::TypeT) -> Ex? {
   if !vars.bind_rhs || t is TyOptional {
     return null;

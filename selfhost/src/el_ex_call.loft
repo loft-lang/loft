@@ -2128,10 +2128,10 @@ pub fn early_text_return_orphans(e: el::El, vars: el_vars::Vars, op: ir::Node, b
   }
 }
 
-// port: control.rs monomorph_if_acc_ok
 // `block_result`'s `do_if_acc` gate asked of an instance: a text result, a nullable block only
-// for a nullable result (the per-arm store of a nullable tail into a non-null return is what
-// `@FR-N-Store` reports), and a tail `if` / `match` whose every arm answers.
+// for a nullable result, and a tail `if` / `match` whose every arm answers.  The nullability is
+// read off the DECLARED result: a nullable tail stored arm by arm into a non-null result is the
+// store `@FR-N-Store` reports, so it stays unpromoted.
 pub fn monomorph_if_acc_ok(ret: ir::TypeT, l: vector<ir::Node>, block_result: ir::TypeT) -> boolean {
   el_types::base(ret) is TyText && (ret is TyOptional || !(block_result is TyOptional)) && len(l) > 0 && el_expressions::if_tail_yields_text(l[-1]!)
 }
@@ -3824,8 +3824,9 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     el::refuse(e, "a `??` with an empty vector literal as its default");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  // A default that halts (`?? panic("…")`) runs where the subject is absent, as a jump does
-  // (@PLN179 finding 019).
+  // A default that halts (`?? panic("…")`, `?? exit(1)`) runs where the subject is absent, as
+  // a jump does, and the coalesce is typed from the subject (@PLN179 finding 019); the first
+  // pass takes every void default that way.
   if (d.tp is TyVoid || d.tp is TyNever) && (e.first_pass || el_ex_null::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
     // (A struct-enum local read first into a bind's destination borrows nothing, as at a jump.)
     if strip_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
