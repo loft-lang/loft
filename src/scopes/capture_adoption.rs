@@ -113,7 +113,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
         // @FR-L-CapOwn — one STORE, one owner.  Two closures over one store both adopted it,
         // and their deaths are independent: where one record escapes and the other is left
         // behind, the one left behind released the store the escaped record still holds and the
-        // caller read a released record (loft#1440).  So among the records that adopted ONE
+        // caller read a released record.  So among the records that adopted ONE
         // store, exactly one keeps it — the one that LEAVES the frame, because the frame is
         // gone by the time the question is asked; where none leaves, the first, which is the
         // single-record case unchanged.  The rest BORROW: their cascade stops there, and the
@@ -129,12 +129,11 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
                 continue;
             }
             // …unless the records CANNOT COEXIST (`@FR-L-CapOne`).  "One store, one owner"
-            // answers loft#1440,
-            // where two records are built in a straight line and both exist; records in opposite
+            // answers two records built in a straight line, where both exist; records in opposite
             // arms of one branch are the other case, and there at most one is ever built, so each
             // is the sole owner on its own run.  Demoting either leaves the run that builds it
             // with no release at all — the frame gave its free away to a record that this run
-            // never made (loft#1473).
+            // never made.
             if group_is_pairwise_exclusive(data.def(d_nr).code(), &group)
                 || group_every_record_leaves(data, function, d_nr, &group)
                 || group_leaver_is_per_run(data, function, d_nr, &group)
@@ -433,7 +432,7 @@ impl ReleaseOps {
     /// capture slots hold, a frame local of the capture's name that still names that store
     /// lets go of it (`x = null`), so the local's own release, later in the sweep, frees nothing.
     /// A capture reassigned after the build only on SOME paths (`if p { c = mk(9) }`) leaves the
-    /// local sharing the record's store on the others (loft#2459's keyed `not_taken`).  A
+    /// local sharing the record's store on the others.  A
     /// BORROWED slot is skipped: there the local's release is the store's one release.
     #[expect(
         clippy::many_single_char_names,
@@ -710,7 +709,7 @@ fn strip_borrowed_displaced_releases(
 /// Parse-time cascade synthesis walks every capture slot; once capture adoption marks a
 /// shared slot as borrowed (`mark_capture_borrowed` handles the free side), strip every
 /// drop walk guarded on that slot's `OpGetDbRef(self, offset)` from the record's cascade
-/// and its `Except` variant so shared captures drop at most once (loft#1606).
+/// and its `Except` variant so shared captures drop at most once.
 ///
 /// @C180 — with `own`, the capture is a VECTOR parameter whose store the record takes over on
 /// some runs (`capture_takeover`): its walk is kept, under the test that the owner slot `own`
@@ -959,8 +958,8 @@ fn subtree_builds_record(n: &Value, r: u16) -> bool {
 /// Can closure records `a` and `b` ever exist on the SAME run?
 ///
 /// `@FR-L-CapOne` — the coexistence condition on `@FR-L-CapOwn`'s single owner.  "One store,
-/// one owner" is a statement about records that COEXIST: loft#1440
-/// is two records built in a straight line, one escaping and one left behind, where the one left
+/// one owner" is a statement about records that COEXIST: two records built in a straight
+/// line, one escaping and one left behind, where the one left
 /// behind released the store the escaped one still held.  Records in OPPOSITE arms of one branch
 /// are the other case — at most one of them is ever built — so each is the sole owner on its own
 /// run, and demoting either to a borrow leaves that run's store with no release at all.
@@ -992,7 +991,7 @@ pub(super) fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> boo
             // above says nothing — yet the arm returns, so the code after it does not run on the
             // path that built the first.  Reading only sibling arms left this pair sharing an
             // owner, and the run that delivered the demoted one read a released capture
-            // (loft#1477's `same_local` cell, visible only under `LOFT_POISON=1`).
+            // (visible only under `LOFT_POISON=1`).
             //
             // Exactly one of the two must be inside the terminating arm: two records BOTH built
             // inside it are ordinary coexisting siblings, and the arm's own termination says
@@ -1019,7 +1018,7 @@ pub(super) fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> boo
 /// (`claimed_into_delivered`).
 ///
 /// `@FR-L-CapOne`'s second admissible group.  The single owner exists because a record left
-/// BEHIND would otherwise release what the escaping one still holds (loft#1440) — but that
+/// BEHIND would otherwise release what the escaping one still holds — but that
 /// premise needs the left-behind record to be FREED, and one the return delivers on some path is
 /// exempt from the frame's sweep on all of them.  Where every member is delivered, none of them
 /// is ever released by this frame, so no cascade can run here and each may own: the run hands
@@ -1081,7 +1080,7 @@ pub(super) fn capture_store_adopters(
         // …and a displaced-record SNAPSHOT (`__disp_N`, `displaced_drop`) is a transient copy
         // released where it is taken, never an adopter: named one, it became the witness the
         // frame's conditional release reads, and the frame freed the capture under the live
-        // record (loft#1606).
+        // record.
         if !super::capture_builds::is_record_local(function, v) {
             continue;
         }
@@ -1313,8 +1312,7 @@ pub(super) fn owning_record_locals(
         // `@FR-L-CapOne` — every member owns where the records CANNOT COEXIST, the same condition
         // `mark_borrowed_captures` uses to leave them all owning.  The two must agree by
         // construction: a record the marking left owning while this side declined to name it
-        // would have the frame free the store out from under that run's cascade, which is
-        // loft#1473 in the other direction.
+        // would have the frame free the store out from under that run's cascade.
         let owners: Vec<usize> = if group_is_pairwise_exclusive(data.def(d_nr).code(), group)
             || group_leaver_is_per_run(data, function, d_nr, group)
         {
@@ -1404,7 +1402,7 @@ pub(super) fn shared_slot_keeps_frame_release(
 /// treating them as one made the second borrow what the first never held.  The build walk
 /// counts assignments, so `(capture local, generation at the build)` identifies the store; a
 /// record whose build this body does not contain — a relayed capture, a rebuilt loop slot —
-/// gets a key of its own and is never grouped, which is the pre-loft#1440 behaviour.
+/// gets a key of its own and is never grouped.
 fn adopted_store_key(
     data: &Data,
     function: &Function,
@@ -1449,17 +1447,12 @@ fn adopted_store_key(
 ///
 /// `@FR-L-CapOwn` — the record that outlives the frame is the one that must keep a store they
 /// both adopted.  The fn-ref's own spelling of "this value carries that record" is a
-/// `DepEntry::CalleeFrame` in the declared return type, which is the only route out TODAY: #318
-/// refuses returning a struct that holds a capturing closure, and a `&fn()` parameter does not
-/// compile at all (loft#1443, an ICE).  That second one is a gap rather than a decision —
-/// `(B-Ref-Intro)` admits `&τ` for every τ with none excluded (binding.md, the paragraph that
-/// closed D-bind-17) — so when it is implemented this predicate gains a second source and must
-/// be told, or an escaping closure written out through a `&` parameter loses its capture the
-/// way loft#1439 lost one.
+/// `DepEntry::CalleeFrame` in the declared return type; a record written out through a `&fn(…)`
+/// link leaves by the free's own reading ([`link_written_closure_records`]).
 ///
 /// The declared type's note is the FALLBACK only: it is published once per lambda and
 /// OVERWRITTEN, so wherever a function builds more than one it names the last one BUILT rather
-/// than the one the return delivers (loft#1444).  `returned_closure_records` reads the values
+/// than the one the return delivers.  `returned_closure_records` reads the values
 /// in RETURN POSITION instead, and the note is asked only where that finds nothing — the
 /// `return fn() { … }` written straight out, where the two agree.
 pub(super) fn record_leaves_frame(data: &Data, function: &Function, d_nr: u32, v: u16) -> bool {
@@ -1759,7 +1752,7 @@ pub(super) fn record_store_leaves_frame(
 /// `@FR-L-CapOwn` needs "which record outlives the frame", and the declared type's
 /// `DepEntry::CalleeFrame` note cannot answer it: that note is published once per lambda and
 /// OVERWRITTEN, so wherever a function builds more than one it names the last one BUILT rather
-/// than the one the return hands out (loft#1444).  The values themselves do know — a fn-ref
+/// than the one the return hands out.  The values themselves do know — a fn-ref
 /// local carries its record in its own type's deps, and a `return fn() { … }` written straight
 /// out is a `FnRef` naming it — so this reads them instead.
 ///
@@ -1899,17 +1892,12 @@ pub(super) fn closure_records_of_source(
 
 /// The closure records a function writes OUT through a `&fn(…)` LINK.
 ///
-/// [`record_leaves_frame`]'s second source, and its own doc comment predicted it: *"a
-/// `&fn()` parameter does not compile at all (loft#1443, an ICE) … when it is implemented
-/// this predicate gains a second source and must be told, or an escaping closure written
-/// out through a `&` parameter loses its capture the way loft#1439 lost one."*  loft#1443
-/// made the write compile and did not tell it, so the record the write handed to the caller
-/// was still freed at the callee's scope exit — `OpFreeRef(___clos_N)` sits directly after
-/// the write in the IR — and the caller then called a closure over its own poison
-/// (`0xDEADBEEF`).  Silent without `LOFT_POISON=1`, because a freed arena slot still reads
-/// back the bytes it held: every cell of the loft#1443 guard passed on stale data.
+/// [`record_leaves_frame`]'s second source.  Without it the record the write handed to the
+/// caller is freed at the callee's scope exit — `OpFreeRef(___clos_N)` directly after the
+/// write — and the caller calls a closure over its own poison; silent without
+/// `LOFT_POISON=1`, because a freed arena slot still reads back the bytes it held.
 ///
-/// A write through a link IS a delivery, exactly as a `return` is: `(B-Ref-Uniform)` says a
+/// A write through a link IS a delivery, exactly as a `return` is: `@FR-B-Ref-Uniform` says a
 /// `&τ` variable is used exactly like a τ variable, and the caller holds what the callee
 /// wrote. So the reading is the one [`returned_closure_records`] already does — the records
 /// the assigned value can YIELD, on every arm it may take — asked at each `Set` whose
@@ -2014,8 +2002,7 @@ fn records_of_link_write(data: &Data, function: &Function, value: &Value, out: &
 /// One home because two callers must agree exactly. `mark_borrowed_captures` uses it to decide
 /// which captures get a verdict at all, and `capture_is_adopted` to decide whether a frame-exit
 /// free may be suppressed; a capture the first skips must not be one the second adopts, or the
-/// store is freed twice. Restating it in the second place is how loft#1308 was written the
-/// first time.
+/// store is freed twice.
 pub(super) fn capture_attr_is_cascade_relevant(data: &Data, record: u32, a: usize) -> bool {
     matches!(data.attr_type(record, a).base(), Type::Reference(_, deps) if !deps.is_empty())
 }
@@ -2189,7 +2176,7 @@ pub(super) fn record_adopts_capture(
 /// beside `__vdb_1: ref(467) OWNS` — and the frame frees the BACKING local at scope exit.
 /// Reading only `v`'s own deps therefore answered "borrow" for a store this frame really
 /// does own and really does free, so the record declined the handover and the escaped
-/// closure read a released store (loft#1308).
+/// closure read a released store.
 ///
 /// Ownership is what is being followed, not merely a dep edge: the walk stops at an
 /// ARGUMENT, whose store belongs to the caller and outlives this frame, so a capture that
