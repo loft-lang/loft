@@ -1,2 +1,6 @@
-uncarried	15
+uncarried	0
 port	lib/loft_opt/src/opt_wset.loft
+registered	@FR-R-RecPtr	The record-view path a field access goes through is formed by the port's `view_field`, shared with the record-pointer and value-record readers.	lib/loft_opt/src/opt_view.loft
+registered	@FR-R-Alias	The owned-local test is kept with the port's loop hoist (`owned_local`), not with the write set.	lib/loft_opt/src/opt_hoist.loft
+registered	@FR-O-Proxy	The owned-local test is kept with the port's loop hoist (`owned_local`), not with the write set.	lib/loft_opt/src/opt_hoist.loft
+registered	@FR-N-Shape	The owned-local test is kept with the port's loop hoist (`owned_local`), not with the write set.	lib/loft_opt/src/opt_hoist.loft

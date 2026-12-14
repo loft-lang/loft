@@ -17,8 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 /// [`IrNode::for_each_child`] so the walk is TOTAL by construction: only the
 /// node kinds needing extra *extraction* (a worker fn-nr riding as an integer
 /// literal) appear below, never the tree shape itself.  A per-kind whitelist
-/// here silently pruned the callee of a `Tuple` element and left rustc to fail
-/// E0425 on the emitted call (loft#815).
+/// here silently pruned the callee of a `Tuple` element, which was then never emitted.
 pub(crate) fn collect_calls(node: IrNode, data: &Data, calls: &mut HashSet<u32>) {
     if node.kind() == ValueType::Call {
         let d = node.call_to();
@@ -142,7 +141,7 @@ pub(crate) fn collect_fn_ref_literals(
             // Peel links as well as bare types (`@FR-B-Ref-Intro` gives `&τ` for every τ,
             // and `@FR-B-Ref-Uniform` puts linkage in the type via `peel_link`), so a
             // `d_nr` written through a `&fn(…)` parameter keeps that function reachable
-            // for native dispatch (loft#1443).
+            // for native dispatch.
             let slot_tp = variables.tp(*var).peel_link();
             if matches!(slot_tp, Type::Function(..) | Type::Routine(_)) {
                 collect_int_fn_refs(IrNode::Native(inner), calls);
@@ -245,7 +244,7 @@ pub(crate) fn collect_fn_ref_literals(
         _ => {}
     }
     // Recursion is delegated to the keystone so this walk stays total: only the
-    // node kinds above carry extra EXTRACTION, never the tree shape (loft#815).
+    // node kinds above carry extra EXTRACTION, never the tree shape.
     val.for_each_child(&mut |c| collect_fn_ref_literals(c, data, variables, calls, returns_fn));
 }
 
@@ -256,7 +255,7 @@ pub(crate) fn collect_fn_ref_literals(
 pub fn reachable_functions(data: &Data, entry_defs: &[u32]) -> HashSet<u32> {
     let mut reachable = HashSet::new();
     let mut queue: VecDeque<u32> = entry_defs.iter().copied().collect();
-    // @PLN167 C3 (loft#1656) — a function's STORE instances (`<key>@st<mask>`) are reachable
+    // @PLN167 C3 — a function's STORE instances (`<key>@st<mask>`) are reachable
     // with it: a call through a function value reaches an instance only through its dispatch
     // arm, which names the function it copies.  Over-approximation, correctness-safe as the
     // fn-ref rules below are: it can only emit an unused instance.
@@ -287,7 +286,7 @@ pub fn reachable_functions(data: &Data, entry_defs: &[u32]) -> HashSet<u32> {
         // A reachable lambda's closure record can be released through a fn-ref that no local
         // record names, and `OpDropFnRef` dispatches to its cascade by `d_nr` (loft#1609).
         // `@C177` — a record rendered for DISPLAY calls the `operator to_text` of each type it
-        // holds that has one (`(F-Mode)`), a call no IR node spells.  Over-approximation, as the
+        // holds that has one (`@FR-F-Mode`), a call no IR node spells.  Over-approximation, as the
         // fn-ref rules are: every override, where any record is formatted.
         let format_ops = [
             data.def_nr("OpFormatDatabase"),
@@ -318,7 +317,7 @@ pub fn reachable_functions(data: &Data, entry_defs: &[u32]) -> HashSet<u32> {
 /// Function names carried by MORE than one Function/Dynamic def.  Two modules
 /// may export the same `pub fn` name — `Data` scopes defs by `(name, source)`,
 /// but emitted Rust is one flat namespace, so such names need a disambiguated
-/// identifier (#305: rustc E0428 "defined multiple times").
+/// identifier.
 ///
 /// # Panics
 /// When two DIFFERENT keys flatten to one Rust identifier — a compiler defect, since the
@@ -361,14 +360,10 @@ pub fn duplicate_fn_names(data: &Data) -> HashSet<String> {
 /// (name, defining file) is unique program-wide.
 ///
 /// That last sentence is a DEPENDENCY on the loader, not a property of this
-/// function: it holds only while one file is parsed into one source.  When a
-/// module reachable under two names was parsed twice, both copies hashed the
-/// same path, every duplicated function was emitted under one identifier, and
-/// the cdylib would not compile — 55 × `error[E0428] … defined multiple times`,
-/// each pair carrying an IDENTICAL hash, which is what distinguishes it from
-/// #305's two genuinely different files.  The guard is
-/// `Parser::source_loaded_from`, which is keyed on the canonical path for the
-/// same reason this is (loft#1080).
+/// function: it holds only while one file is parsed into one source — a module
+/// reachable under two names and parsed twice hashes the same path for both
+/// copies.  The guard is `Parser::source_loaded_from`, which is keyed on the
+/// canonical path for the same reason this is (loft#1080).
 #[must_use]
 pub fn disambiguated_fn_ident(
     dups: &HashSet<String>,
@@ -380,7 +375,7 @@ pub fn disambiguated_fn_ident(
     // the runtime provides for that bare name (`c::native_c`).  A library may define a free
     // function of the same name (@C97), and only the definitions this crate EMITS share its flat
     // namespace — renaming the runtime's call left it calling a symbol
-    // nothing defines (rustc E0425).
+    // nothing defines.
     let runtime_provided = *def.code() == crate::data::Value::Null
         && crate::file_access::is_stdlib_source(def.position().file.as_str());
     let base = if dups.contains(name) && !runtime_provided {

@@ -122,10 +122,10 @@ const U32_MAX: i64 = u32::MAX as i64;
 /// `@FR-R-Range`'s type clause — the range a value carries BY ITS STATIC TYPE, or `None`
 /// where the type is not a fact about the value.  A non-nullable `Integer[lo, hi]` whose
 /// range FILLS its width — `u8`, `i8`, `u16`, `i16`, every user-written `limit(lo, hi)` — is
-/// one: since loft#1593 every store, call and literal into such a slot is refused unless
-/// provably in range (`(I-Narrow)`, `(I-Lit)`), a `?? d` fallback lands in range, and the one
-/// run-time arrival — the slot's own arithmetic stepping past the range (@C85's overflow
-/// edge) — answers the type's DEFAULT, which is in range too (`(E-Uncomp-NN)`).  So no value
+/// one: every store, call and literal into such a slot is refused unless provably in range
+/// (`@FR-I-Narrow`, `@FR-I-Lit`), a `?? d` fallback lands in range, and the one run-time
+/// arrival — the slot's own arithmetic stepping past the range (@C85's overflow edge) —
+/// answers the type's DEFAULT, which is in range too (`@FR-E-Uncomp-NN`).  So no value
 /// outside `[lo, hi]` can ever be held, whoever writes.
 ///
 /// Two specs are NOT facts and answer `None`: the two full-integer templates (the range
@@ -309,7 +309,7 @@ pub fn op_range<F: RangeFacts + ?Sized>(
         {
             match (name, args.len()) {
                 // The `*Nullable` twins are the same arithmetic with a silent null on a fault
-                // (`(E-Report)`): a result that provably fits has no fault to be silent about.
+                // (`@FR-E-Report`): a result that provably fits has no fault to be silent about.
                 ("OpAddInt" | "OpAddIntNullable", 2) => {
                     let (x, y) = (a(0)?, a(1)?);
                     fits(
@@ -858,7 +858,7 @@ pub fn range_vars(
         scan_sets(code, data, nn, &rv, &counters, &mut round);
         let mut changed = false;
         for (nr, r) in round {
-            // A parameter is never ranged by its assignments (`@FR-R-Range`, loft#2143): the
+            // A parameter is never ranged by its assignments (`@FR-R-Range`): the
             // caller's argument is one the body does not show.  Its stated seeds — the type
             // clause, a ranged variant's — were entered above and are not this fixpoint's.
             if let Some(r) = r
@@ -935,11 +935,10 @@ fn scan_sets<F: RangeFacts + ?Sized>(
 ///
 /// `root` is the whole function body and `v` the node being walked.  The seed is looked for
 /// in `root`, NOT in the loop: the parser emits `index = <start>` as the statement BEFORE the
-/// loop, so searching the loop found nothing and every counted loop went unranged — the
-/// clause read as implemented and was inert (loft#1558).  Searching the function is what
-/// makes it sound rather than merely wider: `v_seed` counts EVERY non-step `Set` to that
-/// counter anywhere in the function, so a counter written from a second place declines on
-/// `seeds != 1` instead of taking the first value it meets.
+/// loop, so searching the loop finds nothing and every counted loop would go unranged.
+/// Searching the function is what makes it sound rather than merely wider: `v_seed` counts
+/// EVERY non-step `Set` to that counter anywhere in the function, so a counter written from
+/// a second place declines on `seeds != 1` instead of taking the first value it meets.
 fn seed_counters(
     data: &Data,
     root: &Value,
