@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the C generator in loft: the non-sentinel proof (src/opt/non_sentinel.rs).
+// @I64 — the analyses every backend asks: is a value provably non-sentinel.
+// @PLN91 strand 12 — the C generator in loft: the non-sentinel proof (src/opt/non_sentinel.rs),
+// @PLN157 P3.
 // Is a value provably non-sentinel — no NaN as a float, no null as an integer — so that the
 // operator on it may be written plain?
 //
@@ -180,7 +182,8 @@ fn proven(b: ir::Bundle, p: Proof, vars: vector<boolean>, v: ir::Node) -> boolea
         k = int_of(args[1]) ?? return false;
         return k >= 1 && k < 64 && non_sentinel(b, p, vars, args[0]);
       }
-      // Under the release-pass probe `+`, `-`, `*` wrap, so the integer family closes.
+      // Under the release-pass probe `+`, `-`, `*` wrap, so the integer family closes.  Without
+      // it the proof does not close over them (@C120): an overflow mints the sentinel (@C85).
       if (name == "OpAddInt" || name == "OpMinInt" || name == "OpMulInt") && len(args) == 2 && p.probe {
         return non_sentinel(b, p, vars, args[0]) && non_sentinel(b, p, vars, args[1]);
       }
@@ -222,7 +225,8 @@ fn callee_returns_non_sentinel(b: ir::Bundle, p: Proof, d: integer) -> boolean {
   vars = non_sentinel_vars(b, p, d);
   code = def.code[0]!;
   last = tail(code);
-  // A `Loop` tail is no exit: the `return`s below are every exit.
+  // A `Loop` tail is no exit (`@FR-R-TailSelf`'s frame loop returns only from inside it): the
+  // `return`s below are every exit.
   every = match last {
     NdLoop { block: _ } => true,
     _ => non_sentinel(b, p, vars, last),
@@ -245,7 +249,9 @@ fn callee_returns_non_sentinel(b: ir::Bundle, p: Proof, d: integer) -> boolean {
 
 // `collect_escapes`: every variable something other than a `Set` could write — its address
 // taken, handed to a `&` parameter, given to a call through a function value, a tuple member's
-// destination, an `Iter` variable.
+// destination, an `Iter` variable.  Taking the address is the escape wherever the reference
+// goes (loft#1534): `OpCreateStack` and `OpVarRef`, the pair a record link is bound with
+// (@PLN87 L5).
 pub fn collect_escapes(b: ir::Bundle, code: ir::Node, escaped: vector<boolean>) {
   defs = b.data.definitions;
   walk(code, fn(n: ir::Node) {
@@ -414,7 +420,7 @@ fn index_writes(code: ir::Node, ix: integer) -> vector<integer> {
 // `proven_params`: the parameters, per function, that hold a non-sentinel value on entry — a
 // candidate parameter of a function never used as a function VALUE and called at least once,
 // where EVERY direct call in the program passes an argument proven non-sentinel.  A greatest
-// fixpoint: every candidate is assumed, each round drops a parameter one call site does not
+// fixpoint over the call graph's cycles (`@FR-Fact-Reach`): every candidate is assumed, each round drops a parameter one call site does not
 // prove under the round's assumption, until nothing drops.  `LOFT_NO_NN_PARAMS=1` proves none.
 // `proven_param_flags`: the program-wide proven parameters of `d` (empty: none).
 pub fn proven_param_flags(b: ir::Bundle, p: Proof, d: integer) -> vector<boolean> {
@@ -524,9 +530,9 @@ fn seed_range_counters(b: ir::Bundle, code: ir::Node, vars: vector<boolean>) {
   });
 }
 
-// `seed_iteration_indexes`: the `#index` of every `for e in v` loop whose own bound proves its
-// step cannot overflow, when every OTHER assignment to it in the function is a literal and its
-// address is never taken.
+// `seed_iteration_indexes` (`@FR-R-Counter`'s iteration clause): the `#index` of every
+// `for e in v` loop whose own bound proves its step cannot overflow, when every OTHER
+// assignment to it in the function is a literal and its address is never taken.
 fn seed_iteration_indexes(b: ir::Bundle, code: ir::Node, escaped: vector<boolean>, vars: vector<boolean>) {
   defs = b.data.definitions;
   bounded: vector<integer> = [];
@@ -613,6 +619,8 @@ pub fn non_sentinel_vars_seeded(b: ir::Bundle, p: Proof, d: integer, extra: vect
     changed = false;
     for r in round {
       v = r#index;
+      // A parameter is never proven by its assignments (`@FR-R-Range`, @C80): the caller's
+      // argument is one the body does not show.
       if r == 1 && !escaped[v]! && !def.variables.variables[v]!.argument && !vars[v]! {
         vars[v] = true;
         changed = true;
@@ -628,9 +636,10 @@ pub fn non_sentinel_vars_seeded(b: ir::Bundle, p: Proof, d: integer, extra: vect
   vars
 }
 
-// `greatest_integer_locals`: under the release-pass probe, the integer locals proven as a
-// GREATEST fixpoint — every integer local that is no parameter and does not escape is
-// assumed, and each round drops one with an assignment the proof does not accept.
+// `greatest_integer_locals` (`@FR-R-Counter`'s probe clause): under the release-pass probe,
+// the integer locals proven as a GREATEST fixpoint — every integer local that is no parameter
+// and does not escape is assumed, and each round drops one with an assignment the proof does
+// not accept.
 fn greatest_integer_locals(b: ir::Bundle, p: Proof, d: integer, escaped: vector<boolean>, vars: vector<boolean>) {
   def = b.data.definitions[d]!;
   code = def.code[0]!;
