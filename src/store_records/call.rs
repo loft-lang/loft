@@ -1440,13 +1440,39 @@ impl Run<'_> {
         // …and its stored references: the copy points where the source did (`out.s = s`,
         // `@FR-H-RefHome`'s copy route).
         if d == ops.copy_record
-            && let (Some(src), Some(dst)) = (
-                Self::first_var(args, 0),
-                Self::root_var(args.get(1), ops.get_field),
-            )
-            && let Some(p) = s.points.get(&src).cloned()
+            && let (Some(src), Some(dst)) =
+                (Self::first_var(args, 0), self.holder_root(args.get(1)))
         {
-            s.points.entry(dst).or_default().extend(p);
+            Self::carry_points(&mut s, src, dst);
+        }
+        // …and a whole collection's: the copied elements point where the source's did
+        // (`out.items = v`, `out.items += v`, a keyed `out.m = m`; loft#2907).
+        let coll = match def.name() {
+            "OpAppendVector" | "OpReplaceVector" => Some((1, 0)),
+            "OpReplaceKeyed" => Some((0, 1)),
+            _ => None,
+        };
+        if let Some((from, to)) = coll
+            && let (Some(src), Some(dst)) = (
+                self.holder_root(args.get(from)),
+                self.holder_root(args.get(to)),
+            )
+            && src != dst
+        {
+            Self::carry_points(&mut s, src, dst);
+        }
+        // …and a callee's copy between two of its arguments (`fn put(o: Bag, v: vector<H>) {
+        // o.items = v }`), from the callee's own records (`Run::carries`).
+        if let Some(pairs) = self.carries.get(&d) {
+            for &(from, to) in pairs {
+                if let (Some(src), Some(dst)) = (
+                    self.holder_root(args.get(from as usize)),
+                    self.holder_root(args.get(to as usize)),
+                ) && src != dst
+                {
+                    Self::carry_points(&mut s, src, dst);
+                }
+            }
         }
         // A null written into a capture slot (`OpSetDbRef(w, off, OpNullRefSentinel())`, a
         // stand-down letting a record give up its capture): the slot holds null from here.

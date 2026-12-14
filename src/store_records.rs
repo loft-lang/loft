@@ -162,6 +162,10 @@ struct State {
     /// Per holder: the stores a reference written into its fields names but does not own
     /// (`@FR-H-RefHome`).  The holder handed to a call reads them.
     points: BTreeMap<u16, Pts>,
+    /// Per holder: the parameters whose references were copied into it (`o.items = v`, `v` a
+    /// parameter), each parameter starting with itself — the callee half of `points`, which a
+    /// caller reads as [`Run::carries`] (`@FR-H-RefHome`, loft#2907).
+    carried: BTreeMap<u16, BTreeSet<u16>>,
     /// Variables known to name a record on this path whatever their store: bound from
     /// `OpChildRec` (a field's present child, or a fresh one), until rebound.
     nonnull: BTreeSet<u16>,
@@ -765,7 +769,12 @@ fn join_state(a: &State, b: &State) -> State {
     for (w, p) in &b.points {
         points.entry(*w).or_default().extend(p.iter().copied());
     }
+    let mut carried = a.carried.clone();
+    for (w, p) in &b.carried {
+        carried.entry(*w).or_default().extend(p.iter().copied());
+    }
     State {
+        carried,
         vars,
         stores,
         slots,
@@ -1035,6 +1044,10 @@ fn buf_arg_summary() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_BUF_ARG").is_some())
 }
 
+/// `@FR-H-RefHome` — per function, the `(from, to)` argument positions it copies references
+/// between (`Run::carries_out`).
+type Carries = BTreeMap<u32, BTreeSet<(u16, u16)>>;
+
 /// One record per creation site.
 #[derive(Clone, Default)]
 struct SiteRec {
@@ -1157,6 +1170,11 @@ struct Run<'a> {
     /// function made (a closure's capture in a returned payload): the caller's cascade of the
     /// answer is what releases it (`Run::held_by_answer`).
     holds: &'a BTreeSet<u32>,
+    /// `@FR-H-RefHome` — per callee, the `(from, to)` argument positions whose references it
+    /// copies from one argument into another (`Run::carries_out`, loft#2907).
+    carries: &'a Carries,
+    /// This function's own `(from, to)` pairs, gathered at its exits.
+    carries_out: BTreeSet<(u16, u16)>,
     d_nr: u32,
     /// `@PLN239` P1c — the closure records of a Confined or OneHolder build: no other name
     /// takes one over, so a null one holds nothing in its slots (`decide.rs`).
@@ -1279,6 +1297,14 @@ struct Run<'a> {
     /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
     /// work-ref): each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
+    /// `@FR-H-RefHome` — the element temporaries (`_elm_1 = OpNewRecord(v, …)`) and the
+    /// variable each is an element of: a reference written into an element is held by its
+    /// collection, which a copy hands on (`Run::holder_root`).  Only a temporary bound to one
+    /// collection, from the IR's own binds.
+    elem_hosts: BTreeMap<u16, u16>,
+    /// `@FR-H-RefHome` — the findings of a reference leaving the frame (`leaving_points`).
+    /// The heap graphs follow no stored reference, so they veto none of them.
+    points_found: BTreeSet<Finding>,
     /// The `par` loops being read, innermost last: the iterated vector and the worker, from
     /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
     par_sources: Vec<(Val, u32)>,
@@ -1356,6 +1382,7 @@ impl Run<'_> {
         self.factory_shared.contains(&f.site)
             || self.copy_shared.contains(&f.site)
             || self.stop_found.contains(f)
+            || self.points_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -1535,6 +1562,7 @@ impl Run<'_> {
             m.retain(|_, x| *x != v);
         }
         st.points.remove(&v);
+        st.carried.remove(&v);
         let single = val.pts.len() == 1;
         for k in Self::stores_of(&val.pts) {
             self.sites[k.site as usize].holders.insert(v);
@@ -1691,6 +1719,7 @@ fn run_fn<'a>(
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
     holds: &'a BTreeSet<u32>,
+    carries: &'a Carries,
     d_nr: u32,
 ) -> Run<'a> {
     let def = data.def(d_nr);
@@ -1698,6 +1727,7 @@ fn run_fn<'a>(
     let mut st = State::start(def);
     for &p in &params {
         st.vars.insert(p, [Pt::Param(p)].into());
+        st.carried.insert(p, [p].into());
     }
     st.records = (0..def.variables.count())
         .filter(|&v| def.variables.label(v).starts_with("___clos_"))
@@ -1718,6 +1748,8 @@ fn run_fn<'a>(
         ops,
         summaries,
         holds,
+        carries,
+        carries_out: BTreeSet::new(),
         d_nr,
         plain_records,
         site_of: BTreeMap::new(),
@@ -1760,6 +1792,8 @@ fn run_fn<'a>(
         fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
         freed_temps: BTreeSet::new(),
+        elem_hosts: BTreeMap::new(),
+        points_found: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
         pairs: BTreeSet::new(),
@@ -1767,6 +1801,7 @@ fn run_fn<'a>(
     };
     let body = def.code.clone();
     run.pairs = run.pair_places(&body);
+    run.elem_hosts = run.element_hosts(&body);
     // loft#2831 — the fn-ref locals handed to a factory's captured parameter, then the calls
     // bound to one of them.
     let mut handed: BTreeSet<u16> = BTreeSet::new();
@@ -2067,6 +2102,7 @@ fn analyse_all(
     ops: &Ops,
     sum: &mut BTreeMap<u32, Summary>,
     holds: &mut BTreeSet<u32>,
+    carries: &mut Carries,
 ) -> BTreeMap<u32, (Vec<String>, bool, ShapeOut)> {
     let fns: Vec<u32> = (0..data.definitions())
         .filter(|&d| is_analysed(data, d))
@@ -2087,8 +2123,8 @@ fn analyse_all(
                 if profile && std::env::var_os("LOFT_STORE_PROFILE_EACH").is_some() {
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
-                let (answer, imprecise, lines, shape) = {
-                    let run = run_fn(data, ops, sum, holds, d);
+                let (answer, imprecise, lines, shape, carried) = {
+                    let run = run_fn(data, ops, sum, holds, carries, d);
                     let mut shape = shape_out(&run);
                     let mut lines: Vec<String> = Vec::new();
                     let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
@@ -2126,7 +2162,7 @@ fn analyse_all(
                             lines.push(text);
                         }
                     }
-                    (run.answer, run.imprecise, lines, shape)
+                    (run.answer, run.imprecise, lines, shape, run.carries_out)
                 };
                 runs += 1;
                 if profile {
@@ -2141,6 +2177,11 @@ fn analyse_all(
                     slow.push((us, d));
                 }
                 changed |= settle(sum, holds, d, answer, imprecise);
+                // A callee's carries only grow: the pairs any run found.
+                let entry = carries.entry(d).or_default();
+                for c in carried {
+                    changed |= entry.insert(c);
+                }
                 found.insert(d, (lines, imprecise, shape));
             }
             if !changed {
@@ -2172,7 +2213,8 @@ pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
     let mut holds = BTreeSet::new();
-    let found = analyse_all(data, &ops, &mut sum, &mut holds);
+    let mut carries = Carries::new();
+    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut carries);
     let mut out = Vec::new();
     for (d, (lines, imprecise, shape)) in &found {
         if !imprecise {
@@ -2202,7 +2244,13 @@ pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
     let found = {
         let ops = Ops::new(data);
         let mut sum = BTreeMap::new();
-        analyse_all(data, &ops, &mut sum, &mut BTreeSet::new())
+        analyse_all(
+            data,
+            &ops,
+            &mut sum,
+            &mut BTreeSet::new(),
+            &mut Carries::new(),
+        )
     };
     shapes::set_facts(false);
     found
@@ -2270,7 +2318,8 @@ pub fn observe(data: &Data) {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
     let mut holds = BTreeSet::new();
-    let found = analyse_all(data, &ops, &mut sum, &mut holds);
+    let mut carries = Carries::new();
+    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut carries);
     let mut reds = 0usize;
     let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed, mut vetoed) =
         (0usize, 0, 0, 0, 0);
@@ -2283,7 +2332,7 @@ pub fn observe(data: &Data) {
             continue;
         }
         if shown {
-            let run = run_fn(data, &ops, &sum, &holds, d);
+            let run = run_fn(data, &ops, &sum, &holds, &carries, d);
             print_records(&run, &name, sum[&d]);
         }
         if check && let Some((lines, false, _)) = found.get(&d) {
@@ -2518,10 +2567,16 @@ mod tests {
         p.data.definitions[d as usize].code = code;
         let ops = Ops::new(&p.data);
         let mut sum = BTreeMap::new();
-        analyse_all(&p.data, &ops, &mut sum, &mut BTreeSet::new())
-            .remove(&d)
-            .map(|(lines, _, _)| lines)
-            .unwrap_or_default()
+        analyse_all(
+            &p.data,
+            &ops,
+            &mut sum,
+            &mut BTreeSet::new(),
+            &mut Carries::new(),
+        )
+        .remove(&d)
+        .map(|(lines, _, _)| lines)
+        .unwrap_or_default()
     }
 
     fn call(data: &Data, op: &str, args: Vec<Value>) -> Value {

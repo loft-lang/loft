@@ -303,6 +303,34 @@ impl Run<'_> {
                 if child_rec {
                     st.nonnull.insert(*x);
                 }
+                // `@FR-H-RefHome` — `k = h`, or `k = id(h)` with a callee answering its argument,
+                // holds the references `h` does (loft#2907).
+                let carried_from: Vec<u16> = match val.unspan() {
+                    Value::Var(src) => vec![*src],
+                    // An answer that is the argument's store on some paths — the buffer a
+                    // callee fills (`fn cp(h: H) -> H { k = h; k }`) among them — holds what
+                    // the call copied into that argument.
+                    Value::Call(c, a) => match self.summaries.get(c) {
+                        Some(Summary::Arg(i) | Summary::Buf(i) | Summary::Join(i)) => {
+                            self.holder_root(a.get(*i as usize)).into_iter().collect()
+                        }
+                        Some(Summary::BufArg(i, j)) => [i, j]
+                            .into_iter()
+                            .filter_map(|i| self.holder_root(a.get(*i as usize)))
+                            .collect(),
+                        Some(Summary::Args(m)) => (0..32u16)
+                            .filter(|i| m & (1 << i) != 0)
+                            .filter_map(|i| self.holder_root(a.get(i as usize)))
+                            .collect(),
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                };
+                for src in carried_from {
+                    if src != *x {
+                        Self::carry_points(&mut st, src, *x);
+                    }
+                }
                 st.placed.retain(|(r, _)| r != x);
                 if let Value::Call(op, a) = val.unspan()
                     && (*op == self.ops.place
@@ -2414,13 +2442,63 @@ impl Run<'_> {
         }
     }
 
+    /// `@FR-H-RefHome` — a copy of holder `src` into `dst` (a record, a collection, or a
+    /// callee's copy between two arguments): `dst` points where `src` did, and carries the
+    /// parameters' references `src` carried.
+    pub(super) fn carry_points(s: &mut State, src: u16, dst: u16) {
+        if let Some(p) = s.points.get(&src).cloned() {
+            s.points.entry(dst).or_default().extend(p);
+        }
+        if let Some(c) = s.carried.get(&src).cloned() {
+            s.carried.entry(dst).or_default().extend(c);
+        }
+    }
+
+    /// `@FR-H-RefHome` — each element temporary bound in `body` (`_elm_1 = OpNewRecord(v, …)`)
+    /// and the variable its collection is rooted at.  A temporary bound to elements of two
+    /// different collections names neither: no entry, so its references stay its own, as
+    /// before.  `LOFT_RECORDS_NO_ELEMENT_HOST=1` maps none.
+    pub(super) fn element_hosts(&self, body: &Value) -> BTreeMap<u16, u16> {
+        let mut hosts: BTreeMap<u16, Option<u16>> = BTreeMap::new();
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ELEMENT_HOST").is_some()) {
+            return BTreeMap::new();
+        }
+        body.walk(&mut |n| {
+            if let Value::Set(x, val) = n
+                && let Value::Call(op, args) = val.unspan()
+                && self.data.def(*op).name() == "OpNewRecord"
+            {
+                let host = self.holder_root(args.first());
+                let e = hosts.entry(*x).or_insert(host);
+                if *e != host {
+                    *e = None;
+                }
+            }
+        });
+        hosts
+            .into_iter()
+            .filter_map(|(x, h)| h.filter(|&h| h != x).map(|h| (x, h)))
+            .collect()
+    }
+
     /// The variable a stored reference's HOLDER is rooted at, through field reads and element
     /// reads (`b.hs[i].r = …`): an element of a parameter's collection is the caller's record
     /// as the parameter is, and keeps the reference past this frame (`@FR-H-RefHome`).
     /// `LOFT_RECORDS_NO_ELEMENT_HOLDER=1` follows field reads only.
     pub(super) fn holder_root(&self, place: Option<&Value>) -> Option<u16> {
         match place?.unspan() {
-            Value::Var(x) => Some(*x),
+            // An element temporary's references are held by its collection (`elem_hosts`).
+            Value::Var(x) => {
+                let mut h = *x;
+                let mut steps = 0;
+                while let Some(&c) = self.elem_hosts.get(&h)
+                    && steps < 8
+                {
+                    h = c;
+                    steps += 1;
+                }
+                Some(h)
+            }
             Value::Call(op, args) if *op == self.ops.get_field => self.holder_root(args.first()),
             Value::Call(op, args)
                 if matches!(

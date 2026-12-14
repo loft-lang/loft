@@ -9846,6 +9846,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 continue;
             };
             out.extend(copy_ops);
+            // The copy reads `c` here, as `b = a` does: once the flag is cleared below, the
+            // never-read lint counts this read in place of the capture.
+            self.var_usages(c, true);
             let mut args = args.clone();
             args[2] = Value::Var(o);
             out.push(Value::Call(*d, args));

@@ -544,7 +544,12 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
             walk_copy(e, w, inner, ir::NdVar { n: sv });
           }
         },
-        _ => {}
+        // `k = id(h)` with a callee answering its argument: `k` carries what `h` does.
+        _ => {
+          if len(answered_args(e, inner)) > 0 {
+            walk_copy(e, w, inner, ir::NdVar { n: sv });
+          }
+        }
       }
       return;
     },
@@ -564,8 +569,13 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
         walk_write(e, w, args[0]!, args[1]!, args[2]!, site);
       } else if nm == "OpCopyRecord" && len(args) == 3 {
         walk_copy(e, w, args[0]!, args[1]!);
+      } else if (nm == "OpAppendVector" || nm == "OpReplaceVector") && len(args) == 3 {
+        // A whole collection copied into another carries the references its elements hold.
+        walk_copy(e, w, args[1]!, args[0]!);
+      } else if nm == "OpReplaceKeyed" && len(args) == 3 {
+        walk_copy(e, w, args[0]!, args[1]!);
       } else if !starts_with(nm, "Op") {
-        walk_call(e, w, def_nr, args);
+        // The return buffer's value begins at the call, before what the call writes into it.
         f = el::def(e, w.d_nr).variables;
         for a in args {
           match el_ir::unspan(a) {
@@ -577,6 +587,7 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
             _ => {}
           }
         }
+        walk_call(e, w, def_nr, args);
       }
       return;
     },
@@ -619,8 +630,15 @@ fn holder_block_life(w: RefWalk, f: ir::Function, h: integer) -> vector<integer>
   }
   best: vector<integer>? = null;
   for v in vars {
-    if w.has_first[v]! {
-      fp = w.first_set[v]!;
+    // A return buffer holds until the next call refills it (`Walk::holder_life`).
+    fp0: vector<integer>? = null;
+    if starts_with(own::var_label(f, v), "__ref") {
+      fp0 = home_life(w, f, v);
+    } else if w.has_first[v]! {
+      fp0 = w.first_set[v]!;
+    }
+    if fp0 != null {
+      fp = fp0!;
       if best == null || len(fp) < len(best!) {
         best = fp;
       }
@@ -973,7 +991,39 @@ fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: 
   walk_carry(e, w, h, caller, p, [hd]);
 }
 
+// The arguments a user call answers: those its callee's result borrows (`fn id(h: H) -> H { h }`).
+// Any other value answers none: a fresh result carries what its callee's return buffer took.
+fn answered_args(e: el::El, n: ir::Node) -> vector<ir::Node> {
+  res: vector<ir::Node> = [];
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      cd = el::def(e, def_nr);
+      if starts_with(cd.name, "Op") {
+        return res;
+      }
+      for dep in el_types::deps(cd.returned[0] ?? ir::TyVoid) {
+        // The dep is the callee's variable; the call lists its arguments.
+        for ca in args {
+          if param_var(e, def_nr, ca#index) == dep {
+            res += [ca];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  res
+}
+
 fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
+  // A call answering its argument (`id(h)`) copies what that argument carries.
+  answered = answered_args(e, src);
+  if len(answered) > 0 {
+    for a in answered {
+      walk_copy(e, w, a, dst);
+    }
+    return;
+  }
   f = el::def(e, w.d_nr).variables;
   s = walk_root(e, src);
   d = walk_root(e, dst);
@@ -981,11 +1031,13 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
     return;
   }
   hs = holds_of(w, f, s);
-  ch_s: vector<integer> = [];
-  if len(hs) == 0 || ref_chain(f, s, ch_s) < 0 {
+  if len(hs) == 0 {
     return;
   }
-  whole = el_ir::unspan(src) is NdVar;
+  // A parameter's references are the caller's to judge: a copy of them into another parameter
+  // is the callee summary's (`carries_into`); one into a local is remembered for its copies.
+  // A collection's elements land at no fixed place of the copy.
+  whole = (el_ir::unspan(src) is NdVar) && place_record_kt(e, f, src) >= 0;
   dst_fp = fixed_place(e, f, dst);
   adj: vector<RefHold> = [];
   for h0 in hs {
@@ -1034,7 +1086,30 @@ fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
   if !caller && lp == null {
     return;
   }
-  for a in args[0..len(args) - 1] {
+  last = len(args) - 1;
+  for a in args[0..last] {
+    // The callee copies what the argument carries into its return (`fn cp(h: H) -> H { k =
+    // h; k }`): the buffer holds the argument's holds, as a copy here would.
+    if carries_into(e, callee, a#index, last, 0) {
+      src = value_home(e, f, a);
+      if src >= 0 && src != buf {
+        cs: vector<RefHold> = [];
+        for h0 in holds_of(w, f, src) {
+          hm = h0;
+          hm.at_var = -1;
+          hm.at_off = 0;
+          cs += [hm];
+        }
+        if len(cs) > 0 {
+          w.cur_site = -1;
+          w.cur_lit = false;
+          walk_carry(e, w, buf, caller, lp ?? [], cs);
+          if w.refused {
+            return;
+          }
+        }
+      }
+    }
     if links_param(e, callee, a#index, 0) {
       home = value_home(e, f, a);
       if home >= 0 {
@@ -1166,6 +1241,32 @@ fn walk_call_holders(e: el::El, w: RefWalk, callee: integer, args: vector<ir::No
     }
     for ma in args {
       j = ma#index;
+      if j != i && carries_into(e, callee, j, i, 0) {
+        // The callee copies what argument `j` carries into argument `i`: the holds here.
+        src = value_home(e, f, ma);
+        if src >= 0 && src != h {
+          ch_c: vector<integer> = [];
+          c_caller = ref_chain(f, h, ch_c) < 0;
+          c_lp = holder_block_life(w, f, h);
+          if c_caller || c_lp != null {
+            cs: vector<RefHold> = [];
+            for h0 in holds_of(w, f, src) {
+              hm = h0;
+              hm.at_var = -1;
+              hm.at_off = 0;
+              cs += [hm];
+            }
+            if len(cs) > 0 {
+              w.cur_site = -1;
+              w.cur_lit = false;
+              walk_carry(e, w, h, c_caller, c_lp ?? [], cs);
+              if w.refused {
+                return;
+              }
+            }
+          }
+        }
+      }
       if j == i || !links_into(e, callee, j, i, 0) {
         continue;
       }
@@ -1247,6 +1348,90 @@ fn stores_into(e: el::El, n: ir::Node, hv: integer, rv: integer, depth: integer)
   }
   for c in el_ir::children(n) {
     if stores_into(e, c, hv, rv, depth) {
+      return true;
+    }
+  }
+  false
+}
+
+// The callee summary (`ParamPair { carried: true }`): does function `f` copy what its argument
+// `src` carries — the record, or a collection's elements — into its argument `dst`, itself (a
+// copy op, from the parameter or from a local bound to it) or through a callee it hands both to?
+fn carries_into(e: el::El, f: integer, src: integer, dst: integer, depth: integer) -> boolean {
+  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 {
+    return false;
+  }
+  sv = param_var(e, f, src);
+  dv = param_var(e, f, dst);
+  if sv < 0 || dv < 0 {
+    return false;
+  }
+  from: vector<integer> = [sv];
+  copy_aliases(e, el::def(e, f).code[0]!, from);
+  copies_into(e, el::def(e, f).code[0]!, from, dv, depth)
+}
+
+// The locals bound to one of `from` as a whole (`k = h`, `k = id(h)`): a copy of one copies
+// what `h` carries.
+fn copy_aliases(e: el::El, n: ir::Node, from: vector<integer>) {
+  match el_ir::unspan(n) {
+    NdSet { var: k, inner } => {
+      whole = match el_ir::unspan(inner) {
+        NdVar { n: r } => from.contains(r),
+        _ => len(answered_args(e, inner)) > 0 && copy_src_in(e, inner, from)
+      };
+      if whole && !from.contains(k) {
+        from += [k];
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    copy_aliases(e, c, from);
+  }
+}
+
+// Is `n` one of `from` as a whole, or a call answering one of them?
+fn copy_src_in(e: el::El, n: ir::Node, from: vector<integer>) -> boolean {
+  ans = answered_args(e, n);
+  if len(ans) > 0 {
+    for a in ans {
+      if copy_src_in(e, a, from) {
+        return true;
+      }
+    }
+    return false;
+  }
+  from.contains(walk_root(e, n))
+}
+
+fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if len(args) == 3 {
+        if (nm == "OpCopyRecord" || nm == "OpReplaceKeyed") && copy_src_in(e, args[0]!, from) && walk_root(e, args[1]!) == dv {
+          return true;
+        }
+        if (nm == "OpAppendVector" || nm == "OpReplaceVector") && copy_src_in(e, args[1]!, from) && walk_root(e, args[0]!) == dv {
+          return true;
+        }
+      }
+      if el::def(e, def_nr).def_type == el::DT_FUNCTION {
+        for a in args {
+          for b in args {
+            if a#index != b#index && walk_root(e, a) == dv && from.contains(walk_root(e, b))
+              && carries_into(e, def_nr, b#index, a#index, depth + 1) {
+              return true;
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if copies_into(e, c, from, dv, depth) {
       return true;
     }
   }
