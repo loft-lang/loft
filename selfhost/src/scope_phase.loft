@@ -65,6 +65,8 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     scan_depth: 0,
     lift_counter: 0,
     lift_vars: [],
+    pre_lift_bound: [],
+    pre_lift_tmp: [],
     ncc_lifts: [],
     ncc_home: [],
     ncc_bound: [],

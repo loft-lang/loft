@@ -344,6 +344,126 @@ impl Scopes<'_> {
     ///
     /// Only a tail naming a local the block ITSELF bound qualifies, never an arbitrary
     /// variable: the value has to be one computed here for a per-path binding to mean anything.
+    /// Does the bind of `v` to `value` give its arms temps of their own
+    /// ([`Self::lift_join_arm_tails`])?  Read with `first_set` as the bind leaves it.
+    pub(super) fn lifts_arm_tails(
+        &mut self,
+        value: &Value,
+        v: u16,
+        function: &Function,
+        data: &Data,
+    ) -> bool {
+        // A RECORD only: a collection tail is lifted through `OpReplaceVector`, which reads an
+        // absent vector as empty (`[for z in v { z }]` over a `vector<integer>?` element).
+        let local_tail = if let Value::Block(bl) = value.unspan()
+            && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(_)))
+        {
+            bl.result.base().heap_def_nr().is_some()
+        } else {
+            false
+        };
+        // A write PLACE is the record the write lands in (`@FR-E-Asgn-Compound`, step 5: the
+        // write goes through the SAME temp): its arms are never lifted into copies.  Lifted, the
+        // `!` unwrap's whole-local arm (`u!.key -= 1` binds `__place_N = { test; u }`) was
+        // copied, and the write landed in the copy.
+        !function.is_place_temp(v)
+            && (Self::is_value_branch(value) || local_tail)
+            && self.arm_tails_need_binding(value, v, data, function)
+    }
+
+    /// `@FR-O-Complete`, `@FR-H-Free` — the arm lifts of each rebind in loop `lp` of a binding
+    /// live on entry, made BEFORE the body is scanned.  Such a lift is homed where the binding
+    /// lives, outside the loop, so it holds the last pass's store at every exit of the next
+    /// pass; the scan places each exit's frees as it reaches it, so a lift made at its bind is
+    /// missing from every exit ahead of that bind, and an early `return` there leaked the
+    /// store the lift held.  Made here, the lift is in every exit's sweep (null before its
+    /// first bind), and [`Self::lift_arm_tails_into`] takes it ([`Self::take_pre_lift`]).
+    /// `LOFT_NO_LOOP_PRE_LIFT=1` makes each lift at its bind.
+    pub(super) fn pre_make_loop_arm_lifts(
+        &mut self,
+        lp: &crate::data::Block,
+        function: &mut Function,
+        data: &Data,
+    ) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_LOOP_PRE_LIFT").is_some()) {
+            return;
+        }
+        for op in &lp.operators {
+            self.walk_pre_lift(op, function, data);
+        }
+    }
+
+    fn walk_pre_lift(&mut self, node: &Value, function: &mut Function, data: &Data) {
+        if let Value::Set(ov, rhs) = node.unspan() {
+            let v = *self.var_mapping.get(ov).unwrap_or(ov);
+            if let Some(&home) = self.var_scope.get(&v)
+                && (home == self.scope || self.stack.contains(&home))
+            {
+                let saved = std::mem::replace(&mut self.first_set, u16::MAX);
+                let mut tps = Vec::new();
+                if self.lifts_arm_tails(rhs, v, function, data) {
+                    self.arm_bind_types(rhs, v, function, data, &mut tps);
+                }
+                self.first_set = saved;
+                for tp in tps {
+                    let t = self.alloc_lift_var(function, &tp);
+                    self.var_scope.insert(t, home);
+                    self.lift_decl_depth.insert(t, self.loop_depth_at(home));
+                    self.pre_lifts.entry(v).or_default().push_back(t);
+                }
+            }
+        }
+        node.for_each_child(&mut |child| self.walk_pre_lift(child, function, data));
+    }
+
+    /// The types of the temps [`Self::lift_arm_tails_into`] binds the arms of `node` to, in its
+    /// order: the arms [`Self::arm_bind`] answers `Bind` for.
+    fn arm_bind_types(
+        &mut self,
+        node: &Value,
+        bound: u16,
+        function: &Function,
+        data: &Data,
+        out: &mut Vec<Type>,
+    ) {
+        match node {
+            Value::Span(b) => self.arm_bind_types(&b.1, bound, function, data, out),
+            Value::If(_, t, f) => {
+                self.arm_bind_types(t, bound, function, data, out);
+                self.arm_bind_types(f, bound, function, data, out);
+            }
+            Value::Block(bl) if !matches!(bl.result, Type::Void | Type::Null) => {
+                if let Some(last) = bl.operators.last() {
+                    self.arm_bind_types(last, bound, function, data, out);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    self.arm_bind_types(last, bound, function, data, out);
+                }
+            }
+            Value::CallRef(_, _) | Value::Call(_, _) | Value::Var(_) => {
+                if let Some(ArmBind::Bind(tp)) =
+                    self.arm_bind(node, bound, data, function, &mut false)
+                {
+                    out.push(tp);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The temp the loop's pre-pass made for the next arm of `bound` that binds one of type
+    /// `tp` ([`Self::pre_make_loop_arm_lifts`]); `None` where it made none.
+    fn take_pre_lift(&mut self, bound: u16, tp: &Type, function: &Function) -> Option<u16> {
+        let queue = self.pre_lifts.get_mut(&bound)?;
+        if queue.front().is_some_and(|&t| function.tp(t) == tp) {
+            queue.pop_front()
+        } else {
+            None
+        }
+    }
+
     pub(super) fn is_value_branch(node: &Value) -> bool {
         match node.unspan() {
             Value::If(_, _, _) => true,
@@ -756,7 +876,12 @@ impl Scopes<'_> {
                 }
                 match self.arm_bind(node, bound, data, function, materialised) {
                     Some(ArmBind::Bind(tp)) => {
-                        let tmp = self.new_lift_var(function, &tp);
+                        let tmp = if let Some(t) = self.take_pre_lift(bound, &tp, function) {
+                            self.attach_pending_join_witness(t);
+                            t
+                        } else {
+                            self.new_lift_var(function, &tp)
+                        };
                         self.var_scope.insert(tmp, home);
                         self.lift_decl_depth.insert(tmp, self.loop_depth_at(home));
                         let tail = std::mem::replace(node, Value::Null);

@@ -1833,24 +1833,9 @@ impl Scopes<'_> {
         // arm would, and `(B-Copy)` copies it the same way: without it the block spelling
         // aliased what the bare `t = s` copies (loft#1752).
         let rewritten_arms;
-        // A RECORD only: a collection tail is lifted through `OpReplaceVector`, which reads an
-        // absent vector as empty (`[for z in v { z }]` over a `vector<integer>?` element).
-        let local_tail = if let Value::Block(bl) = value.unspan()
-            && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(_)))
-        {
-            bl.result.base().heap_def_nr().is_some()
-        } else {
-            false
-        };
         // The arm bind reads whether this is the binding's first assignment (`first_set`).
         self.first_set = if was_in_scope { u16::MAX } else { v };
-        // A write PLACE is the record the write lands in (`@FR-E-Asgn-Compound`, step 5: the
-        // write goes through the SAME temp): its arms are never lifted into copies.  Lifted, the
-        // `!` unwrap's whole-local arm (`u!.key -= 1` binds `__place_N = { test; u }`) was
-        // copied, and the write landed in the copy.
-        let lift = !function.is_place_temp(v)
-            && (Self::is_value_branch(value) || local_tail)
-            && self.arm_tails_need_binding(value, v, data, function);
+        let lift = self.lifts_arm_tails(value, v, function, data);
         let value: &Value = if lift {
             let mut rw = value.clone();
             // The temps live where the BINDING lives: a binding declared outside a loop and

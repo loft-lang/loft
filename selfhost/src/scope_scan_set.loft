@@ -646,19 +646,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     },
     _ => {}
   }
-  // A value BLOCK that ends in a local record hands the binding that local as an arm would.
-  local_tail = match unspanned {
-    NdBlock { block } => {
-      k = len(block[0].operators);
-      k > 0 && scope_fn::unspan(block[0].operators[k - 1]!) is NdVar && own::heap_def_nr(block[0].result[0] ?? ir::TyVoid) != null
-    },
-    _ => false
-  };
   s.first_set = if was_in_scope { scope_fn::NONE } else { v };
   // `@FR-O-Complete` — each path of a value branch gets a binding of its own, the temps living
   // where the BINDING lives.
-  // (A write place is the record the write lands in, `@FR-E-Asgn-Compound`: never lifted.)
-  if !scope_fn::is_place_temp(f, v) && (scope_args::is_value_branch(value) || local_tail) && scope_args::arm_tails_need_binding(s, b, value, v, f) {
+  if scope_args::lifts_arm_tails(s, b, value, v, f) {
     home = scope_scan::get(s.var_scope, v);
     if home < 0 {
       home = s.scope;

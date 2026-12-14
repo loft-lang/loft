@@ -565,6 +565,119 @@ fn mentions_var_outside(n: ir::Node, v: integer, lifted: vector<integer>) -> boo
   false
 }
 
+// port: arm_lift.rs fn lifts_arm_tails — does the bind of `v` to `value` give its arms temps of
+// their own?  Read with `first_set` as the bind leaves it.
+pub fn lifts_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integer, f: ir::Function) -> boolean {
+  // A value BLOCK that ends in a local record hands the binding that local as an arm would.
+  local_tail = match scope_fn::unspan(value) {
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      k > 0 && scope_fn::unspan(block[0].operators[k - 1]!) is NdVar && own::heap_def_nr(block[0].result[0] ?? ir::TyVoid) != null
+    },
+    _ => false
+  };
+  // (A write place is the record the write lands in, `@FR-E-Asgn-Compound`: never lifted.)
+  !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail) && arm_tails_need_binding(s, b, value, v, f)
+}
+
+// port: arm_lift.rs fn pre_make_loop_arm_lifts — `@FR-O-Complete`, `@FR-H-Free`: the arm lifts
+// of each rebind in loop `lp` of a binding live on entry, made before the body is scanned, so
+// every exit the scan places frees them (an early `return` ahead of the bind leaked the store
+// the last pass left in the lift).  `LOFT_NO_LOOP_PRE_LIFT=1` makes each lift at its bind.
+pub fn pre_make_loop_arm_lifts(s: scope_scan::Scopes, b: ir::Bundle, lp: ir::Block, f: ir::Function) {
+  if env_variable("LOFT_NO_LOOP_PRE_LIFT") != null {
+    return;
+  }
+  for op in lp.operators {
+    walk_pre_lift(s, b, op, f);
+  }
+}
+
+fn walk_pre_lift(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node, f: ir::Function) {
+  match scope_fn::unspan(node) {
+    NdSet { var: ov, inner: rhs } => {
+      v = scope_scan::mapped(s, ov);
+      home = scope_scan::get(s.var_scope, v);
+      if home >= 0 && (home == s.scope || s.stack.contains(home)) {
+        saved = s.first_set;
+        s.first_set = scope_fn::NONE;
+        tps: vector<ir::TypeT> = [];
+        if lifts_arm_tails(s, b, rhs, v, f) {
+          arm_bind_types(s, b, rhs, v, f, tps);
+        }
+        s.first_set = saved;
+        for tp in tps {
+          t = scope_scan::alloc_lift_var(s, f, tp);
+          scope_scan::set_scope_of(s, t, home);
+          scope_scan::put(s.lift_decl_depth, t, loop_depth_at(s, home));
+          s.pre_lift_bound += [v];
+          s.pre_lift_tmp += [t];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(node) {
+    walk_pre_lift(s, b, c, f);
+  }
+}
+
+// port: arm_lift.rs fn arm_bind_types — the types of the temps `lift_arm_tails_into` binds the
+// arms of `n` to, in its order.
+fn arm_bind_types(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, bound: integer, f: ir::Function, out: vector<ir::TypeT>) {
+  match n {
+    NdSpan { inner } => arm_bind_types(s, b, inner, bound, f, out),
+    NdIf { t, f: e } => {
+      arm_bind_types(s, b, t, bound, f, out);
+      arm_bind_types(s, b, e, bound, f, out);
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      r = bl.result[0] ?? ir::TyVoid;
+      k = len(bl.operators);
+      if !(r is TyVoid || r is TyNull) && k > 0 {
+        arm_bind_types(s, b, bl.operators[k - 1]!, bound, f, out);
+      }
+    },
+    NdInsert { items } => {
+      k = len(items);
+      if k > 0 {
+        arm_bind_types(s, b, items[k - 1]!, bound, f, out);
+      }
+    },
+    NdCallRef => {
+      ab = arm_bind(s, b, n, bound, f);
+      if ab.kind == 1 { out += [ab.tp]; }
+    },
+    NdCall => {
+      ab = arm_bind(s, b, n, bound, f);
+      if ab.kind == 1 { out += [ab.tp]; }
+    },
+    NdVar => {
+      ab = arm_bind(s, b, n, bound, f);
+      if ab.kind == 1 { out += [ab.tp]; }
+    },
+    _ => {}
+  }
+}
+
+// port: arm_lift.rs fn take_pre_lift — the temp the loop's pre-pass made for the next arm of
+// `bound` that binds one of type `tp`; -1 where it made none.
+fn take_pre_lift(s: scope_scan::Scopes, bound: integer, tp: ir::TypeT, f: ir::Function) -> integer {
+  for i in 0..len(s.pre_lift_bound) {
+    if s.pre_lift_bound[i] == bound {
+      t = s.pre_lift_tmp[i];
+      if scope_fn::tp(f, t) != tp {
+        return -1;
+      }
+      s.pre_lift_bound = [for j in 0..len(s.pre_lift_bound) if j != i { s.pre_lift_bound[j] }];
+      s.pre_lift_tmp = [for j in 0..len(s.pre_lift_tmp) if j != i { s.pre_lift_tmp[j] }];
+      return t;
+    }
+  }
+  -1
+}
+
 // port: arm_lift.rs fn lift_arm_tails_into
 fn lift_arm_tails_into(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home: integer, bound: integer, f: ir::Function, lf: Lifted) -> ir::Node {
   match n {
@@ -619,7 +732,12 @@ fn lift_arm_tails_into(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home: 
   if ab.kind != 1 {
     return n;
   }
-  tmp = scope_scan::new_lift_var(s, f, ab.tp);
+  tmp = take_pre_lift(s, bound, ab.tp, f);
+  if tmp >= 0 {
+    scope_scan::attach_pending_join_witness(s, tmp);
+  } else {
+    tmp = scope_scan::new_lift_var(s, f, ab.tp);
+  }
   scope_scan::set_scope_of(s, tmp, home);
   scope_scan::put(s.lift_decl_depth, tmp, loop_depth_at(s, home));
   if src >= 0 {
