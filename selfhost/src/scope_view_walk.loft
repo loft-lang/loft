@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — `src/scopes/view_walk.rs` (`collect_views_to_materialise`) with the producers of
-// `src/scopes/disturbance.rs`, transcribed as the QUESTION the scan's materialise legs need
+// `src/scopes/disturbance.rs` — the view half of the scope and lifetime tracker `@I60` —
+// transcribed as the QUESTION the scan's materialise legs need
 // answered: is any view binding of this body used after a disturbance of its container
 // (`@FR-B-View`'s materialise clause, `@FR-B-Disturb`)?  The pass refuses a function where the
 // answer may be yes (its materialise legs are not transcribed) and carries it where the answer
@@ -96,7 +97,8 @@ struct VW {
   nframes: integer,
   open: vector<Entry>,
   bound_at: vector<integer>,
-  // The deepest element-read count below each open view's root, -1 unknown.
+  // The deepest element-read count below each open view's root, -1 unknown: a disturbance of a
+  // container at depth k ends the views deeper than k (`@FR-B-View-Depth`).
   view_depth: vector<integer>,
   // Whole-container `_mv_` bindings (`whole_container`, view_walk.rs:1541): -1 none.
   wc_c: vector<integer>,
@@ -119,7 +121,8 @@ struct VW {
   // Every disturbance recorded, which `shaken_by` and `out_c` index; the act the walk is
   // shaking views for now (`cause`, `via` and `opaque` of `shake_places_keyed`), the source
   // line in effect, and the collection variable the current statement gives a new value
-  // (`rebound`, -1 none).
+  // (`rebound`, -1 none).  `opaque` is set while a callee's places are shaken because it hands
+  // them to a function value it cannot see into, and words the refusal (@C193).
   dists: vector<Dist>,
   cause: integer,
   via: integer,
@@ -173,7 +176,9 @@ pub fn disturbed_params(b: ir::Bundle) -> vector<opt_vr_disturb::DPlace> {
 
 // port: view_walk.rs fn collect_views_to_materialise — per variable, the disturbed container
 // variable (`Disturbance::container`, >= 0) where a disturbance may reach the view while it is
-// used, -1 otherwise (`scope_scan::get` / `put` format).
+// used, -1 otherwise (`scope_scan::get` / `put` format): @PLN130 F2 + F8, the views live across
+// a disturbance of their container.  A short-term view holds still only while its container
+// takes no growth, removal or reordering (`@FR-H-ShortRef`); across one it gets its own copy.
 pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>) -> vector<integer> {
   n = scope_fn::count(f);
   w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "");
@@ -259,7 +264,9 @@ fn copy_rule_set(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector
   wt
 }
 
-// `copy_rule_locals` for a caller outside the walk: null where the copy rule is off.
+// `copy_rule_locals` for a caller outside the walk: null where the copy rule is off.  The locals
+// something writes through, which the copy rule's walk asks about (`@FR-B-Copy`, @C181): a
+// plain bind holds the value at the bind.
 pub fn copy_rule_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer>? {
   if (env_variable("LOFT_NO_COPY_RULE") ?? "") != "" {
     return null;
@@ -478,6 +485,8 @@ fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
     NdIf { cond, t, f } => walk_if(w, b, cond, t, f),
     NdSet { inner } => {
       ru = scope_fn::unspan(inner);
+      // A `Set`'s value is walked first, then the statement's disturbances, then its bind: the
+      // order is known, so a view shaken and used inside the value is seen (loft#1394).
       if carries_statements(ru) {
         note_binding_depth(w, u);
         // A `match` payload binding bound in an arm of this value belongs to the block that
@@ -526,7 +535,8 @@ fn holds_carrier(n: ir::Node) -> boolean {
 }
 
 // port: view_walk.rs fn walk_leading_values — the statement-carrying values `v` evaluates before
-// anything with an effect, walked in evaluation order.  Answers whether evaluating `v` has no
+// anything with an effect, walked in evaluation order: an arm that hands a payload view to a
+// callee replacing its holder is walked for its binds first (`@FR-B-Disturb`, `@FR-I-Replace`).  Answers whether evaluating `v` has no
 // effect besides those values' own statements.
 fn walk_leading_values(w: VW, b: ir::Bundle, v: ir::Node) -> boolean {
   vu = scope_fn::unspan(v);
@@ -581,7 +591,8 @@ fn payload_sets(f: ir::Function, n: ir::Node, out: vector<integer>) {
 // turn ended a view owned outside the loop; the records here are a superset of Rust's, so that
 // test cannot be read off them, and the body is always walked again.  Where Rust would not have,
 // the second walk binds what the first did (its starting state differs only in records), so the
-// views it leaves open are the first walk's; the records after the loop are either walk's.
+// views it leaves open are the first walk's; the records after the loop are either walk's.  The
+// second walk is what supplies the use that condemns a view the body itself binds (loft#1184).
 fn walk_loop(w: VW, b: ir::Bundle, stmt: ir::Node, ops: vector<ir::Node>) {
   w.loop_level += 1;
   level = w.loop_level;
@@ -682,6 +693,9 @@ fn absent_member_fill(b: ir::Bundle, cond: ir::Node, t: ir::Node) -> boolean {
 }
 
 // port: view_walk.rs fn leaf — the statement's disturbances, then its uses, then its binding.
+// A use inside an argument that cannot carry the view into the callee is not live across that
+// call's event (`@FR-B-View`, OWNERSHIP_MODEL.md § "A view lasts as long as the thing it
+// names").
 fn leaf(w: VW, b: ir::Bundle, stmt: ir::Node) {
   note_binding_depth(w, stmt);
   early = callee_argument_uses(w, b, stmt);
@@ -1088,6 +1102,8 @@ fn type_def_nr(t: ir::TypeT) -> integer {
 }
 
 // port: view_walk.rs fn established_stores's `note`: a record or collection the author names.
+// A collection is a container as much as a record (`@FR-B-Disturb`), and a `&S` parameter is one
+// too: reassigning it releases the store its views name (`@FR-C-Ref`).
 fn note_established(w: VW, v: integer) {
   if !in_range(w, v) || scope_fn::is_compiler_generated(w.f, v) {
     return;
@@ -1106,6 +1122,7 @@ fn note_established(w: VW, v: integer) {
   }
 }
 
+// Read through `base()`: `S?` establishes a store exactly as `S` does (`@FR-L-Null`).
 fn record_typed(f: ir::Function, v: integer) -> boolean {
   match scope_fn::base(scope_fn::tp(f, v)) {
     TyReference => true,
@@ -1134,7 +1151,10 @@ fn is_dbref_type(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: view_walk.rs fn established_stores (`Establish::Inline`).
+// port: view_walk.rs fn established_stores (`Establish::Inline`): an `OpDatabase`, the @C86
+// whole-value bind of a record local, a bind from a call, a tuple, and a whole-container fill —
+// a keyed local rebound from a call is `OpReplaceKeyed(__lift, h)`, so that op is the
+// reassignment (loft#2037).
 fn established(w: VW, b: ir::Bundle, n: ir::Node) {
   u = scope_fn::unspan(n);
   match u {
@@ -1449,7 +1469,9 @@ fn callee_argument_uses(w: VW, b: ir::Bundle, stmt: ir::Node) -> vector<integer>
   if st.calls == 1 && !st.has_loop && st.any_var { st.counts } else { [] }
 }
 
-// port: view_walk.rs fn reassigned_ref_params — the `&` parameters a body reassigns wholesale.
+// port: view_walk.rs fn reassigned_ref_params — the `&` parameters a body reassigns wholesale
+// (@PLN130 F8): a whole write through one builds a fresh store and frees the one the caller
+// held (@PLN87 P2.2), so the caller's views into it end.
 fn reassigned_ref_params(d: ir::Definition) -> vector<integer> {
   out: vector<integer> = [];
   if len(d.code) == 0 {
@@ -1479,7 +1501,8 @@ fn is_place_link(f: ir::Function, v: integer) -> boolean {
   !scope_fn::is_argument(f, v) && (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
 }
 
-// port: view_walk.rs fn link_set_repoints
+// port: view_walk.rs fn link_set_repoints — every write through a store-kind text link is parsed
+// as the field's setter, so a `Set` of one is always its bind (@PLN167 decision 2).
 fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir::Node) -> boolean {
   inner = match scope_fn::base(scope_fn::tp(f, var)) {
     TyRefVar { inner } => inner,
@@ -1547,6 +1570,8 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   for x in w.shaken {
     if x >= 0 {
       any = true;
+      // A shaken captured view is condemned at once: the closure holds its own copy, which is
+      // what `y = vs[1]` means (@C86).
       if scope_fn::is_captured(w.f, x#index) {
         record(w, w.out, w.out_c, x#index, w.shaken_by[x#index]!);
       }
@@ -1624,7 +1649,12 @@ fn link_relink(w: VW, b: ir::Bundle, stmt: ir::Node) -> integer {
 }
 
 // port: view_walk.rs fn record_target — a `Set` ends the old binding's troubles and opens the
-// view it binds.
+// view it binds, in the frame that owns its variable (loft#1184).  Which bindings can be views
+// at all is a type list read through `base()` (`@FR-L-Null`) with collections in it (loft#1377,
+// loft#1399); which place a value views is `view_place_in`, which names a branch-valued or
+// `??`-discharged binding's container (loft#1396, loft#1401) and resolves a chain through the
+// views already open (loft#1393).  Naming and the copy land together: a named binding stripped
+// with no copy owns a store it only views (loft#778's class).
 fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   var = -1;
   rhs = ir::NdNull;
@@ -2283,6 +2313,9 @@ fn open_const_view(w: VW, v: integer, idx: integer) {
   }
 }
 
+// A link to a heap local with no open place of its own names that local's whole place at depth
+// 0, so a removal or growth written through either name ends the element views below it
+// (`@FR-I-Write`: the route never matters; loft#2725's class, through a link).
 fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::Node) {
   src = -1;
   match scope_fn::unspan(rhs) {
@@ -2351,7 +2384,8 @@ fn holds_dbref_tp(t: ir::TypeT) -> boolean {
   }
 }
 
-// `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?
+// `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?  Not a `&` link, a loop
+// variable, a match capture (`@FR-P-Cap-View`) or anything else the lowering bound for itself.
 pub fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
   if v < 0 || v >= scope_fn::count(f) {
     return false;
