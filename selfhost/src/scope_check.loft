@@ -7,7 +7,7 @@
 // whole-program rewrites on the parser's bodies, then per function the join rewrites, the scan
 // phase (`scope_phase`), the confinement rescan, last-use freeing, the settled-IR rewrites
 // (`place_result` … `wrapper_inline`), the intervals and the slots, and after the loop the
-// whole-program rewrites on the settled bodies.  A rewrite not transcribed yet refuses the
+// whole-program rewrites on the settled bodies: the scope and lifetime tracker `@I60`.  A rewrite not transcribed yet refuses the
 // function by name where its Rust trigger is present in the body; `wrapper_inline` is
 // `scope_wrapper`, the intervals and slots are `scope.loft`'s.
 
@@ -87,8 +87,9 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   }
   // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.
   scope_bound_append::rewrite_program(b, from);
-  // Tier-0 borrow elision (`elide_borrows`), then the last-use move elision (`move_elide`), each
-  // over every function in turn, on the parser's bodies.
+  // Tier-0 borrow elision (`elide_borrows`), then the last-use move elision (`move_elide`, @PLN90
+  // phase B: a dead-after owned source built in its destination), each over every function in
+  // turn, on the parser's bodies.
   uo = scope_use_analysis::ops_of(b);
   elide: vector<text> = [for _ in b.data.definitions { "" }];
   if env_variable("LOFT_LINK_WIDEN") != null {
@@ -357,6 +358,8 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
   // last of its names to let go, decided by store identity at each let-go point.
   scope_rebound_captures::release_rebound_captures(b, from, settled, ops);
+  // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes that ownership
+  // to another record holding the same store when it is released first.
   scope_closure_keep::hand_over_owned_captures(b, from, settled, ops);
   // loft#682 — which closure captures a record ADOPTS, decided on the settled bodies
   // (`mark_borrowed_captures`): the attributes marked borrowed, the cascades' walks over them and

@@ -402,7 +402,9 @@ fn collect_link_edges(n: ir::Node, f: ir::Function, ops: Ops, links: &vector<int
 
 // A link (`OpCreateStack(v)`, `OpVarRef(l)`) keeps what it names alive as long as itself, to a
 // fixed point along a chain of links: a link copied from a link holds the place behind both
-// (`@FR-O-Borrow-Scalar`), so no later local takes a scalar's slot while a link still reads it.
+// (`@FR-O-Borrow-Scalar`), so no later local takes a scalar's slot while a link still reads it:
+// a `&` link names a place, and its target's slot is not handed on while it lives
+// (`@FR-B-Ref-Lvalue`).
 fn extend_links_to_their_targets(code: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
   nv = len(f.variables);
   if nv == 0 {
@@ -452,6 +454,9 @@ fn extend_links_to_their_targets(code: ir::Node, f: ir::Function, ops: Ops, iv: 
   }
 }
 
+// A promoted buffer's entry witness lives as long as the buffer: the interpreter reads it at
+// every rebind of the buffer, so a slot handed on after the snapshot would answer another
+// variable's store (`@FR-O-Buffer`).
 fn extend_entry_witnesses(f: ir::Function, iv: Intervals) {
   nv = len(f.variables);
   for w in 0..nv {

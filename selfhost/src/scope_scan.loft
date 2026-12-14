@@ -139,6 +139,9 @@ pub struct Scopes {
   pub scope: integer,
   // The currently open scopes.
   pub stack: vector<integer>,
+  // Whether the node being scanned runs on only some paths through the current scope (an `if`
+  // arm, the right side of `&&` / `||`): a null-init placed there does not reach the scope's end
+  // on the other paths, so its release would read an unwritten slot (`@FR-H-Free`, loft#2761).
   pub cond_in_scope: boolean,
   pub cond_stack: vector<boolean>,
   pub entry_inits: vector<integer>,
@@ -166,13 +169,20 @@ pub struct Scopes {
   pub multi_assigned: vector<integer>,
   // `whole_value_hoists_in`: the `??` hoists that hold a whole local on some path.
   pub whole_value_hoists: vector<integer>,
+  // The binding whose first assignment the `Set` being scanned is: a multi-assigned binding is
+  // first bound with no store of its own, so its value branch's arms take the per-arm copy
+  // `@FR-B-Copy` asks.
   pub first_set: integer,
+  // The variables every bind of which but one writes `null` — `x: T? = null; if c { x = mk() }`,
+  // which `@FR-B-Scope` makes the spelling of a local an arm assigns and a later statement reads.
   pub null_led: vector<integer>,
   // `local_source` — the slots whose owned store a later borrow or join displaces
   // (`use_analysis::displaced_owned_slots`, on the pre-scope body).
   pub displaced_owned: vector<integer>,
   pub null_led_first: vector<integer>,
-  // The scope pass's split copies, each with the variable it was split from and its binds.
+  // The scope pass's split copies, each with the variable it was split from and its binds: the
+  // whole-body counts are keyed by the original variable, so a question about a copy's own binds
+  // reads it here (loft#1954).
   pub split_from: vector<integer>,
   pub split_count: vector<integer>,
   pub mentions: vector<integer>,
@@ -187,20 +197,24 @@ pub struct Scopes {
   pub built_depth: integer,
   pub assigned: vector<integer>,
   // The ownership oracle's operators (`own::ops_of`) and the function's definitions, asked
-  // once (`Scopes::fn_defs`: empty until the first question).
+  // once (`Scopes::fn_defs`: empty until the first question) — one whole-function walk per
+  // scan instead of one per assignment asked about (loft#854).
   pub own_ops: own::Ops,
   pub fn_defs: vector<own::Defs>,
   // @FR-O-Latest — per record local, the loop depth of the assignment that gave it an OWNED
-  // store (-1: none).
+  // store (-1: none): a memo of `@FR-O-Oracle`'s answer with the temporal and loop-depth facts
+  // the deps `@FR-O-Override` reads cannot carry.
   pub owned_refs: vector<integer>,
   // loft#1510, loft#2726 — the work-refs backing the record a construction delivered to a view binding.
   pub construction_backing: vector<VarList>,
   // D-heap-3 — the base a view-bound local names a member of, with its path, as one number
-  // (`base << 32 | offset << 16 | depth`; -1: none).
+  // (`base << 32 | offset << 16 | depth`; -1: none): `@FR-B-View` makes `e = d.h` a view, and
+  // the owned copy a `return e` publishes takes the member's release from `d`'s cascade.
   pub view_backing: vector<integer>,
   // A call's `__ref_N` buffer and the variable its result is bound to (`paired_witness`), the
-  // literal buffers likewise (`literal_buffer`), and the inner-scoped witnesses of outer
-  // buffers (`witness_buffer`, per witness).
+  // literal buffers likewise (`literal_buffer`, loft#1317: freed only where the adopting local is
+  // not returned), and the inner-scoped witnesses of outer buffers (`witness_buffer`, per
+  // witness).
   pub paired_witness: vector<integer>,
   pub literal_buffer: vector<integer>,
   pub witness_buffer: vector<VarList>,
@@ -243,7 +257,10 @@ pub struct Scopes {
   // `@FR-H-Move` — the temps of an owned-join `??` a bind took (`Scopes::moved_join_vars`): they
   // hold no store at any exit, so the exit sweep releases nothing for them.
   pub moved_join_vars: vector<integer>,
-  // The records a statement prefix releases, and the `_place` operand flag (`args.rs`).
+  // The closure records a statement's prefix releases, which the rebuild's own snapshot skips:
+  // one release per displaced record (`@FR-L-CapRebind`).  And the `_place` operand flag: the
+  // call `scan_args` enters next addresses the live vector of a write, so its operand is not
+  // copied (loft#2578).
   pub prefix_released: vector<integer>,
   pub place_operand: boolean,
   // The fn-ref locals bound in each open `convert` (`fnref_bound`, a stack of sets): entries
@@ -252,15 +269,22 @@ pub struct Scopes {
   pub fnref_depth: integer,
   pub keep_build_target: integer,
   pub pending_fkeep: integer,
+  // A view local handed to a `&` heap parameter, to the snapshot of the store it views: the
+  // local releases at scope exit only a store distinct from it (`@FR-B-Ref-Write`).
   pub view_rebind: vector<integer>,
-  // loft#1128 — the return buffer's runtime ownership witness (`rbuf_buf`, `rbuf_flag`), and
-  // the entry witness of a promoted buffer (`entry_buf`, `entry_w`); -1 for none.
+  // loft#1128 — the return buffer's runtime ownership witness (`rbuf_buf`, `rbuf_flag`): the
+  // static answer is intersect-merged at every join (`@FR-O-Complete`), the flag holds it per
+  // run.  And the entry witness of a promoted buffer (`entry_buf`, `entry_w`), which guards
+  // every free of the buffer (`@FR-O-Buffer`); -1 for none.
   pub rbuf_buf: integer,
   pub rbuf_flag: integer,
   pub entry_buf: integer,
   pub entry_w: integer,
+  // A heap-record local whose assignments mix ownership, to its owner witness `__own_<name>`,
+  // through which every release of its stores goes (`@FR-O-Witness`).
   pub owner_witness: vector<integer>,
-  // loft#1515 — the per-path hand-off flag of each stopped variable (`__hoff_<name>`), the
+  // loft#1515 — the per-path hand-off flag of each stopped variable (`__hoff_<name>`), which
+  // `@FR-O-Complete` makes a per-path fact; the
   // `(destination, source)` pairs it was minted for (`scope_handoff::pair`), and the locals
   // that hold the CALLER's record on every path (`Function::holds_caller_record`).
   pub handed_off: vector<integer>,
@@ -273,19 +297,29 @@ pub struct Scopes {
   // The variables each enclosing loop's body refills on every pass (`loop_body_refills`), the
   // innermost last; `v` is the loop's scope.
   pub loop_refills: vector<VarList>,
+  // loft#1585 — the generator locals that view a member's handle at one assignment and hold a
+  // frame of their own at another: their hand-off flag says per path which they hold now.
   pub handle_views: vector<integer>,
+  // @PLN130 F2/F8 — view bindings live across a disturbance of their container.
   pub views_to_materialise: vector<integer>,
   // @PLN236 value-or-place census: per variable, the census line a copy of it out of its
   // container owes (`scope_view_walk::vp_census_table`), "" where it owes none.  Census only.
   pub vp_views: vector<text> = [],
   pub materialise_buffers: vector<integer>,
   pub arm_projection_temps: vector<integer>,
+  // @PLN157 V-g — the record locals this function only ever reads, off the raw body: one
+  // input of the view elision at a bind.
   pub read_only_locals: vector<boolean>,
   pub callref_join_bases: vector<VarList>,
   pub snapshot_witness: vector<integer>,
+  // loft#849, @PLN139 — the variables that no longer own what they hold, so their scope end
+  // does not drop it.
   pub drop_transferred: vector<integer>,
   pub arm_lift_temps: vector<integer>,
+  // loft#890 — the lifted temps whose store a consuming op already freed.
   pub free_transferred: vector<integer>,
+  // loft#1200 — per nullable heap-record local reassigned from a minting call, the boolean that
+  // records whether the store it holds now is this frame's sole property.
   pub local_owns: vector<integer>,
   // The literal backings (`__vdb_N`) and call buffers (`__ref_N`) each vector local is bound to
   // anywhere in the body, by pre-scan id (`vector_literal_backings`, `vector_call_buffers`); the
@@ -295,15 +329,18 @@ pub struct Scopes {
   // Confined `__vdb`/local → block scope on the rescan (-1: none).
   pub confined: vector<integer>,
   pub vector_call_buffers: vector<VarList>,
+  // Per path, so an arm that bound an earlier backing releases its own (loft#1607).
   pub bind_backing: vector<integer>,
   pub promoted_filled: vector<integer>,
   // The tuple facts (`tuple_members.rs`): per tuple local, the members its latest assignment
-  // minted and their claimant (`tuple_call_mint`, a claim -1 for a sole owner) and the backing
-  // each vector member lives in (`tuple_member_now`); the per-path flag of a member a move in
-  // an arm took (`tuple_moved`, keyed `t * 65536 + i`); the loop depth a tuple was first bound
-  // at (`tuple_depth`); the members a member assignment writes (`written_tuple_members`), the
+  // minted and their claimant (`tuple_call_mint`, a claim -1 for a sole owner, loft#1511: the
+  // fact `@FR-H-Drop`'s cascade before the member's free needs) and the backing each vector
+  // member lives in (`tuple_member_now`); the per-path flag of a member a move in an arm took
+  // (`tuple_moved`, keyed `t * 65536 + i`, loft#1645); the loop depth a tuple was first bound
+  // at (`tuple_depth`: a move under a deeper loop moves it once per pass, which `@FR-H-Spent`
+  // refuses); the members a member assignment writes (`written_tuple_members`, loft#1532), the
   // work-refs each member's assignments make its claimant (`tuple_claimants`, keyed as
-  // `tuple_moved`) and the handle members a tuple owns (`owned_handle_members`).
+  // `tuple_moved`) and the handle members a tuple owns (`owned_handle_members`, loft#1585).
   pub tuple_call_mint: vector<TMap>,
   pub tuple_member_now: vector<TMap>,
   pub tuple_moved: vector<TMap>,
