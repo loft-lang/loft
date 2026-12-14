@@ -275,6 +275,16 @@ fixpoint), the class of the result's ownership (`use_analysis.rs`).
   the files are reached (README `Q12`); 4 closures whose reference dependencies list one
   entry instead of two; `el_cell::n_value_of`; and the fill hook `n___fill_El__loop_walks`,
   made only in the whole parse.
+- **What a callee writes through** travels in the header too (`@writes`, from
+  `use_analysis::callee_written_params`): a caller copies a view it hands to a callee that
+  may write it.  A placed function has no code here, and `call_written_roots` read a
+  function with no code as a native one that writes every argument: the view was copied, and
+  a closure capturing it adopted the copy where the parse borrowed the view (lil_elab's four
+  closures).  Guard: `probes/ids/p6.loft`.  Open: 103 sites in `src/` test a function's code
+  against `Value::Null`.  Each asks one of three things — is it native (`Data::has_loft_body`
+  answers that for a placed one), what does its body do (a header fact, as `@writes`), or is
+  its body HERE (unchanged).  Each placed-file difference so far was one of them; the rest are
+  sorted as lil_elab or a toy reaches them.
 
 ### B6 — generics, defaults, constants (S each) — README `P3c`
 

@@ -559,6 +559,8 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// (`main::Holder`'s default builds type 121 where the program numbers it 119).
 /// @falsified-at: b29371038b — by hand: `parse_field` reading a default in the table it was
 /// called with → `p5.loft` fails (`main::Holder`'s work-ref is `Var(6)` written, `Var(1)` placed).
+/// @falsified-at: c766400b00 — by hand: `call_written_roots` reading a placed function as a
+/// native one → `p6.loft` fails (`__closure_total_0` adopts `defs`, which the parse borrows).
 #[cfg(feature = "mmap")]
 #[test]
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {
