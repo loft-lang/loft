@@ -2765,7 +2765,7 @@ pub fn const_effect_lint_enabled() -> bool {
 /// A closure's COLLECTION `??` return is LIFTED when its `Own::Join` base is nameable, and the
 /// lifted temp's frees are decided by store IDENTITY against that base — @FR-O-Oracle's own
 /// sentence for a `Join` (*"adopt iff the value's store ≠ base's store"*) applied to a free
-/// (`doc/claude/formal/closures.md` D-clo-14).
+/// (`doc/claude/formal/closures-history.md` D-clo-14).
 ///
 /// **DEFAULT ON.**  The decline it replaces was correct but cost the mint arm one store per
 /// call — 389 live stores at N=400, a store-table abort at scale.  The base the dep NAMES is

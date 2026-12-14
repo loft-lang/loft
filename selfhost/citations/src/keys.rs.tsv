@@ -112,7 +112,6 @@ registered	DESIGN.md	Cited on a `LOFT_*` switch's function, which the port does 
 registered	LOFT.md	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	RESUME.md	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	STORE_RECORDS.md	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	formal/closures.md	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	formal/types.md	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#1078	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#1082	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.

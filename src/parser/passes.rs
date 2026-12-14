@@ -1482,7 +1482,7 @@ impl Parser {
             // not, and the difference is a fact about the two legs rather than an omission: a
             // `-> S` return DELIVERS a copy (#306 materialises the view into the buffer), while
             // `-> vector<…> { q.xs }` hands back the capture's own store and has nothing to
-            // place (loft#1182, `formal/closures.md` D-clo-14).
+            // place (loft#1182, `formal/closures-history.md` D-clo-14).
             //
             // A lambda pass 1 already served carries a hidden heap attribute and is skipped by
             // the guard below, so this cannot mint a second buffer.

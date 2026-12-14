@@ -2344,7 +2344,8 @@ pub fn fn_call_ref(self: State, fn_var: integer, arg_size: integer) {
 // is held for handing up; one that predates it and is not the call's own buffer is borrowed
 // (`fn_borrowed`, which `bind_fn_ref_result` copies).  Then the buffers held at this depth are
 // freed, except the one returned, which the caller's frame now holds: ownership travels with
-// the return value (`formal/closures.md` D-clo-13).
+// the return value (RUNTIME_LIFETIME.md § M11; the closed entry D-clo-13 is in
+// `formal/closures-history.md`).
 fn release_fnref_bufs(self: State, fn_stack: integer, value: integer) {
   depth = self.depth;
   ret = DbRef { store_nr: NULL_STORE, rec: 0, pos: 0 };

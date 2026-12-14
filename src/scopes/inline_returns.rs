@@ -39,7 +39,7 @@ impl Scopes<'_> {
     /// that: the capture arrives as a place read rooted at `__closure`, which is an
     /// argument, so the body-shaped proof refuses it.  Measured — the concrete twin
     /// `fn once_p(x: P, f: fn(P) -> P) -> P { f(x) }` lifted on the deps proxy alone and
-    /// CORRUPTED the captured record on both backends (`formal/closures.md` D-clo-9);
+    /// CORRUPTED the captured record on both backends (`formal/closures-history.md` D-clo-9);
     /// this route declines that same shape.
     ///
     /// Every unresolved position answers `false`, which leaves the leak that was already

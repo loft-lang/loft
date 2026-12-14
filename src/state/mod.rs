@@ -727,7 +727,7 @@ pub struct State {
     /// the buffer is allocated HERE, and a callee that delivers its return some other way
     /// (it minted its own store, or the delivery slot got rebound to a borrow) leaves it
     /// owned by nobody — one store per call, unbounded in a loop
-    /// (`formal/closures.md` D-clo-7).  `--native` never had it because its dispatch passes
+    /// (`formal/closures-history.md` D-clo-7).  `--native` never had it because its dispatch passes
     /// the null sentinel for a Reference return and frees an unfilled `__vc_hbuf` for a
     /// vector one.
     ///
@@ -1475,7 +1475,7 @@ impl State {
                 // misread, and with no hidden buffer the shift is zero.  It takes a
                 // capturing closure that ALSO returns a struct, and then the callee
                 // receives a garbage closure `DbRef` and faults.
-                // `formal/closures.md` D-clo-7 — remember the store, because
+                // `formal/closures-history.md` D-clo-7 — remember the store, because
                 // this call site is the only owner it will ever have.  A DIRECT call mints
                 // its return buffer as a caller local that scope exit frees; here the
                 // buffer is minted per call and handed to a callee that may deliver its
@@ -1984,7 +1984,7 @@ impl State {
     ///
     /// `OpFreeRefOrHandUp`'s adoption leg: the callee is returning a store it minted itself,
     /// and its caller reads the result as a borrow — so neither of them frees it, and without
-    /// an owner it leaks one store per call (`formal/closures.md` D-clo-13).
+    /// an owner it leaks one store per call (`formal/closures-history.md` D-clo-13).
     ///
     /// It joins the SAME list a delivered return buffer uses, at this frame's depth, so
     /// [`Self::release_fnref_bufs`] carries it up on the way out by the rule it already

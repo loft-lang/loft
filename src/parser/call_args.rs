@@ -823,7 +823,7 @@ impl Parser {
         // as a borrow, the arm that MINTS leaks — which is why this used to answer only for a
         // tail that cannot join.  `OpFreeRefOrHandUp` gives that mint an owner at the one
         // place the callee knows it is handing back its own store, so the borrow reading is
-        // now the right one for both arms.  See `formal/closures.md` D-clo-13, @PLN150.
+        // now the right one for both arms.  See `formal/closures-history.md` D-clo-13, @PLN150.
         let place_tail = self.tail_is_a_place(def) || self.tail_joins_with_a_place(def);
         let kept: Vec<u16> = dep
             .as_attr_indices()
