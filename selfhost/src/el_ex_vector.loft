@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the second pass's indexes, slices, keyed
+// lookups and appends.
 //
 // Expression elaboration, part: appends, slices, vector element reads and views.
 use el_ex_base::*;
@@ -138,7 +140,8 @@ pub fn append_row(e: el::El, elem: ir::TypeT) -> integer {
   }
 }
 
-// `Parser::parse_text_index`'s range: `s[lo..hi]` is `OpGetTextSub(s, lo, hi)` — an open start
+// `Parser::parse_text_index`'s range, the text reduced first and then each bound once, left to
+// right (`@FR-E-Index`): `s[lo..hi]` is `OpGetTextSub(s, lo, hi)` — an open start
 // `0`, an open end `i32::MAX`, `..=` one past its bound.  A range over anything but a text (a
 // vector slice: `Slice-Value`'s iterator lowering) is refused by name.
 #long "inherited"
@@ -688,7 +691,8 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   // (`OpKeepRange`): carried for plain scalars.
   keep = el_ir::unspan(subj) == ir::NdVar { n: v } && scalar_elem && !vars.vars[v].argument;
   // (`vector_needs_db_at_bind`: a bind that STARTS the local's binding finds it holding nothing,
-  // whatever the first pass's dependency list — which names a later `s = other` — says.)
+  // whatever the first pass's dependency list — which names a later `s = other` — says, so the
+  // slice is not written into a store that does not exist, loft#2038.)
   starts = !vars.vars[v].argument && vars.bind_starts == v && !(el_vars::tp(vars, v) is TyRefVar);
   // A plain-scalar slice rebinding a local that holds its store already is cleared and copied
   // into that store (`slice_copy_form` without `needs_db`).
@@ -996,7 +1000,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     _ => {}
   }
   if el_types::is_unknown(inner) {
-    // C132: `[…]` belongs to the built-in collections — a program's type, a type variable or a
+    // `@C132` (@PLN182 Q10): `[…]` belongs to the built-in collections — a program's type, a type variable or a
     // scalar indexed is the program's error naming the cure (fields.rs); anything else keeps the
     // refusal.
     bt = el_types::base(x.tp);
@@ -1024,7 +1028,9 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     x = ex(el_ex_assign::bind_root(e, x.code, cw, el_vars::tp(vars, cw)), x.tp);
   } else if el_ex_assign::minting_call(e, x.code) {
     // `container_dep`'s own case: the subscript is on a loft function's fresh result, bound to
-    // a `__ref_p2_N` the element then borrows (`bind_inline_container`, on both passes).
+    // a `__ref_p2_N` the element then borrows (`bind_inline_container`, on both passes) — the
+    // container a read views into is named, so the value read can depend on it (loft#882,
+    // loft#889).
     cw = el_vars::work_ref_p2(vars, el_types::base(x.tp));
     el_vars::mark_inline(vars, cw, "bind_inline_container");
     x = ex(el_ir::v_block([el_ir::v_set(cw, x.code), ir::NdVar { n: cw }], el_types::with_deps(el_types::base(x.tp), [cw]), "inline_container"), x.tp);
@@ -1078,6 +1084,8 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     }
     return ex(lw_code, lwt);
   }
+  // The stride is the declared element type's width, not its def's (`@FR-H-Stride`: one
+  // `integer` def serves every width).
   size = elem_size(inner);
   op = read_op(inner);
   // A record element is the element itself (`OpGetVector`), a view of the container.
@@ -1132,7 +1140,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   // A struct enum's element is read as the enum's place in it, as a walk reads it; a vector's
   // as the inner vector's place.
   pk = element_place_type(e, inner);
-  // (A LINKED element is read through its id, `OpVectorRef`: the record itself.)
+  // (A LINKED element is read through its id, `OpVectorRef`: the record itself, `@C145`.)
   if record && pk >= 0 && !e.first_pass && !linked_record(e, inner) {
     code = el::cl(e, "OpGetField", [code, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
@@ -1145,7 +1153,8 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
 // The items of a literal appended to a keyed local (`parse_vector_inner` with `is_var`), or the
 // one record of a bare struct literal: each a
 // struct literal built as a record of the collection (`OpNewRecord(v, type, u16::MAX)`, its
-// fields, `OpFinishRecord`, which indexes it).  Any other item is refused by name.
+// fields, `OpFinishRecord`, which indexes it): built straight through the keyed store, with no
+// vector backing and no room pre-allocated (loft#703).  Any other item is refused by name.
 // A keyed FIELD of a local record (`box.data += R { … }`): `v` is the owner, `fd` its record
 // and `fnr` the field's number — each record made through the owner and the field's position,
 // `OpNewRecord(box, <Box>, 0)`, as Rust spells a field append; the element borrows the owner.
@@ -1293,7 +1302,9 @@ pub fn keyed_tail_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
 }
 
 // `parse_vector` under a keyed hint `ct`: the literal built as that collection in a `__kvb_N` of
-// its own — nulled, given its store, each item a record of it — and answered ("Vector").
+// its own — nulled, given its store, each item a record of it — and answered ("Vector").  A
+// keyed literal takes its destination's type, never `vector<E>` (loft#703).  The
+// keyed hint decides empty or not: `[…]` infers no keyed kind to override (loft#703).
 pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct_in: ir::TypeT) -> Ex? {
   ct = ct_in;
   // (`parse_vector` with the element known mints its temp even for an empty `[]`, `unique_elm_var`:
@@ -1334,7 +1345,8 @@ pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct_in: ir::Type
 // `parse_trie_slice`'s prefix and `parse_spatial_slice`: a range over a trie or a spatial index
 // answers the collection's type, its code the call building the scratch the enclosing `for`
 // walks — `n_trie_prefix(c, tp, pre, limit)`, `n_spatial_range(c, tp, from…, has_till, till…,
-// limit)` with each coordinate tuple padded to three axes, an absent limit uncapped.  A trie
+// limit)` with each coordinate tuple padded to three axes, an absent limit uncapped (@PLN48 S3:
+// proximity is a range slice, not a method).  A trie
 // range with an upper bound (an interval, not a prefix) is refused by name.
 pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>, hi: vector<integer>, limit: integer?) -> Ex {
   lo = lo_in;
@@ -1366,7 +1378,8 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
       kx = el_ex_assign::expression(e, vars, k);
       v = stored(e, vars, kx, kt);
       // The first pass's key is not converted where its type is still settling (a `??` of a
-      // narrow key): its code is the second pass's to build, and only that pass refuses.
+      // narrow key): its code is the second pass's to build, and only that pass refuses — the
+      // first sees an incomplete table by construction (loft#683).
       if v == null && e.first_pass {
         v = kx.code;
       }
@@ -1397,7 +1410,8 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
   ex(if e.first_pass { ir::NdNull } else { el::cl(e, fname, args) }, ct)
 }
 
-// `parse_index`'s keyed arms, a point lookup (`parse_key`'s last leg): each key converted to its
+// `parse_index`'s keyed arms, a point lookup (`parse_key`'s last leg), addressed by key and never
+// by position (`@C99`): each key converted to its
 // field's type, `OpGetRecord(c, type, n, keys…)` — the element `τ?` (`@FR-Col-Lookup`, a miss
 // answers null) borrowing what the container does.  A partial key of an ordered collection
 // (an iterator) and a tuple key are refused by name.
@@ -1639,8 +1653,9 @@ pub fn constant(i: ir::Node) -> boolean {
 
 // `Parser::boolean_operator`: both operands are truthiness positions (`convert_condition`, which
 // leaves a boolean as it is); `a && b` is `if a { b } else { false }` and `a || b` is
-// `if a { true } else { b }`, a `boolean?` right operand made definite by `== true`, the result a
-// boolean on both passes.  An operand of another type is refused by name.
+// `if a { true } else { b }`, a `boolean?` right operand made definite by `== true` (truthiness
+// coerces null to false, @C73), the result a boolean on both passes.  An operand of another type
+// is refused by name.
 pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: integer) -> Ex {
   a = el_ex_assign::expression(e, vars, l);
   // `@FR-N-Guard`: the right operand runs where the left one decided it — `a && b` where `a`
@@ -1648,7 +1663,8 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
   facts = el_ex_proof::assume_condition(e, vars, a.code, !is_or);
   b = el_ex_assign::expression(e, vars, r);
   forget_facts(vars, facts);
-  // `@FR-E-Truthy`: an operand of another type is its truth — absence alone is false (a vector
+  // `@FR-E-Truthy`: an operand of another type is its truth — absence alone is false, every
+  // other value true (`@FR-E-Truthy-1`) (a vector
   // by `OpNot(OpVectorIsNull)`, even a non-optional one; a record by its reference; a text by
   // `OpConvBoolFromText`).
   if !e.first_pass {
@@ -2042,7 +2058,9 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   }
   x = el_ex_assign::expression(e, vars, n!);
   // `!` of a nullable operand is the negation of its truth: a `boolean?` as it is, anything
-  // else first converted to a boolean (`OpConvBoolFromRef`, `OpConvBoolFromInt`, …).
+  // else first converted to a boolean (`OpConvBoolFromRef`, `OpConvBoolFromInt`, …) — on a
+  // non-boolean `!x` is a null test, not logical-not (@C69; LOFT.md § `!value` asymmetry, the
+  // any-type coercion of LOFT_OPERATORS.md § Type-conversion rules).
   // `!` of a text is the negation of its truth, present and non-empty (`OpConvBoolFromText`);
   // of a collection, of its being there (`OpVectorIsNull`, negated — the one test of both its
   // absences).  Nullable or not, the test is the same.
@@ -2233,7 +2251,9 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
 // element's store type) — into `dest` when the chain is bound to that local (the type rewritten
 // to borrow its store), else into a `_vec_N` an "Append Vector" block answers.  A first operand
 // that is a literal (built into the destination), a call (adopted), the destination itself (an
-// in-place grow), an element type with no rows and mixed element types are refused by name.
+// in-place grow), an element type with no rows and mixed element types are refused by name —
+// a concatenation copies element bytes, so converting them would be a silent narrowing
+// (`@FR-I-Narrow`).
 // A block that answers a vector in a store of its own: a slice's copy (`iter_vec`), a built
 // literal (`Vector`) or a comprehension's result — what Rust's `concat_may_adopt` adopts.
 fn fresh_vector_block(n: ir::Node) -> boolean {
@@ -2416,6 +2436,9 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     for p in rparts {
       adopt += [el::cl(e, "OpAppendVector", [ir::NdVar { n: dest }, p.code, ir::NdInt { n: rec }])];
     }
+    // The destination is typed with the ADOPTED store's deps, so it names what it now owns and
+    // its own backing does not leak (@PLN85 cluster V); an operand that reads the destination
+    // keeps the destination's deps instead, never a scratch store it does not own (loft#2895).
     atp = if el_ir::reads_var(a.code, dest) { el_types::with_deps(vt, el_types::deps(el_vars::tp(vars, dest))) } else { el_types::base(a.tp) };
     return ex(ir::NdInsert { items: adopt }, ir::TyRewritten { inner: atp });
   }

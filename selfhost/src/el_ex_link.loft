@@ -175,7 +175,10 @@ pub fn gives_away_its_store(e: el::El, code: ir::Node) -> boolean {
 
 // `record_fields_placeable`: every field of record `rd` is one a literal may write straight into
 // a fresh element — a constant, a function, a scalar, a text, or an inline record whose fields
-// are (to a depth of 8) the same.
+// are (to a depth of 8) the same, each asked through its base (`@FR-N-Shape`).  A vector field
+// keeps the copy: built in the element it lands in a quantised block, and a persisted file is
+// dense only because everything in it arrived by copy (`tests/scripts/store_rebuild_b1.loft`,
+// @PLN123 B1/B3 the guards).
 pub fn fields_placeable(e: el::El, rd: integer, depth: integer) -> boolean {
   if depth > 8 {
     return false;
@@ -192,7 +195,7 @@ pub fn fields_placeable(e: el::El, rd: integer, depth: integer) -> boolean {
 
 // `element_call_takes_record_buffer`: a loft function answering a non-null record of struct `rd`
 // in a fresh store (`return_adopts_fresh_store`: no borrow) through its last, hidden parameter of
-// that struct.
+// that struct.  A nullable return keeps the copy, read off its marker (`@FR-N-Shape`).
 pub fn takes_record_buffer(e: el::El, d: integer, rd: integer) -> boolean {
   def = el::def(e, d);
   if !starts_with(def.name, "n_") || len(def.attributes) == 0 || def.returned[0] is TyOptional {

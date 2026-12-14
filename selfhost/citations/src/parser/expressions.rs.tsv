@@ -87,7 +87,6 @@ registered	@FR-G-YieldDepth	The port refuses a `yield` outside a generator where
 registered	@FR-I-While	The port reduces a `while` condition before every round in `while_expr`.	selfhost/src/el_ex_pattern.loft
 registered	@FR-L-Narrow	An integer member's store narrows as every integer store does, in the port's `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-T-Destr	The port's tuple destructuring is `destructure_assign`.	selfhost/src/el_ex_object.loft
-registered	@FR-T-Ref	The port builds a `&(…)` tuple link's record where it links the argument (`link_argument`).	selfhost/src/el_ex_link.loft
 registered	@FR-T-Ref-Src	The port judges the tuple place a `&(…)` names where it links the argument (`link_argument`).	selfhost/src/el_ex_link.loft
 registered	loft#1804	The cures a refused narrowing names, and the mask that is no cure, are the port's `narrowing_cures`.	selfhost/src/el_convert.loft
 registered	loft#1812	The checked cast offered for a nullable narrow target is in the port's `narrowing_cures`.	selfhost/src/el_convert.loft

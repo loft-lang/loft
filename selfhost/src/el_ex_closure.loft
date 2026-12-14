@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// A lambda as a value: its body elaborated as a definition of its own (`lambda_expr`), the
+// A lambda as a value (@F22): its body elaborated as a definition of its own (`lambda_expr`), the
 // closure record it captures into (`closure_value`), and what the body writes or reads of the
 // names it captures (`writes_a_name`, `captured_names`, `reads_view_of`).
 // A part of `el_ex_assign`.
@@ -45,7 +45,9 @@ use el_vp_census;
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
 // is met and read on each pass as `parse_function` reads a definition; the expression is its
-// definition number, read as a function value.  A name of the enclosing body is no name of the
+// definition number, read as a function value.  Its body is a return position of its own, never
+// the bind the lambda stands in, whose destination is no variable of the lambda's frame
+// (loft#2188).  A name of the enclosing body is no name of the
 // lambda's (a capture is refused where it is read); the `|x|` spelling is refused by name.
 // A lambda refused before it is registered still takes what Rust registers for it, so every
 // definition after it keeps Rust's number: its name from the enclosing function's lambda count
@@ -415,6 +417,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if cv < 0 {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a lambda's local written by a nested lambda", ret_at: ret);
           }
+          // (A nullable scalar is boxed as its dense twin is, in its `__cell_opt_…`: a written
+          // capture left out of the box set would also escape the refusals below, loft#1408.)
           boxable = if e.first_pass { el_cell::cell_name(e, ct) != "" } else { el_cell::cell_of(e, ct) >= 0 };
           if !boxable {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: written by it, of this type {type_kind(ct)}", ret_at: ret);
@@ -586,7 +590,8 @@ fn writes_first_arg(nm: text) -> boolean {
     || nm == "OpInsertVector" || nm == "OpRemoveVector"
 }
 
-// `accessor_root_var`: the variable an accessor chain (`Get…` calls) is rooted at, or -1.
+// `accessor_root_var`: the variable an accessor chain (`Get…` calls) is rooted at, or -1.  Any
+// depth: `p[0] = 42` on a captured collection writes `p` two levels down (loft#1276).
 fn accessor_root(e: el::El, n: ir::Node) -> integer {
   match n {
     NdSpan { pos: _, inner } => accessor_root(e, inner),
@@ -710,6 +715,8 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   rd
 }
 
+// `Parser::emit_lambda_code`: the lambda's closure record, built and filled here at the
+// definition — a read-only scalar capture is the value it has now (@C38).
 #long "inherited"
 pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, caps: vector<el::Capture>, body: integer, written: vector<text>) -> Ex {
   for cn in caps {
@@ -788,6 +795,8 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   // slot — a record, a shared vector, a cell — lets go of the store it is filled with again, so
   // the cascade skips it (`snapshot_keeps_refill`).
   snap = el_types::type_owns_hook(e, ir::TyReference { n: rd, dep: [] }, "#drop", []);
+  // Only the captures are filled: an owner slot (`<name>__own`) is no capture, and the scope
+  // pass writes it (loft#2131).
   ordered_caps: vector<el::Capture> = [];
   for ra in el::def(e, rd).attributes {
     for rc in caps {
@@ -800,6 +809,8 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     cslot = capture_slot(e, d, rd, c.name);
     oslot = capture_slot(e, e.context, e.closure_rec, c.name);
     cv = el_vars::program_var(vars, c.name);
+    // A capture that is no local here was relayed through this lambda's own record — a nested
+    // lambda reaching a grandparent's local — and is filled from that record (loft#1236).
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
     if (cv < 0 && !relayed) || cv == vars.assign_target {
       continue;
@@ -1362,6 +1373,8 @@ fn inline_capture_fill(e: el::El, vars: el_vars::Vars, rd: integer, cslot: text,
   }
 }
 
+// The record field of a heap capture: a shared pointer — a record to itself, a captured
+// collection to its element record, so it borrows the outer collection's store (@PLN93).
 pub fn closure_attr_type(e: el::El, t0: ir::TypeT) -> ir::TypeT {
   // `@FR-L-CapHeap` — a capture whose type names a type declared further down stays the
   // `Unknown(0)` the pass-2 repair re-types (loft#2867).
@@ -1804,7 +1817,12 @@ pub fn rebinds_a_name(e: el::El, n: integer, name: text) -> boolean {
 }
 
 // `Parser::null_local_slot` + `null_backing_home` (`@FR-L-CapHeap`, @C118): give a nullable
-// collection local an absent slot before a closure capture or `&` bind shares its handle.
+// collection local an absent slot before a closure capture or `&` bind shares its handle.  The
+// mint is guarded by `OpRefIsNull`: a closure built in a loop reaches it every pass, and an
+// unguarded mint re-points the local at a fresh store and orphans what the previous pass put
+// in it (loft#1219).  A vector local with a backing may still hold null at run time
+// (loft#1715): it is pointed into that backing, never a store minted beside it, so the store a
+// closure record adopts is the one the capture names at the build (`@FR-O-Latest`).
 pub fn null_local_slot(e: el::El, vars: el_vars::Vars, v_nr: integer) -> vector<ir::Node> {
   if e.first_pass || v_nr < 0 || v_nr >= len(vars.vars) || vars.vars[v_nr].argument {
     return [];

@@ -803,7 +803,9 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   el_ir::v_block([el_ir::v_set(idx, step), get], st, "iter next")
 }
 
-// `vector_loop_break`'s forward test: the walk ends past the hoisted vector's last element.
+// `vector_loop_break`'s forward test: the walk ends past the hoisted vector's last element — on
+// its length, never on the element's value (`@FR-I-Done`): a null the vector holds shares the
+// out-of-bounds sentinel, and a value-struct element is copied fresh on bind (@PLN101).
 pub fn vector_past_end(e: el::El, vec: integer, idx: integer) -> ir::Node {
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
   el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]), ir::NdVar { n: idx }]), brk, ir::NdNull)
@@ -1000,6 +1002,8 @@ fn empty_constant_range(e: el::El, source: integer) -> boolean {
   }
 }
 
+// The copy a yield of an existing record takes; a record that may own a droppable is refused,
+// since a copy of it would release the resource a second time (`@FR-H-Copy-Refuse`).
 pub fn yield_owned_record(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::TypeT, step: ir::TypeT) -> ir::Node? {
   if yield_is_fresh(e, vars, v, tp) {
     return v;
@@ -1435,7 +1439,9 @@ pub struct KeyRange {
   pub partial: boolean = false,
   // What stands before the walk's start: a call source held in `_vector_N` (`hold_loop_source`).
   pub pre: vector<ir::Node> = [],
-  // The store type `OpRemove` takes inside a key range walk (`1272`), and the field syntax node.
+  // The store type `OpRemove` takes inside a key range walk (loft#1272) — an index's own, a
+  // sorted one's element type, which owns what the removal frees (loft#903) — and the field
+  // syntax node.
   pub rm_tp: integer = 0,
   pub fie: integer = -1,
   pub ct: ir::TypeT = ir::TyVoid
@@ -1502,7 +1508,7 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
   }
   pre: vector<ir::Node> = [];
   // (A call of a program function answering a sorted or an index is evaluated once, its answer
-  // held in `_vector_N` — `hold_loop_source` — and walked there.)
+  // held in `_vector_N` — `hold_loop_source`, loft#2579 — and walked there.)
   if cv < 0 && keyed_call_source(e, n) {
     cx = el_ex_assign::expression(e, vars, n);
     cb = el_types::base(cx.tp);
@@ -1822,6 +1828,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   destructure = len(binds) > 1;
   src_id = if destructure { el_vars::destructure_label(vars, e.p.line[in_tok] ?? 0, e.p.col[in_tok] ?? 0) } else { binds[0] };
+  // The name this comprehension's loop binds, its variable and its `#index` / `#next` hanging
+  // off it: a second comprehension over the same name shares nothing with the first (loft#915).
   id = if src_id == "_" { "_" } else { el_vars::loop_binding(vars, src_id) };
   // `rev(src)` walks the hoisted vector from its end, as the `for` statement's reversed walk does
   // (the index starts at the length, the "rev step", both exits); `unordered(src)` skips the key
@@ -1953,6 +1961,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
             e.b.data.definitions[cum].attributes += [el::attribute("vector", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] })];
           }
         }
+        // (One refusal for the source: a nullable collection's names the `?` and both
+        // discharges, the fallback only where that said nothing — loft#1453.)
         if !el_types::is_unknown(x.tp) && !nullable_collection_refusal(e, x.tp, "iterate over", "is iterable", "zero iterations") {
           el::refuse(e, "a comprehension over this source: {type_kind(x.tp)}");
         }
@@ -2083,6 +2093,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // A range comprehension whose body is one constant fills (`try_const_fill_comprehension`),
   // and one over constant bounds may unroll (`try_const_unroll_comprehension`) — not carried.
+  // A body that does not vary with the loop variable IS a fill (loft#884):
   // `try_const_fill_comprehension`, carried for a local bound to `[for _ in 0..n { K }]` with
   // `n` a name or a literal: the constant pushed once and copied `n` times (`OpAppendCopy`).
   // Any other fill (a value position's "Const fill comprehension" block, a start that is not
@@ -2134,7 +2145,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     TyEnum { n: men, is_ref: mer, dep: _ } => if mer && !is_nullable_wrapper(e, in_t) { men } else { -1 },
     _ => -1
   };
-  // (So is a vector element: its handle zeroed, the body's vector copied in, `OpCopyRecord`.)
+  // (So is a vector element: its handle zeroed, the body's vector copied in, `OpCopyRecord` —
+  // a `vector<τ>?` one too, the shape asked of its base, `@FR-N-Shape`.)
   made_vec = el_types::base(in_t) is TyVector && (el_types::elem_name(e, in_t) != "" || el_ex_base::has_nullable_vec_elem(in_t)) && (!(b.tp is TyOptional) || in_t is TyOptional);
   made = (in_t is TyText || made_d >= 0 || made_vec) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional));
   // (So is a TUPLE element of plain scalars and texts: the body into `_comp_N`, each member
@@ -2265,11 +2277,16 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   rs_setup_ops = if ren_bsrc >= 0 { [for rsn2 in rs_kr.setup { el_ex_base::rename_var(rsn2, v, ren_bsrc) }] } else { rs_kr.setup };
   rr_start_code = if ren_bsrc >= 0 { el_ex_base::rename_var(rr_kr.start, v, ren_bsrc) } else { rr_kr.start };
   steps: vector<ir::Node> = [el_ir::v_set(step_v, nx_code)];
+  // (Where the item decides the end, it is `item_absent_node`'s test, the `for` statement's —
+  // never the item's truth, which ends a `boolean` walk at its first `false`: loft#2415, the
+  // loft#1310 shape.)
   if keyed || snap {
     steps += [el_ir::v_if(el_ex_walk::item_absent_node(e, step_v, elem), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
   } else if gen {
     steps += [el_ir::v_if(el::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: gvar }]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
   } else if texted {
+    // (A text walk ends on its POSITION, never on the character read: a NUL the text holds is
+    // `character`'s null, loft#755.)
     tbrk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     steps += [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: ttv }])]), tbrk, ir::NdNull), el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpSizeText", [ir::NdVar { n: ttv }]), ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
   } else if ref_vec {
@@ -2335,6 +2352,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       }
     }
     if made_vec {
+      // (The element row is the one the `+=` append derives: one derivation, loft#624.)
       ivk = el_ex_vector::append_row(e, in_t);
       if ivk < 0 {
         el::refuse(e, "a comprehension of vectors with no row for the element");

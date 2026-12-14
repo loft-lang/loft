@@ -1,11 +1,51 @@
-uncarried	237
+uncarried	24
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_ex_assign.loft
+port	selfhost/src/el_ex_closure.loft
 port	selfhost/src/el_ex_for.loft
+port	selfhost/src/el_ex_into.loft
 port	selfhost/src/el_ex_link.loft
 port	selfhost/src/el_ex_literal.loft
 port	selfhost/src/el_ex_loop.loft
+port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_ex_vector.loft
 port	selfhost/src/scope_fn.loft
 port	selfhost/src/scope_free_vars.loft
+registered	@FR-B-Ref-AnnotationOnly	The port's syntax tree reads `!&a` as a unary `&` under the prefix, and `walk_fn_syn_diags` refuses every `&` that is a sub-expression.	selfhost/src/el_diag.loft
+registered	loft#1167	The port parses `debug_assert` in any expression position, and `intrinsic` refuses it ("the intrinsic `debug_assert`").	selfhost/src/el_ex_builtin.loft
+registered	@PLN53	The port reports an undefined prefix operand as it reports any undefined name (`el_diag::unknown_variable`); no pass-1 placeholder reaches its code generator.	selfhost/src/el_ex_name.loft
+registered	LOFT_DECLARATIONS.md	The port reads a `&` scalar link as the scalar it names at every name read (`@FR-B-Ref-Uniform`), so a tuple member is never the link.	selfhost/src/el_ex_name.loft
+registered	loft#767	The port tokenizes the whole source before it parses, each hole's tokens marked as they are scanned, so no parser asks the lexer which mode a string was read in.	lib/loft_syntax/src/lex.loft
+registered	@PLN86	The port's sandbox check is its own pass over the elaborated program, not a mark made where a lambda is parsed.	selfhost/src/sandbox.loft
+registered	loft#1349	The port reads a lambda through `parse_function`, which boxes a lifetime-bearing tuple return in `boxed_tuple_return` as it does a named function's.	selfhost/src/el_definitions.loft
+registered	@PLN115	The port keeps no resolution index: the lambda parameter declaration an editor looks up is recorded by the Rust host.
+registered	loft#2614	The port reads a lambda through `parse_function`, which names its declared parameters the user's (`mark_declared_parameters`) as it does a named function's.	selfhost/src/el_definitions.loft
+registered	@FR-Disp-Hint	The port gives a short lambda no hint where the call names several definitions, and `lambda_expr` refuses it ("a short lambda (`|…|`) with no `fn(…)` its position expects").	selfhost/src/el_dispatch.loft
+registered	@C115	The port refuses a lambda that writes a parameter it captures, a `&` scalar among them (`refuse_lambda`: "a lambda that captures a local of its function: a parameter written by it").
+registered	loft#1250	The port refuses a lambda that writes a `const` parameter it captures (`refuse_lambda`: "a lambda that captures a local of its function: a parameter written by it"), so the const-parameter message is not reached.
+registered	loft#739	The port makes a scalar capture's cell, its `value` flag matching its type, in `ensure_cell`.	selfhost/src/el_cell.loft
+registered	@C180	The port gives a captured struct, vector or fn-ref parameter its owner slot in `add_capture_owner_slots`.	selfhost/src/el_definitions.loft
+registered	loft#2350	The port withdraws a written text return buffer from its closure in `withdraw_written_text_buffers`.	selfhost/src/el_definitions.loft
+registered	loft#2496	The port lays a closure record out late in `lay_out_late`, blocked by an unknown field only.	selfhost/src/el_schema.loft
+registered	loft#762	The port binds a comprehension's `_` to its own fresh slot and names the outer one again after the body in `loop_var`.	selfhost/src/el_ex_base.loft
+registered	loft#2321	The port gives back an ended binding a loop variable's spelling named, after the body, in `loop_var`.	selfhost/src/el_ex_base.loft
+registered	loft#2658	The port's `map_call` and `filter_call` walk a vector only (a keyed source is refused: "a `map` over or to an element of this kind"), so no combinator holds a keyed snapshot beside its callback.
+registered	loft#1213	The runtime materialises an absent keyed FIELD in place (`collection_rec`); the port runs that on the shared C runtime and builds nothing for it at the append.
+registered	loft#2008	The port's keyed field append builds no vector copy and takes no snapshot (`field_append`'s `keyed_field`), so its lookups read the keyed store.	selfhost/src/el_ex_append.loft
+registered	loft#1689	The port's field append takes the plain form for a vector that is a tuple member of a field (`field_append`'s `tuple_member_vec`, the field access naming no field).	selfhost/src/el_ex_append.loft
+registered	@FR-H-LongRef	The port lays a pointer target's collection out as linked records, each element a record of its own, in `el_schema`.	selfhost/src/el_schema.loft
+registered	STORE_RECORDS.md	The home doc of the LOFT_NO_TUPLE_FN_LOCAL and LOFT_NO_APPEND_SOURCE_DISARM switches, which the port does not have.
+registered	@C90	The nullable scalar cell (`__cell_opt_<stem>`) is named in the port's cell module, not in the files that port vectors.rs.	selfhost/src/el_cell.loft
+registered	@FR-L-CapBox	A narrow integer cell keeps its whole spec in the port's cell module (`cell_value_type`, `int_cell_stem`).	selfhost/src/el_cell.loft
+registered	@FR-Col-Hash	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
+registered	@FR-Col-Sorted	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
+registered	@FR-Col-Index	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
+registered	@FR-Col-Spatial	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
+registered	@FR-Col-Trie	The keyed-kind question is answered by the port's `keyed_kind`, kept in the base module.	selfhost/src/el_ex_base.loft
+registered	formal/IMPLEMENTATIONS.md	Its keyed-family note belongs to `is_keyed`, whose port twin `keyed_kind` is kept in the base module.	selfhost/src/el_ex_base.loft
+registered	loft#1070	The port refuses a record member with no store type ("a tuple member copy of a record of this kind") where the Rust keeps a generic's type-variable member uncopied.
+registered	@PLN17	A comment in a Rust unit test of `auto_deref_boxed_scalar`; the port has no unit tests of the parser.

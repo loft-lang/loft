@@ -857,8 +857,9 @@ pub fn free_call_hint(e: el::El, name: text, types: vector<ir::TypeT>) -> intege
 }
 
 // port: fields.rs (the method call's `hint_nr`)
-// For `x.name(…)`: no hint where the receiver is shared in the set, the one method `candidates`
-// finds, else `fallback` (the receiver type's own slot).
+// For `x.name(…)`: no hint where the receiver is shared in the set (`@FR-Disp-Hint`, @PLN162: a
+// set's first member would type an untyped `|x|` by declaration order), the one method
+// `candidates` finds, else `fallback` (the receiver type's own slot).
 pub fn method_hint(e: el::El, name: text, receiver: ir::TypeT, fallback: integer) -> integer {
   if receiver_shared_in_set(e, name, receiver) {
     return -1;

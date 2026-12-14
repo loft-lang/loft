@@ -2,7 +2,6 @@ uncarried	2
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_tuple.loft
-registered	@FR-N-Shape	A bound stub is re-resolved by the port's `re_resolve_stub`, which asks the method of the binding with its `?` peeled.	selfhost/src/el_ex_base.loft
 registered	@FR-Op-Std	A bound stub is re-resolved by the port's `re_resolve_stub`, which never answers a program's `fn Op…`.	selfhost/src/el_ex_base.loft
 registered	@FR-G-Sat	The member answering a bound stub is chosen by its signature in the port's `bound_op_member` and `re_resolve_stub`.	selfhost/src/el_ex_base.loft
 registered	@FR-F-Recv	The port's `bound_op_member` picks among the receiver's operator members by the stub's parameters at the binding.	selfhost/src/el_ex_base.loft
@@ -20,7 +19,6 @@ registered	@FR-O-Proxy	Which work refs take a preamble null-init is the port's `
 registered	@C182	An instance's field is read by the port's `field_get`, which reads a linked (out-of-line) child through its child record.	selfhost/src/el_ex_base.loft
 registered	@FR-E-Asgn	An instance's whole write of a vector field is the port's `lower_open_field_set`, which empties the field and refills it.	selfhost/src/el_ex_name.loft
 registered	@C185	The port refuses a template body holding a `tvparamset` block (`instance_carried`; `fill_instance` refuses "a generic body holding a `tvparamset` block").
-registered	@FR-T-Ref	The port refuses a template body holding a `tvparamset` block (`instance_carried`; `fill_instance` refuses "a generic body holding a `tvparamset` block").
 registered	loft#1078	The port's `lower_open_object` mints its work ref from the pass-2 sequence (`el_vars::work_ref_p2`).	selfhost/src/el_ex_name.loft
 registered	loft#1689	An instance's update of a vector field replaces it (`OpReplaceVector`) in the port's `lower_open_object`.	selfhost/src/el_ex_name.loft
 registered	loft#1868	The port refuses a template body holding a `tvtupleelem` block (`instance_carried`; `fill_instance` refuses "a generic body holding a `tvtupleelem` block").
