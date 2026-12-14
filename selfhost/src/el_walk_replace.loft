@@ -25,7 +25,6 @@ use el_ex_base;
 use el_ex_name;
 use el_ex_vector;
 use el_ex_object;
-use el_ex_method;
 use el_walk_places;
 use el_walk_rec::*;
 use own;
@@ -353,7 +352,7 @@ pub fn copy_to_instance(e: el::El, g: integer, d: integer, h: integer, bound: ir
 // `WalkReplaceFn::substitute_types`: the walked collection's type as the instance has it.
 fn instance_rewrite(e: el::El, rw: WalkRewrite, h: integer, bound: ir::TypeT) -> WalkRewrite {
   r = rw;
-  r.coll_tp = el_types::close_open(e, el_ex_method::substitute_var(rw.coll_tp, h, bound), [el_types::TypeBinding { holder: h, bound: bound }]);
+  r.coll_tp = el_types::close_open(e, el_ex_object::substitute_var(rw.coll_tp, h, bound), [el_types::TypeBinding { holder: h, bound: bound }]);
   r
 }
 

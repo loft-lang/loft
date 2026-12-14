@@ -1,6 +1,3 @@
 uncarried	0
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_object.loft
-port	selfhost/src/el_ex_call_expr.loft
-port	selfhost/src/el_ex_statement.loft
-port	selfhost/src/el_ex_method.loft

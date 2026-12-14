@@ -16,9 +16,7 @@ use el_dispatch;
 use el_trace;
 use el_ex_assign;
 use el_ex_object;
-use el_ex_call_expr;
-use el_ex_method;
-use el_ex_call_expr::(CLEAR_KEYED_VIEW);
+use el_ex_object::(CLEAR_KEYED_VIEW);
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other
@@ -119,12 +117,12 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
   // group unlinks the removed element from every keyed sibling before `OpRemoveVector`.
   if group_member(e, x.code) {
     coll = el_ir::unspan(x.code);
-    site = el_ex_call_expr::keyed_field_site(e, vars, coll);
+    site = el_ex_object::keyed_field_site(e, vars, coll);
     if site == null {
       el::refuse(e, "a `remove` from a vector member of a linked collection group");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    members = el_ex_call_expr::keyed_group_members(e, site!.tp, site!.off);
+    members = el_ex_object::keyed_group_members(e, site!.tp, site!.off);
     ops: vector<ir::Node> = [];
     idx_val = i.code;
     if !(el_ir::unspan(i.code) is NdVar || el_ir::unspan(i.code) is NdInt) {
@@ -141,7 +139,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
     ops += [el_ir::v_set(found, el::cl(e, "OpVectorRef", [coll, idx_val]))];
     for m in members {
       if m.off != site!.off {
-        ops += [el::cl(e, "OpHashRemove", [el_ex_call_expr::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
+        ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
       }
     }
     ops += [el::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];
@@ -176,7 +174,7 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
     el::refuse(e, "the intrinsic `{kind}`");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  call_pos = el::pos_at(e, el_ex_method::after_paren(e, at));
+  call_pos = el::pos_at(e, el_ex_object::after_paren(e, at));
   list: vector<ir::Node> = [];
   types: vector<ir::TypeT> = [];
   for a in args {
