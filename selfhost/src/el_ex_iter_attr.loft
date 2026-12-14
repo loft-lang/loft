@@ -514,6 +514,26 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // loft#1540, `@FR-Const-Foreign`: `#remove` deletes from the collection the
+  // loop walks, so over a value-const value it is a write through a read-only name, as
+  // `ps.remove(i)` is — asked of the variable the walked value reads out of (the root the loop's
+  // own read-only marking asks, `const_view_root`), else of the collection variable the loop
+  // holds.  Foreign data has no `const` to remove.
+  if !e.first_pass {
+    croot = el_ex_base::const_view_root(e, vars.active_values[k] ?? ir::NdNull, true);
+    if croot < 0 || croot >= len(vars.vars) || !(vars.vars[croot].value_const || vars.foreign_bound.contains(croot)) {
+      clc = find_loop_coll(vars, lv);
+      croot = if clc != null { clc!.coll_var } else { -1 };
+    }
+    if croot >= 0 && croot < len(vars.vars) && (vars.foreign_bound.contains(croot) || vars.vars[croot].value_const) {
+      cnm = el_vars::written_name_of(vars, croot);
+      foreign = vars.foreign_bound.contains(croot);
+      cplace = if foreign { "'{cnm}', data the program does not own" } else if vars.vars[croot].argument { "const parameter '{cnm}'" } else { "const variable '{cnm}'" };
+      ccure = if foreign { "build a filtered copy" } else { "remove 'const' there, or build a filtered copy" };
+      el::diag_error(e, at, "Cannot remove with '{var}#remove': the loop walks {cplace}, whose value is read-only; {ccure}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+  }
   // Keyed range walk (`KeyLoop`).
   kl_at = len(vars.key_loops) - 1;
   #decreases kl_at
