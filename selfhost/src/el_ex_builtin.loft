@@ -144,7 +144,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
     ops += [el_ir::v_set(found, el::cl(e, "OpVectorRef", [coll, idx_val]))];
     for m in members {
       if m.off != site!.off {
-        ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
+        ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off, m.content), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
       }
     }
     ops += [el::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];

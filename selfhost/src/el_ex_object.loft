@@ -1724,7 +1724,7 @@ pub fn keyed_field_remove(e: el::El, vars: el_vars::Vars, coll: ir::Node, db_tp:
   ops = [el_ir::v_set(found, get_rec)];
   for m in members {
     if m.off != site!.off {
-      ops += [el::cl(e, "OpHashRemove", [keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
+      ops += [el::cl(e, "OpHashRemove", [keyed_field_at(coll, m.off, m.content), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
     }
   }
   ops += [el::cl(e, "OpHashRemove", [coll, ir::NdVar { n: found }, db_tp])];
@@ -1816,10 +1816,11 @@ pub fn keyed_group_members(e: el::El, s: integer, off: integer) -> vector<GroupM
   out
 }
 
-// `Parser::keyed_field_at`: the same field read with another byte offset.
-pub fn keyed_field_at(coll: ir::Node, off: integer) -> ir::Node {
+// `Parser::field_at`: the same field read with another byte offset — and, given one, the
+// sibling's own type, as a read of that field names it (`tp`, its view bit dropped).
+pub fn keyed_field_at(coll: ir::Node, off: integer, tp: integer = -1) -> ir::Node {
   match coll {
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == 1 { ir::NdInt { n: off } } else { a } }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == 1 { ir::NdInt { n: off } } else if a#index == 2 && tp >= 0 { ir::NdInt { n: tp % CLEAR_KEYED_VIEW } } else { a } }] },
     _ => coll
   }
 }

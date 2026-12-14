@@ -777,15 +777,23 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if nb == null || e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
+      // (`group_elem_write`: an element of a linked group's vector member leaves every keyed
+      // sibling first and is indexed again under its new key, `@FR-Col-Group`.)
+      gl = group_elem_begin(e, vars, place, p.tp);
+      gplace = if gl == null { place } else { ir::NdVar { n: gl!.found } };
       if el_schema::payload_has_home(e, pay_sd) {
         rx_h = el_ex_into::read_through_tag(e, vars, ex(nb!, ir::TyEnum { n: syn, is_ref: true, dep: [] }));
         if rx_h == null {
           return ex(ir::NdNull, ir::TyVoid);
         }
-        return ex(el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, place, rx_h!.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
+        hw = el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, gplace, rx_h!.code), ir::TyVoid, "nullable_elem_convert");
+        return ex(if gl == null { hw } else { group_elem_end(e, gl!, [hw], true) }, ir::TyVoid);
       }
       kt_n = el::def(e, syn).known_type;
-      ncopy = el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, place, nb!, syn, kt_n), place, ir::NdInt { n: kt_n }]);
+      ncopy = el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, gplace, nb!, syn, kt_n), gplace, ir::NdInt { n: kt_n }]);
+      if gl != null {
+        return ex(group_elem_end(e, gl!, [ncopy], true), ir::TyVoid);
+      }
       return ex(if len(ns_pre) == 0 { ncopy } else { ir::NdInsert { items: ns_pre + [ncopy] } }, ir::TyVoid);
     }
     x = el_ex_assign::expression(e, vars, rhs);
@@ -793,10 +801,19 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     if x.tp is TyNull {
+      // (A null leaves the group's keyed siblings and joins none: unlinked, not relinked.)
+      gn = group_elem_begin(e, vars, place, p.tp);
+      if gn != null {
+        return ex(group_elem_end(e, gn!, [el_ex_into::nullable_set_null(e, syn, ir::NdVar { n: gn!.found })], false), ir::TyVoid);
+      }
       ns_null = el_ex_into::nullable_set_null(e, syn, place);
       return ex(if len(ns_pre) == 0 { ns_null } else { ir::NdInsert { items: ns_pre + [ns_null] } }, ir::TyVoid);
     }
     if struct_ref(e, el_types::base(x.tp)) == pay_sd {
+      gx = group_elem_begin(e, vars, place, p.tp);
+      if gx != null {
+        return ex(group_elem_end(e, gx!, [el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true), ir::TyVoid);
+      }
       return ex(el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
     }
     refuse_known(e, x.tp, "a nullable record slot assigned {type_kind(x.tp)}");
@@ -1812,9 +1829,14 @@ fn grouped_vector_elem(e: el::El, vars: el_vars::Vars, place: ir::Node) -> boole
   }
 }
 
-fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node, bit: integer) -> ir::Node? {
-  rd = struct_ref(e, pt);
-  kt = el::def(e, rd).known_type;
+// `Parser::group_elem_write`'s opening: an element place of a linked group's VECTOR member
+// (`w.es[i]`, `OpVectorRef(OpGetField(base, off), i)`) bound ONCE to a borrowed work ref, its
+// index evaluated once, and unlinked from every keyed sibling (`group_sibling_unlinks`,
+// `@FR-Col-Group`: a record leaving through any member leaves every member).  Null when `place`
+// is no group member's element, so the caller keeps its own form.
+struct GroupWrite { ops: vector<ir::Node>, found: integer, base: ir::Node, tp: integer, fld: integer }
+
+fn group_elem_begin(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT) -> GroupWrite? {
   d_nr = -1;
   args: vector<ir::Node> = [];
   match place {
@@ -1860,22 +1882,40 @@ fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: 
   ops += [el_ir::v_set(found, to)];
   for m in members {
     if m.off != site!.off {
-      ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }])];
+      ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off, m.content), ir::NdVar { n: found }, ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }])];
     }
   }
-  src_code = staged_place_source(e, vars, ir::NdVar { n: found }, val, rd, kt);
-  dst_place = release_displaced_closures(e, vars, ir::NdVar { n: found }, ir::NdVar { n: found }, pt);
-  ops += [el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }])];
   fld = -1;
   for sf in el_schema::struct_fields(e, site!.tp) {
     if fld < 0 && sf.position == site!.off {
       fld = sf#index;
     }
   }
-  if fld >= 0 {
-    ops += [el::cl(e, "OpLinkRecord", [base, ir::NdVar { n: found }, ir::NdInt { n: site!.tp }, ir::NdInt { n: fld }])];
+  GroupWrite { ops: ops, found: found, base: base, tp: site!.tp, fld: fld }
+}
+
+// `group_elem_write`'s close: `write` (built on the bound element) after the unlinks, and —
+// when `relink` — the element handed back to the siblings through `OpLinkRecord`, indexed
+// under the key it now carries.
+fn group_elem_end(e: el::El, g: GroupWrite, write: vector<ir::Node>, relink: boolean) -> ir::Node {
+  ops = g.ops + write;
+  if relink && g.fld >= 0 {
+    ops += [el::cl(e, "OpLinkRecord", [g.base, ir::NdVar { n: g.found }, ir::NdInt { n: g.tp }, ir::NdInt { n: g.fld }])];
   }
   ir::NdInsert { items: ops }
+}
+
+fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node, bit: integer) -> ir::Node? {
+  rd = struct_ref(e, pt);
+  kt = el::def(e, rd).known_type;
+  g = group_elem_begin(e, vars, place, pt);
+  if g == null {
+    return null;
+  }
+  found = g!.found;
+  src_code = staged_place_source(e, vars, ir::NdVar { n: found }, val, rd, kt);
+  dst_place = release_displaced_closures(e, vars, ir::NdVar { n: found }, ir::NdVar { n: found }, pt);
+  group_elem_end(e, g!, [el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }])], true)
 }
 
 // `use_analysis::place_root`: the variable itself, or the root of an `OpGet…` read's first
