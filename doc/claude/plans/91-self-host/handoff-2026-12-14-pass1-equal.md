@@ -19,6 +19,11 @@ formal rules: report it (to the owner and the tester) instead.
   - `lil_check`: 2523 of 3027 pass both halves, 0 unexpected, 504 known failing.
   The corpus row and program counts are the comparison baseline for the next change: a change
   must fix rows and lose none (`cmp.py` below), and move no program verdict.
+- **Owed by this work, yours to do (owner):** `selfhost/src/el_ex_null.loft` (5015 lines) and
+  `el_ex_object.loft` (5006) passed the 5000-line ceiling (`5b3c456adf`, `19b8b5f422`), so
+  `doc_hygiene::no_loft_source_file_passes_the_ceiling` is red.  Split each into parts of at
+  most 2500 lines, a pure move in its own commit (the `split-file` skill), when no other edit
+  to them is in flight.
 
 ## The loop, per change
 
