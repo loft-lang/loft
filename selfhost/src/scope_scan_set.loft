@@ -2200,7 +2200,8 @@ fn ends_in_if(v: ir::Node) -> boolean {
 
 // port: arm_lift.rs fn sink_set_into_arms — the statement form of `Set(v, <value branch>)`:
 // every arm tail `t` becomes `Set(ov, t)`, or null where an arm tail is not one a plain bind can
-// take as it is.
+// take as it is.  A `??` chain's own block is sunk as a unit, bound whole, never through its
+// hoisted `__ncc_N` temp (loft#1612).
 pub fn sink_set_into_arms(b: ir::Bundle, v: integer, ov: integer, value: ir::Node, f: ir::Function, beside_any: boolean) -> ir::Node? {
   match scope_fn::unspan(value) {
     NdBlock { block } => if block[0]!.name == "ncc" || block[0]!.name == "Object" { return null; },
