@@ -1459,7 +1459,7 @@ fn sorted_shape_findings(fs: vector<ShapeFinding>) -> vector<ShapeFinding> {
   out
 }
 
-// port: store_records.rs Run::unvetoable's `points_found` clause (`@FR-H-RefHome`).
+// `Run::unvetoable`'s `points_found` clause (`@FR-H-RefHome`).
 fn points_found_has(r: Run, f: Finding) -> boolean {
   for p in r.points_found {
     if p.kind == f.kind && p.site == f.site && p.detail == f.detail {

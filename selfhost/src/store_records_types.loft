@@ -908,7 +908,7 @@ pub struct Run {
   // its source through a closure's captures (`@FR-L-CapOwn`, loft#2879); the heap graphs veto no
   // finding about one.
   pub copy_shared: vector<integer>,
-  // port: store_records.rs Run.points_found — `@FR-H-RefHome`, the findings of a stored
+  // `Run.points_found` — `@FR-H-RefHome`, the findings of a stored
   // reference read through its holder after its record ended (`use_points`): the heap graphs
   // follow no stored reference, so they veto none of them.  `LOFT_RECORDS_VETO_POINT_READS=1`
   // lets them veto the reads again.
