@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-RangedCall` — A FUNCTION OF 64 OR MORE PARAMETERS COMPILES, ITS CALLS PLAIN (plan 246,
+// `src/c/body.rs` `ranged_call`; `tests/limits_full/the-counts-within-the-limit-compile.loft`).
+//
+// A twin is named by a mask beside the arguments, and a call of more than 63 arguments has no
+// twin name, so the ranged twin, an optimisation, is not chosen there: the plain call is
+// emitted.  A mask names parameters 0..62 only — `1 << 63` is integer's null — so a mask read
+// past that bound must answer "no".  The port's C writer read it past the bound and took
+// parameter 63 on for a store link ("cgen: not carried: n_w64: a store link that is not a
+// link"), so every function of 64 or more parameters failed to compile; 63 compiled.
+//
+// Axes this file MOVES:  the parameter count (63, 64, 70), the arguments proven in range (a
+//                        counted loop's index, literals).
+// Axes it HOLDS FIXED:   integer parameters, the call in a counted loop.
+//
+// CHANNEL: the printed sums and the asserts; the C half's compile.
+// Hand-computed: w63 = i + 1953 -> 5862, w64 = i + 2016 -> 6051, w70 = i + 2415 -> 7248 over
+// i in 0..3.
+
+fn w63(a0: integer, a1: integer, a2: integer, a3: integer, a4: integer, a5: integer, a6: integer, a7: integer, a8: integer, a9: integer, a10: integer, a11: integer, a12: integer, a13: integer, a14: integer, a15: integer, a16: integer, a17: integer, a18: integer, a19: integer, a20: integer, a21: integer, a22: integer, a23: integer, a24: integer, a25: integer, a26: integer, a27: integer, a28: integer, a29: integer, a30: integer, a31: integer, a32: integer, a33: integer, a34: integer, a35: integer, a36: integer, a37: integer, a38: integer, a39: integer, a40: integer, a41: integer, a42: integer, a43: integer, a44: integer, a45: integer, a46: integer, a47: integer, a48: integer, a49: integer, a50: integer, a51: integer, a52: integer, a53: integer, a54: integer, a55: integer, a56: integer, a57: integer, a58: integer, a59: integer, a60: integer, a61: integer, a62: integer) -> integer { a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + a17 + a18 + a19 + a20 + a21 + a22 + a23 + a24 + a25 + a26 + a27 + a28 + a29 + a30 + a31 + a32 + a33 + a34 + a35 + a36 + a37 + a38 + a39 + a40 + a41 + a42 + a43 + a44 + a45 + a46 + a47 + a48 + a49 + a50 + a51 + a52 + a53 + a54 + a55 + a56 + a57 + a58 + a59 + a60 + a61 + a62 }
+fn w64(a0: integer, a1: integer, a2: integer, a3: integer, a4: integer, a5: integer, a6: integer, a7: integer, a8: integer, a9: integer, a10: integer, a11: integer, a12: integer, a13: integer, a14: integer, a15: integer, a16: integer, a17: integer, a18: integer, a19: integer, a20: integer, a21: integer, a22: integer, a23: integer, a24: integer, a25: integer, a26: integer, a27: integer, a28: integer, a29: integer, a30: integer, a31: integer, a32: integer, a33: integer, a34: integer, a35: integer, a36: integer, a37: integer, a38: integer, a39: integer, a40: integer, a41: integer, a42: integer, a43: integer, a44: integer, a45: integer, a46: integer, a47: integer, a48: integer, a49: integer, a50: integer, a51: integer, a52: integer, a53: integer, a54: integer, a55: integer, a56: integer, a57: integer, a58: integer, a59: integer, a60: integer, a61: integer, a62: integer, a63: integer) -> integer { a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + a17 + a18 + a19 + a20 + a21 + a22 + a23 + a24 + a25 + a26 + a27 + a28 + a29 + a30 + a31 + a32 + a33 + a34 + a35 + a36 + a37 + a38 + a39 + a40 + a41 + a42 + a43 + a44 + a45 + a46 + a47 + a48 + a49 + a50 + a51 + a52 + a53 + a54 + a55 + a56 + a57 + a58 + a59 + a60 + a61 + a62 + a63 }
+fn w70(a0: integer, a1: integer, a2: integer, a3: integer, a4: integer, a5: integer, a6: integer, a7: integer, a8: integer, a9: integer, a10: integer, a11: integer, a12: integer, a13: integer, a14: integer, a15: integer, a16: integer, a17: integer, a18: integer, a19: integer, a20: integer, a21: integer, a22: integer, a23: integer, a24: integer, a25: integer, a26: integer, a27: integer, a28: integer, a29: integer, a30: integer, a31: integer, a32: integer, a33: integer, a34: integer, a35: integer, a36: integer, a37: integer, a38: integer, a39: integer, a40: integer, a41: integer, a42: integer, a43: integer, a44: integer, a45: integer, a46: integer, a47: integer, a48: integer, a49: integer, a50: integer, a51: integer, a52: integer, a53: integer, a54: integer, a55: integer, a56: integer, a57: integer, a58: integer, a59: integer, a60: integer, a61: integer, a62: integer, a63: integer, a64: integer, a65: integer, a66: integer, a67: integer, a68: integer, a69: integer) -> integer { a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + a17 + a18 + a19 + a20 + a21 + a22 + a23 + a24 + a25 + a26 + a27 + a28 + a29 + a30 + a31 + a32 + a33 + a34 + a35 + a36 + a37 + a38 + a39 + a40 + a41 + a42 + a43 + a44 + a45 + a46 + a47 + a48 + a49 + a50 + a51 + a52 + a53 + a54 + a55 + a56 + a57 + a58 + a59 + a60 + a61 + a62 + a63 + a64 + a65 + a66 + a67 + a68 + a69 }
+
+fn main() {
+  t63 = 0;
+  t64 = 0;
+  t70 = 0;
+  for i in 0..3 {
+    t63 += w63(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62);
+    t64 += w64(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+    t70 += w70(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69);
+  }
+  println("{t63} {t64} {t70}");
+  assert(t63 == 5862 && t64 == 6051 && t70 == 7248, "sums {t63} {t64} {t70}");
+}
