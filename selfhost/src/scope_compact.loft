@@ -7,6 +7,7 @@
 // (`OpKeepVectorRange`), and `t += g; t += V; V = t` is one `OpPrependVector`.  The loop matcher
 // is `scope_byte_copy::match_loop` (Rust's `compact::match_loop`).  Run by `check` on the
 // settled body, after `copy_view`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;

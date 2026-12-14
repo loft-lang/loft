@@ -20,6 +20,7 @@
 //
 // The Rust scan keys the skipped statements and the walks by IR address; here by path
 // (`opt_decode_view::child`), marked in the code once the plan is made.
+// Part of the native C generator (`@I68`), which acts on the plan.
 
 use ir;
 use loop_shape;

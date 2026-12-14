@@ -12,6 +12,7 @@
 // reads it, when the memo is clear, and every statement that may write `t` clears the memo after
 // it.  The memo is cleared before each entry to the outermost loop that reads `len(t)`.  A
 // function that yields or runs arms in parallel is left alone.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;

@@ -5,6 +5,7 @@
 // `float` and `single`: the operator `OpPowFloat(E, x)` and the stdlib call `pow(E, x)`, where
 // `E` is the constant `OpMathEFloat()` (cast to `single` for the single form) or a literal with
 // exactly its bits.  The result is `OpMathFuncFloat(10, x)` / `OpMathFuncSingle(10, x)`.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;

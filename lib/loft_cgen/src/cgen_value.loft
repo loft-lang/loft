@@ -6,6 +6,7 @@
 // `vr_param_read_only` (`src/value_record.rs`) and `tuple_arg_address`
 // (`src/c/body/value.rs`).  `@FR-R-ValueRecord`'s pointer clause: a parameter the body only
 // READS arrives as `const loft_tupN *`, so the callee reads the caller's struct where it is.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

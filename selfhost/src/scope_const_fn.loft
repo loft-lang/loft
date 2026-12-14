@@ -8,6 +8,7 @@
 // view of the constant (`OpConstRef(k)`), its buffer's guarded mints dropped where nothing else
 // names it.  Run by `check` on the settled body after `rebind_place`, as Rust's is.  Rust keys
 // the admitted calls by their address; here by their path through the body.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -333,7 +334,8 @@ fn substitute(b: ir::Bundle, cx: Cx, v: ir::Node, path: text) -> ir::Node {
   ir_pass_tree::with_children(v, [for c in kids { substitute(b, cx, c, step(path, c#index)) }])
 }
 
-// port: const_fn.rs fn is_guard_of — `if OpRefIsNull(b) …`.
+// port: const_fn.rs fn is_guard_of — `if OpRefIsNull(b) …`, the lazy mint guard of buffer `b`
+// (`@FR-O-LazyBuffer`).
 fn is_guard_of(v: ir::Node, b: integer, is_null: integer) -> boolean {
   match scope_fn::unspan(v) {
     NdIf { cond } => match scope_fn::unspan(cond) {
@@ -398,8 +400,8 @@ fn literal(b: ir::Bundle, a: ir::Node) -> boolean {
 
 struct Done { done: boolean = false }
 
-// port: const_fn.rs fn copy_from_twin — the first `Vector` literal block of the body made one
-// copy of the twin.
+// port: const_fn.rs fn copy_from_twin — the first `Vector` literal block of the body made one copy
+// of the twin, so a huge table is no huge function (loft#1697).
 fn copy_from_twin(b: ir::Bundle, code: ir::Node, d_nr: integer, twin: integer) -> ir::Node {
   content = match scope_fn::base(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) { TyVector { inner } => inner, _ => return code };
   elem = ir_fill_loop::vector_element_type(b, content);

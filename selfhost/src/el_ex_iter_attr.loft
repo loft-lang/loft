@@ -4,6 +4,7 @@
 // Expression elaboration, part: loop and list-link variable attributes (`#last`, `#remove`, and
 // `@C192` list-unlink refusal — `src/parser/collections.rs` `loop_last_expr`, `iter_op` `#remove`,
 // and `src/parser/list_unlink.rs`).
+// Part of the parser (`@I58`).
 use el_ex_base::*;
 use ir;
 use own;
@@ -418,8 +419,10 @@ pub fn remove_through_link(e: el::El, vars: el_vars::Vars, name: text, v: intege
   ex(ir::NdNull, ir::TyVoid)
 }
 
-// `@C192`: refuse `slot = slot.next` through a link `v` to a list node (`src/parser/list_unlink.rs:116`).
+// `@C192`, `@FR-B-Ref-Write`: refuse `slot = slot.next` through a link `v` to a list node (`src/parser/list_unlink.rs:116`).
 pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, amp_rhs: boolean, rhs: integer?, at: integer) -> boolean {
+  // Only on the second pass: on the first, a field of a type declared below has no layout yet
+  // (`@FR-F-Order`).
   if e.first_pass || op != "=" || amp_rhs || vars.unlink_word || rhs == null || v < 0 || v >= len(vars.vars) {
     return false;
   }

@@ -14,6 +14,7 @@
 // A statement that returns is lifted (its value to `loft_split_ret`, the part answering 1);
 // `LOFT_HOLD` and a statement that leaves the frame otherwise stay in the function; a `goto`
 // and its label land in one part.  A body this pass cannot read for certain stays whole.
+// Part of the native C generator (`@I68`).
 
 // A body over this many runtime-call sites is written in parts (`DEFAULT_BUDGET`).
 BUDGET = 300;
@@ -21,6 +22,7 @@ BUDGET = 300;
 // The budget the split runs under, 0 when it is off (`budget`): `LOFT_NO_C_SPLIT=1` over any
 // setting — the host sets it for a unit that keeps its functions whole (a shipped artefact) —
 // `LOFT_C_SPLIT=0` off, 1 or unreadable the default, any other number that budget.
+// A shipped unit keeps every function whole (NATIVE.md § Optimisation tiers).
 pub fn budget() -> integer {
   if (env_variable("LOFT_NO_C_SPLIT") ?? "0") != "0" {
     return 0;

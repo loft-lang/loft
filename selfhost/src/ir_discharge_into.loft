@@ -7,6 +7,7 @@
 // can hold the read as well: `w = <read>; if w is null then w = d`.  Exact when `w` appears in
 // neither the read nor the default, and the temporary is used nowhere else: its one assignment,
 // the test, the arm that moves it, and its free.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;

@@ -6,6 +6,7 @@
 // writes and `f#read(n) as T` reads (`Stores::read_data` / `Stores::write_data`).  The unit
 // writes one `loft_ser{tp}` / `loft_de{tp}` pair per type a program writes or reads; the
 // builtin types' pairs are in `loft_io.h`.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);
@@ -108,6 +109,7 @@ fn ser_fields(fields: vector<ir::DbField>) -> text {
 }
 
 // `read_data`: the value at `r` appended to `b`.
+// `@FR-L-Narrow-Decode` — a narrow integer's file form is its value, the bias undone.
 fn ser_body(b: ir::Bundle, tp: integer) -> text {
   out = "    loft_store_t *s = loft_store_of(cx, r);\n    (void) s; (void) le;\n";
   out += match b.types[tp]!.parts[0]! {
@@ -153,6 +155,8 @@ fn de_fields(b: ir::Bundle, fields: vector<ir::DbField>) -> text {
 }
 
 // `write_data`: the value at `r` from the `n` bytes at `d`.
+// `@FR-L-Narrow-Decode` — the file bytes of a narrow integer are its value modulo the width: the
+// one value in `[min, min + 65536)` they name is stored.
 fn de_body(b: ir::Bundle, tp: integer) -> text {
   out = "    loft_store_t *s = loft_store_of(cx, r);\n    (void) s; (void) le; (void) n;\n";
   out += match b.types[tp]!.parts[0]! {

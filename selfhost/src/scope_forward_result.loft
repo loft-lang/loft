@@ -6,6 +6,7 @@
 // OpAppendVector(rb, buf, _)` becomes `rb = head(…, rb); …` with `buf` read as `rb`, the delivery
 // pair and the hidden buffer's null guard gone.  Run by `scope_check::check` on the settled body,
 // after `@FR-R-ExitVector`, as `scopes::check` runs it.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -294,7 +295,8 @@ fn rename(n: ir::Node, from: integer, to: integer) -> ir::Node {
   ir_pass_tree::with_children(n, nk)
 }
 
-// The statement list of an admitted site rewritten.
+// The statement list of an admitted site rewritten.  The delivery's own clear goes: the callee's
+// entry clear is the buffer's reuse contract across calls (`@FR-R-RetAdopt`).
 fn applied(ops: vector<ir::Node>, site: Site, rb: integer) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for o in ops {

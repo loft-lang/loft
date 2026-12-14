@@ -7,6 +7,7 @@
 // its arms are every function the unit uses as a value whose visible parameters and result have
 // the signature's shapes.  `loft_drop_closure` releases a value's closure record through its
 // drop cascade.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use binds;
@@ -212,6 +213,8 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
     out += " uint64_t sn = cx->stores_allocated;";
   }
   vec_tp = if uses_vec_buf && ret == "ref" { vec_buf } else { -1 };
+  // A vector return hands the callee a store made for the call, kept when the result is it and
+  // freed otherwise (loft#1179).
   if vec_tp >= 0 {
     // The wrapper is made through the unit's type table, which a unit writes only for the
     // types it registers: one whose only use of the table is this call wrote none.

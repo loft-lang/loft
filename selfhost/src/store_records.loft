@@ -1624,6 +1624,8 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
 }
 
 // ── `@FR-B-Scope` out-of-scope check (`src/scope_check.rs`) ──
+// A local's value ends with its scope (`@FR-H-Drop`): a pass that homes it in a narrower block than
+// the one that reads it hands the reader a released value (loft#2636).
 
 struct ScopeFinding {
   d_nr: integer,
@@ -1641,6 +1643,8 @@ struct ScopeWalk {
   found: vector<ScopeFinding>,
 }
 
+// A type whose value has no store; `base`: a `τ?` is `τ`'s storage behind a nullability marker
+// (`@FR-N-Shape`).
 fn type_holds_no_store(tp: ir::TypeT) -> boolean {
   match binds::base(tp) {
     TyInteger { spec: _ } => true,

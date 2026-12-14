@@ -8,7 +8,7 @@
 //! constant separator into a hidden buffer (`split_call`), and the two facts
 //! `@FR-R-LoopRecord` reads of a local — the record it may keep and the type its mint names,
 //! which the variant pass asks before the IR phase.  Pure functions of `Data`, so they sit in
-//! the core layer with it (@PLN191).
+//! the core layer with it.
 use crate::data::{Data, DefType, Type, Value};
 
 pub(crate) fn call_named<'v>(stmt: &'v Value, data: &Data, name: &str) -> Option<&'v [Value]> {
@@ -36,7 +36,7 @@ pub(crate) fn as_int(v: Option<&Value>) -> Option<i32> {
     }
 }
 
-/// @PLN157 § V-o — is `d_nr` a stdlib ONE-OP wrapper: a loft function whose whole body is
+/// Is `d_nr` a stdlib ONE-OP wrapper: a loft function whose whole body is
 /// one native op over its own parameters (`pub fn len(both: vector) -> integer {
 /// OpLengthVector(both) }`, `sqrt` = `OpMathFuncFloat(9, both)`)?
 ///

@@ -214,6 +214,8 @@ fn rewrite_store_text(e: el::El, vars: el_vars::Vars, node: ir::Node, links: vec
       ir::NdCall { def_nr: g, args: [for a in args { rewrite_store_text(e, vars, a, links, work) }] }
     },
     NdCallRef { var: fv, args } => {
+      // A store-kind link handed on to a function value's `&text` parameter goes as the slot it
+      // holds, which makes that call store-kind too (loft#1656).
       pts: vector<ir::TypeT> = match el_types::base(el_vars::tp(vars, fv)) {
         TyFunction { args: pa } => pa,
         _ => []

@@ -688,7 +688,8 @@ pub fn counter_index(x: Cx, w: W, idx: ir::Node, held: text) -> text {
   if ctr >= 0 {
     return if in_list(w.in_range, ctr, held) { w.names[ctr]! } else { "" };
   }
-  // `wrapped_counter`: `counter % len` or `(counter + step) % len`.
+  // `wrapped_counter`: `counter % len` or `(counter + step) % len`, read without a test by
+  // `@FR-R-Base`'s counter clause.
   match loop_shape::unspan(idx) {
     NdCall { def_nr, args } => {
       name = cgen_fn::def_name(x.b, def_nr);

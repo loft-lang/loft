@@ -10,6 +10,7 @@
 // - `src/parser/walk_holder.rs` (`reread_holder_views`, `follow_holder_moves`)
 // - `src/parser/walk_follow.rs` (`own_removal_by_index`, `own_keyed_removal_keep`,
 //   `follow_moves_before_the_element`, `follow_moves_in_a_plain_walk`)
+// Part of the parser (`@I58`).
 
 use ir;
 use el_walk_rec::*;
@@ -72,6 +73,8 @@ pub fn open_step(open: integer, f_nr: integer) -> PlaceStep {
   PlaceStep { kind: STEP_OPEN, struct_tp: open, offset: f_nr }
 }
 
+// Somewhere further down, past the depth a summary keeps: it ends a place and matches no step, so
+// what is left is its ROOT, which the shared-parameter test reads (`@FR-F-ParamHeap`).
 pub fn deeper_step() -> PlaceStep {
   PlaceStep { kind: STEP_DEEPER, struct_tp: 65535, offset: 0 }
 }
@@ -167,6 +170,8 @@ pub fn db_key_owner(b: ir::Bundle, ptp: integer) -> integer {
   ptp
 }
 
+// `@FR-Col-Group` — replacing any member of a linked keyed group replaces the shared record set
+// every member views: two field offsets of one group are one place.
 fn same_keyed_group_offsets(b: ir::Bundle, st: integer, wo: integer, ro: integer) -> boolean {
   if st < 0 || st == 65535 || st >= len(b.types) {
     return false;
@@ -1024,6 +1029,8 @@ fn holder_chains(
   subs
 }
 
+// The holder form of `@FR-R-WalkPlain` (`@PLN241` P1c): a walk whose vector sits inside another
+// that grows while it runs re-reads its vector from a root that does not move, at every use.
 pub fn reread_holder_views(
   e: el::El,
   f: ir::Function,
@@ -2146,6 +2153,9 @@ fn has_iter_next_block(node: ir::Node) -> boolean {
   false
 }
 
+// `@FR-I-Position`, `@FR-R-WalkPlain` — the holder's element moves (`@PLN241` P1c): a walk over
+// `holder[k]…` whose body inserts into or removes from `holder` reads its vector at `holder[at]` at
+// each use, `at` moved beside each such write.
 pub fn follow_holder_moves(
   e: el::El,
   f: &ir::Function,

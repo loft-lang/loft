@@ -8,6 +8,7 @@
 // discharge block is the read alone.  The range end may also be a local `n` bound by `n = len(v)`
 // as the statement before the loop, or a length local (`opt_length::own_length_locals`).  Its
 // field clause, `field_decline`, is what `ir_forward_walk` asks for a walk over a record's field.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -311,7 +312,7 @@ fn is_length(ops: Ops, cn: Counter, d: ir::Node) -> boolean {
 }
 
 // An index inside `v` for every turn: a counter, or a counter wrapped at the length
-// (`loop_shape::wrapped_counter`).
+// (`loop_shape::wrapped_counter`), whose value is in `[0, n)` so `@FR-R-InRange` drops its `??`.
 fn in_range(b: ir::Bundle, ops: Ops, cn: Counter, at: ir::Node) -> boolean {
   u = scope_fn::unspan(at);
   match u {
@@ -397,7 +398,9 @@ fn wrapped_discharge(b: ir::Bundle, ops: Ops, node: ir::Node, cn: Counter) -> ir
 }
 
 // The record element read a discharge block wraps, when it reads `v` at an index the loop keeps
-// inside it (`NdNull` for none).
+// inside it (`NdNull` for none).  Never a scalar element: `v[i]?` also discharges an element whose
+// value is null (a non-null scalar type can hold the sentinel, `@C80`), which no loop bound rules
+// out.
 fn record_discharge(b: ir::Bundle, ops: Ops, node: ir::Node, cn: Counter) -> ir::Node {
   x = ncc(node);
   if x.t < 0 || ir_pass_tree::call_def(x.read) < 0 {
@@ -433,7 +436,8 @@ fn strip(b: ir::Bundle, ops: Ops, node: ir::Node, cn: Counter, c: Count) -> ir::
   n2
 }
 
-// The length local a `for i in 0..n` block's end `n` is, as aliases (`own` the pairs flat).
+// The length local a `for i in 0..n` block's end `n` is, as aliases (`own` the pairs flat): the
+// length-local form, which `@FR-R-Base` reads too.
 fn length_local_aliases(stmt: ir::Node, own: vector<integer>) -> vector<LenBind> {
   fb = match scope_fn::unspan(stmt) { NdBlock { block } => block[0]!, _ => return [] };
   if fb.name != "For block" {

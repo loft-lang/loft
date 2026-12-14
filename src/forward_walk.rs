@@ -10,7 +10,7 @@
 //! the reverse step sets the index below zero.  When the body can do neither, the walk is a
 //! counted loop: the length is read once before it, the iterator becomes the counted range's
 //! `Iter range` block over the same `p#index`, and the element read opens the body.  Then
-//! `(R-Rotate)` and `(R-LoopSlot)` apply as they do to `for i in 0..n`.
+//! `@FR-R-Rotate` and `@FR-R-LoopSlot` apply as they do to `for i in 0..n`.
 //!
 //! "Cannot resize" is decided by shape, and every unrecognised shape declines (keeping the walk
 //! as it is):

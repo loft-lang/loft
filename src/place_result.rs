@@ -1121,7 +1121,7 @@ fn apply_block(bl: &mut Block, path: &mut Path, plan: &Plan, ops: &Ops) {
 // buffer's record: a `__vdb_N` host is released whole at the exit that already stood there,
 // which takes the block with it, so that free stays empty — but a PARAMETER host's store is
 // the caller's, so the block is released on its own (`OpFreeRecordIn`), and a local host that
-// `(R-ExitVector)` moves into the return buffer is released by that rewrite, before its wrapper.
+// `@FR-R-ExitVector` moves into the return buffer is released by that rewrite, before its wrapper.
 // Declines, each keeping the copy: a read of the moved payload after the move, a second
 // destination, a nested loop, a `return` that names the local, an argument of the call that
 // reaches the host, a host bound after the loop or rebound anywhere, a buffer named anywhere
@@ -2048,7 +2048,7 @@ fn apply_loop(code: &mut Value, plan: &LoopPlan, ops: &Ops) {
     // A local host's store is released at the exit that already stands there, and the
     // block goes with it; a parameter host's store is the caller's, so the block is
     // released on its own (`@FR-R-Place`: each exit releases the placed record).  A local
-    // host that `(R-ExitVector)` later moves into the return buffer is released there.
+    // host that `@FR-R-ExitVector` later moves into the return buffer is released there.
     for path in &plan.drops {
         let n = node_at_mut(code, path).expect("a loop plan's free path names a node");
         assert!(

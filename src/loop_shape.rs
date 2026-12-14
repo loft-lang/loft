@@ -5,7 +5,7 @@
 //! The shape of a counted `for` loop in the IR: its counters, its stop guard and its plain
 //! body.  A pure reading of the tree the parser lowered — the native generator's fill and
 //! non-sentinel rewrites ask it, and so do the slot allocator and its validator
-//! (`slot_alias`), which is why it sits in the core layer with the IR types (@PLN191).
+//! (`slot_alias`), which is why it sits in the core layer with the IR types.
 
 use crate::data::{Block, Data, Value};
 

@@ -8,6 +8,7 @@
 //
 // Written with the rules of `cgen_w::PLAIN_SWITCHES` off: what a rule would write in their
 // place is not carried.
+// Part of the native C generator (`@I68`).
 
 use cgen_transient;
 use ir;
@@ -1057,6 +1058,8 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     a = cgen_fn::arg(x, w, pair, 1, ind);
     return E { code: "loft_release_rec_if_distinct(cx, loft_types, {tp}, {as_ref(w, r)}, {as_ref(w, a)})", kind: K_VOID };
   }
+  // The out-of-line field operators (`@PLN219`): the move, the in-place child, the demote and the
+  // slot tag.
   if name == "OpMoveChildRec" && count == 3 {
     tp = cgen_fn::literal(w, args[2], "type") ?? return none();
     cgen_tables::copy_type(x, tp);
@@ -1346,6 +1349,8 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     lo_c = as_int(w, cgen_fn::arg(x, w, three, 1, ind));
     hi_c = as_int(w, cgen_fn::arg(x, w, three, 2, ind));
     pushing = cgen_hoist::push_head(x, w, args[0]);
+    // `@FR-R-Refresh`'s keep-range clause: a push header on the path takes the clamped length at
+    // the op's own site.
     if pushing >= 0 {
       ph = w.push_heads[pushing].name;
       if (env_variable("LOFT_NO_PUSH_HEADER_KEEP") ?? "0") == "0" {
@@ -1359,6 +1364,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_slot_tag(cx, {as_ref(w, r)})", kind: K_REF };
   }
+  // A struct field's child record (a function value's closure, `@FR-L-CapOwn`).
   if name == "OpRefFromChildRec" && count == 1 {
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_ref_from_child_rec(cx, {as_ref(w, r)})", kind: K_REF };
@@ -1380,6 +1386,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     line(w, ind, "{t} = loft_new_child_rec(cx, loft_types, {tp}, {as_ref(w, r)}, {cgen_tables::default_name(x, tp)}, {x.b.types[tp].size});");
     return E { code: t, kind: K_REF };
   }
+  // `@FR-B-OutOfLine`: a write into an out-of-line field.
   if name == "OpSetChildRec" && count == 3 {
     raw = cgen_fn::literal(w, args[2], "type") ?? return none();
     pair = [args[0], args[1]];

@@ -494,7 +494,8 @@ fn walk(n: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
     },
     NdSet { var, inner } => {
       // A text or an owned reference is pre-initialised before its value runs, so it takes its
-      // first definition first; any other value after it.
+      // first definition first; any other value after it.  Through `base()`, a nullable one too:
+      // `S?` is the same storage behind a nullability marker (`@FR-L-Null`).
       t = base(f.variables[var]!.type_def[0] ?? ir::TyVoid);
       early = match t { TyText => true, TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
       if early && iv.first_def[var]! == NO_DEF {
@@ -635,7 +636,7 @@ fn walk(n: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
   }
 }
 
-// A variable a call borrows (`OpCreateStack(v)`) lives until the call runs
+// A variable a call borrows (`OpCreateStack(v)`) lives until the call runs (loft#745)
 // (`extend_borrowed_args`): through the wrappers a `&` argument is built in, not into another
 // call's arguments.
 fn borrowed(n: ir::Node, ops: Ops, iv: Intervals) {

@@ -5,6 +5,7 @@
 // in tail position (`tail_calls`), and whether the frame can be reused by a jump
 // (`admit_frame_clause`) — read here on the lowered shape the rewrite (`ir_tail_self`) sees.
 // The refusal's text and position are the parser's; this side keeps the clause.
+// Part of the bytecode compiler (`@I64`).
 
 use ir;
 use scope_fn;
@@ -58,7 +59,9 @@ pub fn is_dbref_slot(t: ir::TypeT) -> boolean {
   is_dbref(t) || t is TyIterator
 }
 
-// `admit_frame_clause`: "" when the frame can be reused by a jump, else the clause refusing it.
+// `admit_frame_clause`: "" when the frame can be reused by a jump, else the clause refusing it: the
+// one predicate the parser's refusal (`@C155`) and the rewrite ask, so what compiles is exactly
+// what jumps.
 pub fn admit_frame_clause(b: ir::Bundle, f: ir::Function, result: ir::TypeT, code: ir::Node, params: vector<integer>, d: integer) -> text {
   rb = cgen_types::base(result);
   delivered = by_value(result) || rb is TyVoid || rb is TyNull || rb is TyText;
@@ -98,6 +101,7 @@ pub fn admit_frame_clause(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
       if is_var(arg!, p) {
         continue;
       }
+      // A text or `&` parameter only as itself: a parameter is never rebound (`@FR-F-ParamNoAssign`).
       if !is_dbref_slot(cgen_types::base(tp)) {
         return "a text or `&` parameter not passed through as itself";
       }
@@ -139,7 +143,8 @@ fn is_var(n: ir::Node, v: integer) -> boolean {
   }
 }
 
-// `op_writes_variable`
+// `op_writes_variable`: an op that takes `v` as its destination — not a field or element written
+// through it (`OpSetInt(p, …)` is a mutation through the pointer, `@FR-F-ParamGrow`).
 fn op_writes_variable(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
   match n {
     NdCall { def_nr, args } => {

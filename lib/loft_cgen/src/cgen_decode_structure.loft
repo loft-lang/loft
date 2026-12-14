@@ -19,6 +19,7 @@
 //   name and signature.
 //
 // The plan's node keys are the marks `opt_decode_structure` left in the code.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

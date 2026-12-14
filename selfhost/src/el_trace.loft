@@ -6,6 +6,7 @@
 // channel where the elaborator's state differs from the parser's.  Each channel is the port's
 // mirror of a `Parser` field (`doc/claude/plans/91-self-host/parser-state.md`); one the port
 // carries only at one node prints only there.
+// Part of the parser (`@I58`), mirrored for the self-host (`@PLN91`).
 use ir;
 use lex::*;
 use el;

@@ -8,6 +8,7 @@
 // `vector<elem>`, which Rust's `Stores::vector` mints when absent: such a target refuses by name
 // (the image's schema is not grown here).  Run by `check` on the settled body, after
 // `byte_copy`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;

@@ -3,6 +3,7 @@
 //
 // Expression elaboration, part: assignments to places (fields, elements, keyed slots), declarations
 // and record field defaults.
+// A compound write through a name that stands for a place is part of references `&T` (`@F21`).
 use el_ex_base::*;
 use ir;
 use syntax::*;

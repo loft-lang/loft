@@ -12,13 +12,12 @@
 //! function whose `&text` parameter is called with the store kind gets its own INSTANCE, and
 //! the stack instance — the function as written — stays byte-identical.
 //!
-//! The instance is a clone of the function, minted after pass 2 (like `@PLN104`'s targeted
-//! promotion: once every body is parsed, and past H5's pass-1/pass-2 definition count), with
-//! the parameter marked `store_text_link` and its body rewritten to the store spelling.  The
-//! rewrite is total over a closed set: a parameter of the stack kind is WRITTEN only by `Set`
-//! and by the `Op…Stack…` write ops (`OpAppendStackText`, `OpAppendStackCharacter`,
-//! `OpClearStackText`, `OpFormatStack*`), each of which has a twin taking a text variable; every
-//! other mention is a read.
+//! The instance is a clone of the function, minted after pass 2 (once every body is parsed, and
+//! past H5's pass-1/pass-2 definition count), with the parameter marked `store_text_link` and its
+//! body rewritten to the store spelling.  The rewrite is total over a closed set: a parameter of
+//! the stack kind is WRITTEN only by `Set` and by the `Op…Stack…` write ops (`OpAppendStackText`,
+//! `OpAppendStackCharacter`, `OpClearStackText`, `OpFormatStack*`), each of which has a twin taking
+//! a text variable; every other mention is a read.
 //!
 //! Which kind a call passes is read off the argument: `OpCreateStack(x)` and a stack link or
 //! parameter are the stack kind; a place op (`OpGetField`, `OpGetVector`, `OpVarRef` of a

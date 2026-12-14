@@ -10,7 +10,7 @@
 //! ```
 //!
 //! where `S'` is `S` with `len(dst)` read as `b0` and `len(k)` as `kl`.  On `--native` the
-//! appended call is `(R-AppendTwin)`'s shape, so `f`'s twin builds its result after `dst`'s
+//! appended call is `@FR-R-AppendTwin`'s shape, so `f`'s twin builds its result after `dst`'s
 //! elements and neither `k`'s buffer nor the copy is needed.  cbor's `encode_map` encodes each
 //! key into `k`, records its offset and length, and copies it into `keybuf`.
 //!

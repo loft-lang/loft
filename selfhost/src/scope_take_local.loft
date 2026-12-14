@@ -11,6 +11,7 @@
 // same wrapper type, and is named only between that mint and the rebind, there only as the
 // destination of a write and the rebind's one read.  Run by `check` on the settled body, after
 // `@FR-R-Compact`.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -322,6 +323,8 @@ fn rewrite_list(stmts: vector<ir::Node>, whole: ir::Node, f: ir::Function, o: Op
     p = admit(s, at, whole, f, o);
     if p != null {
       pl = p!;
+      // `OpCopyRecord`'s free-source form exchanges the two stores where it can (`@FR-H-SwapIn`)
+      // and deep-copies otherwise, freeing the source's store either way.
       group = [
         ir::NdCall { def_nr: o.database, args: [ir::NdVar { n: pl.wit }, ir::NdInt { n: pl.tp }] },
         ir::NdCall { def_nr: o.copy, args: [ir::NdVar { n: pl.wy }, ir::NdVar { n: pl.wit }, ir::NdInt { n: COPY_FREE_SOURCE + pl.tp }] },

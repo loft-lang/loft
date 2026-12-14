@@ -7,6 +7,7 @@
 // once, then an `if` chain with each arm in the previous arm's `else`.  Written that way the C
 // nests one level per arm, and MSVC's `cl` refuses a block nested past 128 levels (`C1061`): the
 // runner's operator dispatch has some 250 arms.  A `switch` holds every arm at one level.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use loop_shape;

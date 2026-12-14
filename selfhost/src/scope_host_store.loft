@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/host_store.rs` transcribed: `@FR-R-HostStore`, a recursion that writes its
-// result back into the field it came from builds that result in the field's own store.  The
-// write-back clause (`t.left = insert_rec(t.left, k)`, a `write_back_call` block) hands the
-// callee `OpStoreBuf(t)` and the field adopts the answer by number (`OpAdoptChildRec`); the
-// literal clause does the same for a record literal's field filled from a call's answer.
-// Decided after every body is settled, on the callee's final IR, in definition order, as
-// Rust's `rewrite_program` is.  A callee this pass refused has no settled body here: a site
-// whose decision reads one refuses its function by name.  `host_result`'s clause, which Rust
-// runs at the end of this one, is not transcribed (`scope_check` refuses where it may fire).
+// @PLN91 — `src/host_store.rs` transcribed: `@FR-R-HostStore` (`@PLN219`), a recursion that writes
+// its result back into the field it came from builds that result in the field's own store.  The
+// write-back clause (`t.left = insert_rec(t.left, k)`, a `write_back_call` block) hands the callee
+// `OpStoreBuf(t)` and the field adopts the answer by number (`OpAdoptChildRec`); the literal clause
+// does the same for a record literal's field filled from a call's answer.  Decided after every body
+// is settled, on the callee's final IR, in definition order, as Rust's `rewrite_program` is.  A
+// callee this pass refused has no settled body here: a site whose decision reads one refuses its
+// function by name.  `host_result`'s clause, which Rust runs at the end of this one, is not
+// transcribed (`scope_check` refuses where it may fire).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -399,7 +400,8 @@ fn mentions(n: ir::Node, x: integer) -> boolean {
 struct Plan { host: integer, buf_at: integer }
 
 // port: host_store.rs fn admit — the host variable and the buffer's argument position of an
-// admitted write-back.
+// admitted write-back.  A callee whose literal exits build into its buffer (`@FR-R-Place`'s callee
+// clause) is such a callee.
 fn admit(b: ir::Bundle, ops: vector<ir::Node>, ids: Ids, me: Me) -> Plan? {
   r = -1;
   call = ir::NdNull;

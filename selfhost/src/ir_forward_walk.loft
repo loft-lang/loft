@@ -12,6 +12,7 @@
 // - no closure captures the source, and the body calls no function through a reference;
 // - when the source is a parameter, no operator or call in the body receives a `&` parameter,
 //   which the caller may have passed the same vector as.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -293,6 +294,8 @@ pub fn check_body(b: ir::Bundle, f: ir::Function, w: Walk, node: ir::Node) -> te
 struct Count { n: integer }
 
 // port: forward_walk.rs fn rewrite_in — every admitted walk in `v` rewritten, children first.
+// The counted loop it leaves is one `@FR-R-Rotate` and `@FR-R-LoopSlot` apply to as they do to
+// `for i in 0..n`.
 fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, c: Count) -> ir::Node {
   kids = scope_fn::children(v);
   if len(kids) == 0 {

@@ -8,6 +8,7 @@
 // loop record (`ir_loop_records::loop_records`).
 //
 // `Data::observes_entries` is not in the image: read as false.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;

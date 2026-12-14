@@ -11,6 +11,7 @@
 // UNDECIDED — refused by name by the caller — when the answer turns on what the Rust's IR knows
 // and the tree does not (a call or a closure that may write it, a write through another local
 // that may view it, a second binding of the name).
+// Part of the parser (`@I58`).
 use syntax::*;
 use el;
 use el_vars;

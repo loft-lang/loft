@@ -20,7 +20,7 @@
 //! outside that range but its null init; `__ref_N` is named only at its null inits, its null
 //! guard, this call and its frees; neither is a parameter or captured, and the function has
 //! no `par` or `yield`.  The callee's entry clear is the buffer's reuse contract across calls
-//! (`(R-RetAdopt)`), which is why the delivery's own clear can go.  Every decline keeps the
+//! (`@FR-R-RetAdopt`), which is why the delivery's own clear can go.  Every decline keeps the
 //! copy.  `LOFT_NO_FORWARD_RESULT=1` is the switch; `LOFT_TRACE_FORWARD_RESULT=1` names each
 //! admission and the reason a candidate declined.  Both backends: decided in the scope pass
 //! on the settled IR, after `(R-ExitVector)`.

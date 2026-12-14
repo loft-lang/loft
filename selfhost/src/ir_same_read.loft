@@ -4,6 +4,7 @@
 // @PLN91 — `src/same_read.rs` transcribed (`@FR-R-SameRead`): two equal discharged reads in one
 // statement are one read, with the guard, get-or-insert, sequence and match clauses.  `pure`,
 // `discharge` and `plain_read` are also what `single_use` asks.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -12,7 +13,9 @@ use lower;
 use own;
 use cgen_types;
 
-// The operator families that read or compute without writing anything.
+// The operator families that read or compute without writing anything.  Checked arithmetic is
+// admitted: an overflow is still reported, once where the program spelled it twice
+// (formal/rewrites.md).
 PURE = ["OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpLand", "OpLor", "OpEor", "OpSLeft", "OpSRight",
   "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpConv", "OpCast", "OpGet", "OpLength",
   "OpNot", "OpNeg", "OpAbs", "OpMath", "OpVecGet", "OpSize", "OpIntV"];

@@ -9,6 +9,7 @@
 // What a unit needs that this file does not carry yet is refused by name, so the survey ranks
 // it: a table the bodies name (the copy table, the defaults, the keys …), a define a reached
 // library needs.
+// Part of the native C generator (`@I68`).
 
 use cgen_transient;
 use ir;

@@ -8,6 +8,7 @@
 // OpFinishRecord(V, E, ptp, fld); OpFreeRef(L)` becomes `E = OpNewRecord(…); OpSet…(E, off, v)…;
 // OpFinishRecord(…)` where every value is simple and `L` is named nowhere else.  Run by `check`
 // on the settled body, after `literal_host`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -170,6 +171,7 @@ fn admit(b: ir::Bundle, all: vector<ir::Node>, f: ir::Function) -> Site? {
     _ => { return null; }
   }
   t = scope_fn::tp(f, l);
+  // A nullable local is not a literal's plain record (`@FR-N-Shape`): declined.
   if scope_fn::is_argument(f, l) || scope_fn::is_captured(f, l) || t is TyOptional || !(scope_fn::base(t) is TyReference) {
     return null;
   }

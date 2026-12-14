@@ -88,7 +88,7 @@ pub fn text_local_slots(def: &Definition) -> Vec<u16> {
 
 /// The locals whose stores an abandoned suspended frame frees: a heap local or an iterator that
 /// owns its store.  An argument is the caller's — except a generator handle, which the frame
-/// holds (`(G-Hold)`, loft#1708); a local a closure record adopted is the record's to release
+/// holds (`@FR-G-Hold`, loft#1708); a local a closure record adopted is the record's to release
 /// (`@FR-L-CapOwn`, loft#1676).
 #[must_use]
 pub fn owned_store_locals(def: &Definition) -> Vec<u16> {

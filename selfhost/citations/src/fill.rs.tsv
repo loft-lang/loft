@@ -1,3 +1,4 @@
-uncarried	2
+uncarried	1
 port	lib/loft_vm/src/run.loft
 port	selfhost/src/create.loft
+registered	tests/issues.rs	The guard pins the Rust generator's own output, src/fill.rs, against its regeneration; the port's generated table is written by its own generator and this guard does not read it.

@@ -5,6 +5,7 @@
 // @PLN91 — `src/vec_copy.rs` transcribed (`@FR-R-VecCopy`): a `for` walk of a vector whose body
 // pushes each element, unchanged, into an EXCLUSIVE vector is one `OpAppendVector` of the
 // source.  Run by `check` on the settled body, after `byte_copy`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -440,9 +441,11 @@ fn binds_of(n: ir::Node, t: integer, out: vector<ir::Node>) {
   }
 }
 
-// port: vec_copy.rs fn exclusive_vector — `t` holds a vector no other name reaches: a local
-// bound only from fresh literal backings (`OpGetField(__vdb, 0, …)` of a buffer never rebound but
-// by a placement), or a hidden work or return buffer.
+// port: vec_copy.rs fn exclusive_vector — `t` holds a vector no other name reaches: a local bound
+// only from fresh literal backings (`OpGetField(__vdb, 0, …)` of a buffer never rebound but by a
+// placement), or a hidden work or return buffer.  A record `@FR-R-Place` claimed for it in another
+// store is fresh (`OpPlaceRecord` claims a fresh record); `@FR-R-ByteCopy`'s vector clause asks the
+// same question.
 fn exclusive_vector(o: Ops, d: ir::Definition, f: ir::Function, whole: ir::Node, t: integer) -> boolean {
   binds: vector<ir::Node> = [];
   binds_of(whole, t, binds);

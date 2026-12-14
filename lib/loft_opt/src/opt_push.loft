@@ -5,6 +5,7 @@
 // @PLN91 strand 12 — the scalar pushes a rule may fuse (`opt::writes::fused_push`,
 // `vector_path`, `push_operands`) and `src/empty_slot.rs`: is a vector known to be empty where
 // a statement list ends?
+// Part of the bytecode compiler's analyses every backend asks (`@I64`).
 
 use ir;
 use loop_shape;
@@ -152,7 +153,9 @@ fn on_slot(a: vector<ir::Node>, root: integer, off: integer) -> boolean {
   loop_shape::unspan(a[0]) == NdVar { n: root } && loop_shape::unspan(a[1]) == NdInt { n: off }
 }
 
-// `empties`: does statement `op` leave the vector in slot `(root, off)` empty?
+// `empties`: does statement `op` leave the vector in slot `(root, off)` empty? `@FR-R-LoopBuffer`'s
+// `if OpRefIsNull(vdb) { mint; zero } else { clear }` is two of these, so a rewrite's output needs
+// no reader of its own.
 pub fn empties(b: ir::Bundle, op: ir::Node, root: integer, off: integer) -> boolean {
   hit = false;
   set = call_args(b, op, "OpSetInt4", hit);

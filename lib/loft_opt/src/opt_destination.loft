@@ -10,6 +10,7 @@
 // moved field sits at offset 0, every write the body makes to it lands in `e`, and the scalar
 // fields go to locals the twin answers as a tuple.  Admission asks the callee (`shape`) and the
 // caller (`site`).
+// Part of the native C generator (`@I68`).
 
 use ir;
 use binds;

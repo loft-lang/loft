@@ -5,10 +5,10 @@
 //! that store over.
 //!
 //! `fn mk(p: const P) -> fn() -> integer { fn() -> integer { p.x } }` shares the caller's
-//! record (`(L-CapHeap)`): the closure record's slot for `p` only borrows it, so its cascade
+//! record (`@FR-L-CapHeap`): the closure record's slot for `p` only borrows it, so its cascade
 //! never releases it.  Where the closure outlives the argument's owner — kept in a local of an
 //! outer scope (`if i == 1 { f = g; }` in a loop), or returned — the owner's release freed the
-//! store the closure still read, or (a loop record reused in place, `(R-LoopRecord)`) the next
+//! store the closure still read, or (a loop record reused in place, `@FR-R-LoopRecord`) the next
 //! pass wrote over it (loft#2747).
 //!
 //! So at each release of an owner `O` handed to such a factory, and at the end of each pass of

@@ -14,6 +14,7 @@
 // An exit is left as written when a tail statement names what a nested block declares, when
 // the statement before the tail is not complete, or when a release writes the returned name; a
 // body with a preprocessor line stays whole.  `LOFT_NO_C_TAIL=1` turns the pass off.
+// Part of the native C generator (`@I68`).
 
 // The shortest shared end worth a jump (`MIN_SHARED`).
 MIN_SHARED = 8;

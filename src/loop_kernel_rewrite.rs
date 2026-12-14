@@ -4,10 +4,10 @@
 
 //! The rewrite that replaces a whole loop by one call to its kernel (`loop_kernels`): an IR
 //! pass finds an integer-sum reduction over a vector and puts `vector_sum_int(v, acc)` in its
-//! place.  It runs after `(R-Stream)`, whose walker clause copies a function's walk into a call
+//! place.  It runs after `@FR-R-Stream`, whose walker clause copies a function's walk into a call
 //! that hands it a comprehension — so the walk must still be a loop there — and before
-//! `(R-ForwardWalk)` reshapes walks.  The kernels it calls are what a compiled program links,
-//! in the runtime (@PLN191); [`loops_beyond_kernels`] is the same judgement for a body read
+//! `@FR-R-ForwardWalk` reshapes walks.  The kernels it calls are what a compiled program links,
+//! in the runtime; [`loops_beyond_kernels`] is the same judgement for a body read
 //! before the program closes.
 
 use crate::data::{Data, DefType, Value};

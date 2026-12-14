@@ -8,6 +8,7 @@
 // link.  Two absences are one value, and an absence differs from every present value (`@FR-E-Eq`).
 // The C backend emits a function per type instead; this reads the store through the C runtime's
 // own routines, as every other store operator here does.
+// Part of content `==` / `!=` for every type (`@F2`).
 use ir;
 use crt;
 
@@ -86,6 +87,9 @@ fn same_float(x: float?, y: float?) -> boolean {
   x! == y!
 }
 
+// `@FR-E-Eq`, `@C91` — content equality, the one home of `a == b` for a value in a store: the child
+// records of out-of-line fields (`@FR-L-OutOfLine`) and the elements that can nest are compared as
+// a loop, not a recursion.
 pub fn eq_content(ts: vector<ir::DbType>, x: crt::Pos, y: crt::Pos, tp: integer) -> boolean {
   st = EqState { kids: [], pairs: [] };
   if !walk(ts, x, y, tp, st) {

@@ -347,6 +347,8 @@ fn copy(x: Cx, w: W, args: vector<ir::Node>, ind: integer, done: &boolean) -> E 
   s = w.names[root]!;
   p = presence(x, key, s);
   pre = if p == "" { "" } else { "{p} == 1 && " };
+  // `@FR-E-Report` — a copy into a null place is dropped and reported once; an absent source copies
+  // nothing and says nothing.
   line(w, ind, "if (LOFT_UNLIKELY({pre}{d}.store_nr == 0xFFFF)) loft_write_dropped(cx, {d}, {cgen_fn::site(w)});");
   if p != "" {
     raw = match loop_shape::unspan(args[2]!) { NdInt { n } => n, _ => -1 };
