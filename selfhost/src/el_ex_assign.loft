@@ -3267,7 +3267,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // `assign_keyed_rebind`: a keyed local bound a keyed value copies it into a store of its own —
   // `v = null; OpReplaceKeyed(value, v, type)` — and borrows nothing; `v = v` is no statement.
-  // A value other than a local (a call, a join, a field) is refused by name.
+  // A value other than a local (a call, a join, a field) is refused by name.  A `spatial` local
+  // copies the same way (`@PLN48`): `keyed_kind` is the one list of the five kinds (loft#922).
   kcur = el_vars::tp(vars, v);
   if keyed_kind(el_types::base(kcur)) && !(kcur is TyRefVar) && el_ir::unspan(x.code) == ir::NdVar { n: v } {
     el_vars::drop_use(vars, v);
