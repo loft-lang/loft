@@ -785,7 +785,8 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
   }
   // A vector constant (`parse_var_inner`'s constant arm, loft#1686): a view of the constant
   // store, `OpConstRef(d)`, borrowing a skip-free `const_view` anchor of this function that is
-  // never assigned — nothing in this frame owns what it reads.
+  // never assigned — nothing in this frame owns what it reads, and every reader of the dep finds
+  // a variable of this function, never the constant's own declaration's (loft#1936, loft#666).
   if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::def(e, d).code) > 0 && el_types::base(el_types::unrewritten(el::def(e, d).returned[0])) is TyVector {
     vct = el_types::without_deps(el_types::unrewritten(el::def(e, d).returned[0]));
     anchor = el_vars::create_unique(vars, "const_view", vct);
@@ -1031,7 +1032,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
 // `Parser::emit_variant_value` for unit variant `vd` of struct enum `en`: on the second pass a
 // record of the variant made in a `__ref_N` work reference with its omitted fields — its
 // `enum` ordinal — written ("EnumUnitLit", borrowing the reference); on the first, the
-// variant's ordinal.  Typed as the enum.
+// variant's ordinal.  Typed as the enum; the block names the work reference it fills, which is
+// how a call site finds the literal's owner and hoists it out of an argument (loft#2385).
 pub fn unit_variant(e: el::El, vars: el_vars::Vars, en: integer, vd: integer) -> Ex {
   ret = ir::TyEnum { n: en, is_ref: true, dep: [] };
   if e.first_pass || el::def(e, vd).known_type == el_schema::NO_TYPE {

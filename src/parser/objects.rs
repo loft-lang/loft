@@ -1793,12 +1793,9 @@ impl Parser {
             // function-ref `Value::Int`, back in parse_assign the `if let
             // Value::Var(_) = code` arm did not match, the `:` was never consumed,
             // and the user saw a confusing `Expect token ;`.  Binding yields the
-            // `Value::Var` that arm needs, so the form parses.  It lived here as a
-            // local `peek_token(":")` beside `at_binding_name` until loft#1079,
-            // where the flat-`def_nr` site ABOVE — which has only the one
-            // predicate — returned first for a `both:` function and reproduced the
-            // exact `Expect token ;` this binding cures.  Now all three forms
-            // come from `at_binding_name`, so the sites cannot disagree again.
+            // `Value::Var` that arm needs, so the form parses.  All three forms come
+            // from `at_binding_name`, the flat-`def_nr` site above included, so the
+            // sites cannot disagree.
             if fn_d_nr != u32::MAX
                 && matches!(self.data.def_type(fn_d_nr), DefType::Function)
                 && !self.at_binding_name()
@@ -3861,7 +3858,7 @@ impl Parser {
         let mut arg_expr = Value::Null;
         let arg_tp = self.expression(&mut arg_expr);
         self.lexer.token(")");
-        // loft#2079 — `T.parse(…)` answers a T, so a field the parse can leave without a value
+        // `T.parse(…)` answers a T, so a field the parse can leave without a value
         // (a bare enum with no default, `@FR-D-NoEnumF`) is refused here as `text as T` is.
         if !self.first_pass {
             let target = if self.data.def_type(d_nr) == DefType::Enum {
@@ -6933,7 +6930,7 @@ impl Parser {
             let td_base = td.base().clone();
             let pos = self.field_position(td_nr, &field);
             found_fields.insert(field.clone());
-            // `@FR-B-Ref-StoredRef` (loft#2166) — only a `&` this field's own value spells is
+            // `@FR-B-Ref-StoredRef` — only a `&` this field's own value spells is
             // this field's to resolve.  A `&` reaching the literal from outside (`&Lit { v: 1 }`
             // as another field's value) is refused by `parse_operators` as a non-place once the
             // literal is read; the fields inside it must not read it as their own.
@@ -7119,8 +7116,8 @@ impl Parser {
                 // `takes(|x| { x * 2 })` says, and used to be refused only because the `⇐`
                 // channel was never pushed here. `var_tp` (`td`, below) already carries the
                 // type for everything that reads it, but `lambda_hint` reads the channel.
-                // loft#2337 — and a COLLECTION field's type is what an empty `[]` inside the
-                // value builds (`(T-Chk-Vec)`): an `if`'s then arm `[]` asks this channel for its
+                // And a COLLECTION field's type is what an empty `[]` inside the
+                // value builds (`@FR-T-Chk-Vec`): an `if`'s then arm `[]` asks this channel for its
                 // element, as it does under a declared local or a field assignment, which push it.
                 let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
                 let saved_anon = std::mem::replace(&mut self.in_anonymous_object, false);
@@ -7221,7 +7218,7 @@ impl Parser {
                 // binding (`b: Box = Hold { l: &leaf }`), which then read itself as `b = &…`,
                 // took the link marker and was never given a stack slot.
                 //
-                // `@FR-B-Ref-StoredRef` (loft#2166) — the head above opens for every record
+                // `@FR-B-Ref-StoredRef` — the head above opens for every record
                 // field, and only a `reference<T>` field (the pointer marker) can hold the
                 // link; an inline record field holds the record itself, so a `&` there is
                 // refused — as the assignment `d.o = &p` is — never copied in silence.
@@ -7353,8 +7350,7 @@ impl Parser {
                 // (measured: exempting every borrowing work-ref at the exit leaked one), which
                 // is why the mark lives here and not in the scope pass.
                 // The fact is the staged EXPRESSION and its type alone — a struct projection
-                // mints no store whatever its base, so the temp's deps are not consulted
-                // (`@FR-O-Proxy` is not asked here).
+                // mints no store whatever its base, so the temp's deps are not consulted.
                 let staged_view = !self.first_pass
                     && matches!(value.unspan(), Value::Call(d, _)
                         if crate::use_analysis::is_projection_op(&self.data, *d))

@@ -2234,7 +2234,10 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
 // pass the assignment marks it defined.
 pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
   // `_` is a slot of its own at each assignment (`_discard_N`), so one discard takes any type
-  // and no `_` is ever read back (loft#795).
+  // and no `_` is ever read back (loft#795).  Any other binding name makes a local whatever
+  // function, the standard library's or a library's, shares the word: values and functions
+  // are apart, so a new public function never breaks a local of its name (loft#852,
+  // loft#756).
   if name == "_" {
     d = el_vars::create_unique(vars, "discard", ir::TyUnknown { n: 0 });
     el_vars::in_use(vars, d, true);

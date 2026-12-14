@@ -1,4 +1,4 @@
-uncarried	48
+uncarried	27
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -36,3 +36,10 @@ registered	@PLN183	The port records no position for a call's name: hover and ren
 registered	loft#1043	The port refuses `use self::` of a package's own module (`el_definitions`: "a `use self::` of a package's own module"), so no own-module qualifier reaches a call.
 registered	loft#976	The port refuses `use self::` of a package's own module (`el_definitions`: "a `use self::` of a package's own module"), so the shared qualifier slot is never in question.
 registered	@F46	The port refuses a construction through a type alias: `el_ex_object::object_expr` gives "a literal of something other than a declared struct"; the aliases themselves are the definitions module's.	selfhost/src/el_definitions.loft
+registered	loft#744	A constant whose value names a slot is refused at its declaration by the port's `parse_constant`, the one home for it.	selfhost/src/el_definitions.loft
+registered	loft#2530	The port refuses a constant whose value names a slot at its declaration (`el_definitions::parse_constant`: "a constant of this kind"), so no use site pastes one.
+registered	loft#962	The port pastes only a plain scalar or literal text constant and refuses any value naming a slot at its declaration (`el_definitions::parse_constant`: "a constant of this kind"), so no unresolved slot reaches a paste.
+registered	loft#826	The port refuses a name another source defines read as a variable (`el_diag::unknown_variable`: "a name that is not a variable"), so the importer's note is not given.
+registered	loft#1003	The port's diagnostics carry no fix edits: the brace positions a `{}`-to-`[]` edit spells are host tooling it does not replace.
+registered	loft#2521	The port builds a literal into a field or an element only for a struct of plain scalars: an out-of-line field is refused (`el_ex_place`: "a record literal written into a field or an element: a field that is no plain scalar"), so the staging decline has no shape here.
+registered	loft#2527	The port builds a literal into a field or an element only for a struct of plain scalars: an out-of-line field reading the element is refused (`el_ex_place`: "a record literal written into a field or an element: a field that is no plain scalar").
