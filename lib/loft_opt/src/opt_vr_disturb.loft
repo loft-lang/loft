@@ -11,7 +11,7 @@
 // composition of a caller's place reads it), the deepest depth a growth reaches, the cause and
 // whether the event is a hand-over to a function value (`ParamDisturbance`'s `at`, `cause` and
 // `opaque`, which the refusal reads); the element index and the span decide nothing either
-// reader asks.
+// reader asks.  Part of the scope and lifetime tracker (@I60).
 
 use ir;
 use loop_shape;
@@ -29,7 +29,9 @@ pub fn add_offset(base: integer, inner: integer) -> integer {
   if base == ANY { inner } else if inner == ANY { base } else { base + inner }
 }
 
-// `same_place`: a view of `(v, f)` and a disturbance of `(w, g)` meet.
+// `same_place`: a view of `(v, f)` and a disturbance of `(w, g)` meet — the disturbance ends that
+// view and only places inside its container (`@FR-B-Disturb`); `ANY` on either side is the whole
+// variable.
 pub fn same_place(av: integer, af: integer, bv: integer, bf: integer) -> boolean {
   av == bv && (af == bf || af == ANY || bf == ANY)
 }
