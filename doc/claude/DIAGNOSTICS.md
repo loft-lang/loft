@@ -640,6 +640,12 @@ type's spelling wrong are exactly the ones nobody had a symptom for.
    FOLLOWING function, which is the same defect item 6 had just removed. `missing_return_not_null`
    is the guard that caught it.
 
+9. **A lint that counts uses does not count a release.**  Such a lint reads the IR after
+   `scopes::check`, which places a release for every value it owns; a release is neither a
+   read of the value nor a write into it, and counted as a use it hides the very fact the
+   lint asks about — a copy nothing reads, a member two owners release.  Ask
+   `use_analysis::releases_first_arg` (a free, a drop hook or a cascade) and skip it.
+
 ## Switching a diagnostic off
 
 How a run picks its renderer, and the environment switch that silences each lint — with what

@@ -2055,7 +2055,9 @@ C's transient length, the lost-write lint's length set).  On the interpreter the
 loop adding `len(v)` runs 921 → 479 instructions a pass.  Switch `LOFT_NO_WRAPPER_INLINE`
 (both backends); trace `LOFT_TRACE_WRAPPER`; cells
 `tests/scripts/a-stdlib-one-op-wrapper-is-its-op.loft`, pin `tests/wrapper_op.rs`.  Sites:
-`ir_shape::one_op_wrapper`, `wrapper_inline::rewrite`.
+`ir_shape::one_op_wrapper`, `wrapper_inline::rewrite`.  The admission test is asked at every call, never cached
+per function: it reads a few fields and allocates nothing, where a per-function cache
+allocated in every function.
 
 ### A callee's invariant inputs cross the call
 
@@ -2156,7 +2158,9 @@ before each fast-path store).  Sites: `hoist::FUSABLE_PUSHES`, `hoist::fused_pus
 `hoist::pre_alloc_path`, `Output::begin_vector_hoist`, the registry's `HoistedPushEmitter`
 and `PreAllocEmitter`, `Stores::push_hoisted`.  The fusable kinds are `i64`, `f32`, `f64`, the
 `i32` (`OpPushInt4`, the integer null kept as `i32::MIN`), the CHARACTER (`OpPushCharacter`,
-the code point as `u32`) and the BYTE (`vector<u8>` / `vector<i8>`, `OpPushByte`), whose element is the encoded byte
+the code point as `u32`) and the non-null BYTE (`vector<u8>` / `vector<i8>`, `OpPushByte`; a
+nullable byte is not fusable — it keeps `OpSetByteNullable` and the general path,
+`fusable_scalar_vector`), whose element is the encoded byte
 `Store::byte_raw(min, val)` — the one encoding `OpSetByte` writes, so the header's raw store,
 its growth step and the unfused path agree; `hoist::push_operands` is where every site reads a
 push's value, so none can take the unencoded one.  A byte loop's one-value slice fill is not
@@ -5845,7 +5849,10 @@ is C2 and the half of B2 that matters: `pp_paint = read_paint(s)` whose only own
 destination is `Op.paint` inside the scene gets a buffer claimed in the scene's
 store, and `paint: pp_paint` at its last use is then (R-MoveLast)'s relocation
 instead of a deep copy; `pts: smooth_pts(…)` with the op already appended is the
-"buffer IS the place" clause.  (R-InPlaceLiteral) is C1 (`sc.elems[idx] = Elem {
+"buffer IS the place" clause.  In (R-Place)'s loop clause the turn's own release of
+the local against the buffer (`OpFreeRefIfDistinct(local, buffer)`) stays where it stands:
+once placed the local IS the buffer, so it releases nothing (`place_result`'s `LoopCx::stmt`).
+(R-InPlaceLiteral) is C1 (`sc.elems[idx] = Elem {
 … }` in `acc_pts`, whose `ename: ap_e.ename` reads the very slot it overwrites —
 the staging clause) and C6 (the nested clause, `Parser::nested_literal_place`, switch
 `LOFT_NO_NESTED_IN_PLACE`), (R-Prefill) is C4.  What each needs from the IR is in the plan's
@@ -6271,7 +6278,10 @@ to bisect to.
   where the buffer has no other user; the bind, the index, the `len` and the iteration that
   follow are the forms both backends already emit for `NAMES[i]`.  The admission is
   `use_analysis::read_only_uses`, the walk behind `(R-ValueRecord)`'s read-only record
-  locals generalised to classify a marked CALL node by the same positions — arg 0 of a
+  locals (`read_only_record_locals`, its plain form: no call marked, neither extension on) —
+  an allow-list whose fallback is the point: an occurrence in ANY position it does not name
+  removes the variable, so the set only SHRINKS on a shape the walk does not understand, and
+  a variable that never occurs is read-only vacuously — generalised to classify a marked CALL node by the same positions — arg 0 of a
   scalar getter or of a projection chain ending in one, or the value of the single bind of
   a local that is read-only — with two extensions the plain form keeps off so its own
   answers never move: a block in argument position hands its tail on (the `__ref_p2_N`

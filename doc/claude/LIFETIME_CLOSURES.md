@@ -18,7 +18,7 @@ variable, and that dep must keep the closure store allocation alive.
 - Anonymous struct `__closure_N` with fields matching each captured variable
 - Allocated at lambda **definition time** via `OpDatabase`
 - Each captured value is **copied** into the record's fields (set_field)
-- The record's `DbRef` is embedded in the 16-byte fn-ref slot
+- The record's `DbRef` is embedded in the 20-byte fn-ref slot
 - Work variable `__clos_N` has type `Type::Reference(closure_d_nr, [])` — owned
 
 ### Adopted vs borrowed captures — who frees the store behind a capture (#682)
@@ -274,25 +274,32 @@ closure record alive while derived text is in use.
 
 ---
 
-## The 16-byte fn-ref slot layout
+## The 20-byte fn-ref slot layout
 
-A `Type::Function` variable occupies 16 bytes on the stack:
+A `Type::Function` variable occupies 20 bytes on the stack (`variables::size`,
+`data::element_stack_size_in`):
 
 ```
-bytes  0.. 4: d_nr       (i32, function definition number)
-bytes  4..16: closure     (DbRef, 12 bytes; null sentinel if no closure)
+bytes  0.. 8: d_nr       (i64, function definition number; i64::MIN = an unset slot)
+bytes  8..20: closure     (DbRef, 12 bytes; null sentinel if no closure)
 ```
+
+A fn-ref VALUE is that pair, but a non-capturing source lowers to the d_nr alone, so only
+the DESTINATION can ask for the whole slot to be built: a source that pushed less than the
+pair is topped up with the null-closure sentinel, inside each branch of an `if` so both
+arms reach the join with the same stack delta.  The member that asks can sit at any depth of
+a tuple, so `data::tuple_carries_fn_ref` sees through nested tuples (`((dbl, 1), "z")`).
 
 ### Key codegen paths
 
 | Component | Location | Role |
 |-----------|----------|------|
 | `gen_set_first_at_tos` | `codegen.rs:843-847` | Delegates to `gen_fn_ref_value` for Function vars |
-| `gen_fn_ref_value` | `codegen.rs:466-490` | Ensures every if-else branch produces 16B |
-| `OpVarFnRef` | `02_files.loft:350` | Push 16B fn-ref from frame variable |
-| `OpPutFnRef` | `02_files.loft:354` | Pop 16B fn-ref into frame variable |
-| `OpNullRefSentinel` | `01_code.loft:733` | Pads non-capturing lambdas (4B d_nr → 16B) |
-| `fn_call_ref` | `state/mod.rs:221-249` | Reads d_nr at offset 0, closure at offset+4 |
+| `gen_fn_ref_value` | `codegen.rs` | Ensures every if-else branch produces the 20-byte pair |
+| `OpVarFnRef` | `02_files.loft` | Push the 20-byte fn-ref from a frame variable |
+| `OpPutFnRef` | `02_files.loft` | Pop the 20-byte fn-ref into a frame variable |
+| `OpNullRefSentinel` | `01_code.loft` | Pads a non-capturing lambda (8-byte d_nr → 20 bytes) |
+| `fn_call_ref` | `state/mod.rs` | Reads the d_nr (`i64`) at offset 0, the closure at offset +8 |
 
 ### fn-ref type carries closure dep — `vectors.rs:666-669`
 
@@ -352,7 +359,7 @@ Four bugs were fixed:
    replaces the inner return type with the lambda's actual return type.
 
 3. **fn-ref null pre-init** — `gen_set_first_at_tos` emitted only `NullRefSentinel`
-   (12 bytes) for Function variables, but fn-ref slots are 16 bytes.  `PutFnRef`
+   (12 bytes) for Function variables, but the fn-ref slot (16 bytes then, 20 now) is wider.  `PutFnRef`
    overwrote 4 bytes of the next variable.  Fix: emit `ConstInt(i32::MIN)` +
    `NullRefSentinel` for a full 16-byte null slot.
 
