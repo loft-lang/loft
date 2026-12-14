@@ -17,6 +17,8 @@ use el_types;
 use el_vars;
 use diagnostics;
 
+// A `const` local as its own initialising bind records it: that bind sets the value and is no
+// write `const` forbids (`@FR-Const-ConstructExempt`).
 struct ConstBind {
   name: text,
   kind: text, // "param" | "var" | "view_param"
