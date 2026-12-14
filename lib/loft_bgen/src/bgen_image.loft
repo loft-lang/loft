@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The run image's code stream written in loft (@PLN91,
-// doc/claude/plans/91-self-host/rust-dependencies.md step 2): the port of
+// The run image's code stream written in loft, the bytecode compiler's whole-program step
+// (@I64) (@PLN91, doc/claude/plans/91-self-host/rust-dependencies.md step 2): the port of
 // `compile::byte_code_from`'s loop over the definitions and of `ir_store::run_image_starts`.
 // Every function that gets bytecode is written in definition order into one stream; a call
 // carries its callee's absolute position, so the functions are written twice — once to learn
@@ -102,7 +102,8 @@ fn mentions_type_var(b: ir::Bundle, t: ir::TypeT) -> boolean {
 
 // Does definition `d` get bytecode (`byte_code_from`)?  A function that is no operator and
 // no generic's placeholder instance (`Data::is_placeholder_instance`: an instance one of
-// whose parameters still names a type variable).
+// whose parameters still names a type variable): a placeholder stands for its template and is
+// never code, on this backend as on the C one (`@FR-G-Mono`).
 fn coded(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
   if def.def_type != 1 || is_operator(def) {
@@ -123,6 +124,8 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   stream_debug(b, natives, false)
 }
 
+// `stream` with the debug tables on `dbg`.  A function the writer stops on is named in `why`,
+// so a stop names the user's function and not only what stopped the writer (loft#665).
 pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Stream {
   ops = bgen::oracle(b);
   n = len(b.data.definitions);

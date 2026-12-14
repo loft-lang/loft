@@ -457,6 +457,7 @@ fn field_value_push(self: state::State, vs: integer, vr: integer, vp: integer, k
           is_null = b == null || b == 255;
           iv = (b ?? 0) & 1;
         } else if content == 6 {
+          // A character's null is 0, the value no text walk reads back (STDLIB.md § chr).
           c = crt::get_w(crt::W_CHARACTER, vs, vr, at, 0, 0) ?? 0;
           is_null = c == 0;
           iv = c;
@@ -467,6 +468,7 @@ fn field_value_push(self: state::State, vs: integer, vr: integer, vp: integer, k
         }
       }
       PtByte { start, nullable } => {
+        // The stored byte is `value - start`, so the reading adds it back (`@FR-L-Narrow-Decode`).
         raw = crt::get_w(crt::W_BYTE, vs, vr, at, 0, 0);
         is_null = raw == null || (nullable && raw == 255);
         iv = if is_null { null } else { raw! + start };

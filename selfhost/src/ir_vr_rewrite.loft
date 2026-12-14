@@ -44,7 +44,8 @@ fn vblock(ops: vector<ir::Node>, t: ir::TypeT, name: text) -> ir::Node {
   ir::NdBlock { block: [ir_pass_tree::block(name, ops, t, 65535)] }
 }
 
-// `bind_ref`: `t` names the record `place` answers, without copying it.
+// `bind_ref`: `t` names the record `place` answers, without copying it: a record `Set` copies
+// (`@FR-B-Copy`), so the reference is declared null and bound by the raw slot store.
 fn bind_ref(t: integer, place: ir::Node, ops: ir_vr_shape::Ops) -> vector<ir::Node> {
   [ir::NdSet { var: t, inner: ir::NdNull }, call(ops.put_ref, [var(t), place])]
 }
@@ -276,6 +277,8 @@ fn uses(b: ir::Bundle, r: Rw, n: ir::Node) -> ir::Node {
             if i >= 0 {
               value = uses(b, r, a[2]!);
               pi = ir_vr_shape::presence_at(l);
+              // A write through an absent tuple is the setter's null-record arm, which reports it
+              // (`@FR-E-Report`).
               if pi >= 0 {
                 return ir::NdIf {
                   cond: tget(p[0]!, pi),
@@ -610,7 +613,8 @@ fn ex_stmts(b: ir::Bundle, e: Ex, list: vector<ir::Node>, tail: boolean) -> vect
 }
 
 // `Exits::walk`: a statement — its `return`s, the sets of delivery locals and the frees they
-// witness.
+// witness.  A literal built into a local buffer that ends in its own `return` is an exit where it
+// stands, and a delivery local's plain free goes, the local being a tuple (loft#2490).
 fn ex_walk(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
   ops = e.w.ops;
   u = scope_fn::unspan(n);
@@ -690,6 +694,8 @@ fn ex_value(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
       if v != buf && !scope_fn::has(e.c.delivered, v) && !scope_fn::has(e.c.forwards, v) {
         x = b.data.definitions[e.d]!.variables.variables[v]!;
         tp = x.type_def[0] ?? ir::TyVoid;
+        // A local that owns its record is freed once its fields are read (`@FR-O-Proxy`); one
+        // marked skip-free is a borrow nobody gave a dep, its store not ours (`@FR-O-Override`).
         if !x.argument && dep_empty(tp) && !x.skip_free && cgen_types::base(tp) is TyReference {
           tv = add_unique(b, e.d, "vr_t", e.tuple, e.scope);
           return respan(n, vblock([ir::NdSet { var: tv, inner: read_into_tuple(v, e.l, ops) }, call(ops.free_ref, [var(v)]), var(tv)], e.tuple, "vr_owned_view"));

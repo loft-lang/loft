@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-ValueRecord`'s answer and layouts, as
+// @PLN91 strand 12 — one of the analyses the bytecode compiler and the C writer ask (@I64):
+// `@FR-R-ValueRecord`'s answer and layouts, as
 // `src/opt/value_records/layout.rs` decides them: which record types a tuple can carry, field
 // by field, and with which presence word when the record is nullable; and `@FR-R-ValueLocal`'s
 // parameter candidates.
@@ -72,8 +73,9 @@ pub struct VView {
   pub tp: integer,
 }
 
-// The program's value-record answer (`ValueRecords`).  Per definition: the layout key of an
-// admitted function's result (-1 not admitted), and whether its tuple is surely present.
+// The program's value-record answer (`ValueRecords`, @PLN157 § V-aa).  Per definition: the
+// layout key of an admitted function's result (-1 not admitted), and whether its tuple is surely
+// present (`sp`, `@FR-N-Store`): only such a tuple is widened with the constant presence word.
 pub struct ValueRecords {
   pub asked: boolean,
   pub fns: vector<integer>,
@@ -89,8 +91,12 @@ pub fn no_records() -> ValueRecords {
   ValueRecords { asked: false, fns: [], index: [], types: [], params: [], sites: [], sp: [], views: [] }
 }
 
+// The bit that turns a record type into the key of its nullable layout, whose tuple carries a
+// presence word more than the dense one (@C144).
 pub const NULLABLE_LAYOUT = 32768;
 pub const VALUE_RECORD_MAX_FIELDS = 8;
+// A view leaf's tuple part: the reference of the place the field views, the one the record
+// form's field read hands a reader (`@FR-O-ViewField`).
 pub const VIEW_LEAF_PART = "DbRef";
 
 pub fn value_record_disabled() -> boolean {
@@ -704,6 +710,9 @@ pub fn may_write_existing(b: ir::Bundle, d: ir::Definition, node: ir::Node, tp: 
   false
 }
 
+// Does callee `cd` write a record of type `tp` that exists before the call?  Its own hidden
+// return buffer is seeded fresh: minted from its sentinel, or the caller's owned local under
+// `@FR-R-Rebind`, never a parameter's record.
 fn callee_writes_existing(b: ir::Bundle, cd: integer, tp: integer, e: Existing) -> boolean {
   if e.memo[cd]! != 0 {
     return e.memo[cd]! == 2;
@@ -827,6 +836,7 @@ pub fn tuple_param_candidates(b: ir::Bundle, w: opt_writes::Writes, vr: ValueRec
       if a.hidden || (cgen_types::base(at) is TyRefVar) {
         continue;
       }
+      // A `p: S?` is a candidate as `p: S` is, carried by the nullable layout (`@FR-N-Road`).
       optional = at is TyOptional;
       inner = match at { TyOptional { inner } => inner, _ => at };
       if optional && nullable_value_record_disabled() {

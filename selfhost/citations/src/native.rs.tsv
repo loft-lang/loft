@@ -1,4 +1,17 @@
-uncarried	21
+uncarried	1
 port	lib/loft_ir/src/types.loft
 port	lib/loft_vm/src/natives.loft
 port	lib/loft_vm/src/state_ops.loft
+registered	loft#678	the port refuses the URL loads: its runner stops on a native it does not carry (`call_native`)
+registered	loft#1189	the port calls the engine-host kernel's natives on the shared C runtime (`crt::kernel`)
+registered	loft#625	the port's assert runs on the shared C runtime (`crt::assert_at`)
+registered	@C66	the port's assert runs on the shared C runtime (`crt::assert_at`)
+registered	loft#1263	the port's assert runs on the shared C runtime (`crt::assert_at`), the one decision both backends share
+registered	loft#802	the port refuses a lazy bind: its runner stops on a native it does not carry (`call_native`)
+registered	loft#1064	the port runs the keyed loads on the shared C runtime (`crt::pg_load_keys`)
+registered	@FR-O-Move	never emitted; the port lists it only to keep the native numbering, and its runner stops on it as a native it does not carry
+registered	@FR-H-Claim	the port's JSON values are built on the shared C runtime (`crt::jv_ref`)
+registered	@C148	the port fills a record from a JSON value on the shared C runtime (`crt::jv_ref`)
+registered	formal/types.md	the port fills a record from a JSON value on the shared C runtime (`crt::jv_ref`)
+registered	@FR-L-Narrow	the port fills a record from a JSON value on the shared C runtime (`crt::jv_ref`)
+registered	loft#2187	the port fills a record from a JSON value on the shared C runtime (`crt::jv_ref`)

@@ -361,6 +361,8 @@ fn instruction_len(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, pc
   cur - pc
 }
 
+// The positions the gotos and fused jumps of `code[start..end_pos]` land on; a word goto
+// carries a 32-bit displacement (loft#654).
 fn collect_jump_targets(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, start: integer, end_pos: integer) -> vector<integer> {
   targets: vector<integer> = [];
   pc = start;

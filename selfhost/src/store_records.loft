@@ -4,9 +4,9 @@
 //
 // @PLN237 — Top-level store-records & heap-graph analysis, `Terms` source-term rewriting,
 // `@FR-B-Scope` out-of-scope check, `populate_store_facts`, and `observe` (`LOFT_STORE_TABLE`,
-// `LOFT_STORE_FACTS`, `LOFT_OWN_ORACLE=check-records`, `LOFT_LIFETIME_CHECK`).  Part of the
-// scope and dependency/lifetime tracker (`@I60`); what the records hold and how they are read:
-// doc/claude/STORE_RECORDS.md.
+// `LOFT_STORE_FACTS`, `LOFT_OWN_ORACLE=check-records`, `LOFT_LIFETIME_CHECK`): an observer of
+// the closed program.  Part of the scope and dependency/lifetime tracker (`@I60`); what the
+// records hold and how they are read: doc/claude/STORE_RECORDS.md.
 
 use ir;
 use own;
@@ -2050,6 +2050,8 @@ fn add_kind_count(ks: vector<KindCount>, kind: text) -> vector<KindCount> {
   out
 }
 
+// The one lifetime report (@PLN228): every store-records and out-of-scope finding as a row,
+// written to `out_dest`.
 fn run_lifetime_check(b: ir::Bundle, out_dest: text, ab: AnalyseBundleOut, scope_fs: vector<ScopeFinding>) {
   rows: vector<LifetimeRow> = [];
   for fa in ab.results {

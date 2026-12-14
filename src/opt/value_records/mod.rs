@@ -166,7 +166,7 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
         out.types.entry(tp).or_insert(layout);
         cand.insert(d_nr, key);
     }
-    // `(R-ValueLocal)` — the by-value parameters that may be received as tuples, by the
+    // `@FR-R-ValueLocal` — the by-value parameters that may be received as tuples, by the
     // facts that never change: the parameter's type and shape, and what the body writes.
     // Which of them ARE received as tuples is decided in the fixpoint below beside the
     // value locals, because a parameter handed on is served only by another tuple parameter.
@@ -200,8 +200,8 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
         // call through a fn-ref inside one dispatches nowhere.  Asked of it anyway, its
         // `fn(T) -> U` reads `fn(DbRef) -> DbRef` (the placeholder is a record) and declined
         // every record-to-record function in the program: the stdlib's `map`/`filter`/
-        // `reduce` declarations (@PLN165 E5–E7) turned the value-record return off for a
-        // method as plain as `rdouble(self: RColor) -> RColor`.
+        // `reduce` declarations turned the value-record return off for a method as plain as
+        // `rdouble(self: RColor) -> RColor`.
         if matches!(def.code(), Value::Null) || def.def_type() == DefType::Generic {
             continue;
         }
@@ -261,7 +261,7 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
     clock.add("fnref_scan");
     arms.extend(targets.iter().filter(|t| !grouped.contains(t)));
     // `@C177` — a type's own `operator to_text` is called by the DISPLAY render with the
-    // record's reference (`(F-Mode)`, `c::show`), as an arm is called by its dispatcher: it keeps
+    // record's reference (`@FR-F-Mode`, `c::show`), as an arm is called by its dispatcher: it keeps
     // the one signature that call makes.
     arms.extend(data.render_overrides().into_iter().map(|(_, o)| o));
     cand.retain(|d_nr, _| {
@@ -427,7 +427,7 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
             {
                 // @C122 — a rewrite is free where its conditions are validated, and stops at the
                 // library API.
-                // @PLN164 C5 / `(R-Escape)` — a `pub` function's result can leave the
+                // @PLN164 C5 / `@FR-R-Escape` — a `pub` function's result can leave the
                 // unit the compiler sees whole: a library's cdylib bridge materialises a
                 // tuple field by field into the record its ABI promises, and a reference
                 // is not a field it can write.  So the record form stands for every `pub`
@@ -467,7 +467,7 @@ fn plan(data: &Data, stores: &Stores, library: bool, twin_sites: bool) -> ValueR
         let sp = surely_present_fns(data, &admitted, &params, &sites);
         clock.add("surely_present");
         let mut declined: HashSet<u32> = HashSet::new();
-        // `(R-ValueLocal)` — a parameter whose uses the tuple cannot serve leaves this
+        // `@FR-R-ValueLocal` — a parameter whose uses the tuple cannot serve leaves this
         // round; a site that handed a value local to it is then unserved next round.
         let mut declined_params: Vec<(u32, usize)> = Vec::new();
         for caller in 0..data.definitions.len() as u32 {
@@ -1028,7 +1028,7 @@ pub(crate) fn value_shape(node: &Value, ctx: &ShapeCtx) -> Option<u16> {
             // op(a, b, __ref_N)` over an operator that answers its `self` is that bind, and
             // the oracle reads it through the call as Borrowed of `a`: read as a view the copy
             // was freed by nobody, one record per call on `--native` alone, in a concrete
-            // function and an instance alike (Found-via loft#1820).  A parameter is exempt —
+            // function and an instance alike.  A parameter is exempt —
             // the frame never owns it — unless the body REBINDS it, which only a hidden buffer
             // is (`@FR-O-Buffer`; a visible parameter never is, `@FR-F-ParamNoAssign`): then it
             // may hold a store of its own, which the record form hands to the caller to
@@ -1392,7 +1392,7 @@ pub(crate) fn bind_shapes(body: &Value, c: &ShapeCtx) -> HashMap<u16, Option<u16
 /// Which locals of `def_nr` hold a value-returned record — every non-null assignment a
 /// value shape, every use one the tuple serves ([`local_uses_ok`]), never a parameter
 /// (except the PHANTOM return buffer of an admitted body, [`own_retbuf`], and the TUPLE
-/// PARAMETERS of `(R-ValueLocal)`, seeded first) — mapped to the record type whose tuple
+/// PARAMETERS of `@FR-R-ValueLocal`, seeded first) — mapped to the record type whose tuple
 /// they carry.  ONE home: the gate decides admission over it and the emitter types the
 /// locals from it.
 ///
@@ -1414,7 +1414,7 @@ pub fn value_locals_in(
     let vars = def.variables();
     let body = def.code();
     let own = admitted.contains_key(&def_nr).then_some(def_nr);
-    // `(R-ValueLocal)` — a tuple PARAMETER is a value local the caller bound: the body
+    // `@FR-R-ValueLocal` — a tuple PARAMETER is a value local the caller bound: the body
     // reads it exactly as one, and a leaf may name it.
     let mut locals: HashMap<u16, u16> = tuple_param_vars(data, def_nr, params);
     // A GENERATOR's locals persist as fields of its coroutine struct, typed `DbRef` by the
@@ -1425,7 +1425,7 @@ pub fn value_locals_in(
     let rb = own_retbuf(data, own);
     // Fixed for the body: the reads whose value is dropped.
     let dropped = dropped_reads(body);
-    // Every local is eligible, including a `__lift_` temp bound from a call (`(R-ValueLocal)`):
+    // Every local is eligible, including a `__lift_` temp bound from a call (`@FR-R-ValueLocal`):
     // its bind from an admitted callee takes plain assignment (the adopt-or-copy arm checks
     // `value_records.fns` first), so nothing reads `.store_nr` off it.  Nested call arguments
     // (`vertex(vec3(…), …)`) lower to such lifts, and tuple parameters require value-local lifts.
@@ -1594,7 +1594,7 @@ pub(crate) fn local_uses_ok(
                 {
                     accounted += 1;
                 }
-                // `(R-ValueLocal)` — a hand-off to a TUPLE PARAMETER, and a nullable tuple's
+                // `@FR-R-ValueLocal` — a hand-off to a TUPLE PARAMETER, and a nullable tuple's
                 // presence test.
                 if !(temp_test_unserved && is_presence_test(name, args, v)) {
                     accounted += handoffs_and_presence(data, params, *d, name, args, v, key, &present);
@@ -1650,7 +1650,7 @@ pub(crate) fn local_uses_ok(
                 // path: neither value is in a store, so the guard is moot rather than
                 // path-dependent, and the test is served.
                 // Never for a record that owns a DROP hook: its release is observable
-                // (`(H-Drop)`), and the guard is what times it — the drop gate's
+                // (`@FR-H-Drop`), and the guard is what times it — the drop gate's
                 // `q_default_param_var_ret` ran the hook before a read when it was moot.
                 let droppable = |w: u16| {
                     data.type_owns_droppable_anywhere(data.def(c.def_nr).variables().tp(w))

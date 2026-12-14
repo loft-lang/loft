@@ -893,7 +893,9 @@ pub fn reflect_kind(ts: vector<ir::DbType>, kt: integer) -> integer {
   }
 }
 
-// `reflect_collection`: hash 2, index 3, sorted 4, ordered 5, radix 6, trie 7, else 1.
+// `reflect_collection`: hash 2, index 3, sorted 4, ordered 5, radix 6, trie 7, else 1 — the
+// variant order of `default/07_reflect.loft`; a kind added to the descriptor is added here too
+// (DATABASE.md § Adding or changing a collection kind).
 pub fn reflect_collection(ts: vector<ir::DbType>, kt: integer) -> integer {
   match ts[kt]?.parts[0] {
     PtHash { content: _, fields: _ } => 2,

@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-ValueRecord`'s LEAVES and use accounting, as
+// @PLN91 strand 12 — one of the analyses the bytecode compiler and the C writer ask (@I64):
+// `@FR-R-ValueRecord`'s LEAVES and use accounting, as
 // `src/opt/value_records/leaves.rs` and `sites.rs` find them: the leaf nodes at a body's value
 // positions, the reads whose value is dropped, the store-identity tests a tuple serves, the
 // hand-offs to tuple parameters.  Nodes are numbered as `opt_vr_shape` numbers them.
@@ -292,7 +293,8 @@ pub fn identity_turns_on_path(edges: vector<integer>, args: vector<ir::Node>) ->
 }
 
 // `release_uses`: the uses of local `v` a release-side call accounts.  `moot` per variable: a
-// value local or a converted build's work-ref, which no store holds.
+// value local or a converted build's work-ref, which no store holds; a store-identity test whose
+// every other operand is moot releases nothing on any path (loft#2014).
 pub fn release_uses(edges: vector<integer>, name: text, args: vector<ir::Node>, v: integer, settled: boolean, moot: vector<boolean>) -> integer {
   identity = name == "OpFreeRefIfDistinct" || name == "OpDistinctStore";
   if identity && identity_turns_on_path(edges, args) {
@@ -424,7 +426,7 @@ pub fn param_key(params: vector<opt_vr_layout::VParam>, d: integer, idx: integer
 }
 
 // `fnref_handoffs`: how many of a fn-ref call's arguments hand `local` whole to a parameter every
-// arm receives as a tuple.
+// arm receives as a tuple (`@FR-R-FnRefValue`).
 pub fn fnref_handoffs(c: opt_vr_shape::Ctx, local: integer, fref: integer, args: vector<ir::Node>) -> integer {
   n = 0;
   for a in args {
@@ -436,8 +438,10 @@ pub fn fnref_handoffs(c: opt_vr_shape::Ctx, local: integer, fref: integer, args:
 }
 
 // `handoffs_and_presence`: the uses of `v` one call accounts that turn on its layout `key` (-1
-// none) — a hand-off to a tuple parameter, and a presence test.  `present`: whether `v` is
-// surely present (asked lazily by the caller, passed in).
+// none) — a hand-off to a tuple parameter (`@FR-R-ValueLocal`), and a presence test, which
+// reads a nullable tuple's presence word (@C144).  `present`: whether `v` is surely present
+// (asked lazily by the caller, passed in): a dense local meets a nullable parameter only then,
+// the site widening it (`@FR-N-Store`).
 pub fn handoffs_and_presence(b: ir::Bundle, params: vector<opt_vr_layout::VParam>, d: integer, name: text, args: vector<ir::Node>, v: integer, key: integer, present: boolean) -> integer {
   arg_v0 = len(args) > 0 && opt_vr_shape::is_var(args[0]!) && opt_vr_shape::var_of(args[0]!) == v;
   nullable = opt_vr_layout::is_nullable_layout(key);
