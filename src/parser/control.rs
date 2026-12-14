@@ -13861,6 +13861,50 @@ impl Parser {
         verdict
     }
 
+    /// `@FR-O-Witness` with `@FR-O-Buffer` — give the return buffer its name back where pass 1
+    /// renamed a local onto it at a mid-body `return` and the body binds that local from a
+    /// `??` (an `ncc` block: its subject temp holds the store the local may take).  Such a
+    /// local's binds mix ownership, so it is witnessed and every copy into it lands in a fresh
+    /// store, while the renamed buffer is written in place.  The rename is decided at the
+    /// `return`, before pass 1 parses the binds after it, so it is taken back here, once the
+    /// body is whole, and pass 2 refuses it by (function, name): the return copies the local
+    /// into the buffer.  A local kept renamed leaked what the `??` displaced, and on a run that
+    /// took the subject temp's store freed it through both.
+    /// `LOFT_NO_MIXED_MID_RETURN_UNRENAME=1` keeps the rename.
+    pub(crate) fn unrename_mixed_mid_return_locals(&mut self, ctx: u32) {
+        let Some(renames) = self.mid_return_renames.remove(&ctx) else {
+            return;
+        };
+        if crate::env_once!(std::env::var_os("LOFT_NO_MIXED_MID_RETURN_UNRENAME").is_some()) {
+            return;
+        }
+        for r in renames {
+            if !binds_from_coalesce(&self.data.def(ctx).code, r.local) {
+                continue;
+            }
+            let name = self.vars.name(r.local).to_string();
+            let def = &mut self.data.definitions[ctx as usize];
+            if def.attr_names.get(&name) != Some(&r.attr) {
+                continue;
+            }
+            def.attributes[r.attr].name = "__retbuf".to_string();
+            def.attributes[r.attr].name_made = true;
+            def.attr_names.remove(&name);
+            def.attr_names.insert("__retbuf".to_string(), r.attr);
+            // Pass 2 starts from this pass's variable table: the local is a local again and
+            // the placeholder the buffer's argument.
+            self.vars
+                .undo_become_argument(r.local, r.defined, r.stack_allocated);
+            if r.placeholder != u16::MAX {
+                self.vars.become_argument(r.placeholder);
+                if !r.placeholder_skip_free {
+                    self.vars.clear_skip_free(r.placeholder);
+                }
+            }
+            self.mixed_mid_return_locals.insert((ctx, name));
+        }
+    }
+
     /// Does a closure built in the function being parsed capture the local named `n`?  Read
     /// off the closure records of its lambdas (`fn_lambdas`), which both passes fill in parse
     /// order: the variables' own capture mark is the second pass's alone.
@@ -14206,7 +14250,14 @@ impl Parser {
                 .depend()
                 .iter()
                 .any(|&d| d < self.vars.count() && self.vars.label(d).starts_with("__vdb_"));
+        // `@FR-O-Witness` — pass 1 found this local renamed at a mid-body `return` and bound
+        // from a `??` later: its binds mix ownership, so it is witnessed and copied into the
+        // buffer at each return, never renamed onto it (`unrename_mixed_mid_return_locals`).
+        let mixed_mid_return = self
+            .mixed_mid_return_locals
+            .contains(&(self.context, n.to_string()));
         let allow_rename = !(bound_already
+            || mixed_mid_return
             || renamed_too_late
             || nullable_vector_local
             || wrong_shape_for_buffer
@@ -14691,6 +14742,20 @@ impl Parser {
                         buf_attr,
                         chain_site,
                     } => {
+                        let before = if self.first_pass && site == RetSite::MidReturn {
+                            let placeholder = self.vars.var(VarName::made("__retbuf"));
+                            Some(super::MidReturnRename {
+                                local: *v,
+                                attr: buf_attr,
+                                placeholder,
+                                defined: self.vars.is_defined(*v),
+                                stack_allocated: self.vars.is_stack_allocated(*v),
+                                placeholder_skip_free: placeholder != u16::MAX
+                                    && self.vars.is_skip_free(placeholder),
+                            })
+                        } else {
+                            None
+                        };
                         let n = self.vars.name(*v);
                         let made = self.vars.made(*v);
                         let def = &mut self.data.definitions[self.context as usize];
@@ -14713,6 +14778,12 @@ impl Parser {
                             self.vars.set_skip_free(placeholder);
                         }
                         self.vars.become_argument(*v);
+                        if let Some(r) = before {
+                            self.mid_return_renames
+                                .entry(self.context)
+                                .or_default()
+                                .push(r);
+                        }
                         dep.push(buf_attr as u16);
                         // #356: give the freshly bound mid-body site the
                         // explicit `Set + Var` shape.  Body-tail sites keep
@@ -18506,6 +18577,25 @@ pub(super) fn match_subject_borrows_off() -> bool {
 fn arm_frees_view_deps() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LOFT_ARM_FREES_VIEW_DEPS").is_ok_and(|v| v != "0"))
+}
+
+/// Does `code` bind `v` from a `??` whose subject is held by a temp (an `ncc` block), anywhere?
+/// Any other bind answers no: it does not leave the local viewing a compiler temp's store, the
+/// mix `Parser::unrename_mixed_mid_return_locals` asks about.
+fn binds_from_coalesce(code: &Value, v: u16) -> bool {
+    if let Value::Set(t, val) = code.unspan()
+        && *t == v
+        && matches!(val.unspan(), Value::Block(bl) if bl.name == "ncc")
+    {
+        return true;
+    }
+    let mut hit = false;
+    code.unspan().for_each_child(&mut |c| {
+        if !hit && binds_from_coalesce(c, v) {
+            hit = true;
+        }
+    });
+    hit
 }
 
 /// Does `op` assign `v` anywhere inside it (loft#2673)?

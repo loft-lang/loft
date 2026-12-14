@@ -5054,6 +5054,15 @@ impl Function {
         self.variables[var_nr as usize].argument = false;
     }
 
+    /// Take back [`Self::become_argument`]: the variable is a local again, with the two other
+    /// flags that call sets restored to what they held before it.
+    pub fn undo_become_argument(&mut self, var_nr: u16, defined: bool, stack_allocated: bool) {
+        let var = &mut self.variables[var_nr as usize];
+        var.argument = false;
+        var.defined = defined;
+        var.stack_allocated = stack_allocated;
+    }
+
     /// The record a whole-value bind `v = src` COPIES (`@FR-B-Copy`), or `None` where it copies
     /// no whole record.  The one question both emitters' record-copy arms and their ownership
     /// screens ask, so the copy and the free that owns it cannot disagree.

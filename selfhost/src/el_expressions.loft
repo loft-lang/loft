@@ -3397,6 +3397,18 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
     } else if mw != el_ex_null::return_buffer(e, vars) {
       el_trace::retpromo(e, vars, mw, "Bind");
       el_vars::unregister_work_ref(vars, mw);
+      // (`Bind { substitute }` where the buffer kept its name — a local pass 1 renamed at a
+      // `return` and took back, `unrename_mixed_mid_returns`: the copy lands in the buffer.)
+      if rb >= 0 && rb == el_ex_null::return_buffer(e, vars) && el_vars::label(vars, rb) == "__retbuf" {
+        materialize_view_route(e, vars);
+        vars.mv_tail = true;
+        mcopy = el_ex_null::copy_into_buffer(e, vars, el_ir::last(bl.operators), v, rb, ret);
+        if mcopy != null {
+          bl.operators[-1] = mcopy!;
+          bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(ret)), [rb])];
+          return ir::NdBlock { block: [bl] };
+        }
+      }
     }
     // (The selector's verdict, reported where this road takes it; the classifier's ladder then
     // follows on the copy's work ref, `vars.mv_tail`.)
