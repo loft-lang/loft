@@ -10,6 +10,7 @@ use ir;
 use el_loop_walk;
 use lex;
 use syntax;
+use diagnostics;
 use el;
 use el_definitions;
 use el_expressions;
@@ -55,6 +56,11 @@ fn elab_source(e: el::El, f: text) -> boolean {
   el_definitions::elab_file(e, tree!);
   el_definitions::resolve_adopted_stubs(e);
   el_definitions::reserve_late_return_buffers(e);
+  // A first pass that met an error reads no bodies: they would be read against definitions
+  // the error left unsettled, and answer for it a second time (`parse_file`'s level check).
+  if diagnostics::has_errors(e.diags) {
+    return true;
+  }
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
