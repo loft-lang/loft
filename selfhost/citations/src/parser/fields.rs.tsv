@@ -1,4 +1,4 @@
-uncarried	12
+uncarried	11
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_for.loft
@@ -10,7 +10,6 @@ port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_ex_vector.loft
 registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	@FR-Cap-Read	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
-registered	@PLN86	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	@FR-Col-Insert	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
 registered	@FR-Col-Insert-Absent	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
 registered	@FR-Col-RemoveDense	The port removes a vector element in `vector_remove`.	selfhost/src/el_ex_builtin.loft
@@ -20,7 +19,6 @@ registered	@FR-Col-Trie	The port refuses every partial key at a lookup (`keyed_i
 registered	loft#1449	The port refuses every partial key at a lookup (`keyed_index`: "a keyed lookup with a partial key"), so the short-key message that names the collection is not reached.
 registered	@FR-Disp-Trigger	The port's `member_inner` takes none of the library rungs: a method no source in scope declares is refused with its "Unknown field" error.
 registered	loft#2393	The port's `member_inner` takes none of the library rungs: a method no source in scope declares is refused with its "Unknown field" error.
-registered	loft#850	The port's `member_inner` takes none of the free-function rung: a method name the receiver lacks is refused with its "Unknown field" error.
 registered	@FR-G-Hold	The port releases an element's generator frames in `element_frame_release`.	selfhost/src/el_ex_base.loft
 registered	@FR-H-Drop-Not	The port releases only an element's generator frames in `element_frame_release`, leaving `OpDrop` to the author.	selfhost/src/el_ex_base.loft
 registered	@FR-I-Resume	The port resumes an ordered keyed walk by key in `resume_range`.	selfhost/src/el_ex_walk.loft

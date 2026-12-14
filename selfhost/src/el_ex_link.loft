@@ -152,7 +152,10 @@ pub fn record_item_copy(e: el::El, vars: el_vars::Vars, elm: integer, rd: intege
 
 // `call_gives_away_its_store` (with `is_struct_returning_call`): on the second pass, a call of
 // a loft function that has a body and answers no view of its arguments — or a record literal's
-// block — hands its record's store over.
+// block — hands its record's store over.  The conservative answer, for a site that emits no
+// @P290 bracket: a callee that may hand back a parameter's store (the callee-side half of
+// `@FR-O-Move`, `returns_argument_view`) gives none away, so its minting arm leaks rather than
+// freeing what the caller still owns — the trade formal/ownership.md records.
 pub fn gives_away_its_store(e: el::El, code: ir::Node) -> boolean {
   if e.first_pass {
     return false;

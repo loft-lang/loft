@@ -8,6 +8,5 @@ registered	loft#2884	the fn-field write that empties a refilled capture slot is 
 registered	loft#2284	the fn-field write's displaced-record bind is ported in el_ex_object.loft (closure_field_write)	selfhost/src/el_ex_object.loft
 registered	@FR-L-FieldCall	the fn-field write's plain fn read out of another field is ported in el_ex_object.loft	selfhost/src/el_ex_object.loft
 registered	@FR-L-OutOfLine	bind_displaced_closure's view bind is ported inline in el_ex_object.loft (closure_field_write)	selfhost/src/el_ex_object.loft
-registered	@FR-B-View	bind_displaced_closure's view bind is ported inline in el_ex_object.loft (closure_field_write)	selfhost/src/el_ex_object.loft
 registered	@FR-H-Drop-Not	release_displaced_closures is ported in el_ex_place.loft	selfhost/src/el_ex_place.loft
 registered	loft#978	merge_dependencies is ported inline at the if join in el_ex_null.loft	selfhost/src/el_ex_null.loft

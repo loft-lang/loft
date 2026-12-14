@@ -226,7 +226,8 @@ pub fn struct_returning_call(e: el::El, n: ir::Node) -> boolean {
 
 // `Parser::join_arms`: the terminal value of every arm an `if` chain can answer — a block's is
 // its last operator's; an `ncc` block's are its tail `if`'s, its subject's holder read as the
-// subject's assignment.
+// subject's assignment — a `??` is a join too (loft#1157), and its holder, owned by nobody else,
+// is never an arm the bracket would protect.
 pub fn join_arms(e: el::El, n: ir::Node, out: vector<ir::Node>) {
   match el_ir::unspan(n) {
     NdIf { cond: _, t, f } => {

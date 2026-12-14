@@ -11,7 +11,6 @@ registered	@FR-F-Order	The first-pass deferral of an operand with no type yet is
 registered	@FR-G-Sat	A bound's operator stub is looked up by this use's arity in the port's `call_op`.	selfhost/src/el_ex_base.loft
 registered	@FR-Op-Back	A form on the program's own type is judged on the second pass in the port's `call_op`.	selfhost/src/el_ex_base.loft
 registered	@FR-Op-Left	The program's own left operand is the port's `programs_own_type`.	selfhost/src/el_ex_base.loft
-registered	@PLN182	The cure a refused operator names, and the reserved forms, are the port's `operator_cure`.	selfhost/src/el_ex_base.loft
 registered	@PLN25	`!` on an inline `__nullable<S>` reads its discriminant in the port's `enum_null_test`, which `!` reaches through `unary`.	selfhost/src/el_ex_null.loft
 registered	loft#1151	The `<=` derived from a bound's `<`, and the refusal naming the operator as written, are the port's `call_op`.	selfhost/src/el_ex_base.loft
 registered	loft#1794	An operator member answers only at the use's arity in the port's `operator_def`.	selfhost/src/el_ex_null.loft

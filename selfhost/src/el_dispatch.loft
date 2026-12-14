@@ -460,11 +460,15 @@ fn carry(e: el::El, set: integer, label: text, d: integer) {
 
 // ── variant dispatch (src/parser/definitions.rs `enum_fn`, @F20) ──
 
-// port: definitions.rs enum_fn
 // After the first pass over a file: definitions of one name on an enum and on its variants are
 // made one overload set (`join_enum_lattice_sets`); a variant method whose enum answers the name
 // nowhere is a member of the dispatcher @F20 builds over the enum — not carried, refused by
-// name; and a set that dispatches past its receiver takes the enum's member slot.
+// name; and a set that dispatches past its receiver takes the enum's member slot.  An overload
+// set that receives the enum, or holds a free member, owns its dispatch (@PLN162); the member
+// slot brings `x.m(…)` to that set as `m(x, …)` is (`@FR-F-Recv`).  Whether the enum already
+// answers the name is asked of the enum's own attributes, which every source shares (loft#850).
+// The dispatchers are keyed by enum and method name, one per method
+// (`tests/scripts/05-enums.loft` has two methods on each variant).
 pub fn enum_fn(e: el::El) {
   if !e.first_pass {
     return;
@@ -545,11 +549,11 @@ pub fn enum_fn(e: el::El) {
   }
 }
 
-// port: definitions.rs join_enum_lattice_sets
 // The program's definitions whose first parameter is an enum or one of its variants, grouped by
 // name and enum: a group with a variant member and an enum-level one — or whose set dispatches
 // past its receiver — is admitted as one overload set, unless the name is already something
-// other than this source's set.
+// other than this source's set (@PLN162).  A variant whose only definition collides with none
+// joins too, so the set's dispatcher takes its leaf for that variant (`@FR-Disp-Dynamic`).
 fn join_enum_lattice_sets(e: el::El) {
   groups: vector<LatticeGroup> = [];
   for d in e.b.data.definitions {
@@ -2349,12 +2353,14 @@ fn one_implementation_per_variant(e: el::El, nrs: vector<integer>) -> vector<int
   kept
 }
 
-// port: definitions.rs create_enum_dispatch_fn (@F20) — `t_<n><Enum>_<m>` over the variants'
+// The dispatcher @F20 builds, `t_<n><Enum>_<m>` over the variants'
 // implementations: `self` the enum, the parameters every implementation shares, the hidden ones
 // of the first implementation that has any; one `if tag == k { return <variant's m>(self, …) }`
 // per implementation in order, then the result's typed null, which only an absent receiver
 // reaches (`@FR-M-Variant`).  Made at the end of the first pass, numbered after every source
-// definition.
+// definition.  A hidden parameter is a work buffer of ONE implementation: it is not counted
+// among the shared ones, and only an arm that declares one is handed the dispatcher's
+// (loft#1430).
 #long "inherited"
 fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   if en < 0 || len(nrs) == 0 {

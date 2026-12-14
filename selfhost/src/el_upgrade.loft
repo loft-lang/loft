@@ -35,6 +35,8 @@ pub fn synth_upgrade_drain(e: el::El) {
     return;
   }
   if drain < 0 {
+    // (An added field whose default is computed is filled record by record as a construction
+    // fills it, `@FR-F-Default-Field`, through a fill function this port does not make.)
     if needs_fills(e) {
       el::refuse(e, "a store load in a program whose struct fields compute their default (upgrade fills)");
       return;

@@ -224,8 +224,10 @@ pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
 }
 
 // `parse_type_limit`: the bounds of `limit(lo, hi)`.  The lower bound is an `i32` above the
-// null sentinel, the upper one reaches `u32::MAX`; a bound outside those or an empty range is
-// an error in Rust, so the program never reaches here — refused all the same.
+// null sentinel, the upper one reaches `u32::MAX` and may lie below zero too, a range that is
+// `value - start` like any other (`@FR-L-Narrow-Decode`); a bound outside those is never
+// truncated into a narrower range (loft#1037), and it or an empty range is an error in Rust, so
+// the program never reaches here — refused all the same.
 fn type_limit(e: el::El, n: integer) -> ir::IntegerSpec? {
   match e.p.nodes[n] {
     SLimit { lo, hi } => {
@@ -554,8 +556,9 @@ pub fn parse_type(e: el::El, n: integer) -> ir::TypeT? {
 }
 
 // `parse_depended`: a standard-library return type's `[a, b]` names the parameters the answer
-// borrows from, carried as their attribute numbers on the type (`Type::with_deps`).  A name
-// the function does not take is refused, as Rust reports it.
+// borrows from, carried as their attribute numbers on the type (`Type::with_deps`) whatever
+// type it names, so the answer is a view the caller must not free (`@FR-H-View`).  A name the
+// function does not take is refused, as Rust reports it.
 fn depended(e: el::El, n: integer, deps: vector<text>) -> ir::TypeT? {
   base = type_of(e, n, false);
   if base == null {
@@ -610,12 +613,15 @@ fn detach_type(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// The type node `n` resolved; `attach` false reads it with its dependency list set aside.
+// The type node `n` resolved; `attach` false reads it with its dependency list set aside.  A
+// trailing `?` (`nullable`) makes it the nullable former `τ?` (`@FR-N-Opt`).
 #long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
     STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, not_null, assoc, nullable } => {
       name = ty_name;
+      // The types a keyed collection's cursor lambda names, `__cursor_source`, `__cursor_item`
+      // and `__cursor_till` (`cursor_lambda`, `@FR-I-Resume`).
       if len(e.cursor_snippet) >= 2 && member == "" && len(args) == 0 && !elem_null && len(keys) == 0 && len(deps) == 0 && limit == null && !not_null && assoc == "" && !nullable {
         if name == "__cursor_source" { return detach_type(e.cursor_snippet[0]!); }
         if name == "__cursor_item" { return detach_type(e.cursor_snippet[1]!); }
@@ -627,7 +633,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       dl: vector<text> = if attach { deps } else { [] };
       // `width32_name` (`@FR-W-Name`): in a file under the 32-bit regime a plain `integer` is an
       // `i32` and a plain `float` a `single`; `integer limit(…)` names its own range, and the
-      // standard library's own definitions keep their machine width.
+      // standard library's own definitions keep their machine width — the runtime computes in
+      // 64 bits, and a 32-bit caller's answer is narrowed where the call returns (@PLN217).
       if member == "" && !e.default && e.width32_files.contains(e.file) {
         if name == "integer" && limit == null {
           name = "i32";
@@ -683,7 +690,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       }
       if (name == "hash" || name == "sorted" || name == "index") && member == "" && len(args) == 1 && !elem_null && len(keys) > 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
         // `sub_type_inner`'s keyed arms: a record element and its key fields (`-k` descending,
-        // which only `sorted` and `index` take).
+        // which only `sorted` and `index` take).  A keyed collection is `kind<T[k…]>` with at
+        // least one key (`@FR-Col-Hash`, `@FR-Col-Sorted`, `@FR-Col-Index`): an empty `[]`, or a
+        // second type argument instead of a key, takes the refusal below.
         inner = parse_type(e, args[0]);
         if inner == null {
           return null;
@@ -720,6 +729,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       }
       // `sub_type_inner`'s `trie` and `spatial` arms: a record element and its key fields, one
       // text key for a trie, the coordinate axes for a spatial index; neither takes a direction.
+      // A spatial index is the shared radix kind, its key fields the Morton-interleaved axes
+      // (@PLN48 S2, the plan's `RADIX_TREE.md` § 8); it names at least one axis
+      // (`@FR-Col-Spatial`), so an empty `[]` takes the refusal below.
       if (name == "trie" || name == "spatial") && member == "" && len(args) == 1 && !elem_null && len(keys) > 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
         inner = parse_type(e, args[0]);
         if inner == null {
@@ -751,7 +763,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };
         return if nullable { ir::TyOptional { inner: c } } else { c };
       }
-      // `sub_type`'s iterator arm: a generator's or cursor's `iterator<T>` / `iterator<T[#count, ...]>`.
+      // `sub_type`'s iterator arm: a generator's or cursor's `iterator<T>` / `iterator<T[#count, ...]>`,
+      // the bracket listing the attributes the cursor keeps, one bit each (`@FR-I-Keep`).
       if name == "iterator" && member == "" && len(args) == 1 && !elem_null && len(dl) == 0 && limit == null && !not_null && assoc == "" && !nullable {
         keeps = 0;
         for k in keys {
@@ -863,6 +876,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           }
         }
       }
+      // `T.R`: the companion type `type R` declared by the one interface among the header
+      // variable's bounds (and their supers) that names it (`@FR-G-Companion`, @PLN125 arc A);
+      // none, or two, is refused on the second pass.  `I.R` on an interface reads its own.
       if assoc != "" && member == "" && len(args) == 0 && len(keys) == 0 && len(dl) == 0 && limit == null {
         assoc_h = -1;
         for tv0 in e.type_vars {
@@ -906,7 +922,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         el::refuse(e, "a type with arguments, keys, a limit or a member: {name}");
         return null;
       }
-      // `def_nr_in_scope`: a header variable of the function being read is its placeholder.
+      // `def_nr_in_scope`: a header variable of the function being read is its placeholder — the
+      // header introduces the spelling (`@FR-G-Gen`), so it wins over any definition of that name.
       for tv in e.type_vars {
         if tv.spelling == name {
           h = ir::TyReference { n: tv.holder, dep: [] };
@@ -972,9 +989,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       _ = tuple_def(e, ts, el::pos_at(e, closing_paren(e, at) + 1));
       ir::TyTuple { elems: ts }
     },
-    // `fn(T, …) -> R`: the argument types, a `const` one's bit in `consts` (`ConstParams`), and
-    // the result (`void` when none is written).  A `&T` argument is `Parser::ref_var_type`'s
-    // link to `T`, as a declared `&` parameter is; a `&` tuple argument is refused by name.
+    // `fn(T, …) -> R`: the argument types, a `const` one's bit in `consts` (`ConstParams`: the
+    // function behind the reference may not write it, so a value-const value can be handed
+    // through, `@FR-Const-Value`), and the result (`void` when none is written).  A `&T` argument
+    // is `Parser::ref_var_type`'s link to `T`, as a declared `&` parameter is, since
+    // `@FR-B-Ref-Intro` admits `&τ` there too; a `&` tuple argument is refused by name.
     STyFn { at: _, args, ret, ret_amp, ret_const } => {
       ts: vector<ir::TypeT> = [];
       bits = 0;

@@ -1934,8 +1934,9 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
 // `parse_field`'s chain hold: a record a field step reads out of something that is no variable,
 // borrowing nothing (a call's fresh result), is held in a work ref when the chain goes on
 // (`more`), so its store is freed at scope end.  A member that owns a droppable, read straight
-// off a user call's record, is then a view of that record (`call_member_view`, `@FR-H-Elide`);
-// any other is copied into the work ref (`inline ref copy`), borrowing it.  A step that ends
+// off a user call's record, is then a view of that record (`call_member_view`, `@FR-H-Elide`,
+// @PLN163 P6); any other is copied into the work ref (`inline ref copy`), borrowing it — a view
+// that would outlive its dying temporary materialises (@C86).  A step that ends
 // the chain is held only where its member owns a droppable (D-heap-3): copied, borrowing
 // nothing, so the site that consumes it owns the copy.
 pub fn chain_hold(e: el::El, vars: el_vars::Vars, x: Ex, more: boolean) -> Ex {
@@ -1994,7 +1995,9 @@ pub fn argument_view(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
 
 // `call_member_view`: a member `d` that owns a droppable, projected straight out of a user
 // function's fresh record (not `-> S?`), read where it lives — the record bound to a work ref
-// that adopts it and is released whole at its scope end.  Null for any other shape.
+// that adopts it and is released whole at its scope end.  Null for any other shape.  The copy
+// of the member is elided together with the release a copy would make (`@FR-H-Elide`, the
+// read-through half of @PLN163 P6).
 pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integer) -> Ex? {
   if !el_types::owns_droppable(e, d, []) {
     return null;
@@ -2481,7 +2484,8 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
 // port: control.rs fnref_text_buffer_vars
 // The hidden `&text` work buffers a call through a function value of this signature carries: a
 // call cannot know which function the value holds, so it mints what the widest candidate wants
-// (`Data::fnref_text_buffers`), and the call trims the frame to what the target declares.
+// (`Data::fnref_text_buffers`), and the call trims the frame to what the target declares.  Only
+// the caller can supply them: a `&text` points into the caller's frame (loft#1116).
 pub fn fnref_text_buffer_vars(e: el::El, vars: el_vars::Vars, params: integer, ret: ir::TypeT) -> vector<integer> {
   [for _i in 0..fnref_text_buffers(e, params, ret) { el_vars::work_text(vars) }]
 }

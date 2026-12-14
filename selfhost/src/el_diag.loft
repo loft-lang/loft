@@ -723,6 +723,7 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
+            // A link to a loop word is a write past it (`@FR-I-LoopWord`).
             if inner_u != null {
               lwa = loop_word_of(cx.p, b, def, inner_u!, st);
               if lwa != "" {
@@ -865,6 +866,7 @@ fn walk_fn_syn_diags(
     SUnary { at, op, e: ue } => {
       if op == "&" && !in_stmt_top {
         // An inline `&expr` outside a binding RHS, `return &expr`, or call argument is not a general unary operator!
+        // `&` binds a live reference, and only as a bind's whole right-hand side (@C77).
         el::diag_error(cx, at, "`&` is not a general operator");
       }
       if ue != null {
@@ -1058,6 +1060,8 @@ fn walk_fn_syn_diags(
       for fi in fields {
         match cx.p.nodes[fi]! {
           SFieldInit { name: fnm, e: fe } => {
+            // `@FR-B-Ref-StoredRef`: a `&` is a field's value on the strength of the field's type
+            // alone (a `reference<τ>`), whichever field of the literal it is.
             allow_ref = sd < 0;
             if sd >= 0 {
               for fa in b.data.definitions[sd]!.attributes {

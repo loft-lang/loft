@@ -68,7 +68,7 @@ fn named_def(t: ir::TypeT) -> integer {
   }
 }
 
-// `@FR-Op-Def` — the whole check of one `operator` definition, `name` as written.
+// `@FR-Op-Def` — the whole check of one `operator` definition, `name` as written (@PLN182).
 pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: vector<el_definitions::Argument>, result: ir::TypeT) {
   if refuse_operator_name(e, at, name) {
     return;
@@ -171,7 +171,8 @@ fn check_operator_shape(e: el::El, at: integer, name: text, symbol: text, params
 // `"{x:spec}"`.
 fn check_unary_operator_shape(e: el::El, at: integer, name: text, visible: vector<el_definitions::Argument>, result: ir::TypeT) {
   // `next` answers the item and null when the walk is done; a non-null `boolean` never ends a
-  // `for` (a cursor's advance, which is a plain `fn next`).
+  // `for` (a cursor's advance, which is a plain `fn next`).  A non-null `integer`, `text` or
+  // record still ends it through its null sentinel, so it is not refused here (loft#1310).
   ok = if name == "next" {
     len(visible) == 1 && !(el_types::base(result) is TyVoid) && !(result is TyBoolean)
   } else {
@@ -233,7 +234,7 @@ pub fn conversion_name(e: el::El, tp: ir::TypeT) -> text {
 }
 
 // `@FR-Op-Conv` — `operator to_<name>(self: S) -> T` drives `x as T`: the suffix is `T`'s
-// conversion name, `self` is the only parameter, and S or T is a type of this source.
+// conversion name, `self` is the only parameter, and S or T is a type of this source (@PLN182).
 fn check_conversion_definition(e: el::El, at: integer, name: text, arguments: vector<el_definitions::Argument>, result: ir::TypeT) {
   visible = [for a in arguments if !a.name.starts_with("__") { a }];
   named = conversion_name(e, result);
