@@ -361,6 +361,19 @@ fn before_part(p: Pass, node: ir::Node, after: boolean) -> boolean {
   r
 }
 
+// Is the site `p.target` names inside `node`?
+fn holds_target(p: Pass, node: ir::Node) -> boolean {
+  if dc_id(node) == p.target {
+    return true;
+  }
+  for c in el_ir::children(loop_shape::unspan(node)) {
+    if holds_target(p, c) {
+      return true;
+    }
+  }
+  false
+}
+
 // `Pass::before`: liveness before `node`, given liveness after it.
 fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
   if p.target > 0 && dc_id(node) == p.target {
@@ -368,6 +381,10 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
   }
   n = loop_shape::unspan(node);
   if is_scaffold(p, n) {
+    // A scaffold reads nothing: a site inside it has the liveness after it.
+    if p.target > 0 && env_variable("LOFT_NO_SCAFFOLD_SITE") == null && holds_target(p, node) {
+      p.found = if after { 2 } else { 1 };
+    }
     return after;
   }
   match n {
