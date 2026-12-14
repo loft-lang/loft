@@ -116,6 +116,21 @@ fn conversion_from(e: el::El, fb: ir::TypeT, tb: ir::TypeT) -> integer {
   -1
 }
 
+// `Parser::cast`'s `text as T` arm over `Data::parse_unfillable` — `@FR-N-Cast` with
+// `@FR-D-NoEnumF`: `text as T` asserts the parse produces a T, and a field it can leave without
+// a value (a bare enum with no default) makes that unprovable, so the asserting cast is refused
+// and the checked `as T?` named.  A `?? d` after the cast is that form, and passes.
+fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean) {
+  if e.first_pass || coalesced {
+    return;
+  }
+  why = el_ex_member::parse_unfillable(e, rt);
+  if why != "" {
+    t = display_type_name(e, rt);
+    el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", -1, "`as {t}` asserts the text fills every field, and it cannot: {why}; or cast with `as {t}?`, which answers null when the text leaves such a field out");
+  }
+}
+
 #long "inherited"
 pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> Ex {
   if ae == null || tn == null {
@@ -284,6 +299,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
           el::refuse(e, "a text cast to a vector of this element: {type_kind(cvi)}");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
+        unfilled_cast(e, cvt, coalesced);
         return ex(el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: ckt }]), cvt);
       }
     },
@@ -295,6 +311,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   ptd = match to { TyReference { n: prn } => if el::def(e, prn).def_type == el::DT_STRUCT { prn } else { -1 }, TyEnum { n: pen, is_ref: pir } => if pir { pen } else { -1 }, _ => -1 };
   if ptd >= 0 && el_types::base(x.tp) is TyText && !(x.tp is TyOptional) {
     prt = if el::def(e, ptd).def_type == el::DT_ENUM { ir::TyEnum { n: ptd, is_ref: true, dep: [] } } else { ir::TyReference { n: ptd, dep: [] } };
+    unfilled_cast(e, prt, coalesced);
     return ex(if e.first_pass { x.code } else { el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, ptd).known_type }]) }, prt);
   }
   match to {

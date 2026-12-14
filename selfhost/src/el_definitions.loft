@@ -2753,6 +2753,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if std_op {
     e.context = if e.first_pass { add_op(e, name, arguments, el::pos_at(e, after)) } else { el::def_nr(e, name) };
   } else if e.first_pass {
+    if !made && !is_op && !e.default {
+      one_body_per_receiver(e, name, arguments, after);
+    }
     // (`Data::add_def`'s dual-definition guard is per source: a library's or the program's
     // own `chr` beside the standard library's is a definition of its own.  A library's names
     // are module-scoped, so the standard library can grow without breaking one (@C97).)
@@ -3263,25 +3266,8 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
           if !e.first_pass && name == "c_twin" && !has_body {
             el::diag_error(e, at, "a `#c_twin` is a C version of a loft body, and this function has none — to bind a C symbol as the whole function, write `#c`");
           }
-          // `parse_c_binding` → `c_signature::check_for` (@PLN24 arc A), its arity half
-          // (`PlanFailure::Arity`): each loft parameter takes one C position, a vector one or
-          // two (the bare element pointer, or the pointer AND a count).  (Its per-position
-          // type check, the float refusals and the return check are not carried.)
           if !e.first_pass {
-            cn = c_param_count(args[1] ?? "");
-            if cn != null {
-              lmin = 0;
-              lmax = 0;
-              for pa in el::def(e, d).attributes {
-                if !starts_with(pa.name, "__") && !starts_with(pa.name, "#") {
-                  lmin += 1;
-                  lmax += if el_types::base(pa.typedef[0] ?? ir::TyVoid) is TyVector { 2 } else { 1 };
-                }
-              }
-              if cn! < lmin || cn! > lmax {
-                el::diag_error(e, at, if lmin == lmax { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs {lmin} (a `text` is one `const char*`)" } else { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs between {lmin} and {lmax} — a `vector` crosses as a bare element pointer, or as a pointer AND a count where the C signature has an integer for it" });
-              }
-            }
+            c_binding_arity(e, d, name, args, at);
           }
           e.b.data.definitions[d].c_symbol = args[0] ?? "";
           e.b.data.definitions[d].c_sig = args[1] ?? "";
@@ -3319,6 +3305,36 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
     }
   }
   true
+}
+
+// `parse_c_binding` → `c_signature::check_for` (@PLN24 arc A), its arity half
+// (`PlanFailure::Arity`): each loft parameter takes one C position, a vector one or two (the
+// bare element pointer, or the pointer AND a count).  (Its per-position type check, the float
+// refusals and the return check are not carried.)
+fn c_binding_arity(e: el::El, d: integer, name: text, args: vector<text>, at: integer) {
+  cn = c_param_count(args[1] ?? "");
+  if cn == null {
+    return;
+  }
+  lmin = 0;
+  lmax = 0;
+  for pa in el::def(e, d).attributes {
+    if !starts_with(pa.name, "__") && !starts_with(pa.name, "#") {
+      lmin += 1;
+      lmax += if el_types::base(pa.typedef[0] ?? ir::TyVoid) is TyVector { 2 } else { 1 };
+    }
+  }
+  // @C106 — one `#c` arity ceiling for both backends (`c_signature::MAX_C_ARITY`, the use
+  // analysis): past 32 C slots no backend can make the call.  Said where the binding is
+  // declared, as the plain Rust run says it for the program's own code.
+  if name == "c" && cn! > 32 && (e.source == el::MAIN_SOURCE || e.source == el::STD_SOURCE) {
+    cbn = el::def(e, d).name;
+    cshown = if starts_with(cbn, "n_") { cbn[2..] } else { cbn };
+    el::diag_error_coded(e, "c-binding-not-interpretable", at, "`{cshown}` is bound to the C symbol `{args[0] ?? ""}` with `#c`, which no backend can call: it takes {cn!} C arguments and a `#c` binding covers 0..=32");
+  }
+  if cn! < lmin || cn! > lmax {
+    el::diag_error(e, at, if lmin == lmax { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs {lmin} (a `text` is one `const char*`)" } else { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs between {lmin} and {lmax} — a `vector` crosses as a bare element pointer, or as a pointer AND a count where the C signature has an integer for it" });
+  }
 }
 
 // The number of parameters a `#c` signature `ret(p, …)` lists (`CSignature::parse`: `()` and
@@ -4086,6 +4102,67 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   // program's own types do: `t_7integer_double`, the member on the type's definition.)
   sig = if el_types::unlink(t) is TyOptional { "{td.name}?" } else { td.name };
   "t_{len(sig)}{sig}_{name}"
+}
+
+// `Data::add_fn`'s `shadowed_method` / `shadowed_free` — `@FR-F-OneBody`: one name has ONE
+// body per receiver type, whichever spelling calls it, so `x.name()` and `name(x)` must not reach
+// two different functions.  A plain function declared after a `self` method on its first
+// parameter's type — a standard-library method included, which a MAIN definition would shadow
+// in silence (@C95, loft#863) — is refused, and so is a `self` method declared after a plain
+// function of its name on that type.  `@FR-N-Shape`: `τ` and `τ?` are one receiver here.  A
+// library's names are module-scoped (@C97), so there only its own source is asked.
+fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, after: integer) {
+  if len(arguments) == 0 {
+    return;
+  }
+  is_self = arguments[0].name == "self";
+  scoped = e.source != el::STD_SOURCE && e.source != el::MAIN_SOURCE;
+  first = arguments[0].typedef;
+  twin = if el_types::unlink(first) is TyOptional { el_types::peel_link(first) } else { ir::TyOptional { inner: el_types::peel_link(first) } };
+  other = -1;
+  if !is_self {
+    for tp in [first, twin] {
+      key = fn_key(e, name, [Argument { name: "self", typedef: tp, constant: false, dflt: ir::NdNull }]);
+      if other < 0 && key != "" {
+        other = if scoped { el::source_nr(e, e.source, key) } else { el::written_nr(e, key) };
+      }
+    }
+  } else {
+    key = fn_key(e, name, [Argument { name: "self", typedef: first, constant: false, dflt: ir::NdNull }]);
+    if key == "" {
+      return;
+    }
+    own_of = if scoped { el::source_nr(e, e.source, "n_{name}") } else { el::written_nr(e, "n_{name}") };
+    candidates = [own_of];
+    bare = if scoped { el::source_nr(e, e.source, name) } else { el::written_nr(e, name) };
+    if bare >= 0 && el::def(e, bare).def_type == el::DT_DYNAMIC {
+      for a in el::def(e, bare).attributes {
+        match el_types::base(a.typedef[0] ?? ir::TyVoid) {
+          TyRoutine { n: rn } => { candidates += [rn]; },
+          _ => {}
+        }
+      }
+    }
+    for c in candidates {
+      if other < 0 && c >= 0 && len(el::def(e, c).attributes) > 0 {
+        p = el::def(e, c).attributes[0]!;
+        if p.name != "self" && p.name != "both" {
+          pt = p.typedef[0] ?? ir::TyVoid;
+          ptwin = if el_types::unlink(pt) is TyOptional { el_types::peel_link(pt) } else { ir::TyOptional { inner: el_types::peel_link(pt) } };
+          for q in [pt, ptwin] {
+            if fn_key(e, name, [Argument { name: "self", typedef: q, constant: false, dflt: ir::NdNull }]) == key {
+              other = c;
+            }
+          }
+        }
+      }
+    }
+  }
+  if other < 0 {
+    return;
+  }
+  op = el::def(e, other).position;
+  el::diag_error(e, after, "Cannot redefine '{name}' (already defined at {op.file}:{op.line}:{op.pos}) — a name has one body per receiver type, and `x.{name}(…)` and `{name}(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one");
 }
 
 // `Data::add_fn` for a key no definition holds yet.

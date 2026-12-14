@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @C95 with @FR-F-OneBody — a program's free function whose first parameter's type already
+// has a standard-library method of that name would be shadowed by it: `starts_with(s, p)`
+// reaches the method `t_4text_starts_with`, never the program's body.  Rust (`Data::add_fn`'s
+// `shadowed_method`) refuses the definition.  The loft-in-loft port accepted it and ran the
+// stdlib method in silence (plan 246 P3, late row 4).
+fn starts_with(s: text, p: text) -> boolean {
+  len(s) == 99 && len(p) == 99
+}
+
+// @EXPECT_ERROR: Cannot redefine 'starts_with' (already defined at
+#test
+fn test_the_program_body_is_not_shadowed() {
+  assert(!starts_with("abc", "a"), "the stdlib method ran");
+}

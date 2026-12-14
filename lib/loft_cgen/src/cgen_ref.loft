@@ -979,7 +979,16 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     tp = cgen_fn::literal(w, args[3], "type") ?? return none();
     reverse = if on & 64 != 0 { 1 } else { 0 };
     kind = on & 63;
-    call = if kind == 0 && !x.b.types[tp]!.linked { "loft_vec_walk_remove" } else if kind == 0 { "loft_array_walk_remove" } else if kind == 2 { "loft_sorted_walk_remove" } else if kind == 3 { "loft_ordered_walk_remove" } else { "" };
+    // @PLN217, `@FR-W-Count` — the runtime writes the walk's state through its address, so the
+    // address must be of what the state is held in: a vector walk's index, which a body under
+    // the 32-bit regime holds in 32 bits, takes the `…32` routine; a keyed walk's state packs
+    // two positions and is 64 bits everywhere.
+    narrow = (w.shapes[state] ?? "") == "int32";
+    if narrow && kind != 0 {
+      refuse(w, "a keyed walk whose state is held in 32 bits");
+      return none();
+    }
+    call = if kind == 0 && !x.b.types[tp]!.linked && narrow { "loft_vec_walk_remove32" } else if kind == 0 && !x.b.types[tp]!.linked { "loft_vec_walk_remove" } else if kind == 0 && narrow { "loft_array_walk_remove32" } else if kind == 0 { "loft_array_walk_remove" } else if kind == 2 { "loft_sorted_walk_remove" } else if kind == 3 { "loft_ordered_walk_remove" } else { "" };
     if kind == 1 {
       if keyed_kind(x.b, tp) == "" {
         refuse(w, "a keyed operation on another kind of type");

@@ -394,8 +394,6 @@ loft-suite/rules/types/C-Var/a-variant-takes-the-enum-that-owns-it-and-reaches-i
 loft-suite/rules/types/C-Var/a-variant-two-enums-own-needs-its-context.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/C-Var/sibling-variants-join-to-their-enum.loft	refused a local that changes type: `s` is (Circle, integer), the value (Sq, integer)	refused (refused a local that changes type: `s` is (Circle, integer), the value (Sq, integer))
 loft-suite/rules/types/D-Json/2557-a-jsonvalue-given-no-value-holds-jnull-wherever-the-null-is-written.loft	refused an omitted field of this type: TyEnum	refused (refused an omitted field of this type: TyEnum)
-loft-suite/rules/types/D-NoEnumF/a-parse-into-a-record-with-a-bare-enum-field-needs-its-default.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/types/D-NoEnumF/a-parse-whose-element-has-a-bare-enum-field-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/D-NoEnumF/a-variant-cast-needing-a-default-of-a-bare-enum-field-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/D-NoRef/1931-a-bare-pointer-field-has-no-default.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/I-Join/2545-an-empty-literal-arm-beside-a-late-typed-arm-takes-its-type.loft	refused a local that changes type: `m` is void, the value vector<integer>	refused (refused a local that changes type: `m` is void, the value vector<integer>)

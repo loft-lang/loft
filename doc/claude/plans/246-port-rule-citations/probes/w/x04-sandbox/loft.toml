@@ -1,0 +1,20 @@
+# The sandbox policy for the plan 246 cells beside it (SANDBOX.md): one profile per question.
+#   ffi   — a `#c` binding is admitted by `native_ffi = true` (@PLN24).
+#   noffi — a `#cap` grant does not admit a `#c` binding without `native_ffi` (@PLN24).
+#   own   — a program's own `parallel_…` helper is a helper, not the stdlib builtin (@FR-F-Std).
+[sandbox]
+ffi = ["fn:scripted_ffi"]
+noffi = ["fn:scripted_noffi"]
+own = ["fn:scripted_own"]
+
+[profile.ffi]
+allow_libs = ["code"]
+allow = ["db#read"]
+native_ffi = true
+
+[profile.noffi]
+allow_libs = ["code"]
+allow = ["db#read"]
+
+[profile.own]
+allow_libs = ["code"]

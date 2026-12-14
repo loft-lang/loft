@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN24 with @FR-Cap-Trusted — a `#c` binding enters C with no marshalling layer, so the
+// sandbox gates it on the profile's `native_ffi`, never on its `#cap` tag: `native_ffi = true`
+// admits it.  Rust: sandbox.rs `admit_capabilities`'s `c_sig` arm.  The loft-in-loft port
+// parsed `native_ffi` and never read it, and refused the call (plan 246 P3, late row 6).
+// Hand: labs(-5) is 5.
+//
+// CHANNEL: the asserts.
+// ARMED: the `ffi` profile in this directory's loft.toml.
+// (No `#cap` tag: `native_ffi` alone admits it.)
+
+pub fn c_abs(x: integer) -> integer;   #c "labs" "long(long)"
+
+fn scripted_ffi() -> integer { c_abs(-5) }
+
+#test
+fn test_native_ffi_admits_the_binding() {
+  assert(scripted_ffi() == 5, "len {scripted_ffi()}");
+}

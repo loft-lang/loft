@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN24 with @FR-Cap-Trusted — the refusing twin of
+// x04-a-c-binding-is-admitted-by-native-ffi.loft: a profile that grants the binding's `#cap`
+// but not `native_ffi` does not admit a `#c` binding — a capability says what data a script
+// may touch, and a C call runs machine code loft cannot inspect.  Rust: sandbox.rs
+// `CapViolation::CBinding`.  The loft-in-loft port refused it as an unallowed library.
+//
+// CHANNEL: the expected diagnostic (an admission refusal at load).
+// ARMED: the `noffi` profile in this directory's loft.toml.
+capability db
+
+pub fn c_abs(x: integer) -> integer db#read;   #c "labs" "long(long)"
+
+// @EXPECT_ERROR: sandboxed `scripted_noffi` reaches `c_abs`, a `#c` binding to the C symbol `labs` — native code is not permitted (`native_ffi = false`)
+fn scripted_noffi() -> integer { c_abs(-5) }
+
+#test
+fn test_the_grant_does_not_admit_the_binding() {
+  assert(scripted_noffi() == 5, "len {scripted_noffi()}");
+}

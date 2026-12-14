@@ -1504,13 +1504,83 @@ pub fn parse_target(e: el::El, vars: el_vars::Vars, re: integer) -> integer {
   }
 }
 
-// port: objects.rs parse_type_parse
+// `Data::parse_unfillable` — loft#2079, `@FR-D-NoEnumF` / `@FR-N-Cast`: can a text parse
+// into `t` leave a field without a value?  A parse fills an omitted field with its default, so a
+// type a parse reaches that has none — a record whose bare enum field declares no
+// `= <variant>`, at any depth: an inline record, a nullable record, a collection's element, a
+// struct-enum variant's payload — answers the reason; "" where every field is filled.
+pub fn parse_unfillable(e: el::El, t: ir::TypeT) -> text {
+  seen: vector<integer> = [];
+  parse_unfillable_in(e, t, seen)
+}
+
+fn parse_unfillable_in(e: el::El, t: ir::TypeT, seen: &vector<integer>) -> text {
+  rec = -1;
+  // A vector's element, read as a loop: the element type is a value of its own, so a tail call
+  // over it would not jump.
+  cur = t;
+  #ends "each round peels one vector, and a type nests finitely"
+  while el_types::base(cur) is TyVector {
+    cur = match el_types::base(cur) { TyVector { inner } => inner, _ => cur };
+  }
+  match el_types::base(cur) {
+    TyHash { n } => { rec = n; },
+    TySorted { n } => { rec = n; },
+    TyIndex { n } => { rec = n; },
+    TyRadix { n } => { rec = n; },
+    TyTrie { n } => { rec = n; },
+    TyReference { n, dep } => {
+      if !dep.contains(el_types::MARKER) {
+        rec = n;
+      }
+    },
+    TyEnum { n, is_ref } => {
+      if !is_ref || el::def(e, n).name == "JsonValue" || seen.contains(n) {
+        return "";
+      }
+      seen += [n];
+      for vd in 0..len(e.b.data.definitions) {
+        if el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent == n {
+          why = parse_unfillable_in(e, ir::TyReference { n: vd, dep: [] }, seen);
+          if why != "" {
+            return why;
+          }
+        }
+      }
+      return "";
+    },
+    _ => {}
+  }
+  if rec < 0 || (el::def(e, rec).def_type != el::DT_STRUCT && el::def(e, rec).def_type != el::DT_ENUM_VALUE) || seen.contains(rec) {
+    return "";
+  }
+  seen += [rec];
+  rn = el::def(e, rec).name;
+  for at in el::def(e, rec).attributes {
+    ftp = at.typedef[0] ?? ir::TyVoid;
+    if !((at.value[0] ?? ir::NdNull) is NdNull) || at.constant || at.hidden {
+      continue;
+    }
+    // A bare enum field with no `= <variant>` — `JsonValue` aside: a field of it captures
+    // whatever JSON stands there, so a parse always gives it one.
+    if !(ftp is TyOptional) && match el_types::base(ftp) { TyEnum { n: fen } => !starts_with(el::def(e, fen).name, "__") && el::def(e, fen).name != "JsonValue", _ => false } {
+      tn = display_type_name(e, ftp);
+      return "record `{rn}` has no default: field `{at.name}: {tn}` is an enum with no explicit choice — add `{at.name}: {tn} = <variant>`, or make it `{tn}?` (defaults null)";
+    }
+    why = parse_unfillable_in(e, ftp, seen);
+    if why != "" {
+      return why;
+    }
+  }
+  ""
+}
+
+// `Parser::parse_type_parse`
 // `T.parse(x)`: a `JsonValue` argument walks into a `T` (`n_struct_from_jsonvalue`), anything
 // else is read as text by the lenient parse (`OpCastVectorFromText`, plain JSON or loft's bare
 // keys).  Answers a `T` in its own spelling: a struct enum as its enum, so it can be bound,
-// stored and returned where that type is declared (loft#1986).  The refusal of a type
-// the parse can leave a field of unfilled (`parse_unfillable`, an error) is not ported: the Rust
-// front end answers no image for such a program.
+// stored and returned where that type is declared (loft#1986).  A type the parse can leave a
+// field of unfilled (`parse_unfillable`) is refused, as `text as T` is (`@FR-N-Cast`).
 pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integer>) -> Ex {
   arg_n: integer? = null;
   if len(args) == 1 {
@@ -1524,6 +1594,13 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
   rt = if el::def(e, d).def_type == el::DT_ENUM { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
   if e.first_pass {
     return ex(ir::NdNull, rt);
+  }
+  // `T.parse(…)` answers a T, so a field the parse can leave without a value (a bare enum with
+  // no default, `@FR-D-NoEnumF`) is refused here as `text as T` is (`@FR-N-Cast`).
+  why = parse_unfillable(e, rt);
+  if why != "" {
+    t = el::def(e, d).name;
+    el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", -1, "`{t}.parse(…)` answers a `{t}` that every field of the text fills, and it cannot: {why}; or parse with `text as {t}?`, which answers null when the text leaves such a field out");
   }
   kt = el::def(e, d).known_type;
   is_json = match arg.tp {

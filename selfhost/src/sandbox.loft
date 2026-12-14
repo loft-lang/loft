@@ -1053,13 +1053,29 @@ fn check_reached_symbol(
 ) {
   _ = cfg;
   sym = b.data.definitions[sym_nr]!;
-  if sym.name.starts_with("Op") || sym.name.starts_with("n___") || sym.name.starts_with("n_parallel_") {
+  // (`@FR-F-Std`, C23-R2: only the stdlib's own `parallel_…` builtin is the `par` construct the
+  // syntax walk below gates; a program's `parallel_peek` is an ordinary helper, walked as any.)
+  if sym.name.starts_with("Op") || sym.name.starts_with("n___") || (sym.name.starts_with("n_parallel_") && sym.source == el::STD_SOURCE) {
     return;
   }
   sym_name = display_def_name(sym.name);
   lib = def_lib_name(e, b, sym_nr);
   from_lib = def_lib_name(e, b, dfn.def_nr);
   if has_prof && profile_allows_lib(prof, lib) && lib != from_lib {
+    return;
+  }
+  // @PLN24 (`CapViolation::CBinding`) — a `#c` binding enters C with no marshalling layer, so it
+  // is gated on the profile's `native_ffi`, never on its `#cap` tag: a capability says what data
+  // the script may touch, not that machine code may run in the process.  (An allow-listed
+  // library still admits it, above: the host vetted the library as a unit.)
+  if sym.c_sig != "" {
+    if has_prof && prof.native_ffi {
+      return;
+    }
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a `#c` binding to the C symbol `{sym.c_symbol}` — native code is not permitted (`native_ffi = false`).";
+    if !errors.contains(msg) {
+      errors += [msg];
+    }
     return;
   }
   cap = cap_of_def(b, sym_nr, cap_info);

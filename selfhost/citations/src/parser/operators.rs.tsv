@@ -53,7 +53,6 @@ registered	@FR-B-Ref-Intro	the port owes it: the loft-in-loft holdout loft-suite
 registered	@FR-B-Ref-Lvalue	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Ref-Lvalue/a-place-asserted-present-is-a-place-a-link-names.loft shows it
 registered	@FR-Const-Compose	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it
 registered	@FR-Const-Foreign	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Foreign/a-write-into-foreign-data-is-refused-through-the-value-a-view-or-a-link.loft shows it
-registered	@FR-D-NoEnumF	the port owes it: the loft-in-loft holdout loft-suite/rules/types/D-NoEnumF/a-parse-into-a-record-with-a-bare-enum-field-needs-its-default.loft shows it
 registered	@FR-G-Own	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it
 registered	@FR-H-Drop	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-Drop/2765-a-member-of-a-struct-literal-temp-bound-is-released-once.loft shows it
 registered	@FR-H-Lease	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-Drop/2765-a-member-of-a-struct-literal-temp-bound-is-released-once.loft shows it
