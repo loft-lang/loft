@@ -211,7 +211,7 @@ impl State {
             // arg-frame size from the def's attributes (which exist for
             // native fns even when variables don't) and account for the
             // 4-byte return-PC slot.
-            // @PLAN53 cluster 2 / S4: each arg + the return-address slot
+            // sanitizer-ci-lever cluster 2 / S4: each arg + the return-address slot
             // occupies a STEPPED span in aligned mode (step is identity
             // when LOFT_ALIGN is off → V1 unchanged).
             let mut args_size: u16 = 0;
@@ -235,7 +235,7 @@ impl State {
         check_argument_geometry(&stack.function, stack.data, def_nr, &args);
         for v in &args {
             stack.function.set_stack_pos(*v, stack.position);
-            // @PLAN53 cluster 2 / S4: stepped arg span (identity when off).
+            // sanitizer-ci-lever cluster 2 / S4: stepped arg span (identity when off).
             stack.grow(stack.step(size(stack.function.tp(*v), &Context::Argument)));
         }
         let start = self.code_pos;
@@ -315,7 +315,7 @@ impl State {
         // Per-block `OpReserveFrame(block.var_size)` is deleted in
         // `generate_block`; first-Set helpers now write positional-init
         // or push-then-`OpPut*` into the pre-reserved slots.
-        // @PLAN53 cluster 2 / S4: round the frame high-water mark to 8 so the
+        // sanitizer-ci-lever cluster 2 / S4: round the frame high-water mark to 8 so the
         // first eval-TOS push above the reserved frame is 8-aligned (identity
         // when off).
         let frame_hwm = stack.step(stack.function.frame_hwm(&Context::Variable));
@@ -517,7 +517,7 @@ impl State {
             &data.definitions[def_nr as usize].variables,
             data,
             def_nr,
-            // The V2 allocator is the ONLY allocator (@PLAN53) — every
+            // The V2 allocator is the ONLY allocator (the sanitizer-ci-lever plan) — every
             // slot here is scope-blind-placed, so I7 (the V1 zone-frame
             // invariant) must be skipped, exactly as the scopes.rs call
             // site already does.  This site kept enforcing it after V1's
@@ -653,7 +653,7 @@ impl State {
                 // the dead emit is removed.
                 Type::Void
             }
-            // @PLN11 G2 — single-child / compound delegating arms: dispatch +
+            // Single-child / compound delegating arms: dispatch +
             // children flow through the handle to IrNode-taking helpers
             // (generate_set materialises at its boundary).
             ValueType::Set => {
@@ -742,11 +742,11 @@ impl State {
                 self.code_add(value_size);
                 // CO1.3d: the yield suspends and transfers the value to the
                 // caller; the eval stack is empty again on resume, so undo the
-                // push.  @PLAN53 S4: the yielded value occupied a stepped span.
+                // push.  sanitizer-ci-lever S4: the yielded value occupied a stepped span.
                 stack.position -= stack.step(value_size);
                 Type::Void
             }
-            // @PLN11 G2 — list-child + scalar arms.  Insert/Tuple iterate the
+            // List-child + scalar arms.  Insert/Tuple iterate the
             // handle directly; Call/CallRef/Parallel pass an IrNodeList to their
             // helpers (generate_call materialises its param list at the boundary).
             ValueType::Insert => {
@@ -826,7 +826,7 @@ impl State {
                 self.code_add(v_pos);
                 crate::data::I64.clone()
             }
-            // @PLN11 G2/M3.4 — Span passthrough + the two never-reachable
+            // Span passthrough + the two never-reachable
             // rewrite placeholders.
             ValueType::Span => {
                 // Plan-07 phase 1 step 1.20 — record the pc RANGE this construct
@@ -848,7 +848,7 @@ impl State {
             ValueType::Iter => {
                 panic!("Iter node should have been rewritten before codegen")
             }
-            // @PLN11 G2/M3.5 — FnRef on the stack: [d_nr i64][closure DbRef],
+            // FnRef on the stack: [d_nr i64][closure DbRef],
             // 8 + 12 B (P249 widened d_nr from 4).  add_op already advances
             // stack.position.
             ValueType::FnRef => {
@@ -866,7 +866,7 @@ impl State {
                 }
                 node.fnref_type()
             }
-            // @PLN11 G2 — Block/Loop lower through the IrBlock handle; TupleGet/
+            // Block/Loop lower through the IrBlock handle; TupleGet/
             // TuplePut read their fields via scalar/child accessors.  Every arm
             // of generate_inner now reads only through the handle — it is fully
             // store-capable (M5 just constructs IrNode::Store at the entry).
@@ -928,7 +928,7 @@ impl State {
                         Type::Enum(_, false, _) => stack.add_op("OpGetEnum", self),
                         // Unreachable: a stack reference tuple holds scalars only
                         // (`data::is_scalar`), and every `&(…)` the parser builds is the
-                        // record form (`@FR-T-Ref-Rep`, loft#1883).
+                        // record form (`@FR-T-Ref-Rep`).
                         _ => panic!("RefTupleGet: unsupported element type {elem_tp:?}"),
                     }
                     self.code_add(elem_offset);
@@ -936,8 +936,8 @@ impl State {
                 }
                 // T1.4: read element elem_idx from tuple variable var_nr.
                 //
-                // Through `base()`, for the same reason the parser's member read is
-                // (loft#1461): a local bound from a nullable read — `e = v[i]` — is typed
+                // Through `base()`, for the same reason the parser's member read is:
+                // a local bound from a nullable read — `e = v[i]` — is typed
                 // `Optional(Tuple)`, and `@FR-T-Absent` says an absent tuple IS a present
                 // tuple of null members, so the member is there to read.  `Optional(τ)` shares
                 // τ's layout, so the offsets are the same and only the SPELLING differed.
@@ -994,7 +994,7 @@ impl State {
                     // bump generate_var uses for plain Function vars).
                     Type::Function(..) => {
                         stack.add_op("OpVarFnRef", self);
-                        // @PLAN53 S4: 20B fn-ref push − 16B `text` account.
+                        // sanitizer-ci-lever S4: 20B fn-ref push − 16B `text` account.
                         stack.grow(stack.fnref_signature_gap());
                     }
                     Type::Boolean => stack.add_op("OpVarBool", self),
@@ -1095,9 +1095,8 @@ impl State {
                 // `gen_set_first_at_tos` and the tuple LITERAL makes for loft#1069.  A
                 // bare `inc` lowers to the lone d_nr and pushed only eight, so the pop ran
                 // twelve bytes into whatever sat beneath: `--interpret` panicked
-                // `fn_call_ref: fn_var=16 < 20` and `--native` emitted `var_t.0 = 711_i64`
-                // against a `(u32, DbRef)` slot, failing with a raw rustc E0308.  A
-                // CAPTURING lambda already pushes the pair and is unchanged.
+                // `fn_call_ref: fn_var=16 < 20`.  A CAPTURING lambda already pushes the pair
+                // and is unchanged.
                 if matches!(elem_tp.base(), Type::Function(..)) {
                     self.gen_fn_ref_value_node(value, stack);
                 } else {
@@ -1134,7 +1133,7 @@ impl State {
                     // `fnref_signature_gap` correction.
                     Type::Function(..) => {
                         stack.add_op("OpPutFnRef", self);
-                        stack.position -= stack.fnref_signature_gap(); // @PLAN53 S4 fn-ref
+                        stack.position -= stack.fnref_signature_gap(); // sanitizer-ci-lever S4 fn-ref
                     }
                     Type::Boolean => stack.add_op("OpPutBool", self),
                     Type::Float => stack.add_op("OpPutFloat", self),
@@ -1719,7 +1718,7 @@ impl State {
     pub(super) fn gen_drop(&mut self, node: IrNode, stack: &mut Stack) -> Type {
         self.generate_node(node, stack, false);
         // get all variables of the current scope.
-        // @PLAN53 cluster 2 / S4: the value occupies a stepped eval span;
+        // sanitizer-ci-lever cluster 2 / S4: the value occupies a stepped eval span;
         // the OpFreeStack discard + the position pop must both be stepped.
         let size = stack.step(stack.size_code(node));
         if size > 0 {
@@ -1793,7 +1792,7 @@ impl State {
     /// that "advance the stack pointer" and "write the sentinel value"
     /// are distinct primitives.
     fn emit_push_sentinel(&mut self, stack: &mut Stack) {
-        // @PLAN53 cluster 2 / S4: a DbRef push occupies a stepped span; the
+        // sanitizer-ci-lever cluster 2 / S4: a DbRef push occupies a stepped span; the
         // reserve operand, the position advance, and the init slot-offset all
         // use step(ref_size) (identity when LOFT_ALIGN off).
         let step = stack.step(size_of::<crate::keys::DbRef>() as u16);
@@ -1809,7 +1808,7 @@ impl State {
     /// to `OpConvRefFromNull`, decomposed into `OpReserveFrame(12) +
     /// OpInitRef(12)`.
     fn emit_push_null_ref(&mut self, stack: &mut Stack) {
-        // @PLAN53 cluster 2 / S4: stepped DbRef span (see emit_push_sentinel).
+        // sanitizer-ci-lever cluster 2 / S4: stepped DbRef span (see emit_push_sentinel).
         let step = stack.step(size_of::<crate::keys::DbRef>() as u16);
         stack.add_op("OpReserveFrame", self);
         self.code_add(step);
@@ -1824,7 +1823,7 @@ impl State {
     /// OpInitCreateStack(12, dep_offset + 12)`.  Caller computes
     /// `dep_offset = stack.position_before - dep.stack_pos`.
     fn emit_push_create_stack(&mut self, stack: &mut Stack, dep_offset: u16) {
-        // @PLAN53 cluster 2 / S4: stepped DbRef span; dep_pos shifts by the
+        // sanitizer-ci-lever cluster 2 / S4: stepped DbRef span; dep_pos shifts by the
         // same stepped advance (dep is now `step` further below the new TOS).
         let step = stack.step(size_of::<crate::keys::DbRef>() as u16);
         stack.add_op("OpReserveFrame", self);
@@ -2070,7 +2069,7 @@ impl State {
         //
         // The eager store buys nothing on the taken path either — `alloc_record_at`
         // allocates fresh from a null sentinel — and the function prologue already
-        // sentinel-inits every `__vdb` slot (`def_code` above).  (loft#1081.)
+        // sentinel-inits every `__vdb` slot (`def_code` above).
         let vdb_backing = stack.function.label(v).starts_with("__vdb");
         if dep.is_empty() {
             if vdb_backing || stack.function.is_inline_ref(v) || stack.function.is_skip_free(v) {
@@ -2173,7 +2172,7 @@ impl State {
                 // +4 stack tracker bump for the signature mismatch.
                 Type::Function(..) => {
                     stack.add_op("OpVarFnRef", self);
-                    stack.grow(stack.fnref_signature_gap()); // @PLAN53 S4 fn-ref
+                    stack.grow(stack.fnref_signature_gap()); // sanitizer-ci-lever S4 fn-ref
                 }
                 Type::Boolean => stack.add_op("OpVarBool", self),
                 Type::Float => stack.add_op("OpVarFloat", self),
@@ -2241,7 +2240,7 @@ impl State {
                 // `fnref_signature_gap` correction.
                 Type::Function(..) => {
                     stack.add_op("OpPutFnRef", self);
-                    stack.position -= stack.fnref_signature_gap(); // @PLAN53 S4 fn-ref
+                    stack.position -= stack.fnref_signature_gap(); // sanitizer-ci-lever S4 fn-ref
                 }
                 Type::Boolean => stack.add_op("OpPutBool", self),
                 Type::Float => stack.add_op("OpPutFloat", self),
@@ -2580,8 +2579,8 @@ impl State {
         // Reached whenever a caller OMITS a parameter declared `= null`: the parser fills a
         // bare `Value::Null`, and this is what gives it the parameter's width and sentinel.
         // An `integer? = null` then arrived as a REF sentinel and `a?` discharged it to
-        // 65535 instead of 0 — a silent wrong number, against types.md's
-        // `(D-Scalar) construct_default(Integer[r]) = 0` (loft#1015).
+        // 65535 instead of 0 — a silent wrong number, against `@FR-D-Scalar`'s
+        // `construct_default(Integer[r]) = 0`.
         match tp.base() {
             Type::Text(_) => {
                 stack.add_op("OpConvTextFromNull", self);
@@ -2640,7 +2639,7 @@ impl State {
             // `i64::MIN` is not a value the tri-state can hold, so `a == null` on an omitted
             // `boolean? = null` answered FALSE. 255 matches what `--native` writes for the
             // same slot (`write_typed_null_in`'s `255_u8`), which is what makes the two
-            // backends agree (loft#1015).
+            // backends agree.
             Type::Boolean => {
                 stack.add_op("OpConstInt", self);
                 self.code_add(255i64);
@@ -3164,7 +3163,7 @@ impl State {
                     // store records read too.
                     let protects_old = rb.protects_old(ref_args.contains(&v));
                     ref_args.retain(|&a| !(fresh_path && a == v));
-                    // @PLAN51 Cluster II Step 2 — collect caller-hidden-buf
+                    // hidden-buffer-aliasing cluster II step 2 — collect caller-hidden-buf
                     // work-ref args.  After the OpCopyRecord wrap frees
                     // the source store (via 0x8000), the caller's slot
                     // for that work-ref still holds the now-stale DbRef
@@ -3272,13 +3271,13 @@ impl State {
                         self.code_add(step);
                         stack.position -= step;
                     }
-                    // @PLAN51 Cluster II Step 2 — post-wrap sentinel reset.
+                    // hidden-buffer-aliasing cluster II step 2 — post-wrap sentinel reset.
                     // OpInitRefSentinel writes DbRef{store_nr: u16::MAX, ...}
                     // at the slot — no allocation, no leak.  The next
                     // call's OpDatabase on this slot (paired with the
                     // sentinel-handling at `state/io.rs::database` line
                     // 723+) allocates a fresh store.
-                    // @PLAN51 Cluster II Step 2 — post-wrap free + sentinel
+                    // hidden-buffer-aliasing cluster II step 2 — post-wrap free + sentinel
                     // reset for caller-hidden-buf args.  Sequence:
                     //   OpVarRef(slot) → OpFreeRef → OpInitRefSentinel(slot)
                     // OpFreeRef is idempotent — `free_named` handles both
@@ -3518,7 +3517,7 @@ impl State {
                 // declares 16 B / `text` but the runtime pops 20).
                 Type::Function(..) => {
                     stack.add_op("OpPutFnRef", self);
-                    stack.position -= stack.fnref_signature_gap(); // @PLAN53 S4 fn-ref
+                    stack.position -= stack.fnref_signature_gap(); // sanitizer-ci-lever S4 fn-ref
                 }
                 Type::Boolean => stack.add_op("OpPutBool", self),
                 Type::Float => stack.add_op("OpPutFloat", self),
@@ -3765,7 +3764,7 @@ impl State {
                 let var_pos = stack.var_pos(v);
                 stack.add_op("OpPutFnRef", self);
                 self.code_add(var_pos);
-                stack.position -= stack.fnref_signature_gap(); // @PLAN53 S4 fn-ref
+                stack.position -= stack.fnref_signature_gap(); // sanitizer-ci-lever S4 fn-ref
             }
             FirstArm::RefVar => {
                 // #257: aliasing a `&ref` param into a fresh local (`snap = s`).  Both sides
@@ -4379,7 +4378,7 @@ impl State {
         // cover every ref argument) and with the native backend.
         let ref_args: Vec<u16> =
             crate::use_analysis::bracketed_ref_args(stack.data, stack.def_nr, value);
-        // @PLAN51 Cluster II Step 2 — collect caller-hidden-buf work-ref
+        // hidden-buffer-aliasing cluster II step 2 — collect caller-hidden-buf work-ref
         // args for the post-wrap sentinel reset (see the reassignment
         // path's matching comment for rationale).
         let caller_hidden_args: Vec<u16> = if let Value::Call(_, args) = value.unspan() {
@@ -4421,7 +4420,7 @@ impl State {
         self.generate(value, stack, false);
         let held: Vec<Held> = ref_args.iter().map(|&a| Held::Var(a)).collect();
         self.copy_answer_freeing_unless_held(stack, v, tp_nr, frees, &held);
-        // @PLAN51 Cluster II Step 2 — post-wrap free + sentinel reset
+        // hidden-buffer-aliasing cluster II step 2 — post-wrap free + sentinel reset
         // (see the reassignment-path comment for rationale).
         for av in &caller_hidden_args {
             self.release_caller_hidden_arg(stack, *av);
@@ -4829,7 +4828,7 @@ impl State {
                 }
                 #[cfg(debug_assertions)]
                 {
-                    // @PLAN53 S4: the arg occupies a stepped span on the stack.
+                    // sanitizer-ci-lever S4: the arg occupies a stepped span on the stack.
                     let expected = stack.step(size(&a.typedef, &Context::Argument));
                     let actual = stack.position - stack_before;
                     debug_assert_eq!(
@@ -4892,7 +4891,7 @@ impl State {
                 self.gather_key(stack, &parameters, 3, &mut tps);
             }
             "OpStart" => {
-                // @PLAN53 cluster 2 / S4: the iterator-pushed value (+4) and the
+                // sanitizer-ci-lever cluster 2 / S4: the iterator-pushed value (+4) and the
                 // consumed iterable DbRef (size_ref) each occupy a stepped span.
                 was_stack = stack.position + stack.step(4) - stack.step(super::size_ref() as u16);
                 self.gather_key(stack, &parameters, 2, &mut tps);
@@ -4919,7 +4918,7 @@ impl State {
                 }
             }
             "OpIterate" => {
-                // @PLAN53 cluster 2 / S4 (2b+2c): OpIterate pushes the start+finish
+                // sanitizer-ci-lever cluster 2 / S4 (2b+2c): OpIterate pushes the start+finish
                 // pair as ONE contiguous 8-byte i64 (see io.rs `iterate`) and
                 // consumes the iterable DbRef.  Account the result as a single
                 // step(8) span, not 2*step(4): under LOFT_ALIGN two separate u32
@@ -4968,7 +4967,7 @@ impl State {
             super::emit_op(stack.data.def(op).op_code(), self);
             self.code_add(value_size);
             // Stack: -12 (DbRef consumed) + byte_size (yielded value pushed).
-            // @PLAN53 S4: both occupy stepped spans.
+            // sanitizer-ci-lever S4: both occupy stepped spans.
             stack.position -= stack.step(super::size_ref() as u16);
             stack.grow(stack.step(byte_size));
             // Return type is the yield type — inferred from value_size for now.
@@ -4997,7 +4996,7 @@ impl State {
             self.remember_stack(stack.position);
             super::emit_op(stack.data.def(op).op_code(), self);
             // Stack: -12 (DbRef consumed) + 1 (bool pushed).
-            // @PLAN53 S4: both occupy stepped spans.
+            // sanitizer-ci-lever S4: both occupy stepped spans.
             stack.position -= stack.step(super::size_ref() as u16);
             stack.grow(stack.step(1));
             return Type::Boolean;
@@ -5159,7 +5158,7 @@ impl State {
         } else if let Some(lib_idx) = lib_nr {
             stack.add_op("OpStaticCall", self);
             self.code_add(lib_idx);
-            // @PLAN53 cluster 2 / S4: args were pushed at stepped spans.
+            // sanitizer-ci-lever cluster 2 / S4: args were pushed at stepped spans.
             for a in stack.data.def(op).attributes() {
                 stack.position -= stack.step(size(&a.typedef, &Context::Argument));
             }
@@ -5177,7 +5176,7 @@ impl State {
                 stack.add_op("OpCall", self);
             }
             self.code_add(i64::from(op)); // d_nr: i64 (stdlib `const i32` widens post-2c)
-            // @PLAN53 cluster 2 / S4: args_size is the runtime frame-base
+            // sanitizer-ci-lever cluster 2 / S4: args_size is the runtime frame-base
             // delta (args_base = stack_pos - args_size); it MUST equal the
             // per-arg stepped pushes, so sum Σ step(size) — never step(Σ).
             let args_size: u16 = stack
@@ -5652,7 +5651,7 @@ impl State {
         }
 
         // declared: visible param sizes; extra: work-buf + closure (all 12-byte DbRefs).
-        // @PLAN53 cluster 2 / S4: each arg occupies a stepped span (Σ step).
+        // sanitizer-ci-lever cluster 2 / S4: each arg occupies a stepped span (Σ step).
         let declared_size: u16 = param_types
             .iter()
             .map(|t| stack.step(size(t, &Context::Argument)))
@@ -5777,7 +5776,7 @@ impl State {
                 // Post-2c fn-ref slot is 20 bytes, but OpVarFnRef's stdlib
                 // signature returns `text` (16 B Str).  Add the 4-byte
                 // discrepancy to the compile-time stack tracker.
-                stack.grow(stack.fnref_signature_gap()); // @PLAN53 S4 fn-ref
+                stack.grow(stack.fnref_signature_gap()); // sanitizer-ci-lever S4 fn-ref
             }
             Type::Character => stack.add_op("OpVarCharacter", self),
             Type::RefVar(_) => stack.add_op("OpVarRef", self),
@@ -6138,7 +6137,7 @@ impl State {
             }
         } else {
             let result = block.result();
-            // @PLAN53 S4: the block result occupies a stepped span.
+            // sanitizer-ci-lever S4: the block result occupies a stepped span.
             let size = stack.step(size(&result, &Context::Argument));
             let after = to + size;
             // Plan-04 Phase B.3: under the per-block `OpReserveFrame`
@@ -6863,7 +6862,7 @@ impl State {
                 // Post-2c fn-ref slot is 20 bytes, but OpPutFnRef's stdlib
                 // signature pops `text` (16 B Str).  Subtract the 4-byte
                 // discrepancy from the compile-time stack tracker.
-                stack.position -= stack.fnref_signature_gap(); // @PLAN53 S4 fn-ref
+                stack.position -= stack.fnref_signature_gap(); // sanitizer-ci-lever S4 fn-ref
             }
             Type::Character => stack.add_op("OpPutCharacter", self),
             Type::Enum(_, false, _) => stack.add_op("OpPutEnum", self),
@@ -6989,7 +6988,7 @@ impl State {
         }
         stack.add_op("OpStaticCall", self);
         self.code_add(lib_nr);
-        // @PLAN53 cluster 2 / S4: the args + the create-stack dest DbRef each
+        // sanitizer-ci-lever cluster 2 / S4: the args + the create-stack dest DbRef each
         // occupy a STEPPED span (DbRef 12 -> 16 in aligned mode), matching the
         // native get<T> pops; identity when off.  (Twin of try_text_dest_pass —
         // this is the set_var `r = text_dest_native(...)` path; missing the

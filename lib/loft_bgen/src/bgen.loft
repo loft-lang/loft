@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 — the bytecode writer in loft (1b-frame.md F-2): a port of the Rust interpreter's
+// @PLN91 — the bytecode writer in loft (1b-frame.md F-2), the bytecode code generator (@I65): a port of the Rust interpreter's
 // writer (`src/state/codegen.rs`, `State::def_code`), from the stored IR (`ir.loft`'s
 // `Bundle`) to the bytes the bytecode runner executes.  The gate is the bytes themselves:
 // each function must be written byte for byte as Rust writes it
@@ -522,7 +522,10 @@ fn push_sentinel(g: Gen) {
   put_u16(g.o, 16);
 }
 
-// `emit_typed_null`: the null of a type pushed.
+// `emit_typed_null`: the null of a type pushed, asked of its base — a `τ?`'s null is `τ`'s
+// (@PLN25 slice (b)), so an omitted `integer? = null` parameter discharges to `@FR-D-Scalar`'s 0,
+// not a reference sentinel.  A reference's null is the sentinel, which claims no store
+// (loft#725); a character's is codepoint 0 in its 4-byte slot (loft#1014).
 fn typed_null(g: Gen, tp: ir::TypeT) {
   match base(tp) {
     TyText { dep: _ } => add_op(g, "OpConvTextFromNull"),
@@ -811,7 +814,11 @@ fn if_test(g: Gen, test: ir::Node) -> integer {
   at
 }
 
-// `State::gen_if`.
+// `State::gen_if`: an `if` written as its test, its arms and their join.  An expression `if`
+// whose else is a bare null pushes its type's null on the false path, asked by the stack delta
+// rather than the type (@P356, @PLN85); a false arm that pushes no value gets that null too
+// (@PLN90 P4); arms that leave their value at different heights join at the shorter, the
+// taller freeing its excess in stepped bytes (@PLN85 P2).
 fn branch(g: Gen, test: ir::Node, t_val: ir::Node, f_val: ir::Node) -> ir::TypeT {
   step_at = if_test(g, test);
   true_pos = len(g.o.code);
@@ -1813,7 +1820,9 @@ fn owned_vector_store(g: Gen, v: integer) {
 }
 
 // `gen_keyed_null`: a keyed collection's null — its own empty store, unless it borrows an
-// outer one or is overwritten by its view (`keyed_null_mints`).
+// outer one or is overwritten by its view (`keyed_null_mints`): a match binding the arm
+// overwrites with its projection allocates nothing to orphan (loft#1155).  A reassignment
+// (`s = []`) emits `OpDatabase` alone, which empties the store the slot already holds (@P302).
 fn keyed_null(g: Gen, v: integer, first: boolean) {
   f = def_of(g, g.d).variables;
   if first {
@@ -1926,7 +1935,9 @@ fn copy_answer_freeing_unless_held(g: Gen, v: integer, tp: integer, free: boolea
   patch_i32(g.o, end, len(g.o.code) - end - 4);
 }
 
-// The call's arguments that are the caller's own hidden buffers, `v` itself left out.
+// The call's arguments that are the caller's own hidden buffers, `v` itself left out: each is
+// released after the copy and its slot reset (the finished hidden-buffer-aliasing plan, cluster
+// II step 2).
 fn caller_hidden_args(g: Gen, v: integer, value: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   match unspan(value) {
@@ -2085,7 +2096,11 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
   null_value = raw_null(value);
   u = unspan(value);
   if record_like(bs) && null_value {
-    // `gen_set_first_ref_null`: an owner starts null, anything else as the sentinel.
+    // `gen_set_first_ref_null`: an owner starts null, anything else as the sentinel.  A
+    // `__vdb` backing allocates at its build site, so no store is made here that no binding's
+    // fact names (`@FR-O-Derived`); nor for a `skip_free` local, whose store is freed elsewhere
+    // (@PLN85 t2); a borrowed reference holds the sentinel, so a liveness test on it answers
+    // null as on every backend (loft#2354).
     reserve_ref_slot(g, v);
     deps = match tp {
       TyReference { n: _, dep } => len(dep),
@@ -2221,6 +2236,9 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     TyVector { inner: _, dep: _ } => true,
     _ => false,
   };
+  // A nullable vector starts absent, the sentinel; a keyed one is not routed here: it allocates
+  // its own store (`keyed_null`), and what absence means for it is the null model's question
+  // (@PLN153).
   if null_value && optional && vector_base {
     reserve_ref_slot(g, v);
     init_slot(g, v, "OpInitRefSentinel");
@@ -2231,7 +2249,9 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     _ => -1,
   };
   if null_value && vector_dep >= 0 {
-    // `gen_set_first_vector_null`: an owner gets its own wrapper record, its one field zero.
+    // `gen_set_first_vector_null`: an owner gets its own wrapper record, its one field zero; a
+    // borrowing local, a lift temporary or a lazy buffer that mints at its first use
+    // (`@FR-O-LazyBuffer`) takes the sentinel and no store.
     reserve_ref_slot(g, v);
     if vector_dep == 0 && !((g.skip_free[v] ?? var.skip_free) || binds::is_inline_ref(f, v) || var.lazy_buffer) {
       init_slot(g, v, "OpInitRef");
@@ -2548,7 +2568,9 @@ fn drop_value(g: Gen, n: ir::Node) {
 // `gen_parallel`: `parallel { arm; … }` — `OpParallelBegin` with the arm count, an
 // `OpParallelArm` per arm (its offset from the join, patched), `OpParallelJoin`, a jump over the
 // arms for the thread that waits, then each arm as a void function of its own: the arm's value
-// dropped and a return that discards the enclosing frame as the function's own does.
+// dropped and a return that discards the enclosing frame as the function's own does, so it
+// reads the stop address the worker set in that frame's slot, not the first argument
+// (loft#2112).
 fn parallel_block(g: Gen, arms: vector<ir::Node>) {
   add_op(g, "OpParallelBegin");
   put_u8(g.o, len(arms));
@@ -3115,6 +3137,8 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     NdFnRef { def_nr, var, t } => {
       add_op(g, "OpConstInt");
       put_i64(g.o, def_nr);
+      // A non-capturing closure has no closure variable: the null handle goes in its place
+      // (@P328).
       if var == 65535 {
         add_op(g, "OpNullRefSentinel");
       } else {
@@ -3149,8 +3173,9 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
       }
       value_tp = match base(t) {
         TyRefVar { inner: under } => under,
-        // A function value's node answers no type of its own (`NdFnRef` below): the yielded
-        // value is the generator's element.
+        // A function value's node answers no type of its own (`NdFnRef` below), and a value the
+        // scope pass wrapped with its preamble answers `Void` as its statements do: the yielded
+        // value is the generator's element, the type the parser converted it to (`@FR-G-Yield`).
         TyVoid => step,
         _ => t,
       };
@@ -3453,6 +3478,8 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
   tviews = mark_text_views(b, d);
   g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], why: "" };
   if !body_null(def) {
+    // The ownership oracle's whole-function walk, done once for the body rather than once per
+    // question the writer asks (loft#1697).
     g.defs = own::function_defs(b, d, ops);
     if def.code[0] != null {
       bgen_tuple::linked_members(g, def.code[0]!, g.linked);
@@ -3494,14 +3521,16 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     };
     if empty {
       // `def_code`'s empty stub (loft#1254): no frame is reserved; a body answering a value
-      // pushes its type's default first — `to_default`, or the null sentinel for a heap
-      // return.  The port carries the scalars, the text, a plain enum and the collections;
+      // pushes its type's default first — `to_default` (`@FR-D-Scalar` and its siblings), or
+      // the null sentinel for a heap return — never the bytes the frame happened to hold, the
+      // one answer `formal/operational.md` forbids.  The port carries the scalars, the text, a plain enum and the collections;
       // a reference, an optional, a tuple or a function value keeps a refusal.
       ret_t = def.returned[0] ?? ir::TyVoid;
       // 0: nothing to push, 1: `dflt`, 2: the null sentinel, -1: not carried.
       kind = -1;
       dflt = ir::NdNull;
-      // A type with no default (`Data::has_default`) pushes nothing: the stub returns as it is.
+      // A type with no default (`Data::has_default`, `@FR-D-NoRef`) pushes nothing: the stub
+      // returns as it is.
       if !has_default(g, ret_t) {
         kind = 0;
       }

@@ -2430,8 +2430,8 @@ fn integer_key(s: ir::IntegerSpec) -> text {
 }
 
 // The schema type of a hash variable's collection, by the name `Stores::hash` gives it:
-// `hash<{content}[{key},…]>`, through a nullability marker; null for another type, or a hash the
-// image has no type for.
+// `hash<{content}[{key},…]>`, through a nullability marker — a nullable keyed local holds its
+// dense twin's store (`@FR-L-Null`); null for another type, or a hash the image has no type for.
 pub fn hash_type_of(b: ir::Bundle, ts: vector<ir::TypeT>) -> integer? {
   t = ts[0];
   if t == null {
