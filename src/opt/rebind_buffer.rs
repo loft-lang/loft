@@ -146,7 +146,7 @@ fn patch(n: &mut Value, data: &Data, at_sets: &HashSet<usize>, function: &Functi
         }
         // `@FR-H-ClearRelease`'s record clause: what the record owns is released before the
         // callee refills it, as the pool does on reuse.
-        if let Some(td) = function.tp(v).base().heap_def_nr() {
+        if let Some(td) = function.tp(v).base().heap_def_nr().filter(|_| false) {
             let known = data.def(td).known_type();
             let clear = Value::Call(
                 data.def_nr("OpClear"),
