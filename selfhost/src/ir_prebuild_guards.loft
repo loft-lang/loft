@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I60 — the deps tracker: a guard whose answer the compiler knows; the guards are
+// `RUNTIME_LIFETIME.md` M3.
 // @PLN91 / @PLN239 P1c S4 — `src/opt/prebuild_guards.rs` transcribed: remove displaced-capture
 // release guards ahead of a closure record build that runs at most once per frame (single mint
 // outside every loop, written elsewhere only with null).
@@ -67,6 +69,9 @@ fn built_once(ops: Ops, code: ir::Node, w: integer) -> boolean {
   !st.bad && st.mints == 1
 }
 
+// The record local `w` of a displaced-capture release `if <w holds a store>
+// OpFreeRefIfDistinct(OpGetDbRef(w, off), fill)` — the release a closure build owes its old
+// captures (`@FR-L-CapOwn`) — or -1 for another statement.
 fn prebuild_guard_of(ops: Ops, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdIf { t, f } => {
