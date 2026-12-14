@@ -418,7 +418,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         }
         vars.bound_before = [];
         settle_loop_write(e, vars, se!);
-        if el_trace::on() {
+        // (A hoisted default's synthetic statement, at token 0, is no statement in Rust: its
+        // `default_value_fn` reads the value with `expression`, so no statement point is traced.)
+        if el_trace::on() && at > 0 {
           el_trace::state(e, vars, "stmt", at, se!);
         }
         tail_mark = e.unsettled_calls;
@@ -462,7 +464,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
             _ => {}
           }
         }
-        if el_trace::on() {
+        if el_trace::on() && at > 0 {
           // Rust's first pass answers a struct literal as its record marked built in place
           // (`Rewritten`: `parse_object` with no fresh record yet).  This port answers the record
           // and keeps that fact out of the type, so no reader has to look through it; the trace
