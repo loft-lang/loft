@@ -9,7 +9,7 @@
 // definition tables.  The productions and the Rust function each one ports: 1a-grammar.md.
 // The loop jumps — `break` with its value, `continue`, and their `??` forms — are `@F31`.
 // The operator productions are @F37's set: arithmetic, comparison, logical, bitwise, unary and
-// `**`.
+// `**`.  A call's named argument, `name: expr`, is @F17's.
 // The module system's `use` and `pub` forms (`use_decl`) are `@F47`, read at file scope only.
 use lex::*;
 
