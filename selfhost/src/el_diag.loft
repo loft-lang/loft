@@ -634,6 +634,8 @@ fn walk_fn_syn_diags(
       }
     }
     SJump { at, kind, e: je } => {
+      // `@FR-G-Return`, valued spelling: a generator (`@FR-G-Call`) hands values out only
+      // through `yield`, and its end leaves the iterator done (`@FR-G-Done`).
       if kind == "return" && is_gen && je != null {
         el::diag_error(cx, at, "a generator's body produces values only through `yield`");
       }
