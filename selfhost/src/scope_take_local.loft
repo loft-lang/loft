@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/take_local.rs` transcribed: `@FR-R-MoveLast`'s LOCAL clause, a vector local
+// @PLN91 — `@FR-R-MoveLast`'s LOCAL clause, a vector local
 // rebound from another local that is DEAD after the rebind takes that local's store instead of
 // copying it.  The rebind group `OpDatabase(W, tp); x = OpGetField(W, 0, ft); OpSetInt4(W, 0,
 // 0); OpAppendVector(x, y, et)` becomes one `Insert` that gives `y`'s store up into `W`
@@ -32,7 +32,7 @@ struct Ops {
   writes: vector<integer>
 }
 
-// port: take_local.rs fn Ops::lookup — null where an op the rewrite emits is missing.
+// Null where an op the rewrite emits is missing.
 fn lookup(b: ir::Bundle) -> Ops? {
   o = Ops {
     database: scope_fn::def_nr(b, "OpDatabase"),
@@ -69,7 +69,7 @@ struct Mint {
   ft: integer
 }
 
-// port: take_local.rs fn mint_group — `(witness, local, wrapper type, field type)`, or null.
+// `(witness, local, wrapper type, field type)`, or null.
 fn mint_group(stmts: vector<ir::Node>, at: integer, o: Ops) -> Mint? {
   if at + 2 >= len(stmts) {
     return null;
@@ -124,7 +124,8 @@ struct Shape {
   src: integer
 }
 
-// port: take_local.rs fn rebind_shape
+// The rebind group's shape at `stmts[at..at + 4]`: a mint group, then the append of another
+// variable into what it minted.
 fn rebind_shape(stmts: vector<ir::Node>, at: integer, o: Ops) -> Shape? {
   m = mint_group(stmts, at, o);
   if m == null || at + 3 >= len(stmts) {
@@ -154,7 +155,8 @@ fn list_of(n: ir::Node) -> vector<ir::Node>? {
   }
 }
 
-// port: take_local.rs fn has_rebind_shape
+// Does any statement list of `n` hold a rebind group's shape?  Only a function that does pays for
+// the copy of its code.
 fn has_rebind_shape(n: ir::Node, o: Ops) -> boolean {
   l = list_of(n);
   if l != null {
@@ -173,7 +175,7 @@ fn has_rebind_shape(n: ir::Node, o: Ops) -> boolean {
   false
 }
 
-// port: take_local.rs fn names — how many nodes name `x`: a `Var`, or a `Set` of it.
+// How many nodes name `x`: a `Var`, or a `Set` of it.
 fn names(n: ir::Node, dst: integer) -> integer {
   count = match n {
     NdVar { n: x } => if x == dst { 1 } else { 0 },
@@ -199,7 +201,7 @@ fn allowed_mentions(n: ir::Node, wit: integer, o: Ops) -> integer {
   count
 }
 
-// port: take_local.rs fn foreign_witness_mentions
+// How many mentions of witness `wit` in `code` are not a null init or the first argument of a free.
 fn foreign_witness_mentions(code: ir::Node, wit: integer, o: Ops) -> integer {
   names(code, wit) - allowed_mentions(code, wit, o)
 }
@@ -213,7 +215,6 @@ struct Plan {
   ft: integer
 }
 
-// port: take_local.rs fn admit
 fn admit(stmts: vector<ir::Node>, at: integer, whole: ir::Node, f: ir::Function, o: Ops) -> Plan? {
   sh = rebind_shape(stmts, at, o);
   if sh == null {
@@ -296,7 +297,7 @@ fn count_uses(n: ir::Node, src: integer, o: Ops, u: Uses) {
   }
 }
 
-// port: take_local.rs fn source_run — every mention of `y` lies in `run` (null inits aside),
+// Every mention of `y` lies in `run` (null inits aside),
 // as the destination of a write or the rebind's one read.
 fn source_run(run: vector<ir::Node>, whole: ir::Node, src: integer, o: Ops) -> boolean {
   inside = 0;
@@ -314,7 +315,6 @@ fn source_run(run: vector<ir::Node>, whole: ir::Node, src: integer, o: Ops) -> b
   u.ok + 1 == inside && u.reads == 1
 }
 
-// port: take_local.rs fn rewrite_list
 fn rewrite_list(stmts: vector<ir::Node>, whole: ir::Node, f: ir::Function, o: Ops) -> vector<ir::Node> {
   s = stmts;
   at = 0;
@@ -342,7 +342,8 @@ fn rewrite_list(stmts: vector<ir::Node>, whole: ir::Node, f: ir::Function, o: Op
   s
 }
 
-// port: take_local.rs fn visit — the lists first, then their statements; through a span, an
+// `n` with every admitted rebind rewritten: the lists first, then their statements; through a
+// span, an
 // `if`, a `Set`, a `Return`, a `Drop`.
 fn visit(n: ir::Node, whole: ir::Node, f: ir::Function, o: Ops) -> ir::Node {
   match n {
@@ -369,7 +370,7 @@ fn visit(n: ir::Node, whole: ir::Node, f: ir::Function, o: Ops) -> ir::Node {
   }
 }
 
-// port: take_local.rs fn rewrite — every admitted rebind of a settled body.
+// Every admitted rebind of a settled body.
 pub fn rewrite(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if (env_variable("LOFT_NO_TAKE_LOCAL") ?? "0") != "0" {
     return code;

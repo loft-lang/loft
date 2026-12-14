@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/const_fn.rs` transcribed: `@FR-R-Const`.  A function whose body is one vector
+// @PLN91 — `@FR-R-Const`.  A function whose body is one vector
 // literal has a constant twin `__const_<name>` (`Definition::literal_const`, the image's
 // `const_linked`): its body copies the twin (`OpAppendVector(v, OpConstRef(k), elem)`), and a
 // call of such a function whose result is only read (`use_analysis::read_only_uses`) answers a
@@ -50,7 +50,7 @@ struct Cx {
   buffers: vector<integer>
 }
 
-// port: const_fn.rs fn rewrite
+// Rewrite every admitted call of a literal-bodied function in `d_nr`; a no-op under the switch.
 pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_CONST_VIEW") != null || b.data.definitions[d_nr]!.def_type != 1 {
     return code;
@@ -312,7 +312,7 @@ fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
   }
 }
 
-// port: const_fn.rs fn substitute
+// Replace each admitted call in place; a declined one is named under the trace.
 fn substitute(b: ir::Bundle, cx: Cx, v: ir::Node, path: text) -> ir::Node {
   match v {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: substitute(b, cx, inner, step(path, 0)) },
@@ -334,7 +334,7 @@ fn substitute(b: ir::Bundle, cx: Cx, v: ir::Node, path: text) -> ir::Node {
   ir_pass_tree::with_children(v, [for c in kids { substitute(b, cx, c, step(path, c#index)) }])
 }
 
-// port: const_fn.rs fn is_guard_of — `if OpRefIsNull(b) …`, the lazy mint guard of buffer `b`
+// `if OpRefIsNull(b) …`, the lazy mint guard of buffer `b`
 // (`@FR-O-LazyBuffer`).
 fn is_guard_of(v: ir::Node, b: integer, is_null: integer) -> boolean {
   match scope_fn::unspan(v) {
@@ -346,7 +346,7 @@ fn is_guard_of(v: ir::Node, b: integer, is_null: integer) -> boolean {
   }
 }
 
-// port: const_fn.rs fn mentions_outside_guards
+// Does anything name `b` apart from its guards, its null inits and its frees?
 fn mentions_outside_guards(v: ir::Node, b: integer, is_null: integer, frees: vector<integer>) -> boolean {
   if is_guard_of(v, b, is_null) {
     return false;
@@ -366,7 +366,7 @@ fn mentions_outside_guards(v: ir::Node, b: integer, is_null: integer, frees: vec
   false
 }
 
-// port: const_fn.rs fn drop_guards — every statement guarding on `b`'s absence removed.
+// Every statement guarding on `b`'s absence removed.
 fn drop_guards(v: ir::Node, b: integer, is_null: integer) -> ir::Node {
   match v {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: drop_guards(inner, b, is_null) },
@@ -400,7 +400,7 @@ fn literal(b: ir::Bundle, a: ir::Node) -> boolean {
 
 struct Done { done: boolean = false }
 
-// port: const_fn.rs fn copy_from_twin — the first `Vector` literal block of the body made one copy
+// The first `Vector` literal block of the body made one copy
 // of the twin, so a huge table is no huge function (loft#1697).
 fn copy_from_twin(b: ir::Bundle, code: ir::Node, d_nr: integer, twin: integer) -> ir::Node {
   content = match scope_fn::base(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) { TyVector { inner } => inner, _ => return code };

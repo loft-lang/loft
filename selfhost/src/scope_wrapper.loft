@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `@FR-R-Wrapper` as the scope pass applies it last (`src/wrapper_inline.rs`): a call to
+// @PLN91 — `@FR-R-Wrapper` as the scope pass applies it last: a call to
 // a standard-library function whose whole body is one native op over its own parameters and
 // constants (`len(v)` is `OpLengthVector(v)`, `pow(a, b)` is `OpPowFloat(a, b)`) is that op, with
 // the caller's arguments in the operand positions.  Admitted where every argument is a LEAF — a

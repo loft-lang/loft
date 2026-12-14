@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/view_walk.rs` (`collect_views_to_materialise`) with the producers of
-// `src/scopes/disturbance.rs` — the view half of the scope and lifetime tracker `@I60` —
+// @PLN91 — `collect_views_to_materialise` with the disturbance producers, the view half of the
+// scope and lifetime tracker `@I60`,
 // transcribed as the QUESTION the scan's materialise legs need
 // answered: is any view binding of this body used after a disturbance of its container
 // (`@FR-B-View`'s materialise clause, `@FR-B-Disturb`)?  The pass refuses a function where the
@@ -52,7 +52,7 @@ use vp_census;
 const ANY = 4294967295;
 const MAXD = 255;
 
-// `ViewCause`, the act that ended a view (`disturbance.rs`).
+// `ViewCause`, the act that ended a view.
 pub const RESHAPED = 0;
 pub const GROWN = 1;
 pub const REASSIGNED = 2;
@@ -61,7 +61,7 @@ pub const WRITTEN = 4;
 pub const WRITTEN_THROUGH = 5;
 pub const RELEASED = 6;
 
-// port: disturbance.rs struct Disturbance — one recorded end of a view: the act, the line of the
+// One recorded end of a view: the act, the line of the
 // statement, the callee that did it (-1 this frame's own statement), the container the view
 // names, and the three sentence flags (`replaced`, `rebuilt_part`, `opaque`).  `prov` is the
 // loop level of a loop-head record, 0 confirmed.
@@ -83,7 +83,7 @@ struct Entry {
   f: integer
 }
 
-// `Function::loop_step_views` (`register_loop_step_view`, collections.rs): a loop's step
+// `Function::loop_step_views` (`register_loop_step_view`): a loop's step
 // variable `__cur_x#@l:c` with a container place it reads its element out of, one row per place.
 pub struct StepPlace {
   pub var: integer,
@@ -100,7 +100,7 @@ struct VW {
   // The deepest element-read count below each open view's root, -1 unknown: a disturbance of a
   // container at depth k ends the views deeper than k (`@FR-B-View-Depth`).
   view_depth: vector<integer>,
-  // Whole-container `_mv_` bindings (`whole_container`, view_walk.rs:1541): -1 none.
+  // Whole-container `_mv_` bindings (`whole_container`): -1 none.
   wc_c: vector<integer>,
   wc_f: vector<integer>,
   // `variable_links`: a `&` link to a whole variable (`p = &d`), which names that variable and
@@ -145,7 +145,7 @@ struct VW {
   // The body's function-value facts (`fnref_targets`, `fnref_captures`): empty where the caller
   // has none to hand, and then a call through a function value disturbs nothing here.
   defs: own::Defs,
-  // `@C190` — the moves followed beside a walk's re-aim (`index_proof.rs`).
+  // `@C190` — the moves followed beside a walk's re-aim.
   proven: scope_index_proof::Proven,
   // `param_aliases` (`@FR-F-ParamHeap`): pairs (`alias_p[i]`, `alias_q[i]`) — heap parameter
   // `alias_q[i]` may name the same store as `alias_p[i]` (`scope_fn::store_sharing_params`), so a
@@ -182,7 +182,7 @@ pub fn disturbed_params(b: ir::Bundle) -> vector<opt_vr_disturb::DPlace> {
   opt_vr_disturb::params_map(b)
 }
 
-// port: view_walk.rs fn collect_views_to_materialise — per variable, the disturbed container
+// Per variable, the disturbed container
 // variable (`Disturbance::container`, >= 0) where a disturbance may reach the view while it is
 // used, -1 otherwise (`scope_scan::get` / `put` format): @PLN130 F2 + F8, the views live across
 // a disturbance of their container.  A short-term view holds still only while its container
@@ -243,7 +243,7 @@ pub struct ViewEnd {
   pub d: Dist
 }
 
-// port: reshape_refusals.rs fn def_reshape_hazards, the walk of part (1): every view used after a
+// The walk of producer (1) of the reshape refusals: every view used after a
 // disturbance of its container, the copy rule off, with the body's function-value facts and the
 // definition's first line.
 pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer, copy_on: boolean) -> vector<ViewEnd> {
@@ -260,7 +260,7 @@ pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<op
   res
 }
 
-// port: view_walk.rs fn copy_rule_locals — the locals `@FR-B-Copy` copies at a plain bind:
+// The locals `@FR-B-Copy` copies at a plain bind:
 // written through, written by a closure, reached by a link's write, or compared by identity.
 fn copy_rule_set(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   wt = written_through_locals(b, code, cw_done, cw_mask);
@@ -283,7 +283,7 @@ pub fn copy_rule_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vecto
   copy_rule_set(b, code, f, [for _ in 0..nd { false }], [for _ in 0..nd { 0 }])
 }
 
-// port: reshape_refusals.rs fn param_dead_at_disturbance's two walks — is parameter `param`,
+// `param_dead_at_disturbance`'s two walks: is parameter `param`,
 // opened as a view into `(c, fld)`, dead where the body disturbs that place?  Dead only when
 // the seeded walk saw the disturbance reach `param`, never used it after, and condemned no
 // view the plain walk does not.  This walk spares less than Rust's (see the header), which
@@ -311,7 +311,7 @@ pub fn param_dead(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<o
   true
 }
 
-// port: view_walk.rs fn ViewWalk::start — the walk's state before its first statement, with
+// The walk's state before its first statement, with
 // the copy rule on or off.
 fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, copy_on: boolean) -> VW {
   n = scope_fn::count(f);
@@ -419,7 +419,7 @@ fn has_entry(open: vector<Entry>, frame: integer, view: integer, c: integer, f: 
   false
 }
 
-// port: view_walk.rs fn walk_if's join — the state either of two paths leaves: the open views of
+// The join after an `if`: the state either of two paths leaves: the open views of
 // both (the first path's order, then the second's extras), every record either made (the more
 // durable provisional level), the deeper reading of a view's depth, the views open on one path.
 fn merge(a: Snap, b: Snap) -> Snap {
@@ -491,7 +491,7 @@ fn walk_block(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
   }
 }
 
-// port: view_walk.rs fn scoped — a nested block in its own frame.
+// A nested block in its own frame.
 fn scoped(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
   w.nframes += 1;
   walk_block(w, b, stmts);
@@ -500,7 +500,8 @@ fn scoped(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
   w.open = [for e in w.open if e.frame < top { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
 }
 
-// port: view_walk.rs fn walk_stmt
+// Descend in source order.  A form not listed here is taken whole by `leaf`, so an unrecognised
+// construct cannot hide a removal.
 fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
   u = scope_fn::unspan(stmt);
   match u {
@@ -559,7 +560,7 @@ fn holds_carrier(n: ir::Node) -> boolean {
   false
 }
 
-// port: view_walk.rs fn walk_leading_values — the statement-carrying values `v` evaluates before
+// The statement-carrying values `v` evaluates before
 // anything with an effect, walked in evaluation order: an arm that hands a payload view to a
 // callee replacing its holder is walked for its binds first (`@FR-B-Disturb`, `@FR-I-Replace`).  Answers whether evaluating `v` has no
 // effect besides those values' own statements.
@@ -611,7 +612,7 @@ fn payload_sets(f: ir::Function, n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: view_walk.rs fn walk_loop — the body walked from the head shake, then again from the
+// The body walked from the head shake, then again from the
 // back edge.  Rust walks it the second time when the back edge shook a new view or the first
 // turn ended a view owned outside the loop; the records here are a superset of Rust's, so that
 // test cannot be read off them, and the body is always walked again.  Where Rust would not have,
@@ -650,7 +651,7 @@ fn disturb_loop_edge(w: VW, b: ir::Bundle, stmt: ir::Node, level: integer) {
   w.loop_edge = outer;
 }
 
-// port: view_walk.rs fn arm_returns
+// Does this arm end in a `return`, `Line` markers skipped?
 fn arm_returns(branch: ir::Node) -> boolean {
   ops: vector<ir::Node> = match branch {
     NdBlock { block } => block[0].operators,
@@ -665,7 +666,7 @@ fn arm_returns(branch: ir::Node) -> boolean {
   k >= 0 && (scope_fn::unspan(ops[k]!) is NdReturn)
 }
 
-// port: view_walk.rs fn walk_if — each arm from the state before the `if`.
+// Each arm from the state before the `if`.
 fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
   leaf(w, b, cond);
   before = snap(w);
@@ -694,7 +695,7 @@ fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
   }
 }
 
-// port: view_walk.rs fn absent_member_fills — `@FR-B-Copy`, `@FR-B-Disturb`: the `if` is
+// `@FR-B-Copy`, `@FR-B-Disturb`: the `if` is
 // `if OpVectorIsNull(t.i) { t.i = v }`, whose put only fills an absent member and so releases
 // nothing.  `LOFT_NO_ABSENT_FILL=1` reads the put as a reassignment again.
 fn absent_member_fill(b: ir::Bundle, cond: ir::Node, t: ir::Node) -> boolean {
@@ -717,7 +718,7 @@ fn absent_member_fill(b: ir::Bundle, cond: ir::Node, t: ir::Node) -> boolean {
   }
 }
 
-// port: view_walk.rs fn leaf — the statement's disturbances, then its uses, then its binding.
+// The statement's disturbances, then its uses, then its binding.
 // A use inside an argument that cannot carry the view into the callee is not live across that
 // call's event (`@FR-B-View`, OWNERSHIP_MODEL.md § "A view lasts as long as the thing it
 // names").
@@ -740,7 +741,8 @@ fn leaf(w: VW, b: ir::Bundle, stmt: ir::Node) {
   record_target(w, b, stmt);
 }
 
-// port: view_walk.rs fn note_binding_depth
+// Note where each variable is first bound.  A `Set(v, Null)` is a hoisted declaration, not a
+// binding.
 fn note_binding_depth(w: VW, stmt: ir::Node) {
   match scope_fn::unspan(stmt) {
     NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) && in_range(w, var) && w.bound_at[var]! < 0 {
@@ -839,7 +841,7 @@ fn is_copy_cause(c: integer) -> boolean {
   c == WRITTEN || c == WRITTEN_THROUGH
 }
 
-// port: view_walk.rs fn record_cause — record disturbance `id` for view `v` in `map` (its
+// Record disturbance `id` for view `v` in `map` (its
 // provisional level) and `by` (its record): a confirmed copy-rule event is kept and wins over a
 // disturbance, a loop-head record is confirmed by the statement that disturbs, a confirmed
 // record is never demoted, an outer loop's record outlives an inner one's, and at one level a
@@ -891,7 +893,7 @@ fn first_entry(w: VW, x: integer) -> integer {
   -1
 }
 
-// port: view_walk.rs fn resolve_view_root — the container a view ultimately names, following
+// The container a view ultimately names, following
 // the views this walk has opened (bounded at 16 hops), with the field run composed through a
 // view that read no element.
 fn resolve(w: VW, container: integer, field: integer) -> Root {
@@ -966,7 +968,7 @@ fn int_arg(args: vector<ir::Node>, i: integer) -> integer? {
   }
 }
 
-// port: view_walk.rs fn disturb / disturb_parts — every disturbance anywhere in `stmt`.
+// Every disturbance anywhere in `stmt`.
 fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
   // @C190 — a move the walk followed moves nothing its loop variables name: they keep the
   // state they had across the inline producers (`disturb_reshaped`, `disturb_grown`).
@@ -1006,7 +1008,7 @@ fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
   shake_written_by_calls(w, b, stmt);
 }
 
-// The inline producers of `disturbance.rs`: `reshaped_containers` (with `released_children`),
+// The inline disturbance producers: `reshaped_containers` (with `released_children`),
 // the `OpClearVector` rebuild, `overwritten_records`, `cleared_tagged_slots`,
 // `grown_containers`.  A keyed removal (`OpHashRemove`) of a keyed variable reads as a reshape
 // of the whole variable for every keyed kind: a `sorted` renumbers (`@FR-Col-RemoveDense`), the
@@ -1165,7 +1167,7 @@ fn type_def_nr(t: ir::TypeT) -> integer {
   }
 }
 
-// port: view_walk.rs fn established_stores's `note`: a record or collection the author names.
+// Note a record or collection the author names as an established store.
 // A collection is a container as much as a record (`@FR-B-Disturb`), and a `&S` parameter is one
 // too: reassigning it releases the store its views name (`@FR-C-Ref`).
 fn note_established(w: VW, v: integer) {
@@ -1215,7 +1217,7 @@ fn is_dbref_type(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: view_walk.rs fn established_stores (`Establish::Inline`): an `OpDatabase`, the @C86
+// The stores `n` establishes inline: an `OpDatabase`, the @C86
 // whole-value bind of a record local, a bind from a call, a tuple, and a whole-container fill —
 // a keyed local rebound from a call is `OpReplaceKeyed(__lift, h)`, so that op is the
 // reassignment (loft#2037).
@@ -1388,7 +1390,7 @@ fn shake_fn_value_call(w: VW, b: ir::Bundle, fv: integer, args: vector<ir::Node>
   }
 }
 
-// port: view_walk.rs fn disturb_callees — the places a callee disturbs through its parameters
+// The places a callee disturbs through its parameters
 // (`disturb_via_calls`), and a `&` argument it reassigns (`established_stores`'s
 // `Establish::Callees`).
 fn callees(w: VW, b: ir::Bundle, n: ir::Node) {
@@ -1439,7 +1441,8 @@ fn is_scalar_param_type(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: view_walk.rs fn argument_cannot_carry_a_view (loft#2349)
+// Can argument `i` of a call to `d_nr` hand the callee nothing that names a container's
+// storage: a scalar parameter, or a record literal building its own fresh record (loft#2349)?
 fn argument_cannot_carry_a_view(b: ir::Bundle, d_nr: integer, i: integer, arg: ir::Node) -> boolean {
   d = b.data.definitions[d_nr];
   if d != null && i >= 0 && i < len(d!.attributes) {
@@ -1467,7 +1470,8 @@ fn argument_cannot_carry_a_view(b: ir::Bundle, d_nr: integer, i: integer, arg: i
   }
 }
 
-// port: view_walk.rs fn call_disturbs_below
+// Does a call to `def_nr` with `args` disturb anything one frame down: a growth or removal through
+// a parameter, a removal through a `&` argument, or a `&` argument the callee reassigns?
 fn call_disturbs_below(w: VW, b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) -> boolean {
   if def_nr >= 0 && def_nr < len(w.dhas) && w.dhas[def_nr]! {
     return true;
@@ -1526,14 +1530,15 @@ fn walk_early(w: VW, b: ir::Bundle, n: ir::Node, st: Early) {
   }
 }
 
-// port: view_walk.rs fn callee_argument_uses (loft#2349)
+// The argument uses of the one disturbing call in `stmt`, per shaken view; empty when no call or
+// more than one disturbs, or the statement holds a loop (loft#2349).
 fn callee_argument_uses(w: VW, b: ir::Bundle, stmt: ir::Node) -> vector<integer> {
   st = Early { calls: 0, has_loop: false, any_var: false, counts: [for _ in 0..len(w.shaken) { 0 }] };
   walk_early(w, b, stmt, st);
   if st.calls == 1 && !st.has_loop && st.any_var { st.counts } else { [] }
 }
 
-// port: view_walk.rs fn reassigned_ref_params — the `&` parameters a body reassigns wholesale
+// The `&` parameters a body reassigns wholesale
 // (@PLN130 F8): a whole write through one builds a fresh store and frees the one the caller
 // held (@PLN87 P2.2), so the caller's views into it end.
 fn reassigned_ref_params(d: ir::Definition) -> vector<integer> {
@@ -1560,12 +1565,13 @@ fn ref_sets(d: ir::Definition, n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: view_walk.rs fn is_place_link
+// Is `v` a `&` link the author wrote, either a marked struct projection or a scalar or text place
+// lowered to a `RefVar` local (@FR-B-Ref-Reshape)?
 fn is_place_link(f: ir::Function, v: integer) -> boolean {
   !scope_fn::is_argument(f, v) && (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
 }
 
-// port: view_walk.rs fn link_set_repoints — every write through a store-kind text link is parsed
+// Every write through a store-kind text link is parsed
 // as the field's setter, so a `Set` of one is always its bind (@PLN167 decision 2).
 fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir::Node) -> boolean {
   inner = match scope_fn::base(scope_fn::tp(f, var)) {
@@ -1626,7 +1632,7 @@ fn vars_in_discounted(n: ir::Node, discount: vector<integer>, out: vector<intege
   }
 }
 
-// port: view_walk.rs fn note_uses — a shaken view read or written by `stmt` is condemned; a
+// A shaken view read or written by `stmt` is condemned; a
 // captured one at once.  The group-member element (loft#1664, `group_write_views`, not in the
 // image) is read as every vector its type names.
 fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
@@ -1712,7 +1718,7 @@ fn link_relink(w: VW, b: ir::Bundle, stmt: ir::Node) -> integer {
   }
 }
 
-// port: view_walk.rs fn record_target — a `Set` ends the old binding's troubles and opens the
+// A `Set` ends the old binding's troubles and opens the
 // view it binds, in the frame that owns its variable (loft#1184).  Which bindings can be views
 // at all is a type list read through `base()` (`@FR-L-Null`) with collections in it (loft#1377,
 // loft#1399); which place a value views is `view_place_in`, which names a branch-valued or
@@ -2150,7 +2156,7 @@ struct Env {
 }
 
 
-// port: collections.rs fn register_loop_step_view — `@FR-I-Item`, `@FR-B-View`: the places each
+// `@FR-I-Item`, `@FR-B-View`: the places each
 // step variable reads out of, one element read below the collection its `OpStep` /
 // `OpStepKey` steps or its nullable element read indexes.  Read off the step's `Set`, where
 // the parser registers it while it builds that `Set`.
@@ -2212,7 +2218,7 @@ fn step_reads_in(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, st
 // read deeper.
 fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, step: integer, out: vector<StepPlace>) {
   inner = scope_fn::unspan(e);
-  // The parser registers the places before `isolate_replaced_walk_sources` (walk_replace.rs)
+  // The parser registers the places before `isolate_replaced_walk_sources`
   // steps the walk through `if __walk_rep_N == 0 { source } else { __walk_cp_N }`: the
   // places are the source's.
   match inner {
@@ -2262,7 +2268,7 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
   out += [StepPlace { var: step, v: p!.v, f: p!.f, depth: elems }];
 }
 
-// port: places.rs fn value_view_places_depth — every place the value of a `Set` views (the twin
+// Every place the value of a `Set` views (the twin
 // of `ir_elem_pairs`', whose place type is private there).  Read only by the walk that names
 // views to materialise: the copy a branch-valued binding needs is made per arm, which is
 // `@FR-O-Complete`'s per-path fact, not one verdict for the whole `Set`.
@@ -2375,7 +2381,7 @@ fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: 
 }
 
 // `@FR-B-Ref-Intro`, `@FR-B-Ref-Repoint` — a link bound from another open link or local inherits its places.
-// port: view_walk.rs fn open_const_view (`@FR-B-View-Base`) — a value read out of a top-level
+// `@FR-B-View-Base`: a value read out of a top-level
 // constant (`p = PTS[0]`) is a projection off a borrowed base, the constant store.  Its IR root
 // is the `OpConstRef` call, which names no variable; the anchor its deps name
 // (`Function::const_views`) stands for the base.  Nothing can disturb a constant, so the copy
@@ -2859,7 +2865,7 @@ fn shake_written_by_calls(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
 }
 
-// port: view_walk.rs `shake_places`' byte ranges — a write at `wf` covering `span` bytes, `depth`
+// The byte ranges `shake_places` compares: a write at `wf` covering `span` bytes, `depth`
 // element reads below its root, against view `e`: at the same record level the two ranges, a
 // write deeper than the view lands inside one of its slots, one shallower covers the view's.
 fn write_overlaps(w: VW, b: ir::Bundle, e: Entry, wf: integer, depth: integer, span: integer) -> boolean {
@@ -2869,7 +2875,7 @@ fn write_overlaps(w: VW, b: ir::Bundle, e: Entry, wf: integer, depth: integer, s
   e.f == ANY || wf == ANY || (e.f < wf + ws && wf < e.f + vs)
 }
 
-// port: view_walk.rs fn view_size — the bytes of the record view `v` names; unknown reads as
+// The bytes of the record view `v` names; unknown reads as
 // everything.
 fn view_size(w: VW, b: ir::Bundle, v: integer) -> integer {
   d = own::heap_def_nr(scope_fn::base(scope_fn::tp(w.f, v))) ?? -1;

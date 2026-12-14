@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/host_store.rs` transcribed: `@FR-R-HostStore` (`@PLN219`), a recursion that writes
+// @PLN91 — `@FR-R-HostStore` (`@PLN219`), a recursion that writes
 // its result back into the field it came from builds that result in the field's own store.  The
 // write-back clause (`t.left = insert_rec(t.left, k)`, a `write_back_call` block) hands the callee
 // `OpStoreBuf(t)` and the field adopts the answer by number (`OpAdoptChildRec`); the literal clause
@@ -36,7 +36,7 @@ struct Me {
   stale: boolean = false
 }
 
-// port: host_store.rs fn rewrite_program — every admitted write-back in the settled functions;
+// Every admitted write-back in the settled functions;
 // the functions refused because a decision read a refused callee's body.
 pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<integer> {
   refused: vector<integer> = [];
@@ -71,7 +71,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, settled: vector<boolean>) -
   refused
 }
 
-// port: host_store.rs fn calls
+// Does `n` call `op` anywhere?  A body without the op is skipped before its IR is copied.
 fn calls(n: ir::Node, op: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdCall { def_nr } => if def_nr == op { return true; },
@@ -85,7 +85,7 @@ fn calls(n: ir::Node, op: integer) -> boolean {
   false
 }
 
-// port: host_store.rs fn code_of — null where the callee's settled body is not here (a function
+// The settled body of callee `f`; null where it is not here (a function
 // this pass refused), which marks the decision stale.
 fn code_of(b: ir::Bundle, me: Me, f: integer) -> ir::Node? {
   if f == me.d_nr {
@@ -99,7 +99,7 @@ fn code_of(b: ir::Bundle, me: Me, f: integer) -> ir::Node? {
   d.code[0] ?? ir::NdNull
 }
 
-// port: host_store.rs fn same
+// Do `a` and `c` name the same value: the same variable, integer, or call over the same arguments?
 fn same(a: ir::Node, c: ir::Node) -> boolean {
   match scope_fn::unspan(a) {
     NdVar { n: x } => match scope_fn::unspan(c) { NdVar { n: y } => x == y, _ => false },
@@ -122,7 +122,6 @@ fn same(a: ir::Node, c: ir::Node) -> boolean {
   }
 }
 
-// port: host_store.rs fn rewrite
 fn rewrite(b: ir::Bundle, n: ir::Node, ids: Ids, me: Me) -> ir::Node {
   m = n;
   match scope_fn::unspan(n) {
@@ -198,7 +197,7 @@ fn with_op(n: ir::Node, to: integer, mask_tp: boolean) -> ir::Node {
 // The admitted site's lift, host and buffer position.
 struct Site { lift: integer, host: integer, buf_at: integer }
 
-// port: host_store.rs fn literal_clause — true where a site was admitted.
+// The literal clause over one statement list; true where a site was admitted.
 fn literal_clause(b: ir::Bundle, ops: vector<ir::Node>, ids: Ids, me: Me) -> boolean {
   admitted = 0;
   next = 0;
@@ -267,7 +266,7 @@ fn distinct_free(op: ir::Node, free_distinct: integer, host: integer) -> ir::Nod
   }
 }
 
-// port: host_store.rs fn literal_site — `lift = f(…)` then `OpSetChildRec(OpGetField(host, …),
+// `lift = f(…)` then `OpSetChildRec(OpGetField(host, …),
 // lift, …)` with `f` answering only its buffer.
 fn literal_site(b: ir::Bundle, bind: ir::Node, write: ir::Node, ids: Ids, me: Me) -> Site? {
   lift = -1;
@@ -330,7 +329,8 @@ fn hidden_return_buffer_at(d: ir::Definition) -> integer {
   -1
 }
 
-// port: host_store.rs fn lift_only_freed
+// Is `lift` named, outside its bind at `at` and the field write after it, only by a null init or an
+// `OpFreeRef` in this block?
 fn lift_only_freed(ops: vector<ir::Node>, lift: integer, at: integer, ids: Ids) -> boolean {
   for op in ops {
     j = op#index;
@@ -364,7 +364,7 @@ fn names_var_here(n: ir::Node, v: integer) -> boolean {
   }
 }
 
-// port: host_store.rs fn uses — the non-null mentions of `var`: its reads and non-null sets.
+// The non-null mentions of `var`: its reads and non-null sets.
 fn uses(n: ir::Node, var: integer) -> integer {
   u = scope_fn::unspan(n);
   count = match u {
@@ -378,7 +378,6 @@ fn uses(n: ir::Node, var: integer) -> integer {
   count
 }
 
-// port: host_store.rs fn mentions
 fn mentions(n: ir::Node, x: integer) -> boolean {
   u = scope_fn::unspan(n);
   hit = match u {
@@ -399,7 +398,7 @@ fn mentions(n: ir::Node, x: integer) -> boolean {
 
 struct Plan { host: integer, buf_at: integer }
 
-// port: host_store.rs fn admit — the host variable and the buffer's argument position of an
+// The host variable and the buffer's argument position of an
 // admitted write-back.  A callee whose literal exits build into its buffer (`@FR-R-Place`'s callee
 // clause) is such a callee.
 fn admit(b: ir::Bundle, ops: vector<ir::Node>, ids: Ids, me: Me) -> Plan? {
@@ -472,7 +471,7 @@ fn tail(v: ir::Node) -> ir::Node {
 
 struct Answers { ok: boolean = true, answers: integer = 0 }
 
-// port: host_store.rs fn answers_only — does every answer of the callee name its argument `arg`
+// Does every answer of the callee name its argument `arg`
 // or its buffer `buf`, and does the body use `buf` only as a buffer is used?
 fn answers_only(b: ir::Bundle, code: ir::Node, arg: integer, buf: integer) -> boolean {
   st = Answers { };

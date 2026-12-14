@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/pure_reuse.rs` `rewrite_program` transcribed (`@FR-R-PureReuse`): a call of an
+// @PLN91 — `@FR-R-PureReuse`: a call of an
 // effect-free function made twice on the same arguments, with nothing between that could change
 // what it reads, is made once and its value read twice.  Run by `scope_check::check` on the
-// parser's bodies before the loop, as `scopes::check` runs it, together with `shared_call.rs`
+// parser's bodies before the loop, as `scopes::check` runs it, together with the shared-call clause
 // (`total`, `sharing_of`, `variant`, `hand_in`).
 // Part of the scope and lifetime tracker (`@I60`).
 
@@ -21,7 +21,7 @@ pub struct Key {
   args: vector<integer>
 }
 
-// What a wrapper's call is: a read of one call of `inner` (`pure_reuse.rs` struct Projection).
+// What a wrapper's call is: a read of one call of `inner`.
 pub struct Projection {
   w: integer,
   inner: integer,
@@ -30,14 +30,14 @@ pub struct Projection {
   consts: vector<ir::Node>
 }
 
-// A wrapper's one call of a total function (`shared_call.rs` struct Sharing).
+// A wrapper's one call of a total function.
 pub struct Sharing {
   w: integer,
   f: integer,
   args: vector<integer>
 }
 
-// What the pass knows about the program's functions (`pure_reuse.rs` struct Rules), indexed by
+// What the pass knows about the program's functions, indexed by
 // definition: the projection or sharing a wrapper is (-1 for none).
 pub struct Rules {
   free: vector<boolean>,
@@ -48,7 +48,7 @@ pub struct Rules {
   sharer_at: vector<integer>
 }
 
-// Site kinds (`pure_reuse.rs` enum Site).
+// The kinds of a reuse site.
 const SITE_READ = 0;
 const SITE_VARIANT = 1;
 const SITE_BARE = 2;
@@ -71,21 +71,22 @@ fn has_body(d: ir::Definition) -> boolean {
   len(d.code) > 0 && !(d.code[0]! is NdNull)
 }
 
-// port: pure_reuse.rs fn candidates
+// The user functions this pass may reason about: loft bodies, not natives.
 fn candidate(d: ir::Definition) -> boolean {
   d.def_type == 1 && d.name.starts_with("n_") && has_body(d)
 }
 
-// ── shared_call.rs ──
+// ── the shared-call clause ──
 
-// port: shared_call.rs fn total_op
+// Operators a total body may use: each reads, compares or hands a buffer on, and none can report a
+// fault.
 fn total_op(nm: text) -> boolean {
   env = nm == "OpGetDir" || nm == "OpGetFile" || nm == "OpGetFileText";
   (nm.starts_with("OpGet") && !env) || nm.starts_with("OpLength") || scope_pure::comparison(nm)
     || nm == "OpNot" || nm == "OpRefIsNull" || nm == "OpClearVector" || nm == "OpAdoptVector" || nm == "t_6vector_len" || nm == "t_4text_len"
 }
 
-// port: shared_call.rs fn pure_native
+// A native whose declaration says its value is its only effect.
 pub fn pure_native(b: ir::Bundle, d: integer) -> boolean {
   x = b.data.definitions[d];
   x != null && !has_body(x!) && x!.purity == 1 && !x!.name.starts_with("Op")
@@ -109,7 +110,7 @@ fn body_total(b: ir::Bundle, n: ir::Node, total: vector<boolean>) -> boolean {
   true
 }
 
-// port: shared_call.rs fn total — the least fixed point over the effect-free functions.
+// The least fixed point over the effect-free functions.
 fn total(b: ir::Bundle, free: vector<boolean>) -> vector<boolean> {
   t: vector<boolean> = [for _ in b.data.definitions { false }];
   changed = true;
@@ -127,7 +128,7 @@ fn total(b: ir::Bundle, free: vector<boolean>) -> vector<boolean> {
   t
 }
 
-// port: shared_call.rs fn vector_buffer — -1 for `None`.
+// The attribute of function `f`'s hidden return buffer when it is a vector, or -1.
 pub fn vector_buffer(b: ir::Bundle, f: integer) -> integer {
   d = b.data.definitions[f];
   if d == null {
@@ -172,7 +173,7 @@ fn sets_any(n: ir::Node, vs: vector<integer>) -> boolean {
   false
 }
 
-// port: shared_call.rs fn sharing_of — true when `w` is a sharing wrapper, its `Sharing` added.
+// True when `w` is a sharing wrapper, its `Sharing` added.
 fn sharing_of(b: ir::Bundle, from: integer, w: integer, free: vector<boolean>, total: vector<boolean>, out: vector<Sharing>) -> boolean {
   def = b.data.definitions[w]!;
   if !(free[w] ?? false) || w < from {
@@ -242,9 +243,9 @@ fn sharing_of(b: ir::Bundle, from: integer, w: integer, free: vector<boolean>, t
   true
 }
 
-// ── the projections (pure_reuse.rs) ──
+// ── the projections ──
 
-// port: pure_reuse.rs fn significant — the statements that are no line marker or null init.
+// The statements that are no line marker or null init.
 fn significant(ops: vector<ir::Node>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for o in ops {
@@ -260,7 +261,7 @@ fn significant(ops: vector<ir::Node>) -> vector<ir::Node> {
   out
 }
 
-// port: pure_reuse.rs fn inner_call — the effect-free function and, per argument before its
+// The effect-free function and, per argument before its
 // buffer, the wrapper parameter it is; the function -1 for `None`.
 fn inner_call(b: ir::Bundle, w: integer, free: vector<boolean>, call: ir::Node, args_out: vector<integer>) -> integer {
   inner = -1;
@@ -300,7 +301,7 @@ fn inner_call(b: ir::Bundle, w: integer, free: vector<boolean>, call: ir::Node, 
   inner
 }
 
-// port: pure_reuse.rs fn read_of — `OpGet*(<base>, <constants>…)`: the read, its constants in
+// `OpGet*(<base>, <constants>…)`: the read, its constants in
 // `consts`; -1 for `None`.  `base_var` -1 accepts any base.
 fn read_of(b: ir::Bundle, v: ir::Node, base_var: integer, consts: vector<ir::Node>) -> integer {
   r = -1;
@@ -370,7 +371,8 @@ fn projection(w: integer, inner: integer, args: vector<integer>, read: integer, 
   true
 }
 
-// port: pure_reuse.rs fn natural_projection
+// The natural spelling of a projection wrapper: a body of one expression, the read written on the
+// call itself, returned or as the block's value.
 fn natural_projection(b: ir::Bundle, w: integer, free: vector<boolean>, only: ir::Node, out: vector<Projection>) -> boolean {
   e = scope_fn::unspan(only);
   match e {
@@ -457,7 +459,8 @@ fn natural_projection(b: ir::Bundle, w: integer, free: vector<boolean>, only: ir
   projection(w, inner, args, read, consts, out)
 }
 
-// port: pure_reuse.rs fn returns_field_copy
+// Does a body end in the parser's materialised view return (a copy of a record into `__retbuf`),
+// returned or as the body's value?
 fn returns_field_copy(code: ir::Node) -> boolean {
   ops = match scope_fn::unspan(code) { NdBlock { block } => block[0].operators, _ => return false };
   sig = significant(ops);
@@ -473,7 +476,7 @@ fn returns_field_copy(code: ir::Node) -> boolean {
   }
 }
 
-// port: pure_reuse.rs fn copies_var
+// Is `r` the materialised copy of variable `v` into the return buffer?
 fn copies_var(b: ir::Bundle, r: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(r) {
     NdBlock { block } => {
@@ -497,7 +500,7 @@ fn copies_var(b: ir::Bundle, r: ir::Node, v: integer) -> boolean {
   }
 }
 
-// port: pure_reuse.rs fn projection_of — true when `w` is a projection wrapper, added to `out`.
+// True when `w` is a projection wrapper, added to `out`.
 fn projection_of(b: ir::Bundle, w: integer, free: vector<boolean>, out: vector<Projection>) -> boolean {
   def = b.data.definitions[w]!;
   code = def.code[0]!;
@@ -591,7 +594,7 @@ fn vars_at(wargs: vector<ir::Node>, positions: vector<integer>, out: vector<inte
   true
 }
 
-// port: pure_reuse.rs fn site_of — null for `None`.
+// The reusable call `v` is and how its value is read; null for none.
 fn site_of(b: ir::Bundle, v: ir::Node, r: Rules) -> Site? {
   w = -1;
   wargs: vector<ir::Node> = [];
@@ -661,7 +664,7 @@ fn collect_keys(b: ir::Bundle, n: ir::Node, r: Rules, done: vector<Key>, keys: v
   }
 }
 
-// port: pure_reuse.rs fn sites_in — whether `n` holds a call of `key` (`has`), and whether one
+// Whether `n` holds a call of `key` (`has`), and whether one
 // of them stands where the statement always evaluates it (`always_evaluated`: the statement,
 // an `if`'s test, an assignment's value, a call's arguments, a return's value).
 struct Sites { has: boolean, alw: boolean }
@@ -701,7 +704,7 @@ fn sites_in(b: ir::Bundle, n: ir::Node, key: Key, r: Rules) -> Sites {
   out
 }
 
-// port: pure_reuse.rs fn leaves — an `if` arm that ends in a `return`.
+// An `if` arm that ends in a `return`.
 fn leaves(arm: ir::Node) -> boolean {
   match scope_fn::unspan(arm) {
     NdReturn => true,
@@ -730,7 +733,7 @@ fn contains_site(b: ir::Bundle, n: ir::Node, key: Key, r: Rules) -> boolean {
   false
 }
 
-// port: pure_reuse.rs fn own_writes — the argument positions an operator writes.
+// The argument positions an operator writes.
 fn own_writes(nm: text) -> vector<integer> {
   if nm == "OpAdoptVector" {
     return [0, 1];
@@ -742,7 +745,8 @@ fn own_writes(nm: text) -> vector<integer> {
   [t]
 }
 
-// port: pure_reuse.rs fn disturbs
+// Does `v` write a store the call's arguments may live in, call a function whose effects this pass
+// cannot see, or assign one of the arguments?
 fn disturbs(b: ir::Bundle, v: ir::Node, key: Key, r: Rules, fresh: vector<integer>, apart: boolean, beside: boolean, after: boolean) -> boolean {
   if beside && site_matches(b, v, r, key) {
     return false;
@@ -852,7 +856,7 @@ fn fresh_value(b: ir::Bundle, v: ir::Node, fresh: vector<integer>) -> boolean {
   }
 }
 
-// port: pure_reuse.rs fn fresh_locals — the greatest fixed point.
+// The locals of a body that only ever hold a store the body made: the greatest fixed point.
 fn fresh_locals(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function) -> vector<integer> {
   sets: vector<SetAt> = [];
   for op in ops {
@@ -884,7 +888,8 @@ fn fresh_locals(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function) -> vec
   fresh
 }
 
-// port: pure_reuse.rs fn apart
+// Can no store write reach the call's arguments except through a parameter's store: is every
+// argument a parameter or a scalar?
 fn apart(key: Key, vars: ir::Function) -> boolean {
   for a in key.args {
     if scope_fn::is_argument(vars, a) {
@@ -905,7 +910,7 @@ fn apart(key: Key, vars: ir::Function) -> boolean {
   true
 }
 
-// Cached `(wrapper, var_fn, at)` entries (`pure_reuse.rs` `variants: FxHashMap<u32, (u32, usize)>`).
+// A cached `(wrapper, var_fn, at)` entry: the variant built for a wrapper.
 struct VariantEntry {
   w: integer,
   var_fn: integer,
@@ -951,7 +956,8 @@ fn copy_attr(a: ir::Attribute) -> ir::Attribute {
   }
 }
 
-// port: data.rs fn add_variant_fn
+// A copy of function `of` under `name`: a variant a rewrite builds from it (`@FR-R-PureReuse`'s
+// shared-call clause), which the caller then changes; `of` itself is untouched.
 #long "inherited"
 fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer {
   rec = len(b.data.definitions);
@@ -1197,7 +1203,8 @@ fn shift_attr_deps(t: ir::TypeT, at: integer) -> ir::TypeT {
   with_deps_of(t, moved)
 }
 
-// port: shared_call.rs fn insert_param
+// Insert a parameter of type `tp` at attribute `at` of `def_nr`, renumbering the variables, the
+// body and the deps after it.
 fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> integer {
   code = b.data.definitions[def_nr]!.code[0] ?? ir::NdNull;
   returned = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
@@ -1322,7 +1329,7 @@ fn is_throwaway(u: BufferUses, bv: integer) -> boolean {
   bv >= 0 && bv < len(u.sets_count) && u.sets_count[bv]! == 1 && u.sets_null[bv]! && u.reads[bv]! == 1
 }
 
-// port: shared_call.rs fn hand_in_at — when `inner >= 0`, matches `Call(inner, _)`; else matches
+// When `inner >= 0`, matches `Call(inner, _)`; else matches
 // `site_of(v, r) == (key, SITE_BARE)` and records `hit[0] = true`.
 fn hand_in_at(
   b: ir::Bundle,
@@ -1379,7 +1386,7 @@ fn hand_in_at(
   }])
 }
 
-// port: shared_call.rs fn variant — adds entry to `variants` and returns true on success.
+// Adds entry to `variants` and returns true on success.
 fn make_variant(b: ir::Bundle, wrapper: integer, sharing: Sharing, r: Rules, variants: vector<VariantEntry>) -> boolean {
   given_tp = deep_without_deps(b.data.definitions[sharing.f]!.returned[0] ?? ir::TyVoid);
   content = match scope_fn::base(given_tp) {
@@ -1439,7 +1446,7 @@ fn collect_needed_variants(b: ir::Bundle, n: ir::Node, key: Key, r: Rules, varia
   }
 }
 
-// port: pure_reuse.rs fn replace_calls — each projection read and sharing-wrapper call of `key` in
+// Each projection read and sharing-wrapper call of `key` in
 // `v` by its read of `local` (or its variant handed `local`); bare calls are handled by `hand_in`
 // when vector-buffered or left as-is.
 fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules, variants: vector<VariantEntry>) -> ir::Node {
@@ -1486,7 +1493,7 @@ fn replace_calls(b: ir::Bundle, v: ir::Node, key: Key, local: integer, r: Rules,
   ir_pass_tree::with_children(v, nk)
 }
 
-// port: pure_reuse.rs fn rewrite — bind the call once before statement `i` and replace reads,
+// Bind the call once before statement `i` and replace reads,
 // sharing-wrapper calls, and vector bare calls across `i` and `later`.
 fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integer>, key: Key, vars: ir::Function, r: Rules, variants: vector<VariantEntry>) {
   inner = b.data.definitions[key.inner]!;
@@ -1552,7 +1559,7 @@ fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integ
   ops += out;
 }
 
-// port: data.rs fn without_deps — every dep list emptied, a vector's element too.
+// Every dep list emptied, a vector's element too.
 fn deep_without_deps(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyVector { inner } => {
@@ -1567,7 +1574,7 @@ fn deep_without_deps(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// port: pure_reuse.rs fn reuse_in_block — one rewrite in the statements `ops` of function `f`;
+// One rewrite in the statements `ops` of function `f`;
 // answers whether it rewrote.  Reads `b.data.definitions[f]!.variables` by index so `make_variant`
 // growing `b.data.definitions` cannot leave a stale view into an old buffer.
 fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, f: integer, r: Rules, variants: vector<VariantEntry>, done: vector<Key>, why: vector<text>) -> boolean {
@@ -1662,7 +1669,7 @@ fn calls_a_site(b: ir::Bundle, n: ir::Node, r: Rules) -> boolean {
   false
 }
 
-// port: pure_reuse.rs fn rewrite_program — every function of the program rewritten in place on
+// Every function of the program rewritten in place on
 // the parser's bodies; per definition the refusal (a rewrite not carried), "" for none.
 pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> vector<text> {
   refused: vector<text> = [for _ in b.data.definitions { "" }];

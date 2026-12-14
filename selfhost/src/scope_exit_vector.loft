@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/exit_vector.rs` transcribed: `@FR-R-ExitVector`, a local vector whose wrapper
+// @PLN91 — `@FR-R-ExitVector`, a local vector whose wrapper
 // (`__vdb_N`) is minted once, outside any loop, and whose only copy is into a field of the
 // function's own record return buffer at an exit literal is built in that buffer's store: the
 // mint becomes `OpPlaceRecord(buffer, wtp)` behind the exit's buffer guard, the copy a move
@@ -41,7 +41,8 @@ struct Plan {
   placed_tp: vector<integer>
 }
 
-// port: exit_vector.rs fn rewrite
+// Rewrite every admitted local vector of function `d`; a no-op under the switch and for a function
+// with no admissible local.
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_EXIT_VECTOR") != null || !binds::is_loft_defined(d) {
     return code;
@@ -85,7 +86,7 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
   out
 }
 
-// port: exit_vector.rs fn Ops::lookup — null where an operator is not defined.
+// Null where an operator is not defined.
 fn lookup(b: ir::Bundle) -> Ops? {
   ops = Ops {
     database: scope_fn::def_nr(b, "OpDatabase"),
@@ -104,7 +105,7 @@ fn lookup(b: ir::Bundle) -> Ops? {
   ops
 }
 
-// port: exit_vector.rs fn exit_guard — the exit literal's buffer guard, for `exit_record`.
+// The exit literal's buffer guard, for `exit_record`.
 pub fn exit_guard(b: ir::Bundle, code: ir::Node, rb: integer) -> ir::Node? {
   ops = lookup(b);
   if ops == null {
@@ -113,7 +114,7 @@ pub fn exit_guard(b: ir::Bundle, code: ir::Node, rb: integer) -> ir::Node? {
   guard_template(code, rb, ops!)
 }
 
-// port: exit_vector.rs fn own_return_buffer
+// The variable of `d`'s hidden return-buffer argument, or -1 when it has none.
 pub fn own_return_buffer(d: ir::Definition, f: ir::Function) -> integer {
   idx = binds::hidden_return_buffer_attr(d);
   if idx == null {
@@ -148,7 +149,7 @@ fn is_var(n: ir::Node, w: integer) -> boolean {
   }
 }
 
-// port: exit_vector.rs fn find_mints — the `OpDatabase(__vdb_N, wtp)` that a
+// The `OpDatabase(__vdb_N, wtp)` that a
 // `v = OpGetField(__vdb_N, 0, …)` follows, with its path; one inside a loop declines: a
 // per-iteration local claimed in the return buffer's store would free the caller's buffer at its
 // re-bind (loft#1846).
@@ -246,7 +247,7 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
   u
 }
 
-// port: exit_vector.rs fn wrapper_holds — the wrapper's one field is the local's vector.
+// The wrapper's one field is the local's vector.
 fn wrapper_holds(b: ir::Bundle, f: ir::Function, vdb: integer, v: integer) -> boolean {
   td = match peel_link(scope_fn::tp(f, vdb)) { TyReference { n } => n, _ => return false };
   if td < 0 || td >= len(b.data.definitions) {
@@ -271,7 +272,7 @@ fn unsized(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// port: exit_vector.rs fn guard_template — the first statement of the first exit literal that
+// The first statement of the first exit literal that
 // names and mints the buffer.
 fn guard_template(code: ir::Node, rb: integer, ops: Ops) -> ir::Node? {
   u = scope_fn::unspan(code);
@@ -310,7 +311,7 @@ fn mints_buffer(n: ir::Node, rb: integer, ops: Ops) -> boolean {
   false
 }
 
-// port: exit_vector.rs fn is_exit_block — a literal built in the buffer and answering it.
+// A literal built in the buffer and answering it.
 pub fn is_exit_block(bl: ir::Block, rb: integer) -> boolean {
   if bl.name != "Object" {
     return false;
@@ -348,7 +349,7 @@ fn mentions(n: ir::Node, w: integer) -> boolean {
   scope_fn::names_var(n, w)
 }
 
-// port: exit_vector.rs fn rooted_at — the buffer, or a field path rooted at it.
+// The buffer, or a field path rooted at it.
 fn rooted_at(n: ir::Node, rb: integer, ops: Ops) -> boolean {
   match scope_fn::unspan(n) {
     NdVar { n: x } => x == rb,
@@ -395,7 +396,7 @@ fn child(cx: Cx, i: integer, node: ir::Node) -> boolean {
   r
 }
 
-// port: exit_vector.rs fn Cx::scan — true where every mention of the local and its wrapper is
+// True where every mention of the local and its wrapper is
 // one the rewrite can address.
 fn scan(cx: Cx, node: ir::Node) -> boolean {
   if cx.after_move && (names_var(node, cx.v) || mentions(node, cx.v)) {
@@ -478,7 +479,8 @@ fn scan_block(cx: Cx, bl: ir::Block) -> boolean {
   r
 }
 
-// port: exit_vector.rs fn Cx::call
+// Is this call a use of the local the plan allows: its one mint, a free, or a move?  Notes each in
+// `cx`.
 fn call(cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
   ops = cx.ops;
   first = args[0];
@@ -577,7 +579,7 @@ pub fn keeps_arg(t: ir::TypeT, p: integer) -> boolean {
   }
 }
 
-// port: exit_vector.rs fn placed_in — the place buffers `@FR-R-Place` claimed in the local's store.
+// The place buffers `@FR-R-Place` claimed in the local's store.
 fn placed_in(n: ir::Node, v: integer, ops: Ops, p: Plan) {
   u = scope_fn::unspan(n);
   match u {
@@ -657,7 +659,7 @@ fn edited(n: ir::Node, how: integer, p: Plan, rb: integer, guard: ir::Node, ops:
   }
 }
 
-// port: exit_vector.rs fn apply
+// `code` with the plan's mint, moves and frees edited.
 fn apply(code: ir::Node, p: Plan, rb: integer, guard: ir::Node, ops: Ops) -> ir::Node {
   out = edit_at(code, p.mint, 0, EDIT_MINT, p, rb, guard, ops);
   for m in p.moves {

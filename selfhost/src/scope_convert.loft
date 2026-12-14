@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/convert.rs` transcribed: the releases and re-mints around each statement
+// @PLN91 — the releases and re-mints around each statement
 // of a block, then the block's own exit (`free_vars`).  The statement rewrites of the passes not
 // transcribed (`drops`, `closure_keep`, the tuple hand-offs) refuse the function where their
 // Rust gate could fire; see scope_scan.loft for the refusal rule.  Part of the scope and
@@ -23,7 +23,9 @@ use scope_backings;
 use scope_closure_keep;
 use binds;
 
-// port: convert.rs fn convert
+// The releases and re-mints around each statement of block `bl`, then the block's own exit.
+// `is_return` is true for the body block of a non-void function: its frees happen before the tail
+// expression returns.
 #long "inherited"
 pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_return: boolean) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
@@ -295,7 +297,7 @@ pub fn fnref_bound(s: scope_scan::Scopes, v: integer) -> boolean {
   scope_scan::is_fnref_bound(s, v)
 }
 
-// port: closure_keep.rs fn fnref_call_rebind — `@FR-L-CapOwn` at a REBIND of a fn-ref local that
+// `@FR-L-CapOwn` at a REBIND of a fn-ref local that
 // may hold a call's closure (loft#1609, loft#2155): the displaced value is copied aside before the
 // statement and released after it, unless it shares its closure with the new value.  Fills
 // `pre` and `post`; leaves both empty where it is not such a rebind.
@@ -353,7 +355,7 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
   post += [scope_fn::v_set(tmp, ir::NdNull)];
 }
 
-// port: capture_builds.rs fn is_record_local — a frame's own closure record `___clos_N`.
+// A frame's own closure record `___clos_N`.
 pub fn is_record_local(f: ir::Function, w: integer) -> boolean {
   !scope_fn::is_argument(f, w) && scope_fn::fn_label(f, w).starts_with("___clos_")
 }
@@ -363,7 +365,7 @@ fn respan(stmt: ir::Node, n: ir::Node) -> ir::Node {
   match stmt { NdSpan { pos } => ir::NdSpan { pos: pos, inner: n }, _ => n }
 }
 
-// port: convert.rs fn locals_read_after — the locals a loop or a statement block first assigns
+// The locals a loop or a statement block first assigns
 // and something after it reads, pre-inited at the enclosing scope (loft#1156).  A loop's own
 // variable is read after the loop routinely (LOFT.md) and is never taken (loft#1135); a later
 // region that assigns `v` before reading it is a binding of its own, and hoisting the two
@@ -445,7 +447,7 @@ fn collect_sets_in(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: convert.rs fn first_use_of — 1 a read, 2 a write, 0 none.
+// How `n` first uses `v`: 1 a read, 2 a write, 0 none.
 fn first_use_of(n: ir::Node, v: integer) -> integer {
   match scope_fn::unspan(n) {
     NdSet { var: t, inner } => {
@@ -506,7 +508,7 @@ fn first_use_in_seq(ops: vector<ir::Node>, v: integer) -> integer {
   0
 }
 
-// port: convert.rs fn repointed_literal_accumulator — the literal-backing accumulator a statement
+// The literal-backing accumulator a statement
 // repoints at a destination: @PLN93's build-into-target lowering for a capture, the one
 // lowering that assigns the accumulator something other than null.
 fn repointed_literal_accumulator(n: ir::Node, f: ir::Function) -> integer {
@@ -544,7 +546,9 @@ fn repointed_literal_accumulator(n: ir::Node, f: ir::Function) -> integer {
   -1
 }
 
-// port: variables/mod.rs fn is_staged_text_temp
+// Is `v` a text temp that stages a value across the statement or return that reads it: a `??`
+// subject (`__ncc_N`) or a return stage (`__ret_N`, `__ret_text_N`)?  The pass that staged it
+// releases it, never the scope-exit sweep (@FR-O-Override).
 fn is_staged_text_temp(f: ir::Function, v: integer) -> boolean {
   if !scope_fn::is_skip_free(f, v) || !scope_fn::is_text(scope_fn::tp(f, v)) {
     return false;
@@ -553,7 +557,7 @@ fn is_staged_text_temp(f: ir::Function, v: integer) -> boolean {
   n.starts_with("__ncc_") || n.starts_with("__ret_")
 }
 
-// port: convert.rs fn ncc_text_frees
+// The `OpFreeText` releases a node's consumed `__ncc_` text temps need, ready to splice in.
 fn ncc_text_frees(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> vector<ir::Node> {
   vs: vector<integer> = [];
   arms: vector<boolean> = [];
@@ -561,7 +565,7 @@ fn ncc_text_frees(s: scope_scan::Scopes, n: ir::Node, f: ir::Function) -> vector
   [for v in vs { ir::NdCall { def_nr: s.ops.free_text, args: [ir::NdVar { n: v }] } }]
 }
 
-// port: convert.rs fn ncc_text_preinits — `__ncc_N = ""` before a statement for each `??` temp
+// `__ncc_N = ""` before a statement for each `??` temp
 // it assigns only inside one arm, so the free after it finds a text on every path (loft#1773).
 fn ncc_text_preinits(n: ir::Node, f: ir::Function) -> vector<ir::Node> {
   vs: vector<integer> = [];
@@ -576,7 +580,8 @@ fn ncc_text_preinits(n: ir::Node, f: ir::Function) -> vector<ir::Node> {
   out
 }
 
-// port: convert.rs fn collect_consumed_ncc_text
+// Collects the text `__ncc_N` temps whose `??` block sits inside `n` as a sub-expression, the temps
+// the statement consumes in place, each with whether it sits under an `if` arm.
 fn collect_consumed_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, vs: vector<integer>, arms: vector<boolean>) {
   match n {
     NdSpan { inner } => collect_consumed_ncc_text(inner, f, under_arm, vs, arms),
@@ -610,7 +615,7 @@ fn collect_consumed_ncc_text(n: ir::Node, f: ir::Function, under_arm: boolean, v
   }
 }
 
-// port: convert.rs fn free_arm_texts — each `parallel` arm frees, on its worker, the texts it
+// Each `parallel` arm frees, on its worker, the texts it
 // wrote (loft#1357): every text it sets is its own, as an arm may not write an enclosing one
 // (`@FR-C-Arms`).
 fn free_arm_texts(s: scope_scan::Scopes, arms: vector<ir::Node>, f: ir::Function) -> vector<ir::Node> {
@@ -672,7 +677,7 @@ fn arm_work(n: ir::Node, f: ir::Function, work: vector<integer>) {
   }
 }
 
-// port: convert.rs fn Scopes::tuple_moved_flag — the per-path flag of tuple member `key`
+// The per-path flag of tuple member `key`
 // (`t * 65536 + i`), minted on first use.
 fn tuple_moved_flag(s: scope_scan::Scopes, f: ir::Function, member: integer) -> integer {
   fl = scope_scan::tmap_get(s.tuple_moved, 0, member);
@@ -752,7 +757,7 @@ fn stash_walk(n: ir::Node, f: ir::Function, out: vector<integer>) {
   }
 }
 
-// port: convert.rs, the tuple half of the hand-offs a statement arms after it is scanned: a
+// The tuple half of the hand-offs a statement arms after it is scanned: a
 // call-minted member's release moves only where the copy is certain to run; a whole-tuple move
 // of a tuple bound outside this block takes a per-path flag (loft#1645, the members answered);
 // a sole owner's moved member loses its pairing.  `@FR-H-Move` moves a tuple the function owns
@@ -835,7 +840,7 @@ fn tuple_member_moves(s: scope_scan::Scopes, b: ir::Bundle, v: ir::Node, f: ir::
   arm_moved
 }
 
-// port: convert.rs fn call_minted_member_handoff — the call buffer `buf` (the member's claim in
+// The call buffer `buf` (the member's claim in
 // `tuple_call_mint`, -1 or -2 for none) whose release a whole-value copy of a call-minted tuple
 // member into `dest` hands over (`@FR-H-Move`); -1 for none.
 fn call_minted_member_handoff(s: scope_scan::Scopes, b: ir::Bundle, buf: integer, dest: ir::Node, f: ir::Function) -> integer {
@@ -852,7 +857,7 @@ fn call_minted_member_handoff(s: scope_scan::Scopes, b: ir::Bundle, buf: integer
   if scope_join_rewrite::copy_hands_off(b, dest, f) { buf } else { -1 }
 }
 
-// port: convert.rs fn remints_literal_backing — `OpDatabase(__vdb_N, …)`, the re-mint of a vector
+// `OpDatabase(__vdb_N, …)`, the re-mint of a vector
 // literal's backing that the literal's following statements refill.
 fn remints_literal_backing(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(stmt) {

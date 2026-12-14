@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/bound_append.rs` transcribed (scope-pass-port.md step 4): `@FR-R-BoundAppend`,
+// @PLN91 — `@FR-R-BoundAppend`,
 // a call result bound to a local and later appended whole is appended where it is made —
 //
 //   k = f(args);  S;  dst += k   →   b0 = len(dst);  dst += f(args);  kl = len(dst) - b0;  S'
@@ -22,7 +22,7 @@ fn is_len(b: ir::Bundle, d: integer) -> boolean {
   nm == "t_6vector_len" || nm == "OpLengthVector"
 }
 
-// port: bound_append.rs fn only_lengths — every mention of a watched variable is a length's
+// Every mention of a watched variable is a length's
 // operand; no `Set` of one, and nothing that leaves the block.
 fn only_lengths(b: ir::Bundle, v: ir::Node, watched: vector<integer>) -> boolean {
   u = scope_fn::unspan(v);
@@ -48,7 +48,7 @@ fn only_lengths(b: ir::Bundle, v: ir::Node, watched: vector<integer>) -> boolean
   true
 }
 
-// port: bound_append.rs fn serve_lengths — `len(k)` read as `kl`, `len(dst)` as `b0`.
+// `len(k)` read as `kl`, `len(dst)` as `b0`.
 fn serve_lengths(b: ir::Bundle, v: ir::Node, k: integer, dst: integer, kl: integer, b0: integer) -> ir::Node {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => if is_len(b, def_nr) && len(args) > 0 {
@@ -73,7 +73,7 @@ fn serve_lengths(b: ir::Bundle, v: ir::Node, k: integer, dst: integer, kl: integ
   ir_pass_tree::with_children(v, [for c in kids { serve_lengths(b, c, k, dst, kl, b0) }])
 }
 
-// port: bound_append.rs fn mentions — the `Var(x)` and `Set(x, _)` nodes in `v`.
+// The `Var(x)` and `Set(x, _)` nodes in `v`.
 fn mentions(v: ir::Node, x: integer) -> integer {
   k = match v {
     NdVar { n } => if n == x { 1 } else { 0 },
@@ -86,7 +86,7 @@ fn mentions(v: ir::Node, x: integer) -> integer {
   k
 }
 
-// port: bound_append.rs fn views — the variables whose dependencies reach `root`, and `root`.
+// The variables whose dependencies reach `root`, and `root`.
 fn views(f: ir::Function, root: integer) -> vector<integer> {
   set = [root];
   before = 0;
@@ -113,7 +113,7 @@ fn call_of(v: ir::Node) -> ir::Node {
   if (u is NdCall) { u } else { ir::NdNull }
 }
 
-// port: bound_append.rs fn rewrite_block — one rewrite in `ops`, if one is admitted; `snap` is
+// One rewrite in `ops`, if one is admitted; `snap` is
 // the function's body before the pass (`whole`).
 fn rewrite_block(b: ir::Bundle, ops: vector<ir::Node>, d_nr: integer, snap: ir::Node) -> boolean {
   f = &b.data.definitions[d_nr].variables;
@@ -216,7 +216,7 @@ fn rewrite_block(b: ir::Bundle, ops: vector<ir::Node>, d_nr: integer, snap: ir::
   false
 }
 
-// port: bound_append.rs fn rewrite_in — every block of `v`, innermost blocks included.
+// Every block of `v`, innermost blocks included.
 fn rewrite_in(b: ir::Bundle, v: ir::Node, d_nr: integer, snap: ir::Node) -> ir::Node {
   match v {
     NdBlock { block } => { return rewrite_ops(b, v, block[0].operators, d_nr, snap); },
@@ -253,7 +253,7 @@ fn appends_a_local(b: ir::Bundle, append: integer, n: ir::Node) -> boolean {
   false
 }
 
-// port: bound_append.rs fn rewrite_program — every function this load lays out (`d#index >= from`).
+// Every function this load lays out (`d#index >= from`).
 // The append it leaves is `@FR-R-AppendTwin`'s shape on `--native`: the callee's twin builds its
 // result after the destination's elements, so neither the key's buffer nor its copy is needed.
 pub fn rewrite_program(b: ir::Bundle, from: integer) {

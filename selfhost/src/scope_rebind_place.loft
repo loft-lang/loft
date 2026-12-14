@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `src/rebind_place.rs` transcribed: `@FR-R-Rebind`, `x = f(x, …)` hands the callee x's OWN
+// `@FR-R-Rebind`: `x = f(x, …)` hands the callee x's OWN
 // record as its return buffer so the hidden buffer argument (`__ref_N`) becomes `x`.  Run by
 // `check` on the settled body after `literal_append`.  Admission reads the callee's settled
 // body when the callee has already been laid out, so a callee that was refused refuses the call
@@ -32,7 +32,7 @@ struct Facts {
   why: text = ""
 }
 
-// port: rebind_place.rs fn rewrite — every admitted rebind of `d_nr` (its settled body `code`
+// Every admitted rebind of `d_nr` (its settled body `code`
 // and table `f`, which `check` has put in place).
 pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, refused_nrs: vector<integer>) -> Rebound {
   if env_variable("LOFT_NO_REBIND_PLACE") != null || b.data.definitions[d_nr]!.def_type != 1 {
@@ -56,7 +56,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, re
   Rebound { code: out, why: fx.why }
 }
 
-// port: rebind_place.rs fn has_candidate — an `x = f(…, x, …)` with `f` a loft-bodied function.
+// An `x = f(…, x, …)` with `f` a loft-bodied function.
 pub fn has_candidate(b: ir::Bundle, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
   match u {
@@ -80,7 +80,7 @@ pub fn has_candidate(b: ir::Bundle, n: ir::Node) -> boolean {
   false
 }
 
-// port: rebind_place.rs fn number — the body in pre-order, every variable read and every loop's
+// The body in pre-order, every variable read and every loop's
 // span.
 fn number(v: ir::Node, pos: vector<integer>, fx: Facts) {
   here = pos[0]!;
@@ -123,7 +123,7 @@ fn read_across(fx: Facts, site: integer, views: vector<integer>) -> boolean {
   false
 }
 
-// port: rebind_place.rs fn projected_locals — the locals one of whose bindings is a projection.
+// The locals one of whose bindings is a projection.
 fn projected_locals(b: ir::Bundle, code: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   projected_walk(b, code, out);
@@ -154,7 +154,7 @@ fn projected_walk(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: rebind_place.rs fn visit
+// `v` with every admitted rebind rewritten.
 fn visit(b: ir::Bundle, v: ir::Node, fx: Facts, pos: vector<integer>) -> ir::Node {
   here = pos[0]!;
   pos[0] = here + 1;
@@ -194,7 +194,7 @@ fn has_body(d: ir::Definition) -> boolean {
   len(d.code) > 0 && !(d.code[0]! is NdNull)
 }
 
-// port: rebind_place.rs fn admit — the caller's half; the hidden buffer's argument index, -1
+// The caller's half; the hidden buffer's argument index, -1
 // for a decline.
 fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: integer, args: vector<ir::Node>) -> integer {
   buf_idx = admit_callee(b, fx, callee_nr, args);
@@ -301,7 +301,7 @@ fn has_evidence(b: ir::Bundle, defs: own::Defs, v: integer) -> boolean {
   scope_fn::has(defs.db_vars, v)
 }
 
-// port: rebind_place.rs fn admit_callee — the buffer's argument index, -1 for a decline.
+// The buffer's argument index, -1 for a decline.
 fn admit_callee(b: ir::Bundle, fx: Facts, callee_nr: integer, args: vector<ir::Node>) -> integer {
   if callee_nr == fx.d_nr || callee_nr >= len(b.data.definitions) {
     return -1;
@@ -350,7 +350,7 @@ struct Cx {
   get_field: integer
 }
 
-// port: rebind_place.rs fn callee_safe — every exit answers parameter `k` or a literal built into
+// Every exit answers parameter `k` or a literal built into
 // `__retbuf` that is safe when the two are one record.
 fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean {
   callee = b.data.definitions[fnr]!;

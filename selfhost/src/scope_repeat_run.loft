@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/repeat_run.rs` transcribed: `@FR-R-RepeatRun`, four or more consecutive pushes
+// @PLN91 — `@FR-R-RepeatRun`, four or more consecutive pushes
 // of one scalar literal into one target are one push of the template behind
 // `OpPreAllocVector` and one `OpAppendCopy`.  A local target's vector type is the schema's
 // `vector<elem>`, which Rust's `Stores::vector` mints when absent: such a target refuses by name
@@ -48,7 +48,7 @@ struct Push {
   lit: ir::Node
 }
 
-// port: repeat_run.rs fn push_of — a push of a literal into a target the rule can evaluate once.
+// A push of a literal into a target the rule can evaluate once.
 fn push_of(v: ir::Node, o: Ops) -> Push? {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => {
@@ -68,7 +68,7 @@ fn push_of(v: ir::Node, o: Ops) -> Push? {
   }
 }
 
-// port: repeat_run.rs fn pure_target — a local, or a field path over one with literal operands.
+// A local, or a field path over one with literal operands.
 fn pure_target(v: ir::Node, o: Ops) -> boolean {
   match scope_fn::unspan(v) {
     NdVar => true,
@@ -77,7 +77,7 @@ fn pure_target(v: ir::Node, o: Ops) -> boolean {
   }
 }
 
-// port: repeat_run.rs fn same_literal — compared by its bits.
+// Are `a` and `b` the same literal, compared by its bits?
 fn same_literal(a: ir::Node, b: ir::Node) -> boolean {
   match a {
     NdInt { n: x } => match b { NdInt { n: y } => x == y, _ => false },
@@ -102,7 +102,8 @@ struct Run {
   count: integer
 }
 
-// port: repeat_run.rs fn runs
+// The runs of a statement list: four or more pushes of one literal into one target, each as its
+// first index, last index and count.
 fn runs(ops: vector<ir::Node>, o: Ops) -> vector<Run> {
   out: vector<Run> = [];
   cur: Run? = null;
@@ -150,7 +151,7 @@ fn vector_type(b: ir::Bundle, f: ir::Function, target: ir::Node, o: Ops) -> inte
   }
 }
 
-// port: database/types.rs fn vector, as a lookup: the schema type `vector<content>`, -2 when
+// The schema type `vector<content>`, looked up as `Stores::vector` would mint it; -2 when
 // the schema does not hold it (Rust mints it).
 fn schema_vector(b: ir::Bundle, content: integer) -> integer {
   t = b.types[content];
@@ -173,7 +174,7 @@ fn schema_vector(b: ir::Bundle, content: integer) -> integer {
   found
 }
 
-// port: repeat_run.rs fn rewrite — every admitted run of a settled body.
+// Every admitted run of a settled body.
 pub fn rewrite(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if disabled() {
     return code;
@@ -238,7 +239,7 @@ fn lists(n: ir::Node) -> vector<ir::Node>? {
   }
 }
 
-// port: repeat_run.rs fn visit — each list rebuilt with its admitted runs replaced.
+// Each list rebuilt with its admitted runs replaced.
 fn visit(b: ir::Bundle, f: ir::Function, v: ir::Node, o: Ops) -> ir::Node {
   m = v;
   if !(v is NdSpan) {

@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/witness.rs` transcribed (doc/claude/plans/91-self-host/scope-pass-port.md
-// step 2): the runtime witnesses a record local's release may need, and the pre-scan analyses
-// that mint them.  `nullable_view_locals` and `owner_witness_locals` (loft#1336, step 14) are
+// @PLN91 — the runtime witnesses a record local's release may need, and the pre-scan analyses
+// that mint them.  `nullable_view_locals` and `owner_witness_locals` (loft#1336) are
 // carried, with the witness's releases (`release_witness`, `witness_points_at`);
 // `nullable_locals_that_displace` answers none while `τ?` has a return buffer
 // (`LOFT_NO_NULLABLE_RETBUF` unset).
@@ -21,7 +20,9 @@ use scope_phase;
 use scope_capture_builds;
 use scope_closure_keep;
 
-// port: witness.rs fn displaces_owned_through_fresh_callee
+// Does `value` call a callee that adopts a fresh store, with the target (`v` or `ov`) as its
+// return-buffer argument and read by no other argument?  Then the callee fills the store the target
+// already owns and nothing is displaced.
 pub fn displaces_owned_through_fresh_callee(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -> boolean {
   u = scope_fn::unspan(value);
   fn_nr = -1;
@@ -60,7 +61,8 @@ fn names_v(x: ir::Node, v: integer, ov: integer) -> boolean {
   }
 }
 
-// port: witness.rs fn mints_a_store_the_target_does_not_hold
+// Does this call hand back a store the target does not already hold: a callee with no return
+// buffer, or one handed someone else's?
 pub fn mints_a_store_the_target_does_not_hold(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -> boolean {
   fn_nr = -1;
   args: vector<ir::Node> = [];
@@ -90,7 +92,7 @@ pub fn mints_a_store_the_target_does_not_hold(b: ir::Bundle, value: ir::Node, v:
   true
 }
 
-// port: use_analysis.rs fn through_null_arm — a tagged slot read seen through its tag.
+// A tagged slot read seen through its tag.
 pub fn through_null_arm(b: ir::Bundle, n: ir::Node) -> ir::Node {
   u = scope_fn::unspan(n);
   match u {
@@ -119,7 +121,7 @@ fn nullable_record(t: ir::TypeT) -> boolean {
   t is TyOptional && scope_fn::is_record(t)
 }
 
-// port: witness.rs fn nullable_view_locals — the nullable record locals a projection binds,
+// The nullable record locals a projection binds,
 // marked never-free by the phase.  A direct projection aliases its base (`@FR-B-View-Depth`);
 // a call returning a borrow is copied into the local (`@FR-F-Ret`) and is no view here.  A
 // local with an empty dep list owns whatever bound it: keyed lookups reach this classifier
@@ -172,7 +174,7 @@ fn witness_candidate(f: ir::Function, t: integer) -> boolean {
     && own::heap_def_nr(scope_fn::tp(f, t)) != null
 }
 
-// port: witness.rs fn owner_witness_locals — the locals whose assignments MIX ownership (one
+// The locals whose assignments MIX ownership (one
 // mints a store of its own, another views), sorted.  The materialised views it excludes are
 // empty: the phase refuses a function with one.  A captured local takes part where its record
 // has an OWNER slot (loft#2131); one with an owner slot assigned more than once (loft#2132) and
@@ -283,7 +285,7 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   scope_handles::sorted(out_w)
 }
 
-// port: witness.rs fn coalesce_subject_temp — the `__ncc_N` subject temp a `??` block hands over
+// The `__ncc_N` subject temp a `??` block hands over
 // on its present arm, or -1.
 pub fn coalesce_subject_temp(value: ir::Node, f: ir::Function) -> integer {
   ops: vector<ir::Node> = match scope_fn::unspan(value) {
@@ -314,7 +316,8 @@ pub fn coalesce_subject_temp(value: ir::Node, f: ir::Function) -> integer {
   -1
 }
 
-// port: witness.rs fn loop_coalesce_locals (loft#2699)
+// The locals bound before a loop and rebound inside it from a `??` that reads them, whose
+// subject temp hands its store to the local's witness (loft#2699).
 fn loop_coalesce_locals(code: ir::Node, f: ir::Function) -> vector<integer> {
   first: vector<integer> = [];
   out: vector<integer> = [];
@@ -381,7 +384,7 @@ fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, m
   }
 }
 
-// port: witness.rs fn witnessed_mix_locals — `@FR-O-Witness`: the locals one bind hands a store
+// `@FR-O-Witness`: the locals one bind hands a store
 // of their own while another hands a view of other storage, read on the parser's body (no
 // materialised views yet, so the wider answer, which can only decline a move).  The walk is
 // `owner_witness_locals`' own (`ow_walk`, Rust's `bind_kinds`).
@@ -418,7 +421,7 @@ fn branch_bound_locals(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: witness.rs fn view_bind_bases — the locals a VIEW bound into `v` is held by, for
+// The locals a VIEW bound into `v` is held by, for
 // `@FR-O-Witness`: a witnessed local's view binds keep what they view alive.  A projection's
 // named root (`v = b.f`, `v = b[i]`; a parameter and a compiler temp are none), and through a
 // value block (`v = match f() { V { c } => c, … }`, `v = if k { b.f } else { … }`) each tail's
@@ -478,7 +481,7 @@ fn view_local(b: ir::Bundle, f: ir::Function, v: integer, x: integer) -> boolean
   viewing && !held_by_compiler_temp(b, ir::NdVar { n: x }, f)
 }
 
-// port: witness.rs fn value_tails — the expressions a value can deliver: through a block's (or
+// The expressions a value can deliver: through a block's (or
 // insert's) last operator and both arms of a branch.
 fn value_tails(n: ir::Node, out: vector<ir::Node>) {
   u = scope_fn::unspan(n);
@@ -518,7 +521,7 @@ fn projection_root(n: ir::Node, projections: vector<integer>) -> integer {
   -1
 }
 
-// port: witness.rs fn release_witness — release the store owner witness `w` names, its hook
+// Release the store owner witness `w` names, its hook
 // first (`@FR-H-Drop`: the frame minted it, so the type's cascade runs before the free), and
 // reset the witness to the sentinel, as ONE unit.
 pub fn release_witness(s: scope_scan::Scopes, w: integer, hook: ir::Node?) -> ir::Node {
@@ -531,7 +534,7 @@ pub fn release_witness(s: scope_scan::Scopes, w: integer, hook: ir::Node?) -> ir
   ir::NdInsert { items: ops }
 }
 
-// port: witness.rs fn witness_points_at — `w` ALIASES the store `v` holds (`OpRefAlias`).
+// `w` ALIASES the store `v` holds (`OpRefAlias`).
 pub fn witness_points_at(s: scope_scan::Scopes, w: integer, v: integer) -> ir::Node {
   scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] })
 }
@@ -541,7 +544,7 @@ pub SET_MINT_READING = 2;
 pub SET_OTHER = 3;
 pub SET_MINT_UNLESS = 4;
 
-// port: witness.rs fn witness_set_kind — the kind of `WitnessSet`; `MintUnless`'s temps are
+// The kind of `WitnessSet`; `MintUnless`'s temps are
 // written to `temps`.  A call to a place-returning function, by name or through a function
 // value, hands back a place in its argument and mints nothing (`@FR-B-RefType-Return`).
 pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integer, ov: integer, f: ir::Function, temps: vector<integer>) -> integer {
@@ -615,7 +618,7 @@ pub fn witness_set_kind(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v
   if reads { SET_MINT_READING } else { SET_MINT }
 }
 
-// port: witness.rs fn ncr_tail_holds_own_store — the `!` discharge block's tail is its `_ncr_N`,
+// The `!` discharge block's tail is its `_ncr_N`,
 // and that temp's own bind in the block leaves it a store of its own on every run
 // (`bind_lowering::first_arm(…).holds_own_store()`): 1 yes, 0 no, -1 undecided.  `first_arm`
 // is transcribed as far as it decides here: a text or plain temp holds none; a record bound from
@@ -702,7 +705,7 @@ fn call_mints(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean 
   owned(s, b, value)
 }
 
-// port: witness.rs fn is_view_of_storage — does this bind hand the local a view of storage
+// Does this bind hand the local a view of storage
 // another binding owns?  A construction into its own work-ref is none (`@FR-O-Owner`: the
 // local is its one owner), and a tagged slot read answers as its present arm
 // (`@FR-L-Null-Which`).
@@ -734,7 +737,7 @@ fn is_view_of_storage(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, f: 
   }
 }
 
-// port: witness.rs fn held_by_compiler_temp — every store the value can deliver is a compiler
+// Every store the value can deliver is a compiler
 // temp's, released at that temp's own scope exit, so binding it is a view the local never owns
 // (`@FR-O-Witness`).
 pub fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boolean {
@@ -775,7 +778,7 @@ pub fn held_by_compiler_temp(b: ir::Bundle, value: ir::Node, f: ir::Function) ->
   }
 }
 
-// port: witness.rs fn held_after_arm_lift — every store a choice delivers is a compiler temp's
+// Every store a choice delivers is a compiler temp's
 // once the arm lift has copied its whole-local arms into temps of their own.
 fn held_after_arm_lift(b: ir::Bundle, value: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
   match scope_fn::unspan(value) {
@@ -795,7 +798,7 @@ fn held_after_arm_lift(b: ir::Bundle, value: ir::Node, v: integer, ov: integer, 
   }
 }
 
-// port: witness.rs fn lifted_whole_local — an arm whose tail is a whole named record local
+// An arm whose tail is a whole named record local
 // other than `v`, which the arm lift copies into a temp of its own.
 fn lifted_whole_local(arm: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
   tail = scope_fn::unspan(arm);
@@ -837,7 +840,7 @@ fn choice_tail(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
   null
 }
 
-// port: witness.rs fn choice_delivering_temps — `None` as false; the temps go to `out`.
+// Is `value` a choice whose arms deliver through compiler temps?  The temps go to `out`.
 fn choice_delivering_temps(b: ir::Bundle, value: ir::Node, f: ir::Function, out: vector<integer>) -> boolean {
   choice = false;
   at = scope_fn::unspan(value);

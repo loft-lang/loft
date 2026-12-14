@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/slice_into.rs` transcribed: `@FR-R-SliceInto`, a scalar slice used as a value
+// @PLN91 — `@FR-R-SliceInto`, a scalar slice used as a value
 // and appended to a place — `OpAppendVector(P, <slice block>, tp)` — is the slice's bound
 // statements and one `OpSliceVector(P, src, lo, hi, row)`.  The slice block's test is
 // `scope_slice_text`'s.  Run by `check` on the settled body, after `slice_text`, as Rust's is.
@@ -21,7 +21,7 @@ struct Ops {
   block: scope_slice_text::BlockOps
 }
 
-// port: slice_into.rs fn rewrite — every admitted append of a slice value of `d`.
+// Every admitted append of a slice value of `d`.
 // Both backends run the rewritten IR (`@FR-R-Phase`).
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
   if (env_variable("LOFT_NO_SLICE_INTO") ?? "0") != "0" || !binds::is_loft_defined(d) {
@@ -85,7 +85,7 @@ fn map_sites(n: ir::Node, f: ir::Function, o: Ops, tmps: vector<integer>) -> ir:
   ir_pass_tree::with_children(m, [for c in kids { map_sites(c, f, o, tmps) }])
 }
 
-// port: slice_into.rs fn host — `OpAppendVector(place, <block>, tp)`: the slice block.
+// `OpAppendVector(place, <block>, tp)`: the slice block.
 fn host_block(n: ir::Node, o: Ops) -> ir::Block? {
   match n {
     NdCall { def_nr, args } => if def_nr == o.append && len(args) == 3 { scope_slice_text::slice_block(args[1]!) } else { null },
@@ -93,7 +93,7 @@ fn host_block(n: ir::Node, o: Ops) -> ir::Block? {
   }
 }
 
-// port: slice_into.rs fn fits — "" when the place reads only variables and constant field
+// Does the append fit the rewrite?  "" when the place reads only variables and constant field
 // offsets no bound statement assigns, and the append's element type is the slice's.
 fn fits(place: ir::Node, prelude: vector<ir::Node>, tp: ir::Node, row: ir::Node, get_field: integer) -> text {
   a = ir_pass_tree::int_of(tp);
@@ -126,7 +126,8 @@ fn assigns(n: ir::Node, read: vector<integer>) -> boolean {
   false
 }
 
-// port: slice_into.rs fn plain_place
+// Is `v` a variable, or `OpGetField` of a plain place at constant operands?  `read` collects the
+// variables.
 fn plain_place(v: ir::Node, get_field: integer, read: vector<integer>) -> boolean {
   match scope_fn::unspan(v) {
     NdVar { n: x } => {
