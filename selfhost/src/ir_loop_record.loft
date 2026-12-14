@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks.
 // @PLN91 — `src/opt/loop_record.rs` transcribed (`@FR-R-LoopRecord`): a plain no-heap record
 // local declared and minted by a literal inside a loop keeps its store and its record across the
 // passes.  The records are `ir_loop_records::loop_records`'; this writes the answer into the IR:
@@ -262,7 +263,7 @@ fn kept_statements(bl: ir::Block, recs: vector<Rec>, ops: Ops) -> vector<ir::Nod
 // port: loop_record.rs fn free_before_returns — every `return` inside a loop that keeps records
 // `mine` frees them first, unless its own block already frees one ahead of it; a `return` that
 // is no statement of a block becomes a block of the frees and the return, its spans inside it
-// (loft#2681).
+// (loft#2681).  The record outlives its pass, so this is how `@FR-H-FreeAll` holds on that path.
 fn free_before_returns(v: ir::Node, mine: vector<integer>, ops: Ops) -> ir::Node {
   match scope_fn::unspan(v) {
     NdBlock { block } => {
@@ -665,7 +666,9 @@ fn lit_check(b: ir::Bundle, l: Lit, n: ir::Node, in_loop: boolean, ops: Ops) {
   lit_children(b, l, u, in_loop, ops);
 }
 
-// port: Lit::call.
+// port: Lit::call — a mention of a temporary as a call's operand.  Its literal's value may go
+// only where no handle outlives the pass: a loft callee's parameter its return does not borrow
+// (`@FR-O-Borrow`); a native callee, or one whose return depends on it, declines.
 fn lit_call(b: ir::Bundle, l: Lit, op: integer, a: vector<ir::Node>, in_loop: boolean, ops: Ops) {
   x = var_of(a, 0);
   r = root(l, x);
