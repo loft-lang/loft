@@ -20,7 +20,9 @@ use scope_construct_elide;
 
 // ── elide_borrows ──
 
-// port: move_elide.rs fn elide_borrows, for one function.
+// port: move_elide.rs fn elide_borrows, for one function — each borrow-verdict vector copy
+// `v = copy(s.f)` becomes the view `v = s.f`, bound once where the copy was; `v`'s deps name the
+// source's base (`@FR-O-Borrow`), so the free pass leaves it alone.
 pub fn elide_borrows(b: ir::Bundle, o: scope_use_analysis::Ops, d_nr: integer) {
   d = b.data.definitions[d_nr]!;
   if d.def_type != 1 || len(d.code) == 0 {
@@ -269,7 +271,9 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
     moved_src: vector<integer> = [];
     moved_into: vector<integer> = [];
     code = scope_construct_elide::construct_move_rewrite(code, con_sources, co, mo, bad, escaping, skip, moved_src, moved_into);
-    // A retargeted source is erased: re-point what viewed it at the container.
+    // A retargeted source is erased: re-point what viewed it at the container, since a dep is
+    // the fact every store-lifetime decision reads (`@FR-O-Deps`); a stale one names a local that
+    // is not there, which @PLN120 A's store-span check reports.
     for i in 0..len(moved_src) {
       src = moved_src[i];
       cvar = moved_into[i];
@@ -389,7 +393,9 @@ fn touches_var(n: ir::Node, v: integer) -> boolean {
 }
 
 // port: move_elide.rs fn collect_move_disturbed — the sources whose retarget would move the
-// destination's write across a statement that touches it.
+// destination's write across a statement that touches it: the place is the one the assignment
+// names when it runs, not the one at the source's build (`@FR-E-Left`), so every variable the
+// destination reads (its container, each index) is asked.
 pub fn collect_move_disturbed(n: ir::Node, mo: MoveOps, copy_op: integer, src_arg: integer, dest: Dest, out: vector<integer>) {
   match scope_fn::unspan(n) {
     NdBlock { block } => disturbed_scan(block[0]!.operators, mo, copy_op, src_arg, dest, out),

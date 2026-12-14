@@ -458,7 +458,12 @@ fn fn_value_target(cx: Ctx, fv: integer) -> integer {
 
 // port: reshape_refusals.rs fn def_reshape_hazards, producer (2): a call handed a container and a
 // reference into it.  `via` is the function value a `CallRef` calls through, -1 for a direct call;
-// `callee` is -1 where that value's definition is not known.
+// `callee` is -1 where that value's definition is not known.  The callee's half is the
+// disturbance summary `cx.dmap` (@PLN164 C3): every place it grows or removes from through a
+// parameter.  A nullable record parameter aliases its element as the dense one does
+// (`heap_def_nr` peels `τ?`, `@FR-N-Shape`), and an argument naming exactly the record a whole
+// write lands in — a slot link's record handed beside the link (@C185) — reads the new value and
+// is spared.
 #long "inherited"
 fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, via: integer, out: vector<ReshapeRefusal>) {
   b = cx.b;
@@ -772,7 +777,10 @@ fn no_collection(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean 
 // port: reshape_refusals.rs fn def_reshape_hazards, part (1): a `&` link this frame holds, or a
 // plain view of a member that owns a droppable (`@FR-H-View-Drop`), still used where its container
 // is disturbed (`@FR-B-Ref-Reshape`).  The walk is `scope_view_walk::view_ends`; the copy rule's
-// second walk (the copy events of a droppable plain bind) is not ported.
+// second walk (the copy events of a droppable plain bind) is not ported.  A plain view of a
+// droppable is refused because the copy it would be given is a second structure holding one
+// resource (`@FR-H-Lease`), so its cure is to read the value where it lives — never the `&`
+// cure's "bind without `&` to work on a copy", the copy `@FR-H-Copy-Refuse` rejects.
 #long "inherited"
 fn view_refusals(cx: Ctx, line: integer, out: vector<ReshapeRefusal>) {
   b = cx.b;
@@ -880,7 +888,8 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<ReshapeRefusal>) {
 }
 
 // The call-site refusals of `@FR-B-Ref-Reshape` for every definition from `std_end` on, sorted
-// by line and message, duplicates dropped.
+// by line and message, duplicates dropped.  A reshape under a live `&` is refused, never copied
+// behind the author's back (@C79).
 pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> {
   out: vector<ReshapeRefusal> = [];
   if !enabled() {

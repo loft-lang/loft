@@ -5,10 +5,11 @@
 // @PLN91 — `src/scopes/closure_keep.rs` transcribed (scope-pass-port.md step 16):
 // `closure_keep_set` (`@FR-L-CapKeep`: which frames decide their closure records' releases per
 // run) and `pass_confined_records`, the closure record types confined to one pass of a loop
-// (loft#1610, `@FR-L-CapOwn`), which `capture_build_backings` records.  The `Scopes` methods a
-// GATED keep set drives (`closure_keep_live`, `_links`, `_unless_shared`, `_detach`,
-// `_pass_end`, `_stand_down`, `_backing`, `_rebind`, `fnref_call_rebind`) are not transcribed:
-// the phase refuses a gated frame by name.  Part of the scope and lifetime tracker (`@I60`).
+// (loft#1610, `@FR-L-CapOwn`), which `capture_build_backings` records; and the statements a
+// GATED keep set adds at a build, a rebind, a pass's end and a scope's end, each releasing a
+// record by store identity only where no other name of the frame holds it — a run-time lifetime
+// mechanism, registered in `RUNTIME_LIFETIME.md` (M2, M5).  Part of the scope and
+// lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -373,7 +374,10 @@ fn is_loft_fn(w: CWalk, d: integer) -> boolean {
   d >= 0 && (w.loft_fns[d] ?? false)
 }
 
-// port: closure_keep.rs fn ConfinementWalk::walk — `lp` -1 outside every loop.
+// port: closure_keep.rs fn ConfinementWalk::walk — `lp` -1 outside every loop.  A build that
+// captures fn-ref `f` shares `f`'s record with the record built (`@FR-L-CapHeap`), recorded in
+// `held_f`/`held_r`, so `f` escapes only where that record does; `g = callee(…, f, …)` in a loop
+// is a flow into `g`, judged in `confined`, not a value read of `f` (loft#2514).
 #long "inherited"
 fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
   u = scope_fn::unspan(node);
@@ -556,7 +560,10 @@ fn confined(b: ir::Bundle, w: CWalk, f: ir::Function) -> vector<integer> {
   out
 }
 
-// port: closure_keep.rs fn ConfinementWalk::capture_set_in
+// port: closure_keep.rs fn ConfinementWalk::capture_set_in — does loop `lp` rebind a capture of
+// record type `record` that holds a store and lives across the passes?  A scalar captured by
+// value (`@FR-L-CapScalar`) holds none, and a local only the loop body binds dies with the pass
+// (loft#2524): neither unconfines the record.
 fn capture_set_in(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, lp: integer) -> boolean {
   old = env_variable("LOFT_LOOP_LOCAL_CAPTURE_UNCONFINES") != null;
   for at in b.data.definitions[record]!.attributes {
@@ -642,7 +649,9 @@ fn escapes_in(b: ir::Bundle, w: CWalk, node: ir::Node, p: integer, asked: vector
   false
 }
 
-// port: closure_keep.rs fn returns_or_calls
+// port: closure_keep.rs fn returns_or_calls — does `callee` hand its parameter `arg` back or only
+// call it?  A record handed back that way reaches the caller's holder `g` and nothing else, so it
+// is confined where `g` is (loft#2514).
 fn returns_or_calls(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> boolean {
   if callee < 0 || arg < 0 || arg > 65535 {
     return false;
@@ -658,7 +667,9 @@ fn returns_or_calls(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> b
   !escapes_in(b, w, def.code[0]!, arg, asked, true, true)
 }
 
-// port: closure_keep.rs fn only_called_in — `asked` holds `callee * 65536 + arg`.
+// port: closure_keep.rs fn only_called_in — does `callee` only CALL its parameter `arg`, also
+// through a chain of loft functions handing it on (loft#2487's callee one step further)?  A pair
+// already being asked answers yes.  `asked` holds `callee * 65536 + arg`.
 fn only_called_in(b: ir::Bundle, w: CWalk, callee: integer, arg: integer, asked: vector<integer>) -> boolean {
   key = callee * 65536 + arg;
   if scope_fn::has(asked, key) {
@@ -678,8 +689,11 @@ fn only_called_in(b: ir::Bundle, w: CWalk, callee: integer, arg: integer, asked:
   !escapes_in(b, w, def.code[0]!, arg, asked, false, false)
 }
 
-// port: closure_keep.rs struct ClosureKeep — `captures` as three parallel lists (the record,
-// the slot offset node, the captured local); `targets` per record, the holders it is bound to.
+// port: closure_keep.rs struct ClosureKeep — every build of a closure is its own value
+// (`@FR-L-CapScalar`), so where more than one name can reach a record the frame asks, when it
+// would let it go, whether another name still holds that store.  `captures` as three parallel
+// lists (the record, the slot offset node, the captured local); `targets` per record, the
+// holders it is bound to.
 pub struct ClosureKeep {
   pub gated: boolean,
   pub records: vector<integer>,
@@ -746,7 +760,9 @@ struct KeepWalk {
 
 // port: closure_keep.rs fn closure_keep_set — a frame whose closure records' releases are
 // decided per run (`gated`): a record built in a loop, a fn-ref holder shared, one holder bound
-// to two records, or a holder rebound to a plain fn-ref.  Not gated, the set is empty.
+// to two records, or a holder rebound to a plain fn-ref.  Not gated, the set is empty.  A holder
+// bound to two records has a dep list naming only the last, so the one it holds is known only by
+// identity (loft#2272).
 pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> ClosureKeep {
   out = no_closure_keep();
   if env_variable("LOFT_NO_CLOSURE_KEEP") != null {
@@ -1172,7 +1188,11 @@ fn collect_built_here(n: ir::Node, database: integer, out: vector<integer>) {
   }
 }
 
-// port: closure_keep.rs fn closure_keep_pass_end
+// port: closure_keep.rs fn closure_keep_pass_end — at the end of a loop pass, releases what a
+// body fn-ref holds where no other name kept it.  A frame backing (`__vdb_N`) that names a store
+// the record's cascade releases lets go of it first, or the frame frees it again
+// (`@FR-H-FreeTwice`); a capture the record adopted through its OWNER slot goes back to the
+// frame's holder where the local still names that store (loft#2131).
 #long "inherited"
 pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> vector<ir::Node> {
   if !s.closure_keep.gated || len(s.loops) == 0 || !((bl.result[0] ?? ir::TyVoid) is TyVoid) {
@@ -1279,7 +1299,9 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
   out
 }
 
-// port: closure_keep.rs fn closure_keep_stand_down
+// port: closure_keep.rs fn closure_keep_stand_down — at the scope-end release of fn-ref `v`,
+// nulls its closure half where a record or another live name holds the same store; a
+// pass-confined record is such a name too, freed at the frame's end (`@FR-H-FreeTwice`).
 pub fn closure_keep_stand_down(s: scope_scan::Scopes, v: integer, f: ir::Function) -> vector<ir::Node> {
   kl = closure_keep_links(s, f);
   out: vector<ir::Node> = [];

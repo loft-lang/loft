@@ -949,7 +949,12 @@ fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
 
 // The inline producers of `disturbance.rs`: `reshaped_containers` (with `released_children`),
 // the `OpClearVector` rebuild, `overwritten_records`, `cleared_tagged_slots`,
-// `grown_containers`.
+// `grown_containers`.  A keyed removal (`OpHashRemove`) of a keyed variable reads as a reshape
+// of the whole variable for every keyed kind: a `sorted` renumbers (`@FR-Col-RemoveDense`), the
+// record-per-element kinds keep every other element where it was (`@FR-Col-RemoveKeyed`), so for
+// those the reading is wider than the rule.  A fused scalar append (`OpPush<Kind>`, @PLN157 § V-m)
+// grows its container as the other growth ops do, and an out-of-line field handed to a `&`
+// parameter as a slot cell (@PLN219) is released, since the callee may write it null.
 #long "inherited"
 fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
   u = scope_fn::unspan(n);
@@ -2196,13 +2201,19 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
 }
 
 // port: places.rs fn value_view_places_depth — every place the value of a `Set` views (the twin
-// of `ir_elem_pairs`', whose place type is private there).
+// of `ir_elem_pairs`', whose place type is private there).  Read only by the walk that names
+// views to materialise: the copy a branch-valued binding needs is made per arm, which is
+// `@FR-O-Complete`'s per-path fact, not one verdict for the whole `Set`.
 pub fn value_view_places_depth(b: ir::Bundle, value: ir::Node, f: ir::Function) -> vector<VPlace> {
   out: vector<VPlace> = [];
   view_place_in(b, value, f, Env { vars: [], vals: [], steps: [] }, 0, out);
   out
 }
 
+// Both arms of a branch name their places, and two fields of one container stay two places:
+// `@FR-B-Disturb` ends a place, and a disturbance of a third field ends neither.  A place in a
+// compiler-generated container (a vector literal's backing) is a mint here, since nothing in the
+// program can disturb it.
 fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   if depth > 16 || len(out) >= 8 {
     return;

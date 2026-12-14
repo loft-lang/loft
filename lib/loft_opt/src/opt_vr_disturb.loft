@@ -11,7 +11,7 @@
 // composition of a caller's place reads it), the deepest depth a growth reaches, the cause and
 // whether the event is a hand-over to a function value (`ParamDisturbance`'s `at`, `cause` and
 // `opaque`, which the refusal reads); the element index and the span decide nothing either
-// reader asks.
+// reader asks.  Part of the scope and lifetime tracker (@I60).
 
 use ir;
 use loop_shape;
@@ -29,7 +29,9 @@ pub fn add_offset(base: integer, inner: integer) -> integer {
   if base == ANY { inner } else if inner == ANY { base } else { base + inner }
 }
 
-// `same_place`: a view of `(v, f)` and a disturbance of `(w, g)` meet.
+// `same_place`: a view of `(v, f)` and a disturbance of `(w, g)` meet — the disturbance ends that
+// view and only places inside its container (`@FR-B-Disturb`); `ANY` on either side is the whole
+// variable.
 pub fn same_place(av: integer, af: integer, bv: integer, bf: integer) -> boolean {
   av == bv && (af == bf || af == ANY || bf == ANY)
 }
@@ -210,7 +212,9 @@ pub struct DPlace {
 
 // `record_param`: fold `(slot, f)` for `d` into `out` as `ParamDisturbance::merge` does — the
 // shallower depth, the deeper deepest (past `DEEPEST_BOUND` unbounded), a removal over any
-// other cause, an opaque hand-over and a growth sticking; true when anything changed.
+// other cause, an opaque hand-over and a growth sticking; true when anything changed.  A growth
+// moves its own container's elements and nothing a further element read reaches, so the
+// shallowest and deepest depths bound the views it ends (@C189).
 fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean) -> boolean {
   for e in out {
     if e.d == d && e.slot == slot && e.f == f {
@@ -395,6 +399,9 @@ fn add_span(out: vector<integer>, p: Place, cause: integer, span: integer) {
   }
 }
 
+// Only a VISIBLE argument slot's places are kept: the hidden return buffer is the caller's store,
+// and the value it is built into becomes the caller's only at the bind (`@FR-O-Buffer`), so the
+// callee building its result disturbs no view of the caller's.
 fn visible(def: ir::Definition, v: integer) -> boolean {
   x = def.variables.variables[v]!;
   if !x.argument || binds::is_compiler_generated(def.variables, v) {
@@ -570,7 +577,9 @@ fn opens_value_write(b: ir::Bundle, ops: vector<ir::Node>, i: integer) -> boolea
 // port: disturbance.rs fn cleared_tagged_slots, as `disturbed_param_places` reads it
 // (`@FR-H-Removed`, `@FR-B-OutOfLine`): a null written into a tagged `__nullable<τ>` slot whose
 // payload is a record of its own frees that record, so a view of the payload ends — the place
-// `(slot, field + payload offset)`, RELEASED.  A slot that a value write clears first stays.
+// `(slot, field + payload offset)`, RELEASED.  A slot that a value write clears first stays,
+// and so does an inline payload: its bytes are not freed and a view of it reads them
+// (`@FR-L-Null-Tag`, `@FR-L-Null-Which`).
 fn released_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<integer>) {
   u = loop_shape::unspan(n);
   match u {

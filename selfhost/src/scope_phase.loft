@@ -684,7 +684,9 @@ fn has_group_write_for(b: ir::Bundle, n: ir::Node, f: ir::Function, v: integer) 
 }
 
 // port: phase.rs fn arm_projection_temps_in — compiler-generated temps whose block ends in them
-// and whose non-null binds are all projections (`!is_discharge_hoist`).
+// and whose non-null binds are all projections (`!is_discharge_hoist`): the projection wearing a
+// compiler name, so an arm ending in one copies where the projection spelled inline would
+// (`@FR-H-Materialise`).
 fn arm_projection_temps_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   temps: vector<integer> = [];
   arm_proj_walk(b, code, f, temps, true);
@@ -795,7 +797,9 @@ struct SnapStep {
   done: boolean
 }
 
-// port: phase.rs fn view_rebind_locals
+// port: phase.rs fn view_rebind_locals — the record view locals a `&` callee may rebind, bound
+// once by a statement, each snapshotted after its bind.  An argument is left to loft#1287's
+// release, a compiler temp is a slot, and a witnessed local keeps its owner witness.
 fn view_rebind_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   rebound = scope_buffers::amp_rebound_locals(b, s.ops.create_stack, [code]);
   if len(rebound) == 0 {
@@ -903,7 +907,8 @@ fn snapshot_after_bind(n: ir::Node, v: integer, w: integer, put: integer) -> Sna
 }
 
 // port: phase.rs fn null_led_first_binds_in — the locals whose one real bind follows a null of
-// theirs on every pass (a null in an enclosing region, no loop between).
+// theirs on every pass (a null in an enclosing region, no loop between): such a local displaces
+// nothing at that bind, so the record-buffer pool does not count it as reassigned (loft#1643).
 pub fn null_led_first_binds_in(b: ir::Bundle, n: ir::Node) -> vector<integer> {
   w = NullLed { regions: [], next: 0, vars: [], nulls: [], reals: [], led: [], after: [] };
   null_led_node(b, w, n);
@@ -1034,7 +1039,8 @@ fn led_by(nulls: vector<integer>, here: vector<integer>) -> boolean {
 // port: phase.rs fn literal_moves_in — the record locals a scope moves a literal's store into:
 // bound two or more times in their FIRST binding (loft#2688: a bind outside the block of the
 // local's first bind is another binding, `@FR-B-Scope`; `LOFT_NO_MOVE_PER_BINDING=1` counts every
-// bind of the name), every bind an owning one.
+// bind of the name), every bind an owning one, so the local owns its store on every path and a
+// literal built for it moves into it (loft#2594).
 pub fn literal_moves_in(b: ir::Bundle, code: ir::Node, f: ir::Function, null_led_first: vector<integer>) -> vector<integer> {
   any = false;
   for v in 0..scope_fn::count(f) {

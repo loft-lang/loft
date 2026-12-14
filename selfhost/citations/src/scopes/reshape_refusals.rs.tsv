@@ -1,4 +1,5 @@
-uncarried	12
+uncarried	0
 port	lib/loft_opt/src/opt_vr_fnvalue.loft
 port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_view_walk.loft
+registered	@C184	the port keeps the nested `&` arguments refusal in its own file, as `nested_ref_args.rs` does	selfhost/src/scope_nested_refs.loft

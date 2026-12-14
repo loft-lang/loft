@@ -233,7 +233,9 @@ fn monotonic(e: el::El, rhs: ir::Node, counter: integer, up: boolean) -> boolean
   }
 }
 
-// `walk_place` (`named_place_depth`): the place a walked collection names, `OpWalkVec` peeled.
+// `walk_place` (`named_place_depth`): the place a walked collection names, `OpWalkVec` peeled —
+// the holder-tracking wrapper of a walk whose position and removals are tracked
+// (`@FR-I-Position`, `@FR-I-Remove`) names the collection underneath.
 fn place_of(e: el::El, code: ir::Node) -> opt_vr_disturb::Place {
   u = loop_shape::unspan(code);
   for _ in 0..64 {

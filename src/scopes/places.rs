@@ -80,7 +80,7 @@ pub fn same_place(view: (u16, u32), disturbed: (u16, u32)) -> bool {
 /// reached this as an `if` whose arms are a bare `Var` and a fresh mint — two names, neither a
 /// projection, so no container at all.  The binding stayed a live alias of position 1 across a
 /// `remove` that renumbered it, reading another element's value and writing back into the
-/// container, where the plain spelling materialises and says so (loft#1401, both backends).
+/// container, where the plain spelling materialises and says so (both backends).
 /// Resolving a tail name through the block's OWN bindings covers `??`, `?? return` and a
 /// `match` subject in one step, because it matches the notion — a name standing for a value
 /// computed here — rather than any one lowering's spelling of it.
@@ -94,10 +94,10 @@ pub fn same_place(view: (u16, u32), disturbed: (u16, u32)) -> bool {
 /// strip makes a binding an owner, and for a branch- or block-valued right-hand side the
 /// emitters have no copy to pair with that — `container_element_base` answers `None` for an
 /// `If` — so a binding stripped here would own a store it only views and free the CONTAINER's
-/// at scope exit (loft#778's class, measured; and measured again for the discharge block, where
+/// at scope exit (measured, and measured again for the discharge block, where
 /// the advice then asserts a guarantee the emitters do not deliver).  What supplies the copy
 /// instead is per ARM: [`Scopes::arm_bind`] gives a projecting arm — and a discharge hoist the
-/// arm hands back — its own temp once this has named the binding, which is `(O-Complete)`'s
+/// arm hands back — its own temp once this has named the binding, which is `@FR-O-Complete`'s
 /// per-path fact rather than one verdict for the whole `Set`.
 ///
 /// Deliberately NOT folded into [`crate::use_analysis::projection_container_place`], which the
@@ -148,12 +148,12 @@ fn view_place_in<'a>(
         // containers is a view of each on the path that takes it, and either being disturbed
         // ends it — asked for one answer this arm said `None`, so `c = if k { w[0] } else
         // { v[1] } ; v.remove(0)` kept reading the container it no longer belongs to, on both
-        // backends and in silence (loft#1401's matrix).  A view is recorded once per place it
+        // backends and in silence.  A view is recorded once per place it
         // can name, which the open-view frame already holds as one entry per pair, so nothing
         // downstream had to learn a new shape.
         //
         // Two arms naming the same container at DIFFERENT fields stay two places rather than
-        // collapsing to `ANY_FIELD`: `(B-Disturb)` ends a place, and a disturbance of a third
+        // collapsing to `ANY_FIELD`: `@FR-B-Disturb` ends a place, and a disturbance of a third
         // field of that container ends neither of them.
         Value::If(_, t, e) => {
             view_place_in(t, data, function, env, depth + 1, out);
@@ -270,8 +270,8 @@ fn view_place_in<'a>(
         // own store back out of it (`vv = OpGetField(__vdb_2, 0, …)`), which is a projection
         // by every structural test.  Counted as a view it made the `[]` arm of
         // `b = if … { d.tiles.proto } else { [] }` name a SECOND container, and two arms
-        // naming different containers name none — so the whole binding stopped being a view
-        // and loft#1399 came back.  `(B-Disturb)` is about places the author can disturb, and
+        // naming different containers name none — so the whole binding stopped being a view.
+        // `@FR-B-Disturb` is about places the author can disturb, and
         // nothing in the program can reassign a `__vdb_N`; `Self::resolve_view_root` stops at
         // one for the same reason and says so.  A compiler temp holding a BORROWED vector —
         // its deps name a place, as a `match` subject's `_match_subj_N = o.items` does — is a
@@ -333,10 +333,10 @@ fn view_place_in<'a>(
 }
 
 /// Is `v` a VIEW of a keyed collection that the materialise can copy with `OpReplaceKeyed`?
-/// Two kinds: a `match`/`is` payload binding of a keyed field (`(B-View)`, the parser marks
+/// Two kinds: a `match`/`is` payload binding of a keyed field (`@FR-B-View`, the parser marks
 /// it never-free as one), and a plain bind of a keyed projection the parser recorded as a
-/// view (`Function::keyed_views`, `(B-View-Depth)`, loft#1759).  A one-level projection off an
-/// owned base copies at the bind (`(B-Copy)`) and is neither.  Widening the view walk's type
+/// view (`Function::keyed_views`, `@FR-B-View-Depth`).  A one-level projection off an
+/// owned base copies at the bind (`@FR-B-Copy`) and is neither.  Widening the view walk's type
 /// list alone was measured unsound — the naming and the copy have to land together — which
 /// is why both kinds are admitted through this one test, read by the walk and the copy alike.
 pub(super) fn keyed_payload_view(function: &Function, v: u16) -> bool {
@@ -475,7 +475,7 @@ pub(super) fn peel_walk_vec<'a>(mut arg: &'a Value, data: &Data) -> &'a Value {
 }
 
 /// The CONTAINER an op argument names, with the number of element reads between it and its
-/// root variable — [`named_place`] with the depth `(B-Disturb)` needs to tell a container
+/// root variable — [`named_place`] with the depth `@FR-B-Disturb` needs to tell a container
 /// INSIDE an element (`vv[0] += …`, depth 1) from the root one (`vv += …`, depth 0).
 ///
 /// A bare variable is the whole of itself at depth 0; anything else is the one resolver's

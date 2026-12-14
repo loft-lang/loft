@@ -28,8 +28,8 @@ use crate::variables::Function;
 /// caller's.  A user local is freed by the scope sweep already — EXCEPT the one the
 /// return names: the sweep suppresses the returned variable on the premise that it is
 /// handed up, and once its bytes are copied into the buffer that premise is false, so a
-/// `return ta` delivered through the buffer frees `ta` here too (loft#1357; a lambda
-/// holding its one buffer for `tb` returned `ta` as a view of an orphan).
+/// `return ta` delivered through the buffer frees `ta` here too (`@FR-F-Ret`: the caller gets an
+/// owned value; a lambda holding its one buffer for `tb` returned `ta` as a view of an orphan).
 pub(super) fn free_copied_text_sources(
     result: &mut Vec<Value>,
     expr: &Value,
@@ -319,7 +319,7 @@ impl Scopes<'_> {
                             // other owned text return (@FR-F-Ret) — its slot does hold the
                             // value, but nothing frees the `String` behind it once the frame
                             // drops.  A lambda whose one buffer went to `tb` returned `ta`
-                            // this way, one orphan per call (loft#1357).
+                            // this way, one orphan per call.
                             || (is_return
                                 && !function.is_argument(*v)
                                 && !function.is_skip_free(*v)
@@ -341,7 +341,7 @@ impl Scopes<'_> {
                     // when the block's tail is an `if`/`match` whose taken arm ALLOCATES a
                     // sibling store (a `..rest` materialisation's `__vdb`), the un-hoisted
                     // `frees; return <if>` emits `OpFreeRef(__vdb)` BEFORE the allocation
-                    // inside the return → the store leaks (`ANALYSIS.md`, oracle
+                    // inside the return → the store leaks (the oracle's
                     // FREE-before-ALLOC). Hoisting to a `__ret` temp runs the allocation
                     // first. A DbRef `__ret` is native-safe (the `&text` out-buffer is NOT —
                     // it is excluded above via `tail_needs_eval`).
@@ -381,7 +381,7 @@ impl Scopes<'_> {
                             // hidden `&text` buffer, never into a frame-local temp nothing
                             // frees.  This is the leg an early `return a ?? b` reaches (its
                             // `??` lowers to a block whose tail is the `if`), and it orphaned
-                            // one String per call on the interpreter (loft#1338).  Per arm,
+                            // one String per call on the interpreter (`@FR-F-Ret`).  Per arm,
                             // so native's arm types stay uniform; then the temps the copy
                             // drained are freed, the scope frees follow, and the buffer is
                             // what the `Return` below names.
@@ -418,7 +418,7 @@ impl Scopes<'_> {
                             hoist_tmp = Some(tmp);
                             // A buffer the tail READS is still the delivery once the value is
                             // staged (the `free_vars` twin says why): move the temp's bytes
-                            // into it, free the temp, and return the buffer (loft#1357).
+                            // into it, free the temp, and return the buffer.
                             if is_text_result
                                 && !matches!(o.unspan(), Value::Null)
                                 && let Some(buf) = any_text_return_buffer(function, data, self.d_nr)

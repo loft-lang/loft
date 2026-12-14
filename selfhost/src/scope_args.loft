@@ -302,7 +302,10 @@ fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f:
   ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, tp), elem: 0 }
 }
 
-// port: arm_lift.rs fn arm_bind — the binding an arm tail takes, if it needs one.
+// port: arm_lift.rs fn arm_bind — the binding an arm tail takes, if it needs one.  A compiler
+// temp takes none, except a null-discharge hoist on a binding the walk named as a view to
+// materialise: there it holds the subject projection (`@FR-B-View-Depth`) and copies as the
+// inline spelling does.
 fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer, f: ir::Function) -> ArmBind {
   match scope_fn::unspan(tail) {
     NdCallRef => return arm_callref_lift_type(s, b, tail, f),
@@ -374,7 +377,8 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
 }
 
 // port: arm_lift.rs fn call_arm_bind — a named call's record answer takes a temp where the
-// caller must copy it (a borrowed or joined return), or an owned one where no binding is named.
+// caller must copy it (a borrowed or joined return), or an owned one where no binding is named:
+// the branch of a call argument, which no binding adopts (loft#2386).
 fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::Node, bound: integer) -> ArmBind {
   d = b.data.definitions[d_nr];
   if d == null || !binds::is_loft_defined(d!) {

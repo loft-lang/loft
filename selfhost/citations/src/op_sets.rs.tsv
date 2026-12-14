@@ -1,4 +1,4 @@
-uncarried	12
+uncarried	11
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
 port	selfhost/src/scope_const_fn.loft
