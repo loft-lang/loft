@@ -1,4 +1,4 @@
-uncarried	25
+uncarried	22
 port	selfhost/src/scope_phase.loft
 port	selfhost/src/scope_scan_set.loft
 port	selfhost/src/scope_witness.loft

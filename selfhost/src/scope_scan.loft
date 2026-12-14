@@ -688,7 +688,8 @@ fn binds_of(n: ir::Node, x: integer, out: vector<ir::Node>) {
   }
 }
 
-// port: use_analysis.rs fn ownership_of_with, memoised per function as `scan_set` asks it.
+// port: use_analysis.rs fn ownership_of_with, memoised per function as `scan_set` asks it: one
+// whole-function walk, not one per assignment (loft#854).
 pub fn ownership(s: Scopes, b: ir::Bundle, value: ir::Node) -> own::Own {
   oracle_guard(s, value);
   own::ownership_of_with(b, s.own_ops, s.d_nr, value, defs(s, b))
@@ -810,7 +811,8 @@ pub fn register_binding(s: Scopes, v: integer, f: ir::Function) {
   fn_ref = scope_fn::base(t) is TyFunction;
   records: vector<integer> = [];
   backings = scope_fn::deps(f, v);
-  // A TUPLE local releases through its members' backings (loft#1588).
+  // A TUPLE local releases through its members' backings (loft#1588): a vector member's
+  // `__vdb_N`, a record member a whole-tuple bind copied into a `__ref_N` (loft#1361).
   match scope_fn::base(t) {
     TyTuple { elems } => for e in elems {
       mb = scope_backings::member_backing(f, e);
@@ -1204,6 +1206,8 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       delivered = len(env_variable("LOFT_NO_DELIVERED_FIRST_ADOPT")) == 0 && scope_backings::delivered_work_ref(b, inner, f) >= 0;
       bound_t: vector<integer> = [];
       bound_ncc_temps(inner, bound_t);
+      // A first bind inside a nested block owns its `??`'s stores there; at the function's own
+      // scope the head already is (loft#2743).
       owner_v = if first && s.scope > 1 { mapped(s, ov) } else { 65535 };
       fresh_t: vector<integer> = [];
       for t in bound_t {
@@ -1216,7 +1220,8 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       for t in fresh_t {
         unput(s.ncc_bound, t);
       }
-      // A FIRST bind of a call whose arguments were hoisted is bound as the call itself.
+      // A FIRST bind of a call whose arguments were hoisted is bound as the call itself, its
+      // preamble run first, so the bind copies or adopts the call's answer (loft#2638).
       match set {
         NdSet { var: v, inner: sv } => {
           if first && !delivered && is_insert_call_tail(sv) {
@@ -1462,6 +1467,8 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
           }
           set_scope_of(s, ret_v, s.scope);
           s.var_order += [ret_v];
+          // On a path only some runs take (the right side of `&&`) the in-place init is
+          // skipped, while the scope's end releases the temp on every path (`@FR-H-Free`).
           if s.cond_in_scope && env_variable("LOFT_NO_COND_HOIST_ENTRY_INIT") == null {
             s.entry_inits += [ret_v];
           }
@@ -1500,7 +1507,9 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   }
   ls = scope_convert::convert(s, b, bl, f, is_body_return);
   exit_scope(s);
-  // loft#722 — a lift temp minted inside a value block that its result borrows moves out.
+  // loft#722 — a lift temp minted inside a value block that its result borrows moves out.  Not
+  // from a block that ends in a jump: a `return` binds its value before its frees, so the jump's
+  // own free of the temp is the one owed (loft#2382).
   if !(result is TyVoid) && !(result is TyNever) && !is_body_return && (len(s.lift_vars) > lift_watermark || len(s.ncc_lifts) > ncc_watermark) {
     fresh: vector<integer> = [];
     for v in s.lift_vars[lift_watermark..] {
@@ -1581,7 +1590,7 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
       _ => {}
     }
   }
-  // loft#2131, `@FR-L-CapOwn` — a closure record's build hands a capture to its OWNER slot
+  // loft#2131, loft#2132, `@FR-L-CapOwn` — a closure record's build hands a capture to its OWNER slot
   // (`owner_slot_handoff`): the slot takes the frame's holder, which is reset.
   if d_nr == s.ops.set_dbref && len(args) > 2 {
     rec = var_node(args[0]!);
@@ -1616,7 +1625,8 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
         return ir::NdInsert { items: ops };
       }
       // A capture with an owner witness and no owner-slot hand-off: clear the witness once
-      // the closure record takes its store.
+      // the closure record takes its store (`@FR-O-Witness`), at the write itself, for a record
+      // built in place in a struct's field is no `Set` of a fn-ref local (loft#1867).
       cw = get(s.owner_witness, mapped(s, c));
       if scope_fn::fn_label(f, mapped(s, rec)).starts_with("___clos_") && cw >= 0 {
         ops: vector<ir::Node> = [];
@@ -1705,6 +1715,7 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
     ops += [call];
     return ir::NdInsert { items: ops };
   }
+  // The store-back postamble runs AFTER the call, the call's value held in a temp (loft#506).
   ret = b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid;
   ops = preamble;
   if ret is TyVoid {
@@ -1936,7 +1947,9 @@ fn drop_tail_frees(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>, hoisted: vec
   out
 }
 
-// port: scan.rs fn ncc_statement_scope
+// port: scan.rs fn ncc_statement_scope — an owned `??` subject no other variable views is the
+// STATEMENT's, as an inline call's lift is: its record dies with the statement that read it
+// (`@FR-H-Drop`, `@FR-G-Own`).
 fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
   if bl.name != "ncc" || s.scope < 1 || len(env_variable("LOFT_NO_NCC_STATEMENT_SCOPE")) > 0 || len(bl.operators) == 0 {
     return;

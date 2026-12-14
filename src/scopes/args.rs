@@ -111,7 +111,7 @@ fn names_place_of(operand: &Value, var: u16, data: &Data) -> bool {
     }
 }
 
-/// Can evaluating `v` change the CONTENTS of vector variable `x` (`@FR-E-Left`, loft#2503)?
+/// Can evaluating `v` change the CONTENTS of vector variable `x` (`@FR-E-Left`)?
 /// A rebind of `x`; a closure call (it may hold `x`); an operator that mutates the vector in
 /// its first argument, or a field / element write (`OpSet*`) whose target is reached from `x`;
 /// and a call of a function handed `x` (or its `&`, `OpCreateStack(x)`) at a parameter that
@@ -201,8 +201,8 @@ const PLACE_PROJECTIONS: &[&str] = &[
     "OpGetField",
 ];
 
-/// loft#2578, `(E-Asgn)` — is argument `arg_idx` of `outer_call` the PLACE of a write?  The
-/// place reduces to a location in the live store, so an element copy taken for `(E-Left)`
+/// `@FR-E-Asgn` — is argument `arg_idx` of `outer_call` the PLACE of a write?  The
+/// place reduces to a location in the live store, so an element copy taken for `@FR-E-Left`
 /// (`copy_written_vector_operands`, which reads an operand's CONTENTS) must not stand in for
 /// it: `vi[f(1)] = 3` wrote into the copy and the write was lost.  A place is the first
 /// argument of a field or element write (`OpSet*`) or of a vector mutator, the first argument
@@ -210,7 +210,7 @@ const PLACE_PROJECTIONS: &[&str] = &[
 /// record or `&` parameter that is not `const`, whose writes land in the caller's store.  Only
 /// an element or field call is marked: a variable or a block is no projection, and the mark
 /// reaches no call nested inside an index.  A view BOUND from an element (`r = ws[f(0)]`) is a
-/// read: it takes the copy, as the loft#2503 cell pins for an index that writes the vector.
+/// read: it takes the copy, as `@FR-E-Left` asks for an index that writes the vector.
 fn place_operand(
     outer_call: u32,
     arg_idx: usize,
@@ -277,7 +277,7 @@ impl Scopes<'_> {
     /// - the **drop** (@PLN139 stage C): a copy into a container field or a collection
     ///   element makes the container the releaser, so running the source's own scope-end
     ///   hook releases one resource twice.
-    /// - the **store** (loft#890): a `0x8000` move FREES the source store inside the op.
+    /// - the **store** (`@FR-H-FreeAll`): a `0x8000` move FREES the source store inside the op.
     ///   The lift still names it, so its scope-exit `OpFreeRef` is a second free — silent
     ///   while the slot stays free, and a stolen store the moment the allocator hands
     ///   that slot to somebody else.  `br = mk_hash(n); br[7, 0]` in a record-returning
@@ -449,7 +449,7 @@ impl Scopes<'_> {
     ) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
         let mut preamble: Vec<Value> = Vec::new();
         let mut ls: Vec<Value> = Vec::new();
-        // @PLN90 / loft#506 — POST-call store-backs for computed-lvalue `&`-write-back args.
+        // loft#506 — POST-call store-backs for computed-lvalue `&`-write-back args.
         let mut postamble: Vec<Value> = Vec::new();
         // `@FR-B-Ref-Write` — the record `&` links handed to a `&` parameter, with the snapshot of
         // the place each names: a whole-value write the callee makes is copied INTO that place.
@@ -598,7 +598,7 @@ impl Scopes<'_> {
                 // INSIDE the argument: native then had no `OpCreateStack(Var(_))` to
                 // recognise, hoisted the whole argument into a `let _pre_N = …`
                 // binding whose value is the assignment's `()`, and rustc rejected the
-                // call with E0308 (expected `&mut DbRef`, found `()`).
+                // call (expected `&mut DbRef`, found `()`).
                 let is_p179_hoisted = n >= 2
                     && ops[..n - 1]
                         .iter()
@@ -615,7 +615,7 @@ impl Scopes<'_> {
                             && matches!(a.as_slice(), [Value::Var(v)]
                                 if ops[..n - 1].iter().all(|op| Self::is_null_slot_mint(op, *v, data))));
                 if is_a56_hoisted || is_p135_hoisted || is_p179_hoisted || is_slot_hoisted {
-                    // @PLN90 / loft#506 — a computed-lvalue `&`-WRITE-BACK arg.  Capture
+                    // loft#506 — a computed-lvalue `&`-WRITE-BACK arg.  Capture
                     // `items[i]` into a FRESH OWNED temp (so the callee's write-back frees the
                     // COPY, never the caller's element), pass the temp, then copy the result
                     // back into the element after the call.  The element's record is never
@@ -757,8 +757,8 @@ impl Scopes<'_> {
                 // `@FR-G-Hold` — an inline generator handle is held by nothing but the
                 // argument, so a `__lift_N` temp holds it and the scope's sweep releases its
                 // hold, as the bound `g = gen(); first(g)` does; a callee that keeps it takes a
-                // hold of its own (loft#1708).  Unlifted, an abandoned frame and every heap
-                // local it allocated stayed to program exit, one per call (loft#1705).
+                // hold of its own.  Unlifted, an abandoned frame and every heap
+                // local it allocated stayed to program exit, one per call.
                 let tmp = self.new_lift_var(function, &gen_tp);
                 preamble.push(v_set(tmp, scanned));
                 ls.push(Value::Var(tmp));
@@ -943,7 +943,7 @@ impl Scopes<'_> {
     /// result lifted into a temp, a `&` argument's materialisation — would run AHEAD of an
     /// earlier argument, which is wrong wherever the two do not commute: `set(j) +
     /// len(j.keys())` read the keys before `set` wrote them, and `c.n + made(c).v` read
-    /// `c.n` after `made` changed it (loft#1987).  Each such earlier argument is evaluated
+    /// `c.n` after `made` changed it.  Each such earlier argument is evaluated
     /// into a temp of its own, placed before the hoisted operations, so the order of the
     /// source holds and every argument left in the call is a value that no longer depends
     /// on when it is read.
@@ -986,8 +986,8 @@ impl Scopes<'_> {
                     else {
                         // A PLACE (`vi[at(c, 2)]` as the write's target) is a reference no temp
                         // can hold, but its INDEX is a value: evaluated into a temp here, the
-                        // place keeps its turn ahead of the hoisted operations (loft#2582:
-                        // `vi[at(c, 2)] = box(c, h).n` ran the right side's lifted call first).
+                        // place keeps its turn ahead of the hoisted operations
+                        // (`vi[at(c, 2)] = box(c, h).n` ran the right side's lifted call first).
                         self.lift_place_indices(&mut ls[j], preamble, function, data);
                         continue;
                     };
@@ -1080,7 +1080,7 @@ impl Scopes<'_> {
         }
     }
 
-    /// `@FR-E-Left` for a VECTOR operand (loft#2503, the old D-op-3): the vector an element
+    /// `@FR-E-Left` for a VECTOR operand: the vector an element
     /// read indexes is a reference to its store, so an index that writes the vector —
     /// replaces it through a `&` parameter, writes an element, pushes through a plain
     /// parameter — changed what the read saw: `v[set(v)]` read the NEW vector.  The operand
@@ -1408,8 +1408,7 @@ impl Scopes<'_> {
         // `text[v1]`), but it never goes through that machinery, so hoisting its argument
         // buys nothing — and it is reached in EXPRESSION position, where the preamble is
         // not a statement list: the hoisted ops were rendered into the argument parens and
-        // `--native` rejected the call with E0277 (`((), (), (), (), &str): AsRef<str>` in
-        // 875-json-absent-text-field).
+        // `--native` rejected the call.
         if !callee.is_loft_defined() {
             return None;
         }
@@ -1512,7 +1511,7 @@ impl Scopes<'_> {
     /// stayed inside the argument: `println("{len(f#read(8) as vector<single>)}")`
     /// left the temp's declaration in an expression slot, which native emitted
     /// literally as a `let` statement inside an argument list — rustc "expected
-    /// expression, found `let` statement" — and which nothing then freed (loft#899).
+    /// expression, found `let` statement" — and which nothing then freed.
     pub(super) fn is_null_init_preamble(ops: &[Value], function: &Function) -> bool {
         let is_pre_init = |op: &Value| match op {
             Value::Set(_, val) => {
@@ -1562,7 +1561,7 @@ impl Scopes<'_> {
         }
     }
 
-    /// @PLN90 / loft#506 — a computed-lvalue `&`-WRITE-BACK argument.  The arg is
+    /// loft#506 — a computed-lvalue `&`-WRITE-BACK argument.  The arg is
     /// `Insert([Set(wv, orig), OpCreateStack(wv)])` where `orig` reads a heap lvalue
     /// (`OpGetVector`/`OpGetField`).  When the callee WHOLE-REASSIGNS this `&`-param (a
     /// `Set(param, non-Null)` through the ref — a write-back), the reassignment FREES the
@@ -1662,7 +1661,7 @@ impl Scopes<'_> {
         let copy_back = Value::Call(cp, vec![Value::Var(tmp), orig.clone(), type_val]);
         // A struct-enum the callee set to null comes back as the null sentinel, and a record
         // copy FROM null writes nothing: the place takes its null as an assignment of `null`
-        // writes it — discriminant word 0 (`(L-Null)`).
+        // writes it — discriminant word 0 (`@FR-L-Null`).
         let postamble = if is_enum {
             crate::data::v_if(
                 Value::Call(data.def_nr("OpRefIsNull"), vec![Value::Var(tmp)]),

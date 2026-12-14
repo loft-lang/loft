@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/capture_builds.rs` transcribed (scope-pass-port.md step 16): which
+// @PLN91, @I60 — `src/scopes/capture_builds.rs` transcribed (scope-pass-port.md step 16): which
 // construction work-refs a right-hand side delivers to its binding, and the closure-build facts
 // (`CaptureBuilds`, `capture_build_backings`) the free emitter reads about each capture.
 
@@ -72,7 +72,8 @@ fn tail_op(ops: vector<ir::Node>) -> ir::Node? {
 
 // port: capture_builds.rs fn adopted_work_refs — every construction work-ref a right-hand side
 // delivers to its binding, through each `if` arm and each block's last operator, and the one a
-// call hands back whole (`delivered_work_ref`).
+// call hands back whole (`delivered_work_ref`): the binding adopts that store as it adopts a
+// literal's (`@FR-O-Buffer`).
 pub fn adopted_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function, database: integer, out: vector<integer>) {
   u = scope_fn::unspan(rhs);
   match u {
@@ -240,7 +241,8 @@ fn var_of(n: ir::Node?) -> integer {
   }
 }
 
-// port: capture_builds.rs fn is_record_local
+// port: capture_builds.rs fn is_record_local — a rebuild's snapshot (`__disp_N`) and a displaced
+// field record (`___oldrec_N`, loft#1877) are no record a capture lives in.
 pub fn is_record_local(f: ir::Function, w: integer) -> boolean {
   !scope_fn::is_argument(f, w) && scope_fn::fn_label(f, w).starts_with("___clos_")
 }
@@ -343,7 +345,8 @@ fn frame_local_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer)
   nm
 }
 
-// port: capture_builds.rs fn owner_slot_capture — "" for none.
+// port: capture_builds.rs fn owner_slot_capture — loft#2131: the capture whose OWNER slot
+// attribute `a` of `record` is (`<name>__own` beside `<name>`), "" for none.
 pub fn owner_slot_capture(b: ir::Bundle, record: integer, a: integer) -> text {
   nm = b.data.definitions[record]!.attributes[a]!.name;
   if nm.ends_with("__own") {
@@ -474,6 +477,8 @@ pub fn escaping_record_holds(b: ir::Bundle, f: ir::Function, d_nr: integer, witn
 
 // port: capture_builds.rs fn escaping_record_holds_buffer — does a closure record that LEAVES this
 // frame adopt the store literal buffer `buffer` minted, through a capture its cascade follows?
+// Asked of the BUFFER, which names one store for its life: store identity is the currency
+// (`@FR-O-Witness`).
 pub fn escaping_record_holds_buffer(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, buffer: integer) -> boolean {
   for p in scope_scan::list_of(builds.buffer_adopted, buffer) {
     record_var = p / 65536;
@@ -556,7 +561,8 @@ fn has_list(m: vector<scope_scan::VarList>, c: integer) -> boolean {
 }
 
 // port: capture_builds.rs fn capture_is_adopted — would `mark_borrowed_captures` ADOPT the capture
-// named by local `c`, asked through the first record attribute that captures it?
+// named by local `c`, asked through the first record attribute that captures it?  Not off `c`
+// alone: the pass declines captures this frame owns (loft#1248's minting capture).
 pub fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, c: integer) -> boolean {
   nm = scope_fn::name(f, c);
   for w in 0..scope_fn::count(f) {
@@ -794,7 +800,8 @@ fn place_in_list(ops: vector<ir::Node>, set_dbref: integer, w: integer, c: integ
 
 // port: capture_builds.rs fn reassigned_join_capture_slot — `join_capture_witness` for a capture
 // REASSIGNED after its build, witnessed by the one leaving record's capture slot: `record local *
-// 65536 + slot position`, -1 for none (loft#1725).
+// 65536 + slot position`, -1 for none (loft#1725).  A projection arm's root counts among the
+// arms (loft#2131).
 pub fn reassigned_join_capture_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> integer {
   c = -1;
   for x in 0..scope_fn::count(f) {
@@ -869,7 +876,9 @@ pub fn adoption_build_is_conditional(builds: CaptureBuilds, v: integer) -> boole
 
 // port: capture_builds.rs fn free_unless_record_built — release `v`'s store unless one of the
 // closure records in `records` was built (`@FR-L-CapOwn`, loft#1464): through its owner witness
-// `witness` by store identity where it has one (-1: none), its drop `hook` first.
+// `witness` by store identity where it has one (-1: none, `@FR-O-Witness`), its drop `hook`
+// first (`@FR-H-Drop`).  For a local the loop binds again the record slot is cleared where the
+// pass's frees end, so a record there is this pass's (loft#2835).
 pub fn free_unless_record_built(s: scope_scan::Scopes, v: integer, records: vector<integer>, witness: integer, hook: ir::Node?) -> ir::Node {
   present: ir::Node = ir::NdBoolean { b: false };
   i = len(records) - 1;
@@ -896,7 +905,9 @@ pub fn free_unless_record_built(s: scope_scan::Scopes, v: integer, records: vect
   ir::NdIf { cond: present, t: ir::NdNull, f: release }
 }
 
-// port: capture_builds.rs fn free_unless_leaver_holds — `owners` is flattened `[local, off, …]`.
+// port: capture_builds.rs fn free_unless_leaver_holds — loft#2281, `@FR-L-CapOne`: release `v`'s
+// store unless the record that LEAVES on this run holds it.  `owners` is flattened
+// `[local, off, …]`.
 pub fn free_unless_leaver_holds(s: scope_scan::Scopes, v: integer, owners: vector<integer>, rets: vector<integer>, hook: ir::Node?) -> ir::Node {
   out: vector<ir::Node> = [];
   k = 0;
@@ -1381,7 +1392,8 @@ fn built_in_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, set_dbref: integer
   }
 }
 
-// port: capture_builds.rs fn store_holder — the local that HOLDS the store `root` reaches.
+// port: capture_builds.rs fn store_holder — the local that HOLDS the store `root` reaches; a root
+// that is itself a view is followed to its backing (loft#2154).
 fn store_holder(latest: vector<integer>, root: integer) -> integer {
   holder = root;
   for _ in 0..8 {
@@ -1398,6 +1410,9 @@ fn store_holder(latest: vector<integer>, root: integer) -> integer {
 // Does the bind of `v` view `root`?  A view the scope pass materialised — its container is
 // disturbed while it is in use (`@FR-B-Disturb`) — owns its copy, so a capture of it views no
 // container (loft#2245).
+// A bare local read COPIES (`@FR-B-Copy`), so `mb = cap` mints `mb` a store of its own and names
+// no backing (loft#1487); a projection names a place inside the root (`@FR-B-View`); a `&` link
+// is the one bare-name exception (`@FR-B-Ref-Alias`), asked through `base()` (`@FR-N-Shape`).
 fn bind_views_root(f: ir::Function, v: integer, rhs: ir::Node, root: integer, materialised: vector<integer>) -> boolean {
   root != v && scope_scan::get(materialised, v) < 0 && !scope_fn::is_argument(f, root)
     && (!rhs_is_a_bare_local_read(rhs) || scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
@@ -1453,7 +1468,9 @@ fn join_owner_walk(n: ir::Node, f: ir::Function, out: vector<integer>) {
   }
 }
 
-// port: capture_builds.rs fn branch_arm_stores
+// port: capture_builds.rs fn branch_arm_stores — and an arm that is a compiler temp owning its
+// store, a record `??`'s present arm `__ncc_N` (loft#2210): `@FR-O-Proxy` asks free, and
+// `@FR-O-Override`'s never-free veto answers first.
 fn branch_arm_stores(v: ir::Node, f: ir::Function, out: vector<integer>) {
   match scope_fn::unspan(v) {
     NdIf { t, f: e } => {
@@ -1495,7 +1512,8 @@ fn branch_arm_stores(v: ir::Node, f: ir::Function, out: vector<integer>) {
 }
 
 // port: capture_builds.rs fn null_slot_sets — the walk positions of the assignments to `c`
-// inside the then-arm of an `if OpRefIsNull(c)` (`@FR-L-CapOne`), into `w.null_sets`.
+// inside the then-arm of an `if OpRefIsNull(c)` (`@FR-L-CapOne`, loft#1218), into `w.null_sets`:
+// that step starts no new generation, so two builds over one null local group (loft#1715).
 fn null_slot_sets(b: ir::Bundle, code: ir::Node, w: BuildWalk) {
   w.at = 0;
   is_null = scope_fn::def_nr(b, "OpRefIsNull");
@@ -1539,7 +1557,7 @@ fn null_slot_walk(n: ir::Node, is_null: integer, active: vector<integer>, w: Bui
   }
 }
 
-// port: capture_builds.rs fn arm_written_joins — per captured local, a value branch written
+// port: capture_builds.rs fn arm_written_joins — `@FR-O-Complete`: per captured local, a value branch written
 // out per arm: keyed by the walk position of the else arm's last assignment (or the then arm's,
 // for a one-armed branch), the arms' owners.  A later branch's entry replaces an earlier one's.
 fn arm_written_joins(b: ir::Bundle, n: ir::Node, f: ir::Function, w: BuildWalk, ctr: vector<integer>) {
@@ -1797,7 +1815,8 @@ fn builds_capture(n: ir::Node, set_dbref: integer, fn_closure: integer, v: integ
   false
 }
 
-// port: capture_builds.rs fn captures_of_displaced_records
+// port: capture_builds.rs fn captures_of_displaced_records — loft#2284, `@FR-L-CapOwn`: the
+// captures of a closure record this frame builds into a fn FIELD it also overwrites.
 fn captures_of_displaced_records(f: ir::Function, code: ir::Node, set_dbref: integer, out: vector<integer>) {
   displaced: vector<integer> = [];
   for t in 0..scope_fn::count(f) {
