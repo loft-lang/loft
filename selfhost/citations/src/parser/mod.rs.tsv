@@ -86,7 +86,6 @@ registered	@FR-P-Rule	the port owes it: the loft-in-loft holdout loft-suite/rule
 registered	@PLN217	The standard library's own definitions keep their machine width under the 32-bit regime in the port's type resolution, which cites the plan.	selfhost/src/el_types.loft
 registered	loft#1170	The port elaborates a parameter default on both passes (`param_default`), so no default keeps pass 1's reading of a callee declared below it.
 registered	loft#1072	A fn-ref field's write is recorded at the port's field-place write, beside the issue.	selfhost/src/el_ex_object.loft
-registered	@FR-T-Chk	The expected type of a body's tail and a call's argument is the port's expression elaboration.	selfhost/src/el_expressions.loft
 registered	@FR-T-Chk-Vec	A vector result reaching a tail `if`'s arms is the port's expression elaboration.	selfhost/src/el_expressions.loft
 registered	@FR-Disp-Hint	The port gives a short lambda no hint where the call names several definitions, and `lambda_expr` refuses it ("a short lambda (`|…|`) with no `fn(…)` its position expects").	selfhost/src/el_dispatch.loft
 registered	loft#1606	A closure record's shared vector captures are walked by the port's drop cascade (`cascade_shared_vectors`), beside the issue.	selfhost/src/el_drop.loft
@@ -130,7 +129,6 @@ registered	loft#1276	A captured collection written through a closure is found by
 registered	loft#949	The port refuses `use self::` (`use_decl`: "a `use self::` of a package's own module").
 registered	loft#1849	The port refuses a library found only by a manifest or the registry (`use_decl`), so no package is bound by a declared range.
 registered	loft#665	An internal panic reported at the user's line is the Rust host's crash report; the port, a loft program, has none.
-registered	GOALS.md	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-CapWrite/two-closures-reassigning-one-scalar-are-refused.loft shows it
 registered	loft#1286	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft shows it
 registered	loft#2754	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Coal/2754-a-coalesce-of-a-whole-test-is-warned.loft shows it
 registered	loft#2832	the port owes it: the skip of the variant place reset on an enum field the literal just primed; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

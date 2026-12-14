@@ -74,7 +74,20 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
     return;
   }
   // `@FR-Op-Hook` — a hook's shape is checked where the compiler reaches it.
-  if name == "drop" || name == "copy" || name == "lit" || name.starts_with("hole_") {
+  // `check_drop_signature` (@PLN125, @C80): the compiler calls `operator drop` and `operator
+  // copy` itself, so neither answers a value and each takes `self` alone.
+  if name == "drop" || name == "copy" {
+    hook = "operator {name}";
+    when = if name == "drop" { "runs at scope end" } else { "runs on the new copy" };
+    if !(result is TyVoid) {
+      el::diag_error(e, at, "`{hook}` cannot return — it {when} with no caller to answer; anything whose failure matters stays an explicit call");
+    }
+    if len([for a in arguments if !a.name.starts_with("__") { 1 }]) != 1 {
+      el::diag_error(e, at, "`{hook}` takes only `self` — the compiler calls it, so a second argument has nowhere to come from");
+    }
+    return;
+  }
+  if name == "lit" || name.starts_with("hole_") {
     return;
   }
   if name.starts_with("to_") && name != "to_text" {

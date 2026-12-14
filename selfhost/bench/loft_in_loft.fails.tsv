@@ -115,7 +115,6 @@ loft-suite/rules/closures/L-CapOwn/2747-a-taken-owner-that-holds-more-than-the-c
 loft-suite/rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	refused a vector slice bound to a local that has a store	refused (refused a vector slice bound to a local that has a store)
 loft-suite/rules/closures/L-CapRef/a-captured-ref-parameter-shares-its-heap-pointee-and-copies-its-scalar-in-every-spelling.loft	refused a lambda that captures a local of its function: written by it, of this type TyVector	refused (refused a lambda that captures a local of its function: written by it, of this type TyVector)
 loft-suite/rules/closures/L-CapRef/a-closure-write-to-a-captured-ref-scalar-is-refused.loft	refused a lambda that captures a local of its function: a parameter written by it	refused (refused a lambda that captures a local of its function: a parameter written by it)
-loft-suite/rules/closures/L-CapWrite/two-closures-reassigning-one-scalar-are-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/closures/L-Escape/2492-a-capturing-closure-a-callee-keeps-is-refused-at-the-argument.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/closures/L-Escape/a-capturing-closure-is-not-an-element-of-a-collection.loft	refused a vector item of a function type that is no named function or local	refused (refused a vector item of a function type that is no named function or local)
 loft-suite/rules/closures/L-Escape/inferred-collection-of-closure-carrying-struct-refused.loft	fault exit 1	refused (exit 1)

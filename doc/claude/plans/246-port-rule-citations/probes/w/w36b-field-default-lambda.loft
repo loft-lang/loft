@@ -1,0 +1,12 @@
+// @FR-T-Chk-Lam — a field's lambda default is typed by the field's `fn(…)`, as the same lambda
+// passed as an argument is (@FR-F-Default-Field: replayed at each construction).
+// @falsified-at: none — plan 246 W36: the port refused the short lambda (no `fn(…)` hint).
+// Open: the declaration now types the lambda; the construction that writes an omitted
+// function-valued field's default refuses it by name (`el_ex_into` default write →
+// `write_at`, no function arm) — a named-function default (`= dbl`) is refused the same way.
+struct S { f: fn(integer) -> integer = |x| { x * 2 } }
+fn main() {
+  s = S {};
+  g = s.f;
+  assert_eq(g(21), 42, "the default lambda");
+}

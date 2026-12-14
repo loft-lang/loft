@@ -624,7 +624,7 @@ pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
 
 // src/data.rs:4339 enum KeyKind, as `split_key` answers it: 0 for `None`.
 pub const KEY_NONE = 0;
-const KEY_METHOD = 1;
+pub const KEY_METHOD = 1;
 pub const KEY_FREE_OVERLOAD = 2;
 pub const KEY_INSTANCE = 3;
 

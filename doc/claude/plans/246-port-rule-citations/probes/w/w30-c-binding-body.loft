@@ -1,0 +1,10 @@
+// @FR-F-OneBody — a function has one body: a `#c` binding IS the implementation, so it has no
+// loft body, and a `#c_twin` is a C version of one, so it has one (@PLN24).
+// @falsified-at: none — plan 246 W30: the port ran the loft body (`a=979`), silently.
+// @EXPECT_ERROR: a `#c` binding has no body
+// @EXPECT_ERROR: a `#c_twin` is a C version of a loft body, and this function has none
+fn absolute(x: integer) -> integer { x + 1000 }
+#c "llabs" "long long(long long)"
+fn twin(x: integer) -> integer;
+#c_twin "llabs" "long long(long long)"
+fn main() { println("a={absolute(-21)} {twin(-3)}"); }

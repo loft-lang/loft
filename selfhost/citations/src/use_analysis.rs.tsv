@@ -21,7 +21,6 @@ registered	@FR-B-Ref-Alias	The in-versus-to fact `view_source_place_indexed` ans
 registered	@FR-N-Index	The nullable element reads counted as projections are counted in the port's view walk, which keeps `view_source_place_depth`.	selfhost/src/scope_view_walk.loft
 registered	@FR-L-CapWrite	The port keeps `written_through_locals` in its view walk.	selfhost/src/scope_view_walk.loft
 registered	@FR-R-FlatCopy	`copy_allocates_nothing` serves the copy survival split, a diagnostic the port does not carry, as its header says.
-registered	@PLN102	The transparent-link widening it builds (`LOFT_LINK_WIDEN`) is refused by the port's scope check where the switch is set; the fold lint it also names is a port gap.	selfhost/src/scope_check.loft
 registered	@PLN107	The port keeps the dead-store access classification only as the work-buffer decline that reads it.	selfhost/src/el_buffers.loft
 registered	loft#1840	The port keeps the appended-copy case of the access classification in the work-buffer decline.	selfhost/src/el_buffers.loft
 registered	@PLN101	Cited at the copy survival split, which the port does not carry as its header says, and in the dead-store lint, a port gap.

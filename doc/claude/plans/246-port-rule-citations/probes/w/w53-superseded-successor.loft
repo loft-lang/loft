@@ -1,0 +1,7 @@
+// @FR-F-Surface — what a name reaches; @PLN102 arc C: a `#superseded "Y"` steer in the
+// program's own code must name a successor that resolves, or it would ship dangling.
+// @falsified-at: none — plan 246 W53: the port compiled it, `old=1`.
+// @EXPECT_ERROR: no such successor `no_such_fn`
+fn old() -> integer { 1 }
+#superseded "no_such_fn"
+fn main() { println("old={old()}"); }

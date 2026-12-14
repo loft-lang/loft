@@ -53,7 +53,7 @@ pub NULL_STORE = 65535;
 
 // `fold_text_block`: an all-literal text expression's string — `"x" + "y"` builds its value in
 // a work buffer (`OpClearText(w); OpAppendText(w, "x"); …; w`) — or null.
-fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
+pub fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
   match lower::unspan(n) {
     NdText { s } => s,
     NdBlock { block } => {
@@ -61,10 +61,26 @@ fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
       for op in block[0]!.operators {
         match lower::unspan(op) {
           NdVar { n: _ } => {}
+          // (The port's format string opens its buffer with the text before the first hole,
+          // `w = "<prefix>"`: the reset and the first append in one.)
+          NdSet { inner } => match lower::unspan(inner) {
+            NdText { s } => { out = s; }
+            _ => { return null; }
+          },
           NdCall { def_nr, args } => {
             name = op_name(b, def_nr);
             if name == "OpClearText" && len(args) == 1 {
               continue;
+            }
+            // (A text hole with no width is an append: `OpFormatText(w, "<lit>", 0, …)`.)
+            if name == "OpFormatText" && len(args) == 5 && lower::unspan(args[2]!) == ir::NdInt { n: 0 } {
+              match lower::unspan(args[1]!) {
+                NdText { s } => {
+                  out += s;
+                  continue;
+                }
+                _ => { return null; }
+              }
             }
             if name != "OpAppendText" || len(args) != 2 {
               return null;

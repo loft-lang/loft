@@ -104,13 +104,17 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   }
   // A `vector<S?>` beside a keyed collection of `S` in one struct shares its records with it
   // (`link_shared_nullable_views`: the keyed field is re-typed over `__nullable<S>`) — not
-  // carried: refused by name.
+  // carried: refused by name.  A nullable FIELD has the element type the pairing is about —
+  // `?` is a compile-time bit over the same slot (`@FR-L-Null`) — so `vector<S?>?` is peeled to
+  // `vector<S?>` first, or it would escape the refusal and its keyed sibling silently index an
+  // independent set.
   for d in e.b.data.definitions {
     if d.def_type != el::DT_STRUCT || !(d#index >= start_def || d.source == e.source) {
       continue;
     }
     for a in d.attributes {
-      tagged = match a.typedef[0] ?? ir::TyVoid { TyVector { inner } => match inner { TyEnum { n } => if starts_with(el::def(e, n).name, "__nullable<") { n } else { -1 }, _ => -1 }, _ => -1 };
+      declared = match a.typedef[0] ?? ir::TyVoid { TyOptional { inner: ai } => ai, at0: _ => at0 };
+      tagged = match declared { TyVector { inner } => match inner { TyEnum { n } => if starts_with(el::def(e, n).name, "__nullable<") { n } else { -1 }, _ => -1 }, _ => -1 };
       if tagged < 0 {
         continue;
       }
