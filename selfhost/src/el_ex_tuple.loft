@@ -1269,7 +1269,10 @@ pub fn has_lifetime_concern(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: generics.rs tuple_return_rewrite
+// An instance's result at a tuple its substitution made: a lifetime-bearing one — or, where a
+// type variable shaped it, a wide one with no function member — is the boxed `__tuple<…>` record.  `τ?` is the same shape's
+// second spelling and is rewritten inside its `?` (loft#1451); a member still a forward stub
+// mints no record, and the tuple stays bare (`@FR-F-Order`).
 pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boolean, pos: ir::Position) -> ir::TypeT {
   match returned {
     TyOptional { inner } => {

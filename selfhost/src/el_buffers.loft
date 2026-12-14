@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): the stores a frame mints for its vector
+// locals and its calls' result buffers, moved to the caller where the frame cannot hold them.
 //
-// `@FR-R-WorkBuffer` (src/parser/work_buffer.rs): a vector local of plain scalars that never
+// `@FR-R-WorkBuffer`: a vector local of plain scalars that never
 // leaves its frame becomes a hidden work-buffer parameter its callers hand in.  Decided after
 // the second pass on the settled IR of the program's own definitions: Phase A promotes each
 // admitted local (the declaration's trio becomes the null-or-clear site), Phase B gives every
@@ -131,7 +133,9 @@ fn hands_result_buffer(e: el::El, n: ir::Node, vars: el_vars::Vars, in_container
   false
 }
 
-// `work_buffer_def_decline`: what keeps a definition's locals its own.
+// `work_buffer_def_decline`: what keeps a definition's locals its own — an entry point no caller
+// hands a buffer, and a drop or copy hook the scope pass calls with the record alone
+// (`@FR-R-WorkBuffer`).
 fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
   def = el::def(e, d);
   // (Every file of the program, a `use`d one included: only the standard library keeps its
@@ -197,7 +201,8 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
     },
     NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
-      // (C23-R2: the standard library's parallel builtin, not a program's `parallel_…`.)
+      // Only the standard library's parallel builtin takes a worker; a program's own
+      // `parallel_…` is its own function (`@FR-F-Std`).
       if workers && starts_with(cd.name, "n_parallel_") && cd.source == el::STD_SOURCE {
         for a in cd.attributes {
           if a.name == "func" {
@@ -293,7 +298,9 @@ fn candidate(vars: el_vars::Vars, v: integer) -> integer {
 }
 
 // `admit`: one trio, a backing named nowhere else, and every mention of `v` and of its aliases
-// an admitted operand (`Walk::node`, rounds until no alias is new).
+// an admitted operand (`Walk::node`, rounds until no alias is new).  A trio inside a loop is
+// declined: that local's store is kept across the passes (`@FR-R-LoopBuffer`) and its
+// invariant literal built once (`@FR-R-LitHoist`), both keyed on the declaration.
 fn admit(e: el::El, code: ir::Node, vars: el_vars::Vars, v: integer, db: integer) -> boolean {
   if !(el_ir::unspan(code) is NdBlock) {
     return false;
@@ -356,7 +363,9 @@ fn top_null_inits(code: ir::Node, x: integer) -> integer {
 }
 
 // `Walk::node`: `pos_d`/`pos_i` name the call and the operand position the node stands at, or
-// -1 for any other position.
+// -1 for any other position.  A tracked vector copied whole into an untracked place is declined:
+// that copy is the field, element or return-buffer elision's (`@FR-R-ElemFirst`,
+// `@FR-R-RetAdopt`), which wants a plain local.
 fn walk(e: el::El, vars: el_vars::Vars, body: ir::Node, w: Walk, n: ir::Node, pos_d: integer, pos_i: integer) -> boolean {
   match n {
     NdSpan { inner } => walk(e, vars, body, w, inner, pos_d, pos_i),
@@ -551,8 +560,10 @@ fn one_op_wrapper(e: el::El, d: integer) -> integer {
   }
 }
 
-// `loft_callee_admits`: a loft-bodied callee takes a tracked vector by value at parameter `i`
-// when its answer cannot hold it.
+// A loft-bodied callee takes a tracked vector by value at parameter `i` when its answer cannot
+// hold it: the parameter is a view for the call (`@FR-F-ParamHeap`), a bind or field store of
+// it copies (`@FR-B-Copy`) and the parameter is never rebound (`@FR-F-ParamNoAssign`), so the
+// answer's deps and a returned function value are the only ways out.
 fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
   def = el::def(e, d);
   if def.def_type != el::DT_FUNCTION || def.rust != "" || !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdBlock) {
