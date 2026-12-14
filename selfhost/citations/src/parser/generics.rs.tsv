@@ -1,4 +1,4 @@
-uncarried	6
+uncarried	2
 port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_link.loft
@@ -16,3 +16,6 @@ registered	loft#1275	An interface child's method name, read past its `#<arity>`,
 registered	loft#1538	The port has no refused templates: a template refused at its declaration refuses the program.	selfhost/src/el_dispatch.loft
 registered	loft#1539	The port names an instance after its template's definition, which tells a method template from a free one, and a refused header refuses the program, so no placeholder keeps a method.	selfhost/src/el_ex_object.loft
 registered	loft#2435	A library template's instance name carries its library, in the port's `instance_name`.	selfhost/src/el_ex_object.loft
+registered	@FR-G-Gen-Scope	the port refuses a type variable named outside its header in el_diag::undefined_type	selfhost/src/el_diag.loft
+registered	@FR-R-TailSelf	the port owes it: the loft-in-loft holdout loft-suite/rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft shows it
+registered	@C155	the port owes it: the loft-in-loft holdout loft-suite/rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft shows it
