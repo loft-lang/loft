@@ -3266,25 +3266,8 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
           if !e.first_pass && name == "c_twin" && !has_body {
             el::diag_error(e, at, "a `#c_twin` is a C version of a loft body, and this function has none — to bind a C symbol as the whole function, write `#c`");
           }
-          // `parse_c_binding` → `c_signature::check_for` (@PLN24 arc A), its arity half
-          // (`PlanFailure::Arity`): each loft parameter takes one C position, a vector one or
-          // two (the bare element pointer, or the pointer AND a count).  (Its per-position
-          // type check, the float refusals and the return check are not carried.)
           if !e.first_pass {
-            cn = c_param_count(args[1] ?? "");
-            if cn != null {
-              lmin = 0;
-              lmax = 0;
-              for pa in el::def(e, d).attributes {
-                if !starts_with(pa.name, "__") && !starts_with(pa.name, "#") {
-                  lmin += 1;
-                  lmax += if el_types::base(pa.typedef[0] ?? ir::TyVoid) is TyVector { 2 } else { 1 };
-                }
-              }
-              if cn! < lmin || cn! > lmax {
-                el::diag_error(e, at, if lmin == lmax { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs {lmin} (a `text` is one `const char*`)" } else { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs between {lmin} and {lmax} — a `vector` crosses as a bare element pointer, or as a pointer AND a count where the C signature has an integer for it" });
-              }
-            }
+            c_binding_arity(e, d, name, args, at);
           }
           e.b.data.definitions[d].c_symbol = args[0] ?? "";
           e.b.data.definitions[d].c_sig = args[1] ?? "";
@@ -3322,6 +3305,36 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
     }
   }
   true
+}
+
+// `parse_c_binding` → `c_signature::check_for` (@PLN24 arc A), its arity half
+// (`PlanFailure::Arity`): each loft parameter takes one C position, a vector one or two (the
+// bare element pointer, or the pointer AND a count).  (Its per-position type check, the float
+// refusals and the return check are not carried.)
+fn c_binding_arity(e: el::El, d: integer, name: text, args: vector<text>, at: integer) {
+  cn = c_param_count(args[1] ?? "");
+  if cn == null {
+    return;
+  }
+  lmin = 0;
+  lmax = 0;
+  for pa in el::def(e, d).attributes {
+    if !starts_with(pa.name, "__") && !starts_with(pa.name, "#") {
+      lmin += 1;
+      lmax += if el_types::base(pa.typedef[0] ?? ir::TyVoid) is TyVector { 2 } else { 1 };
+    }
+  }
+  // @C106 — one `#c` arity ceiling for both backends (`c_signature::MAX_C_ARITY`, the use
+  // analysis): past 32 C slots no backend can make the call.  Said where the binding is
+  // declared, as the plain Rust run says it for the program's own code.
+  if name == "c" && cn! > 32 && (e.source == el::MAIN_SOURCE || e.source == el::STD_SOURCE) {
+    cbn = el::def(e, d).name;
+    cshown = if starts_with(cbn, "n_") { cbn[2..] } else { cbn };
+    el::diag_error_coded(e, "c-binding-not-interpretable", at, "`{cshown}` is bound to the C symbol `{args[0] ?? ""}` with `#c`, which no backend can call: it takes {cn!} C arguments and a `#c` binding covers 0..=32");
+  }
+  if cn! < lmin || cn! > lmax {
+    el::diag_error(e, at, if lmin == lmax { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs {lmin} (a `text` is one `const char*`)" } else { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs between {lmin} and {lmax} — a `vector` crosses as a bare element pointer, or as a pointer AND a count where the C signature has an integer for it" });
+  }
 }
 
 // The number of parameters a `#c` signature `ret(p, …)` lists (`CSignature::parse`: `()` and
