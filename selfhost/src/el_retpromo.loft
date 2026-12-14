@@ -1499,6 +1499,8 @@ fn last_literal_ref(vars: el_vars::Vars) -> integer {
 
 // The routes the copy of the site's value into the buffer takes: `arms` for a branch that can
 // leave (holds a `return`), whose arm is `null`, descending into each arm; `whole` for a leaf.
+// A branch that can leave is copied per arm: copied whole, its source would need one local no
+// answer fits (loft#2384).
 // The second pass reads the lowered value, the first its syntax.
 fn materialize_routes(e: el::El, vars: el_vars::Vars, ctx: Ctx) -> vector<text> {
   // A vector `match` at the tail is read off its lowered `vector_match` block on the first pass
@@ -1520,7 +1522,8 @@ fn materialize_routes(e: el::El, vars: el_vars::Vars, ctx: Ctx) -> vector<text> 
 
 // `materialize_view_arms`, the buffer-less return's copy: the tail is walked through its branch
 // arms and blocks with no level of its own, and each leaf `return_leaf_is_owned_or_null` does not
-// hold is copied whole (`materialize_return_into` of a leaf).
+// hold is copied whole (`materialize_return_into` of a leaf): a `null` arm stays null and an owned
+// arm is handed up as it is (loft#1337).
 fn ir_view_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, out: vector<text>) -> vector<text> {
   r = out;
   match el_ir::unspan(n) {

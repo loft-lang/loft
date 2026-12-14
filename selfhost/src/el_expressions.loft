@@ -1993,7 +1993,8 @@ fn keyed_copied_roots(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<int
 }
 
 // `Parser::reads_a_stored_reference` (loft#1977): does the tail hand up, on some arm, the record
-// a stored `reference<T>` names (`OpGetDbRef`), or a local of `bound` a block set to such a read?
+// a stored `reference<T>` names (`OpGetDbRef`), or a local of `bound` a block set to such a read
+// (`h.link ?? S { … }` binds the read to its `__ncc` local, loft#2511)?
 pub fn reads_stored_reference(e: el::El, n: ir::Node, bound: vector<integer>) -> boolean {
   match el_ir::unspan(n) {
     NdReturn { inner } => reads_stored_reference(e, inner, bound),
