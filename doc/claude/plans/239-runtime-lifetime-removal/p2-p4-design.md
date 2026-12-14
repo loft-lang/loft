@@ -899,6 +899,13 @@ carries every clause, loft#2698's temp-held view and loft#2737's owned-join chai
   rebound-from-itself-is-one-local`.  The port carries it, and with it two delivery legs it
   lacked for a parameter tail with early literal returns (`param_tail`, and the literal copied
   at its `return` when the first pass's result names a store).
+- **A loop's arm lift at an early return** (e1f3ffbdb6): the lift a `??` default is copied
+  into is homed outside the loop and made at its bind, so a `return` ahead of the bind in the
+  body freed nothing of it; the loop's pre-pass makes it first (`LOFT_NO_LOOP_PRE_LIFT`).
+  Found beside it, still open: after an ended binding of its name, `x = alt(x) ?? x`
+  deep-copies `x` every pass (the self-rebind test compares the mapped bound with the
+  unmapped arm), and a returned local renamed onto its buffer leaks the store a rebind
+  displaces (`d8`, the third r-family seq line).
 - Port gaps left, older than these: a vector `x = alt(x) ?? x` keeps `x` on null in the port
   (Rust binds the `??` value), and a tail `alt(x) ?? x` record return is not materialised.
   Both run alike; the final IR differs.

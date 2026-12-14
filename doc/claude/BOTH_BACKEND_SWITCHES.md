@@ -448,6 +448,10 @@ numbers name unrelated locals of the lambda (`@FR-L-CapScalar`, `@FR-L-CapHeap`;
 `Parser::enter_capture_scope`).  **`LOFT_NO_CAPTURE_DEP_STRIP=1`** keeps them; no emitted
 code reads them, so the switch shows only in `LOFT_STATE_TRACE`.  Guards
 `tests/state_trace.rs::a_capture_borrows_no_local_of_the_lambda`.
+A loop's arm lifts (`x = alt(x) ?? y`) are made before its body is scanned, so an exit ahead of
+the bind frees them (`@FR-O-Complete`; `Scopes::pre_make_loop_arm_lifts`); **`LOFT_NO_LOOP_PRE_LIFT=1`**
+makes each at its bind, and a `return` before it leaks the store the last pass left there.
+Guards `loft-suite/rules/ownership/O-Complete/an-arm-lift-in-a-loop-is-released-at-an-early-return-ahead-of-its-bind.loft`.
 A witnessed local bound from a value block that hands out a view (`x = match f(…) { V { c } =>
 c, … }`, `x = if k { b.f } else { … }`) joins what each tail views into its deps, so the `match`
 subject temp holding the call's answer lives as long as the local (`@FR-O-Witness`,
