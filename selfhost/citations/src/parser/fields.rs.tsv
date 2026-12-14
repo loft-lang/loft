@@ -1,8 +1,40 @@
-uncarried	127
+uncarried	13
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_for.loft
 port	selfhost/src/el_ex_into.loft
 port	selfhost/src/el_ex_literal.loft
+port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_ex_pattern.loft
 port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_ex_vector.loft
+registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
+registered	@FR-Cap-Read	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
+registered	@PLN86	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
+registered	@FR-Col-Insert	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
+registered	@FR-Col-Insert-Absent	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
+registered	@FR-Col-RemoveDense	The port removes a vector element in `vector_remove`.	selfhost/src/el_ex_builtin.loft
+registered	@FR-O-NoDiverge	The port removes a vector element in `vector_remove`, the group member's element a borrow of the vector.	selfhost/src/el_ex_builtin.loft
+registered	@FR-Col-Spatial	The port refuses every partial key at a lookup (`keyed_index`: "a keyed lookup with a partial key"), so no short-key diagnostic is reached.
+registered	@FR-Col-Trie	The port refuses every partial key at a lookup (`keyed_index`: "a keyed lookup with a partial key"), so no short-key diagnostic is reached.
+registered	loft#1449	The port refuses every partial key at a lookup (`keyed_index`: "a keyed lookup with a partial key"), so the short-key message that names the collection is not reached.
+registered	@FR-Disp-Trigger	The port's `member_inner` takes none of the library rungs: a method no source in scope declares is refused with its "Unknown field" error.
+registered	loft#2393	The port's `member_inner` takes none of the library rungs: a method no source in scope declares is refused with its "Unknown field" error.
+registered	loft#850	The port's `member_inner` takes none of the free-function rung: a method name the receiver lacks is refused with its "Unknown field" error.
+registered	@FR-G-Hold	The port releases an element's generator frames in `element_frame_release`.	selfhost/src/el_ex_base.loft
+registered	@FR-H-Drop-Not	The port releases only an element's generator frames in `element_frame_release`, leaving `OpDrop` to the author.	selfhost/src/el_ex_base.loft
+registered	@FR-I-Resume	The port resumes an ordered keyed walk by key in `resume_range`.	selfhost/src/el_ex_walk.loft
+registered	@FR-O-Deps	The port binds a subscripted call result in `inline_container`.	selfhost/src/el_ex_assign.loft
+registered	@FR-O-Move	The port binds a subscripted call result in `inline_container`.	selfhost/src/el_ex_assign.loft
+registered	@FR-R-Reuse	The port binds a subscripted call result in `inline_container`.	selfhost/src/el_ex_assign.loft
+registered	loft#2376	The port binds a subscripted call result in `inline_container`.	selfhost/src/el_ex_assign.loft
+registered	loft#877	The port binds a subscripted call result in `inline_container`, only where a subscript reads it.	selfhost/src/el_ex_assign.loft
+registered	@PLN115	The port keeps no resolution index: the member reference an editor looks up is recorded by the Rust host.
+registered	STORE_RECORDS.md	The home doc of a LOFT_* switch, which the port does not have.
+registered	loft#1272	The port walks a keyed range in `KeyRange`, whose `rm_tp` `OpRemove` takes.	selfhost/src/el_ex_loop.loft
+registered	loft#903	The port walks a keyed range in `KeyRange`, whose `rm_tp` is a sorted collection's element type.	selfhost/src/el_ex_loop.loft
+registered	loft#1344	The port builds a qualified and a bare unit variant in one function (`unit_variant`), its work reference freed at scope end.	selfhost/src/el_ex_name.loft
+registered	loft#1503	The port reads a tuple member at its stored spelling in `tuple_member_stored`.	selfhost/src/el_types.loft
+registered	loft#821	The port peels a tuple element's unbox back to its address in `stored_tuple_dest_node`.	selfhost/src/el_ex_link.loft
+registered	loft#1883	The port reads a tuple field's place under a link in `stored_tuple_dest_node` (`tuple_field_place`).	selfhost/src/el_ex_link.loft
+registered	loft#868	The port elaborates a parsed syntax tree, so an unknown or poisoned receiver leaves no member token for a statement parser to trip on.

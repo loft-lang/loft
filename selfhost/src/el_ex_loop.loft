@@ -1434,7 +1434,9 @@ pub struct KeyRange {
   pub partial: boolean = false,
   // What stands before the walk's start: a call source held in `_vector_N` (`hold_loop_source`).
   pub pre: vector<ir::Node> = [],
-  // The store type `OpRemove` takes inside a key range walk (`1272`), and the field syntax node.
+  // The store type `OpRemove` takes inside a key range walk (loft#1272) — an index's own, a
+  // sorted one's element type, which owns what the removal frees (loft#903) — and the field
+  // syntax node.
   pub rm_tp: integer = 0,
   pub fie: integer = -1,
   pub ct: ir::TypeT = ir::TyVoid

@@ -99,6 +99,9 @@ pub fn group_member(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// `v.remove(i)` (`@FR-Col-RemoveDense`): the successors slide down one element, measured in the
+// width the vector's storage registers (`content_type`, `@FR-H-Stride`); a group member's removed
+// element is a borrow of the vector (`@FR-O-NoDiverge`), its unlinks run on the record itself.
 pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) -> Ex {
   inner = match el_types::base(x.tp) { TyVector { inner: vi } => vi, _ => ir::TyUnknown { n: 0 } };
   if !el_types::is_unknown(i.tp) && !(el_types::base(i.tp) is TyInteger) {

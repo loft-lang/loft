@@ -381,8 +381,10 @@ fn plain_struct_member(e: el::El, t: ir::TypeT) -> boolean {
 }
 
 // `unbox_tuple_from_dbref`'s cursor: the element held in a work ref typed `ref(<tuple>)`
-// borrowing the vector it is read out of (`vector_element_cursor_deps`), never freed where it
-// borrows — that mark taken on the second pass only (loft#848: the `__ref_N` counter restarts).
+// borrowing the vector it is read out of (`vector_element_cursor_deps`) — through a projection
+// too (loft#1479), or the caller's record a `&(…)` binding names (`@FR-T-Ref`) — the borrow
+// said in its deps (loft#858) and never freed where it
+// borrows (loft#857) — that mark taken on the second pass only (loft#848: the `__ref_N` counter restarts).
 pub fn unbox_cursor(e: el::El, vars: el_vars::Vars, td: integer, elem: ir::Node) -> integer {
   ue = el_ir::unspan(elem);
   borrows_root = match ue {
@@ -490,7 +492,8 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     }
     items += [g!];
   }
-  // (The block's members borrow nothing — the local keeps the read's borrows.)
+  // (The block's members borrow nothing — the local keeps the read's borrows, so the scope end
+  // frees no member and then its record again, `@FR-H-FreeTwice`.)
   ltp = if len(local_tp_members) > 0 && match el_types::base(x.tp) { TyTuple { elems: _ } => true, _ => false } { if x.tp is TyOptional { ir::TyOptional { inner: ir::TyTuple { elems: local_tp_members } } } else { ir::TyTuple { elems: local_tp_members } } } else { x.tp };
   ex(el_ir::v_block([el_ir::v_set(tmp, dense), ir::NdTuple { items: items }], ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] }, "tuple_unbox"), ltp)
 }
@@ -945,7 +948,8 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
   match e.p.nodes[te!] { SCall { at: tca } => { vars.boxed_tuple_at = tca; }, _ => {} }
   x = el_ex_assign::expression(e, vars, te!);
   vars.boxed_tuple_at = tg_outer_boxed;
-  // The element of a member an assignment writes is its place: read dense (`OpGetVector`).
+  // The element of a member an assignment writes is its place, read off the element's own record
+  // (`@FR-T-Proj`): read dense (`OpGetVector`).
   if te! == vars.place_tuple_subject && x.tp is TyOptional && el_types::base(x.tp) is TyTuple {
     vars.place_tuple_opt = true;
     match el_ir::unspan(x.code) {

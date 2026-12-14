@@ -874,7 +874,8 @@ pub fn to_default(e: el::El, t: ir::TypeT) -> ir::Node {
 
 // `fn_number_write` (@PLN199 G0b-2): a named function stored at `pos` of `r` — bound to a
 // `__fn_ref_tmp` first, so the write is that variable's projection (`FnRefDnr`).  Null for a
-// value that is no bare function name (a local, a lambda, a call: not carried).
+// value that is no bare function name (a local, a lambda, a call: not carried).  `h.f = inc`
+// writes the field's place, as its literal does (loft#1072).
 pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Node, val: ir::Node, ft: ir::TypeT) -> ir::Node? {
   // A function-value LOCAL is written as its own projection (`fn_ref_slot_dnr`'s variable arm).
   match el_ir::unspan(val) {
@@ -1246,7 +1247,7 @@ fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer)
 }
 
 // Is field `a` of struct `d` split into its function's number and a closure child record
-// (`fn_ref_field_is_split`: a capturing lambda was assigned to it)?
+// (`fn_ref_field_is_split`: a capturing lambda was assigned to it — @PLN114's split layout)?
 pub fn fn_field_split(e: el::El, d: integer, name: text) -> boolean {
   a = attr_nr(el::def(e, d), name);
   if a < 0 {
@@ -1435,7 +1436,8 @@ pub fn write_op(at: ir::Attribute) -> text {
 }
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
-// through, typed as the field — borrowing what the record borrows, and the record's local.
+// through, typed as the field — borrowing what the record borrows, and the record's local.  The
+// receiver, already elaborated, stays one node the read wraps, reduced once (`@FR-E-Field`).
 // A field read or a method call (`parse_method_selecting`), a method's answer then crossing the
 // 32-bit regime's boundary (`width32_call_result`).
 // `kept`: false where the read is the callee of a call made here (`h.f(…)`, `@FR-L-FieldCall`).
@@ -1640,6 +1642,8 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     // `wrap_chain`: the step wrapped in the `.`'s position on the second pass.
     return if e.first_pass || (f.code is NdNull) { f } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: f.code }, f.tp) };
   }
+  // The diagnostic names the receiver's TYPE as the author writes it, never the def that
+  // represents it — a fn-ref's `i32`, a tuple's `__tuple<…>` (loft#1500, loft#1498).
   if d < 0 && foreign_member_cure(x.tp, name) != "" {
     if !e.first_pass {
       el::diag_error(e, -1, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {foreign_member_cure(x.tp, name)}");
@@ -1727,7 +1731,8 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   if !e.first_pass {
     code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
   }
-  // A field of a record that may be null (`x: S?`) may be null too — unless a guard proved
+  // A field of a record that may be null (`x: S?`) may be null too, the field type's null where
+  // the record is absent (@C80) — unless a guard proved
   // the record present here (`@FR-N-Guard`).  (A guarded PROJECTION — `b.mid != null` — is
   // narrowed on the second pass alone, as Rust's `narrowed_non_null_exprs` is: an inferred local
   // keeps the `τ?` its first-pass read gave it, a block tail reads `τ`.)
@@ -1746,10 +1751,12 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
 // reads the field of the variant the value holds.  It resolves to the first variant declaring
 // `f`; where only some declare it the receiver is guarded by the tag, an absent variant reading
 // the type's null (`guard_variant_receiver`, loft#980); where the declaring variants lay `f` out
-// at different offsets the read switches on the tag (`variant_field_getter`, loft#2441).  Code
+// at different offsets the read switches on the tag (`variant_field_getter`, loft#2441).  The
+// direct read stays what `@C89` keeps enum payloads for.  Code
 // that already knows the variant — a place an `is` test proved — reads it directly.  Only a
 // local or a parameter is carried as the receiver.
 // The first variant of enum `ed` that declares field `name` (`enum_field`'s `found`); -1 for none.
+// Each variant is resolved within its enum (`variant_of`, @PLN22 Phase 1), not by a global name.
 fn first_variant_with(e: el::El, ed: integer, name: text) -> integer {
   for a in el::def(e, ed).attributes {
     v = el::variant_of(e, ed, a.name);
@@ -4008,6 +4015,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     if slot >= 0 {
       hint_nr = el_dispatch::method_hint(e, name, x.tp, slot);
     } else if (name == "map" || name == "filter" || name == "reduce") && !(el_types::peel_link(x.tp) is TyVector) {
+      // `h.map(f)` on a keyed collection or a generator (`@FR-I-Map`, `@FR-I-Filter`,
+      // `@FR-I-Reduce`): hinted under the vector's stub, at the element the source hands on.
       cse = el_ex_loop::combinator_source_elem(e, x.tp);
       if cse != null {
         hint_nr = find_fn(e, name, ir::TyVector { inner: cse!, dep: [] });
@@ -4050,6 +4059,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // `@FR-N-Chain-Place`: the receiver of a mutating method (`clear`, `remove`) is a place, read
+  // at its dense type whatever the chain's nullability.
   if name == "clear" && len(list) == 1 && (el_types::base(x.tp) is TyVector || match x.tp { TyRefVar { inner: cri } => el_types::base(cri) is TyVector, _ => false }) {
     ctp = match x.tp { TyRefVar { inner: cri2 } => el_types::base(cri2), _ => el_types::base(x.tp) };
     mcops = el_ex_into::vector_clear_lowering(e, vars, x.code, ctp);
@@ -4116,6 +4127,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // receiver first (`x.m(a)` is `m(x, a)`, `F-Recv`).
   mset = el_dispatch::own_set(e, name);
   mrecv = routed_receiver(x.tp, types);
+  // (`@FR-G-Default`: a visible interface's default body answers a receiver declaring no `m`.)
   mhas_dflt = !(el_types::type_var(e, el_types::base(mrecv)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(mrecv))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
   d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1)) } else { find_fn(e, name, mrecv) };
   // `Parser::field`'s routine arm: a method of a type another source declares (a used library's
