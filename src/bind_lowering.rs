@@ -231,7 +231,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     }
     // `@FR-B-Copy` — a whole-value bind of a heap record is INDEPENDENT: `d = c` gives `d` its
     // own record.  Asked through `heap_def_nr`, so a struct-enum copies as a struct does, and
-    // through `base()`, so `S?` (the same storage, @FR-L-Null) copies too (loft#1319).
+    // through `base()`, so `S?` (the same storage, @FR-L-Null) copies too.
     // `record_copy_source` reads a `&S` source as its `S` (@FR-C-Ref).
     if let Some(rec) = tp.base().heap_def_nr()
         && let Value::Var(src) = value
@@ -245,11 +245,11 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     }
     // `@FR-O-Proxy` — an element read bound to a local whose deps are EMPTY (it owns: the deps
     // were stripped because it is reassigned later) is MATERIALISED into a store of its own.
-    // Bound as the interior pointer, the reassignment's free would release the CONTAINER
-    // (loft#778); a binding that kept its deps still aliases.  Not for a WITNESSED local
-    // (@FR-O-Witness, loft#1336): its deps are empty only because a later copy stripped them.
+    // Bound as the interior pointer, the reassignment's free would release the CONTAINER;
+    // a binding that kept its deps still aliases.  Not for a WITNESSED local
+    // (@FR-O-Witness): its deps are empty only because a later copy stripped them.
     // Through `heap_def_nr` and `base()`, so a struct-enum or nullable element view
-    // materialises too (loft#1693, loft#1456).
+    // materialises too.
     // A witnessed CAPTURE the copy rule materialised copies too: its witness exists because it
     // is captured (`scopes::witness`), and its deps are empty because the walk stripped them.
     if let Some(rec) = tp.base().heap_def_nr()
@@ -260,7 +260,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
         return FirstArm::ElementCopy { d_nr: rec };
     }
     // `@FR-O-Proxy` — a tuple element bound to a local that OWNS (empty deps) is deep-copied;
-    // one whose deps say borrow aliases, or the copy has an owner nobody frees (loft#1051).
+    // one whose deps say borrow aliases, or the copy has an owner nobody frees.
     if let Type::Reference(rec, _) = tp
         && let Value::TupleGet(_, _) = value
         && tp.depend().is_empty()
@@ -285,7 +285,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
         };
     }
     // A closure call whose target is unresolved: copy a store it hands back that is a
-    // capture, adopt one it minted (@FR-O-Unknown decides, loft#1659).
+    // capture, adopt one it minted (@FR-O-Unknown decides).
     // @FR-B-RefType-Return — a call to a place-returning `-> &T` function or `fn(...) -> &T`
     // value: when the local keeps its borrow deps (`e = first(s)`), it views the returned place
     // directly (`FirstArm::Plain`, zero copy); when its deps were stripped (materialised before a
@@ -813,8 +813,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // half of loft#290).  Bails for every other shape
     // (struct-literal RHS, non-S1 calls, non-tail patterns) —
     // those keep the load-bearing pre-Set FreeRef intact, so
-    // `tests/scripts/130-gridmesh-crystal-equiv.loft` and the
-    // broader moros_* suite stay green.
+    // the moros_* suite stays green.
     let s1_substituted = if let Value::Call(fn_nr, args) = value.unspan() {
         let attrs = data.def(*fn_nr).attributes();
         args.iter().enumerate().any(|(i, a)| {
@@ -899,7 +898,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         Some(base) => base == v || function.tp(base).depend().contains(&v),
         None => false,
     };
-    // loft#615 — an OWNED heap variable that is re-assigned must free the
+    // An OWNED heap variable that is re-assigned must free the
     // store it is dropping, and `Vector` was missing from this list while
     // `Reference` / `Enum` had it.  A `??` materialises its subject into a
     // function-scope owner (`__ncc_N`, see
@@ -908,7 +907,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // `for … { ns = list_dir(d) ?? [] }` leaked exactly (iterations - 1)
     // stores.  Empty deps is loft's owned-vs-borrowed convention, so a view
     // (`vv[i]`, a `??` result naming its owner) still takes no free here.
-    // loft#723 — empty deps is only a PROXY for ownership, and it reads
+    // Empty deps is only a PROXY for ownership, and it reads
     // "owned" for a borrow whose dep list was never populated.  A `??`
     // subject of Reference type is exactly that: the parser materialises
     // it into `__ncc_N` and marks it `skip_free` — the carried fact that
@@ -922,12 +921,12 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // store: `for … { e = f().items[0] ?? P {} }` freed the subject at the
     // body exit, `f()` reallocated the same slot, and the pre-Set free then
     // released that live store before the element read — silent stale bytes
-    // without `LOFT_POISON`, SIGSEGV with it.  The @PLN118 sentinel reset
+    // without `LOFT_POISON`, SIGSEGV with it.  The sentinel reset
     // cannot cover it: that reset hangs off a block-exit free, which a
     // `skip_free` var by definition does not have.
     //
     // An OWNED Vector `??` subject is unaffected — the parser marks that one
-    // `inline_ref`, not `skip_free`, precisely so it keeps the loft#615 free.
+    // `inline_ref`, not `skip_free`, precisely so it keeps that free.
     //
     // The five KEYED kinds are here for the same reason `Vector` is, and were missing:
     // a keyed local's handle is the same store-backed slot, so `c = null` (which lowers
@@ -955,7 +954,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // not peel `Optional`, so a NULLABLE heap-record local (`c: S?` is
     // `Optional(Reference(S))`) matches no arm and skips this whole free path —
     // pre-free, stash and post-free alike — while its dense twin gets all three.
-    // That is `formal/ownership.md` D-own-16's open half, and folding this onto
+    // Folding this onto
     // `owns_freeable_store` is where the peel belongs, so it lands once rather than
     // at whichever site a leak was noticed
     // (doc/claude/plans/own16-displaced-store-free/, step 2).
@@ -989,10 +988,10 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // free's: a rebound by-value parameter is detached in the IR before each rebind
     // (`OpFreeRefIfDistinct(p, snapshot)` and its reset to the sentinel), and a renamed return
     // buffer holds the store its CALLER handed it, which a free here released under the caller
-    // (a re-free under `LOFT_NO_ADOPT_BUFFER_REUSE=1`: tests/scripts/a-value-read-and-dropped-is-
-    // built-outside-the-store.loft's `decode`).  The C writer's `displacing_rebind` frees no
+    // (a re-free under `LOFT_NO_ADOPT_BUFFER_REUSE=1`, in the `decode` of
+    // tests/scripts/a-value-read-and-dropped-is-built-outside-the-store.loft).  The C writer's `displacing_rebind` frees no
     // such argument either.
-    // @PLN220.  `LOFT_ARG_DISPLACED_FREE=1` keeps the free for every argument but the hidden
+    // `LOFT_ARG_DISPLACED_FREE=1` keeps the free for every argument but the hidden
     // buffer, as before.
     // Only the free BEFORE the bind is the scope pass's: `owned_ref` still decides the copy arms
     // below, since a rebound parameter that owns its binding copies a call's answer as any owner
@@ -1002,7 +1001,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // bound to a null or a borrow (`__kvb_N = b.0`, a temporary viewing a store another binding
     // owns) never holds a store of its own, so a reassignment displaces nothing — the C and
     // rustc writers free nothing there either.  One that takes a call's answer may hold a store
-    // that call minted, and keeps its free.  @PLN220.  `LOFT_KEYED_VIEW_DISPLACED_FREE=1` frees
+    // that call minted, and keeps its free.  `LOFT_KEYED_VIEW_DISPLACED_FREE=1` frees
     // again.
     let keyed_view = crate::parser::vectors::owns_keyed_store(function.tp(v))
         && !keyed_null_mints(function, v)
@@ -1041,7 +1040,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     // `OpFreeRef` can only refuse it loudly (`#306`).  @FR-H-Free's `store(r) ≠ 0`
     // side condition is what separates the two frees; see `Stores::free_displaced`.
     let nullable_local = matches!(function.tp(v), Type::Optional(_));
-    // loft#1336 / @FR-O-Witness — a local whose OWNER WITNESS releases its stores.
+    // @FR-O-Witness — a local whose OWNER WITNESS releases its stores.
     // It is never-free, so `owned_ref` above is false and none of the frees below
     // are emitted for it; but the COPY arms further down must still run, because
     // @FR-B-Copy does not depend on who frees: a whole-value bind is independent.
@@ -1576,7 +1575,7 @@ fn exchange_if_free(data: &Data, d_nr: u32, value: &Value, rb: &mut ReBind, firs
 /// (`ReArm::OpaqueCallRef`: copied when it predates the call, adopted when the call minted it)?
 /// Any local; and a renamed return buffer where an entry witness tells the caller's store from
 /// this frame's (`@FR-O-Buffer`), as the C writer's `opaque_callref_stmt` takes it.  Another
-/// argument's store is its caller's, which no bind here may adopt.  @PLN220.
+/// argument's store is its caller's, which no bind here may adopt.
 /// `LOFT_NO_BUFFER_OPAQUE_CALL=1` leaves the return buffer to the plain bind.
 fn opaque_call_destination(
     data: &Data,
@@ -1615,7 +1614,7 @@ fn re_arm(
     // spelling, a `CallRef` whose target resolves (`callee_of`) included: a call handed `v`
     // may answer `v`'s own store, which the copy arm would refill under it (#360), and the
     // join's "fresh" test is a call's — a `??` block's stored-reference arm names a store
-    // neither `v` nor the base owns.  `LOFT_NO_STASHED_JOIN=1` copies them instead.  @PLN220.
+    // neither `v` nor the base owns.  `LOFT_NO_STASHED_JOIN=1` copies them instead.
     let stashed_join = !crate::keys::stashed_join_off();
     let join_shape = if stashed_join {
         crate::use_analysis::first_bind_shape(tp)
@@ -1625,7 +1624,7 @@ fn re_arm(
     // `@FR-O-Move` — a call handed `v` itself as its buffer (S1, `__ref_N = f(x, __ref_N)`, the
     // shape a join arm's owning call is bound in) whose answer may be an ARGUMENT's store: the
     // answer is the buffer the callee filled, a store it made, or `x`'s.  Bound plainly, `v`
-    // named `x`'s store on that path and both were freed (loft#2474's elaborator,
+    // named `x`'s store on that path and both were freed (the elaborator's
     // `arm_delivery`).  Joined on `x` it is copied there and adopted elsewhere; the stashed
     // displaced free releases the buffer's store where the answer is not it.
     // `LOFT_NO_S1_JOIN=1` binds it plainly again.
@@ -1726,7 +1725,7 @@ fn re_arm(
         // the binding at every bind, as the first-bind arm and the C writer take it: the
         // displaced free is witnessed by that buffer (`buffer_witness`), and the scope pass
         // pairs the local with it.  `LOFT_NO_REBIND_ADOPTS_MINTED=1` adopts at a deferred first
-        // bind only and copies at a rebind.  @PLN220.
+        // bind only and copies at a rebind.
         && !((function.is_deferred_first_bind(v) || !crate::keys::rebind_adopts_minted_off())
             && crate::use_analysis::adopts_minted_at_bind(data, function, v, value))
     {
@@ -1798,7 +1797,7 @@ fn binds_a_moved_join(function: &Function, value: &Value) -> bool {
 /// The record a runtime JOIN bind (`OpBindOrCopy`: adopt a fresh answer, copy a borrowed one)
 /// copies into, for a local of type `tp`: a heap record, or a heap enum, which the copy walks
 /// the same way (the C writer's `join_bind` takes both).  `None` for every other type, and for
-/// an enum under `LOFT_NO_ENUM_JOIN=1`, which deep-copies it at every bind as before.  @PLN220.
+/// an enum under `LOFT_NO_ENUM_JOIN=1`, which deep-copies it at every bind as before.
 /// The base a rebind joins on (R1): a choice's whole-variable arm ([`choice_var_arm`]), else
 /// the oracle's `Join` base.
 fn join_base(data: &Data, d_nr: u32, function: &Function, value: &Value, v: u16) -> Option<u16> {
@@ -1851,7 +1850,7 @@ fn join_base_with(
 /// the outer bind, the copy arm could never run (the answer is never the base's store by
 /// then), and the C writer, which asks the value and not the oracle, binds it as it is.  The
 /// outer bind is the plain one on every writer.  Any other block, and a local whose own bind
-/// keeps a view, answer `false` and keep the oracle's reading.  @PLN220.
+/// keeps a view, answer `false` and keep the oracle's reading.
 /// `LOFT_DISCHARGE_BLOCK_JOIN=1` joins such a block again.
 fn block_hands_over_its_own(data: &Data, d_nr: u32, function: &Function, value: &Value) -> bool {
     let Value::Block(b) = value.unspan() else {

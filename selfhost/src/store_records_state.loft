@@ -1396,6 +1396,15 @@ fn fa_dec(arm: text, rec: integer, base: integer, src: integer) -> FirstArmDec {
   FirstArmDec { arm: arm, rec: rec, base: base, src: src }
 }
 
+// The arm a FIRST bind `v = value` takes, by the arm names the bind trace prints, for the records
+// to give each its store meaning.  A `text?` local takes the text arm as `text` does (@PLN25).
+// A whole heap record bound from a variable copies into a record of `v`'s own (F3), `S?` too, as
+// it is the same storage (`@FR-L-Null`), and a `&S` source is read as its `S` (`@FR-C-Ref`).  A
+// closure call whose answer may borrow joins: copied when the answer is the witness's store,
+// adopted when the closure minted it (F6, loft#1248).  A call to a loft-defined function —
+// through a `CallRef` that reaches a definition too (loft#1245), a method or a monomorph
+// (loft#810) — joins per run on a runtime join answer (F9a, @PLN85), adopts a fresh answer, also
+// where the view is elided (F9b, @PLN157 § V-g), and copies any other (F9c).
 #long "inherited"
 pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
   f = r.b.data.definitions[r.d_nr]!.variables;
@@ -1577,6 +1586,10 @@ pub struct SrReBind {
   pub exchange: boolean,
 }
 
+// A reassignment's facts and arm for the records (`binds::re_bind_of`), with the exchange: a
+// call's answer that gives itself up is exchanged into the store `v` keeps, in place of the free
+// that went first and a copy after it (`@FR-H-SwapRebind`).  A nullable local stashed only for
+// the null it may hold counts as a free that goes first, as its dense twin's does (@PLN160).
 pub fn sr_re_bind(r: Run, v: integer, value: ir::Node) -> SrReBind {
   rb0 = binds::re_bind_of(r.b, r.ops.own_ops, r.defs, r.d_nr, v, value);
   f = r.b.data.definitions[r.d_nr]!.variables;
