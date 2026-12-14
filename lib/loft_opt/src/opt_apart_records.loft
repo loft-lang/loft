@@ -374,6 +374,8 @@ fn node(b: ir::Bundle, p: Plan, w: RWalk, x: ir::Node) {
   }
 }
 
+// A bind of a tracked local: anything but its null init declines it, so a record a call fills
+// (the kept buffer of a function-value call) is never an owner held apart (`@FR-R-Apart`).
 fn set(b: ir::Bundle, p: Plan, w: RWalk, sv: integer, rhs: ir::Node) {
   if tracked(w, sv) {
     if !(loop_shape::unspan(rhs) is NdNull) || w.param {

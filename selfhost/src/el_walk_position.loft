@@ -2476,6 +2476,9 @@ fn arg_reaches_walk(
   !p.valid || mp_affects_walk(e.b, p, src_places)
 }
 
+// Whether a walk body's moves can be followed: a body that clears, cuts, sorts or reverses the
+// walked vector is never followed, so after a clear `x#index` still reads the position x stood at
+// rather than the -1 the clear leaves (`@FR-I-Index`).
 fn scan_followable_body_node(
   e: el::El,
   f: ir::Function,

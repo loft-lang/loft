@@ -1,4 +1,5 @@
-uncarried	1
+uncarried	0
 port	lib/loft_vm/src/run.loft
 port	selfhost/src/create.loft
 registered	tests/issues.rs	The guard pins the Rust generator's own output, src/fill.rs, against its regeneration; the port's generated table is written by its own generator and this guard does not read it.
+registered	@FR-R-FastTable	the port owes it: a second operator table with the direct stack path compiled in, for a run whose stack access is fixed; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

@@ -132,7 +132,8 @@ pub fn store_native(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integ
     return E { code: "(uint8_t) loft_image_write(cx, loft_types, loft_ntypes, {r}, {path}, {sc})", kind: K_BOOL };
   }
   if route == "n_store_load" && len(args) == 2 {
-    // The gate reads the layout of the store's root type, the value's static type.
+    // The gate reads the layout of the store's root type, the value's static type; the load
+    // runs the image's soundness walk under that type at every load (`@FR-S-Sound`, @C178).
     tp = root_of(x, w, args[0]!, "a loaded value whose store type is not known here");
     if tp < 0 {
       return none();
