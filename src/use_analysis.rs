@@ -10713,9 +10713,7 @@ pub(crate) fn call_written_roots(
             let params = callee_written_params(data, *callee, memo, &mut Vec::new());
             for (i, arg) in args.iter().enumerate() {
                 if params.contains(&(i as u16))
-                    || (*def.code() == Value::Null
-                        && !data.bodied_elsewhere.contains(callee)
-                        && !native_reads_its_arguments(def.name()))
+                    || (data.is_native_callee(*callee) && !native_reads_its_arguments(def.name()))
                     || matches!(
                         def.attributes.get(i).map(|a| a.typedef.base()),
                         Some(Type::RefVar(_))
@@ -10852,7 +10850,7 @@ fn lambda_written_fields(
                 for (i, arg) in args.iter().enumerate() {
                     if let Some(off) = field_root(data, arg, cp)
                         && (params.contains(&(i as u16))
-                            || *cdef.code() == Value::Null
+                            || data.is_native_callee(*callee)
                             || matches!(
                                 cdef.attributes.get(i).map(|a| a.typedef.base()),
                                 Some(Type::RefVar(_))

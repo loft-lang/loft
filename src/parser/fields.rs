@@ -4078,7 +4078,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             let Value::Call(d_nr, args) = root.unspan() else {
                 return None;
             };
-            if !self.data.def(*d_nr).is_loft_defined() {
+            if !self.data.loft_defined(*d_nr) {
                 return None;
             }
             // The return type's deps are the CALLEE's attribute numbers, bridged to this frame
@@ -4107,7 +4107,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         let Value::Call(d_nr, _) = code.unspan() else {
             return None;
         };
-        if !self.data.def(*d_nr).is_loft_defined() {
+        if !self.data.loft_defined(*d_nr) {
             return None;
         }
         Some(self.bind_inline_container(code, typedef))

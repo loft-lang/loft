@@ -13,3 +13,8 @@ pub fn walk(xs: vector<integer>, f: fn(integer)) {
 pub fn mark(d: Def) {
   d.code += [9];
 }
+
+// Reads a definition: what a caller's closure asks of a record it captured.
+pub fn has_code(d: Def, n: integer) -> boolean {
+  n < len(d.code)
+}

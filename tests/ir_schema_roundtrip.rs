@@ -547,7 +547,10 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// in a table of the field's own, whatever was parsed or placed before it.  In `p6` a caller
 /// hands a view to a placed function: it stays a view when the function writes nothing
 /// through that parameter and is copied when it does, as with the function parsed (the
-/// header's `@writes`, `use_analysis::callee_written_params`).
+/// header's `@writes`, `use_analysis::callee_written_params`).  In `p7` an element of a placed
+/// accessor's answer is read through a container the caller names (`Data::loft_defined`), and
+/// in `p9` a closure hands a captured record to a placed function that only reads it
+/// (`Data::is_native_callee`): each as with the function parsed.
 /// @falsified-at: e55a6255e2 — by hand: `headers::place` leaving a tuple stub's mark unpatched
 /// → `p2.loft` fails (`y`'s tuple types name no definition).
 /// @falsified-at: e09a894172 — by hand: `seed_placed_work_buffers` not seeding → `p3.loft`
@@ -561,6 +564,9 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// called with → `p5.loft` fails (`main::Holder`'s work-ref is `Var(6)` written, `Var(1)` placed).
 /// @falsified-at: c766400b00 — by hand: `call_written_roots` reading a placed function as a
 /// native one → `p6.loft` fails (`__closure_total_0` adopts `defs`, which the parse borrows).
+/// @falsified-at: ff8150928f — `p7.loft` fails (`main::n_value_of` returns a view of `st`
+/// where the parse returns into `__retbuf`), and `p9.loft` fails (`__closure_count_0` adopts
+/// `d`, which the parse borrows).
 #[cfg(feature = "mmap")]
 #[test]
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {
@@ -573,6 +579,8 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
         ("p4.loft", &[][..], &["n", "p", "m"][..]),
         ("p5.loft", &["k", "f"][..], &["c1", "c2"][..]),
         ("p6.loft", &["g"][..], &[][..]),
+        ("p7.loft", &["h"][..], &[][..]),
+        ("p9.loft", &["g"][..], &[][..]),
     ] {
         let headers =
             std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));

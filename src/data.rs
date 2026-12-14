@@ -15482,6 +15482,23 @@ impl Data {
     /// (`@FR-R-WorkBuffer`'s result clause, `loft_callee_admits`): it answers the same whether
     /// the callee was parsed or placed.  A pass that rewrites `d`'s own body asks whether
     /// the code is here instead.
+    /// Is callee `d` NATIVE to a caller that asks what it does: no code here, and no loft body
+    /// placed from a header (`@PLN249`).  A write analysis reads a native as one that may
+    /// write every argument; a placed function says what it writes in its header instead
+    /// (`use_analysis::callee_written_params`).
+    #[must_use]
+    pub fn is_native_callee(&self, d: u32) -> bool {
+        *self.def(d).code() == Value::Null && !self.bodied_elsewhere.contains(&d)
+    }
+
+    /// [`Definition::is_loft_defined`] asked by a CALLER: a function placed from a header with a
+    /// loft body answers as it does parsed (`@PLN249`).  Its code is not here, so a pass that
+    /// walks the callee's body still asks the definition itself.
+    #[must_use]
+    pub fn loft_defined(&self, d: u32) -> bool {
+        self.def(d).is_loft_defined() || self.bodied_elsewhere.contains(&d)
+    }
+
     #[must_use]
     pub fn has_loft_body(&self, d: u32) -> bool {
         let def = self.def(d);

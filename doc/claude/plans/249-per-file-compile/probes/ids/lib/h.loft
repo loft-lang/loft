@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// A store of definitions read through an accessor that answers a view of its parameter.
+pub enum Ty {
+  TyVoid,
+  TyInt { pub bits: integer },
+  TyRef { pub n: integer, pub dep: vector<integer> }
+}
+pub struct Attr { pub name: text, pub typedef: vector<Ty> }
+pub struct Def { pub name: text, pub attributes: vector<Attr> }
+pub struct Data { pub definitions: vector<Def> }
+pub struct Bundle { pub data: Data }
+pub struct Store { pub b: Bundle }
+
+pub fn def(st: Store, d: integer) -> Def {
+  st.b.data.definitions[d]!
+}
