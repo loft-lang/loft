@@ -19,7 +19,10 @@
 //! displaced free: a `Pre` free whose witness is the call's hidden return buffer.  `re_bind`
 //! answers that only for a value that reads neither `d` nor a view of it, is no new record, and a
 //! `d` that is no nullable, no witnessed (never-free) local and no argument — so the callee never
-//! reads the record it rewrites.  Two facts are asked on top: the buffer is named nowhere but this
+//! reads the record it rewrites.  A nullable `d` is stashed for its null alone where every other
+//! fact holds (the value reads neither `d` nor a view of it and may not name its store, `d` is
+//! no witnessed local, the value no new record): the null-guarded clear covers that null, so it
+//! is handed as well (`LOFT_NO_REBIND_NULLABLE_AS_BUFFER=1` keeps its buffer).  Two facts are asked on top: the buffer is named nowhere but this
 //! call (a pooled buffer is minted and serves other sites; its releases and identity tests read
 //! a null that stays null), and `re_bind`'s answer for the
 //! substituted bind is no free at all on a plain arm.  Any other answer keeps the hoisted buffer,
@@ -110,7 +113,18 @@ fn chosen(code: &Value, data: &Data, d_nr: u32, function: &Function) -> HashSet<
             return why("the buffer is named elsewhere");
         }
         let rb = crate::bind_lowering::re_bind(data, d_nr, function, *v, value);
-        if !matches!(rb.free, DisplacedFree::Pre { .. }) || rb.buffer_witness != Some(w) {
+        // A nullable local is stashed for its null alone where nothing else asks for the stash:
+        // the value reads neither it nor a view of it, may not name its store, and no witness
+        // or interior record is involved.  The handed bind's clear is guarded by the null.
+        let null_only_stash = rb.free == DisplacedFree::Stash
+            && rb.nullable_local
+            && !rb.rhs_reads_v
+            && !rb.rhs_may_alias_v
+            && !rb.witnessed
+            && !rb.rhs_is_new_record
+            && !crate::keys::env_set("LOFT_NO_REBIND_NULLABLE_AS_BUFFER");
+        let first = matches!(rb.free, DisplacedFree::Pre { .. }) || null_only_stash;
+        if !first || rb.buffer_witness != Some(w) {
             let facts: Vec<&str> = [
                 (rb.rhs_reads_v, "reads"),
                 (rb.nullable_local, "nullable"),

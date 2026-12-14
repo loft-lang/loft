@@ -875,6 +875,16 @@ where the pool's mint is hoisted ahead of a comprehension loop around the call. 
 `tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft`
 and its IR pin in `tests/answer_guards.rs` guard the summary.
 
+*Record (2026-12-14) — a nullable local is handed too.*  With the summary whole, the declines
+split by `re_bind`'s facts (`LOFT_TRACE_REBIND_BUFFER` names them): 72 rebinds had no free at
+all (a first bind under another name), 51 a stash because the value reads the local, 44 a stash
+for the local's null alone.  The last group is sound to hand: nothing else asks for the stash,
+and the handed bind's clear is guarded by the null, so a null `d` takes a mint and a live one
+is refilled.  The corpus's `FreeRefUnlessEntry` sites go 337 -> 303, each traded for a null
+test and a clear.  Guard: the suite cell
+`rules/heap/H-ClearRelease/a-nullable-local-rebound-from-a-call-in-a-loop-is-refilled-and-keeps-no-old-record.loft`;
+`LOFT_NO_REBIND_NULLABLE_AS_BUFFER=1` keeps the buffer.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
