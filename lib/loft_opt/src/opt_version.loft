@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// @I68 — the C generator's versioned leaves.
 // @PLN91 strand 12 — `@FR-R-Version`'s analysis as `src/opt/version.rs` answers it: a LEAF's
 // fast path read off its body — the `if`s decided toward the arm that alone touches an element,
 // the element accesses at a linear index, and the tests that prove them, in order: the
@@ -28,7 +29,8 @@ pub const DECIDED_F = -2901;
 pub const RAW = -2902;
 pub const PLAIN = -2903;
 
-// A linear expression over the leaf's parameters and inputs; each operator carries its node's
+// A linear expression over the leaf's parameters and the held-inputs twin's inputs
+// (`@FR-R-Inputs`: record scalars and held headers' lengths); each operator carries its node's
 // key (`def * KEY + id`).
 pub enum Lin {
   LConst { pub k: integer },
@@ -352,6 +354,8 @@ struct VWalk {
   err: text,
 }
 
+// Plain `integer`, null its sentinel.  `integer?` is refused by name (`@FR-N-Shape`): the guard
+// compares bound values, and a null has none.
 fn plain_integer(t: ir::TypeT) -> boolean {
   if t is TyOptional {
     return false;

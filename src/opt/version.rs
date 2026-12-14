@@ -6,7 +6,7 @@
 //!
 //! A leaf is a function with no loop and no call but operators.  Its FAST PATH is read off
 //! its body here: every `if` whose condition is integer comparisons of LINEAR expressions over
-//! the parameters and the held-inputs twin's inputs (`(R-Inputs)`: record scalars and held
+//! the parameters and the held-inputs twin's inputs (`@FR-R-Inputs`: record scalars and held
 //! headers' lengths), and one of whose arms alone reads or writes a vector element, is
 //! DECIDED toward that arm; every element read or written at a linear index takes the tests
 //! `0 <= index` and `index < len`.  Those tests, in order, are the PRECONDITION; the writer
@@ -38,9 +38,9 @@ pub enum Lin {
     Const(i64),
     /// A scalar parameter, by its variable.
     Param(u16),
-    /// A record parameter's scalar field: an `(R-Inputs)` scalar input `(parameter, offset)`.
+    /// A record parameter's scalar field: an `@FR-R-Inputs` scalar input `(parameter, offset)`.
     Input(u16, i64),
-    /// The length of the vector at an `(R-Inputs)` header input `(parameter, offsets)`.
+    /// The length of the vector at an `@FR-R-Inputs` header input `(parameter, offsets)`.
     Len(u16, Vec<i64>),
     Add(Box<Lin>, Box<Lin>, usize),
     Sub(Box<Lin>, Box<Lin>, usize),

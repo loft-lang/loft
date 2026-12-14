@@ -13,8 +13,8 @@ use loop_shape;
 use own;
 use opt_non_sentinel;
 
-// The facts of one function: its variables, the locals whose buffer was placed in another
-// record's store, and the locals that host one.
+// The facts of one function: its variables, the locals whose buffer `@FR-R-Place` claimed in
+// another record's store, and the locals that host one — none of them fresh.
 pub struct Facts {
   pub d: integer,
   pub placed: vector<boolean>,
@@ -147,7 +147,8 @@ fn fork(f: ir::Function, x: integer) -> vector<integer> {
 
 fn distinct_at(b: ir::Bundle, facts: Facts, a: integer, c: integer, depth: integer) -> boolean {
   f = b.data.definitions[facts.d]!.variables;
-  // A forked chain is apart from the other variable when every branch is.
+  // A forked chain is apart from the other variable when every branch is (`@FR-R-RecPtr`'s
+  // choice clause).
   if depth < 4 {
     branches = fork(f, a);
     if len(branches) > 0 {
@@ -197,7 +198,8 @@ pub fn assumed(facts: Facts, a: integer, c: integer) -> boolean {
   false
 }
 
-// `apart_from_argument`: is the store `x` names provably apart from the store of argument `p`?
+// `apart_from_argument`, `@FR-R-Header`'s parameter clause: is the store `x` names provably
+// apart from the store of argument `p`?
 // Where `x`'s chain ends at a store this activation minted that is no argument itself, or where
 // a run-time test proved the pair apart.
 pub fn apart_from_argument(b: ir::Bundle, facts: Facts, p: integer, x: integer) -> boolean {
@@ -212,7 +214,9 @@ pub fn apart_from_argument(b: ir::Bundle, facts: Facts, p: integer, x: integer) 
   assumed(facts, p, t) || (t != p && !f.variables[t]!.argument && fresh(b, facts, t))
 }
 
-// `distinct`: are the records `a` and `c` name proved to live in different stores?
+// `distinct`: are the records `a` and `c` name proved to live in different stores, so a growth
+// of the one cannot move the other?  It answers `@FR-R-Base`'s growth clause and `@FR-R-RecPtr`'s
+// remainder clause.
 pub fn distinct(b: ir::Bundle, facts: Facts, a: integer, c: integer) -> boolean {
   distinct_at(b, facts, a, c, 0)
 }

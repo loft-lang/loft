@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// @I68 — the C generator's header holds.
 // @PLN91 strand 12 — `src/opt/apart.rs`: `@FR-R-Header`'s apart clause.  A loop the header
 // gate declines still holds the headers of the vectors it only READS when the stores they
 // live in are this activation's alone and nothing in the body can reach them another way.
@@ -119,6 +120,8 @@ fn has(list: vector<integer>, x: integer) -> boolean {
   false
 }
 
+// A mention of `x` in context `ctx`.  A text value read out of a store is no handle on it
+// (`@FR-R-TextBorrow`'s text-value clause), and a scalar names no store: neither taints.
 fn mention(b: ir::Bundle, s: Walk, x: integer, ctx: integer) {
   f = b.data.definitions[s.d]!.variables;
   inside = x >= 0 && x < len(f.variables);
@@ -314,7 +317,9 @@ fn node(b: ir::Bundle, w: opt_writes::Writes, s: Walk, n: ir::Node, ctx: integer
   }
 }
 
-// `minted_here`: a local with no dependencies whose every binding is a store mint.
+// `minted_here`: a local with no dependencies whose every binding is a store mint — the empty
+// dep list read as "this call allocated it" (`@FR-O-Proxy`), which drives a header hold, never a
+// free.
 fn minted_here(b: ir::Bundle, d: ir::Definition, v: integer) -> boolean {
   f = d.variables;
   if v < 0 || v >= len(f.variables) || f.variables[v]!.argument || len(own::tp_depend(f, v)) != 0 || len(d.code) == 0 {
@@ -344,7 +349,8 @@ fn param(f: ir::Function, t: integer) -> boolean {
 }
 
 // `apart_headers`: of the candidate vectors (`paths`, `roots`), which keep a header in loop
-// `lp` — per candidate, true for a kept one.  `lent[t]` says `t` is a work buffer.
+// `lp` — per candidate, true for a kept one.  `lent[t]` says `t` is a work buffer the caller
+// lends (`@FR-R-WorkBuffer`), named by nothing but this frame.
 pub fn apart_headers(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block, paths: vector<text>, roots: vector<integer>, lent: vector<boolean>) -> vector<boolean> {
   apart_headers_with(b, w, facts, vd, lp, paths, roots, lent, false)
 }
@@ -439,7 +445,7 @@ fn apart_headers_with(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
     return grown_out;
   }
   // The parameter clause: every store the body can write or grow is proven apart from the
-  // parameter's.
+  // parameter's — minted here, or a pair `@FR-R-Alias`'s versioned copy tested at run time.
   for t in 0..count {
     if !kept_owners[t]! || !param(f, t) || opt_facts::fresh(b, facts, t) {
       continue;

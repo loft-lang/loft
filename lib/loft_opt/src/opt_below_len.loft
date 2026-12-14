@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// @I68 — the C generator's dropped index tests.
 // @PLN91 strand 12 — `@FR-R-Base`'s guard clause as `src/opt/below_len.rs` answers it: the
 // element accesses a passed test keeps below their vector's length.  `v[e]` reads or writes an
 // element whose index is below `len(v)` when a test `e < len(v)` passed on every path to it and
@@ -50,7 +51,9 @@ pub fn enabled() -> boolean {
   (env_variable("LOFT_NO_GUARD_BOUND") ?? "0") == "0"
 }
 
-// Is the index slot `idx` one a passed test keeps below its vector's length?
+// Is the index slot `idx` one a passed test keeps below its vector's length?  The upper bound
+// only: a writer that drops the index test also needs `e >= 0` (`@FR-R-Range`'s index clause),
+// since loft reads a negative index from the end.
 pub fn guarded(idx: ir::Node) -> boolean {
   match idx {
     NdSpan { pos, inner: _ } => pos.line == 0 && pos.pos == MARK && pos.file == "",

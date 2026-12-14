@@ -51,7 +51,7 @@ const SETTERS: &[&str] = &[
     "OpSetSingle",
 ];
 
-/// `@FR-R-KeyedEntry`'s SUBSCRIPT clause — `coll[k₁, …] = T{…}`, the `(R-InPlaceLiteral)`
+/// `@FR-R-KeyedEntry`'s SUBSCRIPT clause — `coll[k₁, …] = T{…}`, the `@FR-R-InPlaceLiteral`
 /// keyed site whose literal writes its fields with `writes` (each `(setter, byte offset)`):
 /// the offsets of the hash's key parts when the entry under the key may be OVERWRITTEN in
 /// place of removed and claimed again.

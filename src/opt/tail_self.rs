@@ -19,7 +19,7 @@
 //!
 //! A scalar parameter is rebound by a copy, as a call binds it.  A parameter held in a store
 //! (a record, a vector, a collection, an iterator) is a pointer the frame never owned — a call
-//! SHARES it with the caller (calls.md `(F-ParamHeap)`) — so its rebind is exact when the
+//! SHARES it with the caller (calls.md `@FR-F-ParamHeap`) — so its rebind is exact when the
 //! argument is such a pointer too: the parameter itself (then nothing moves), another
 //! parameter, or a part of one (`p.next`, `v[i]`, a projection rooted at a parameter); a text
 //! or `&` parameter passes through only as itself.  An argument that MAKES a value — a call, a
@@ -623,7 +623,7 @@ fn statement(v: &mut Value, epi: &[Value], depth: usize, cx: &mut Cx) {
 }
 
 /// The jump: every argument into its temporary, the frame's releases (after the reads, as
-/// `(O-Detach)` asks), every parameter from its temporary — so an argument that reads a
+/// `@FR-O-Detach` asks), every parameter from its temporary — so an argument that reads a
 /// parameter reads the value before any rebind — then the loop continues, by the depth of the
 /// user loops between the call and the function's own loop.  A parameter passed through as
 /// itself is not touched: it already holds what the call would bind.  A hidden argument (the
@@ -637,7 +637,7 @@ fn jump(args: Vec<Value>, epi: &[Value], depth: usize, cx: &Cx) -> Value {
         }
         let pointer = crate::data::is_dbref_slot(cx.vars.tp(p).base());
         if pointer {
-            // A record `Set` COPIES (`(B-Copy)`: a fresh record per pass, which nothing would
+            // A record `Set` COPIES (`@FR-B-Copy`: a fresh record per pass, which nothing would
             // free) and a `Set` on a store-held slot is an owning assignment (it releases what
             // the slot holds), so a pointer travels by the raw slot store on both sides; the
             // temporary's slot was declared before the loop (`rewrite_body`).

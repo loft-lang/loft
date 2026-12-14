@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks.
 // @PLN91 — `src/opt/lift_reuse.rs` transcribed (`@FR-R-LiftReuse`): lifted call results
 // (`__lift_N`) that are tuples of scalars and whose live ranges over the body's top-level
 // operators do not overlap share one variable.  In order of first mention a lift takes a

@@ -1,2 +1,4 @@
-uncarried	3
+uncarried	0
 port	lib/loft_opt/src/opt_apart_records.loft
+registered	@FR-R-HandOver	the rotate from an apart source is written by the C writer's port (`apr_rotate`), not planned here	lib/loft_cgen/src/cgen_apart.loft
+registered	@PLN199	the port names no layout type: its C holds each buffer per variable (`loft_apo<var>`), so no name of it depends on a definition number

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks.
 // A character walk over a text local, recognised (@PLN91): the port of
 // `opt::char_walk::char_walks` (`src/opt/char_walk.rs`), the decision `@FR-R-Fuse`'s text
 // walk step and the range facts both read.  Shared by the bytecode writer (`bgen_loop.loft`),
@@ -204,8 +205,8 @@ fn gather(b: ir::Bundle, d: integer, n: ir::Node, out: vector<CharWalk>, yields:
   }
 }
 
-// `char_walks`: the walks of definition `d`, one per loop variable.  A generator has none:
-// its loop variables live on its state machine.
+// `char_walks`: the walks of definition `d`, one per loop variable.  A generator has none, as
+// `@FR-R-LazySplit` declines one whole: its loop variables live on its state machine.
 pub fn walks(b: ir::Bundle, d: integer) -> vector<CharWalk> {
   out: vector<CharWalk> = [];
   yields: vector<boolean> = [false];

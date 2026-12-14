@@ -10,9 +10,9 @@ use crate::data::{Block, Data, Value};
 use crate::loop_shape::is_break_block;
 
 /// The head of a vector iteration, as the parser lowers `for e in v`: the loop variable,
-/// the `#index` it steps, the vector operand and the element size.  ONE home — the record
-/// address (`@FR-R-RecPtr`'s base clause) reads the shape here and so does the non-sentinel
-/// pass, which seeds the index as never-null off the loop's own bound (`@FR-R-Counter`).
+/// the `#index` it steps, the vector operand and the element size.  ONE home — the
+/// non-sentinel pass reads the shape here, and seeds the index as never-null off the loop's
+/// own bound (`@FR-R-Counter`).
 pub struct VectorIteration<'a> {
     pub loop_var: u16,
     pub index: u16,
@@ -34,9 +34,8 @@ pub fn iteration_head<'a>(stmt: &'a Value, data: &Data) -> Option<VectorIteratio
     element_read(loop_var, read, data).filter(|it| it.index == index)
 }
 
-/// `@FR-R-RecPtr`'s base clause, the counted form `@FR-R-ForwardWalk` leaves: the binding
-/// `e = <element read>` of an element at an index local — a walk rewritten as a counted
-/// loop reads its element as the body's first statement, indexed by the range's counter.
+/// The binding `e = <element read>` of an element at an index local — a walk rewritten as a
+/// counted loop reads its element as the body's first statement, indexed by the range's counter.
 /// The caller checks the index against the held header's length itself, so any index local
 /// is sound here.
 #[must_use]

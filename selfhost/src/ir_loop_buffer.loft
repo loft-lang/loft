@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks.
 // @PLN91 — `src/opt/loop_buffer.rs` transcribed (`@FR-R-LoopBuffer`): a vector local declared
 // `[]` inside a loop keeps its store and its vector across the passes.  The buffers are
 // `hoist::loop_buffers`' (`ir_hoist`), less the ones another rule owns (`ir_buffer_owner`).

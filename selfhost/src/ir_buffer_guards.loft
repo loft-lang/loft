@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I60 — the deps tracker: a guard whose answer the compiler knows; the guards are
+// `RUNTIME_LIFETIME.md` M3.
 // @PLN91 / @PLN239 P1 S5 + P4 S1/S3 — `src/opt/buffer_guards.rs` transcribed: simplify or remove
 // `OpFreeRefIfDistinct` call-buffer guards whose answer is statically known (answer-is-buffer,
 // live-buffer summary, always-null caller hidden buffer, and minted-pair slots).
@@ -852,6 +854,9 @@ struct NullCheck {
   other: boolean
 }
 
+// The mentions of `buf`, read as a whitelist: its null inits, the buffer argument of one named
+// call and its frees.  Anything else — a call through a function value, whose buffer the C writer
+// parks (`@FR-R-FnRefBuffer`), among them — marks it `other` and keeps the guard.
 fn walk_always_null(b: ir::Bundle, n: ir::Node, buf: integer, st: NullCheck) {
   if st.other {
     return;
@@ -914,6 +919,8 @@ fn always_null(b: ir::Bundle, code: ir::Node, buf: integer) -> boolean {
   !st.other && st.calls == 1 && st.vars == st.allowed
 }
 
+// Does a vector buffer's null init MINT its store?  It does unless the lazy pass marked it
+// (`@FR-O-LazyBuffer`): only a buffer whose null init writes null is null where it is set so.
 fn vector_null_mints(f: ir::Function, v: integer) -> boolean {
   if v < 0 || v >= len(f.variables) {
     return false;
@@ -1008,6 +1015,8 @@ fn apply_decisions(n: ir::Node, decided: vector<GuardDecision>, guarded: integer
   rebuilt
 }
 
+// A caller's hidden buffer null at every guard `@FR-O-Buffer` places: the guard freeing it
+// frees null, which is nothing (`@FR-H-FreeNull`), and the other is the plain free of the answer.
 fn is_null_buffer_cand(b: ir::Bundle, f: ir::Function, code: ir::Node, buf: integer) -> boolean {
   if buf < 0 || buf >= len(f.variables) {
     return false;

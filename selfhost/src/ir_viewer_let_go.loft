@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I60 — Scope & dependency/lifetime tracker (deps): a lift viewer's let-go ahead of a rebind
+// @I60 — Scope & dependency/lifetime tracker (deps): a lift viewer's let-go ahead of a rebind;
+// the let-go is a test on every rebind, `RUNTIME_LIFETIME.md` M3.
 //
 // @PLN91 / @PLN239 P3 S5 — `src/opt/viewer_let_go.rs` transcribed: remove a lift viewer's let-go
 // (`if OpDistinctStore(v, l) null else v = null`) ahead of a rebind of `v` that, by `re_bind`,
@@ -26,7 +27,9 @@ struct Ctx {
   op_distinct: integer
 }
 
-// The local `op` lets go of one lift, or -1.
+// The local `op` lets go of one lift, or -1: the let-go `if OpDistinctStore(v, l) null else
+// v = null` makes the displaced free at the rebind find the null sentinel, so the lift releases
+// its store once (`@FR-H-FreeTwice`).
 fn let_go_of(cx: Ctx, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
     NdIf { cond, t, f } => {

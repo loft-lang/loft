@@ -633,8 +633,9 @@ pub fn mint_target(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir
 }
 
 // `mint_push_qualifies`: a mint into a plain vector of records — a struct, or a user struct
-// enum — takes a push header; a heap-owning element only with `heap`.  Not the synthetic
-// `__nullable<S>`, whose discriminant no literal writes (`@FR-R-PushRec`).
+// enum — takes a push header (@PLN157 § V-t); a heap-owning element only with `heap`.  Not the
+// synthetic `__nullable<S>`, whose discriminant no literal writes (`@FR-R-PushRec`).  The enum
+// clause has its generation-time switch (`@FR-R-Switch`).
 pub fn mint_push_qualifies(b: ir::Bundle, vector_tp: integer, heap: boolean) -> boolean {
   if vector_tp < 0 || vector_tp >= len(b.types) {
     return false;
