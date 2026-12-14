@@ -35,6 +35,7 @@ use el_ex_into;
 use el_ex_builtin::*;
 use el_diag;
 use diagnostics;
+use el_ex_if;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -1529,7 +1530,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       }
       el_vars::set_skip_free(vars, fw, "parse_part_inner");
       // (The read bound for the call borrows nothing: the temporary lives for the call alone.)
-      return ex(el_ir::v_block([el_ir::v_set(fw, el_ex_null::block_typed(read.code, el_types::with_deps(read.tp, []))), cr.code], cr.tp, "fn_call_tmp"), cr.tp);
+      return ex(el_ir::v_block([el_ir::v_set(fw, el_ex_if::block_typed(read.code, el_types::with_deps(read.tp, []))), cr.code], cr.tp, "fn_call_tmp"), cr.tp);
     }
   }
   // The same through a CALL's result (`mk(1).f(21)`): the record held in a work ref first

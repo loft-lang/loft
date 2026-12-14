@@ -27,6 +27,7 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_if;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
@@ -282,7 +283,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     last = if hc == null { null } else if incl { hc } else { hc! - 1 };
     end_fits = last != null && last! <= spec.max && last! >= spec.min;
     if !end_fits {
-      ju = el_ex_null::int_arm_union(e, base_in, h.tp);
+      ju = el_ex_if::int_arm_union(e, base_in, h.tp);
       if ju != null {
         elem_t = match ju! { TyOptional { inner: jui } => jui, _ => ju! };
       }

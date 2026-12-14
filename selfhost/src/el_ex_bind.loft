@@ -27,7 +27,7 @@ use binds;
 use el_ex_place;
 use el_ex_object;
 use el_ex_call;
-use el_ex_null;
+use el_ex_if;
 use el_ex_match;
 use el_ex_literal;
 use el_ex_for;
@@ -84,7 +84,7 @@ pub fn discharge_copy_typed(e: el::El, rhs: integer, x: Ex) -> ir::Node {
   match e.p.nodes[rhs] {
     SPostfix { op } => {
       if op == "!" && el_ir::unspan(x.code) is NdBlock {
-        return el_ex_null::arm_typed(x.code, el_types::deps(x.tp));
+        return el_ex_if::arm_typed(x.code, el_types::deps(x.tp));
       }
     },
     _ => {}
