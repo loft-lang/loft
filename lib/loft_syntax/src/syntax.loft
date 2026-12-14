@@ -1751,6 +1751,8 @@ fn is_not_mark(p: Syntax) -> integer? {
   }
 }
 
+// A capture list after an `is` variant is one only where a body's `{` or a next arm's `|`
+// follows it: braces before an `else` are the BODY (`if a.k is KA { b } else { c }`, loft#2544).
 fn is_cap_next(p: Syntax) -> integer? {
   if p.src[p.pos] is LBrace || p.src[p.pos] is Pipe { p.pos } else { null }
 }

@@ -1,4 +1,4 @@
-uncarried	18
+uncarried	6
 port	selfhost/src/el_ex_name.loft
 registered	@FR-M-Unit	the port names a pattern's enum in the elaborator's match file (`struct_enum_of`)	selfhost/src/el_ex_match.loft
 registered	@FR-M-Variant	the port names a pattern's enum in the elaborator's match file (`struct_enum_of`)	selfhost/src/el_ex_match.loft
@@ -6,3 +6,11 @@ registered	@FR-P-IterBound	the port bounds the iterator pull in the elaborator's
 registered	@FR-P-Rest	the port elaborates a slice pattern and its rest in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
 registered	@FR-P-Point	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@PLN35	the port elaborates the PEG matching of slice and cursor patterns in the elaborator's match file, which cites the plan	selfhost/src/el_ex_match.loft
+registered	@FR-H-Stride	the port reads a linked element through its id and a narrow one at its declared width in the elaborator's base file (`linked_record`, `elem_read`)	selfhost/src/el_ex_base.loft
+registered	@FR-T-Record	the port unboxes a tuple slice element member by member in the elaborator's match file (`slice_arm`)	selfhost/src/el_ex_match.loft
+registered	@FR-G-Own	the port moves an iterator's yield into the match buffer in the elaborator's match file (`stream_match`)	selfhost/src/el_ex_match.loft
+registered	@FR-P-Cap-Fresh	the port materialises a rest or a run into a fresh vector in the elaborator's pattern file (`slice_vector`)	selfhost/src/el_ex_pattern.loft
+registered	@FR-B-Scope	the port types a rest as a fresh owned binding in the elaborator's pattern file (`slice_vector`)	selfhost/src/el_ex_pattern.loft
+registered	@FR-H-Alloc	the port refuses a projected repetition field of a heap type (`slice_vector`: "a projected repetition field of this type"), so it makes no field view
+registered	loft#2544	the port reads an `is` capture list in the syntax library (`is_cap_next`)	lib/loft_syntax/src/syntax.loft
+registered	loft#2522	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/M-Match/a-match-over-a-later-functions-value-reads-every-pattern-kind-its-subject-in-its-own-temp.loft shows it

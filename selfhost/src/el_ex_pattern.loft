@@ -855,7 +855,9 @@ pub struct SliceProj { pub vd: integer, pub fa: integer, pub ft: ir::TypeT }
 // `materialize_named_rest` / `materialize_field_projection` with `materialize_iterator`'s element
 // loop: `rv` a fresh vector in a store of its own, each element of `sv` from `lo` up to `hi`
 // (`step` apart — 2 skips a separated run's separators) appended — the element itself, or with
-// `proj` its field.
+// `proj` its field.  The vector is FRESH (`@FR-P-Cap-Fresh`), and typed owned before it is filled:
+// a pattern binding is a new binding (`@FR-B-Scope`), whatever store an earlier arm's same name
+// viewed.
 pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT, rv: integer, lo: ir::Node, hi: ir::Node, step: integer, proj: SliceProj?) -> ir::Node? {
   int_t = count_type(e);
   vt_inner = if proj == null { elm } else { proj!.ft };

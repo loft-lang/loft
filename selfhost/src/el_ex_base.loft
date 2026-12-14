@@ -3682,7 +3682,8 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   el_schema::schema_type(e, "vector<{nm}>")
 }
 
-// A plain element's read at offset 0 of `get` — a narrow integer's with its range's start.
+// A plain element's read at offset 0 of `get` — a narrow integer's at its declared width, with its
+// range's start (`@FR-H-Stride`).
 pub fn elem_read(e: el::El, t: ir::TypeT, get: ir::Node) -> ir::Node {
   args: vector<ir::Node> = [get, ir::NdInt { n: 0 }];
   match t {
