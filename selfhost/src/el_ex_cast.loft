@@ -350,7 +350,8 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     _ => {}
   }
   // A plain enum's value to its integer (`OpConvIntFromEnum`), an integer to an enum's value
-  // (`OpCastEnumFromInt`, under the enum's store type), and — directly left of `??` — a text to
+  // (`OpCastEnumFromInt`, under the enum's store type; only `1..=n` names a variant, any other
+  // integer is null — `@FR-Op-EnumNum` — and the op takes its one operand, @C170), and — directly left of `??` — a text to
   // the value its variant name spells (`OpCastEnumFromText`).
   if el_convert::plain_enum(el_types::base(x.tp)) && el_types::base(to) is TyInteger && !(to is TyOptional) {
     return ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpConvIntFromEnum", [x.code]) }, to);
@@ -788,7 +789,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
     },
     _ => {}
   }
-  // Whole-enum cursor (`Dir as iterator<Dir>`, `rev(Dir) as iterator<Dir>`).
+  // Whole-enum cursor (`Dir as iterator<Dir>`, `rev(Dir) as iterator<Dir>`, `@FR-I-Enum`).
   match e.p.nodes[ae_src] {
     SName { name: enm, member: emb } => {
       if emb == "" && el_vars::var(vars, enm) < 0 {
@@ -827,7 +828,8 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
     },
     _ => {}
   }
-  // Range cursor (`1..4 as iterator<integer>`, `rev(1..=3) as iterator<integer>`, `1.. as iterator<integer>`).
+  // Range cursor (`1..4 as iterator<integer>`, `rev(1..=3) as iterator<integer>`, `1.. as iterator<integer>`):
+  // a start the loop refuses is refused with the loop's own answer (`@FR-I-Range`, `@FR-I-Enum`).
   match e.p.nodes[ae_src] {
     SRange { lo: rlo, hi: rhi, inclusive: rinc } => {
       if rlo == null {
@@ -1015,7 +1017,9 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
     _ => el_ex_assign::expression(e, vars, ae_src)
   };
   fb = el_types::base(el_types::peel_link(x.tp));
-  // Keyed cursor (`s as iterator<Rec>`, `rev(s) as iterator<Rec>`).
+  // Keyed cursor (`s as iterator<Rec>`, `rev(s) as iterator<Rec>`): the `for` over the collection,
+  // resuming by key (`@FR-I-Resume`), taken on the first pass too where the source's type is
+  // declared below (`@FR-F-Order`).
   kd = el_types::keyed_elem(fb);
   keyed_item: ir::TypeT? = if kd >= 0 { ir::TyReference { n: kd, dep: [] } } else { null };
   if rev_pending && (fb is TyHash || fb is TyRadix || fb is TyTrie) {
