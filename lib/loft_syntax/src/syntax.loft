@@ -7,6 +7,8 @@
 // back (`@FR-P-Atomic`).  The tree holds syntax only: what a name MEANS (a type, a variant, a
 // binding, a constant) is the elaboration's to decide, as the Rust parser decides it from its
 // definition tables.  The productions and the Rust function each one ports: 1a-grammar.md.
+// The operator productions are @F37's set: arithmetic, comparison, logical, bitwise, unary and
+// `**`.
 use lex::*;
 
 // A syntax node.  `at` is the index of its first token.  A child is an index into `nodes`;
@@ -1114,7 +1116,8 @@ pub fn block(p: Syntax) -> integer? {
 // Stmt <- ';' / BlockLike Postfix* ('else' Block)? ';'? / Expr ('else' Block)? ';'?
 // A block-like statement (`if`, `match`, `for`, `while`, `parallel`, a block) needs no `;`, and
 // a binary operator after it starts the next statement (the Rust parser: a void left operand).
-// An expression without `;` is the block's value, the last statement.
+// So does a `[`: a bare `if c { … }` is not indexed by the vector literal on the line below it
+// (loft#910).  An expression without `;` is the block's value, the last statement.
 fn stmt(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1631,6 +1634,10 @@ fn par_clause(p: Syntax) -> integer? {
 
 // ── operators: precedence climbing, loosest first (mod.rs OPERATORS) ─────────────────────────
 
+// One expression's binary operators, one production per level of `@FR-G-Prec`, each level
+// binding tighter than the one that calls it; a level folds LEFT but for `??` and `**`, which
+// nest to the right (`@FR-G-Assoc`, formal/grammar.md).  A missing operand fails the production,
+// so `k = or true` never reads as `null or true`.
 pub fn op_expr(p: Syntax) -> integer? {
   match p {
     [e: coalesce_expr] => e,
@@ -1638,7 +1645,8 @@ pub fn op_expr(p: Syntax) -> integer? {
   }
 }
 
-// `??` — right-associative.
+// `??` — right-associative (`@FR-G-Assoc`): `x ?? y ?? d` is `x ?? (y ?? d)`, every operand an
+// arm of its own coalesce.
 fn coalesce_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1691,6 +1699,8 @@ fn and_tail(p: Syntax) -> integer? {
 }
 
 // Comparisons and `is` — a second comparison is the elaboration's error, as in the Rust parser.
+// `is` stands at this level: its left side is the operand already read, and what follows it is
+// a variant name, never an operand (`@FR-E-Is`).
 fn cmp_expr(p: Syntax) -> integer? {
   match p {
     [l: bor_expr, (ts: cmp_tail)*] => fold(p, l, ts),
@@ -1852,7 +1862,7 @@ fn mul_tail(p: Syntax) -> integer? {
   }
 }
 
-// `**` — right-associative.
+// `**` — right-associative (`@FR-G-Assoc`): `2 ** 3 ** 2` is `2 ** (3 ** 2)`.
 fn pow_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1906,6 +1916,8 @@ fn fold(p: Syntax, l: integer, ts: vector<integer>) -> integer {
 }
 
 // Unary <- ('&' / '!' / '~' / '-') Unary / Postfix                   vectors.rs parse_single
+// `&` is one token whose position decides it (@C81): at an operand's start it is the prefix
+// reference here, between two operands `band_tail`'s bitwise-and.
 fn unary(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1936,7 +1948,8 @@ fn postfix_step(p: Syntax) -> integer? {
   }
 }
 
-// The steps that continue a block-like statement: `.`, `?` and `!`.
+// The steps that continue a block-like statement: `.`, `?` and `!`.  A tuple member is `.`
+// with a literal index and nothing else (`@FR-T-Proj`).
 fn member_step(p: Syntax) -> integer? {
   at = p.pos;
   match p {

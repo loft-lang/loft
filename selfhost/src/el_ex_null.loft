@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F2 — the `??` null-coalescing operator, `?? return` included.
 //
 // Expression elaboration, part: `??` coalescing, null tests, `if` arms and buffer delivery of
 // borrowing values.
@@ -38,6 +39,9 @@ use el_ex_iter_attr;
 use el_ex_proof;
 use el_ex_link;
 
+// A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
+// enum or text link is typed as its referent, a struct link as the referent borrowing the
+// link's local; the operand's `?` is kept.
 pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
   opt = x.tp is TyOptional;
   match el_types::base(x.tp) {
@@ -99,8 +103,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       },
       _ => {
         // Anything else is held in a `__ncc_N` that borrows what the subject borrows, never
-        // freed, minted on both passes as the Rust mints it; the "ncc" block answers it or the
-        // default.
+        // freed — the present arm's text outlives the block (value-block-borrow-cleanup cluster I) — minted on both
+        // passes as the Rust mints it; the "ncc" block answers it or the default.
         if !d_text && !(d.tp is TyNever) {
           refuse_known(e, d.tp, "a `??` default of another type: {type_kind(d.tp)} for TyText");
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -217,6 +221,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       if owned_vector {
         vars.vars[held].skip_free = false;
         el_vars::mark_inline(vars, held, "build_null_coalesce_default_inner");
+        // The result is whichever arm ran, so the default's store is a join owner of the holder,
+        // which a capture of the result reads (loft#1721).
         el_vars::add_join_owners(vars, held, el_types::deps(d.tp));
       } else {
         el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
@@ -260,6 +266,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       kheld = el_vars::create_unique(vars, "_ncc", lhs);
+      // Handed off, never freed here: the consumer releases the store, and a holder freed at the
+      // block's exit would be freed before that consumer reads it (`@FR-H-FreeAll`).
       el_vars::set_skip_free(vars, kheld, "build_null_coalesce_default_inner");
       // (No work ref: `build_null_coalesce` registers a record's or a borrowed vector's hoist
       // for the preamble's null (loft#319), not a keyed one's.)
@@ -300,10 +308,14 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     el::refuse(e, "a `??` on this type: {type_kind(lhs)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // A `??` operand is a guarded site: its fault-prone op takes the silent `…Nullable` twin
+  // (`@FR-E-Report`).
   if !e.first_pass {
     x.code = nullable_arith(e, x.code, true);
   }
   result = lhs;
+  // Integers of two widths meet at the full width, so both arms share one native type; a
+  // default that fits the subject's width keeps it (@P316).
   if lhs is TyInteger && d.tp is TyInteger && lhs != d.tp && !el_convert::value_fits(e, vars, d.code, lhs) {
     result = ir::TyInteger { spec: wide_spec() };
   }
@@ -333,6 +345,8 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     return ex(ir::NdNull, rt);
   }
   check = el_convert::convert_admitting(e, vars, subject, lhs, ir::TyBoolean);
+  // A boolean has its own null (@PLN17): it is tested against that null, not for its truth, so
+  // `false ?? x` stays `false`.
   if lhs is TyBoolean {
     check = el::cl(e, "OpNeBool", [subject, el::cl(e, "OpConvBoolFromNull", [])]);
   }
@@ -872,8 +886,12 @@ pub fn counted(e: el::El, cnt: integer, x: Ex) -> Ex {
 }
 
 // The postfix discharges of a nullable scalar (`handle_default_fallback`, `handle_present`):
-// `x?` is `x ?? <the type's default>`; `x!` holds `x` where it is present and halts naming it
-// (`panic("<x> is null")`) where it is not — an "ncr" block, the subject held in `_ncr_N` unless
+// `x?` is `x ?? <the type's default>` — the default of the SUBJECT's type (`@FR-N-Default`,
+// @PLN116), not of the type the chain the `?` continues is read against
+// (`@FR-G-Post-Default`); `x!` holds `x` where it is present and halts naming it
+// (`panic("<x> is null")`, `x` quoted from the operand's first token, `@FR-N-Present`) where it
+// is not (`@FR-N-Present`, @C160: no default asked, so it
+// reaches a record and a struct enum) — an "ncr" block, the subject held in `_ncr_N` unless
 // it is a local.  The subject's fault-prone operation is made nullable first.
 #long "inherited"
 pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: integer?) -> Ex {
@@ -914,7 +932,10 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       x = rx!;
     }
     b = el_types::base(x.tp);
-    // `build_default`'s record arm: a plain struct defaults to `S {}`, every field its default.
+    // `build_default`'s record arm: a plain struct defaults to `S {}`, every field its default
+    // (`@FR-D-Rec`).  A type variable has no default of its own — `@FR-D-Scalar` … `@FR-D-Rec`
+    // are functions of the concrete type — so its default is a `tvdefault` block the instance
+    // decides once the variable is bound.
     match b {
       TyReference { n: rd } => {
         if rd > 0 && el_types::type_var(e, b) == rd {
@@ -1214,8 +1235,9 @@ pub fn arithmetic_span(e: el::El, at: integer, op: text, x: Ex) -> Ex {
 // `null_test`'s enum arms — `x == null` of an enum `x` (base type `vb`), or null when `vb` is
 // no enum.  A plain enum is a discriminant byte with two absent spellings (0 and the written
 // null), which `OpConvBoolFromEnum` reads both of; the shape comes from the enum's own
-// definition (`is_value_enum`), since a field read of one arrives as a reference.  A struct
-// enum's null is spelled by where it lives: discriminant 0 in an inline `__nullable<S>`, the
+// definition (`is_value_enum`), since a field read of one arrives as a reference.  A nullable
+// struct enum (`Shape?`, loft#1065) is a handle holding the reference sentinel a nullable
+// struct does, and its null is spelled by where it lives: discriminant 0 in an inline `__nullable<S>`, the
 // slot's record pointer 0 in a field, and in a handle the store sentinel or, for a slot it
 // may view, a zero first word.
 pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT) -> ir::Node? {
@@ -1286,7 +1308,8 @@ pub fn views_nullable_element_slot(vars: el_vars::Vars, t: ir::TypeT) -> boolean
   false
 }
 
-// `Parser::arith_form`: the `operator` form an arithmetic symbol is backed by, or "".
+// `Parser::arith_form`: the `operator` form an arithmetic symbol is backed by (`@FR-Op-Back`'s
+// table, the names @PLN182 chose), or "".
 pub fn arith_form(op: text) -> text {
   if op == "+" { return "plus"; }
   if op == "-" { return "minus"; }
@@ -1310,11 +1333,11 @@ pub fn op_left_enum(e: el::El, form: text, tp: ir::TypeT) -> ir::TypeT {
   if tp is TyOptional { ir::TyOptional { inner: widened } } else { widened }
 }
 
-// `Parser::operator_member` / `operator_unary` (`@FR-Op-Back`, `@FR-Op-Left`): the `operator
-// <form>` of the LEFT (or only) operand's own record or enum type taking `arity` operands, or
-// -1.  An operand is asked under its `&` link (`el_types::unlink`): the link is how it is
-// BOUND, not what it holds (P5-G3).  A plain method of the name backs nothing (`@FR-Op-Mark`), which Rust refuses; a template
-// member and an overload set are not carried.
+// `Parser::operator_member` / `operator_unary` (`@FR-Op-Back`, `@FR-Op-Left`, @PLN182): the
+// `operator <form>` of the LEFT (or only) operand's own record or enum type taking `arity`
+// operands, or -1.  An operand is asked under its `&` link (`el_types::unlink`): the link is how
+// it is BOUND, not what it holds (P5-G3).  A plain method of the name backs nothing
+// (`@FR-Op-Mark`), which Rust refuses; a template member and an overload set are not carried.
 pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> integer {
   if el_types::is_unknown(rt) {
     return -1;
@@ -1342,8 +1365,9 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
 
 // port: data.rs find_op_method
 // An operator member of the receiver by its key alone: `t_<LEN><spelling>_<form>` under the
-// receiver's own nullability spelling, then its dense one.  The key name is `key_type_name`'s —
-// a bound holder's is `<name>#g`, under which no member is keyed (its stubs carry their arity),
+// receiver's own nullability spelling, then its dense one.  The form is keyed behind a `#`
+// (`el::op_key`, `@FR-Op-Name`), so a plain method of the form's name is not found here.  The
+// key name is `key_type_name`'s — a bound holder's is `<name>#g`, under which no member is keyed (its stubs carry their arity),
 // so a type variable reaches no operator member and its order forms take the bound's `<`.
 pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
   tn = type_def_nr(e, tp);
@@ -1566,11 +1590,14 @@ fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: intege
   el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: tv }]), acc ?? ir::NdBoolean { b: true }, ir::NdBoolean { b: false })
 }
 
-// `spelled`: the operator as written, which a refusal names (`+=` for a compound step).
+// `spelled`: the operator as written, which a refusal names (`+=` for a compound step, `>` for
+// the swapped `b < a` it resolves as, loft#1151).
 #long "inherited"
 pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled: text = "") -> Ex {
   // `@FR-Op-Back`: on a program's own type `a ⊕ b` is one call of the left operand's
-  // `operator` method, its type the method's (`arith_through_operator`).
+  // `operator` method, its type the method's (`arith_through_operator`, `@FR-Op-Result`).  The
+  // call is `call_args`', the one `a.plus(b)` makes, so the member is reached as that call
+  // reaches it (`@FR-Op-Left`).
   m = operator_member(e, arith_form(op), a.tp, b.tp);
   if m >= 0 {
     r = el_ex_call::call_args(e, vars, m, [a.code, b.code], [a.tp, b.tp]);
@@ -1621,12 +1648,17 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
         return ex(if op == "!=" { t! } else { el::cl(e, "OpNot", [t!]) }, ir::TyBoolean);
       }
     }
-    // `null_test`'s collection arm: a collection's null is the store sentinel (a value) or the
-    // absent record (a slot), which `OpVectorIsNull` reads both of, through a `&`.  A temporary
-    // is held in a work ref for its free first: not carried.
+    // `null_test`'s collection arm: a collection's null, of every kind, a keyed one as a vector
+    // (loft#917), is the store sentinel (a value) or the
+    // absent record (a slot), which `OpVectorIsNull` reads both of, through a `&` — the one
+    // lowering the `??` collection arm asks too, so `e ?? d` yields `d` for exactly the null
+    // `@FR-N-Index` and `@FR-Col-Lookup` define (`@FR-E-Coalesce`).
     if el_types::is_collection(vb) {
       // A temporary (a call answering a collection that borrows nothing) is held in a work ref
-      // for its free, and tested there (`vec-null-workref`).
+      // for its free, and tested there (`vec-null-workref`).  An operand that borrows is not
+      // this frame's to free (loft#920), and a projection is a view into its temp's store,
+      // which the temp's own lift releases: a work ref would free it a second time
+      // (`@FR-H-FreeTwice`).
       proj = match el_ir::unspan(v.code) { NdCall { def_nr: pd } => el_ex_base::projection_op(el::def(e, pd).name), _ => false };
       if !(el_ir::unspan(v.code) is NdVar) && !proj && len(el_types::deps(v.tp)) == 0 && !e.first_pass {
         w = el_vars::work_ref(vars, el_types::with_deps(v.tp, []));
@@ -1879,7 +1911,9 @@ fn tuple_shape(e: el::El, t: ir::TypeT) -> boolean {
 
 // `Parser::order_through_compare`: an order form through `operator compare` — the call, its
 // `Ordering` read as an integer and tested against one variant's discriminant (`<` and `>`
-// equal to `Less` / `Greater`, `<=` and `>=` unequal to `Greater` / `Less`).
+// equal to `Less` / `Greater`, `<=` and `>=` unequal to `Greater` / `Less`).  The call is
+// `call_args`', so a nullable operand into a dense parameter warns as `a.compare(b)` warns
+// (`@FR-Op-Result`).
 pub fn order_through_compare(e: el::El, vars: el_vars::Vars, op: text, cmp: integer, a: Ex, b: Ex) -> Ex {
   r = el_ex_call::call_args(e, vars, cmp, [a.code, b.code], [a.tp, b.tp]);
   if r == null {
@@ -1891,6 +1925,9 @@ pub fn order_through_compare(e: el::El, vars: el_vars::Vars, op: text, cmp: inte
   ex(el::cl(e, if equal { "OpEqInt" } else { "OpNeInt" }, [read, ir::NdInt { n: ordering_discriminant(e, variant) }]), ir::TyBoolean)
 }
 
+// `Parser::three_way_compare`: `a <=> b` is ONE call of the left operand's `operator compare`,
+// answering its `Ordering` — the form of `compare`, which is not called by name
+// (`@FR-Op-Name`).  Inside a generic it is the bound's stub; a built-in type's is the stdlib's.
 pub fn three_way_compare(e: el::El, vars: el_vars::Vars, a: Ex, b: Ex) -> Ex {
   od = el::def_nr(e, "Ordering");
   answer = if od >= 0 { ir::TyEnum { n: od, is_ref: false, dep: [] } } else { ir::TyUnknown { n: 0 } };
@@ -2684,8 +2721,9 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
     }
     jt = el_types::with_deps(t.tp, deps);
     joined = el_ir::v_if(c.code, arm_typed(t.code, td), arm_typed(f.code, fd));
-    // `own_joined_call_arms`: a join of heap records — a struct or a struct-enum — that borrows
-    // gives its owning call arms a home.
+    // `own_joined_call_arms`: a join of heap records — a struct or a struct-enum, whose call arm
+    // mints a store as a struct's does (loft#2467) — that borrows gives its owning call arms a
+    // home.
     if !e.first_pass && len(deps) > 0 && el_types::is_heap_record(el_types::base(jt)) {
       joined = own_join_arm(e, vars, joined, jt);
     }
@@ -2761,7 +2799,10 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
 // `Parser::own_joined_call_arms` (loft#1019): a record join that borrows gives each arm whose
 // value is a call answering a fresh record a home in this frame — the call's hidden `__ref_N`
 // buffer, or else a fresh inline `__ref_p2_N` — as `{ buf = call; buf }`, so the store the
-// arm made is freed.  Descends through nested `if`s and to a block's tail.
+// arm made is freed.  Descends through nested `if`s and to a block's tail.  The join stays a
+// view, which formal/ownership.md calls correct because the owned arm is materialised: this
+// frame holds the store on every path (`@FR-O-Complete`).  The fresh work ref is written by
+// the call before its one read, so it is inline: its null-init mints no store (loft#1872).
 pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT) -> ir::Node {
   match arm {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: own_join_arm(e, vars, inner, tp) },

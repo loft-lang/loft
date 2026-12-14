@@ -575,6 +575,8 @@ fn convert_value(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT,
     }
     return if !explicit { into_u32_with_default(e, code, should) } else { null };
   }
+  // An explicit `as` is no implicit store: the widened `integer` → `i32` test (loft#931) is a
+  // store's, and the cast is the cure that test names.
   if !explicit && !e.first_pass && store_narrows(src, should) {
     w = width32_store(e, code, src, should);
     if w != null {

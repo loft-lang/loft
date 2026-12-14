@@ -917,7 +917,8 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 }
 
 // `t.N` of a stack-tuple local: the member (`TupleGet`), typed as it is, a text member
-// borrowing the tuple's local.  Any other subject is refused by name.
+// borrowing the tuple's local.  An `N` past the tuple's end is refused, never read as a null
+// (`@FR-T-Proj`).  Any other subject is refused by name.
 pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> Ex {
   outer = vars.absent_member;
   vars.absent_member = false;
@@ -932,6 +933,10 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
   r
 }
 
+// The member `index` of the tuple `te` reads.  A member read is a projection, Borrowed(BASE)
+// (`@FR-O-Oracle`): a heap member borrows the root its read projects from.  A tuple reached
+// with its `?` on — `v[i]` by a variable index, `h[k]` by a key (`@FR-Col-Lookup`) — still
+// answers its members.
 #long "inherited"
 fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> Ex {
   if te == null {
@@ -970,7 +975,8 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
     },
     _ => {}
   }
-  // `@FR-T-Absent` × `@FR-N-Prop`: a member of an in-flight tuple local (`z = v[i]`, `τ?`) is `τᵢ?`.
+  // `@FR-T-Absent` × `@FR-N-Prop`: a member of an in-flight tuple local (`z = v[i]`, the `τ?`
+  // `@FR-N-Index` gives a variable index) is `τᵢ?`.
   match el_ir::unspan(x.code) {
     NdVar { n: otv } => {
       match x.tp {
@@ -1018,7 +1024,8 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
       match xlt {
         TyReference { n: bcn } => {
           // (…and so is an ELEMENT of a vector of `__tuple<…>` records, `ci[1].1`: its member
-          // read where it lies, a text one a view of the vector's local.)
+          // read where it lies, the record's field (loft#1698), a text one a view of the
+          // vector's local.)
           belem = el::def(e, bcd).name == "OpGetVector";
           if (!starts_with(el::def(e, bcd).name, "Op") || belem) && starts_with(el::def(e, bcn).name, "__tuple<") && index >= 0 && index < len(el::def(e, bcn).attributes) {
             bmt = el::def(e, bcn).attributes[index]!.typedef[0] ?? ir::TyVoid;
@@ -1072,7 +1079,8 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
               }
               return nrt!;
             }
-            // (A record member is read where it lies: a view of the tuple's local.)
+            // (A record member is read where it lies: a view of the tuple's local, as a
+            // struct-typed projection aliases without `&`, `@FR-B-View` in formal/binding.md.)
             rec = ((struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt))) || el_convert::struct_enum(mt)) && !(mt is TyOptional);
             // (…and so is a collection member, a vector or a keyed one: its field,
             // `OpGetField(t, pos, …)`, a view of the tuple's local.)

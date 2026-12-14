@@ -1821,7 +1821,9 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
 
 // `assign_keyed_rebind` for a JOIN (an `if`, or a `??`'s `ncc` block): copied into the local as a
 // whole — the source-free bit set where an arm is a call that may free its source, every arm's
-// guarded stores passed as trailing `OpReplaceKeyed` operands (`@PLN239` P4 S6e').
+// guarded stores passed as trailing `OpReplaceKeyed` operands (`@PLN239` P4 S6e').  A join is no
+// call, so it frees its source only where every arm is a fresh-storage call or a value the
+// bracket can name (`join_source_frees`, loft#1154).
 fn keyed_join_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: ir::TypeT, kg: vector<ir::Node>) -> Ex? {
   jarms: vector<ir::Node> = [];
   el_ex_bind::join_arms(e, x.code, jarms);

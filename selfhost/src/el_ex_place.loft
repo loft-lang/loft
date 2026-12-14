@@ -1826,11 +1826,12 @@ pub fn use_place_root(e: el::El, n: ir::Node) -> integer {
   }
 }
 
-// `Parser::stage_source_inside_place` (`@FR-H-Copy`, loft#2391): a source that may lie inside the
-// place — it reads the place's root, or is a local viewing it, or a call whose result borrows a
-// parameter — is copied into a `__ref_p2_N` of its own before the write releases the place.  A
-// call's answer bound to a local is that copy; any other source is read once into a view, and an
-// absent one stays absent.
+// `Parser::stage_source_inside_place` (`@FR-H-Copy`): a source that may lie inside the place —
+// it reads THROUGH the place, or is a call whose result borrows a parameter reading its root — is
+// copied into a `__ref_p2_N` of its own before the write releases the place.  A local is not
+// staged, and neither is the place itself (`c.tp = c.tp`), the copy's identity no-op
+// (`@FR-H-CopySelf`).  A call's answer bound to a local is that copy; any other source is read
+// once into a view, and an absent one stays absent.
 pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer) -> ir::Node {
   root = use_place_root(e, place);
   if root < 0 {
@@ -2588,6 +2589,8 @@ pub fn place_read(e: el::El, read: ir::Node) -> text {
   }
 }
 
+// `place_write`: a byte-stored boolean is written in its u8 form, 0/1/255 (`OpSetBoolean`,
+// @PLN17).
 pub fn place_write(e: el::El, read: ir::Node, val: ir::Node) -> ir::Node? {
   match read {
     NdBlock { block } => {
@@ -3100,6 +3103,8 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el::refuse(e, "a compound assignment to a local of this type: {type_kind(sv)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // `@FR-E-Asgn-Compound` step 4: `v op= x` computes `v op x` by `@FR-E-Op`, the operator
+  // resolved on the slot's type and the right side's OWN type, as the plain `v op x` is.
   r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
   r = el_ex_call::width32_op(e, bin, sv, x.tp, r);
   el_vars::drop_use(vars, v);

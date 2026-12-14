@@ -1379,6 +1379,9 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           return tnl!;
         }
       }
+      // A template's null test of a `T?` operand is asked here, at the bound type: the
+      // template's placeholder is a struct, and its reference test would stand over a scalar
+      // slot (loft#1020).
       if !is_tv_bound && bl.name == "tvnullcheck" && len(ops) == 1 {
         t = present_check(e, vars, ops[0]!, b, b is TyReference && el_types::type_var(e, b) < 0, b is TyVector);
         if t != null {
@@ -3515,8 +3518,9 @@ pub fn width32_op(e: el::El, op: text, a: ir::TypeT, b: ir::TypeT, x: Ex) -> Ex 
 }
 
 // The type of `a op b` that the operator typed `t`: `@FR-N-Div` / `@FR-N-Domain`, a quotient or
-// remainder whose divisor is not provably non-zero is `τ?`; `@FR-N-Prop`, arithmetic over a
-// nullable operand is `τ?`.  A binary operator and a compound step (`s += a / b`) both ask it.
+// remainder whose divisor is not provably non-zero is `τ?`, since a zero divisor answers null at
+// run time and the program goes on (@C80); `@FR-N-Prop`, arithmetic over a nullable operand is
+// `τ?`.  A binary operator and a compound step (`s += a / b`) both ask it.
 pub fn arith_type(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, t: ir::TypeT) -> ir::TypeT {
   arith = op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>";
   ab = el_types::base(a.tp);
@@ -3529,7 +3533,8 @@ pub fn arith_type(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, t: ir:
   t
 }
 
-// `@FR-N-Prop`: arithmetic over a nullable operand is `τ?`.
+// `@FR-N-Prop`: arithmetic over a nullable operand is `τ?`.  Two non-null operands keep `τ`,
+// an overflow included (@C85).
 pub fn propagated(a: Ex, b: Ex, t: ir::TypeT) -> ir::TypeT {
   rb = el_types::base(t);
   if (rb is TyInteger || rb is TyFloat || rb is TySingle) && !(t is TyOptional) && (a.tp is TyOptional || b.tp is TyOptional) {
@@ -3582,8 +3587,10 @@ pub fn identity_compare(e: el::El, vars: el_vars::Vars, op: text, l: integer, r:
 }
 
 // `x ?? return v` / `?? break` / `?? continue`: the subject held in an `_ncr_N` (a local tested
-// where it stands), its presence tested — and where it is absent the jump runs — then answered,
-// as a `!` answers it with a panic in the jump's place (`handle_present`).
+// where it stands, so no copy of it is made to leak — loft#2298), its presence tested — and
+// where it is absent the jump runs — then answered, as a `!` answers it with a panic in the
+// jump's place (`handle_present`).  The jump is the statement it is anywhere else, so a
+// `return`'s value is delivered as every return's is (loft#2551).
 pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   b = el_types::base(x.tp);
   record = struct_ref(e, b) >= 0 && !starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<");
@@ -3721,7 +3728,9 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   if strip_into && x.code is NdVar && (struct_ref(e, el_types::base(x.tp)) >= 0 || (el_convert::struct_enum(el_types::base(x.tp)) && !is_nullable_wrapper(e, x.tp))) {
     x.tp = el_types::with_deps(x.tp, []);
   }
-  // An `S?` slot's subject is the `S?` it holds (`read_through_tag`).
+  // An `S?` slot's subject is the `S?` it holds (`read_through_tag`) — off a call's answer, a
+  // view of the local that answer is bound to, and every type the `??` derives starts from
+  // that view (loft#2577).
   if is_nullable_wrapper(e, x.tp) {
     rx = el_ex_into::read_through_tag(e, vars, x);
     if rx == null {
@@ -3803,7 +3812,8 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     el::refuse(e, "a `??` with an empty vector literal as its default");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  // A default that halts (`?? panic("…")`) runs where the subject is absent, as a jump does.
+  // A default that halts (`?? panic("…")`) runs where the subject is absent, as a jump does
+  // (@PLN179 finding 019).
   if (d.tp is TyVoid || d.tp is TyNever) && (e.first_pass || el_ex_null::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
     // (A struct-enum local read first into a bind's destination borrows nothing, as at a jump.)
     if strip_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
@@ -3864,7 +3874,9 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 
 // `build_null_coalesce_default_inner`'s holder of a record or a struct-enum subject: never freed
 // unless it owns the record (`owned_record_subject`), then freed — the mark cleared, as the flags
-// are cumulative across passes.
+// are cumulative across passes.  A call's record is owned on every arm (`@FR-O-Complete`); any
+// other subject, a projection included, stays the view it is (`@FR-B-View`) and is never freed
+// here (the finished value-block-borrow-cleanup plan, cluster IV).
 fn holder_free(e: el::El, vars: el_vars::Vars, held: integer, subject: ir::Node) {
   if every_tail_is_an_owned_call(e, subject) {
     vars.vars[held].skip_free = false;
@@ -3897,7 +3909,9 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // holder (`owned_record_subject`).
   owned = every_tail_is_an_owned_call(e, x.code);
   // A call default answers a record in its own buffer; beside a held subject that arm owns it
-  // (`join-arm-owner`: the buffer bound to the call, then answered).
+  // (`join-arm-owner`: the buffer bound to the call, then answered) — the join is a borrow of
+  // the subject, so a default left without an owner would leak its store on the absent path
+  // (loft#1013, and loft#1506 for an owned record subject the join views).
   // (An operator's read — `k[6]`'s `OpGetVector` — is a view of a record some store holds,
   // not a call answering one.)
   dbuf = match el_ir::unspan(d.code) { NdCall { def_nr: dc, args } => if starts_with(el::def(e, dc).name, "Op") { -2 } else { hidden_ref_arg(vars, args) }, _ => -2 };
@@ -3967,6 +3981,8 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // borrows — a call subject's own buffer is no borrow of the join.
   arm_tp = if owned { el_types::without_deps(res_base) } else { res_base };
   dflt = if dbuf >= 0 { el_ir::v_block([el_ir::v_set(dbuf, d.code), ir::NdVar { n: dbuf }], arm_tp, "join-arm-owner") } else { d.code };
+  // A record converts to no boolean of its own: its presence is its reference's `rec != 0`
+  // (`OpConvBoolFromRef`, value-block-borrow-cleanup cluster IV).
   test = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [subject]), subject, dflt);
   // `@FR-H-Move` (loft#2737): an owned subject with an owned default is a join that borrows
   // nothing (`set_owned_join`).
@@ -3979,7 +3995,8 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
 
 // `build_null_coalesce` for a struct enum: a local is tested where it stands; a call is held in
 // `__ncc_N` — never freed, the result borrowing it — and the "ncc" block answers it where its tag
-// is not null (`enum_null_test`: no record, or ordinal 0) and the default where it is.  The
+// is not null (`enum_null_test`: no record, or ordinal 0) and the default where it is — a
+// field's or an element's slot asked by its tag, never by the holder's record (loft#1529).  The
 // default is the enum or one of its variants; any other is refused by name.
 #long "inherited"
 pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
@@ -4181,6 +4198,8 @@ pub fn register_default_literal(e: el::El, vars: el_vars::Vars, d: ir::Node, lhs
           if el_types::base(lhs) is TyVector && len(el_types::deps(lhs)) == 0 {
             el_vars::set_skip_free(vars, w, "build_null_coalesce_default_inner");
           } else if backed {
+            // A borrowed subject's backed buffer is not allocated at the head — the view read
+            // into it would orphan that store once per evaluation (loft#1121) — and keeps its free.
             el_vars::mark_inline(vars, w, "build_null_coalesce_default_inner");
             // loft#1322 (`@FR-O-Borrow`: one owner, one free) — `_vec_N` and its backing `__vdb_N`
             // name ONE store; the view's free is the one that runs, so the backing goes quiet —

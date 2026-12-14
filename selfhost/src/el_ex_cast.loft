@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F5 — type conversions: the explicit `as`.
 //
 // Expression elaboration, part: `as` casts — scalar conversions and a struct-enum value cast to one of its variants
 // (operators.rs `parse_cast`).
@@ -98,7 +99,8 @@ fn checked_narrowing(src: ir::TypeT, dst: ir::TypeT) -> boolean {
   el_convert::narrowing_int(src, dst) || (env_variable("LOFT_NO_CHECKED_I32_CAST") == null && el_convert::narrowing_store(src, dst))
 }
 
-// The `operator to_<t>` whose `self` is `fb` and whose answer is `tb`, or -1.
+// The `operator to_<t>` whose `self` is `fb` and whose answer is `tb`, or -1.  Only a definition
+// written `operator` is a conversion: a plain `fn to_<t>` is not the operator (`@FR-Op-Name`).
 fn conversion_from(e: el::El, fb: ir::TypeT, tb: ir::TypeT) -> integer {
   for d in e.b.data.definitions {
     if d.operator_form && (contains(d.name, "_#to_") || contains(d.name, "_to_")) && (!(ends_with(d.name, "_#to_text") || ends_with(d.name, "_to_text")) || fb is TyReference || fb is TyEnum) && len(d.attributes) >= 1 && len(d.returned) > 0 {
@@ -123,6 +125,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   vars.cast_bind_read = false;
   cast_at = match e.p.nodes[tn!] { STy { at: tat } => if tat > 0 && (e.p.src[tat - 1] is lex::KwAs) { tat - 1 } else { tat }, _ => e.at };
   // `@FR-E-Record` (`operators.rs:6482-6500`): bare variant of a generic enum template is no cast target.
+  // It has no type of its own (LOFT_DATA.md § Structs and record initialization): the cure is a `match`.
   match e.p.nodes[tn!] {
     STy { name: tps, member: tpm, args: tpa } => {
       if tpm == "" && len(tpa) == 0 {
@@ -162,9 +165,10 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   if vc != null {
     return vc!;
   }
-  // `@PLN99` Arc C / `@FR-Op-Conv` — a user conversion `operator to_<t>(self: S) -> T` is
+  // `@PLN99` Arc C / `@FR-Op-Conv` (@PLN182) — a user conversion `operator to_<t>(self: S) -> T` is
   // `convert`'s candidate for `S as T` before any built-in cast; `x as text` calls `operator
-  // to_text` with `""` when the type declares the spec-taking form.
+  // to_text` with `""` when the type declares the spec-taking form.  The cast is the call, typed
+  // as the call answers (`@FR-Op-Result`): a struct the conversion built is not a view of `x`.
   uc = user_conversion(e, x.tp, to);
   if uc >= 0 {
     uc_vis = len([for uca in el::def(e, uc).attributes if !uca.hidden { 1 }]);
@@ -210,7 +214,8 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     return ex(ir::NdNull, to);
   }
   // A text to a plain enum (`bad as Direction`, `bad as Direction?`): the value its variant name
-  // spells, the first variant where it names none (`OpCastEnumFromText`).
+  // spells, the first variant where it names none — the enum's default, `@FR-D-Enum`
+  // (`OpCastEnumFromText`).
   ten = match el_types::base(to) { TyEnum { n: tn0, is_ref: tr0 } => if tr0 { -1 } else { tn0 }, _ => -1 };
   if ten >= 0 && el_types::base(x.tp) is TyText && !(x.tp is TyOptional) {
     tdeps: vector<integer> = match el_ir::unspan(x.code) { NdVar { n: tdv } => if bind_read { [] } else { [tdv] }, _ => el_types::deps(x.tp) };
@@ -291,6 +296,10 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     return ex(if e.first_pass { x.code } else { el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, ptd).known_type }]) }, prt);
   }
   match to {
+    // The checked `as τ?` casts the value's BASE: a nullable scalar's null rides in band — NaN
+    // for a float, the reserved sentinel for an integer (@C90) — and the cast op carries it
+    // through, so `float? as integer?` is the base's cast, typed `τ?`.  A text that does not
+    // parse answers null (@C80).
     TyOptional { inner } => {
       src = el_types::base(x.tp);
       if inner is TyText && !(x.tp is TyNull) && !(src is TyText) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) {
@@ -373,6 +382,8 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   }
   // A text parse directly left of `??` (`s as integer ?? -1`): the parse, typed as the target,
   // whose null the `??` tests — a bare one is Rust's `text-parse-may-fail` error (`operators.rs:6598-6664`).
+  // A parse cannot be asserted (`@FR-N-Parse`): a bare `text as τ` is refused, and the checked
+  // forms answer the parse's null.
   xb = el_types::base(x.tp);
   if coalesced && xb is TyText && el_convert::plain_scalar(to) {
     c = el_convert::cast(e, x.code, xb, to);
@@ -396,7 +407,8 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
 
 // `@C131`, `Parser::cast`'s struct-enum arm: a value of a struct enum cast to one of its own
 // variants is the value where its tag is the variant's and the null reference where it is not,
-// typed as the variant borrowing what the value borrows.
+// typed as the variant borrowing what the value borrows.  A cast no `is` test proves answers,
+// on a miss, the variant with every field at its default (`@FR-D-Rec`), and warns.
 fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: integer, tn: integer, cast_at: integer) -> Ex? {
   sen = el_types::struct_enum_def(x.tp);
   vd = match el_types::base(to) { TyReference { n } => n, _ => -1 };
@@ -510,7 +522,9 @@ fn spelled_variant_cast(e: el::El, vars: el_vars::Vars, sn: text, vn: text, tn: 
   el_ex_assign::expression(e, vars, len(e.p.nodes) - 1)
 }
 
-// `(<subject> as V?)?`, as syntax: the checked cast with the `?` default fallback.
+// `(<subject> as V?)?`, as syntax: the checked cast with the `?` default fallback — the form a
+// field or element subject keeps, a view of its place (`@FR-B-View`), so a write through the
+// cast reaches the element.
 fn defaulted_variant_cast(e: el::El, vars: el_vars::Vars, ae: integer, tn: integer) -> Ex {
   at = match e.p.nodes[tn] { STy { at: ta } => ta, _ => 0 };
   qt = match e.p.nodes[tn] {

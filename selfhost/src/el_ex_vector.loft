@@ -2089,7 +2089,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     }
   }
   // `@FR-Op-Back` for a unary form: `-x` on a program's own type is `x.negate()`
-  // (`unary_through_operator`), its type the method's.
+  // (`unary_through_operator`), its type the method's (`@FR-Op-Result`).
   if op == "-" {
     m = el_ex_null::operator_of(e, "negate", x.tp, 1);
     if m >= 0 {
@@ -2147,7 +2147,8 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   } else {
     el_ex_assign::expression(e, vars, first)
   };
-  // `@FR-B-Ref-Uniform`: a `&τ` first operand concatenates as its `τ`.
+  // `@FR-B-Ref-Uniform`: a `&τ` first operand concatenates as its `τ` — a `&vector` joins as the
+  // vector it names (`@FR-Col-Concat`).
   match a.tp {
     // (A scalar link's read is its place's value with no absence of its own: `c + 1` on a
     // `c: &integer?` is an `integer`, as every other operator on a link has it.)
@@ -2307,6 +2308,9 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     trail_pre: vector<ir::Node> = [];
     reused_first_db = false;
     cparts = parts;
+    // An operand that reads `dest` is copied into a `__trail_tmp_N` before the fresh store
+    // empties `dest` — the OPERAND's value, not the whole of `dest`, which differ for any
+    // operand other than a bare `dest` (`v = v[..-1] + [v[-1] * 10]`, loft#2387).
     for tp_i in cparts {
       if el_ir::reads_var(tp_i.code, dest) {
         ttmp = el_vars::create_unique(vars, "__trail_tmp", el_vars::tp(vars, dest));
@@ -2353,7 +2357,8 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
       return ex(ir::NdInsert { items: sls }, ir::TyRewritten { inner: el_vars::tp(vars, dest) });
     }
     // `concat_into_a_held_store`: a local a closure holds keeps its old store for the closure,
-    // copying its elements through `__trail_tmp_N` into a fresh backing for `dest`.
+    // copying its elements through `__trail_tmp_N` into a fresh backing for `dest` — a rebind
+    // is no mutation-through, so it never refills a store a record holds (`@FR-L-CapRebind`).
     tmp = el_vars::create_unique(vars, "__trail_tmp", el_vars::tp(vars, dest));
     el_vars::set_defined(vars, tmp);
     tdb = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
