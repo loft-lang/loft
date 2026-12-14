@@ -708,7 +708,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     elm_rec = match el_types::base(declared) { TyReference { n: drn } => if drn > 0 && el::def(e, drn).def_type == el::DT_STRUCT { drn } else { 0 }, _ => 0 };
     // (…a struct enum's as its enum, `ref(E)`.)
     elm_enum = match el_types::base(declared) { TyEnum { n: den, is_ref } => if is_ref { den } else { -1 }, _ => -1 };
-    elm = if elm_made >= 0 { elm_made } else { el_vars::create_unique(vars, "elm", if elm_enum >= 0 { ir::TyEnum { n: elm_enum, is_ref: true, dep: [v] } } else { ir::TyReference { n: elm_rec, dep: [v] } }) };
+    // (…a nullable record's as its present variant, `ref(Some)`, as `unique_elm_var` types it.)
+    elm_some = if elm_enum >= 0 && el::def(e, elm_enum).name.starts_with("__nullable<") { el::variant_of(e, elm_enum, "Some") } else { -1 };
+    elm = if elm_made >= 0 { elm_made } else { el_vars::create_unique(vars, "elm", if elm_some >= 0 { ir::TyReference { n: elm_some, dep: [v] } } else if elm_enum >= 0 { ir::TyEnum { n: elm_enum, is_ref: true, dep: [v] } } else { ir::TyReference { n: elm_rec, dep: [v] } }) };
     // The first pass makes each item through the local (`OpNewRecord(v, …)` into this temp):
     // one record made through it, what `child_allocs` counts.
     if e.first_pass && !value {
