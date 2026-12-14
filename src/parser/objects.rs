@@ -1359,7 +1359,7 @@ impl Parser {
             // as the type the source wrote: the shared reference is the sharing mechanism,
             // not the type.  Collections have always been in this set; a nullable heap
             // value joins it, because `S?` is a `DbRef` whose `rec == 0` means absent and
-            // it shares exactly as its dense twin does (loft#1114).
+            // it shares exactly as its dense twin does (`@FR-L-CapHeap`).
             // `.base()`, because this is the READING half of the same fact `closure_attr_type`
             // decides the STORAGE half of, and the two must agree about what a nullable
             // collection is.  Asked unpeeled, a `vector<τ>?` / `hash<τ[k]>?` capture answered
@@ -1374,7 +1374,7 @@ impl Parser {
             // attribute's own `Reference(elem)` type, and `p += [9]` inside the lambda
             // reported *"No matching operator 'Add' on 'integer' and 'integer'"* — the
             // ELEMENT's type, for an append to the collection.  That is loft#1209's shape
-            // exactly, reached through `&` instead of through `?` (loft#1276).
+            // exactly, reached through `&` instead of through `?`.
             let ctype = match ctype {
                 Type::RefVar(inner) => *inner,
                 other => other,
@@ -2540,8 +2540,8 @@ impl Parser {
     /// it wrong" and was walked around rather than reported.
     ///
     /// The peel lives here, in the ONE predicate both callers share, rather
-    /// than at any single question site — the shape of loft#740, where two
-    /// guards decided one question and only one of them peeled.
+    /// than at any single question site, so no two guards decide the question
+    /// apart, one peeling and the other not.
     pub(crate) fn is_file_var_type(&self, tp: &Type) -> bool {
         let file_def = self.data.def_nr("File");
         matches!(tp.peel_link(), Type::Reference(d, _) if *d == file_def)

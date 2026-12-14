@@ -594,7 +594,9 @@ pub fn file_read(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, tp:
 }
 
 // The read itself, of type `rt` — the cast's, or (`read_target_type`) the type its destination
-// expects.
+// expects.  A struct read allocates its record (`OpDatabase`) before `OpReadFile` fills it
+// (@PLN47 W9); a type binary I/O cannot serialise is refused here rather than baked into the op
+// (loft#708).
 pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, rt: ir::TypeT, at: integer = 0) -> Ex {
   // `f#read(n) as vector<T>` of a plain scalar `T`: `n` bytes into a fresh vector local, by the
   // vector's store type, its definitions already made (`vector_def`).

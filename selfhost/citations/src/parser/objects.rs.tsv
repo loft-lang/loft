@@ -1,4 +1,4 @@
-uncarried	138
+uncarried	124
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -16,3 +16,7 @@ port	selfhost/src/el_ex_pattern.loft
 port	selfhost/src/el_ex_vector.loft
 registered	@C80	The null a fault in a hole yields, and its plain `null` rendering, come from the shared runtime's ops; the port emits the same appends.
 registered	@FR-R-FormatAppend	Writing a format string appended to a text into that text is the port's `format_append`.	selfhost/src/el_expressions.loft
+registered	@C90	A boxed local's value is read by the port's cell module, the op its dense twin's.	selfhost/src/el_cell.loft
+registered	loft#1408	A boxed local's value read keeps its `?` in the port's cell module.	selfhost/src/el_cell.loft
+registered	@PLN17	A boxed boolean is read as its byte in the port's cell module.	selfhost/src/el_cell.loft
+registered	@FR-L-Narrow-Enc	The 4-byte encoding a narrow integer is written and read with is picked by the port's schema module.	selfhost/src/el_schema.loft
