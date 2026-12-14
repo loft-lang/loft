@@ -323,8 +323,10 @@ pub fn link_targets(f: ir::Function, v: integer) -> vector<integer> {
   out
 }
 
-// src/variables/mod.rs fn link_target_owns — does the place a link names own its store?  An
-// argument's does; a local link's when what it depends on is a link or an owning local.
+// Does the place a link names own its store, so a whole write through the link releases the
+// store it displaces (`@FR-B-Ref-Write` × `@FR-O-Owner`)?  An argument's does; a local link
+// writes the variable it names (`@FR-B-OutOfLine`), which owns when it is a link or an owning
+// local — a link whose every target borrows leaves the store with its owner.
 fn link_target_owns(f: ir::Function, v: integer) -> boolean {
   if own::is_argument(f, v) {
     return true;
@@ -481,8 +483,8 @@ pub fn rebind_keeps_displaced(f: ir::Function, v: integer) -> boolean {
   is_buffer_witnessed(f, v)
 }
 
-// src/variables/mod.rs fn owns_displaced_store — may the store `v` DISPLACES at
-// `v = value` be freed?
+// May the store `v` DISPLACES at `v = value` be freed?  One predicate both emitters ask, so they
+// cannot disagree on the displacement free (`@FR-O-NoDiverge`).
 // A bare `null` is a pass's LET-GO (`a = null` reaches the IR as `OpNullRefSentinel()`): the
 // local hands its record on and displaces nothing it owns (`LOFT_NULL_LETGO_FREES` unset).
 pub fn owns_displaced_store(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
@@ -1903,7 +1905,8 @@ pub fn keyed_null_mints(f: ir::Function, v: integer) -> boolean {
   !(is_inline_ref(f, v) || is_overwritten_view(f, v))
 }
 
-// src/variables/mod.rs fn is_overwritten_view — a skip-free `_mv_` capture or `__ncc_` hold.
+// A skip-free `_mv_` capture or `__ncc_` hold: a view the parser overwrites before any read, so a
+// keyed null init mints no store for it — one orphaned store per call otherwise (loft#1155).
 pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v]!;
   x.skip_free && (own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))

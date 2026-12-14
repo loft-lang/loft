@@ -5503,7 +5503,7 @@ impl Function {
     }
 
     /// Mark `var_nr` as bound with an explicit `&` at a struct-typed projection —
-    /// the author asked for a live link, not a view loft may quietly copy (@PLN130 F9).
+    /// the author asked for a live link, not a view loft may quietly copy.
     /// Mark `var_nr` as a `for` loop's iteration SOURCE holder — see the field's own doc.
     pub fn set_iteration_source(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].iteration_source = true;
@@ -6895,12 +6895,12 @@ impl Function {
     /// drop-cascade hook in `scopes.rs`, and the move-elision shortcut in `state/codegen.rs`
     /// — each of which had to be found and taught the veto separately. That is how the
     /// pre-`Set` free in a loop body came to read the proxy without it, landing on the next
-    /// iteration's store (@PLN155 phase 1).
+    /// iteration's store.
     ///
     /// ⚠ This is the PROXY, not the oracle. @FR-O-Oracle's independent derivation is
     /// `use_analysis::ownership_of`, which never consults `deps` — so the two can disagree,
     /// and 8.0 % of emitted frees rest on this predicate with the oracle having nothing to
-    /// say (`make licence-census`, @PLN155 phase 0).
+    /// say (`make licence-census`).
     ///
     /// ⚠ Three sites that free on `deps` do NOT ask this question, and each is marked at its
     /// own site. `Scopes::tuple_owned_elem_frees` reads the proxy off a tuple ELEMENT's type

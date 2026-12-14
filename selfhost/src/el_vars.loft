@@ -1420,8 +1420,9 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   for x in kept.variables {
     y = x;
     y.uses = 0;
-    // port: variables/mod.rs strip_carried_deps (`@FR-O-Borrow-Final`) — pass 2 starts with clean
-    // dep lists on every non-argument local, keeping pass 1's final deps in `pass1_deps` as lookahead.
+    // `@FR-O-Borrow-Final` — pass 2 starts with clean dep lists on every non-argument local, keeping
+    // pass 1's final deps in `pass1_deps` as lookahead: unioned in instead, a caller typed against a
+    // callee's pass-1 return kept a borrow of a store it owned and never freed it (loft#2660).
     xt = x.type_def[0] ?? ir::TyVoid;
     if !x.argument {
       p1d = el_types::deps(xt);
@@ -1769,7 +1770,9 @@ fn shape(t: ir::TypeT) -> ir::TypeT {
 
 // `Function::work_vec_db`: the next `__vdb_N` store a vector literal builds in, noted among the
 // work references the body's head sets to null.
-// `Function::work_format`: the next `__fmt_N`, a work reference.
+// `Function::work_format`: the next `__fmt_N`, a work reference — the accumulator a format string
+// builds when its target type implements the interpolation contract (@PLN124), on a counter of
+// its own.
 pub fn work_format(v: Vars, t: ir::TypeT) -> integer {
   v.work_fmt += 1;
   nr = add_variable(v, "__fmt_{v.work_fmt}", t, NameKind::Made);

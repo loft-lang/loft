@@ -1322,8 +1322,9 @@ pub fn jo_arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   ir::NdBlock { block: [bl] }
 }
 
-// port: variables/mod.rs is_marked_vector_borrow — a skip-free vector binding with deps: a
-// borrowed view no ownership-derived free is emitted for.
+// A skip-free vector binding with deps: a borrowed view no ownership-derived free is emitted for.
+// `skip_free` is the veto the deps proxy needs, since a borrow whose dep list was never filled
+// reads as owned (loft#723); it is the proxy, not `@FR-O-Oracle`'s independent derivation.
 pub fn marked_vector_borrow(vars: el_vars::Vars, v: integer) -> boolean {
   x = vars.vars[v];
   x != null && x!.skip_free && el_types::base(el_vars::tp(vars, v)) is TyVector && len(el_types::deps(el_vars::tp(vars, v))) > 0
