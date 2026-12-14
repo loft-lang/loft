@@ -346,7 +346,7 @@ pub struct Variable {
     /// information the IR no longer carries.  A marker rather than `Type::RefVar` on
     /// purpose — RefVar would re-route every read and write through the double
     /// indirection parameters use, slowing every access to carry a compile-time fact.
-    /// See loft#779 / `formal/binding.md` D-bind-8.
+    /// See `@FR-B-Ref-Reshape`.
     amp_link: bool,
     /// This work-ref carries a PLACE handed to a `&` parameter (`bump(v[0])`, `bump(s.h)`):
     /// it holds the place's reference for the call, and the parameter links to it
@@ -2848,8 +2848,8 @@ impl Function {
     /// caller. Without that, the timeline recorded deps being ADDED and never REMOVED — so a
     /// borrow that gets promoted to an owner looked like a variable that was born owned, and
     /// the promotion site could only be found by reading every `make_independent` call by
-    /// hand. That is exactly how @PLN130's F1 had to be tracked down: the container-destroying
-    /// free came from a dep strip the instrument could not show.
+    /// hand. That is exactly how one container-destroying free had to be tracked down: it came
+    /// from a dep strip the instrument could not show.
     #[track_caller]
     pub fn make_independent(&mut self, var_nr: u16, remove: u16) {
         if crate::log_config::type_timeline_target().is_some() {
@@ -7356,8 +7356,8 @@ impl Function {
     /// slot and free it independently?
     ///
     /// ONE home for a fact three different derivations used to answer separately
-    /// (loft#664): an empty dep list, the `_elm` NAME prefix loft#660 had to match
-    /// on, and the structural "defined by `OpNewRecord`" scan.  Deps alone cannot
+    /// (loft#664): an empty dep list, an `_elm` NAME prefix match,
+    /// and the structural "defined by `OpNewRecord`" scan.  Deps alone cannot
     /// carry it — a dep names the borrow SOURCE, so a borrow with no source
     /// VARIABLE (a vector inside an enum payload is addressed by a field DbRef)
     /// came back with an empty list and read as OWNING, which is a wrong answer

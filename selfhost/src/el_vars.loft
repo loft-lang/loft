@@ -1562,7 +1562,9 @@ pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKin
   nr
 }
 
-// `Function::make_independent`: the local no longer borrows `remove`.
+// `Function::make_independent`: the local no longer borrows `remove` — removed through the
+// dep-transparent wrappers (`with_deps` peels a `?`), or a nullable heap local could never be
+// made an owner and the store it held at scope exit was freed by nobody (loft#1106).
 pub fn make_independent(v: Vars, nr: integer, remove: integer) {
   t = tp(v, nr);
   ds: vector<integer> = [];
@@ -1686,6 +1688,9 @@ pub fn set_place_argument_link(v: Vars, nr: integer) {
   }
 }
 
+// A binding spelled with `&` at a struct-typed projection (`c = &v[0]`): the IR is a view's either
+// way, so the `&` survives as this mark — a live link the copy rule may not quietly copy
+// (@PLN130 F9), and one a disturbance of its container refuses (`@FR-B-Ref-Reshape`).
 pub fn set_amp_link(v: Vars, nr: integer) {
   if nr >= 0 && nr < len(v.vars) {
     v.vars[nr].amp_link = true;
