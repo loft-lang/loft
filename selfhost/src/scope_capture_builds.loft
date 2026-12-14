@@ -1389,7 +1389,9 @@ fn store_holder(latest: vector<integer>, root: integer) -> integer {
   holder
 }
 
-// port: capture_builds.rs fn bind_views_root.
+// Does the bind of `v` view `root`?  A view the scope pass materialised — its container is
+// disturbed while it is in use (`@FR-B-Disturb`) — owns its copy, so a capture of it views no
+// container (loft#2245).
 fn bind_views_root(f: ir::Function, v: integer, rhs: ir::Node, root: integer, materialised: vector<integer>) -> boolean {
   root != v && scope_scan::get(materialised, v) < 0 && !scope_fn::is_argument(f, root)
     && (!rhs_is_a_bare_local_read(rhs) || scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)

@@ -1,4 +1,4 @@
-uncarried	61
+uncarried	52
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/ir.loft
@@ -30,3 +30,10 @@ registered	@PLN104	The port promotes a text return and swaps the variables it mo
 registered	loft#568	The port promotes a text return and swaps the variables it moves in its own module, over the stored table.	selfhost/src/el_tret.loft
 registered	@PLN114	The port lays out frame slots in its scope pass, which keeps the stack alignment.	selfhost/src/scope.loft
 registered	@I61	The port allocates stack slots in its scope pass.	selfhost/src/scope.loft
+registered	@FR-B-View-Depth	The port refuses a keyed collection view where it would be materialised ("view_walk::collect_views_to_materialise: a keyed collection view").	selfhost/src/scope_phase.loft
+registered	@FR-H-Materialise	The port refuses a keyed collection view where it would be materialised ("view_walk::collect_views_to_materialise: a keyed collection view"), so it never copies one with OpReplaceKeyed.	selfhost/src/scope_phase.loft
+registered	loft#1665	The port refuses a text payload view where it would be materialised ("view_walk::collect_views_to_materialise: a text payload view").	selfhost/src/scope_phase.loft
+registered	loft#1664	The port refuses a materialised group-member vector view ("scan::respelled_group_write: a materialised group-member vector view").	selfhost/src/scope_phase.loft
+registered	@FR-T-Syn	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
+registered	loft#666	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
+registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place.loft
