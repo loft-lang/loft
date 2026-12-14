@@ -5,7 +5,7 @@
 // @PLN91 — structured front-end diagnostics collector (`src/diagnostics.rs`), carrying the five
 // diagnostic tiers (`Debug`, `Advice`, `Warning`, `Error`, `Fatal`), frozen kebab-case diagnostic
 // codes, script-desugar line remapping (`remap_lines`), and author-reach lint scoping (`LintScope`,
-// `loft#1260`, `loft#2364`).
+// `loft#1260`, `loft#2364`).  The diagnostics collector of the catalogue (@I75).
 
 pub DG_DEBUG = 0;
 pub DG_ADVICE = 1;
@@ -121,6 +121,8 @@ pub fn level_name(lvl: integer) -> text {
   "Error"
 }
 
+// One line, `Level[code]: message at file:line:col`: the `[code]` after the level names the
+// frozen-identity diagnostic, in rustc's `error[E0308]` shape, and is absent when it has none.
 pub fn to_compact(e: DiagEntry) -> text {
   lvl = level_name(e.level);
   tag = if e.code == "" { "" } else { "[{e.code}]" };
@@ -220,6 +222,9 @@ pub fn has_errors(d: Diagnostics) -> boolean {
   d.max_level >= DG_ERROR
 }
 
+// How many errors were reported so far: what a recovery diagnostic asks before it speaks, so
+// a construct that already reported for itself is not described again (loft#1453).  A warning
+// is no reason to stay silent.
 pub fn error_count(d: Diagnostics) -> integer {
   n = 0;
   for e in d.entries {
