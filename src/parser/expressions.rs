@@ -67,8 +67,7 @@ fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
 /// sentinel rather than as a number.
 ///
 /// The non-nullable ANSWER is not decided here: `IntegerSpec::default_value` is its one
-/// home, shared with `data::to_default` and the native generator, which answered it
-/// separately until loft#1254.
+/// home, shared with `data::to_default` and the native generator.
 /// Does the slot this store TARGETS hold null?
 ///
 /// The one home for a question `Type::Optional` on a write target cannot answer, because it
@@ -14612,7 +14611,7 @@ use a separate collection or add after the loop"
     /// linked local NAME that record (`p = &l; p = v[0]!` aliased `l` to the element and
     /// released it twice).  Not an out-of-line child (`OpRefFromChildRec`): a link that walks
     /// a chain (`cur = cur.next`) or a front push repoints there, and a copy per step copied
-    /// the whole list each time (loft#2528's first cure, which a suite run measured at 27 GB).
+    /// the whole list each time.
     /// A construction or a call's result is a store of its own, installed as it is.
     fn amp_rhs_is_place(&self, code: &Value) -> bool {
         match code.unspan() {
@@ -14725,7 +14724,7 @@ use a separate collection or add after the loop"
         // (`formal/binding.md` D-bind-42).  The field arm above materialises a VIEW, which is right
         // for both (loft#775).
         let bare_var_rhs = matches!(code.unspan(), Value::Var(rv) if *rv != var_nr);
-        // loft#2528 — a PLACE is copied whatever its spelling: an element read
+        // `@FR-B-Copy` — a PLACE is copied whatever its spelling: an element read
         // (`out = args[1]!`, `out = h.items[1]!`) is the same view of another record a field
         // read is, and installed as it was, the caller's local named that record — it aliased
         // it, and its release freed the record's store under its owner.
