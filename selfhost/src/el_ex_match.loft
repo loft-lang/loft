@@ -265,6 +265,32 @@ fn subject_literal(n: ir::Node) -> boolean {
   }
 }
 
+// `ref_tuple_subject` — `@FR-T-Ref`, loft#1526/#1530: a `&(…)` binding
+// denotes the bound tuple itself, so a tuple pattern over it reads every element through the
+// reference, as `t.0` does.  A record-backed one (`&(Tok, integer)`, a link to its `__tuple<…>`
+// record) becomes the tuple of its member reads; a heap member read out of the record is a VIEW
+// into the caller's store, so its type says it borrows the binding.  Left as the reference, it
+// reached the plain-struct handler and was refused at the first `(`.  Null for any other subject.
+fn ref_tuple_subject(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
+  v = match el_ir::unspan(x.code) { NdVar { n } => n, _ => -1 };
+  if v < 0 {
+    return null;
+  }
+  td = match el_types::base(x.tp) {
+    TyRefVar { inner } => match el_types::base(inner) { TyReference { n } => n, _ => -1 },
+    _ => -1
+  };
+  if td < 0 || !starts_with(el::def(e, td).name, "__tuple<") {
+    return null;
+  }
+  elems: vector<ir::TypeT> = [for a in el::def(e, td).attributes { a.typedef[0] ?? ir::TyVoid }];
+  ub = el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, td, elems);
+  if ub == null {
+    return null;
+  }
+  ex(ub!.code, ir::TyTuple { elems: [for m in elems { if el_ex_call::scalar(el_types::base(m)) { m } else { el_types::with_deps(m, [v]) } }] })
+}
+
 #long "inherited"
 fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1) -> Ex {
   if el_trace::on() {
@@ -278,6 +304,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // Rust prints the subject expression's own type, a `&` parameter's `RefVar` included.)
   if el_trace::on() {
     el_trace::route(e, "match_subject={subject_shape(e, vars, subject, x.code, x.tp)}");
+  }
+  rts = ref_tuple_subject(e, vars, x);
+  if rts != null {
+    x = rts!;
   }
   st1 = match x.tp {
     TyRefVar { inner } => inner,
@@ -1089,18 +1119,28 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
   // accumulator on the first pass already (`if_tail_yields_text` sees through `tuple_match`), and
   // a text answer bound to a local writes into it per arm (`text_branch_into`).
   rbase = el_types::base(result);
-  if !e.first_pass && !(rbase is TyVoid) && !(rbase is TyNull) && !el_ex_call::scalar(rbase) && !(rbase is TyText) {
+  if !e.first_pass && !(rbase is TyVoid) && !(rbase is TyNull) && !el_ex_call::scalar(rbase) && !(rbase is TyText) && !(rbase is TyFunction) {
     el::refuse(e, "a tuple match answering this type: {type_kind(result)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   chain = ir::NdNull;
   if !wild_seen && !(rbase is TyVoid) && !(rbase is TyNull) {
-    fb = el_convert::null_of(e, rbase);
+    // (A function type's null is the empty fn-ref, `match_fallback`'s.)
+    fb = if rbase is TyFunction { match_fallback(e, rbase) } else { el_convert::null_of(e, rbase) };
     if fb == null {
       el::refuse(e, "a tuple match whose result has no null: {type_kind(result)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     chain = fb!;
+  }
+  // `chain_pattern_arms` (loft#1469): a bare function name answered beside a closure is the
+  // eight-byte definition number meeting the join's full fn-ref shape, so every arm and the
+  // fallback are widened to it, as the scalar chain widens its arms.
+  if rbase is TyFunction {
+    chain = widen_bare_fn_ref(chain, rbase);
+    for a in out {
+      out[a#index].code = widen_bare_fn_ref(a.code, rbase);
+    }
   }
   // `chain_pattern_arms`: a guarded arm with tests is `guarded_arm`'s `if (if <tests>
   // <bindings; guard> else false) <body> else <rest>` — the guard is part of the arm's
@@ -2279,6 +2319,13 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   if !e.first_pass && !total && !lengths_covered(shapes) {
     el::refuse(e, "a vector match whose arms leave a length unmatched");
     return void;
+  }
+  // `chain_pattern_arms` (loft#1469): a bare function name beside a closure takes the join's
+  // full fn-ref shape, in every arm.
+  if el_types::base(result) is TyFunction {
+    for a in out {
+      out[a#index].code = widen_bare_fn_ref(a.code, el_types::base(result));
+    }
   }
   // The last arm is the chain's end: it is the one every length left over reaches.
   chain = (out[-1] ?? SMArm { guard: null, code: ir::NdNull }).code;

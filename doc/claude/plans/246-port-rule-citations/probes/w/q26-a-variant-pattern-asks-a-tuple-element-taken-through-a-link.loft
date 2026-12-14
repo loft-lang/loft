@@ -1,0 +1,40 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-M-Variant`, loft#1526 — A VARIANT PATTERN ASKS A TUPLE ELEMENT TAKEN THROUGH A `&` BINDING
+// AS IT ASKS A DIRECT ONE (plan 246, `src/parser/match_captures.rs` `pattern_variant_enum`).
+//
+// A tuple element taken from a `&T` binding is that `T`'s value, so `(Id { x }, k)` over
+// `t: &(Tok, integer)` asks the element's enum exactly as the same match over a plain
+// `(Tok, integer)` does.  The port refused it ("a struct match pattern of this form: PTuple").
+//
+// Axes this file MOVES:  the subject's binding (`&` parameter, plain parameter), the arm taken.
+// Axes it HOLDS FIXED:   a two-member tuple, a struct-enum first member.
+//
+// CHANNEL: the printed values and the asserts.
+
+enum Tok { Id { x: integer }, Fn { x: integer } }
+
+fn by_link(t: &(Tok, integer)) -> integer {
+  r = match t {
+    (Id { x }, k) => x + k,
+    _ => 0,
+  };
+  t.1 += 0;
+  r
+}
+
+fn by_value(t: (Tok, integer)) -> integer {
+  match t {
+    (Id { x }, k) => x + k,
+    _ => 0,
+  }
+}
+
+fn main() {
+  a: (Tok, integer) = (Id { x: 2 }, 3);
+  b: (Tok, integer) = (Fn { x: 2 }, 3);
+  r = "{by_link(a)} {by_link(b)} {by_value(a)} {by_value(b)}";
+  println(r);
+  assert(r == "5 0 5 0", r);
+}
