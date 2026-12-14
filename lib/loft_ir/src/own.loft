@@ -1502,7 +1502,8 @@ fn classify_tail(b: ir::Bundle, st: St, code: ir::Node, func: ir::Function, defs
 }
 
 // src/use_analysis.rs:2491 fn early_return_ownerships — asked by the orphan predicate, not by
-// the verdicts `ownership_report` writes.
+// the verdicts `ownership_report` writes: an owned call at an early `return` would otherwise
+// leave the function unbuffered and orphan one text per return (loft#1338).
 fn early_return_ownerships(b: ir::Bundle, st: St, d_nr: integer) -> vector<Own> {
   def = b.data.definitions[d_nr]!;
   if def.def_type != 1 || !has_body_tail(def.code) {
@@ -1765,7 +1766,9 @@ fn call_ownership(b: ir::Bundle, st: St, callee_d: integer, caller_args: vector<
   if is_join(callee_own) { Join { base: base } } else { Borrowed { base: base } }
 }
 
-// src/use_analysis.rs:2830 fn caller_arg_base.
+// src/use_analysis.rs:2830 fn caller_arg_base — the caller's base for the callee's borrowed
+// parameter; a call-shaped argument is rooted too, since a missing witness at a `CallRef` is
+// the over-free direction (loft#1318).
 pub fn caller_arg_base(b: ir::Bundle, st: St, callee_d: integer, callee_base: integer, caller_args: vector<ir::Node>, func: ir::Function, defs: Defs) -> integer {
   s = structural_arg_base(b, callee_d, callee_base, caller_args);
   if s != ARG_IS_CALL {

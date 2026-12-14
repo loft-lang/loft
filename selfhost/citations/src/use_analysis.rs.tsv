@@ -1,4 +1,4 @@
-uncarried	49
+uncarried	38
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
@@ -40,3 +40,4 @@ registered	loft#2620	Names why the Rust callee summaries are computed once per p
 registered	loft#2039	Inside `warn_copies`, the copy diagnostic rows, host tooling the port does not replace.
 registered	loft#2342	Inside `warn_copies`, the copy diagnostic rows, host tooling the port does not replace.
 registered	loft#759	The `&`-publish detector of the introspect overlay, which the port's ownership report leaves out as own.loft's header says.
+registered	loft#1190	Inside `survival_class`, the copy survival split, which the port does not carry as its header says.

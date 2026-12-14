@@ -2168,7 +2168,7 @@ fn fn_body_tail(code: &Value) -> Option<&Value> {
 /// The marker is read from what the right-hand side YIELDS ([`collect_yielded`]), never
 /// from the whole tree: the capturing block WRITES each capture into the record before it
 /// yields the ref, so a capture that is itself a fn-ref appears there as a second
-/// definition number and made every such variable read as naming TWO targets (loft#1329).
+/// definition number and made every such variable read as naming TWO targets.
 /// The same reading covers the bare-integer case, where a capturing block is full of
 /// unrelated ints (a type id, a field offset) that are not candidates either.
 ///
@@ -2573,7 +2573,7 @@ impl<'a> Ownership<'a> {
         // says nothing here and must not cross the boundary.  A caller's `__ncc_3` and a
         // callee's `__ret_1` are both var 3, and a set that travels reads the callee's own
         // temp as self-referential — `Borrowed { base: MAX }` for an arm that borrows
-        // nothing, which every witness-gated free downstream then declines on (loft#1119).
+        // nothing, which every witness-gated free downstream then declines on.
         // The FUNCTION-level guard above is the one that stops genuine recursion; this
         // scoping does not weaken it.
         let outer_vars = std::mem::take(&mut self.visiting_vars);
@@ -3532,7 +3532,7 @@ pub fn protectable_ref_args(data: &Data, d_nr: u32, call: &Value) -> (Vec<u16>, 
             // which the parser fills with exactly this `Value::Null`: `fn f(a: P? = null)
             // -> P { a? }` called as `f()` then leaked the record the null path built,
             // once per call.  The same call with a bare VAR holding null was always
-            // clean, which is what localised it (loft#1021).
+            // clean, which is what localised it.
             Value::Null => {}
             // loft#1029 — the same argument one lowering later. `Parser::convert` turns a
             // `null` LITERAL in a reference-typed argument position into a call to
@@ -3660,7 +3660,7 @@ fn is_protectable_store_type(tp: &Type) -> bool {
 /// nothing while reading as covered — trading this leak for a use-after-free. That
 /// shape is cured at the call site instead, by hoisting the construction
 /// (`Scopes::inline_built_borrow_source`).
-/// `pub` for loft#1154's join gate, which needs the SLOTS and not just the boolean
+/// `pub` for the join gate, which needs the SLOTS and not just the boolean
 /// [`bracket_can_name`] answers — a join's arms must be protected individually, and an arm the
 /// bracket cannot name is the one that vetoes the whole decision.
 pub fn view_root_slots(data: &Data, arg: &Value) -> Option<Vec<u16>> {
@@ -6076,7 +6076,7 @@ pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
     // bytes into the local's own `String` (`OpAppendText`), so `t = text_src(i, s); return t`
     // hands up `t`'s buffer, not the argument `text_src` borrowed.  The ownership oracle
     // follows the binding to `s` — the right answer for the STORE question it exists for,
-    // and one that left this local orphaned on every call (loft#1357).  A `&text` place
+    // and one that left this local orphaned on every call.  A `&text` place
     // (`RefVar`) and an argument are the caller's.
     let mut returns_text_local = false;
     let vars = &def.variables;

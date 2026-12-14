@@ -1139,7 +1139,8 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
 
 // src/use_analysis.rs:3225 fn protectable_ref_args — which ref-typed arguments of this call the
 // store-lock bracket can protect, and do they cover every one?  `defs` is the calling function's
-// `own::function_defs`.
+// `own::function_defs`.  Both call spellings are read: a fn-ref site read as no call would get
+// an empty, incomplete witness set (loft#1245).
 pub fn protectable_ref_args(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
   r = ProtectableArgs { slots: [], covers_all: false };
   match call {
@@ -1442,7 +1443,9 @@ fn fnref_return_borrows_closure(d: ir::Definition) -> boolean {
 // src/use_analysis.rs:4821 fn callee_of — the definition this call reaches, in EITHER spelling;
 // null for `None` (not a call, or a fn-ref whose target is unresolved, ambiguous, or a nullable
 // struct return borrowing its closure).  `defs` is the calling function's `own::function_defs`:
-// a `CallRef` resolves through `fnref_target_of(defs.rhs[v])`.
+// a `CallRef` resolves through `fnref_target_of(defs.rhs[v])`.  A nullable struct return, read
+// in both spellings (loft#1114), is admitted where it borrows a VISIBLE argument, which the
+// reassign copy's bracket protects (loft#1353).
 pub fn callee_of(b: ir::Bundle, defs: own::Defs, value: ir::Node) -> integer? {
   pc = own::place_ref_call_inner(value);
   if pc != null {
@@ -1751,7 +1754,8 @@ fn buffer_only_minted(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
 
 // src/use_analysis.rs:3764 fn call_return_frees_source — may this call site set
 // `OpCopyRecord`'s `0x8000` source-free bit on the store the call returned?  `d` is the calling
-// function, `defs` its `own::function_defs`.
+// function, `defs` its `own::function_defs`.  A capturing fn-ref whose capture can be returned
+// never does: the store may be a live variable's (loft#1114).
 pub fn call_return_frees_source(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::Defs, call: ir::Node) -> boolean {
   if call_of(call) == null && callref_var(call) == null {
     return false;
