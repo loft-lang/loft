@@ -1446,9 +1446,11 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   args: vector<ir::Node> = [subject, ir::NdInt { n: if e.first_pass { 65535 } else { el_schema::keyed_type(e, ct) } }, ir::NdInt { n: len(names) }];
   kcount = 0;
   key_pre: vector<ir::Node> = [];
+  // (A `__nullable<S>` element's keys are `S`'s fields, `key_owner`.)
+  key_d = el_types::key_bearing_def(e, el_d);
   for k in keys {
-    a = attr_nr(el::def(e, el_d), names[k#index]!);
-    kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, el_d).attributes[a]!.typedef[0] };
+    a = attr_nr(el::def(e, key_d), names[k#index]!);
+    kt = if a < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, key_d).attributes[a]!.typedef[0] };
     // (A tuple key field written as a tuple literal, `x.tu[(2, "b")]`: its members are the key
     // values, each converted to its member's type, counted one by one — `OpGetRecord(c, tp, 2,
     // 2i32, "b")`.  A tuple held elsewhere is refused by name.)
@@ -1508,7 +1510,10 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
     args += [v!];
   }
   args[2] = ir::NdInt { n: kcount };
-  t = ir::TyReference { n: el_d, dep: [] };
+  // (A `__nullable<S>` element — the keyed member of a `vector<S?>` group — is the tagged slot
+  // record a `vector<S?>` element is, already the spelling of `S?`: not wrapped again below.)
+  tagged = key_d != el_d;
+  t = if tagged { ir::TyEnum { n: el_d, is_ref: true, dep: [] } } else { ir::TyReference { n: el_d, dep: [] } };
   ds = el_types::deps(ct);
   if len(ds) > 0 {
     t = el_types::with_deps(t, [ds[-1]]);
@@ -1529,7 +1534,7 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   if !e.first_pass {
     code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
   }
-  ex(code, ir::TyOptional { inner: t })
+  ex(code, if tagged { t } else { ir::TyOptional { inner: t } })
 }
 
 // `index_provably_fit` without the `if i < len(v)` proof (`index_arith_trusted`): a constant,

@@ -19,7 +19,7 @@ registered	@PLN107	The site is a dead-store debug dump behind a switch the port 
 registered	@PLN115	The port records no resolution index (`src/resolution.rs` is listed `not ported` in NONE.tsv), so a parameter's declaration occurrence is not recorded.
 registered	@FR-B-RefType-OfVar	The port refuses a `&` in a type position (a field, an element, a tuple member) by name in its syntax diagnostics, not in the type reader.	lib/loft_syntax/src/lex_syntax_diag.loft
 registered	@C110	The port's keyed arms take one record element and its key fields, so `hash<K, V>` reaches the named refusal "a type with arguments, keys, a limit or a member" in `el_types::type_of`.
-registered	@C117	The port refuses a `vector<S?>` beside a keyed collection of `S` in one struct by name, so a group whose members differ in element layout never forms.	selfhost/src/el_schema.loft
+registered	@C117	The dense member of a group whose vector holds `S?` is the program's error where the schema pass re-types the group's keyed members (`link_shared_nullable_views`), not where the struct is read.	selfhost/src/el_schema.loft
 registered	@FR-F-Return	The empty-body warning (`empty-body-return`) is the port's syntax-diagnostics walk, not the definitions' elaborator.	selfhost/src/el_diag.loft
 registered	@FR-L-Upgrade-Source	The port records no default sources: their one reader, the layout baseline check, is not ported.
 registered	@FR-L-Upgrade-Routine	The port refuses a store load in a program with `upgrade` routines by name (`synth_upgrade_drain`), so it makes no routine.
@@ -30,7 +30,7 @@ registered	@C113	the port owes it: the loft-in-loft holdout loft-suite/rules/lay
 registered	@C116	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-Escape/inferred-collection-of-closure-carrying-struct-refused.loft shows it
 registered	@C175	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft shows it
 registered	@FR-Cap-Write	the port owes it: the loft-in-loft holdout loft-suite/rules/capabilities/Cap-Write/a-write-outside-its-right-is-refused.loft shows it
-registered	@FR-Col-Group	the port owes it: the loft-in-loft holdout loft-suite/rules/collections/Col-Group/a-groups-members-are-found-by-their-element-type-whatever-the-order-or-the-nullability.loft shows it
+registered	@FR-Col-Group	A keyed member beside a `vector<S?>` is re-typed over its `__nullable<S>` in the schema pass (`link_shared_nullable_views`), not where the struct is read.	selfhost/src/el_schema.loft
 registered	@FR-Const-VirtualReject	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-VirtualReject/a-const-virtual-field-is-refused-as-redundant-refused.loft shows it
 registered	@FR-G-NoRefParam	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-NoRefParam/a-generator-refuses-a-reference-to-a-record-a-text-or-self.loft shows it
 registered	@FR-G-Scope	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft shows it

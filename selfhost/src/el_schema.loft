@@ -107,28 +107,9 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       e.b.data.definitions[d#index].attributes += [disc];
     }
   }
-  // A `vector<S?>` beside a keyed collection of `S` in one struct shares its records with it
-  // (`link_shared_nullable_views`: the keyed field is re-typed over `__nullable<S>`) — not
-  // carried: refused by name.  A nullable FIELD has the element type the pairing is about —
-  // `?` is a compile-time bit over the same slot (`@FR-L-Null`) — so `vector<S?>?` is peeled to
-  // `vector<S?>` first, or it would escape the refusal and its keyed sibling silently index an
-  // independent set.
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_STRUCT || !(d#index >= start_def || d.source == e.source) {
-      continue;
-    }
-    for a in d.attributes {
-      declared = match a.typedef[0] ?? ir::TyVoid { TyOptional { inner: ai } => ai, at0: _ => at0 };
-      tagged = match declared { TyVector { inner } => match inner { TyEnum { n } => if starts_with(el::def(e, n).name, "__nullable<") { n } else { -1 }, _ => -1 }, _ => -1 };
-      if tagged < 0 {
-        continue;
-      }
-      for b in d.attributes {
-        k = el_types::keyed_elem(el_types::base(b.typedef[0] ?? ir::TyVoid));
-        if k >= 0 && "__nullable<{el::def(e, k).name}>" == el::def(e, tagged).name {
-          el::refuse(e, "a vector of nullable records beside a keyed collection of them in one struct");
-        }
-      }
+    if (d.def_type == el::DT_STRUCT || (d.def_type == el::DT_ENUM_VALUE && len(d.attributes) > 0)) && (d#index >= start_def || d.source == e.source) {
+      link_shared_nullable_views(e, d#index);
     }
   }
   // Each `vector<T>` field's `main_vector<T>` wrapper (and `vector<T>`) where no construct made
@@ -907,6 +888,76 @@ fn fill_database(e: el::El, d: integer) {
   }
 }
 
+// A keyed collection type over element `s`'s definition, re-typed over `nd`; null for any other.
+fn keyed_over(t: ir::TypeT, s: integer, nd: integer) -> ir::TypeT? {
+  match t {
+    TyHash { n, names, dep } => if n == s { ir::TyHash { n: nd, names: names, dep: dep } } else { null },
+    TySorted { n, keys, dep } => if n == s { ir::TySorted { n: nd, keys: keys, dep: dep } } else { null },
+    TyIndex { n, keys, dep } => if n == s { ir::TyIndex { n: nd, keys: keys, dep: dep } } else { null },
+    TyRadix { n, names, dep } => if n == s { ir::TyRadix { n: nd, names: names, dep: dep } } else { null },
+    TyTrie { n, key, dep } => if n == s { ir::TyTrie { n: nd, key: key, dep: dep } } else { null },
+    _ => null
+  }
+}
+
+// `Parser::link_shared_nullable_views` (`@FR-Col-Group`): a `vector<S?>` beside a keyed
+// collection of `S` in one struct (or struct-enum variant) is one record set with it, so the keyed
+// member is re-typed over the `__nullable<S>` the vector holds — its keys then resolve through the
+// `Some` payload (`key_owner` / `key_base`).  A nullable FIELD has the element type the pairing is
+// about — `?` is a compile-time bit over the same slot (`@FR-L-Null`) — so `vector<S?>?` and
+// `hash<S[k]>?` are asked of the peeled type, and a keyed member keeps the `?` its author wrote.
+// A DENSE `vector<S>` in the same group is the program's error (`refuse_mixed_nullability_group`,
+// @C117): one set cannot be read both ways.
+fn link_shared_nullable_views(e: el::El, d: integer) {
+  holders: vector<integer> = [];
+  syns: vector<integer> = [];
+  for a in el::def(e, d).attributes {
+    declared = match a.typedef[0] ?? ir::TyVoid { TyOptional { inner: ai } => ai, at0: _ => at0 };
+    nd = match declared { TyVector { inner } => match inner { TyEnum { n, is_ref } => if is_ref && starts_with(el::def(e, n).name, "__nullable<") { n } else { -1 }, _ => -1 }, _ => -1 };
+    if nd < 0 {
+      continue;
+    }
+    s = el_types::key_bearing_def(e, nd);
+    if s != nd && !holders.contains(s) {
+      holders += [s];
+      syns += [nd];
+    }
+  }
+  if len(holders) == 0 {
+    return;
+  }
+  for a in el::def(e, d).attributes {
+    declared = match a.typedef[0] ?? ir::TyVoid { TyOptional { inner: ai } => ai, at0: _ => at0 };
+    dense = match declared { TyVector { inner } => match inner { TyReference { n } => n, _ => -1 }, _ => -1 };
+    if dense < 0 || !holders.contains(dense) {
+      continue;
+    }
+    keyed = false;
+    for k in el::def(e, d).attributes {
+      kt = match k.typedef[0] ?? ir::TyVoid { TyOptional { inner: ki } => ki, kt0: _ => kt0 };
+      if keyed_over(kt, dense, dense) != null {
+        keyed = true;
+      }
+    }
+    if keyed {
+      elem = el::def(e, dense).name;
+      el::diag_error(e, -1, "`{a.name}` holds `{elem}` while another member of its record set holds `{elem}?` — one set cannot be read both ways, because a nullable element is stored behind a tag and a dense one is not. Write `{a.name}: vector<{elem}?>` to join the group, or drop the keyed member that groups them");
+      return;
+    }
+  }
+  for a in el::def(e, d).attributes {
+    t0 = a.typedef[0] ?? ir::TyVoid;
+    nullable_field = t0 is TyOptional;
+    declared = match t0 { TyOptional { inner: ai } => ai, at0: _ => at0 };
+    for s in holders {
+      rw = keyed_over(declared, s, syns[s#index]!);
+      if rw != null {
+        e.b.data.definitions[d].attributes[a#index].typedef = [if nullable_field { ir::TyOptional { inner: rw! } } else { rw! }];
+      }
+    }
+  }
+}
+
 // `typedef::fill_all`'s `@FR-T-Recursive` pass: a struct whose recursion runs through a non-null
 // out-of-line field has no finite value — every one contains another — so each such field of a
 // struct the program wrote is the program's error.  (An enum's other variants end its recursion,
@@ -1311,7 +1362,7 @@ fn keyed_by_names(e: el::El, kind: text, n: integer, keys: vector<text>, field: 
       nm += ",";
     }
     nm += k;
-    f = field_nr(e, c, k);
+    f = field_nr(e, key_owner(e, c), k);
     if f >= 0 {
       nrs += [f];
     }
@@ -1365,14 +1416,17 @@ pub fn key_descriptors(e: el::El, t: integer) -> vector<ir::Key> {
   if c < 0 {
     return r;
   }
-  fields = struct_fields(e, c);
+  // (`Stores::key_field`: the key fields of a `__nullable<S>` element are `S`'s, at the `Some`
+  // payload's base inside the record.)
+  fields = struct_fields(e, key_owner(e, c));
+  base = key_base(e, c);
   for k in ks {
     f = fields[k.nr]!;
     // (`key_contents_for_field`: a tuple key field is its members, each a key of its own at its
     // offset inside the field — `k: (integer, text)` keys `tp:1` at 0 and `tp:6` at 8.)
     kcs: vector<integer> = [];
     kps: vector<integer> = [];
-    key_contents(e, f.content, f.position, kcs, kps);
+    key_contents(e, f.content, base + f.position, kcs, kps);
     for kc in kcs {
       tn = 7;
       start = 0;
@@ -1412,6 +1466,11 @@ fn key_contents(e: el::El, content: integer, position: integer, cs: vector<integ
 
 // The element store type of a keyed collection, registered first where it is missing.
 fn keyed_content(e: el::El, n: integer) -> integer {
+  // (A `__nullable<S>` element — `link_shared_nullable_views` re-typed the keyed member of a
+  // group over it — is the enum's own store type.)
+  if el::def(e, n).def_type == el::DT_ENUM && starts_with(el::def(e, n).name, "__nullable<") {
+    return enum_content(e, n);
+  }
   if el::def(e, n).def_type != el::DT_STRUCT && el::def(e, n).def_type != el::DT_ENUM_VALUE {
     return -1;
   }
@@ -1421,7 +1480,51 @@ fn keyed_content(e: el::El, n: integer) -> integer {
   el::def(e, n).known_type
 }
 
+// `Stores::key_owner`: the type whose fields hold a keyed element's keys — a `__nullable<S>`
+// element's `Some` variant `payload` (a dense `S`), any other element itself.
+fn key_owner(e: el::El, c: integer) -> integer {
+  some = nullable_some_type(e, c);
+  if some >= 0 {
+    for f in struct_fields(e, some) {
+      if f.name == "payload" {
+        return f.content;
+      }
+    }
+  }
+  c
+}
+
+// `Stores::key_base`: where that owner sits inside the stored record — the `payload` field's
+// position after a `__nullable<S>`'s discriminant, 0 for any other element.
+fn key_base(e: el::El, c: integer) -> integer {
+  some = nullable_some_type(e, c);
+  if some >= 0 {
+    for f in struct_fields(e, some) {
+      if f.name == "payload" {
+        return f.position;
+      }
+    }
+  }
+  0
+}
+
+// `Stores::nullable_some_variant`: the `Some` variant's store type of a `__nullable<S>`, or -1.
+fn nullable_some_type(e: el::El, c: integer) -> integer {
+  if c < 0 || c >= len(e.b.types) || !starts_with(e.b.types[c]!.name, "__nullable<") {
+    return -1;
+  }
+  schema_type(e, "{e.b.types[c]!.name}::Some")
+}
+
 fn immutable(e: el::El, d: integer, name: text) {
+  // (A `__nullable<S>` element's keys are its payload's fields.)
+  if el::def(e, d).def_type == el::DT_ENUM {
+    sd = el_types::key_bearing_def(e, d);
+    if sd != d {
+      immutable(e, sd, name);
+    }
+    return;
+  }
   for a in el::def(e, d).attributes {
     if a.name == name {
       e.b.data.definitions[d].attributes[a#index].mutable = false;
@@ -1440,7 +1543,7 @@ fn named_keys(e: el::El, c: integer, name: text) -> vector<ir::KeyField> {
   inner = name[open! + 1..len(name) - 2];
   for k in inner.split(',') {
     asc = !starts_with(k, "-");
-    f = field_nr(e, c, if asc { k } else { k[1..] });
+    f = field_nr(e, key_owner(e, c), if asc { k } else { k[1..] });
     if f >= 0 {
       r += [ir::KeyField { nr: f, asc: asc }];
     }
@@ -1464,7 +1567,7 @@ fn sorted_type(e: el::El, kind: text, n: integer, keys: vector<ir::SortKey>, fie
       nm += "-";
     }
     nm += k.name;
-    f = field_nr(e, c, k.name);
+    f = field_nr(e, key_owner(e, c), k.name);
     if f >= 0 {
       nrs += [ir::KeyField { nr: f, asc: k.asc }];
     }
