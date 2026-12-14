@@ -107,7 +107,7 @@ impl FnWriter<'_> {
 
     /// `OpFinishRecord` in a keyed collection: the record goes to its key's place
     /// (`@FR-Col-Insert`: an equal key's element is replaced).
-    /// `hh`: the table handle the place shares (`(R-TableHandle)`), if any.
+    /// `hh`: the table handle the place shares (`@FR-R-TableHandle`), if any.
     pub(super) fn keyed_finish(
         &mut self,
         c: &str,
@@ -1601,7 +1601,7 @@ impl FnWriter<'_> {
                 && matches!(vals[0].unspan(), Value::Var(_))
                 && crate::opt::writes::vector_path(self.cx.data, data_v).as_ref() == Some(path)
         });
-        // `(R-TableHandle)`: the one-integer lookup goes through the place's handle — not the
+        // `@FR-R-TableHandle`: the one-integer lookup goes through the place's handle — not the
         // filed clause's fallback below, a cold path that would only add the handle's code to
         // the hot function.
         let hh = if ints.as_ref().is_some_and(|ks| ks.len() == 1) {
