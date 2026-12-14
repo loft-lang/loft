@@ -7,7 +7,8 @@
 // (doc/claude/plans/91-self-host/1b-compare.md): the same verdicts, by the same algorithm,
 // function for function, each named beside its Rust home.  `ownership_report` writes the verdict
 // lines of `loft introspect --show-ownership` (`src/introspect.rs` `fn emit_ownership`) without
-// its overlay lines.
+// its overlay lines.  Its classes, Owned | Borrowed | Join, are the over-free fact of @PLN85:
+// a borrowed view that escapes into an owned position.
 //
 // Environment switches are read at their DEFAULTS (nothing set): `LOFT_OWN_DECLINE` is empty, so
 // `own_declines("join")` is false and its arm of `Own::join` is not ported.

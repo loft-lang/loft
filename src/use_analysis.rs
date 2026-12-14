@@ -1339,7 +1339,7 @@ fn analyze_fn_survival(
                     reason: "materialised into the return buffer (field / whole-vector return copy)",
                     // AVOIDABLE: returning a borrowed view of the field is sound (the caller
                     // keeps the subject alive); the copy is here only because the borrowed
-                    // return path is not yet correct (@PLN85 P4). Eliminating it = that fix.
+                    // return path is not yet correct.
                     class: CopyClass::Avoidable,
                     loc: None,
                     source_last_use: None,
