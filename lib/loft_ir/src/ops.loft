@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 — the loft counterpart of the `src/ops.rs` helpers the operator templates call
-// (`ops::fused_int`, `ops::fused_cmp`), under the same names, for the generated `fill.loft`:
+// @PLN91 — the helpers the operator templates call (`ops::fused_int`, `ops::fused_cmp`), for
+// the generated `fill.loft`:
 // part of the opcode implementations (@I67).
 // Integer arithmetic is loft's own, which is the operators' meaning: a null operand or an
 // overflow answers null.

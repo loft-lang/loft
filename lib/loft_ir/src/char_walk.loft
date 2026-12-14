@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I64 — the analyses every backend asks.
-// A character walk over a text local, recognised (@PLN91): the port of
-// `opt::char_walk::char_walks` (`src/opt/char_walk.rs`), the decision `@FR-R-Fuse`'s text
-// walk step and the range facts both read.  Shared by the bytecode writer (`bgen_loop.loft`),
+// A character walk over a text local, recognised (@PLN91): what the decision `@FR-R-Fuse`'s
+// text walk step and the range facts both read.  Shared by the bytecode writer (`bgen_loop.loft`),
 // the C generator and the older lowering (`lower.loft`): it takes the program and a
 // definition, no writer's state.
 use ir;
