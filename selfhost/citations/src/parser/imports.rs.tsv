@@ -1,3 +1,4 @@
 uncarried	25
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_definitions.loft
+registered	@PLN249	per-file header placement is not ported yet; the port parses every used file in full

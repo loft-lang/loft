@@ -13,3 +13,4 @@ port	selfhost/src/scope_scan_set.loft
 port	selfhost/src/scope_text_replace.loft
 port	selfhost/src/scope_use_analysis.loft
 port	selfhost/src/scope_witness.loft
+registered	@PLN249	per-file header placement is not ported yet; the port parses every used file in full
