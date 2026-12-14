@@ -1,4 +1,4 @@
-uncarried	11
+uncarried	9
 port	lib/loft_cgen/src/cgen_fn.loft
 port	lib/loft_cgen/src/cgen_keyed.loft
 port	lib/loft_cgen/src/cgen_store.loft
