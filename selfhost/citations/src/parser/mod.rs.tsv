@@ -1,4 +1,4 @@
-uncarried	5
+uncarried	2
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
@@ -135,3 +135,6 @@ registered	loft#2832	the port owes it: the skip of the variant place reset on an
 registered	loft#2117	the port declines the in-place road for a field value that reads the primed place in `primed_place_check`, which keeps it	selfhost/src/el_ex_into.loft
 registered	LOFT_LITERALS.md	The port refuses a closure's write to a value-const capture in its syntax-diagnostics walk, which reads a closure's body with its function's const bindings.	selfhost/src/el_diag.loft
 registered	loft#2630	the port answers as Rust on a `for` whose variable's spelling names an ended binding of an earlier block (measured); no single function carries the rule
+registered	loft#788	The names already refused as ambiguous, so the refusal is said once per name in whichever pass meets it first, are the port's `ambiguity_reported`.	selfhost/src/el.loft
+registered	loft#1232	The collection-literal store seam that warns at every width and never escalates (`never_error`) is the port's `convert_store_lenient`.	selfhost/src/el_convert.loft
+registered	loft#1281	A captured heap parameter a lambda rebinds whole is refused at the lambda's exit by the port's closure elaboration (`reject_rebound_heap_parameter_captures`; the plan 246 cell w08 passes both halves).	selfhost/src/el_ex_closure.loft

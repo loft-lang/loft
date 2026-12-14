@@ -1,4 +1,4 @@
-uncarried	4
+uncarried	3
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_expressions.loft
 registered	@F17	named arguments are resolved in the call by name, ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
@@ -27,3 +27,4 @@ registered	loft#2115	the port owes it: the loft-in-loft holdout loft-suite/rules
 registered	@PLN131	the port owes it: a missing advice (a call of a `#superseded` function); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#850	the port owes it: a missing error hint (`did you mean the method x.name(…)`, naming who declares it); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@PLN115	the resolution index is the language server's side table; the port serves no language server and records no resolutions
+registered	loft#788	A bare CALL two imports bind is refused as a bare name is, keyed as a function is (`n_<name>`), in the port's call resolution.	selfhost/src/el_ex_member.loft

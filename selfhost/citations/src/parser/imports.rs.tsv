@@ -1,4 +1,4 @@
-uncarried	5
+uncarried	3
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
@@ -12,3 +12,5 @@ registered	tests/lower.loft	An example of a package's own test file in prose, no
 registered	loft#2393	the port owes it: a missing error hint (the package whose trigger provides a method); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#948	the port owes it: a missing warning and advice (`module-name-shadowed`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	tests/fixtures/libs/graphics	the port owes it: a missing warning and advice (`module-name-shadowed`, which this fixture exercises); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#788	A bare name two imports bind is refused at its use, naming both packages, by the port's `refuse_ambiguous_import` over the ambiguities `note_ambiguity` records; the plan 246 cell w60 passes both halves.	selfhost/src/el_ex_name.loft
+registered	COMPATIBILITY.md	The port keeps the split the doc justifies: an ambiguity is recorded at the import (`note_ambiguity`) and refused only at a bare use (`refuse_ambiguous_import`), so a program that never writes the shared name bare compiles.	selfhost/src/el_ex_name.loft

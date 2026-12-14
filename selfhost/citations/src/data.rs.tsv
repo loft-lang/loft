@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_ir/src/binds.loft
@@ -96,3 +96,4 @@ registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules
 registered	@FR-E-Truthy-1	the port owes it: a missing warning (the never-null lints — `redundant-coalesce`, `redundant-null-negation`, `constant-condition` and the two beside them — that ask whether a non-null slot can read null); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#940	the port owes it: a missing warning (`shadowed-by-method`: a library free function whose bare name a standard-library method takes); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1786	the port owes it: a missing error wording (a keyed collection named with its keys, `hash<Elm[name]>`, in the refusal of a local that changes type); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	COMPATIBILITY.md	The port keeps the split the doc justifies: an ambiguity is recorded at the import (`note_ambiguity`, `ambiguous`) and refused only at a bare use, so a program that never writes the shared name bare compiles.	selfhost/src/el.loft

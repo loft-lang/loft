@@ -1,4 +1,4 @@
-uncarried	3
+uncarried	2
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
@@ -48,3 +48,4 @@ registered	@PLN87	the port owes it: a missing advice (`slow-reference-parameter`
 registered	loft#1003	the port owes it: a missing advice and warnings (`not-null-deprecated`, `needless-reference-parameter`, `needless-const-parameter`, with their fixes); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#923	the port owes it: it refuses a keyed collection as a vector element first (`a struct field of this type: TyVector` for a field, `a vector of this element type: TyHash` for a local)
 registered	loft#2227	the port owes it: it loads no `#native` library of its own (the VM holds the standard library's natives only, `lib/loft_vm/src/native_table.loft`), so a native answering a heap value never reaches this check
+registered	tests/fixtures/c_abi	The fixture is the Rust tree's ABI probe, which showed a run-time caller cannot detect a wrong arity; the port checks a `#c` binding's signature against its declaration where it is declared, as the Rust does (the plan 246 cells w29 and x07 pass both halves).

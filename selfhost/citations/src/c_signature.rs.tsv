@@ -1,3 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_cgen/src/cgen_clibs.loft
 registered	loft#2238	the filter of shipped and shim-defined symbols is the interpreter's library symbol table, read by the trampoline loader; the port writes only the C backend's library tables
+registered	@C106	The one `#c` arity ceiling (32 C slots) is checked where the binding is declared, for both backends, by the port's `#c` attribute check (the plan 246 cell x07 passes both halves).	selfhost/src/el_definitions.loft

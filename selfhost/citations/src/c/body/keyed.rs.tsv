@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_cgen/src/cgen_fn.loft
 port	lib/loft_cgen/src/cgen_keyed.loft
 port	lib/loft_cgen/src/cgen_store.loft
@@ -9,3 +9,4 @@ registered	@FR-R-SameRead	the port's C writer keeps it in its reference and keye
 registered	@FR-R-TableHandle	the port's C writer keeps it in its reference and keyed-operator file, at the operator it governs	lib/loft_cgen/src/cgen_ref.loft
 registered	@FR-R-TypedKeyed	the port's C writer keeps it in its reference and keyed-operator file, at the operator it governs	lib/loft_cgen/src/cgen_ref.loft
 registered	@FR-Col-Assign	the port's C writer keeps it in its reference and keyed-operator file, at the operator it governs	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-W-Count	A walk removal under `#width 32` passes the walk's 32-bit state to the `…32` routine in the port's C writer (the plan 246 cell x08 passes both halves).	lib/loft_cgen/src/cgen_ref.loft
