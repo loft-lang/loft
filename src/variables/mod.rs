@@ -6974,8 +6974,8 @@ impl Function {
     /// a never-free binding it made — `OpFreeRefIfDistinct(v, witness)`, which releases `v`'s
     /// store only when it is not the one the witness holds.  Four passes place one: the
     /// owner witness (`__own_<v>`, `@FR-O-Witness`), a rebind parameter (one with a
-    /// `__rbw_<v>` witness), the call-site snapshot of a local a `&` parameter may rebind (`__lift_N`,
-    /// loft#2195) and the write-back of a call's result into an out-of-line field
+    /// `__rbw_<v>` witness), the call-site snapshot of a local a `&` parameter may rebind (`__lift_N`)
+    /// and the write-back of a call's result into an out-of-line field
     /// (`_written_back_N`, `@FR-B-OutOfLine`).  Like [`Self::is_staged_text_temp`], the name
     /// says which pass made the binding and `skip_free` that the pass did mark it.
     #[must_use]

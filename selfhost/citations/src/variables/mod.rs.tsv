@@ -1,4 +1,4 @@
-uncarried	12
+uncarried	10
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/ir.loft
@@ -62,3 +62,4 @@ registered	@C168	the port owes it: the loft-in-loft holdout loft-suite/rules/cal
 registered	@C183	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-never-steps-reads-its-locals-own-type.loft shows it
 registered	@PLN101	The port runs the value-struct copy in its own pass, which lifts the never-free mark where it makes a local an owner.	selfhost/src/scope_value_struct.loft
 registered	loft#1472	The port runs the value-struct copy in its own pass, which lifts the never-free mark where it makes a local an owner.	selfhost/src/scope_value_struct.loft
+registered	@FR-R-ElemFirst	The port asks which variables may view a store where it pairs the element-first rewrite's temps with their append.	selfhost/src/ir_elem_pairs.loft
