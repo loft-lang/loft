@@ -405,6 +405,23 @@ only reads a variable records nothing.  A value with no literal form (a bare
 `hash`) cannot be snapshotted, so an input that writes one is kept as source
 and replayed instead; a side effect in that input repeats on a later read.
 
+A few more rules hold for every input (`ReplSession::eval`):
+
+- **A binding whose right-hand side fails stores nothing.**  The error is shown
+  at the binding, its effect ran once, and no source is kept that a later read
+  could replay into the same failure.
+- **A binding kept as source is checked, not run.**  It is parsed for errors
+  only: the slot allocator drops a local nothing reads yet, so generating code
+  for a lone binding would fail.  It runs when a later input reads the name.
+- **A library a `use` loads stays loaded.**  Every input is parsed afresh, and
+  the session keeps the libraries already loaded; without that, a second
+  `use random::*;` would read the library again and report every name in it
+  as defined twice.
+- **Showing a value binds it first.**  An expression is run as
+  `__replval = <input>; println("{__replval}")`, so a text result is shown as
+  well as a number or a struct, with no quoting trouble.  An input with no
+  value (`assert`, `print`) does not compile that way and runs as written.
+
 ### The session store — values live in a store, not in replayed source
 
 A bound value is **materialized into a session store** and the environment maps
@@ -435,6 +452,26 @@ What that buys, and what it does not:
 value instead of printing it — `Some(text)` for an expression, `None` for a
 binding or definition, `Err(diagnostics)` on a fault. A bare name is answered
 from the session store, so it compiles nothing.
+
+## Name completion in an editor (`loft-lsp`)
+
+The language server (`src/bin/loft-lsp.rs`) offers the names in scope at the
+cursor (`identifier_completions`), in this order:
+
+1. the enclosing function's locals and parameters — the names you reach for
+   when filling in a call's argument, and invisible to a scan of the globals
+   (compiler temporaries such as `__acc` are left out);
+2. the global definitions in scope — functions, types, structs, enums,
+   constants, interfaces; methods and operators are not, as they are never
+   typed as a bare name;
+3. the keywords.
+
+Within that order a match is ranked: a prefix with the same case first, then a
+prefix with any case, then — only for a prefix of 4 or more characters — a
+name within edit distance 2 (a mistyped `prnt` still offers `print`), always
+after every prefix match.  An empty prefix offers the enclosing function's
+names, your own globals and the keywords, never the whole standard library.
+At most 200 names are returned.
 
 ## See also
 
