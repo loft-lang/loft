@@ -110,8 +110,12 @@ description; a `-v` switch that prints one example row per class pays for itself
      capture copies the enclosing function's variable type with its dep NUMBERS unrenumbered:
      `main`'s `e` is `text["_vector_1"]` (main's var 3), and the lambda's capture `e` reads dep 3,
      which in the lambda is another variable (`text["a3"]` with eleven locals) or out of range
-     (`["??"]`).  Pass 2 clears it by the function's end.  Do NOT mirror it; wait for the
-     tester's ruling.
+     (`["??"]`).  Pass 2 clears it by the function's end.  **Fixed in Rust by the tester**
+     (`14b4f568bc` on `tuxedo-performance`, not yet on this branch): a capture carries NO deps,
+     as lil's `el_ex_closure::first_pass_record` already builds it (`without_deps`), so lil has
+     nothing to change.  Once that commit is joined, the 68 rows read `e + text` on both
+     passes; `LOFT_NO_CAPTURE_DEP_STRIP=1` brings the old numbers back; guard
+     `tests/state_trace.rs::a_capture_borrows_no_local_of_the_lambda`.
    - Not a defect: a lambda's FINAL return shown `["??"]` in the gate's oracle dump
      (`fn() -> vector<integer> { [] }`) is most likely the one-buffer marker
      (`Deps::pointer_marker`, `data.rs`), which lil does not set there — lil's to port.
