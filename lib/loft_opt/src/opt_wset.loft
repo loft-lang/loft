@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// @I64 — the analyses every backend asks: what a loop body writes in place.
 // @PLN91 strand 12 — `src/opt/body_writes.rs`: the write set of a loop body — which record
 // types it may write, at which offsets — that `@FR-R-Scalar` evicts its held scalars by.
 
@@ -17,7 +18,12 @@ use opt_writes;
 use types;
 
 // A write set: (type, offset) pairs written in place, the types written whole, the types of
-// return buffers a callee fills, and the types of records the body owns and re-mints.
+// return buffers a callee fills, and the types of records the body owns and re-mints.  Keyed
+// by record type and offset, never by variable, so a write through any alias counts
+// (@PLN157 P4c).  A callee's return buffer is never the record a by-value parameter views
+// (`@FR-R-ValueLocal`): it is a fresh one, or under `@FR-R-Rebind` an owned local's.
+// `through` holds the `&` parameters written whole, whose place only a call names
+// (`@FR-F-ParamRef`).
 pub struct WSet {
   pub off_tp: vector<integer>,
   pub off_at: vector<integer>,
@@ -299,10 +305,13 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
     }
     return true;
   }
+  // A write into an element the body minted earlier names no record a hoisted scalar holds
+  // (`@FR-R-Mint`'s fresh window).
   if name == "OpCopyRecord" && len(args) == 3 && fresh_rooted(b, args[1], fresh) {
     return true;
   }
-  // `in_place_copy`: a flag-free copy of a flat record writes its type whole.
+  // `in_place_copy`: a flag-free copy of a flat record writes its type whole (`@FR-R-InPlace`'s
+  // copy clause).
   if name == "OpCopyRecord" && len(args) == 3 && (env_variable("LOFT_NO_COPY_IN_PLACE") ?? "0") == "0" {
     match loop_shape::unspan(args[2]) {
       NdInt { n: raw } => {
@@ -327,7 +336,8 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
   if mint && in_frame && fresh[first]! {
     return true;
   }
-  // `lazy_buffer_mint`
+  // `lazy_buffer_mint`: a fresh store from the buffer's sentinel (`@FR-O-LazyBuffer`); only a
+  // scalar of the buffer's own record type could observe it.
   if mint && in_frame && d.variables.variables[first]!.lazy_buffer {
     tp = plain_tp(b, var_tp(d, first));
     if tp < 0 {
@@ -372,6 +382,8 @@ fn call_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, def_nr: intege
   true
 }
 
+// The caller's places a callee's whole writes through its `&` parameters land in
+// (`@FR-F-ParamRef`).
 fn map_through(b: ir::Bundle, d: ir::Definition, cw: WSet, callee: integer, args: vector<ir::Node>, set: WSet) -> boolean {
   cdef = b.data.definitions[callee]!;
   for t in cw.through {
@@ -481,7 +493,8 @@ pub fn body_writes(b: ir::Bundle, w: opt_writes::Writes, vd: integer, node: ir::
 }
 
 // `callee_writes`: the write set of a call of function `d`, memoised; null where it cannot
-// be typed (a recursion cycle too).
+// be typed (a recursion cycle too) — a MAY kind (`@FR-Fact-Kind`), what an admitted callee
+// reaches (`@FR-R-Callee`).
 fn callee_writes(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> WSet? {
   if len(w.wstate) == 0 {
     w.wstate = [for _ in 0..len(b.data.definitions) { 0 }];

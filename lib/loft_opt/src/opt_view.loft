@@ -27,7 +27,8 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 }
 
 // `view_field`: the root variable of the record `base` names through inline sub-records, with
-// the byte offset of field `fld` from that root in `off`; -1 for any other shape.
+// the byte offset of field `fld` from that root in `off`; -1 for any other shape
+// (`@FR-R-RecPtr`'s path clause).
 pub fn view_field(b: ir::Bundle, base: ir::Node, fld: ir::Node, off: &integer) -> integer {
   at = match loop_shape::unspan(fld) {
     NdInt { n } => n,
