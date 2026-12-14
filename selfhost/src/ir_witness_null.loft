@@ -63,7 +63,8 @@ fn is_witness(cx: Ctx, w: integer) -> boolean {
   has(cx.witnesses, w)
 }
 
-// The witness of owner `x`, or -1.
+// The owner witness `__own_x` of local `x` — the slot holding the store `x` owns
+// (`@FR-O-Witness`) — or -1.
 fn witness_of(cx: Ctx, x: integer) -> integer {
   for o in cx.owners {
     if o == x {
