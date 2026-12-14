@@ -448,6 +448,21 @@ The cost, stated: two implementations of "a source" rather than one, and a narro
 C surface owned by core. Re-open the trade only if a third source appears, because
 two is not yet a pattern.
 
+What a run of the derived query (`SqlConn::query`, and its C twin in
+`src/c/loft_lazy.h`) holds to:
+
+- **Rows come back whole, not through a cursor.**  A keyed fault wants one row
+  and a range wants the slice, and either way the caller materialises all of
+  them into the collection at once.  A statement that does not prepare or run
+  — a schema that drifted, a renamed column — fails with the engine's own text.
+- **A bound text outlives its bind call.**  sqlite is told to copy it
+  (`SQLITE_TRANSIENT`), but the pointer must still be valid while the bind
+  itself runs, so every bound string is held until the statement is stepped.
+- **A column's type is asked before its text** (@FR-L-Null-Text).  The engine
+  answers a null pointer for SQL `NULL` and an empty string for `''`; asking the
+  type first is what reads the first as a null and the second as the empty
+  text, never both alike.
+
 ## Testing it
 
 The database tests need `libsqlite3` at RUNTIME (no headers — the symbols are
