@@ -9048,8 +9048,8 @@ impl Parser {
         // A postfix on the literal (`m = S { … }.f(…)`) makes it a sub-expression, which the
         // user's variable is not the destination of (loft#1304): built again as a temporary.
         // So is an update whose field value reads the destination (`p = P { x: p.y, y: p.x,
-        // ..p }`): each value reads what `p` held, never the half-written copy (`@FR-B-Copy`,
-        // loft#2368), so the copy is built apart and then bound.
+        // ..p }`): each value reads what `p` held, never the half-written copy (`@FR-B-Copy`),
+        // so the copy is built apart and then bound.
         let ends_here = self.lexer.peek_token(";")
             || self.lexer.peek_token("}")
             || self.lexer.peek_token(",")
