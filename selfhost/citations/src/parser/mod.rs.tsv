@@ -13,3 +13,4 @@ port	selfhost/src/el_loop_walk.loft
 registered	@C202	the port has no shipped tier, so a marker is always checked
 registered	@FR-E-Assert	the port fails a marker's check with the same `n_assert` call	selfhost/src/el_ex_assign.loft
 registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
+registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
