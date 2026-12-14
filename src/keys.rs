@@ -2258,6 +2258,14 @@ pub fn literal_host_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST"))
 }
 
+/// `LOFT_NO_REBOUND_PLACE_LIFT=1` — `@FR-E-Asgn`: a write whose right side binds its place's
+/// root variable keeps the place where it stands, so the write lands in the store the root
+/// held before and is lost (`v[0] = { v = [9, 9]; 5 }` answers `[9,9]`).
+pub fn rebound_place_lift_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_REBOUND_PLACE_LIFT"))
+}
+
 /// `LOFT_NO_LITERAL_HOST_BINDS=1` — `@FR-H-DropOnce`: the host clause admits a vector local
 /// bound after the literal's mint or off the function's own list, so the record is claimed in
 /// a store its owner's free does not release, and that store is freed twice.

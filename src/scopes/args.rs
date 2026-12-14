@@ -201,6 +201,36 @@ const PLACE_PROJECTIONS: &[&str] = &[
     "OpGetField",
 ];
 
+/// The variable a place's projection chain starts at (`v` in `OpGetVector(OpGetField(v, …), …)`),
+/// `None` for a place rooted anywhere else (a call's result, a block).
+fn place_root(place: &Value, data: &Data) -> Option<u16> {
+    match place.unspan() {
+        Value::Var(v) => Some(*v),
+        Value::Call(d, args)
+            if (*d as usize) < data.definitions.len()
+                && PLACE_PROJECTIONS.contains(&data.def(*d).name()) =>
+        {
+            place_root(args.first()?, data)
+        }
+        _ => None,
+    }
+}
+
+/// A literal operand: its value is the same wherever it is evaluated.
+fn is_literal(v: &Value) -> bool {
+    matches!(
+        v.unspan(),
+        Value::Null
+            | Value::Int(_)
+            | Value::Long(_)
+            | Value::Float(_)
+            | Value::Single(_)
+            | Value::Boolean(_)
+            | Value::Enum(..)
+            | Value::Text(_)
+    )
+}
+
 /// loft#2578, `(E-Asgn)` — is argument `arg_idx` of `outer_call` the PLACE of a write?  The
 /// place reduces to a location in the live store, so an element copy taken for `(E-Left)`
 /// (`copy_written_vector_operands`, which reads an operand's CONTENTS) must not stand in for
@@ -880,6 +910,7 @@ impl Scopes<'_> {
                     data,
                 );
             }
+            self.lift_rebound_place(outer_call, &mut preamble, &mut ls, function, data);
         }
         // loft#2319 — a lift whose store this call consumes (the `0x8000` move frees it inside
         // the op) names a freed store once the call returns.  Read back as null after the call,
@@ -988,32 +1019,86 @@ impl Scopes<'_> {
                         // can hold, but its INDEX is a value: evaluated into a temp here, the
                         // place keeps its turn ahead of the hoisted operations (loft#2582:
                         // `vi[at(c, 2)] = box(c, h).n` ran the right side's lifted call first).
-                        self.lift_place_indices(&mut ls[j], preamble, function, data);
+                        self.lift_place_indices(&mut ls[j], preamble, function, data, false);
                         continue;
                     };
-                    self.lift_counter += 1;
-                    let name = format!("__lift_{}", self.lift_counter);
-                    let tmp = function.add_temp_var(&name, &tp);
-                    self.var_scope.insert(tmp, self.scope);
-                    self.var_order.push(tmp);
-                    // The temp is bound where the operand stood — inside an `&&`'s right side,
-                    // an `if` arm — but released at its scope's end on every path, so its slot
-                    // is initialised in the prologue as the other lifts' are: a text to "", a
-                    // reference to null (loft#2600: a text lift in a short-circuited operand
-                    // freed whatever an earlier frame left in its slot).
-                    match tp.base() {
-                        Type::Text(_) => self.lift_texts.push(tmp),
-                        Type::Reference(..) | Type::Vector(..) | Type::Enum(_, true, _) => {
-                            self.lift_decl_depth.insert(tmp, self.loops.len());
-                            self.lift_vars.push(tmp);
-                        }
-                        _ => {}
-                    }
+                    let tmp = self.new_value_lift(function, &tp);
                     let operand = std::mem::replace(&mut ls[j], Value::Var(tmp));
                     preamble.push(v_set(tmp, operand));
                 }
             }
             preamble.extend(ops.iter().cloned());
+        }
+    }
+
+    /// A temp that holds an operand's value where it was evaluated ahead of its call.  The temp
+    /// is bound where the operand stood — inside an `&&`'s right side, an `if` arm — but
+    /// released at its scope's end on every path, so its slot is initialised in the prologue as
+    /// the other lifts' are: a text to "", a reference to null (loft#2600: a text lift in a
+    /// short-circuited operand freed whatever an earlier frame left in its slot).
+    fn new_value_lift(&mut self, function: &mut Function, tp: &Type) -> u16 {
+        self.lift_counter += 1;
+        let name = format!("__lift_{}", self.lift_counter);
+        let tmp = function.add_temp_var(&name, tp);
+        self.var_scope.insert(tmp, self.scope);
+        self.var_order.push(tmp);
+        match tp.base() {
+            Type::Text(_) => self.lift_texts.push(tmp),
+            Type::Reference(..) | Type::Vector(..) | Type::Enum(_, true, _) => {
+                self.lift_decl_depth.insert(tmp, self.loops.len());
+                self.lift_vars.push(tmp);
+            }
+            _ => {}
+        }
+        tmp
+    }
+
+    /// `@FR-E-Asgn` — a write reduces its place's ADDRESSING first (each index), then its right
+    /// side, and stores into what the place's root names at the write.  The element call that
+    /// is the write's place (`OpGetVector(v, size, i)`, through further projections to the root
+    /// `v`) is a reference taken where it stands, so a right side that BINDS the root — a plain
+    /// `v = [9, 9]` gives the vector a store of its own — left the write in the store `v` held
+    /// before: `v[0] = { v = [9, 9]; 5 }` answered `[9,9]` (@PLN236 P15-D2).  Where a later
+    /// operand binds the root, each index that is no literal and then each later operand are
+    /// evaluated into temps, in source order, and the place is reduced at the write.  A root
+    /// written in place instead (a struct, a `&` parameter, an append) pays only the temps.  A
+    /// later operand no temp can hold (a record, passed by reference) stays where it is: it is
+    /// copied in by its own op, which reads the place after it.
+    /// `LOFT_NO_REBOUND_PLACE_LIFT=1` leaves the place where it stands.
+    fn lift_rebound_place(
+        &mut self,
+        callee: u32,
+        preamble: &mut Vec<Value>,
+        ls: &mut [Value],
+        function: &mut Function,
+        data: &Data,
+    ) {
+        if ls.len() < 2
+            || (callee as usize) >= data.definitions.len()
+            || !data.def(callee).name().starts_with("OpSet")
+            || !crate::keys::rebound_place_lift_enabled()
+        {
+            return;
+        }
+        let Some(root) = place_root(&ls[0], data) else {
+            return;
+        };
+        let binds_root =
+            |v: &Value| v.any_node(&mut |n| matches!(n, Value::Set(w, _) if *w == root));
+        if !ls[1..].iter().any(binds_root) {
+            return;
+        }
+        self.lift_place_indices(&mut ls[0], preamble, function, data, true);
+        for operand in ls.iter_mut().skip(1) {
+            if is_literal(operand) {
+                continue;
+            }
+            let Some(tp) = Self::operand_value_type(operand, function, data) else {
+                continue;
+            };
+            let tmp = self.new_value_lift(function, &tp);
+            let value = std::mem::replace(operand, Value::Var(tmp));
+            preamble.push(v_set(tmp, value));
         }
     }
 
@@ -1214,13 +1299,16 @@ impl Scopes<'_> {
     /// `@FR-E-Left` for a PLACE operand: every index of a projection chain (`OpGetVector(v, size,
     /// i)`, through further projections to the root) that runs a call is evaluated into a temp
     /// pushed on `preamble`, in source order, and the place reads the temp.  The chain itself
-    /// stays in the operand, so the place is still the one the write addresses.
+    /// stays in the operand, so the place is still the one the write addresses.  With `every`,
+    /// each index that is no literal is lifted, as a right side that binds the root needs
+    /// ([`Self::lift_rebound_place`]).
     fn lift_place_indices(
         &mut self,
         place: &mut Value,
         preamble: &mut Vec<Value>,
         function: &mut Function,
         data: &Data,
+        every: bool,
     ) {
         let target = match place {
             Value::Span(b) => &mut b.1,
@@ -1233,14 +1321,14 @@ impl Scopes<'_> {
             return;
         }
         if let Some(base) = args.first_mut() {
-            self.lift_place_indices(base, preamble, function, data);
+            self.lift_place_indices(base, preamble, function, data, every);
         }
         for arg in args.iter_mut().skip(1) {
             let runs_a_call = arg.any_node(&mut |n| {
                 matches!(n, Value::Call(c, _) if !data.def(*c).name().starts_with("Op"))
                     || matches!(n, Value::CallRef(..))
             });
-            if !runs_a_call {
+            if !(runs_a_call || every && !is_literal(arg)) {
                 continue;
             }
             let Some(tp) = Self::operand_value_type(arg, function, data) else {
