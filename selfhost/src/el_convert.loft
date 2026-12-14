@@ -326,6 +326,42 @@ pub fn dn4_cast(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, 
   el_ir::v_block([el_ir::v_set(tmp, code), outer], res, "dn4cast")
 }
 
+// `Parser::refuse_unfitting_coalesce_default` (`@FR-I-Narrow`): the default of a `??` stored
+// into a narrow slot owes the slot's check itself — a constant must fit, and any other default
+// must not be WIDER than the slot, asked of the type it had where the `??` was built
+// (`El.coalesce_defaults`).  A default of the slot's own width (`v[3] ?? s.f`, two `i32`s) fits.
+fn default_fits_slot(e: el::El, vars: el_vars::Vars, f: ir::Node, should: ir::TypeT) -> boolean {
+  if value_fits(e, vars, f, should) || el_ir::is_null(f) {
+    return true;
+  }
+  if const_int(e, f) != null {
+    return false;
+  }
+  uf = el_ir::unspan(f);
+  for i in rev(0..len(e.coalesce_defaults)) {
+    cd = e.coalesce_defaults[i];
+    if el_ir::unspan(cd.node) == uf {
+      return !narrowing_int_store(el_types::base(cd.tp), should);
+    }
+  }
+  true
+}
+
+// `Parser::is_narrowing_int_store`: `narrowing_int`, or the full integer (whose bounds
+// under-report its value) into a narrower fixed width.
+fn narrowing_int_store(src: ir::TypeT, dst: ir::TypeT) -> boolean {
+  if narrowing_int(src, dst) {
+    return true;
+  }
+  match src {
+    TyInteger { spec: s } => match dst {
+      TyInteger { spec: d } => d.forced_size != 0 && full_integer(s) && 8 > d.forced_size,
+      _ => false
+    },
+    _ => false
+  }
+}
+
 // `Parser::range_guard_inside_discharge` (@PLN152): a `??` discharge stored into a non-nullable
 // narrow slot is guarded INSIDE the discharge — its subject takes the checked cast, so a value
 // that does not fit falls to the author's default — whether or not a range proves it fits.
@@ -364,7 +400,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
           chained = guard_discharge(e, vars, f, should);
           if chained != null {
             default = chained!;
-          } else if !value_fits(e, vars, f, should) && !el_ir::is_null(f) {
+          } else if !default_fits_slot(e, vars, f, should) {
             el::refuse(e, "a `??` default that may not fit its narrow slot");
           }
           pick = el_ir::v_if(cond, t, default);
@@ -387,7 +423,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
                 bchained = guard_discharge(e, vars, f, should);
                 if bchained != null {
                   bdefault = bchained!;
-                } else if !value_fits(e, vars, f, should) && !el_ir::is_null(f) {
+                } else if !default_fits_slot(e, vars, f, should) {
                   el::refuse(e, "a `??` default that may not fit its narrow slot");
                 }
                 bwide = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };

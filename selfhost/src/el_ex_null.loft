@@ -321,7 +321,12 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
   result = lhs;
   // Integers of two widths meet at the full width, so both arms share one native type; a
   // default that fits the subject's width keeps it (@P316).
-  if lhs is TyInteger && d.tp is TyInteger && lhs != d.tp && !el_convert::value_fits(e, vars, d.code, lhs) {
+  // @PLN217 (`@FR-W-Name`): under the 32-bit regime two integers that are both
+  // 32-bit by declaration (an `i32` element and an `i32` field: two spellings, one width) share
+  // the native `int32_t`, so the branches meet at the subject's `i32` — the full width would
+  // carry 64-bit work into a 32-bit body and refuse its narrowing.
+  both32 = el_types::regime32(e) && el_types::width32_int(lhs) && el_types::width32_int(d.tp);
+  if lhs is TyInteger && d.tp is TyInteger && lhs != d.tp && !both32 && !el_convert::value_fits(e, vars, d.code, lhs) {
     result = ir::TyInteger { spec: wide_spec() };
   }
   dc = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, result) };
@@ -360,6 +365,18 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     el::refuse(e, "a `??` on this type: {type_kind(lhs)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // `record_coalesce_default`: the default and the type it had, which a narrow slot's check of
+  // this discharge asks (`el_convert::default_fits_slot`).
+  if len(e.coalesce_defaults) >= 16 {
+    kept: vector<el::CoalesceDefault> = [];
+    for cd in e.coalesce_defaults {
+      if cd#index > 0 {
+        kept += [cd];
+      }
+    }
+    e.coalesce_defaults = kept;
+  }
+  e.coalesce_defaults += [el::CoalesceDefault { node: dc!, tp: d.tp }];
   pick = el_ir::v_if(check!, taken!, dc!);
   if held < 0 {
     return ex(pick, rt);

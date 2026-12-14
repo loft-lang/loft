@@ -124,6 +124,13 @@ pub struct PreloadedUse {
   pub source: integer
 }
 
+// A `??` default with the type it had before it was brought to the result's
+// (`Parser::coalesce_defaults`): the narrow-slot check of a discharge asks it.
+pub struct CoalesceDefault {
+  pub node: ir::Node,
+  pub tp: ir::TypeT
+}
+
 // A plain `use`'s binding in its importer, `"{source}\t{key}"` -> definition: kept from whoever
 // imports that importer in turn (`Data::private_imports`).
 pub struct PrivateImport {
@@ -385,6 +392,7 @@ pub struct El {
   pub flag_lib_dirs: vector<text> = [],
   pub preloaded_uses: vector<PreloadedUse> = [],
   pub nstore_what: text = "",
+  pub coalesce_defaults: vector<CoalesceDefault> = [],
   pub cursor_snippet: vector<ir::TypeT> = [],
   pub cursor_lambda_sites: vector<integer> = [],
   pub refused_type_templates: vector<integer> = [],
