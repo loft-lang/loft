@@ -1293,7 +1293,6 @@ impl Parser {
             return None;
         };
         // A loft-defined callee: only those take a caller-allocated buffer.
-        let def = self.data.def(*fn_nr);
         if !self.data.loft_defined(*fn_nr) {
             return None;
         }

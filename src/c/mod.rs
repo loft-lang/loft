@@ -1177,13 +1177,13 @@ impl<'a> Cx<'a> {
     fn tuple_code(&self, id: u32) -> String {
         self.tuple_shapes(id)
             .iter()
-            .map(|c| self.shape_code(c))
+            .map(|c| self.shape_code(*c))
             .collect()
     }
 
     /// One shape as a name spells it: a letter, or a tuple or record with its members' code
     /// behind its length, so a run of shapes reads back one way.
-    pub(crate) fn shape_code(&self, c: &CType) -> String {
+    pub(crate) fn shape_code(&self, c: CType) -> String {
         match c {
             CType::Int => "l".to_string(),
             CType::Int32 => "i".to_string(),
@@ -1199,11 +1199,11 @@ impl<'a> Cx<'a> {
             CType::TrVec => "v".to_string(),
             CType::Void => "z".to_string(),
             CType::Tuple(t) => {
-                let inner = self.tuple_code(*t);
+                let inner = self.tuple_code(t);
                 format!("T{}{inner}", inner.len())
             }
             CType::Tr(g) => {
-                let ident = self.type_ident(*g);
+                let ident = self.type_ident(g);
                 format!("R{}{ident}", ident.len())
             }
         }
@@ -2054,9 +2054,9 @@ impl Cx<'_> {
     /// whose units are compiled apart: there only a callee of the caller's own file.  A twin or
     /// a rewrite that reads what the callee's body does is taken only where this holds, so a
     /// unit's text never depends on another file's bodies (@PLN249 B8).
-    pub(crate) fn body_seen(&self, caller: u32, callee: u32) -> bool {
+    pub(crate) fn body_seen(&self, site: u32, target: u32) -> bool {
         !self.split_units.get()
-            || self.data.def(caller).position.file == self.data.def(callee).position.file
+            || self.data.def(site).position.file == self.data.def(target).position.file
     }
 
     /// `@FR-Fact-Twin` — register writer twin `key` for emission with this unit.

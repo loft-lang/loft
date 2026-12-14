@@ -28,12 +28,12 @@ impl Cx<'_> {
     pub(crate) fn sig_code(&self, id: usize) -> String {
         let sigs = self.fn_sigs.borrow();
         let (params, ret) = &sigs[id];
-        let mut code: String = params
-            .iter()
-            .map(|(c, mode)| format!("{mode}{}", self.shape_code(c)))
-            .collect();
+        let mut code = String::new();
+        for (c, mode) in params {
+            let _ = write!(code, "{mode}{}", self.shape_code(*c));
+        }
         code.push('_');
-        code.push_str(&self.shape_code(ret));
+        code.push_str(&self.shape_code(*ret));
         code
     }
 

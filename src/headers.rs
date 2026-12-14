@@ -684,16 +684,7 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
         guard_free: guard_free_of(data, &own),
-        closure_params: own
-            .iter()
-            .enumerate()
-            .filter(|&(_, &d)| data.has_loft_body(d))
-            .flat_map(|(i, &d)| {
-                crate::scopes::closure_param_facts(data, d)
-                    .into_iter()
-                    .map(move |(p, bits)| (i as u32, p, bits))
-            })
-            .collect(),
+        closure_params: closure_params_of(data, &own),
     }
 }
 
@@ -756,6 +747,20 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         data.closure_params_elsewhere
             .insert((placed[i as usize], p), bits);
     }
+}
+
+/// [`Header::closure_params`]: by place among the file's declarations, each loft function's
+/// parameters that can carry a closure, with what its body does with them.
+fn closure_params_of(data: &Data, own: &[u32]) -> Vec<(u32, u16, u8)> {
+    own.iter()
+        .enumerate()
+        .filter(|&(_, &d)| data.has_loft_body(d))
+        .flat_map(|(i, &d)| {
+            crate::scopes::closure_param_facts(data, d)
+                .into_iter()
+                .map(move |(p, bits)| (i as u32, p, bits))
+        })
+        .collect()
 }
 
 /// [`Header::guard_free`]: by place among the file's declarations, each loft function from
