@@ -1857,7 +1857,7 @@ impl Walk<'_> {
 
     /// Did holder `h` take a new value after `home` took its current one?  A record placed in
     /// the holder's store when the home was minted (`place_own`) is then gone: the holder's
-    /// mint cleared that store, or its rebind left it (loft#2621, `for … { p = P {…};
+    /// mint cleared that store, or its rebind left it (`@FR-H-RefHome`, `for … { p = P {…};
     /// h = H { r: p } }`).  Answers no when either has no assignment walked yet.
     fn reassigned_after(&self, h: u16, home: u16) -> bool {
         match (self.last_order.get(&h), self.last_order.get(&home)) {
@@ -2004,7 +2004,7 @@ impl Walk<'_> {
     }
 
     /// A call result written straight into a holder (`h.r = mk(…)`) is built in the holder's
-    /// store when its callee writes a record handed to it in place (`(R-Place)`'s callee
+    /// store when its callee writes a record handed to it in place (`@FR-R-Place`'s callee
     /// clause with the offered-record test, `place_result::callee_keeps_an_offered_record`):
     /// the caller then hands it a record claimed there.  Answers the buffer argument and the
     /// record type.
