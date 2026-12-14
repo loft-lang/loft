@@ -737,6 +737,19 @@ fn try_replace_one(ops: vector<ir::Node>, c2: integer, field: ir::Node, rhs: int
   if vdb < 0 || rhs_set < 0 {
     return null;
   }
+  // `@FR-H-DropOnce` — the wrapper is `base`'s ONLY build: every build of `base` in the block is
+  // retargeted onto the field, so a second bind would append to what the first built.
+  if env_variable("LOFT_NO_MOVE_ONE_BUILD") == null {
+    nb = 0;
+    for op in ops {
+      if binds_var(op, base) {
+        nb += 1;
+      }
+    }
+    if nb != 1 {
+      return null;
+    }
+  }
   if a == base || a == vdb {
     return null;
   }

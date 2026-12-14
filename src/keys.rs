@@ -2470,6 +2470,15 @@ pub fn move_elide_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_MOVE_ELIDE"))
 }
 
+/// `LOFT_NO_MOVE_ONE_BUILD=1` — `@FR-H-DropOnce`: a vector local bound more than once is
+/// moved into its destination as if its last buffer were its only build, so a second bind
+/// appends to the field the first filled, or the field keeps the first build.
+#[must_use]
+pub fn move_one_build_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_MOVE_ONE_BUILD"))
+}
+
 /// `LOFT_MOVE_ELIDE=1` — the MOVE-PLAN detection DUMP (a diagnostic). Opt-IN and independent of the
 /// now-default-on rewrite, so the elision does not spew `MOVE-PLAN …` lines on every run.
 #[must_use]
