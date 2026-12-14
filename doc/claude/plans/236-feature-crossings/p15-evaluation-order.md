@@ -2,7 +2,7 @@
 
 **Status: analysis finished 2026-12-09 on `main` at `3a1ff6f65`; its question ruled (C24-R1:
 an operator's operand is a value); six defects and three gaps for the builder stream.  Built on
-`tuxedo-loft2` (2026-12-14): D1, D2, D3, and D7 found beside D1; the rest is open.**  The pass is
+`tuxedo-loft2` (2026-12-14): the ruling, D1 to D7 and the three gaps — the pass is finished.**  The pass is
 defined in [p14-older-families.md](p14-older-families.md#p15--expressions-and-evaluation-order);
 the cells and both generators are in
 [probes/p15-evaluation-order/](probes/p15-evaluation-order/).
@@ -67,8 +67,11 @@ store, so a call's argument and a method's receiver of those kinds see a later w
 here."*  For the builder: an operand of an operator call is copied first when a later operand
 of the same call writes it (`writes_vector`), as `copy_written_text_operands` does for text
 and `copy_written_vector_operands` does for the four index operators; a struct operand gets a
-record copy beside the vector copy; a call keeps `(F-ParamHeap)`.  `alias/b05` and `b14`
-expect the ruled answers and say today's.
+record copy beside the vector copy; a call keeps `(F-ParamHeap)`.  ✅ **Built (2026-12-14):**
+`args::copy_heap_operand` copies a struct or vector operand of a content comparison or a
+written `operator` into a store of its own when a later operand writes it
+(`LOFT_NO_OPERAND_HEAP_COPY`; lil's `scope_args` the same); `alias/b05` and `b14` answer as
+ruled.  Suite `E-Left/an-operator-operand-is-a-value-a-later-operand-cannot-change`.
 
 `(E-Left)` says: *"An operand's value is its CONTENTS."*  `(F-ParamHeap)` says a parameter
 shares the caller's store.  An operator on a struct or a vector is a function underneath,
@@ -127,9 +130,9 @@ the test placed in the compiler).
 | P15-D1 | **A store is freed twice.**  A record literal whose earlier field assigns a vector variable in a block, and whose later field reads that variable, when the variable is not read again after the literal: `h = HV { w: { v = [9, 9]; 1 }, r: v }`.  In `main` and in any function.  ✅ **Fixed (2026-12-14):** `(R-MoveLast)`'s host clause claimed the literal in the store `v` held at the mint while the frame freed the store of `v`'s last bind; it now admits a vector local only when every bind of it stands in the function's own list before the mint (`literal_host::check`, `LOFT_NO_LITERAL_HOST_BINDS`; lil's `scope_literal_host` the same).  Suite `H-DropOnce/a-literal-whose-field-rebinds-the-vector-it-takes-frees-it-once` | heap.md `(H-DropOnce)` | all four | `alias/b01`, `b02`; control `b09` |
 | P15-D2 | **An element write is lost, and nothing is said**, when the right side assigns the vector variable: `v[0] = { v = [9, 9]; 5 }` leaves `[9,9]`.  The same for a field of an element, a text element and `+=`.  The same replacement through a `&` parameter, or of a vector that is a field, keeps the write.  ✅ **Fixed (2026-12-14):** the element reference was taken before the right side rebound the root; where a later operand of a write binds the place's root, the indices and then the value are evaluated into temps and the place is reduced at the write (`args::lift_rebound_place`, `LOFT_NO_REBOUND_PLACE_LIFT`; lil's `scope_args` the same).  Suite `E-Asgn/a-write-whose-right-side-rebinds-its-root-lands-in-the-new-value` | `(E-Asgn)` | all four | `place/a07`–`a09`; control `a10` |
 | P15-D3 | **A text or vector `+=` reads its place after the right side.**  `s += { s = "X"; "y" }` and `s = s + { … }` answer `Xy` for `oldy`; `v += { v = [9]; [4] }` answers `[9]`, the append lost.  An integer place is read first, as the rule says.  ✅ **Fixed (2026-12-14):** the append ops read their place when they ran; where the right side writes the place's root, a text variable's value and the right side are taken into temps first, and a vector place is copied, appended to and written back after the call (`args::read_compound_place_first`, `LOFT_NO_COMPOUND_OLD_VALUE`; lil's `scope_args` the same, and lil's refusal of a vector appended a value that reads it removed).  Found beside it: a `&vector` written from a block that writes it (`v = { v = [9]; [4] }`) became a plain rebind into the block's store, freed at the return — now routed by the block's value (`assign_refvar_vector`, `LOFT_NO_AMP_BLOCK_VALUE`).  Suite `E-Asgn-Compound/a-text-or-vector-append-reads-its-place-before-the-right-side`, `B-Ref-Write/a-block-that-rewrites-the-amp-vector-it-answers-into-is-written-through` | `(E-Asgn-Compound)`, `(B-Ref-Write)` | all four | `place/a11`, `a12`; control `a03` |
-| P15-D4 | **A text read through a link is read late.**  `r = &s`; `see(r, wt(s))`, the same with a block, a method's receiver, `r == w(s)`: the earlier operand answers the NEW text.  By its own name `s` it answers the old one | `(E-Left)`, `(F-Args)`, `(F-ParamText)` | **interpreter and `#width 32`; the compiled builds are right** | `alias/b03`; control `b04`; 5 matrix cells |
-| P15-D5 | **A scalar read through a link is read late.**  `r = &x; q = r + wi(x)` answers `108` for `8`; the same for a float, a link to a field and to an element, and `==`.  Right when the link is read inside a larger operand or the writer goes through the link | `(E-Left)` | **`--native` and `--ship`; the interpreter is right** | `alias/b10`; control `b11`; 2 matrix cells |
-| P15-D6 | **An assignment in a later argument is seen for a struct and not for a vector.**  `see(v, { v = [9, 9]; 1 })` hands `see` the old vector; `seep(p, { p = P { … }; 1 })` the new struct; a vector replaced through `&` the new one.  Held against P4-R1 (*a plain name rebinds, only `&` writes its place*) the vector's answer is the ruled one | P4-R1, `(F-ParamHeap)` | all four | `alias/b08`; 2 matrix cells |
+| P15-D4 | **A text read through a link is read late.**  `r = &s`; `see(r, wt(s))`, the same with a block, a method's receiver, `r == w(s)`: the earlier operand answers the NEW text.  By its own name `s` it answers the old one   ✅ **Fixed with D5 (2026-12-14):** the scope pass copies a by-value text operand ahead of a later writer of any name its link reads — a local link's dependencies, and for a `&text` parameter every `&` parameter (`args::names_of_text`, `LOFT_NO_OPERAND_LINK_WRITE`; lil's `scope_args` the same).  Suite `E-Left/an-operand-read-through-a-link-is-read-before-a-later-write` | `(E-Left)`, `(F-Args)`, `(F-ParamText)` | **interpreter and `#width 32`; the compiled builds are right** | `alias/b03`; control `b04`; 5 matrix cells |
+| P15-D5 | **A scalar read through a link is read late.**  `r = &x; q = r + wi(x)` answers `108` for `8`; the same for a float, a link to a field and to an element, and `==`.  Right when the link is read inside a larger operand or the writer goes through the link.  ✅ **Fixed with D4 (2026-12-14):** the C writer holds an earlier `&` local operand in a temp as it holds a parameter (`may_write_var`, the same switch; lil's `cgen_fn` the same).  The same suite cell | `(E-Left)` | **`--native` and `--ship`; the interpreter is right** | `alias/b10`; control `b11`; 2 matrix cells |
+| P15-D6 | **An assignment in a later argument is seen for a struct and not for a vector.**  `see(v, { v = [9, 9]; 1 })` hands `see` the old vector; `seep(p, { p = P { … }; 1 })` the new struct; a vector replaced through `&` the new one.  Held against P4-R1 (*a plain name rebinds, only `&` writes its place*) the vector's answer is the ruled one.  ✅ **Fixed (2026-12-14):** a struct rebind re-mints the variable's store in place, so a struct argument a later argument rebinds is copied into a store of its own first; a write through the name stays shared (`args::copy_heap_operand`, the C24-R1 switch).  Found beside it: a copy of a parameter rebound there (`q = p; seep(q, { q = P { … }; 1 })`) read a freed store on the interpreter.  Suite `F-ParamHeap/a-struct-argument-a-later-argument-rebinds-is-handed-over-as-it-was` | P4-R1, `(F-ParamHeap)` | all four | `alias/b08`; 2 matrix cells |
 | P15-D7 | **A vector bound twice is moved into a field as both builds, silently** (found beside D1, on `main` too).  `v = [1, 2, 3]; if c { v = [9, 9]; } h = HV { w: 1, r: v }` gives `h.r == [1,2,3,9,9]`; one bind per loop pass appends every pass; `v = mk()` in the branch leaves `[1,2,3]`; the same for `h.r = v`.  `(R-MoveLast)`'s build-into clauses found the buffer by one bind and retargeted every build onto the field.  ✅ **Fixed (2026-12-14):** a vector source is moved only when bound once (`use_analysis::move_elidable_source`, `construct_elide::try_replace_one`, `LOFT_NO_MOVE_ONE_BUILD`; lil the same).  Suite `R-MoveLast/a-vector-bound-twice-moves-into-a-field-as-it-stands` | `(R-MoveLast)`, `(B-Copy)` | all four | the suite cell |
 
 D4 and D5 are one fault seen from each side: each backend takes an operand's value early
@@ -148,11 +151,20 @@ silent; D1 ends the run with "a store was freed twice" on every configuration.
   part of the primary expression"*.  `-2 ** 2` is `4`, and `-5.abs()` is `-5`: a method
   call, a field and an index bind tighter than the sign (`idiom/i01`, `i02`).  The build is
   consistent — postfix, then prefix, then `as` — and the rule to write is that one line.
+  ✅ **Written (2026-12-14):** `grammar.md` `(G-Prefix)`, and `LOFT_OPERATORS.md`'s reason
+  corrected.  Suite `G-Prefix/a-prefix-applies-to-its-operand-with-every-postfix`.
 - **P15-G2 — `x = y = 5` is refused by "Expect token ;"** (`idiom/i16`), where
   `y = (x = 5)` gets a message that says an assignment answers no value (`idiom/i15`).
+  ✅ **Fixed (2026-12-14):** an assignment followed by an assignment operator is refused once,
+  at that operator, with the reason and the cure (`Parser::refuse_chained_assignment`).  Suite
+  `E-Asgn/a-chained-assignment-is-refused-by-its-reason`.
 - **P15-G3 — a write whose index the right side moved past the end lands nowhere,
-  silently**: `v[2] = { v.remove(0); 5 }` (`place/a15`).  Not held against the rule on
-  dropped writes.
+  silently**: `v[2] = { v.remove(0); 5 }` (`place/a15`).  ✅ **Held (2026-12-14):** the rule
+  gives this answer.  `(E-Asgn)` reduces the place while `v` holds three elements, and
+  `layout.md` `(L-Null)` drops a write to a place that names no record, raising nothing.  A
+  right side that grows the vector past a reallocation, or clears it, answers by the same two
+  rules on both backends.  Suite
+  `E-Asgn/an-element-write-whose-right-side-moves-the-end-past-its-index-is-dropped`.
 
 ## The docs and the catalogue, checked
 

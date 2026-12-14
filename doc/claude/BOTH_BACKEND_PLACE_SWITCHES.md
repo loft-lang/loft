@@ -54,3 +54,28 @@ append read its place after a right side that writes it: `s += { s = "X"; "y" }`
 into a temp, a vector into a store of its own — and the place written after the right side
 (`args::read_compound_place_first`).  The first bisect step for a lost old value or a kept
 write out of such an append.
+
+## An operand read before a later operand writes it
+
+`(E-Left)`: an operand's value is its contents when it is reduced, so an earlier operand reads
+the place as it was before a later operand of the same call writes it.  These switches give back
+the reads that came too late ([p15-evaluation-order.md](plans/236-feature-crossings/p15-evaluation-order.md)).
+The first is made by each backend on its own, so there the two backends disagreed: a cell's
+hand-computed value is the evidence, on both.
+
+**`LOFT_NO_OPERAND_LINK_WRITE=1`** (`@FR-E-Left`, scope pass and C backend) decides by an
+operand's own name alone whether a later operand writes it, so an operand read through a `&`
+link is read after the write: on the interpreter a text (`r = &s; see(r, wt(s))` answers
+`NEW/1`), on the C backend a scalar (`r = &x; r + wi(x)` answers `108`).  With it off a link
+counts the place it reads: the scope pass's `names_of_text` counts a `&text` operand's
+dependencies and, for a `&text` parameter, every `&` parameter; the C writer's `may_write_var`
+holds a `&` local in a temp as it holds a parameter.
+
+**`LOFT_NO_OPERAND_HEAP_COPY=1`** (`@FR-E-Left`, `@FR-F-ParamHeap`, scope pass) reads a struct
+or vector operand where it stands.  An operator's operand then answers what a later operand
+wrote into it (`v == step(v)` answers `false`, `q + wpp(q)` adds the written record), and a
+struct argument a later argument rebinds is handed over as the new record
+(`seep(p, { p = P { … }; 1 })`, since a struct rebind re-mints the variable's store in place).
+With it off `args::copy_heap_operand` copies the operand into a store of its own first: for an
+operator wherever a later operand writes it, for a call only where it is rebound.  A call's
+argument written THROUGH its name stays shared (`@FR-F-ParamHeap`).
