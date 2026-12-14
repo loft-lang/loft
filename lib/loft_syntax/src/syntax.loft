@@ -1893,6 +1893,8 @@ fn fold(p: Syntax, l: integer, ts: vector<integer>) -> integer {
 }
 
 // Unary <- ('&' / '!' / '~' / '-') Unary / Postfix                   vectors.rs parse_single
+// `@FR-G-Prefix`: a prefix takes a Postfix — a primary with every postfix it carries — so it
+// binds looser than `.`, `[]`, a call and `?`, and tighter than every binary level and `as`.
 fn unary(p: Syntax) -> integer? {
   at = p.pos;
   match p {

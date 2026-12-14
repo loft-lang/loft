@@ -823,6 +823,9 @@ impl Parser {
             }
             return Type::Void;
         }
+        // `@FR-G-Prefix` — a prefix `!`, `~` or `-` takes a PART: a primary with every postfix
+        // it carries (`parse_part`), so it binds looser than `.`, `[]`, a call and `?`, and
+        // tighter than every binary level, `as` included.
         if self.lexer.has_token("!") {
             let operand_pos = *self.lexer.peek_pos();
             // The operand is a SUB-expression, so the assignment's destination hint does not

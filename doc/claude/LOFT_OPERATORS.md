@@ -64,8 +64,10 @@ ordering its elements do not have. Different arities are not comparable.
 See [TUPLES.md § Comparison](TUPLES.md).
 
 Unary operators: `!` (logical not), `-` (negation / sign), `~` (bitwise NOT). A unary prefix
-binds **tighter than every binary operator** — the `-` is the **sign of its operand**, part of
-the primary expression. So `-2 ** 2` is `(-2) ** 2 == 4` (read `-2` as the number
+binds **tighter than every binary operator and than `as`**, and **looser than every postfix**:
+its operand is a primary with the calls, fields, indexes and `?` that follow it, so `-5.abs()`
+is `-(5.abs()) == -5` and `!b as text` is `(!b) as text`
+([grammar.md `(G-Prefix)`](formal/grammar.md)). So `-2 ** 2` is `(-2) ** 2 == 4` (read `-2` as the number
 *negative two*), *not* `-(2 ** 2) == -4` as in Python/maths (which treat `-` as a weaker
 operator). For a **literal** base this matches the "`-2` is a number" intuition and is silent;
 for a **non-literal** base (`-x ** y`, `-f() ** y`) loft emits a **warning** nudging you to
