@@ -27,7 +27,6 @@ use own;
 use binds;
 use el_ex_assign;
 use el_ex_null;
-use el_ex_return;
 use el_ex_match;
 use el_ex_link;
 use el_ex_vector;
@@ -565,7 +564,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   // (A boxed tuple's body is delivered above: none of the record delivery below applies.)
   lambda = !place_ret && starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_");
-  rb = if btd >= 0 { -1 } else if lambda && !e.first_pass && el_vars::var(vars, "__retbuf", el_vars::Made) < 0 { el_ex_return::return_buffer(e, vars) } else { el_vars::var(vars, "__retbuf", el_vars::Made) };
+  rb = if btd >= 0 { -1 } else if lambda && !e.first_pass && el_vars::var(vars, "__retbuf", el_vars::Made) < 0 { el_ex_null::return_buffer(e, vars) } else { el_vars::var(vars, "__retbuf", el_vars::Made) };
   // A lambda answering a record has no buffer on the first pass (it is reserved between the
   // passes): a parameter at its tail is what the result borrows, by attribute number.
   if btd < 0 && rb < 0 && e.first_pass && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result)) || (el_types::base(result) is TyVector && !(result is TyOptional))) && lambda {
@@ -939,14 +938,14 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   // (A struct-enum result answered by a function value's call or a vector match at the tail:
   // the exit's work ref is minted and substituted out, `ref_return` on both passes.)
-  if rb >= 0 && !mat_tail && match body_tail(code) { NdCallRef { var: _ } => true, NdBlock { block: tvb } => tvb[0].name == "vector_match" && el_ex_return::match_subject_is_local(vars, body_tail(code)), _ => false } {
-    el_ex_return::enum_exit_work_ref(e, vars, result);
+  if rb >= 0 && !mat_tail && match body_tail(code) { NdCallRef { var: _ } => true, NdBlock { block: tvb } => tvb[0].name == "vector_match" && el_ex_null::match_subject_is_local(vars, body_tail(code)), _ => false } {
+    el_ex_null::enum_exit_work_ref(e, vars, result);
     if e.first_pass && attr_nr(el::def(e, e.context), "__retbuf") >= 0 && struct_ref(e, el_types::base(result)) >= 0 && match body_tail(code) { NdBlock { block: tvb2 } => tvb2[0].name == "vector_match", _ => false } {
       vmw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
       rename_onto(e, vars, rb, vmw);
     }
   }
-  if rb >= 0 && e.first_pass && !mat_tail && (el_convert::struct_enum(el_types::base(result)) || struct_ref(e, el_types::base(result)) >= 0) && match body_tail(code) { NdBlock { block: tvb3 } => tvb3[0].name == "vector_match" && !el_ex_return::match_subject_is_local(vars, body_tail(code)), _ => false } {
+  if rb >= 0 && e.first_pass && !mat_tail && (el_convert::struct_enum(el_types::base(result)) || struct_ref(e, el_types::base(result)) >= 0) && match body_tail(code) { NdBlock { block: tvb3 } => tvb3[0].name == "vector_match" && !el_ex_null::match_subject_is_local(vars, body_tail(code)), _ => false } {
     vm_binds = false;
     for vmd in el_types::deps(b.tp) {
       if vmd >= 0 && vmd < len(vars.vars) && !vars.vars[vmd].argument && (el_convert::struct_enum(el_types::base(result)) || el_ex_copy::views_an_argument(vars, vmd) || !el_types::is_equal(e, el_types::base(el_vars::tp(vars, vmd)), el_types::base(result))) {
@@ -962,7 +961,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
     }
   }
-  if rb >= 0 && e.first_pass && !mat_tail && el_ex_return::merge_view_call(e, vars, code) == null {
+  if rb >= 0 && e.first_pass && !mat_tail && el_ex_null::merge_view_call(e, vars, code) == null {
     rename_ret_buffer(e, vars, code, rb);
   }
   // A tail local the first pass did not rename (two records made through it there) is renamed
@@ -993,7 +992,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // that builds its answer takes the buffer through `one_buffer_chain` further on; this is the
   // callee that hands an argument back, which that road leaves.)
   if rb >= 0 && !mat_tail && !renamed_now && attr_nr(el::def(e, e.context), "__retbuf") < 0 {
-    cbuf = el_ex_return::return_buffer(e, vars);
+    cbuf = el_ex_null::return_buffer(e, vars);
     cbl = match code { NdBlock { block: cbb } => cbb[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
     if cbuf >= 0 && starts_with(el_vars::label(vars, cbuf), "__ref_") && len(cbl.operators) > 0 {
       match el_ir::unspan(cbl.operators[-1]) {
@@ -1076,7 +1075,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // A `??` tail viewing parameters alone answers that view (`MergeAttr`), before any
       // delivery is asked of it.
       ncc_tail = !was_null_tail && match body_tail(code) { NdBlock { block } => block[0].name == "ncc" || block[0].name == "ncr", _ => false };
-      built = if ncc_tail { el_ex_return::merge_view_call(e, vars, code) } else { null };
+      built = if ncc_tail { el_ex_null::merge_view_call(e, vars, code) } else { null };
 
       view_answer = built != null;
       if built == null && el::def(e, e.context).def_type == el::DT_GENERIC && el_types::names_type_var(e, result) {
@@ -1087,10 +1086,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         built = el_ex_deliver::build_into_buffer(e, vars, code, rb, result);
       }
       if built == null && !was_null_tail && (buffer_bound(e) || e.ret_site_unsettled) {
-        built = el_ex_return::bind_tail_call(e, vars, code, rb);
+        built = el_ex_null::bind_tail_call(e, vars, code, rb);
       }
       if built == null && !was_null_tail {
-        built = el_ex_return::merge_view_call(e, vars, code);
+        built = el_ex_null::merge_view_call(e, vars, code);
       }
       // A slice `match` tail whose arms answer an element they bound (`[a, ..] => a`): each such
       // arm is copied into the buffer (`materialized_view_return`), a `null` arm the sentinel.
@@ -1319,9 +1318,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // (`materialize_view_return` at a tail viewing a local, the buffer already renamed by an
     // earlier exit: its work ref is minted and substituted out, on this pass as on the next.)
     tail_view_work_ref(e, vars, code, result);
-    p1buf = el_ex_return::return_buffer(e, vars);
+    p1buf = el_ex_null::return_buffer(e, vars);
     if p1buf >= 0 {
-      p1bound = el_ex_return::bind_tail_call(e, vars, code, p1buf);
+      p1bound = el_ex_null::bind_tail_call(e, vars, code, p1buf);
       if p1bound != null {
         code = p1bound!;
       } else {
@@ -1347,8 +1346,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           }
         }
         // A tail call is handed the buffer an earlier exit renamed (`RetPromotion::Bind`).
-        buf = el_ex_return::return_buffer(e, vars);
-        bound = if buf >= 0 { el_ex_return::bind_tail_call(e, vars, ir::NdBlock { block: [bl] }, buf) } else { null };
+        buf = el_ex_null::return_buffer(e, vars);
+        bound = if buf >= 0 { el_ex_null::bind_tail_call(e, vars, ir::NdBlock { block: [bl] }, buf) } else { null };
         if bound != null {
           match bound! {
             NdBlock { block: bb } => { bl = bb[0]; },
@@ -1365,7 +1364,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
             NdVar { n: tv } => {
               if tv == buf && hidden_param(e, vars, tv) && el_ex_copy::views_local(vars, tv) && expr_tail && el_ex_copy::record_result(result) {
                 tw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
-                bcopy = el_ex_return::copy_into_buffer(e, vars, el_ir::last(bl.operators), tv, tw, result);
+                bcopy = el_ex_null::copy_into_buffer(e, vars, el_ir::last(bl.operators), tv, tw, result);
                 if bcopy != null {
                   bl.operators[-1] = bcopy!;
                   materialize_view_route(e, vars);
@@ -1378,7 +1377,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
                 ret_join_tv = starts_with(el_vars::label(vars, tv), "___ret_join_");
                 is_mv = !ret_join_tv && el_ex_copy::views_local(vars, tv) && expr_tail && el_ex_copy::record_result(result);
                 may_alias = !is_mv && el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
-                copy = if !vars.vars[tv].argument { el_ex_return::copy_into_buffer(e, vars, el_ir::last(bl.operators), tv, buf, result, may_alias: may_alias) } else { null };
+                copy = if !vars.vars[tv].argument { el_ex_null::copy_into_buffer(e, vars, el_ir::last(bl.operators), tv, buf, result, may_alias: may_alias) } else { null };
                 if copy != null && ret_join_tv {
                   el_trace::retpromo(e, vars, rb, "Bind");
                   used_ret_join = true;
@@ -1432,7 +1431,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         // (A hoisted default's body is typed by the buffer as it is named now, not by the
         // retired placeholder: `default_value_fn` types it after the delivery.)
-        brb = if (starts_with(ir::def_label(el::def(e, e.context)), "n___dflt_") || ir::def_label(el::def(e, e.context)).contains("___dflt_")) && el_ex_return::return_buffer(e, vars) >= 0 { el_ex_return::return_buffer(e, vars) } else { rb };
+        brb = if (starts_with(ir::def_label(el::def(e, e.context)), "n___dflt_") || ir::def_label(el::def(e, e.context)).contains("___dflt_")) && el_ex_null::return_buffer(e, vars) >= 0 { el_ex_null::return_buffer(e, vars) } else { rb };
         if len(bl.operators) > 0 {
           bl.result = [if used_ret_join { result } else { el_types::with_deps(el_types::without_deps(result), [brb]) }];
         }
@@ -1493,7 +1492,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           // (An `if` of parameter views beside a call arm keeps its then arm's type, whatever the
           // signature merged: `view_join_type`.)
           vjl = if len(bl.operators) > 0 { el_ir::unspan(el_ir::last(bl.operators)) } else { ir::NdNull };
-          vjt = if vjl is NdIf && el_ex_return::view_leaves(e, vars, vjl) { el_ex_return::view_join_type(e, vars, vjl) } else { null };
+          vjt = if vjl is NdIf && el_ex_null::view_leaves(e, vars, vjl) { el_ex_null::view_join_type(e, vars, vjl) } else { null };
           bl.result = [if vjt != null { vjt! } else if arms_answer { el_types::with_deps(result, ad ?? el_types::deps(result)) } else { rt0 }];
           code = ir::NdBlock { block: [bl] };
         }
@@ -1513,8 +1512,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   // A hoisted default's record body is typed by its buffer as that variable is named now
   // (`default_value_fn` types the block after the delivery), not in attribute numbering.
-  if !e.first_pass && (starts_with(ir::def_label(el::def(e, e.context)), "n___dflt_") || ir::def_label(el::def(e, e.context)).contains("___dflt_")) && el_types::base(result) is TyReference && el_ex_return::return_buffer(e, vars) >= 0 && attr_nr(el::def(e, e.context), "__retbuf") < 0 {
-    code = el_ex_null::block_typed(code, el_types::with_deps(el_types::without_deps(result), [el_ex_return::return_buffer(e, vars)]));
+  if !e.first_pass && (starts_with(ir::def_label(el::def(e, e.context)), "n___dflt_") || ir::def_label(el::def(e, e.context)).contains("___dflt_")) && el_types::base(result) is TyReference && el_ex_null::return_buffer(e, vars) >= 0 && attr_nr(el::def(e, e.context), "__retbuf") < 0 {
+    code = el_ex_null::block_typed(code, el_types::with_deps(el_types::without_deps(result), [el_ex_null::return_buffer(e, vars)]));
   }
   fin = finish_body(e, vars, code);
   e.ret_site_unsettled = false;
@@ -1652,7 +1651,7 @@ pub fn bind_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
 pub fn bind_value(e: el::El, vars: el_vars::Vars, value: ir::Node, result: ir::TypeT) -> ir::Node? {
   d = e.context;
   td = heap_def(el_types::base(result));
-  buf = el_ex_return::return_buffer(e, vars);
+  buf = el_ex_null::return_buffer(e, vars);
   if td < 0 || buf < 0 {
     return null;
   }
@@ -1673,7 +1672,7 @@ fn bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) 
   bl = match code { NdBlock { block } => block[0], _ => return null };
   d = e.context;
   td = heap_def(el_types::base(result));
-  buf = el_ex_return::return_buffer(e, vars);
+  buf = el_ex_null::return_buffer(e, vars);
   if td < 0 || buf < 0 || len(bl.operators) == 0 {
     return null;
   }
@@ -2095,7 +2094,7 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
         el_trace::retpromo(e, vars, w, "Bind");
       }
       el_vars::unregister_work_ref(vars, w);
-      ba = attr_nr(el::def(e, d), el_vars::name_of(vars, el_ex_return::return_buffer(e, vars)));
+      ba = attr_nr(el::def(e, d), el_vars::name_of(vars, el_ex_null::return_buffer(e, vars)));
       ret = el::def(e, d).returned[0];
       if ba >= 0 && !el_types::deps(ret).contains(ba) {
         e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -2111,7 +2110,7 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
   if late {
     rename_onto(e, vars, rb, w);
   }
-  buf = el_ex_return::return_buffer(e, vars);
+  buf = el_ex_null::return_buffer(e, vars);
   if buf < 0 {
     return null;
   }
@@ -3031,7 +3030,7 @@ pub fn materialize_match_value(e: el::El, vars: el_vars::Vars, tail: ir::Node, r
   if arms == null {
     return null;
   }
-  if (el_convert::struct_enum(el_types::base(result)) || struct_ref(e, el_types::base(result)) >= 0) && !el_ex_return::match_subject_is_local(vars, tail) {
+  if (el_convert::struct_enum(el_types::base(result)) || struct_ref(e, el_types::base(result)) >= 0) && !el_ex_null::match_subject_is_local(vars, tail) {
     for vmd2 in el_types::deps(mb.result[0] ?? ir::TyVoid) {
       if vmd2 >= 0 && vmd2 < len(vars.vars) && !vars.vars[vmd2].argument && (el_convert::struct_enum(el_types::base(result)) || el_ex_copy::views_an_argument(vars, vmd2)) {
         el_trace::retpromo(e, vars, vmd2, "Bind");
@@ -3408,7 +3407,7 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
         el_trace::retpromo(e, vars, mw, "Bind");
         el_vars::unregister_work_ref(vars, mw);
       }
-    } else if mw != el_ex_return::return_buffer(e, vars) {
+    } else if mw != el_ex_null::return_buffer(e, vars) {
       el_trace::retpromo(e, vars, mw, "Bind");
       el_vars::unregister_work_ref(vars, mw);
     }
@@ -3438,7 +3437,7 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
   if e.first_pass {
     return code;
   }
-  copy = el_ex_return::copy_into_buffer(e, vars, el_ir::last(bl.operators), v, rb, ret);
+  copy = el_ex_null::copy_into_buffer(e, vars, el_ir::last(bl.operators), v, rb, ret);
   if copy == null {
     return null;
   }
@@ -4236,7 +4235,7 @@ fn tail_view_work_ref(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir
     return;
   }
   tw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
-  if !senum && tw != el_ex_return::return_buffer(e, vars) {
+  if !senum && tw != el_ex_null::return_buffer(e, vars) {
     el_vars::unregister_work_ref(vars, tw);
   }
 }

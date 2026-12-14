@@ -27,7 +27,6 @@ use el_ex_call;
 use el_op_def;
 use el_ex_format;
 use el_ex_null;
-use el_ex_operator;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_for;
@@ -1115,7 +1114,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
     },
     TyReference { n: _ } => {
       if !rev_pending {
-        step_d = el_ex_operator::cursor_step(e, x.tp);
+        step_d = el_ex_null::cursor_step(e, x.tp);
         if step_d >= 0 {
           helper = "__cursor_steps";
           citem = el_types::base(el::def(e, step_d).returned[0] ?? ir::TyVoid);

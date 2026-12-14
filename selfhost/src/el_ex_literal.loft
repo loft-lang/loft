@@ -28,7 +28,6 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
-use el_ex_return;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
@@ -1213,7 +1212,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     xs = s4;
   } else if !own_buf_append && reads_dest {
-    if !el_ex_return::build_vals_carry(e, vars, v, in_t, xs) {
+    if !el_ex_null::build_vals_carry(e, vars, v, in_t, xs) {
       needs_append_snap = true;
     } else {
       carried: vector<Ex> = [];
@@ -1329,7 +1328,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // The items that read it are staged as an append's are (`literal_reads_dest` asks the
     // literal, appended or bound); what that staging does not carry stays refused.
     if reads {
-      if el_ex_return::build_vals_carry(e, vars, v, in_t, xs) {
+      if el_ex_null::build_vals_carry(e, vars, v, in_t, xs) {
         carried: vector<Ex> = [];
         for x in xs {
           if el_ir::reads_var(x.code, v) {
@@ -1345,7 +1344,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // `snapshot_read_destination` (`@FR-I-Comp`, `@FR-O-Detach`): a non-scalar element whose
         // items are hoistable and unlinked snapshots `v` into `_build_src_N` ahead of the re-mint.
         linked_any = len([for lx in vars.vars if (lx.type_def[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
-        all_hoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0 && len([for hx in xs if !el_ex_return::hoistable(e, hx.code) { 1 }]) == 0;
+        all_hoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0 && len([for hx in xs if !el_ex_null::hoistable(e, hx.code) { 1 }]) == 0;
         srow = el_ex_vector::append_row(e, in_t);
         if linked_any || !all_hoist || srow < 0 || rows == null {
           el::refuse(e, "a vector literal rebinding a local it reads");

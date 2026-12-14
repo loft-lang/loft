@@ -27,7 +27,6 @@ use el_ex_place;
 use el_ex_call;
 use el_ex_format;
 use el_ex_null;
-use el_ex_operator;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_for;
@@ -2083,7 +2082,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     return ex(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [x.code])]), ir::TyBoolean);
   }
   if op == "!" && el_convert::struct_enum(el_types::base(x.tp)) {
-    absent = el_ex_operator::enum_null_test(e, vars, x.code, el_types::base(x.tp));
+    absent = el_ex_null::enum_null_test(e, vars, x.code, el_types::base(x.tp));
     if absent != null {
       return ex(el::cl(e, "OpNot", [el::cl(e, "OpNot", [absent!])]), ir::TyBoolean);
     }
@@ -2091,7 +2090,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   // `@FR-Op-Back` for a unary form: `-x` on a program's own type is `x.negate()`
   // (`unary_through_operator`), its type the method's.
   if op == "-" {
-    m = el_ex_operator::operator_of(e, "negate", x.tp, 1);
+    m = el_ex_null::operator_of(e, "negate", x.tp, 1);
     if m >= 0 {
       r = el_ex_call::call_args(e, vars, m, [x.code], [x.tp]);
       return r ?? ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2219,10 +2218,10 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   acc = a;
   for n in rights {
     b = if n#index == 0 && first_b != null { first_b! } else { el_ex_assign::expression(e, vars, n) };
-    x = el_ex_operator::builtin_op(e, vars, "+", acc, b);
+    x = el_ex_null::builtin_op(e, vars, "+", acc, b);
     x = el_ex_call::width32_op(e, "+", acc.tp, b.tp, x);
     x.tp = el_ex_call::propagated(acc, b, x.tp);
-    acc = el_ex_operator::arithmetic_span(e, ats[n#index] ?? at, "+", x);
+    acc = el_ex_null::arithmetic_span(e, ats[n#index] ?? at, "+", x);
   }
   acc
 }

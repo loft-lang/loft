@@ -28,7 +28,6 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
-use el_ex_return;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
@@ -1717,7 +1716,7 @@ pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::Ty
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
   // An arm answering a call that may hand back an argument, in a bind's value: its copy.
-  lifted = el_ex_return::lift_borrowing_call(e, vars, x.code, x.tp);
+  lifted = el_ex_null::lift_borrowing_call(e, vars, x.code, x.tp);
   if lifted != null {
     return lifted!;
   }

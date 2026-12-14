@@ -27,7 +27,6 @@ use el_ex_assign;
 use el_ex_call;
 use el_ex_format;
 use el_ex_null;
-use el_ex_operator;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_for;
@@ -254,7 +253,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   }
   // A record or bounded type variable whose type declares `operator next` (`@FR-I-Cursor`).
   if !(el_types::unlink(x.tp) is TyOptional) {
-    cstep = el_ex_operator::cursor_step(e, x.tp);
+    cstep = el_ex_null::cursor_step(e, x.tp);
     if cstep >= 0 {
       if !marked && own_iterator(e, x.tp) {
         el_ex_assign::check_loop_end(e, "for-iterator", for_at);

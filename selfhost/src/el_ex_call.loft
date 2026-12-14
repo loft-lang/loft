@@ -27,7 +27,6 @@ use el_ex_assign;
 use el_ex_place;
 use el_ex_object;
 use el_ex_null;
-use el_ex_operator;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_link;
@@ -1088,7 +1087,7 @@ pub fn resolve_content_eq(e: el::El, vars: el_vars::Vars, n: ir::Node, stale: in
       if (nm == "OpEqContent" || nm == "OpNeContent") && len(a2) == 3 && a2[2]! == ir::NdInt { n: stale } {
         vsn = match el_types::base(bound) { TyReference { n: vn } => if e.value_structs.contains(vn) { vn } else { -1 }, _ => -1 };
         eq = if heap { el::cl(e, "OpEqContent", [a2[0]!, a2[1]!, a2[2]!]) } else if vsn >= 0 {
-          vx = el_ex_operator::value_struct_eq(e, vars, "==", vsn, ex(a2[0]!, bound), ex(a2[1]!, bound));
+          vx = el_ex_null::value_struct_eq(e, vars, "==", vsn, ex(a2[0]!, bound), ex(a2[1]!, bound));
           if vx != null && vx!.tp is TyBoolean { vx!.code } else { ir::NdNull }
         } else if el_types::base(bound) is TyTuple {
           // (A tuple compares member by member, as its concrete `==` does.)
@@ -1443,9 +1442,9 @@ pub fn resolve_order_stubs(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
       a2: vector<ir::Node> = [for a in args { resolve_order_stubs(e, vars, a, h, bound) }];
       form = order_form(el::def(e, def_nr).name);
       if form != "" && len(a2) == 2 && stub_call(e, def_nr, h) {
-        cmp = el_ex_operator::operator_member(e, "compare", bound, bound);
+        cmp = el_ex_null::operator_member(e, "compare", bound, bound);
         if cmp >= 0 {
-          x = el_ex_operator::order_through_compare(e, vars, form, cmp, ex(a2[0]!, bound), ex(a2[1]!, bound));
+          x = el_ex_null::order_through_compare(e, vars, form, cmp, ex(a2[0]!, bound), ex(a2[1]!, bound));
           if x.tp is TyBoolean && !(x.code is NdNull) {
             return x.code;
           }
@@ -3405,10 +3404,10 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if (op == "==" || op == "!=") && el_types::base(a.tp) is TyVector && match e.p.nodes[r] { SVecLit { items: rli } => len(rli) == 0, _ => false } {
     b = el_ex_literal::empty_arm(e, vars, b, a.tp, a.tp, elm: false, syn: r);
   }
-  x = el_ex_operator::builtin_op(e, vars, op, a, b);
+  x = el_ex_null::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
-  el_ex_operator::arithmetic_span(e, at, op, x)
+  el_ex_null::arithmetic_span(e, at, op, x)
 }
 
 // `Parser::width32_call_result` (`@FR-W-Call`, the answer's side, and `@FR-W-Count`): in a file
@@ -3605,7 +3604,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   }
   check = present_check(e, vars, subject, b, record, vec);
   if senum {
-    absent = el_ex_operator::enum_null_test(e, vars, subject, b);
+    absent = el_ex_null::enum_null_test(e, vars, subject, b);
     check = if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
   }
   if check == null {
@@ -3951,7 +3950,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     if e.first_pass {
       return ex(ir::NdNull, ect);
     }
-    t = el_ex_operator::enum_null_test(e, vars, x.code, lhs);
+    t = el_ex_null::enum_null_test(e, vars, x.code, lhs);
     if t == null {
       el::refuse(e, "a `??` on a struct enum this port has no null test for");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -4038,7 +4037,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     return ex(ir::NdNull, rt);
   }
   h = ir::NdVar { n: held };
-  t = el_ex_operator::enum_null_test(e, vars, h, lhs);
+  t = el_ex_null::enum_null_test(e, vars, h, lhs);
   if t == null {
     el::refuse(e, "a `??` on a struct enum this port has no null test for");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

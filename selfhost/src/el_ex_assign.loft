@@ -31,7 +31,6 @@ use el_ex_builtin;
 use el_ex_call;
 use el_ex_format;
 use el_ex_null;
-use el_ex_return;
 use el_ex_match;
 use el_ex_cast;
 use el_ex_link;
@@ -775,7 +774,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `lift_borrowing_call_value`: in a bind's value, a block answering a call that may hand back
   // one of its arguments answers a copy of it in a store of this frame.
   if context != "return from block" && len(l) > 0 {
-    lifted = el_ex_return::lift_borrowing_call(e, vars, l[-1] ?? ir::NdNull, t);
+    lifted = el_ex_null::lift_borrowing_call(e, vars, l[-1] ?? ir::NdNull, t);
     if lifted != null {
       l[-1] = lifted!.code;
       t = lifted!.tp;
@@ -805,7 +804,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         t = rt;
       } else {
         w = el_vars::work_ref_p2(vars, rt);
-        copy = if tv >= 0 { el_ex_return::copy_into_buffer(e, vars, l[-1] ?? ir::NdNull, tv, w, rt) } else { el_ex_copy::copy_arms(e, vars, l[-1] ?? ir::NdNull, w, td, ir::TyReference { n: td, dep: [w] }) };
+        copy = if tv >= 0 { el_ex_null::copy_into_buffer(e, vars, l[-1] ?? ir::NdNull, tv, w, rt) } else { el_ex_copy::copy_arms(e, vars, l[-1] ?? ir::NdNull, w, td, ir::TyReference { n: td, dep: [w] }) };
         if copy != null {
           l[-1] = copy!;
           t = el_vars::tp(vars, w);
@@ -1072,7 +1071,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SBlock { at: _ } => parse_block(e, vars, n, "block", ir::TyUnknown { n: 0 }),
     SPostfix { at, op, e: pe } => el_ex_null::postfix(e, vars, at, op, pe),
     SVarAttr { at, var, attr, arg, tp } => el_ex_null::var_attr(e, vars, var, attr, arg, tp, at: at),
-    SJump { kind, e: je } => el_ex_return::jump(e, vars, kind, je),
+    SJump { kind, e: je } => el_ex_null::jump(e, vars, kind, je),
     SIndex { at, e: ie, keys, range, inclusive, hi, limit, spatial } => {
       if range && limit == null && !spatial && len(keys) <= 1 && len(hi) <= 1 {
         el_ex_vector::slice(e, vars, n)
