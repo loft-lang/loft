@@ -360,7 +360,9 @@ def show_file(tree, rules, rs):
     print(f"{rs}: {n} uncarried (pin {pin}); port files: {', '.join(ports) or 'none'}")
     lines = tree.rust[rs].split("\n")
     for cite in sorted(left):
-        at = [i + 1 for i, line in enumerate(lines) if cite.split("-", 1)[-1] in comments(line)]
+        # The lines whose citations, read as `check` reads them, include this one: a substring
+        # test would place `@PLN16` on a line holding only `@PLN164`.
+        at = [i + 1 for i, line in enumerate(lines) if cite in citations(line, rules)]
         print(f"  {cite:<28} lines {','.join(map(str, at[:6]))}{' …' if len(at) > 6 else ''}"
               f"  {hint(cite, rules)}")
 
