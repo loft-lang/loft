@@ -9776,7 +9776,7 @@ fn main() {
     // `LOFT_HEADERS=<dir>` places each library with a fresh header there instead of parsing
     // it, for `--check`, which runs nothing: a placed library has no bodies.
     let headers = std::env::var("LOFT_HEADERS").ok();
-    if headers.is_some() && !check_only {
+    if headers.is_some() && !check_only && native_emit.is_none() {
         eprintln!("loft: LOFT_HEADERS is read by --check only; every file is parsed");
     } else {
         p.headers_dir = headers;

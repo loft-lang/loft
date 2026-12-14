@@ -2588,6 +2588,23 @@ fn emit_unit_with(
     cx.split_units.set(split);
     for &d in &fns {
         crate::data::checkpoint_def("codegen-c", data, d);
+        // @PLN249: a function placed from its file's header has its body in that file's unit;
+        // this unit declares it, and the cut reads the mark as that unit's definition.
+        if data.bodied_elsewhere.contains(&d) {
+            let sig = placed_prototype(&cx, d).map_err(|why| Refusal {
+                function: data.def(d).original_name().clone(),
+                why,
+            })?;
+            let _ = writeln!(protos, "{sig};");
+            if split {
+                let _ = write!(
+                    bodies,
+                    "\n{SPLIT_FN}{}*/\n{SPLIT_PLACED}{sig};\n{SPLIT_FN_END}\n",
+                    data.def(d).position.file.as_str()
+                );
+            }
+            continue;
+        }
         let (sig, body) =
             function(&cx, &crate::twins::TwinKey::plain(d)).map_err(|why| Refusal {
                 function: data.def(d).original_name().clone(),
@@ -2748,6 +2765,9 @@ fn split_units_asked(other_kind: bool) -> bool {
 pub(crate) const SPLIT_SHARED: &str = "\n/*@LOFT_SPLIT_SHARED*/\n";
 /// The head and the end of one function's body in a unit to be split: the head names its file.
 pub(crate) const SPLIT_FN: &str = "/*@LOFT_SPLIT_FN ";
+/// Opens a function's prototype in its file's section where the build placed the file from its
+/// header (@PLN249): the function is that file's unit's, which this build does not write.
+pub(crate) const SPLIT_PLACED: &str = "/*@LOFT_PLACED*/";
 pub(crate) const SPLIT_FN_END: &str = "/*@LOFT_SPLIT_FN_END*/";
 /// The line each unit of a split build starts with, as the C driver reads it (`c_driver`).
 pub const SPLIT_UNIT: &str = "/*@LOFT_UNIT ";
@@ -4134,6 +4154,48 @@ fn hot_twin(key: &crate::twins::TwinKey, statements: usize) -> bool {
         && statements <= 64
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_TWIN").is_ok_and(|v| v != "0"))
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_HINT").is_ok_and(|v| v != "0"))
+}
+
+/// The prototype of `d`, a function placed from its file's header (@PLN249): what [`function`]
+/// declares for its plain form, read off the declaration alone.  Its parameters are named by
+/// their place in the declaration, as the header names them, never by the body's variables.
+/// Only an OPEN program places a file (`Data::open_world`): a closed one rewrites signatures
+/// from the bodies (`@FR-R-ValueRecord`), which a header does not carry.
+fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
+    let data = cx.data;
+    let def = data.def(d);
+    if !(data.open_world || cx.open) {
+        return Err("a function placed from its header, in a program closed for rewrites".into());
+    }
+    let ret = cx
+        .return_ctype(d, 0)
+        .ok_or_else(|| format!("returns {}", type_word(def.returned())))?;
+    let mut params = vec!["loft_cx *cx".to_string()];
+    for (i, attr) in def.attributes().iter().enumerate() {
+        let name = body::var_name(
+            &attr.name,
+            u16::try_from(i).map_err(|_| "a parameter out of range")?,
+        );
+        let (tp, by_ref) = match attr.typedef.base() {
+            Type::RefVar(inner) => (&**inner, true),
+            tp => (tp, false),
+        };
+        let c = cx
+            .ctype(tp)
+            .filter(|c| *c != CType::Void)
+            .ok_or_else(|| format!("parameter of type {}", type_word(tp)))?;
+        params.push(if by_ref {
+            format!("{} *{name}", held(cx, c))
+        } else {
+            format!("{} {name}", passed(cx, c))
+        });
+    }
+    let name = spell_twin(data, &crate::twins::TwinKey::plain(d));
+    Ok(format!(
+        "static {} {name}({})",
+        held(cx, ret),
+        params.join(", ")
+    ))
 }
 
 /// The signature and the body of `key`.

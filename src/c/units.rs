@@ -20,7 +20,7 @@
 //! compiled with `LOFT_SPLIT_OWN`, every other with `LOFT_SPLIT_USE`.  A file-scope variable a
 //! body moved out (a work-text slot) keeps its `static`: it belongs to its function's unit.
 
-use super::{SPLIT_FN, SPLIT_FN_END, SPLIT_SHARED, SPLIT_UNIT};
+use super::{SPLIT_FN, SPLIT_FN_END, SPLIT_PLACED, SPLIT_SHARED, SPLIT_UNIT};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -447,12 +447,23 @@ fn by_file(rest: &str) -> (String, BTreeMap<String, String>) {
     (shared, files)
 }
 
-/// The unit each function of `bodies` is defined in, and the first line of its definition.
+/// The unit each function of `bodies` is defined in, and the first line of its definition.  A
+/// function placed from its header (`SPLIT_PLACED`) is its file's unit's, as in the build that
+/// wrote that file.
 fn definers(bodies: &[&String]) -> (HashMap<String, usize>, HashMap<String, String>) {
     let mut definer: HashMap<String, usize> = HashMap::new();
     let mut heads: HashMap<String, String> = HashMap::new();
     for (u, text) in bodies.iter().enumerate() {
         for line in text.lines() {
+            if let Some(proto) = line.strip_prefix(SPLIT_PLACED)
+                && let Some(n) = function_name(without_storage(proto))
+            {
+                definer.insert(n.to_string(), u);
+                heads
+                    .entry(n.to_string())
+                    .or_insert_with(|| proto.trim_end().trim_end_matches(';').to_string());
+                continue;
+            }
             let bare = without_storage(line);
             if is_definition(bare)
                 && let Some(n) = function_name(bare)
