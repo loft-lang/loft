@@ -753,6 +753,8 @@ fn fw_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, fwd: vec
 }
 
 // `Stores::top_field_containing`: the top-level field of struct `tp` holding byte `off`, -1 none.
+// The scope pass names a place inside an embedded record by its summed slot, and a reader that
+// sees only the root's own field read asks which field of the root holds it (loft#2161).
 fn top_field_containing(b: ir::Bundle, tp: integer, off: integer) -> integer {
   if tp < 0 || tp >= len(b.types) || len(b.types[tp].parts) == 0 {
     return -1;

@@ -2625,7 +2625,7 @@ impl Stores {
                 0 => store.get_int(rec, pos) == i64::MIN,
                 // `character` — 4 bytes, and its in-band sentinel is CODEPOINT 0, which
                 // `formal/types.md` reserves even for a non-null slot (`0 as character`
-                // reads null) and loft#1014 made every other site agree on.
+                // reads null), and every other site agrees on.
                 //
                 // This arm sat under `known_type < 6` and so could never run, and the
                 // `u32::MAX` it tested was not the sentinel either — two ways of being
@@ -2904,8 +2904,8 @@ impl Stores {
             // `@FR-L-Sound` — a variant names its TYPE where the type's name is not the
             // variant's own: variant names collide across enums, the second and later types
             // are disambiguated (`src1::Item`), and a line naming only `Item` let two programs
-            // with the variants swapped record one identity and misread each other's stores
-            // (loft#2096).  Every other line is unchanged, so no other recorded identity moves.
+            // with the variants swapped record one identity and misread each other's stores.
+            // Every other line is unchanged, so no other recorded identity moves.
             Parts::Enum(vs) => {
                 let inner: Vec<String> = vs
                     .iter()

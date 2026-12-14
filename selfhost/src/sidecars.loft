@@ -26,6 +26,9 @@ fn tp_size(ts: vector<ir::DbType>, k: integer) -> integer {
   }
 }
 
+// The types reachable from `roots` through their layout — fields, collection elements, child
+// records, variants: the closure the layout hash commits to and the @PLN105 layout descriptor
+// walks, one walk for both.
 fn layout_closure(ts: vector<ir::DbType>, roots: vector<integer>) -> vector<integer> {
   seen: vector<integer> = [];
   stack: vector<integer> = [];
@@ -95,6 +98,8 @@ fn key_type_orders(ts: vector<ir::DbType>, t: integer, depth: integer) -> boolea
   }
 }
 
+// Does a stored keyed collection carry the `,order=1` suffix: a `float`, `single` or `text`
+// key, whose null orders first since loft#2237?  An integer-keyed line stays the line it was.
 fn key_orders(ts: vector<ir::DbType>, elem: integer, keys: vector<ir::KeyField>) -> boolean {
   if elem < 0 || elem >= len(ts) {
     return false;
@@ -127,6 +132,10 @@ fn render_fields_dump(ts: vector<ir::DbType>, fields: vector<ir::DbField>) -> te
   parts.join(", ")
 }
 
+// One type's line of the layout dump the identity hashes.  A variant names its TYPE where the
+// type's name is not the variant's own: variant names collide across enums, and a line naming
+// only the variant let two programs with the variants swapped record one identity
+// (`@FR-L-Sound`).
 fn render_parts_dump(ts: vector<ir::DbType>, id: integer) -> text {
   match ts[id]!.parts[0] {
     PtBase => "base",
