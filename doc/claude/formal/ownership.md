@@ -769,9 +769,12 @@ whose states come from the IR alone, never from this fact.  The A1b plan (`LOFT_
 two sibling guards off) is caught at run time, its fixture failing (`tests/ownership_oracle.rs`).
 
 **(7) Coexistence conclusion.** The proven oracle is a machine-checked *certifier*: on every program
-where oracle and shipped analysis agree (empirically: 505-corpus + 54-cell fuzzer + 377 scripts, all
-0 RED), the program carries a proof-backed over-free-freedom certificate; a residual disagreement
-indicts one side for adjudication. This upgrades the register's *"validated"* to *"the flow-sensitive
+where oracle and shipped analysis agree, the program carries a proof-backed over-free-freedom
+certificate; a residual disagreement indicts one side for adjudication.  The goal is no disagreement: the
+count of `DISAGREE` lines that `LOFT_OWN_ORACLE=own loft --check` prints over every file
+`scripts/corpus_files.sh` lists is 0.  No gate runs that census; one shape it caught, the
+slot-tagged projection, is guarded by `tests/ownership_oracle.rs`
+`the_oracle_reads_a_slot_tagged_projection_as_a_borrow`. This upgrades the register's *"validated"* to *"the flow-sensitive
 fact is over-free-sound given the O-\* rules; the shipped analysis is certified per-program by the
 proven oracle running beside it."*
 

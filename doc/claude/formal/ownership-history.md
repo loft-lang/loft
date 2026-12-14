@@ -3683,3 +3683,15 @@ lines in 102 files, against none with `Borrowed(∅)`.  An oracle coarser than t
 analysis is the direction § (7) requires to be empty, so the code was right and the text was not.
 `refines` gained `Borrowed(b) ⊑ Borrowed(∅)` in the same change, so `meet`'s answer is an upper
 bound under the order § (1) names.
+
+## § (7)'s agreement claim, re-measured (2026-12-14)
+
+§ (7) said the oracle and the shipped analysis agree on "505-corpus + 54-cell fuzzer + 377
+scripts, all 0 RED".  Re-measured over the 4133 files `scripts/corpus_files.sh` lists, the
+oracle printed 30 `DISAGREE mine=Owned B=Borrowed(vN)` lines, the unsound direction.  Every one
+was a slot local re-pointed along a link (`_slot_s_1 = OpSlotTag(OpGetField(s, …))`, from
+`s = &s.e` or `slot = &slot.left`): the oracle's transfer routed `OpSlotTag` through the callee
+summary, which answers `Owned` for an op with no loft body, while `ownership_of` reads through
+the tag to the projection.  The shipped analysis was right and emitted no free of the slot
+local.  With `OpSlotTag` in `classifies_structurally` the census reads 0 `DISAGREE`, and no
+other line moved.

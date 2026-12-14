@@ -2793,6 +2793,8 @@ impl<'a> Ownership<'a> {
                         None => Own::Owned,
                     }
                 } else if args.len() == 1 && self.data.def(*d).name() == "OpSlotTag" {
+                    // Structural, like the two arms above: each is listed in
+                    // `classifies_structurally`, which the flow-sensitive oracle reads.
                     if holds_no_store(self.data, &args[0]) {
                         Own::Owned
                     } else {
@@ -6586,10 +6588,17 @@ pub fn join_witness_members(vars: &Function, base: u16) -> Option<Vec<u16>> {
 /// `call_own`; these primitives carry fixed ownership semantics both analyses share,
 /// so it must delegate them to `ownership_of` instead of the summary path (else a
 /// projection local is mis-classed `Owned` — the over-free/unsound direction).
+///
+/// It lists EVERY `Call` arm of `Ownership::classify` that does not reach
+/// `call_ownership`: the mint, the projection and `OpSlotTag`, which `classify` reads
+/// through to the field it tags.  A slot-tagged projection (`_slot_s_1 = OpSlotTag(
+/// OpGetField(s, …))`, a link walked with `s = &s.e`) has no loft body, so the summary path
+/// answers `Owned` for a view of `s`.  A new structural arm in `classify` belongs here too.
 #[must_use]
 pub fn classifies_structurally(data: &Data, d: u32) -> bool {
     d == data.def_nr("OpDatabase")
         || d == data.def_nr("OpNewRecord")
+        || d == data.def_nr("OpSlotTag")
         || data.op_sets().projections.contains(&d)
 }
 
