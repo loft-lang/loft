@@ -1,7 +1,13 @@
-uncarried	6
+uncarried	0
 port	selfhost/src/store_records.loft
 port	selfhost/src/store_records_join.loft
 port	selfhost/src/store_records_types.loft
 registered	@FR-B-Name	the port keeps the variable label a compiler-prefix test reads (run_label) in its state file	selfhost/src/store_records_state.loft
 registered	@FR-H-Free	cited only by a Rust unit test of the summary join, and the port keeps no unit tests
 registered	@FR-O-Detach	cited only by two Rust unit tests of the keyed re-mint, and the port keeps the re-mint in its call file	selfhost/src/store_records_call.loft
+registered	@C180	the port owes it: the store records' `factory_shared`, the stores a factory's closure shares; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@FR-F-ParamHeap	the port owes it: the store records' `own_moved_params`; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@FR-H-FreeTwice	the port owes it: the store records' `stop_found`, findings of a frame released at a yield; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@PLN239	the port owes it: the store records' `plain_records` for a null closure record; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2764	the port owes it: the store records' borrowed-capture case of `OpSetDbRef`; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2831	the port owes it: the store records' fresh fn answers (`fn_borrowed`, `fn_fresh_sites`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

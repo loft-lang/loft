@@ -1,4 +1,4 @@
-uncarried	2
+uncarried	1
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -94,3 +94,4 @@ registered	loft#1675	the port owes it: the loft-in-loft holdout loft-suite/rules
 registered	loft#2497	the port owes it: the loft-in-loft holdout tests/scripts/2497-a-return-naming-a-record-declared-below-is-that-record.loft shows it
 registered	@PLN40	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it
 registered	loft#1837	the port owes it: a missing warning (`dead-assignment` / `never-read`, with its `&text` shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

@@ -1,4 +1,6 @@
-uncarried	2
+uncarried	0
 port	selfhost/src/store_records_shapes.loft
 port	selfhost/src/store_records_story.loft
 port	selfhost/src/store_records_types.loft
+registered	@FR-B-Ref-Write	the port owes it: the store records' ref-parameter exit check; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2835	the port owes it: the store records' `captured_lost` leak path; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

@@ -1,7 +1,8 @@
-uncarried	4
+uncarried	3
 port	selfhost/src/scope_phase.loft
 port	selfhost/src/scope_view_walk.loft
 registered	@C191	The re-aim mode of the walk serves `src/scopes/link_reaim.rs`, which the port does not have yet (NONE.tsv: not ported).
 registered	@FR-H-View-Drop	The refusal of a kept element copy that would hold a second lease is in the re-aim mode, which serves the unported `src/scopes/link_reaim.rs` (NONE.tsv).
 registered	loft#1665	The port refuses a text payload view that a disturbance materialises (`pre_scan_refusals`, "a text payload view"), so its walk names no such view.	selfhost/src/scope_phase.loft
 registered	@C189	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds.loft shows it
+registered	@FR-R-WriteBack	the port owes it: the write-back sparing of a bind whose copy waits for its write-back; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
