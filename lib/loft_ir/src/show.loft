@@ -452,7 +452,8 @@ fn child_is_value(ts: vector<ir::DbType>, content: integer) -> boolean {
 }
 
 // A reference field as a marker its target's pointer replaces at the end of the render
-// (`write_reference_marker`); false for a null one, which renders as any reference does.
+// (`write_reference_marker`); false for a null one, which renders as any reference does, and
+// for a generator's handle, which renders as its kind on either backend (loft#1585).
 fn reference_marker(c: Ctx, at: crt::Pos, target: integer, o: &text) -> boolean {
   store_nr = (crt::get_w(8, at.s, at.r, at.p, 0, 0) ?? 65535) & 65535;
   rec = crt::get_w(8, at.s, at.r, at.p, 4, 0) ?? 0;
@@ -518,8 +519,10 @@ fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: 
 }
 
 // An enum `t` by its tag byte: the variant's name, and a struct variant's fields after it; JSON
-// wraps a variant as `{"Name": …}`.  A `__nullable<S>` renders the value its present variant
-// carries: the linked child a recursive struct's `S?` field holds (`@C182`).
+// wraps a variant as `{"Name": …}`, as a variant held as itself is, so the text reads back
+// (loft#768).  A `__nullable<S>` renders the value its present variant carries, with no
+// wrapper (`@PLN25` single payload): the linked child a recursive struct's `S?` field holds
+// (`@C182`).
 fn show_enum(c: Ctx, ts: vector<ir::DbType>, t: ir::DbType, at: crt::Pos, fmt: integer, ind: integer, o: &text, out: vector<Job>) {
   name = t.name;
   if name == "JsonValue" && (fmt & 2 != 0) {

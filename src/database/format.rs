@@ -377,7 +377,7 @@ enum TextErr {
     /// The text is not a well-formed document.
     Malformed(String),
     /// The document is well-formed and some of its values do not fit their types: one
-    /// message per such value, in document order (loft#2028).
+    /// message per such value, in document order (@C148).
     Misfit(Vec<String>),
 }
 
@@ -961,7 +961,7 @@ impl Stores {
 
     /// `T.parse(text)` for both backends: a new store holding the `tp` that `text`
     /// describes, with the read's errors — every value that did not fit, or none — filed
-    /// under the record's `#errors` and under `json_errors()` (@C148, loft#2028).
+    /// under the record's `#errors` and under `json_errors()` (@C148).
     ///
     /// The record is written while the text is read, so a document that turns out not to
     /// be well-formed has already written what came before its fault.  A program must
@@ -983,7 +983,7 @@ impl Stores {
                 vec![msg]
             }
         };
-        // loft#2079 — a non-null enum field the text left without a value: the parse made no
+        // `@FR-D-NoEnumF` — a non-null enum field the text left without a value: the parse made no
         // value of the type.  Only the checked `text as T?` reaches here with such a type (the
         // asserting forms are refused at compile time), and it answers null.
         if let Some(field) = self.parse_unfilled.take() {
@@ -1927,7 +1927,7 @@ impl ShowDb<'_> {
             // for it.  Rendering it raw printed `-9223372036854775808` where the element
             // read of the same slot answers `null`: one absent value, two answers.  (The
             // schema carries no nullable flag for the wide widths — nullability is a
-            // schema fact per `formal/layout.md` (L-Null) and the base type is shared —
+            // schema fact per `@FR-L-Null` (`formal/layout.md`) and the base type is shared —
             // so the sentinel is the only thing that can say it, for both.)
             if self.is_null_slot() {
                 s.push_str("null");
@@ -1940,7 +1940,7 @@ impl ShowDb<'_> {
             let v = self.store().get_single(self.rec, self.pos);
             // `@FR-F-Render` — a float or single null (its NaN) renders as the word `null`, in
             // an element or a field exactly as in a hole (`ops::format_float`).  Written raw it
-            // was `NaN`, which `:j` then put on the wire as invalid JSON (loft#1921).
+            // was `NaN`, which `:j` then put on the wire as invalid JSON.
             if v.is_nan() {
                 s.push_str("null");
             } else if self.loft {
@@ -2380,7 +2380,7 @@ impl ShowDb<'_> {
     /// record holds.  The fields left out are the ones that are not values of the record at
     /// all: the `enum` discriminator (the variant name already says it), an internal
     /// `#`-named field, and a secondary VIEW of records a sibling field owns (a leading
-    /// `u16::MAX` in `other_indexes`, loft#898).  None of the three is about null.
+    /// `u16::MAX` in `other_indexes`).  None of the three is about null.
     fn is_shown_field(fld: &Field) -> bool {
         fld.name != "enum"
             && !fld.name.starts_with('#')
@@ -2526,8 +2526,7 @@ impl ShowDb<'_> {
         s.push('[');
         // The kinds whose elements are not reached by `next`: each is walked by the module
         // that owns its layout — a hash in key order, a spatial in its tree's order, a trie in
-        // key order — and rendered as the list of those records.  A spatial or trie field
-        // panicked here before, as an `iterate` on a non-collection (loft#2102).
+        // key order — and rendered as the list of those records (`@FR-F-Render`).
         let walked = match self.stores.types[self.known_type as usize].parts {
             Parts::Hash(_, _) => Some(crate::hash::records_sorted(
                 &data,
@@ -2615,7 +2614,7 @@ impl ShowDb<'_> {
     ///
     /// For a hash, [`crate::hash::records_sorted`] walks the packed arena `(rec, pos)`
     /// entries directly so struct fields holding a `hash<…>` format through the same
-    /// layout rules as lookups (loft#873).
+    /// layout rules as lookups.
     fn write_records(
         &self,
         s: &mut String,
@@ -3241,7 +3240,7 @@ mod json_escape_tests {
     //! string-emitting paths in `Stores::show_json` (P54 Q3 second
     //! half: `T.to_json()`).  Higher-level coverage exercising the
     //! loft method-call surface lives in
-    //! `tests/issues.rs::q3b_struct_to_json_*`.
+    //! `tests/issues/json_writing.rs::q3b_struct_to_json_*`.
     use super::write_json_escaped;
 
     fn esc(s: &str) -> String {
