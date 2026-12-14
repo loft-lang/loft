@@ -124,7 +124,9 @@ pub fn rust_type(t: ir::TypeT, context: integer) -> text {
   }
 }
 
-// `visible_fnref_attrs`: the attributes a fn-ref call's visible arguments bind, in order.
+// `visible_fnref_attrs`: the attributes a fn-ref call's visible arguments bind, in order.  A
+// user's own `&text` parameter is visible; a text-return work buffer is told from it by its
+// position after every user parameter, never by its type (loft#1656).
 fn visible_attrs(d: ir::Definition, user_args: integer) -> vector<ir::Attribute> {
   out: vector<ir::Attribute> = [];
   for a in d.attributes {
@@ -158,6 +160,11 @@ fn placeholder_instance(b: ir::Bundle, d: ir::Definition) -> boolean {
 
 // `dispatch_arms`: the arms a call through a value of `fn_type` with `n_args` arguments can
 // dispatch to (`reachable` empty: every definition); `ok` false when it is no function type.
+// The one home both the emitter and the value-record gate ask (@PLN157 § V-ah stage 1).  The
+// count compared is the fn-ref type's, since a text-returning call appends one or more work
+// buffers (loft#1116); a placeholder instance is never emitted, so it is no arm (@FR-G-Mono);
+// and an arm returning another record type is dropped, since it would keep the dispatch off
+// the tuple road (@FR-R-FnRefValue).
 pub fn dispatch_arms(b: ir::Bundle, fn_type: ir::TypeT, n_args: integer, ok: &boolean) -> vector<Arm> {
   out: vector<Arm> = [];
   ok = false;
@@ -244,7 +251,8 @@ fn upcall_scalar(t: ir::TypeT) -> boolean {
 }
 
 // `upcall_carries`: can a call through a value of `fn_type` made in a compiled library reach a
-// callee by calling back into the interpreter?
+// callee by calling back into the interpreter (@PLN199 C2)?  Each type is read through its
+// base, since `τ?` rides τ's layout (@FR-N-Shape).
 pub fn upcall_carries(fn_type: ir::TypeT) -> boolean {
   match cgen_types::base(fn_type) {
     TyFunction { args, result, dep: _, consts: _ } => {

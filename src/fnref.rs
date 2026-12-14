@@ -33,8 +33,7 @@ pub struct Arm {
 /// call site appends one OR MORE `&text` work buffers to its arguments
 /// (`Data::fnref_text_buffers`, loft#1116), so subtracting a fixed one from `n_args`
 /// matched no candidate once a call appended two — the arm collapsed to
-/// `_ => unreachable!()` and rustc answered E0282 rather than naming anything about
-/// loft.  Through `base()`, because the `?` does not change how a text return is
+/// `_ => unreachable!()`.  Through `base()`, because the `?` does not change how a text return is
 /// DELIVERED: `Parser::text_return` peels `Optional` before it converts the body, so a
 /// `-> text?` site appends exactly the same hidden buffers, and reading the raw type
 /// here asked for an arity that counted them (P227).
@@ -167,7 +166,7 @@ pub fn parallel_worker_arg(op_name: &str) -> Option<(usize, usize)> {
         | "n_parallel_queue_narrow"
         | "n_parallel_queue_fn"
         | "n_parallel_discard" => Some((4, 5)),
-        // ARC.md A5b — `par_fold` lays its arguments out as input + init + worker.
+        // `par_fold` lays its arguments out as input + init + worker.
         "n_parallel_fold" => Some((2, 4)),
         _ => None,
     }
