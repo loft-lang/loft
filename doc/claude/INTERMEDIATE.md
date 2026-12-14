@@ -691,8 +691,9 @@ its function values.
 Where the interpreter and a compiled target have to meet, the meeting point sits outside
 both of them:
 
-- **Answers both ask** live in `opt`: the key of a library artifact (`opt::native_key`),
-  which functions compile (`native_gate`), and the names a library gives its ids (`lib_ids`).
+- **Answers both ask** live in `opt`: the key of a library artifact (`opt::native_key`) and
+  which functions compile (`native_gate`).  The names a library gives its ids (`lib_ids`)
+  name only the data tables, so they sit in `core`, where a placed header reads them too.
 - **The layout both link** lives in the runtime (`host_abi`).
 - **A decision that needs both halves** is composed by the driver.  The interpreter adopts
   an artifact (`native_adopt::adopt_shared_cdylib`), the C backend builds one — a hosted C unit

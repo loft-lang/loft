@@ -66,7 +66,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "forward_result", "fs_ops", "fxhash", "git_query", "hash", "host_abi", "host_imports",
         "host_print", "html_embed", "html_fonts", "install", "integrity", "ir_schema",
         "ir_schema_gen", "ir_shape", "json", "keys", "layout_schema", "ledger", "lexer", "lib",
-        "libscan", "limits", "literal_append", "live_control", "live_rebuild", "lockfile",
+        "lib_ids", "libscan", "limits", "literal_append", "live_control", "live_rebuild", "lockfile",
         "log_config", "logger", "loop_kernels", "loop_shape", "manifest", "migrate_long",
         "mmap_file", "narrow", "native", "native_bind", "native_build", "net", "net_profile",
         "null_census", "op_census", "op_layout", "op_sets", "ops", "package", "package_layout",
@@ -90,10 +90,10 @@ LAYERS: list[tuple[str, list[str]]] = [
         "ir_node", "ir_read", "ir_store", "leaf_shape", "lease", "lifetime_check", "literal_host",
         "loop_kernel_rewrite", "ownership_cfg", "par_facts", "parser", "place_result",
         "rebind_place", "same_read", "scope_check", "scopes", "single_use", "slice_into", "spent",
-        "store_records", "tail_frame", "typedef", "use_analysis", "variants",
+        "headers", "store_records", "tail_frame", "typedef", "use_analysis", "variants",
     ]),
     ("opt", [
-        "ctor_literal", "exp_pow", "leaf_inline", "lib_ids", "native_gate", "opt", "self_replace",
+        "ctor_literal", "exp_pow", "leaf_inline", "native_gate", "opt", "self_replace",
         "text_len", "value_record", "zero_count",
     ]),
     ("interp", [
