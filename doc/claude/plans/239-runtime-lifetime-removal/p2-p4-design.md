@@ -858,6 +858,23 @@ already free of a test, 110 stashed, 83 a buffer with another use, 41 a callee t
 answer its buffer.  Suite green in all four modes (strict: the two `@STORE_LIMIT` cells), and
 the record census flat for texts, vectors, nested vectors, a view held across and two sites.
 
+*Record (2026-12-14) — one callee summary.*  The rebinds the pass declined were mostly callees
+that "did not answer their buffer", and the commonest was the plain NRVO shape `g = Cv { … };
+…; g`: the parser renames the result local onto the buffer, so the body names it through `g`,
+a variable of its own, while `answers_its_buffer` took the attribute's INDEX as the variable
+and looked for the original `__retbuf`.  It was also a weaker copy of the reuse summary P4 S1
+built (`buffer_guards::answers_live_buffer`), which finds the buffer by the attribute's name,
+follows an exit through a local or a chain call, and admits a mint without the null guard only
+where no generator frame holds the store (`@FR-G-Arg-Rebind`; the copy admitted every such
+mint).  Now `answers_its_buffer` is that summary behind its own switch, and the port's verdict
+moved from `ir_buffer_guards` into `binds`, with `remint_keeps_store`, which the port lacked.
+Bytecode `FreeRefIfDistinct` 3908 -> 3884.  A pass that dropped `OpFreeRefIfDistinct(r, w)`
+after a pooled buffer's mint (`r ∈ {null, w}`, path-wise) was tried and removed: it is
+`buffer_guards`' live-buffer rule a second time, and it found 10 releases that rule keeps,
+where the pool's mint is hoisted ahead of a comprehension loop around the call.  The fixture
+`tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft`
+and its IR pin in `tests/answer_guards.rs` guard the summary.
+
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no

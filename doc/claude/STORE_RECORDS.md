@@ -578,8 +578,9 @@ nor a view of it, may not alias it, and no witness can hold the stash (`ReBind::
 such a free's stash names, and the shapes free the old node where the value can be that store
 (it reads the local, or the records ended a store it names), so a plain free the value does name
 reads as a use after end.  A call handed the local as its return buffer, whose callee answers
-that buffer on every exit and writes its slot only by `OpDatabase`
-(`use_analysis::answers_its_buffer`), gives the local back its own store or one minted into its
+that buffer on every exit (`use_analysis::answers_its_buffer`, which is the reuse summary
+`opt::buffer_guards::answers_live_buffer`: the buffer found by the attribute's name, a result
+local renamed onto it included), gives the local back its own store or one minted into its
 null: there is no stashed free (`LOFT_NO_S1_STASH=1`).  A wrong answer there is a leak the
 records cannot prove, since the value may still name the old store; the run's leak check is its
 guard.
