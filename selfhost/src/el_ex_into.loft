@@ -3,7 +3,8 @@
 //
 // Expression elaboration, part: a struct literal built INTO a place — a local, a field, a
 // vector element — a record field's defaults at a construction, and a nullable record slot
-// written; split out of `el_ex_place` (assignments to places), which it reads through.
+// written; split out of `el_ex_place` (assignments to places), which it reads through.  What an
+// omitted field takes is LOFT.md § constructors.
 use el_ex_base::*;
 use el_vp_census;
 use binds;
@@ -1262,7 +1263,9 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         // A keyed field given a keyed VALUE or a plain vector (`set_field_check`'s keyed arm):
         // the header zeroed in the field's written position, then the value replaced in — a
         // place deep-copied, a fresh call's store given away (the type's 32768 bit) — or the
-        // vector's elements filled in.
+        // vector's elements filled in.  The store type is asked through `base`, so a nullable
+        // keyed field is written as its dense twin (loft#1207); a `spatial` one is keyed like
+        // the others (@PLN48).
         if kd >= 0 && !(at is TyOptional) {
           vars.expect_node = fe!;
           vars.expect = at;
@@ -2698,7 +2701,8 @@ pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer,
 
 // `object_init` for one omitted field at `base` bytes into the record `r`: a plain field its
 // type's default; a vector field its handle zeroed (twice: the prime, then the default's own
-// write); a struct field each of ITS fields' defaults, inline at its offset.
+// write); a struct field each of ITS fields' defaults, inline at its offset.  A number's default
+// is 0, never null (`tests/scripts/06-structs.loft`).
 #long "inherited"
 pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: ir::Node, base: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -2751,7 +2755,8 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           return null;
         }
         hw = el_vars::work_ref(vars, el_types::without_deps(ft));
-        // (`add_defaults`: the hidden buffer a callee answers into is the caller's.)
+        // (`add_defaults`: the hidden buffer a callee answers into is the caller's — this frame,
+        // not the struct the default was written in, loft#698.)
         el_vars::mark_caller_hidden_buf(vars, hw, "add_defaults");
         return [
           el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]),
@@ -2780,7 +2785,8 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
     z = el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]);
     return [z, z];
   }
-  // An omitted `vector<T>?` field defaults to null: its handle primed, then marked absent.
+  // An omitted `vector<T>?` field defaults to null: its handle primed, then marked absent — as
+  // the mentioned `null` marks it, since zero is the empty vector (loft#917).
   if ft is TyOptional && el_types::base(ft) is TyVector {
     return [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]), el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: -1 }])];
   }
@@ -2834,7 +2840,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   // unit-variant default is the `EnumUnitLit` block built in the struct's table; each
   // construction re-homes its work ref to a FRESH one of this frame and copies the record into
   // the field.  (Only the block's reads are re-homed: its type keeps the dep it was built with,
-  // as Rust's map over the nodes leaves it.)
+  // as Rust's map over the nodes leaves it.)  The enum-scoped variant default is @PLN22 Phase 1.
   if !e.first_pass {
     match el_ir::unspan(at.value[0] ?? ir::NdNull) {
       NdBlock { block: ub } => {
@@ -2856,7 +2862,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   // Assigned per arm rather than as an `if` value: a call that may answer either of two
   // parameters, as an `if`-expression arm, leaked its record on both backends (loft#2660).
   // `@FR-D-NoEnumF`: an omitted BARE enum field has no zero to take — its 0 is its null — so
-  // the literal is the program's error (`object_init`), the field left as it is.
+  // the literal is the program's error (`object_init`), the field left as it is (@PLN116).
   // (`JsonValue`, whose zero is `JNull`, is not carried.)
   if (at.value[0] ?? ir::NdNull) is NdNull && !(ft is TyOptional) && match ft { TyEnum { n: oen } => !starts_with(el::def(e, oen).name, "__") && el::def(e, oen).name != "JsonValue", _ => false } {
     if !e.first_pass {

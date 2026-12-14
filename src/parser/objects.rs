@@ -67,7 +67,7 @@ pub(crate) struct FieldSinks {
     /// or runs code that must precede the release the rebuild makes: the literal is parsed
     /// again, built apart and bound (`parse_object`'s retry).
     build_apart: bool,
-    /// loft#2117 — a COLLECTION field's value, built in the field itself, reads the
+    /// `@FR-R-InPlaceLiteral` — a COLLECTION field's value, built in the field itself, reads the
     /// projection place the literal is written into: the literal is parsed again, built apart
     /// and copied in (`Parser::inplace_place_declined`).
     decline_place: bool,
@@ -398,7 +398,7 @@ impl Parser {
     /// A captured collection is stored in the closure record as a `Reference` DbRef, so
     /// the body must recover its real (collection) type from `capture_context` to keep
     /// `h[key]` / iteration typed correctly.
-    /// loft#1071 — does this value view a collection ELEMENT SLOT that may be absent?
+    /// `@FR-L-Null` — does this value view a collection ELEMENT SLOT that may be absent?
     ///
     /// A `for e in v` loop variable is a sub-reference INTO `v`'s element slot rather than
     /// a handle of its own, so absence lives in the four-byte word at that slot and not in
@@ -458,7 +458,7 @@ impl Parser {
         false
     }
 
-    /// loft#1071 — the `(base, field)` an INLINE struct-enum slot read addresses, when
+    /// `@FR-L-Null` — the `(base, field)` an INLINE struct-enum slot read addresses, when
     /// `v` is such a read.
     ///
     /// A struct-enum FIELD stores a four-byte record pointer, and `0` is how absence is
@@ -6519,7 +6519,7 @@ impl Parser {
                 Some(Value::Int(o)) if u32::try_from(*o).is_ok_and(|o| o == off)))
     }
 
-    /// `@FR-R-InPlaceLiteral`'s staging clause under `@FR-B-Copy` (loft#2117) — what a field
+    /// `@FR-R-InPlaceLiteral`'s staging clause under `@FR-B-Copy` — what a field
     /// initialiser stages for a literal written into a PROJECTION place must be the VALUE the
     /// copy road would have read.  Bound to a temp, an embedded record's read is a VIEW
     /// (`@FR-B-View-Base`), and the field writes then overwrite what it names: a swap of two
@@ -7107,7 +7107,7 @@ impl Parser {
                 // gives `τ?` the same bytes as `τ`, so `reference<T>?` asks for the
                 // same `&` binding `reference<T>` does.  Matching the unpeeled type
                 // refused the terminator-carrying spelling of the very idiom this arm
-                // exists for (loft#1316).
+                // exists for.
                 self.amp_head = if matches!(td.base(), Type::Reference(_, _)) {
                     AmpHead::StoredRefField
                 } else {
@@ -7258,7 +7258,7 @@ impl Parser {
                 sinks.build_apart = true;
                 sinks.apart_reason = "release_before_call";
             }
-            // loft#2117 — for a PROJECTION place, a staged heap read is a copy, not a view.  A
+            // `@FR-R-InPlaceLiteral` — for a PROJECTION place, a staged heap read is a copy, not a view.  A
             // COLLECTION field is primed: its value is built in the field after every
             // collection header of the place was zeroed, so one that reads the place cannot be
             // staged at all, and the literal declines to the copy road instead.
@@ -8515,7 +8515,7 @@ impl Parser {
             self.inplace_hint_declined = outer;
             return tp;
         }
-        // loft#2117 — a collection field built in place read the place it is written into, and
+        // `@FR-R-InPlaceLiteral` — a collection field built in place read the place it is written into, and
         // the in-place road zeroes that place's collection headers before any field value runs:
         // parse the literal again, built apart, so the assignment copies it in as `o.f = r`
         // copies a record — the element clause's decline, asked per literal.
@@ -9950,12 +9950,12 @@ impl Parser {
     }
 
     /// An OMITTED nullable USER struct-enum field (`H { n: 1 }` beside `s: Shape?`) is the
-    /// literal `null` spelling loft#1071 answers in `handle_field`: the slot is a four-byte
+    /// literal `null` spelling `handle_field` answers: the slot is a four-byte
     /// record pointer and `0` is its absence (@FR-L-Null), so write that and say so.  Left to
     /// `to_default` it became the discriminant-shaped `Value::Enum(0, …)`, which
     /// `set_field_no_check` wrote as `OpCopyRecord(0u8, <field>)` — a record copy from a
     /// source that is no record: an out-of-range store index on `--interpret`, and a type
-    /// error (`u8` where a `DbRef` is expected) on `--native` (loft#1782).
+    /// error (`u8` where a `DbRef` is expected) on `--native`.
     fn omitted_struct_enum_is_absent(
         &mut self,
         list: &mut Vec<Value>,
@@ -10097,7 +10097,7 @@ impl Parser {
             {
                 // `@FR-D-NoRef` — a bare pointer has no default: the null sentinel is the
                 // default of `reference<T>?` only, and an omitted bare one read back null
-                // with no diagnostic (loft#1931).  The `S{}` half of the rule `x?` enforces.
+                // with no diagnostic.  The `S{}` half of the rule `x?` enforces.
                 if !self.first_pass {
                     let tn = format!("reference<{}>", tp.base().source_name(&self.data));
                     diagnostic!(
@@ -10314,7 +10314,7 @@ impl Parser {
             list.push(clear);
             return None;
         }
-        // loft#1071 — a literal `null` into a USER struct-enum field (`Box { s: null }`
+        // `@FR-L-Null` — a literal `null` into a USER struct-enum field (`Box { s: null }`
         // where `s: Shape?`).  The sibling arm above answers it for the synthetic
         // `__nullable<S>`, whose absence is a discriminant; a user struct-enum has no
         // discriminant of its own in an inline slot — the slot IS a four-byte record
