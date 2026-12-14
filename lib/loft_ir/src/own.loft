@@ -895,7 +895,8 @@ fn fn_vars(f: ir::Function) -> vector<integer> {
 // src/scopes/phase.rs:45 fn collect_fnref_targets — one `Set`: the slot takes the first target
 // and turns `u32::MAX` on any disagreement.  A `CallRef`'s callee is a run-time value, so this
 // local fact is what lets a lift ask the callee's own answer instead of guessing from the type
-// (loft#721).
+// (loft#721), and the one target the oracle resolves a `CallRef` through the callee's return
+// summary (`@FR-O-Oracle`).
 fn fnref_target_set(defs: Defs, var: integer, d: integer) {
   for x in defs.fnref_var {
     if x == var {
