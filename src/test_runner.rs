@@ -798,7 +798,7 @@ pub(crate) fn run_tests(
     // `LOFT_LEAK_CHECK=1` — a function that returns CLEANLY but leaves a store behind FAILS
     // (`@FR-H-FreeAll`: every store is freed exactly once by exit).  The corpus runner in
     // `tests/wrap.rs` gates the language corpus on this, and the suite that
-    // runs the corpus through this runner instead (@PLN193) must not be weaker than the
+    // runs the corpus through this runner instead must not be weaker than the
     // harness it replaces.  Armed, not default: every library testbed runs `loft test`, and
     // a gate that turns a published library's CI red overnight is a breaking change
     // (COMPATIBILITY.md), so the default stays as it was and the suite arms it.  A
@@ -981,9 +981,9 @@ pub(crate) fn run_tests(
     /// answers ONE expectation — the rule the corpus harness (`tests/wrap.rs`
     /// `check_diagnostics`) has always kept.  Answering each expectation from every diagnostic
     /// of the file let two cells expecting one message both pass on a single report, so a
-    /// guard whose cells share a rule's one message only ever checked that SOME cell fired
-    /// (loft#1727); before that the per-function check settled for "does the file have some
-    /// error?" (loft#1261).  Claims are `(owner, substring)` with `owner` `None` for a
+    /// guard whose cells share a rule's one message only ever checked that SOME cell fired;
+    /// before that the per-function check settled for "does the file have some
+    /// error?".  Claims are `(owner, substring)` with `owner` `None` for a
     /// file-level one; the longest substring is assigned first, so a short expectation cannot
     /// take the one diagnostic a more specific one needs (`u_eq` beside `u_eq_right`).
     ///
@@ -1585,9 +1585,7 @@ pub(crate) fn run_tests(
             // …and EVERY substring must match one, the same bar `@EXPECT_WARNING` below
             // already holds itself to.  While one matching error satisfied all of them, a
             // file with three annotations and one live diagnostic passed, so an
-            // expectation could be reworded out of existence and nothing would say so —
-            // the `loft test` side of loft#929, where the same shape left 56 of the
-            // harness's 167 annotations inert.
+            // expectation could be reworded out of existence and nothing would say so.
             let mut never_emitted: Vec<String> = unanswered_errors
                 .iter()
                 .filter(|(owner, _)| owner.is_none())
@@ -1655,7 +1653,7 @@ pub(crate) fn run_tests(
             // instead let an unrelated warning through a library's `--deny-warnings` CI
             // unseen: `regex`'s test pinned two `shadowed-by-method` warnings, and the
             // `both-receiver-deprecated` warning on its own source printed nothing and failed
-            // nothing (@C123).
+            // nothing.
             let claimed = |w: &String| {
                 ann.expect_warnings.iter().any(|s| w.contains(s.as_str()))
                     || ann
