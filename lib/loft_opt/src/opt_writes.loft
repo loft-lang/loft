@@ -388,7 +388,9 @@ fn frame_put(d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
   w >= 0 && w < len(d.variables.variables) && !d.variables.variables[w]!.argument
 }
 
-// `all_scalar_record`: a record type with no heap in it.
+// `all_scalar_record`: a record type with no heap in it, so nothing written through it resizes
+// a collection or names another record — the fact `@FR-R-Callee`'s return-buffer half and
+// `@FR-R-ForwardWalk`'s field clause stand on.
 pub fn all_scalar_record(b: ir::Bundle, rec: integer) -> boolean {
   for a in b.data.definitions[rec]!.attributes {
     routine = match cgen_types::base(a.typedef[0]!) {

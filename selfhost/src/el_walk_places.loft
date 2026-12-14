@@ -711,6 +711,8 @@ pub fn store_sharing_params(e: el::El, d_nr: integer, p: integer) -> vector<inte
   out
 }
 
+// Can a value of type `from` hold, anywhere inside it, a stored `reference<T>` field
+// (`@FR-B-Ref-StoredRef`): a pointer into a store no dependency of its variable names.
 pub fn type_holds_stored_ref(e: el::El, from: ir::TypeT) -> boolean {
   seen: vector<integer> = [];
   work: vector<ir::TypeT> = [from];

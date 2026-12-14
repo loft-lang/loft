@@ -388,7 +388,7 @@ pub fn wants_vector_def(e: el::El, nm: text) -> boolean {
 
 pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, typed: boolean, narrow_early: boolean = true, store: boolean = true) {
   // The wrapper is global: its field type keeps the element's shape and none of the asking
-  // frame's deps (`Data::vector_def`'s `tp.without_deps()`).
+  // frame's deps, which in another frame would name nothing or an unrelated local (loft#666).
   t = el_types::without_deps(elm);
   vt = ir::TyVector { inner: t, dep: [] };
   if el::def_nr(e, "vector<{nm}>") < 0 {

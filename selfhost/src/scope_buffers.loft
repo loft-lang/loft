@@ -349,7 +349,8 @@ fn releases_what_it_held(b: ir::Bundle, t: ir::TypeT) -> boolean {
   }
 }
 
-// port: data.rs fn is_scalar
+// A scalar lives inline in its slot and owns no store (formal/types.md's scalar/heap split);
+// a `τ?` scalar answers as `τ`, stored in `τ`'s own width with an in-band sentinel (@C90).
 fn is_scalar(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyInteger => true,

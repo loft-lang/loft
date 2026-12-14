@@ -955,7 +955,8 @@ fn receiver_shared_in_set(e: el::El, name: text, receiver: ir::TypeT) -> boolean
   main = el::def_nr(e, name);
   rt = match el_types::base(receiver) { TyRefVar { inner } => el_types::base(inner), _ => el_types::base(receiver) };
   if main < 0 || el::def(e, main).def_type != el::DT_DYNAMIC {
-    // `receiver_overload_source`: no set in scope — the receiver's own source's set.
+    // `receiver_overload_source`: no set in scope — the receiver's own source's set, asked for a
+    // receiver only: a type's source is never a second place to find a free function (loft#853).
     tn = el_ex_base::type_def_nr(e, rt);
     if tn < 0 || el::def(e, tn).source == el::STD_SOURCE {
       return false;
@@ -1022,7 +1023,8 @@ struct Ranked {
 }
 
 // `Data::routed_types` (`F-Recv`'s argument clause): where any argument is nullable, every other
-// is read as nullable too, so a nullable argument anywhere reaches the `τ?` member.
+// is read as nullable too, so a nullable argument anywhere reaches the `τ?` member.  A `null`
+// literal stays `Null`: an overload set ranks it, as it fits a `τ?` member as it is (loft#2081).
 pub fn routed(types: vector<ir::TypeT>) -> vector<ir::TypeT> {
   if len(types) == 0 {
     return [ir::TyUnknown { n: 0 }];

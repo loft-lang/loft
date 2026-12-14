@@ -1425,6 +1425,8 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
     }
   }
   if msg == "" {
+    // A newcomer's habit from another language is suggested, never legal (@C103,
+    // DESIGN_DECISIONS.md).
     alias = match name { "int" => "integer", "u64" => "integer", "long" => "integer", "double" => "float", "f32" => "single", "str" => "text", "string" => "text", "bool" => "boolean", "char" => "character", _ => "" };
     cands: vector<text> = [];
     if alias == "" {

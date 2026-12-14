@@ -1209,7 +1209,8 @@ pub fn tuple_spelling(elems: vector<ir::TypeT>, sep: text) -> text {
 // `Type::name`, with members `_0`, `_1`, … in element order — registered in the standard
 // library's source so every file shares it, a member nullable only where its type says so, its
 // one Tuple field group covering them all.  The existing definition where the shape has one;
-// -1 (Rust's `u32::MAX`) while a member is unresolved: the pass after mints it.
+// -1 (Rust's `u32::MAX`) while a member is unresolved: the pass after mints it, so a member
+// declared below never gives one shape a second, `unknown`-named definition (loft#944).
 pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> integer {
   for t in elems {
     if type_has_unresolved(t) {
