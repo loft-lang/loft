@@ -10,6 +10,7 @@
 //    into a nullable slot (`@C185`).
 // 3. A link to an element of a keyed collection (`e = &h[k]`) handed to a `&` record parameter the
 //    callee writes whole (`@C186`).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -411,6 +412,8 @@ fn place_path(b: ir::Bundle, f: ir::Function, value: ir::Node, env: vector<BindR
   }
 }
 
+// Is `inner` a place strictly inside `outer`?  The same place twice is one place
+// (`@FR-B-Ref-Alias`), not a nested pair.
 fn strictly_inside(outer: NPath, inner: NPath) -> boolean {
   if !outer.valid || !inner.valid || outer.root != inner.root || len(outer.steps) >= len(inner.steps) {
     return false;
@@ -687,6 +690,8 @@ fn node_reads_param(n: ir::Node, pj: integer) -> boolean {
   false
 }
 
+// Is `callee`'s plain parameter `j` dead where its `&` parameter `k` is swapped: the liveness
+// condition of `@FR-B-Ref-Reshape`, so the swap's right-hand side reads `j` before the release.
 fn dead_at_swap(b: ir::Bundle, callee: integer, k: integer, j: integer) -> boolean {
   if callee < 0 || callee >= len(b.data.definitions) {
     return false;
@@ -750,6 +755,9 @@ fn path_starts_with(inner: NPath, outer: NPath) -> boolean {
   true
 }
 
+// A `&` record argument the callee may swap releases the record its place held
+// (`@FR-B-Ref-Reshape`, `@FR-F-ParamHeap`): a plain heap argument of the same call naming that
+// record, or a place inside it, would read it released, and is refused.
 fn released_sibling_refusal(
   b: ir::Bundle,
   f: ir::Function,
