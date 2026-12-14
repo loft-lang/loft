@@ -327,7 +327,7 @@ pub fn invariant_use(x: Cx, w: W, at: integer, ind: integer) -> E {
 }
 
 // ---------------------------------------------------------------------------------------------
-// `@FR-R-StickySum`
+// `@FR-R-StickySum` (`@PLN219`)
 
 // `leaves_past`: does a `break` or `continue` in the loop leave past its own exit?
 fn leaves_past(v: ir::Node, depth: integer) -> boolean {
@@ -431,7 +431,8 @@ fn by_reference(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
 }
 
 // `t_update`: is `t` a temp the sum `v` is staged through — written once in the loop, as
-// `t = v ± e`, and nowhere else in the function but by a null init, never by reference?
+// `t = v ± e`, and nowhere else in the function but by a null init, never by reference?  The temp
+// is the one `@FR-R-SameRead` stages a sum through.
 fn t_update(b: ir::Bundle, code: ir::Node, lp: ir::Block, t: integer, v: integer) -> boolean {
   in_loop = [0];
   shaped = [true];
@@ -728,7 +729,7 @@ pub fn sticky_update(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) -
 }
 
 // ---------------------------------------------------------------------------------------------
-// `@FR-R-SpecChain`
+// `@FR-R-SpecChain` (`@PLN219`)
 
 fn chain_name(name: text) -> boolean {
   name == "OpAddInt" || name == "OpMinInt" || name == "OpMulInt" || name == "OpLandInt" || name == "OpLorInt" || name == "OpEorInt"
@@ -880,9 +881,11 @@ fn has_plain_mark(v: ir::Node) -> boolean {
   }
 }
 
-// `spec_chain`: `var = value` for an integer local and a chain of at least two operators not
-// all proven plain, inside a loop — the processor's operators, every event the checked chain
-// would answer null for gathered in one flag.  Answers whether it wrote it.
+// `spec_chain`: `var = value` for an integer local and a chain of at least two operators not all
+// proven plain, inside a loop — the processor's operators, every event the checked chain would
+// answer null for gathered in one flag.  Answers whether it wrote it.  Only inside a loop: outside
+// one there is no chain to shorten, and the longer statement would cost a small function its
+// `inline` (`@FR-R-Inline` counts statements).
 pub fn spec_chain(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) -> boolean {
   if w.gen_elem != "" || (env_variable("LOFT_NO_SPEC_CHAIN") ?? "0") != "0" || (env_variable("LOFT_RELEASE_PASS_PROBE") ?? "0") != "0" || len(w.loops) == 0 {
     return false;

@@ -187,8 +187,7 @@ impl Cx<'_> {
                 }
             }
             // @FR-L-Narrow-Decode — the file bytes are the value modulo the width: the one
-            // value in `[min, min + 65536)` they name is stored (loft#2757: the decode was
-            // signed, so a `u16` from 32768 up fell out of range).
+            // value in `[min, min + 65536)` they name is stored.
             Parts::Short(min, _) => {
                 let _ = writeln!(
                     out,

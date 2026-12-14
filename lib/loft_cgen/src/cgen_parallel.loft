@@ -6,12 +6,13 @@
 // waiting until every one has ended.  The arms run AT ONCE because they may wait on each other
 // through the outside world.
 //
-// An arm reads the enclosing frame and writes none of it, so an arm's function starts from a
-// COPY of the enclosing locals it reads, as the interpreter's arm runs on a snapshot of the
-// frame: the site hands it their addresses, the arm copies each in at its start and lets go of
-// the copy at its end, so its epilogue frees only what the arm made.  A local the arm assigns is
-// the arm's own and starts at its initial value.  The arm's function declares what the enclosing
-// function declares, so the arm's statements are written by the same writer.
+// An arm reads the enclosing frame and writes none of it (LOFT_CONTROL.md § Parallel blocks), so an
+// arm's function starts from a COPY of the enclosing locals it reads, as the interpreter's arm runs
+// on a snapshot of the frame: the site hands it their addresses, the arm copies each in at its
+// start and lets go of the copy at its end, so its epilogue frees only what the arm made.  A local
+// the arm assigns is the arm's own and starts at its initial value.  The arm's function declares
+// what the enclosing function declares, so the arm's statements are written by the same writer.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use loop_shape;

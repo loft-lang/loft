@@ -7,6 +7,7 @@
 // type's field and variant names in it; the runtime's `loft_show_*` helpers are the parts every
 // type shares.  `show_type` registers a type and every type its rendering reaches while a body
 // is written; `show_code` writes them with the unit's tables.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);
@@ -259,6 +260,8 @@ fn override_fn_for(overrides: vector<opt_names::RenderOverride>, tp: integer) ->
   -1
 }
 
+// `@C177`, `@FR-F-Mode` — DISPLAY renders a type with its own `operator to_text` by it, at every
+// depth; DATA (`fmt & 2`, `:j`) never does.
 fn display_override_call(x: Cx, overrides: vector<opt_names::RenderOverride>, tp: integer) -> text {
   o = override_fn_for(overrides, tp);
   if o < 0 {

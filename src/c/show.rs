@@ -162,7 +162,7 @@ impl Cx<'_> {
                 "static void {body}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind) {{"
             );
             out.push_str("    if (r.rec == 0) { loft_push(cx, s, \"null\", 4); return; }\n");
-            // `@C177`, `(F-Mode)` — DISPLAY renders a type with its own `operator to_text` by
+            // `@C177`, `@FR-F-Mode` — DISPLAY renders a type with its own `operator to_text` by
             // it, at every depth; DATA (`fmt & 2`, `:j`) never does.
             if let Some(call) = self.display_override_call(tp) {
                 out.push_str(&call);

@@ -2079,12 +2079,12 @@ fn finish_type(e: el::El, t: integer) {
   e.b.types[t].align = align;
 }
 
-// `calc::calculate_positions`: the fields placed by descending alignment (8, 4, 2, 1), each in
-// the first gap that holds it — its back end when the gap is wider — or after what is placed,
-// skipping to its alignment and keeping the skipped bytes as a gap.  `sub` keeps the first
-// byte for a variant's tag.  The size is rounded up to the alignment, so every field and every
-// element of a collection of the record sits at an offset its alignment divides, decided here
-// and re-tested by no access (`@FR-L-Align`, `@C138`).
+// `calc::calculate_positions`: the fields packed by descending alignment (8, 4, 2, 1,
+// `@FR-L-Struct`), each in the first gap that holds it — its back end when the gap is wider — or
+// after what is placed, skipping to its alignment and keeping the skipped bytes as a gap.  `sub`
+// keeps the first byte for a variant's tag (`@FR-L-Enum`).  The size is rounded up to the
+// alignment, so every field and every element of a collection of the record sits at an offset its
+// alignment divides, decided here and re-tested by no access (`@FR-L-Align`, `@C138`).
 pub fn calculate_positions(fields: vector<SizeAlign>, sub: boolean) -> Layout {
   gaps: vector<Gap> = [];
   positions: vector<integer> = [for _ in fields { -1 }];

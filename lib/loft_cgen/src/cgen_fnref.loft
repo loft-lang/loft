@@ -8,6 +8,7 @@
 // `@FR-R-FnRefBuffer`'s frame clause, the store parked between calls of the function) — and
 // each call hands that store to the target as its record buffer.  `LOFT_NO_FNREF_BUFFER=1`
 // keeps the plain form; `LOFT_NO_FNREF_PARK=1` frees after the loop instead of parking.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);
