@@ -1224,7 +1224,9 @@ pub fn returns_one_of_several_args(b: ir::Bundle, callee: integer) -> boolean {
   count > 1
 }
 
-// src/use_analysis.rs:3740 fn variant_check_subject — null for `None`.
+// src/use_analysis.rs:3740 fn variant_check_subject — null for `None`.  Recognised by what the
+// lowering BUILDS, not by its one `Var` arm: read as a projection base, a discharged null
+// return leaked a record per call (`tests/scripts/1026-generic-discharged-null-return`).
 pub fn variant_check_subject(b: ir::Bundle, then_arm: ir::Node, else_arm: ir::Node) -> integer? {
   t = var_of(then_arm);
   e = var_of(else_arm);

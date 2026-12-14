@@ -1,4 +1,4 @@
-uncarried	73
+uncarried	62
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
@@ -32,3 +32,7 @@ registered	@PLN35	Names the static return-source-free detector of the introspect
 registered	@PLN89	Names the differential oracle that validates the Rust verdicts; the port's are held to them by the loft-in-loft gate instead.
 registered	@PLN94	`classifies_structurally` serves the dataflow oracle of src/ownership_cfg.rs, which the port has not ported (NONE.tsv).
 registered	@PLN229	Names why the view binds are memoised per `DefsMemoScope`; the port keeps no such memo and has no scope to drop it with.
+registered	DIAGNOSTICS.md	Points at the copy diagnostics' bucket and fix lines (`COPY_DIAGNOSTICS.md`, `DIAGNOSTICS.md` § Fix lines), host tooling the port does not replace: its diagnostics carry no fixes.
+registered	formal/rewrites.md	Cited at the link observability oracle of the transparent-link widening, which the port refuses where `LOFT_LINK_WIDEN` is set.	selfhost/src/scope_check.loft
+registered	tests/link_obs_oracle.rs	The guard of the report-only link observability oracle, a widening the port refuses where `LOFT_LINK_WIDEN` is set.	selfhost/src/scope_check.loft
+registered	tests/link_safe_oracle.rs	The guard of the report-only link safety oracle, a widening the port refuses where `LOFT_LINK_WIDEN` is set.	selfhost/src/scope_check.loft

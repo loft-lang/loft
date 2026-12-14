@@ -1210,7 +1210,9 @@ fn protectable_args_of(b: ir::Bundle, defs: own::Defs, call: ir::Node, args: vec
       continue;
     }
     // A store the bracket can protect is a DbRef once its `τ?` is peeled: a `τ?` value is the
-    // same DbRef (`@FR-L-Null`), so a nullable parameter is protected as its dense twin is.
+    // same DbRef (`@FR-L-Null`), so a nullable parameter is protected as its dense twin is.  A
+    // hash parameter's element is protected through its container, as
+    // `tests/scripts/882-keyed-element-read-borrows-its-container` guards.
     protectable = own::base_is_dbref(t);
     // The arms match the argument AS GIVEN, spans included; only `view_root_slots` peels them.
     match arg {

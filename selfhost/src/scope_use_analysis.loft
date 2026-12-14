@@ -72,6 +72,7 @@ pub struct CopySite {
 pub struct Uses {
   pos: integer,
   loop_depth: integer,
+  // Inside a `yield`'s value: a record copy there is one `@FR-G-Own` requires, never a move.
   in_yield: boolean,
   last_use_pos: vector<integer>,
   other_max_pos: vector<integer>,

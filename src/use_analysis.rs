@@ -488,8 +488,7 @@ struct Uses {
     /// to). Back-edges break the position↔execution correspondence, so Tier 1
     /// refuses any copy whose fill sits at depth > 0.
     loop_depth: u32,
-    /// Inside a `yield`'s value.  A record copy there is the one `formal/coroutines.md`
-    /// `(G-Own)` requires of an existing value — no restructuring of the source turns it into
+    /// Inside a `yield`'s value.  A record copy there is the one `@FR-G-Own` requires of an existing value — no restructuring of the source turns it into
     /// a move — so it is not a copy the notice can offer to avoid.
     in_yield: bool,
     /// @PLN90 item 2 — track source locations for the report. Only ON when
@@ -998,8 +997,7 @@ fn collect_uses(code: &Value, data: &Data, survival_on: bool) -> Uses {
     // `move_elidable_source`'s last gate is exactly "owns a transferable store", so it admitted
     // `hs`, and `move_rewrite` then dropped the `OpCopyRecord`: sound when the source is
     // CONSTRUCTED (its build ops get retargeted onto the destination), but `hs` has no build ops,
-    // so the copy WAS the write and `p.1 = hs` vanished from the IR — silently, on both backends
-    // (`formal/binding.md` D-bind-12).
+    // so the copy WAS the write and `p.1 = hs` vanished from the IR — silently, on both backends.
     let allocated = std::mem::take(&mut u.database_vars);
     u.def_vdb.retain(|_, vdb| allocated.contains(vdb));
     u.database_vars = allocated;
@@ -2703,7 +2701,7 @@ impl<'a> Ownership<'a> {
                 // argument (`c = M {…}; c = cond(c, 3)`) or to a capture read `Owned`, the
                 // one verdict that licenses a free, where the flow-sensitive shadow read
                 // `Join`/`Borrowed`; the two derivations' disagreement on 1017b/1326/1331 was
-                // that shortcut, not the shadow (@FR-O-Oracle, QUALITY-history.md B7r).
+                // that shortcut, not the shadow (@FR-O-Oracle).
                 let minted = defs.db_vars.contains(v);
                 // A definition that binds NO STORE — `x = null` — says nothing about what
                 // `x` may own on its other definitions and is left out of the join, exactly
@@ -3154,9 +3152,7 @@ impl<'a> Ownership<'a> {
 
     /// The recursive worker with CYCLE protection: a var whose def-chain reaches
     /// itself (`bs += […]` reads `bs`; two-var swaps) otherwise recursed forever
-    /// — a stack-overflow SIGSEGV once the oracle ran by default (the D-own-1
-    /// flip; loft_suite's 85-store-lifetime-return-field-of-local under the wrap
-    /// harness).  A revisited var yields `None`: a cyclic chain has no single
+    /// — a stack-overflow SIGSEGV once the oracle ran by default.  A revisited var yields `None`: a cyclic chain has no single
     /// borrow base, and every caller handles `None` conservatively.
     fn borrow_base_guarded(
         &self,
@@ -3317,7 +3313,7 @@ impl<'a> Ownership<'a> {
 /// ([`Ownership::caller_arg_base`]) and by its flow-sensitive shadow (`ownership_cfg`) alike, so
 /// the two cannot drift on it: the shadow's private copy carried none of loft#1318's three fixes
 /// and reported the oracle's CORRECT answers as disagreements — `Borrowed(MAX)` for a call
-/// delivering through a hidden buffer, and no root for a projection argument (QUALITY-history.md B7r).
+/// delivering through a hidden buffer, and no root for a projection argument.
 ///
 /// `Ok(base)` names the caller variable the callee's borrowed parameter `callee_base` arrives
 /// in, `u16::MAX` where nothing does: a hidden parameter that is not a delivery buffer (a
@@ -3521,7 +3517,8 @@ pub fn protectable_ref_args(data: &Data, d_nr: u32, call: &Value) -> (Vec<u16>, 
         // KEYED COLLECTION was outside the older filter, so it was neither protected nor
         // counted as uncovered — the set read complete while protecting nothing, and the
         // free it licensed took a hash parameter's element out from under the caller
-        // (`fn take(h) -> R { h[k] ?? R{…} }`, tests/scripts/882-…).  The cure then was to
+        // (`fn take(h) -> R { h[k] ?? R{…} }`,
+        // `tests/scripts/882-keyed-element-read-borrows-its-container`).  The cure then was to
         // make it INCOMPLETE, which was right but left the leak; the cure now is to
         // protect it, which is what the emit could do all along.
         match arg {
@@ -3868,8 +3865,7 @@ pub fn is_projection_op(data: &Data, d_nr: u32) -> bool {
 ///
 /// `None` when the chain does not bottom out in a plain variable, notably a field of a CALL
 /// result (`return mk().a.b`), whose base is a temporary rather than a container someone else
-/// owns: materialising there is a different question, and answering it here broke
-/// `tests/scripts/85-store-lifetime-return-field-of-local`.  Every caller then leaves the
+/// owns: materialising there is a different question.  Every caller then leaves the
 /// binding exactly as it is rather than guessing.
 ///
 /// The walk that NAMES a view to materialise (`scopes::base_container_var`) and the lowering
@@ -5027,7 +5023,7 @@ pub fn first_bind_shape(tp: &Type) -> &Type {
 /// alias and stays null.  Asked for a JOIN alone, a nullable local bound from a
 /// borrow-returning callee stayed a plain alias — a write through it reached the caller's
 /// argument on both backends, and a witnessed local's witness then named the CALLER's
-/// store and released it (`@FR-O-Witness`, QUALITY-history.md B7v).  A call that borrows
+/// store and released it (`@FR-O-Witness`).  A call that borrows
 /// nothing, or one whose witness the bracket cannot name, keeps today's plain adopt.
 #[must_use]
 pub fn nullable_join_first_bind(
@@ -5811,8 +5807,7 @@ pub fn capture_return_offsets(data: &Data, callee_d: u32) -> Vec<i32> {
 }
 
 /// Must a site that would FREE this fn-ref call's result decline?  True where the callee may
-/// hand back a capture and no caller variable can witness which store that is — the
-/// unresolved half of `formal/closures.md` D-clo-7.  False where the return borrows no
+/// hand back a capture and no caller variable can witness which store that is.  False where the return borrows no
 /// capture, or where the oracle names the capture's variable (one slot, assigned once), which
 /// the identity and `OpBindOrCopy` routes then treat exactly like an argument witness.
 #[must_use]
@@ -7910,7 +7905,7 @@ fn copied_record_name(data: &Data, tp: &Value) -> String {
 /// loft#1397 — a `match` / `is` PAYLOAD binding whose subject's PLACE is overwritten with a
 /// DIFFERENT variant while the binding is still read.
 ///
-/// `formal/binding.md` `(B-Disturb)` keeps an overwritten place — *"a view OF it names the
+/// `@FR-B-Disturb` keeps an overwritten place — *"a view OF it names the
 /// slot and re-reads the new value"*; only what the old value owned out of line ends — so an
 /// inline payload binding still names its slot and reads what is there now.
 /// Both backends agree, and the VALUE is what the rules give.  Nothing here is a lifetime
@@ -9805,7 +9800,7 @@ impl DoubleMove<'_> {
             // still in it, whichever of the two goes back to the caller.
             Value::Return(v) => {
                 self.scan(v, st);
-                // heap-history.md D-heap-7 family 2 — a parameter's MEMBER returned.  The callee copies
+                // A parameter's MEMBER returned.  The callee copies
                 // nothing: the caller copies the view it is handed (`(O-Move)`), while its
                 // argument still owns the member.  A WHOLE parameter returned is a plain value,
                 // which is a release to get right rather than to warn about (heap.md § Standalone
@@ -10018,7 +10013,7 @@ impl DoubleMove<'_> {
     /// Record one `OpCopyRecord` that hands its source's ownership away, and report the
     /// SECOND such hand-off of the same variable.
     fn record(&mut self, args: &[Value], st: &mut Handoffs) {
-        // heap-history.md D-heap-7 family 4 — a MEMBER of a container the frame still holds, copied into
+        // A MEMBER of a container the frame still holds, copied into
         // another container: the source container keeps owning that member and its cascade
         // releases it, while the destination releases its copy, so the FIRST copy is already the
         // double.  Pending until the root's release is certain, or retired if the member is
@@ -10348,7 +10343,7 @@ pub fn warn_double_move(
                 concept_ref: "@F106",
             });
         }
-        // heap-history.md D-heap-7 family 4 — a member of a container copied into another container.
+        // A member of a container copied into another container.
         for (root, at) in std::mem::take(&mut cx.proj_found) {
             let name = def.variables.name(root);
             let file = if at.file.is_empty() {
@@ -10395,7 +10390,7 @@ pub fn warn_double_move(
                 concept_ref: "@F106",
             });
         }
-        // heap-history.md D-heap-7 family 2 — a parameter's member returned (value-returning only;
+        // A parameter's member returned (value-returning only;
         // `@FR-B-RefType-Return` returns a view of the caller's place with no second owner).
         if !def.returned_ref {
             for (root, at) in std::mem::take(&mut cx.ret_found) {
@@ -10416,8 +10411,7 @@ pub fn warn_double_move(
     }
 }
 
-/// The report for a PARAMETER, or a member of one, copied into a container (heap-history.md D-heap-7
-/// family 2): the caller still owns what it passed, and the container owns a copy.
+/// The report for a PARAMETER, or a member of one, copied into a container: the caller still owns what it passed, and the container owns a copy.
 fn report_caller_owned_copy(
     diags: &mut crate::diagnostics::Diagnostics,
     name: &str,
@@ -10464,7 +10458,7 @@ fn report_caller_owned_copy(
     });
 }
 
-/// The report for a `return` of a PARAMETER's member (heap-history.md D-heap-7 family 2): the caller
+/// The report for a `return` of a PARAMETER's member: the caller
 /// still owns the member through its argument, and the caller's copy of the result owns it too.
 fn report_returned_parameter_member(
     diags: &mut crate::diagnostics::Diagnostics,
