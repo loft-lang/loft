@@ -1,4 +1,4 @@
-uncarried	7
+uncarried	6
 port	selfhost/src/store_records.loft
 port	selfhost/src/store_records_join.loft
 port	selfhost/src/store_records_types.loft

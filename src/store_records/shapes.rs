@@ -936,8 +936,8 @@ impl Run<'_> {
         let (verdict, view_type) = self.bind_inputs(x, val, is_fn);
         // A call's fresh answer the records say may also be null (an optional answer, an
         // advance of an exhausted cursor — `@FR-G-Own`): each graph splits into one where `x`
-        // names the new store and one where it is null, so a test of `x` reaches both arms
-        // (loft#2740).  `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
+        // names the new store and one where it is null, so a test of `x` reaches both arms.
+        // `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
         let null_answer = bound_pts.contains(&super::Pt::Null)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER").is_some());
         self.shapes_map(st, |run, g| {

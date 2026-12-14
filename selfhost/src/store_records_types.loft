@@ -44,7 +44,10 @@ pub const ND_LIVE = 0;
 pub const ND_FREED = 1;
 pub const ND_MAYBE = 2;
 
-// `Hold` kinds in `shapes`.
+// `Hold` kinds in `shapes`, in the rules' terms: a plain bind copies and owns (`@FR-B-Copy`); a
+// struct-typed projection or a `&` link views (`@FR-B-View`, `@FR-B-Ref-Intro`); a fn-ref holds
+// its record (`@FR-L-CapKeep`); a copy the lowering shares is elided; the own-or-borrow oracle
+// (`@FR-O-Oracle`) cannot place an unknown.
 pub const HOLD_OWNS = 0;
 pub const HOLD_VIEWS = 1;
 pub const HOLD_ELIDED = 2;
@@ -674,6 +677,7 @@ pub struct Story {
   pub views: vector<text>,
   pub unsure: vector<text>,
   pub elided: vector<text>,
+  // The lines of the walks that hold it while they run (`@FR-I-Replace`).
   pub walks: vector<integer>,
   pub held_in: vector<text>,
   pub holds: vector<text>,
