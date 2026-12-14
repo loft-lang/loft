@@ -84,8 +84,9 @@ fn reads_any(node: ir::Node, v: integer, others: vector<integer>) -> boolean {
   hit[0]!
 }
 
-// `format_into_dest`: `dest += "{…}"` whose formatted value is a block `{ w = ""; writes…; w }`
-// — the writes go straight into `dest`, the work text never filled.  Answers whether it wrote
+// `format_into_dest`: `@FR-R-FormatAppend` at emission — `dest += "{…}"` whose formatted value
+// is a block `{ w = ""; writes…; w }`: the writes go straight into `dest`, the work text never
+// filled.  Answers whether it wrote
 // the statement.
 fn format_into_dest(x: Cx, w: W, dest: ir::Node, val: ir::Node, ind: integer) -> boolean {
   if (env_variable("LOFT_NO_FORMAT_INTO") ?? "0") != "0" {
@@ -675,7 +676,8 @@ fn held_texts(w: W) -> vector<text> {
   texts
 }
 
-// The `LOFT_HOLD` line of a function that holds texts, "" for one that holds none.
+// The `LOFT_HOLD` line of a function that holds texts, "" for one that holds none: a halt in a
+// unit that runs tests releases them through it (loft#2198).
 pub fn hold_line(w: W) -> text {
   slots: vector<text> = [];
   for t in held_texts(w) {

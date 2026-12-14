@@ -8,6 +8,8 @@
 // C definition of its body (`<name>__fr`) out, byte for byte as the Rust writer writes it — or
 // a refusal that names the first construct this writer does not carry, never another body.
 //
+// The function writer of `@I68`, the native C99 generator.
+//
 // Carried: a function whose parameters and locals are 64-bit integers and booleans, answering
 // nothing or one of those, built from assignments, `if`, blocks, `return`, the integer
 // operators (checked, or plain where `opt_range` proves them) and the comparisons.  A loop, a
@@ -198,8 +200,8 @@ fn may_write_var(b: ir::Bundle, w: W, v: ir::Node, x: integer) -> boolean {
 
 // Every routine below takes the unit's context `x` and the function's writer `w` first.
 
-// Operand `i` of `args`, evaluated in order (`arg`): a value a later operand may change is
-// held in a temporary.
+// Operand `i` of `args`, evaluated in order (`arg`): an operand is read before a later one
+// writes it (`@FR-E-Left`), so a value a later operand may change is held in a temporary.
 fn arg(x: Cx, w: W, args: vector<ir::Node>, i: integer, ind: integer) -> E {
   operand = args[i]!;
   bare_operand = loop_shape::unspan(operand);
@@ -951,8 +953,8 @@ fn divides(b: ir::Bundle, f: integer) -> boolean {
   hit[0]!
 }
 
-// `nn_twin_bits`: the bit set of `d`'s parameters this call's arguments prove non-sentinel
-// that the program-wide fact does not — only for a callee where the seed can buy a plain
+// `nn_twin_bits`: `@FR-R-NonSentinelParam`'s twin clause — the bit set of `d`'s parameters
+// this call's arguments prove non-sentinel that the program-wide fact does not, only for a callee where the seed can buy a plain
 // operator: one that divides or takes a remainder by a literal, itself or in a function it
 // calls directly.
 fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
@@ -1221,7 +1223,8 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     line(w, ind, "{report} = loft_store_memory(cx, loft_tnames, loft_ntnames);");
     return held_value(w, report, "text");
   }
-  // The length of a vector whose header a loop holds is the header's (`held_len`).
+  // The length of a vector whose header a loop holds is the header's (`held_len`): the stdlib
+  // wrapper `v.len()` answered as its op (`@FR-R-Wrapper`).
   if route == "t_6vector_len" && len(args) == 1 && (len(w.headers) > 0 || len(w.push_heads) > 0) {
     held_header = cgen_hoist::held_vector(x, w, args[0]);
     if held_header != "" {
@@ -1444,8 +1447,9 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
         later_writes = true;
       }
     }
-    // A text field handed to a callee that writes no store is read in place — unless a
-    // store place goes to a `&` parameter, which its twin writes.
+    // A text field handed to a callee that writes no store is read in place, the one case
+    // `@FR-F-ParamText` admits a view — unless a store place goes to a `&` parameter, which
+    // its twin writes.
     reads = places == 0 && !opt_writes::call_writes_store(x.b, x.writes, d);
     value = if reads { cgen_text::text_read(x, w, a, later_writes, ind) } else { arg_with(x, w, a, later_writes, ind) };
     xs[i] = as_shape(w, value, shapes[i]!);
@@ -2799,6 +2803,9 @@ fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: intege
         return;
       }
       cold = null_test(x.b, cond) && !int_literal_fallback_value(x.b, cond, f);
+      // Only the test goes before the `if`; each arm's work is written inside its braces, so
+      // the right operand of `a && b` / `a || b` stays unevaluated when the left decides
+      // (`@FR-E-And`, `@FR-E-Or`).
       test = as_cond(w, expr(x, w, cond, ind));
       line(w, ind, "if ({bare(test)}) {{");
       assign(x, w, t, target, shape, ind + 1);
@@ -2869,7 +2876,8 @@ fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: intege
           return;
         }
         if w.frees_old_tuple {
-          // `move_tuple_in`: the old texts are released, the value's buffers move in.
+          // `move_tuple_in`: the old texts are released once the call has run — it may read
+          // them — and the value's buffers move in (loft#2201).
           old: vector<text> = [];
           tuple_text_leaves(target, shape, old);
           frees = "";
@@ -3464,7 +3472,8 @@ fn room_keeps(b: ir::Bundle, w: W, v: ir::Node) -> boolean {
 }
 
 // `note_site`: a line marker sets the line the statements after it come from; a statement
-// that calls into a frame first records that line as its frame's call site.
+// that calls into a frame first records that line as its frame's call site, the callee
+// frame's `line` in a stack trace (STACKTRACE.md).
 fn note_site(x: Cx, w: W, v: ir::Node, ind: integer) {
   match loop_shape::unspan(v) {
     NdLine { n } => w.cur_line = n,
@@ -3742,6 +3751,8 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
     // thread has.
     // `@FR-C-Arms`: each arm a function of its own, run on threads at once.
     NdParallel { arms } => cgen_parallel::parallel_block(x, w, arms, ind),
+    // A dropped branch or block runs as a statement, each arm for its effect and a value
+    // arm's value discarded (`@FR-F-Drop`).
     NdDrop { inner } => {
       whole = match loop_shape::unspan(inner) {
         NdIf { cond: _, t: _, f: _ } => true,
@@ -3757,7 +3768,8 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
     },
     NdCall { def_nr: _, args: _ } => dropped(x, w, v, ind),
     NdCallRef { var: _, args: _ } => dropped(x, w, v, ind),
-    // A tuple in statement position is a dropped value: each member runs for its effect.
+    // A tuple in statement position is a dropped value: each member runs for its effect, its
+    // value discarded (`@FR-F-Drop`).
     NdTuple { items } => {
       for m in items {
         stmt(x, w, ir::NdDrop { inner: m }, ind);

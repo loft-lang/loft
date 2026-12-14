@@ -198,7 +198,7 @@ pub fn hold_vectors(x: Cx, w: W, lp: ir::Block, ind: integer) -> opt_hoist::Loop
       }
     }
     // A path an enclosing loop holds keeps that header, unless this one carries a base the
-    // outer one lacks.
+    // outer one lacks: one holder per path (`@FR-R-State`).
     outer = -1;
     for i in rev(0..len(w.headers)) {
       if w.headers[i]!.path == v.path {
@@ -261,7 +261,8 @@ pub fn hold_pushes(x: Cx, w: W, lp: ir::Block, verdict: opt_hoist::LoopHoist, in
     line(w, ind, "{h} = loft_ph_of(cx, {as_ref(w, e)}, {size});");
     w.push_heads += [PushHead { path: p.path, name: h, size: size, based: based }];
   }
-  // `@FR-R-PushRec`: a minted path keeps a push header too, never a based one.
+  // `@FR-R-PushRec`: a minted path — `@FR-R-Mint`'s group — keeps a push header too, never a
+  // based one.
   for p in verdict.mint_pushes {
     if push_head(x, w, p.vector) >= 0 || windowed_path(w, p.path) {
       continue;
@@ -1314,7 +1315,7 @@ fn grid_index(x: Cx, w: W, idx: ir::Node, held: text) -> text {
 }
 
 // `refresh_grown_header`: after a growth statement, each grown header held for a vector it
-// names is derived again — but one the statement handed a `__kh` twin, which kept it current.
+// names is derived again at the growth's own site (`@FR-R-Refresh`) — but one the statement handed a `__kh` twin, which kept it current.
 pub fn refresh_grown(x: Cx, w: W, op: ir::Node, ind: integer) {
   if len(w.grown_headers) == 0 {
     return;
@@ -1357,7 +1358,9 @@ pub fn kept_header_arg(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> text 
 
 // `verdict`: what loop `lp` may hold under the store facts as they stand — the hoistable paths,
 // the rebound apart headers and the growth half's — with nothing written; `ok` false where no
-// verdict is asked (a generator, `LOFT_NO_VECTOR_HOIST`).
+// verdict is asked (a generator, `LOFT_NO_VECTOR_HOIST`).  The C keeps a header only where the
+// verdict says so: only in-place sets run in a held loop (`@FR-R-InPlace`), and a callee is
+// admitted as its own writes are (`@FR-R-Callee`).
 pub fn verdict(x: Cx, w: W, lp: ir::Block, ok: &boolean) -> opt_hoist::LoopHoist {
   // A twin and a region body (`@FR-R-Apart` instance 2) are written with the hoists off.
   ok = enabled() && w.gen_elem == "" && !cgen_transient::lean(w) && !cgen_apart::av_any(w);
