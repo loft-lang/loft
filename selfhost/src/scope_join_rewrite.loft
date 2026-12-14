@@ -428,7 +428,8 @@ fn reassoc_walk(c: Chain, n: ir::Node, f: ir::Function) -> ir::Node {
 }
 
 // port: join_rewrite.rs fn reassociate_coalesce_chains — a `??` chain the author grouped,
-// rewritten right-associated before any analysis reads the function.  Adds its temps to `f`.
+// rewritten right-associated before any analysis reads the function.  Adds its temps to `f`.  A
+// flat chain the parser right-associates already (`@FR-G-Assoc`) and never reaches here.
 pub fn reassociate_coalesce_chains(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   c = Chain { present: scope_fn::def_nr(b, "OpConvBoolFromRef"), not_op: scope_fn::def_nr(b, "OpNot"), vec_null: scope_fn::def_nr(b, "OpVectorIsNull"), counter: 0 };
   if c.present < 0 {

@@ -2372,7 +2372,9 @@ pub fn rewrite_written_out(b: ir::Bundle, code: ir::Node, f: ir::Function, wv: v
   n
 }
 
-// port: join_rewrite.rs fn branch_tail_vars
+// port: join_rewrite.rs fn branch_tail_vars — the variables a join's arms yield.  A `??` chain's
+// block is not read through: the binding views the chain's own temps, and its `__ncc_N` read as a
+// copied source was freed by the binding and the temp both (loft#2550).
 pub fn branch_tail_vars(n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   tail_walk(n, out);
