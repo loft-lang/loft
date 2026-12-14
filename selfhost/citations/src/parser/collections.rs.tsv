@@ -1,4 +1,4 @@
-uncarried	8
+uncarried	4
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_format.loft
 port	selfhost/src/el_ex_if.loft
@@ -50,3 +50,7 @@ registered	@FR-H-Move	the port owes it: the loft-in-loft holdout loft-suite/rule
 registered	loft#1367	the port owes it: the loft-in-loft holdout loft-suite/rules/collections/Col-Group/a-null-element-of-a-linked-group-is-in-no-keyed-view.loft shows it
 registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it
 registered	@FR-I-LoopWord	the port owes it: a missing error recovery (`x#first = e` is refused with a cascade, not one error); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@FR-Col-Store	the port answers as Rust on a `for` over a generator of `(integer, S)` tuples (measured); no single function carries the rule
+registered	@FR-O-Proxy	the port answers as Rust on a `for` over a generator of `(integer, S)` tuples (measured); no single function carries the rule
+registered	tests/docs/24-json.loft	the port owes it: it refuses a formatted vector of tuples first (`a formatted vector with no rows yet: no store type`)
+registered	INCONSISTENCIES.md	the port owes it: it refuses a formatted vector of tuples first (`a formatted vector with no rows yet: no store type`)

@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 registered	@C200	the exit codes of the command line, which the port does not replace; its test runner keeps the same table	selfhost/src/lil_test_run.loft
@@ -116,3 +116,4 @@ registered	tests/01-smoke.loft	The test file `loft new` writes, named in a comme
 registered	tests/draw.loft	An example path in a comment, not a citation.
 registered	tests/t1.loft	An example path in a comment, not a citation.
 registered	tests/unit	An example path in a comment, not a citation.
+registered	@C67	the port owes it: it refuses a library with natives of its own first (`a library found only by a manifest or the registry`; a glob import, `Unknown function`)

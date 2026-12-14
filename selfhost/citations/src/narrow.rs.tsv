@@ -1,4 +1,4 @@
-uncarried	2
+uncarried	1
 port	selfhost/src/report.loft
 registered	@F4	The port's narrow encoding is its own small library, the one its field reads and linked locals share.	lib/loft_ir/src/narrow.loft
 registered	@C83	The port's width of a narrow integer is chosen in its narrow-encoding library.	lib/loft_ir/src/narrow.loft
@@ -15,3 +15,4 @@ registered	@PLN152	the port owes it: the loft-in-loft holdout loft-suite/rules/t
 registered	loft#1630	The port's `ir::IntegerSpec` holds `max` as a 64-bit `integer`, so a range wholly below zero has a bound with no unsigned field to misread it.
 registered	@FR-L-Narrow	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft shows it
 registered	loft#1501	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft shows it
+registered	@FR-L-Narrow-Spare	The port picks a narrow slot's kind, and the codes it spares, in its narrow-encoding library (`slot_of`).	lib/loft_ir/src/narrow.loft

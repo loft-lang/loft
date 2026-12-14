@@ -1688,6 +1688,9 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   if relink >= 0 {
     return;
   }
+  // Nor does a place link that does not repoint, a `&` link to a whole container
+  // (`d = &cv.data`) among them: it names the field slot, which a growth of the container
+  // does not end (`@FR-B-Ref-Alias`'s in-versus-to).
   if is_place_link(w.f, var) && !link_set_repoints(b, w.f, var, rhs) {
     return;
   }

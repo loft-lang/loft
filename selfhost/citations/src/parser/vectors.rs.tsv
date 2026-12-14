@@ -1,4 +1,4 @@
-uncarried	10
+uncarried	4
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
@@ -56,3 +56,9 @@ registered	loft#2163	the port owes it: the loft-in-loft holdout loft-suite/rules
 registered	loft#2678	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Comp/2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft shows it
 registered	loft#1146	the port owes it: a missing error cure (the `1.0f` suffix for a float item in a `vector<single>`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1170	a deferral counter for an operand pass 1 could not type; the port elaborates such an operand again on the second pass, so it needs no twin
+registered	tests/ownership_drop_gate.baseline	The port refuses a copy of a droppable member out of a live container in its post-scope lints (`copy-of-droppable`), so no tuple member copy of one is built.	selfhost/src/post_scope_lints.loft
+registered	@C168	The port makes a function's variables anew on each pass, so the type pass 1 gave an append's still untyped destination never reaches pass 2.	selfhost/src/el_definitions.loft
+registered	loft#923	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
+registered	@C114	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
+registered	loft#2563	the port owes it: a missing error wording (a whole keyed collection appended to another: the port says `No matching operator '+='`); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@FR-L-Narrow-Enc	the port owes it: the element write asking the one encoding home (`narrow.loft`'s `slot_of`) rather than its own width test; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

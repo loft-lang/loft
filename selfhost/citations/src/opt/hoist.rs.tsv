@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_opt/src/opt_hoist.loft
 port	lib/loft_opt/src/opt_inputs.loft
 port	lib/loft_opt/src/opt_push.loft
@@ -19,3 +19,4 @@ registered	@FR-N-Road	The widened leaves of a nullable value-record layout are k
 registered	@FR-R-Invariant	The invariant chains are kept by the C writer's loop (`invariant_chains`).	lib/loft_cgen/src/cgen_loop.loft
 registered	@FR-O-ViewField	the port owes it: the exit-copies clause of the element pairing (asked with its views); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@FR-R-ValueRecord	the port owes it: the put-ref bind of a view declared null (`view_bind`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@FR-R-ValueLocal	the port owes it: a tuple parameter excluded from the record input roots (`tuple_param_vars`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

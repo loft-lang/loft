@@ -69,7 +69,6 @@ registered	@C183	The head-node local is `src/parser/head_cells.rs`, which NONE.t
 registered	@PLN135	The port builds a bare struct literal appended to a keyed local as a record of the collection, in place.	selfhost/src/el_ex_vector.loft
 registered	@FR-B-Ref-StoredRef	The port refuses a whole-value write through a `&` link to a record place by name ("a whole-value write through a `&` link to a record place", `assignment_inner`).
 registered	@FR-C-Only	The port's one implicit coercion is the conversion, `convert_store`.	selfhost/src/el_convert.loft
-registered	@FR-Const-Bind	The port's syntax diagnostics walk records each const binding and refuses a write to it (`emit_const_modify_err`).	selfhost/src/el_diag.loft
 registered	@FR-Const-ConstructExempt	The port's syntax diagnostics walk records a const at its own initialising bind, so that bind is no write (`ConstBind`).	selfhost/src/el_diag.loft
 registered	@FR-Const-ScalarCollapse	The port's syntax diagnostics walk freezes a binding-const scalar as a whole (`ConstBind.scalar`).	selfhost/src/el_diag.loft
 registered	@FR-D-NoRef	A discharge through a slot whose type has no default is the port's `place_through_discharge`.	selfhost/src/el_ex_bind.loft
