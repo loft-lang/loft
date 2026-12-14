@@ -7,6 +7,7 @@
 // `text_from_byte_range(v, lo, hi)`, so neither backend builds the slice.  The slice block's
 // test (`admit`, `split`, `outside_mentions`) is shared with `@FR-R-SliceInto`
 // (`scope_slice_into`).  Run by `check` on the settled body, after `vec_copy`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -52,6 +53,7 @@ pub struct Admit {
 }
 
 // port: slice_text.rs fn rewrite — every admitted `text_from_bytes(<slice block>)` of `d`.
+// Both backends run the rewritten IR (`@FR-R-Phase`).
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
   if (env_variable("LOFT_NO_SLICE_TEXT") ?? "0") != "0" || !binds::is_loft_defined(d) {
     return code;

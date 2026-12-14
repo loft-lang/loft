@@ -7,6 +7,7 @@
 // the boundary at 1, `len(t) >= 1` (`OpLeInt(1, len)`) and `len(t) < 1` (`OpLtInt(len, 1)`).
 // Both spellings of the count are folded: the stdlib call `t_4text_len` and its inlined
 // operator `OpLengthText`.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -31,7 +32,10 @@ fn bytes_for(ops: Ops, d: integer) -> integer {
   if d == ops.text_len { ops.text_size } else if d == ops.length_text { ops.size_text } else { -1 }
 }
 
-// Does comparison `op(a, b)`, with the count on side `count_left`, only tell zero from non-zero?
+// Does comparison `op(a, b)`, with the count on side `count_left`, only tell zero from non-zero? A
+// text has no characters exactly when it has no bytes, the absent text included
+// (`@FR-L-Null-Text`), and neither count is negative, so such a comparison answers the same over
+// either count.
 fn at_boundary(ops: Ops, op: integer, k: integer, count_left: boolean) -> boolean {
   if k == 0 {
     return op == ops.eq || op == ops.ne || op == ops.lt || op == ops.le;

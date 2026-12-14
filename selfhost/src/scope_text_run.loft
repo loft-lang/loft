@@ -5,6 +5,7 @@
 // @PLN91 — `src/text_run.rs` transcribed (`@FR-R-TextRun`): a byte vector built only as a run of
 // another, then read once as text, is never built — the text is read off the run in place.  Runs
 // right after `scope_byte_copy`'s vector clause on the copies just guarded.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -173,6 +174,8 @@ fn rewrite_list(in_ops: vector<ir::Node>, cx: Cx, whole: ir::Node) -> vector<ir:
   ops
 }
 
+// The parts of one guarded run copy `@FR-R-ByteCopy` wrote: `if g { OpSliceVector(t, v, lo, hi, tp)
+// } else { the loop }`.
 fn parse_run(v: ir::Node, cx: Cx) -> Run? {
   match scope_fn::unspan(v) {
     NdIf { cond: g, t: fast, f: slow } => {

@@ -9,6 +9,7 @@
 //
 // with `S'` reading `len(dst)` as `b0` and `len(k)` as `kl`.  `check` runs it on the parser's
 // bodies before the per-function loop, as Rust's `scopes::check` does.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -253,6 +254,8 @@ fn appends_a_local(b: ir::Bundle, append: integer, n: ir::Node) -> boolean {
 }
 
 // port: bound_append.rs fn rewrite_program — every function this load lays out (`d#index >= from`).
+// The append it leaves is `@FR-R-AppendTwin`'s shape on `--native`: the callee's twin builds its
+// result after the destination's elements, so neither the key's buffer nor its copy is needed.
 pub fn rewrite_program(b: ir::Bundle, from: integer) {
   append = scope_fn::def_nr(b, "OpAppendVector");
   for d in b.data.definitions {

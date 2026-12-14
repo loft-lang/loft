@@ -4,9 +4,9 @@
 
 //! `@FR-R-CTable`: a parted function's runs of releases are written as data.
 //!
-//! A function `(R-CSplit)` writes in parts keeps its locals in a frame struct (`loft_fr`), and
+//! A function `@FR-R-CSplit` writes in parts keeps its locals in a frame struct (`loft_fr`), and
 //! each exit of a part releases what the function still owns, one statement per variable
-//! (`(R-CTail)` cannot share them: a part cannot jump into another).  A long function's C is
+//! (`@FR-R-CTail` cannot share them: a part cannot jump into another).  A long function's C is
 //! then mostly releases — the loft-written elaborator's `assignment_inner` held 163 103 of them
 //! in runs of eight or more, from 7 567 distinct statements.
 //!
@@ -16,7 +16,7 @@
 //! value a distinct release spares, the slot a work text is parked in), and a run is the list of
 //! its statements' indices, a run that ends another run reusing that run's tail.  The loop runs
 //! the statements the run held, in their order, so the pass changes where a release is written,
-//! never which releases run — the invariant of `(R-CTail)`.
+//! never which releases run — the invariant of `@FR-R-CTail`.
 //!
 //! A statement joins a run only in one of the four forms the writer emits, each on its own line
 //! and naming frame fields alone; anything else ends the run.  `LOFT_NO_C_RELTABLE=1` turns the

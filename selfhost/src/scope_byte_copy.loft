@@ -9,6 +9,7 @@
 // written }`; the vector clause (`v[off + i] ?? d`) uses `scope_vec_copy::shared_element_type`
 // for `OpSliceVector` and runs `scope_text_run::rewrite` after it.
 // The loop matcher is `compact::match_loop`'s.  Run by `check` on the settled body.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -327,6 +328,8 @@ fn pure_bound(v: ir::Node, o: Ops) -> boolean {
 }
 
 // port: byte_copy.rs fn match_copy
+// The loop body is the one push, or the reservation `@FR-R-PushFill` writes ahead of a counted push
+// and then the push.
 fn match_copy(v: ir::Node, o: Ops) -> Copy? {
   lp = match_loop(v, o);
   if lp == null {

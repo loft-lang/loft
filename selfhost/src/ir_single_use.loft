@@ -7,6 +7,7 @@
 // and everything the next statement evaluates before the read is pure too, moving the value into
 // the read changes no order anyone can see.  The temporary must be assigned once and read once
 // in the whole function, and never captured.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -14,7 +15,8 @@ use own;
 use ir_pass_tree;
 use ir_same_read;
 
-// How often the function reads (`reads`) and assigns (`sets`) each variable.
+// How often the function reads (`reads`) and assigns (`sets`) each variable, in one walk for the
+// whole function (loft#2620).
 struct Uses {
   reads: vector<integer>,
   sets: vector<integer>

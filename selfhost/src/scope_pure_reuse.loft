@@ -6,6 +6,7 @@
 // what it reads, is made once and its value read twice.  Run by `scope_check::check` on the
 // parser's bodies before the loop, as `scopes::check` runs it, together with `shared_call.rs`
 // (`total`, `sharing_of`, `variant`, `hand_in`).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -381,6 +382,8 @@ fn natural_projection(b: ir::Bundle, w: integer, free: vector<boolean>, only: ir
   is_mvr = false;
   match e {
     NdBlock { block } => {
+      // The bound spelling of a projection (`return_source`, loft#2006): its root call bound to a
+      // local first.
       is_rs = block[0].name == "return_source";
       is_mvr = block[0].name == "materialized_view_return";
       rs_ops = block[0].operators;
@@ -1408,6 +1411,8 @@ fn make_variant(b: ir::Bundle, wrapper: integer, sharing: Sharing, r: Rules, var
       return false;
     }
   }
+  // Named after the callee's NAME, not its number, which the program around a library decides
+  // (`@PLN199` G0b-2).
   nm = "{def.name}__given_{b.data.definitions[sharing.f]!.name}";
   var_fn = add_variant_fn(b, wrapper, nm, "shared-call variant");
   given = insert_param(b, var_fn, at, given_tp);

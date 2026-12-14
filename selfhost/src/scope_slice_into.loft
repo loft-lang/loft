@@ -6,6 +6,7 @@
 // and appended to a place — `OpAppendVector(P, <slice block>, tp)` — is the slice's bound
 // statements and one `OpSliceVector(P, src, lo, hi, row)`.  The slice block's test is
 // `scope_slice_text`'s.  Run by `check` on the settled body, after `slice_text`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -21,6 +22,7 @@ struct Ops {
 }
 
 // port: slice_into.rs fn rewrite — every admitted append of a slice value of `d`.
+// Both backends run the rewritten IR (`@FR-R-Phase`).
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
   if (env_variable("LOFT_NO_SLICE_INTO") ?? "0") != "0" || !binds::is_loft_defined(d) {
     return code;

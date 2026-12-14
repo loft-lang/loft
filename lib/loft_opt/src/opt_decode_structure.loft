@@ -20,6 +20,7 @@
 //
 // `LOFT_NO_DECODE_STRUCTURE=1` builds every decoded value; `LOFT_TRACE_DECODE_STRUCTURE=1` names
 // each producer, consumer and root admitted or declined, with the reason.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use loop_shape;

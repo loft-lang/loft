@@ -12,6 +12,7 @@
 // Node identity is carried in the IR (`opt_version`'s markers): a leaf's and its callees' code
 // is marked when its plan holds, and a caller's calls of a leaf are wrapped in a SITE span (a
 // number per caller) before its first body is written, which the prelude and the call key by.
+// Part of the native C generator (`@I68`).
 
 use cgen_transient;
 use ir;
@@ -853,8 +854,8 @@ fn site(x: Cx, w: W, levels: vector<Level>, rebound: vector<boolean>, s: Site, i
   w.v_reads += [inputs.join(";;")];
 }
 
-// `version_unswitch`: the flags of loop `lp` when every call of a loft function in it is a site
-// its prelude decided; empty otherwise.
+// `version_unswitch`, `@FR-R-GuardedChain`'s version clause: the flags of loop `lp` when every call
+// of a loft function in it is a site its prelude decided; empty otherwise.
 pub fn unswitch(x: Cx, w: W, lp: ir::Block) -> vector<text> {
   flags: vector<text> = [];
   all = [true];
