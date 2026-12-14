@@ -139,6 +139,30 @@ for every insert.  Measured on 5,000 integer keys: a fill −37 %
   the type row instead of cloning the row and the key descriptors (three allocations per
   removal, a quarter of its instructions).
 
+**A `for` over a hash walks a scratch, not the buckets** (`(I-Snapshot)`).  At the first step
+the walk builds a scratch of the table's entries — `build_hash_sorted_vec` in key order,
+`build_hash_unsorted_vec` in slot order for `unordered(h)` and `par` — through
+`build_ref_scratch`:
+
+* **Where it lives:** in the hash's own store, or in a fresh store when the source is locked
+  (an exposed or read-only store, which a claim could move).
+* **Its iterate mode:** `on=4`, a scratch that records its source store.  `OpIterate` and
+  `OpStep` share one arm for `on=3` (an `Ordered` reference vector that lives in its
+  elements' own store) and `on=4`: the cursor is set up alike, and only the store an element
+  is yielded in differs — `on=3` yields in the vector's store, `on=4` in the source store
+  the scratch header records.  The loop's epilogue frees a dedicated scratch store
+  (`OpFreeScratch`, a no-op when the scratch shares the hash's store), on a `break` too.
+* **Its layout:** the shape of an `Ordered` vector, so `vector::step_ordered` walks it.  The
+  header record names the entry vector (offset 4), the SOURCE store number (offset 8), and the
+  entry width in `SCRATCH_TAG_FLD`.  A hash entry is a `(record, offset)` slot in the arena,
+  so its entries are pairs at an 8-byte stride and the tag says 8; every other producer
+  (spatial, index) leaves the tag 0 for 4-byte record numbers, and one stepper serves both.
+* **An entry removed mid-walk** is set to 0 in every live scratch over that table
+  (`forget_in_scratches`), and `step_ordered` steps over it.
+* **A holder with no record** — reached through `nullref` — has no store to build in: its
+  scratch is `DbRef::NULL`, which `iterate`, `step` and `free_iteration_scratch` all read as
+  empty (`(I-NullSrc)`).
+
 ### Entries live in a chunked arena, not one record each (@PLN135 arc H)
 
 In an arena table a bucket slot holds a **1-based arena index**, not a record number. Entries sit packed at

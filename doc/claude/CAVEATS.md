@@ -362,24 +362,6 @@ Regression guard for the overall migration:
 `89-sizeof.loft`; `tests/docs/13-file.loft`, `17-libraries.loft`;
 `tests/exit_codes.rs::moros_glb_cli_end_to_end`.
 
-### ~~C60~~ — Hash iteration in key order — DONE 2026-04-13
-
-Shipped on branch `quality`.  `for e in h { ... }` walks the hash in
-ascending key order, yielding `reference<T>` — same shape as
-`sorted`/`index`.  Implementation: the parser substitutes the iterated
-expression with a `hash_sorted(h, tp)` call that builds a u32-stride
-rec-nr scratch in the hash's own store (allocation co-location lets
-the yielded `DbRef{store, rec, pos=8}` resolve directly to live hash
-records).  Iteration routes through the existing `Ordered` (`on=3`)
-bytecode — no new opcodes, no new runtime mode.
-
-Commits: pieces 1 (`e50fffe`), 2 (`8d4d573`), edit A (`2e20ba2`),
-edit E (`63226b8`), piece 3 (`2145a8d`), native (`0b85cd2`), Step 9
-`#remove` diagnostic (`705338e`), docs Step 4 (`363ed12`).  Six
-acceptance tests green in `tests/issues.rs::c60_hash_iter_*`.
-
-The original design is in [CAVEATS-history.md](CAVEATS-history.md).
-
 ### ~~C61.local~~ — Outer-local shadow — DONE
 `x = 5; for x in …` now rejected on pass 1 via the `was_loop_var`
 flag on `Variable` — a slot that exists in `names` but has never
@@ -474,7 +456,6 @@ Last retested: **2026-04-12** against commit `2aaba5a` (main branch).
 | C38    | —         | Updated — @PLAN22 (2026-05-13) adds by-body mutation classification; Reference captures always via DbRef; scalars via heap cell.  Pure read-only scalar captures remain value-copy. |
 | ~~C54~~ | — | **Done** 2026-04-20 — `integer` is i64 end-to-end; `long` is a historical alias.  See CAVEATS.md § C54 long-form for post-migration footguns |
 | ~~C58/P135~~ | — | **Done** — canonical `(0, 0) = screen-top-left`; upload no longer pre-flips rows; convention locked in lib_plans/58-graphics/README.md.  Regression: 2×2 atlas corner check in `tests/scripts/snap_smoke.sh` / `make test-gl-golden` |
-| ~~C60~~ | — | **Done** 2026-04-13 — `for kv in hash` yields a `HashEntry` with `.key` / `.value` in insertion/deletion-aware order via the internal ordered index.  See CAVEATS.md § C60 long-form |
 | ~~C61.local~~ | — | **Done** — pass-1 reject via `was_loop_var`; stdlib docs cleaned up; unblocked by #139 |
 | ~~P54~~ | — | **Done** — first-class `JsonValue` enum + `json_parse` shipped (`default/06_json.loft`); old text-based JSON surface withdrawn.  Residual: Q1 auto-wrap diagnostics (QUALITY-history.md § Open work) |
 | ~~P344~~ | — | **Done** (loft#915) — each `for` loop binds its own variable, so two loops in one function may reuse a name at different element types.  A loop variable landing on a plain local is still rejected.  Regression: `tests/scripts/915-loop-variable-per-loop.loft` |
@@ -492,7 +473,8 @@ Last retested: **2026-04-12** against commit `2aaba5a` (main branch).
 - **C51, C53, C55, C61-nested** → fixed and deleted
 - **P55** (thread-local `http_status`) → design reject, not an open item
 - **P90** (per-call HashMap lookup) → premature optimisation, see PERFORMANCE.md
-- **C60 original design** (the step plan hash key-order iteration shipped from) → CAVEATS-history.md
+- **C60** (hash iteration in key order: the shipped entry and its original design) → CAVEATS-history.md;
+  how a `for` over a hash walks today is DATABASE_INDEXES.md § What a walk over the buckets holds
 
 ---
 

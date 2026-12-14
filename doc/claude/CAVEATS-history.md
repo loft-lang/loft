@@ -4,6 +4,33 @@
 The working doc lists the caveats that hold now; what is here is finished work kept for the
 reasoning it records.
 
+## Moved from CAVEATS.md on 2026-12-14
+
+### C60 (shipped) — Hash iteration in key order, DONE 2026-04-13
+
+Shipped on branch `quality`.  `for e in h { ... }` walks the hash in
+ascending key order, yielding `reference<T>` — same shape as
+`sorted`/`index`.  Implementation: the parser substitutes the iterated
+expression with a `hash_sorted(h, tp)` call that builds a u32-stride
+rec-nr scratch in the hash's own store (allocation co-location lets
+the yielded `DbRef{store, rec, pos=8}` resolve directly to live hash
+records).  Iteration routes through the existing `Ordered` (`on=3`)
+bytecode — no new opcodes, no new runtime mode.
+
+Commits: pieces 1 (`e50fffe`), 2 (`8d4d573`), edit A (`2e20ba2`),
+edit E (`63226b8`), piece 3 (`2145a8d`), native (`0b85cd2`), Step 9
+`#remove` diagnostic (`705338e`), docs Step 4 (`363ed12`).  Six
+acceptance tests green in `tests/issues.rs::c60_hash_iter_*`.
+
+The original design is § C60 (original design) below.
+
+Its decision-table row read:
+
+| ~~C60~~ | — | **Done** 2026-04-13 — `for kv in hash` yields a `HashEntry` with `.key` / `.value` in insertion/deletion-aware order via the internal ordered index.  See CAVEATS.md § C60 long-form |
+
+The entry above was written when it shipped: today a hash walk takes `on=4`, not `on=3`, and its
+scratch holds `(record, offset)` pairs (DATABASE_INDEXES.md § What a walk over the buckets holds).
+
 ## Moved from CAVEATS.md on 2026-09-30
 
 ### C60 (original design) — Hash iteration in key order (designed 2026-04-13)

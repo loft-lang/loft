@@ -18,7 +18,7 @@ LOFT_LOG=full cargo test -- my_test 2>&1
 ## Contents
 
 - [Interactive debugging (`loft debug`)](#interactive-debugging-loft-debug)
-- Moved to their own guides: [`LOFT_LOG` presets and traces](DEBUG_TRACE.md) · [probe matrices](DEBUG_PROBES.md) · [introspection CLI](DEBUG_INTROSPECT.md) · [store faults](DEBUG_STORES.md) · [index and viewer](DEBUG_VIEW.md) · [who may drive a session](DEBUG_CHANNELS.md) · [loft in loft against Rust, layer by layer](DEBUG_LOFT_IN_LOFT.md)
+- Moved to their own guides: [what a paused frame shows](DEBUG_FRAME.md) · [`LOFT_LOG` presets and traces](DEBUG_TRACE.md) · [probe matrices](DEBUG_PROBES.md) · [introspection CLI](DEBUG_INTROSPECT.md) · [store faults](DEBUG_STORES.md) · [index and viewer](DEBUG_VIEW.md) · [who may drive a session](DEBUG_CHANNELS.md) · [loft in loft against Rust, layer by layer](DEBUG_LOFT_IN_LOFT.md)
 - [Debugging a Parse Error or Wrong IR](#debugging-a-parse-error-or-wrong-ir)
 - [Debugging a Runtime Crash or Wrong Result](#debugging-a-runtime-crash-or-wrong-result)
 - [When it fails in CI but passes locally](#when-it-fails-in-ci-but-passes-locally)
@@ -80,28 +80,9 @@ A forward to a different local port (`-L 9000:127.0.0.1:8770`) is refused; when
 8770 is taken locally, start the server on a port that is free on both ends
 (`--port 8771`, `-L 8771:127.0.0.1:8771`).
 
-**A local of a generic type** shows its instance beside a literal naming the template —
-`g: Grid<integer> = Grid{cells:[1,2],w:1}` — because the literal is what an evaluated
-expression is seeded from, and `Grid<integer>{…}` is no expression the parser reads; the
-seed carries the same annotation.  A frame inside a generic function is named by the
-function (`peek`), not by its instance's key.
-
-**What `:vars` shows, and the two markers.** A paused frame lists every local in
-**lexical scope** at that line. A local in scope whose value the frame does not
-hold is still listed, with the reason instead of a value:
-
-| shown | means | what to do |
-|---|---|---|
-| `step = <unset>` | in scope, but its assignment has not run yet on this path | break one line later |
-| `i = <reused by step>` | in scope, but its stack slot now belongs to `step` | break one line earlier |
-
-The second is not a bug: the slot allocator is **scope-blind**, so two locals in
-one scope share a slot whenever their live ranges do not overlap (in
-`for i in 0..4 { step = i * 10; total = total + step; }`, `i` and `step` are the
-same four bytes). Once `step` has been written, `i`'s value no longer exists
-anywhere in the frame — so the debugger names that rather than printing the slot's
-contents under `i`'s name. Reading such a local explains itself, and editing it is
-refused. Compiler temps (`__work_N`, `i#index`) are hidden; `:vars all` shows them.
+**What `:vars` shows** — the `<unset>` and `<reused by …>` markers, and how each kind of
+local is rendered (a generic instance, a float, a null, a keyed collection) — is
+[DEBUG_FRAME.md](DEBUG_FRAME.md).
 
 Remaining rough edges are tracked in [@PLN120](plans/120-debugger-shape/README.md).
 
