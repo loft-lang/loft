@@ -46,6 +46,7 @@ use el_walk_replace;
 use el_ir;
 use own;
 use el_def_package;
+use el_keys;
 
 
 // `Parser::parse_file`'s definition loop, over the file's items in order.
@@ -116,6 +117,11 @@ pub fn elab_file(e: el::El, file: integer) {
   }
   if !e.default {
     el_dispatch::enum_fn(e);
+  }
+  // `check_key_is_text` / `check_key_is_value` (`@FR-Col-Key`), on the keys this pass's types
+  // named, once every declaration of the file is read.
+  if !e.first_pass {
+    el_keys::run_key_checks(e);
   }
 }
 

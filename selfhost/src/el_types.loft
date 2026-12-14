@@ -618,6 +618,25 @@ fn detach_type(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// port: key_bearing_def — the struct a `__nullable<S>` keyed element holds in its
+// `Some` payload, else the element itself.
+pub fn key_bearing_def(e: el::El, c: integer) -> integer {
+  if el::def(e, c).def_type == el::DT_ENUM && starts_with(el::def(e, c).name, "__nullable<") {
+    some = el::variant_of(e, c, "Some");
+    if some >= 0 {
+      for a in el::def(e, some).attributes {
+        if a.name == "payload" {
+          match a.typedef[0] ?? ir::TyVoid {
+            TyReference { n } => return n,
+            _ => {}
+          }
+        }
+      }
+    }
+  }
+  c
+}
+
 // The type node `n` resolved; `attach` false reads it with its dependency list set aside.  A
 // trailing `?` (`nullable`) makes it the nullable former `τ?` (`@FR-N-Opt`).
 #long "inherited"
@@ -721,10 +740,14 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               el::refuse(e, "a descending hash key");
               return null;
             }
+            el::queue_key_check(e, at, sub, k, name, false);
             names += [ir::NameRef { name: k }];
           }
           h = ir::TyHash { n: sub, names: names, dep: [] };
           return if nullable { ir::TyOptional { inner: h } } else { h };
+        }
+        for k in keys {
+          el::queue_key_check(e, at, sub, if starts_with(k, "-") { k[1..] } else { k }, name, false);
         }
         sk: vector<ir::SortKey> = [];
         for k in keys {
@@ -765,6 +788,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         if name == "trie" && len(keys) != 1 {
           el::refuse(e, "a trie over more than one key");
           return null;
+        }
+        for k in keys {
+          el::queue_key_check(e, at, sub, k, name, true);
         }
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };
         return if nullable { ir::TyOptional { inner: c } } else { c };

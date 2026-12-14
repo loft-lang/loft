@@ -126,6 +126,24 @@ pub struct PreloadedUse {
 
 // A plain `use`'s binding in its importer, `"{source}\t{key}"` -> definition: kept from whoever
 // imports that importer in turn (`Data::private_imports`).
+// A key field a keyed collection type names: `content`'s field `field`, for a `kind` collection
+// written at token `at`; `text_key` for a `spatial` / `trie` key (`check_key_is_text`), else a
+// value key (`check_key_is_value`).
+pub struct KeyCheck {
+  pub at: integer,
+  pub content: integer,
+  pub field: text,
+  pub kind: text,
+  pub text_key: boolean
+}
+
+// Queue a key for `el_keys::run_key_checks`; pass 2 only, as the checks are.
+pub fn queue_key_check(el: El, at: integer, content: integer, field: text, kind: text, text_key: boolean) {
+  if !el.first_pass {
+    el.key_checks += [KeyCheck { at: at, content: content, field: field, kind: kind, text_key: text_key }];
+  }
+}
+
 pub struct PrivateImport {
   pub key: text,
   pub nr: integer
@@ -354,6 +372,12 @@ pub struct El {
   // @C140 the NAME-ONLY types: not `pub`, but named by a `pub` signature of their own
   // file (`api_surface::name_only_defs`) — they pass on to an importer, which may name them
   pub name_only: vector<integer>,
+  // loft#788 (`Data::ambiguous`, `Parser::ambiguity_reported`): per `"{into}\t{name}"` the
+  // definitions a second import wanted to bind there too, and the names already refused.
+  pub ambiguous: vector<PrivateImport>,
+  pub ambiguity_reported: vector<text>,
+  // The keys `type_of` met this pass, judged for their type at the pass's end (`el_keys`).
+  pub key_checks: vector<KeyCheck>,
   // The forward references' stubs a declaration adopted this pass (`Data::adopted_stubs`).
   pub adopted: vector<integer>,
   // The stubs a CONSTRUCTION or a bare type-spelled name left (`speculative_type_refs`): never
@@ -505,6 +529,9 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     deferred_imports: [],
     loading: [],
     name_only: [],
+    ambiguous: [],
+    ambiguity_reported: [],
+    key_checks: [],
     adopted: [],
     speculative: [],
     loft_ops: [],
