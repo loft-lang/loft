@@ -8,6 +8,7 @@
 // every other free is made distinct from the root.  The presence-tested spelling (`if
 // OpRefIsNull(x) null else <copy>` bound to the returned temp) is admitted the same way.  Run
 // by `check` on the settled body after `literal_append`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -164,6 +165,8 @@ fn walk(cx: Cx, node: ir::Node) -> ir::Node {
 struct Tested { at: integer, exit: ir::Block }
 
 // port: return_field.rs fn tested_exit
+// The exit in its presence-tested spelling: a return copy of a source that may be absent
+// (`@FR-N-Store`: a field of an owned record a null has reached).
 fn tested_exit(cx: Cx, ops: vector<ir::Node>) -> Tested? {
   n = len(ops);
   if n == 0 {
@@ -287,6 +290,8 @@ fn source_root(cx: Cx, src: ir::Node) -> integer {
 }
 
 // port: return_field.rs fn owned_local
+// A nullable root (`S?`) declines with every other type: the marker is read, not fallen through
+// (`@FR-N-Shape`).
 fn owned_local(cx: Cx, root: integer) -> boolean {
   if scope_fn::is_argument(cx.f, root) || root == cx.rb || scope_fn::is_skip_free(cx.f, root) {
     return false;
@@ -310,7 +315,8 @@ fn free_subject(cx: Cx, op: ir::Node) -> integer {
   }
 }
 
-// port: return_field.rs fn before_copy — a bind, or the guarded mint of a caller-handed buffer.
+// port: return_field.rs fn before_copy — a bind, or the guarded mint of a caller-handed buffer
+// (`@FR-O-LazyBuffer`).
 fn before_copy(cx: Cx, op: ir::Node) -> boolean {
   match scope_fn::unspan(op) {
     NdSet => true,

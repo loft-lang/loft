@@ -170,7 +170,7 @@ pub(crate) fn admit_frame_at(
 }
 
 /// An op that takes the variable `v` as its destination — not a field or element written
-/// through it (`OpSetInt(p, …)` is a mutation through the pointer, `(F-ParamGrow)`).
+/// through it (`OpSetInt(p, …)` is a mutation through the pointer, `@FR-F-ParamGrow`).
 fn op_writes_variable(code: &Value, v: u16, data: &Data) -> bool {
     code.any_node(&mut |n| match n {
         Value::Call(op, items) if !items.is_empty() => {

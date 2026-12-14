@@ -247,6 +247,7 @@ fn render_facts(ts: vector<ir::DbType>, nodes: vector<integer>, name_ids: vector
           tn = if scope_fn::has(name_ids, f.target) { tp_name(ts, f.target) } else { "" };
           lines += ["{nm}.{f.name}\ttarget={tn}"];
         }
+        // The other fields whose keyed collection shares this one's records (`@FR-Col-Group`).
         if len(f.other_indexes) > 0 {
           g: vector<text> = [for oi in f.other_indexes { "{oi}" }];
           lines += ["{nm}.{f.name}\tgroup={g.join(",")}"];

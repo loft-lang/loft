@@ -7,6 +7,7 @@
 // with a constant separator, every other mention of which is a read the table answers — its
 // length, an element read, or the alias a `for p in V` walk binds.  A declined bind keeps the
 // vector.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use own;

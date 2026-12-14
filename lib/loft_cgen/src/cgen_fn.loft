@@ -1816,8 +1816,9 @@ fn answers(b: ir::Bundle, v: ir::Node, param: integer, through: boolean) -> bool
   }
 }
 
-// `answers_work`: the place among `d`'s parameters of the one `&text` work buffer every exit
-// of it answers; -1 for any other function.
+// `answers_work`: the place among `d`'s parameters of the one `&text` work buffer every exit of it
+// answers; -1 for any other function.  `through` also where an exit is a block whose last value
+// names the buffer (a format or a concatenation written into it, `@FR-R-BufferReturn`).
 fn answers_work(b: ir::Bundle, d: integer, through: boolean) -> integer {
   if d < 0 || d >= len(b.data.definitions) {
     return -1;

@@ -8,6 +8,7 @@
 // `acc = vector_sum_int(v, acc)`.  Admitted only when the loop body is that one statement and the
 // loop's own variables are named nowhere else in the function.  An IR pass (`rewrite_program`),
 // after `ir_stream` and before `ir_forward_walk`.
+// Part of the native function registry (`@I73`).
 
 use ir;
 use scope_fn;
@@ -415,8 +416,10 @@ fn replace_loops(n: ir::Node, whole: ir::Node, o: Ops) -> ir::Node {
   }
 }
 
-// port: loop_kernel_rewrite.rs fn rewrite_program — every function's reduction loops replaced
-// by their kernel calls, each function it changes laid out again; answers how many functions.
+// port: loop_kernel_rewrite.rs fn rewrite_program — every function's reduction loops replaced by
+// their kernel calls, each function it changes laid out again; answers how many functions.  It runs
+// after `@FR-R-Stream`, whose walker clause needs the walk still a loop, and before
+// `@FR-R-ForwardWalk` reshapes walks.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_LOOP_KERNELS") ?? "0") != "0" {
     return 0;

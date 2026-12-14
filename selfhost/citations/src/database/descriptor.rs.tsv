@@ -1,3 +1,4 @@
-uncarried	4
+uncarried	0
 port	lib/loft_cgen/src/cgen_deliver.loft
 port	selfhost/src/sidecars.loft
+registered	@PLN129	Names a Rust caller of the data-field filter, the lazy stores' query derivation; in the port the filter serves the browser delivery only (cgen_deliver.loft is_data).

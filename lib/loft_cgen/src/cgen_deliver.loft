@@ -203,8 +203,8 @@ fn base_wire(kt: integer) -> text {
 }
 
 // `LayoutDesc::to_json` of type `tp`'s closure, without its closing brace (the run appends the
-// `flat` map): the nodes, the names — a stored reference's target too, outside the closure —
-// and the sizes, each by type number.
+// `flat` map): the nodes, the names — a stored reference's target too, outside the closure
+// (`@FR-L-Ref`: any store) — and the sizes, each by type number.
 fn descriptor_json(b: ir::Bundle, inside: vector<boolean>) -> text {
   named: vector<boolean> = [for i in inside { i }];
   for t in inside {
