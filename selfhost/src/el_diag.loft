@@ -207,6 +207,9 @@ fn find_const_bind(consts: vector<ConstBind>, nm: text) -> integer {
   -1
 }
 
+// A write to a `const` binding refused by its kind.  A "param" is a parameter the signature
+// declares, read from the syntax, so a local promoted into the return buffer's slot is never
+// reported as a const parameter (loft#1252).
 fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind) {
   if cb.kind == "param" {
     el::diag_error(e, at, "Cannot modify const parameter '{cb.name}'");

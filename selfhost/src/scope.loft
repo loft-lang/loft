@@ -401,6 +401,9 @@ fn collect_link_edges(n: ir::Node, f: ir::Function, ops: Ops, links: &vector<int
   }
 }
 
+// A `&` link's place lives as long as the link.  A heap link names its place in its deps
+// (`@FR-O-Borrow`), a scalar link carries none (`@FR-O-Borrow-Scalar`), so the edges are read
+// from the code and each target's interval is stretched over its links'.
 fn extend_links_to_their_targets(code: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
   nv = len(f.variables);
   if nv == 0 {
