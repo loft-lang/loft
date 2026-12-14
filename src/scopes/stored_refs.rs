@@ -847,6 +847,31 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    /// `v = rhs`: the value of `v` begins here, and a record copied in brings its references.
+    fn set(&mut self, v: u16, rhs: &Value, line: u32) {
+        self.node(rhs, line);
+        self.assigned(v);
+        if matches!(self.function.tp(v).base(), Type::Reference(_, _)) {
+            let wrote = if self.is_null(rhs) {
+                Wrote::Null
+            } else {
+                Wrote::Other
+            };
+            self.log_write(v, 0, u16::MAX, vec![wrote], true);
+        }
+        // `h = t` between two records copies `t` into `h`, references and all.
+        if let Value::Var(w) = rhs.unspan()
+            && matches!(self.function.tp(v), Type::Reference(_, d) if d.is_empty())
+            && matches!(self.function.tp(*w), Type::Reference(_, _))
+        {
+            self.copy(rhs, &Value::Var(v), line);
+        }
+        // `k = id(h)` with a callee answering its argument: `k` carries what `h` does.
+        if !self.answered_args(rhs).is_empty() {
+            self.copy(rhs, &Value::Var(v), line);
+        }
+    }
+
     fn node(&mut self, code: &Value, line: u32) {
         match code.unspan() {
             Value::Block(b) | Value::Loop(b) => {
@@ -890,29 +915,7 @@ impl Walk<'_> {
                     self.pos.pop();
                 }
             }
-            Value::Set(v, rhs) => {
-                self.node(rhs, line);
-                self.assigned(*v);
-                if matches!(self.function.tp(*v).base(), Type::Reference(_, _)) {
-                    let wrote = if self.is_null(rhs) {
-                        Wrote::Null
-                    } else {
-                        Wrote::Other
-                    };
-                    self.log_write(*v, 0, u16::MAX, vec![wrote], true);
-                }
-                // `h = t` between two records copies `t` into `h`, references and all.
-                if let Value::Var(w) = rhs.unspan()
-                    && matches!(self.function.tp(*v), Type::Reference(_, d) if d.is_empty())
-                    && matches!(self.function.tp(*w), Type::Reference(_, _))
-                {
-                    self.copy(rhs, &Value::Var(*v), line);
-                }
-                // `k = id(h)` with a callee answering its argument: `k` carries what `h` does.
-                if !self.answered_args(rhs).is_empty() {
-                    self.copy(rhs, &Value::Var(*v), line);
-                }
-            }
+            Value::Set(v, rhs) => self.set(*v, rhs, line),
             Value::Call(d, args) => {
                 for a in args {
                     self.node(a, line);

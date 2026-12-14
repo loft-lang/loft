@@ -2130,7 +2130,7 @@ fn analyse_all(
                 if profile && std::env::var_os("LOFT_STORE_PROFILE_EACH").is_some() {
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
-                let (answer, imprecise, lines, shape, carried) = {
+                let (answer, imprecise, lines, shape, run_carries) = {
                     let run = run_fn(data, ops, sum, holds, carries, d);
                     let mut shape = shape_out(&run);
                     let mut lines: Vec<String> = Vec::new();
@@ -2186,7 +2186,7 @@ fn analyse_all(
                 changed |= settle(sum, holds, d, answer, imprecise);
                 // A callee's carries only grow: the pairs any run found.
                 let entry = carries.entry(d).or_default();
-                for c in carried {
+                for c in run_carries {
                     changed |= entry.insert(c);
                 }
                 found.insert(d, (lines, imprecise, shape));
