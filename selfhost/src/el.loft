@@ -1160,6 +1160,31 @@ pub fn bind_import(el: El, name: text, into: integer, d: integer, public: boolea
   }
 }
 
+// port: note_ambiguity — loft#788: remember that a second import wanted to bind `name`
+// in `into` too.  Only a collision between two IMPORTS counts: a name the importing source
+// defines itself is the local-wins shadowing, and binding the same definition twice is no
+// question at all.
+fn note_ambiguity(el: El, name: text, into: integer, d: integer) {
+  sitting = el.names[key(into, name)];
+  if sitting == null || sitting!.nr == d || def(el, sitting!.nr).source == into {
+    return;
+  }
+  k = key(into, name);
+  for a in el.ambiguous {
+    if a.key == k && a.nr == d {
+      return;
+    }
+  }
+  el.ambiguous += [PrivateImport { key: k, nr: d }];
+}
+
+// port: ambiguous_with — the definitions a bare `name` could ALSO have meant in the
+// current source (the winner is not among them).
+pub fn ambiguous_with(el: El, name: text) -> vector<integer> {
+  k = key(el.source, name);
+  [for a in el.ambiguous if a.key == k { a.nr }]
+}
+
 // `Data::importable_names`: everything `lib` passes on, plus `#package` items shared with `into`.
 pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> {
   r = exported_names(el, lib);
@@ -1180,6 +1205,7 @@ pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> 
 // `Data::import_all`: everything `lib` makes importable to `into`, bound in `into`.
 pub fn import_all(el: El, lib: integer, into: integer, public: boolean, over_stub: boolean = false) {
   for n in importable_names(el, lib, into) {
+    note_ambiguity(el, n.key, into, n.nr);
     bind_import(el, n.key, into, n.nr, public, over_stub: over_stub);
   }
 }
@@ -1237,12 +1263,15 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
     return false;
   }
   for m in methods {
+    note_ambiguity(el, m.key, into, m.nr);
     bind_import(el, m.key, into, m.nr, public, over_stub: over_stub);
   }
   if found_plain >= 0 {
+    note_ambiguity(el, bind, into, found_plain);
     bind_import(el, bind, into, found_plain, public, over_stub: over_stub);
   }
   if found_fn >= 0 {
+    note_ambiguity(el, "n_{bind}", into, found_fn);
     bind_import(el, "n_{bind}", into, found_fn, public, over_stub: over_stub);
   }
   true

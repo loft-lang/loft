@@ -704,12 +704,98 @@ pub fn reads_only_value(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// port: refuse_ambiguous_import — loft#788: a bare name two imports both bind is
+// refused, naming both packages and what to write instead; the binding stays first-wins, so this
+// refusal is all that stands between a program and a line whose meaning depends on the order
+// of its `use` block.  Reported at the USE of the name (two packages may share a name the
+// program never writes bare), once per name, in whichever pass reaches it first.  An unresolved
+// forward-reference stub is no declaration (loft#826): fewer than two real ones is no collision.
+pub fn refuse_ambiguous_import(e: el::El, at: integer, name: text, winner: integer) {
+  if winner < 0 || e.ambiguity_reported.contains(name) {
+    return;
+  }
+  rivals = el::ambiguous_with(e, name);
+  if len(rivals) == 0 {
+    return;
+  }
+  real: vector<integer> = [];
+  for d in [winner] + rivals {
+    if el::def(e, d).def_type != el::DT_UNKNOWN && (len(real) == 0 || real[-1]! != d) {
+      real += [d];
+    }
+  }
+  if len([for d in real if d != real[0]! { d }]) == 0 {
+    return;
+  }
+  e.ambiguity_reported += [name];
+  spellings: vector<text> = [];
+  for d in real {
+    q = el_schema::qualified_type_name(e, d).replace("::n_", "::");
+    if !spellings.contains(q) {
+      spellings += [q];
+    }
+  }
+  spellings.sort();
+  bare = if starts_with(name, "n_") { name[2..] } else { name };
+  scoped = [for s in spellings if len(s.split(':')) > 3 { s }];
+  if len(scoped) == 0 {
+    el::diag_error(e, at, "`{bare}` is declared by more than one package here — write {join(spellings, " or ")} to say which");
+    return;
+  }
+  parts = scoped[0]!.split(':');
+  module = if len(parts) > 2 { parts[2]! } else { "that module" };
+  el::diag_error(e, at, "`{bare}` is declared by more than one module here — {join(spellings, " and ")}. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::{module} as m;` then `m::{bare}`), or import the other one by name so only one `{bare}` is in scope");
+}
+
+// port: enums_with_variant — every enum with a variant named `name`, in definition order.
+fn enums_with_variant(e: el::El, name: text) -> vector<integer> {
+  [for d in e.b.data.definitions if d.def_type == el::DT_ENUM && el::variant_of(e, d#index, name) >= 0 { d#index }]
+}
+
+// port: sole_visible_variant_enum (@C157) — the one enum among `owners` this file's own
+// lookup reaches (its definitions, its imports, the stdlib), or -1 when none or several do, or one
+// is a generic enum's instance.
+fn sole_visible_variant_enum(e: el::El, owners: vector<integer>) -> integer {
+  found = -1;
+  for o in owners {
+    nm = el::def(e, o).name;
+    if nm.find("<") != null {
+      return -1;
+    }
+    if el::def_nr(e, nm) != o {
+      continue;
+    }
+    if found >= 0 {
+      return -1;
+    }
+    found = o;
+  }
+  found
+}
+
+// The context picks the enum of a bare variant: the expected plain enum (`enum_hint`) or the
+// expected type's enum declares a variant of that name.
+fn variant_in_context(e: el::El, vars: el_vars::Vars, name: text) -> boolean {
+  if vars.enum_hint >= 0 && el::variant_of(e, vars.enum_hint, name) >= 0 {
+    return true;
+  }
+  match el_types::base(el_types::peel_link(vars.expect)) {
+    TyEnum { n } => n >= 0 && el::variant_of(e, n, name) >= 0,
+    TyReference { n } => n >= 0 && el::def(e, n).def_type == el::DT_ENUM && el::variant_of(e, n, name) >= 0,
+    _ => false
+  }
+}
+
 // A name that is no local, as a value (`parse_var`'s global arms): an enum's value, a constant,
 // a function; of library `source` for a qualified `lib::name`, else (-1) as a bare name resolves.
 #long "inherited"
 pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) -> Ex {
   // A plain enum's value: its ordinal under the enum's store type (the attribute's value).
   d = el_ex_member::look(e, source, name);
+  // loft#788 — THE bare-name chokepoint: no qualifier is the only spelling an ambiguity bites.
+  if source < 0 {
+    refuse_ambiguous_import(e, -1, name, d);
+  }
   // (An expected enum declaring the name takes it first: `enum_hint` — also where the reading
   // source declares no such name, a used library's enum's variant, `level == Fatal`.  Variants
   // are scoped to their enum, @PLN22 Phase 1.)
@@ -732,6 +818,23 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
       }
     } else if el_types::is_unknown(vars.expect) || (vars.expect is TyVoid) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+  }
+  // @C157 (`@FR-C-Var`, the no-context arm): a bare variant two visible enums own,
+  // with nothing in its context to pick one, is refused, naming both — never silently the
+  // first-declared enum's value.  The first pass leaves it untyped, so an `if` / `match` can
+  // take its type from the other arms and the second pass resolves the name against it.
+  if source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && !variant_in_context(e, vars, name) {
+    owners = enums_with_variant(e, name);
+    if len(owners) > 1 && sole_visible_variant_enum(e, owners) < 0 {
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      first = owners[0]!;
+      enum_name = el::def(e, first).name;
+      declared = enum_name.split('<')[0] ?? enum_name;
+      el::diag_error(e, -1, "ambiguous variant '{name}' (a variant of {join([for o in owners { el::def(e, o).name }], ", ")}) — qualify it, e.g. '{declared}.{name}'");
+      d = el::variant_of(e, first, name);
     }
   }
   if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 {

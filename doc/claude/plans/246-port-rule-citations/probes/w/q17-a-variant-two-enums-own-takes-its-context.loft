@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-C-Var with @C157 — the running half of q17-a-variant-two-enums-own-is-refused-bare: a
+// context that names one of the two owning enums picks its variant: a typed local.  (A
+// parameter of the enum picks it too on Rust; the port refuses that argument as the wrong
+// enum, a gap of its own, so it is not part of this cell.)
+enum Hue { Red, Green }
+enum Light { Amber, Red }
+
+#test
+fn test_the_context_picks() {
+  x: Light = Red;
+  y: Hue = Red;
+  assert(x == Light.Red && y == Hue.Red, "picked");
+  assert("{x} {y}" == "Red Red", "shown");
+}
