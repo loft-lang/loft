@@ -72,6 +72,12 @@ OLD_PISSUE = re.compile(r"(?<![@\w-])P(\d{2,4})\b")
 # reads it: a bare `P<n>` with no row points at nothing and is left, never prefixed.
 PROBLEM_ROW = re.compile(r"^\| (?:~~)?(\d+)(?:~~)? \|", re.M)
 RS_NAME = re.compile(r"[A-Za-z_0-9/]+\.rs\b")
+
+
+def names_rs(comment):
+    """Does a port comment name a Rust source file?  A path under `tests/` names the guard a
+    comment cites, not where the code came from, so it is not counted (plan 246 P4)."""
+    return any(not m.startswith("tests/") for m in RS_NAME.findall(comment))
 # Each kind of citation, and how one is read and keyed.  A `LOFT_*` switch name is no
 # citation (plan 246 § What counts, and what goes) and is not read.
 RULE = re.compile(r"@FR-([A-Z][A-Za-z0-9-]{1,40})(?![-A-Za-z0-9])")
@@ -179,7 +185,7 @@ def owed_lines(regs):
 
 def rs_name_lines(text):
     """How many of a port file's lines name a `.rs` file in their comment (plan 246 P4)."""
-    return sum(1 for line in text.split("\n") if RS_NAME.search(comments(line)))
+    return sum(1 for line in text.split("\n") if names_rs(comments(line)))
 
 
 def rs_names_removed_early(tree, result, ref):
@@ -525,7 +531,7 @@ def main():
     elif cmd == "rsnames":
         for p, text in sorted(tree.port.items()):
             for n, line in enumerate(text.split("\n"), 1):
-                if RS_NAME.search(comments(line)):
+                if names_rs(comments(line)):
                     print(f"{p}:{n}: {line.strip()}")
     elif cmd == "pin":
         result, _ = measure(tree, rules)
