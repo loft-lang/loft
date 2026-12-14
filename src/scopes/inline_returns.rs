@@ -1026,7 +1026,7 @@ impl Scopes<'_> {
                                     crate::use_analysis::Own::Join { .. }
                                 ))))
             };
-            if lift_owned_return && def.code != Value::Null {
+            if lift_owned_return && data.loft_defined(*fn_nr) {
                 // The same `returns_borrowed_view()` question its struct-enum sibling below
                 // asks, and for the same reason: an EMPTY return dep (or one naming only a
                 // hidden work-ref) is a store the callee minted and the caller adopts, while
