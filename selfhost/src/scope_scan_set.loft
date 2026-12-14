@@ -57,6 +57,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     }
   }
   v = scope_scan::mapped(s, ov);
+  // `v`'s own FIRST bind, though a dependent's bind registered it already (`dep_reserved`).
+  reserved_first = scope_fn::has(s.dep_reserved, v);
+  if reserved_first {
+    s.dep_reserved = [for x in s.dep_reserved if x != v { x }];
+  }
   if v != ov {
     if scope_scan::get(s.split_from, v) < 0 {
       scope_scan::put(s.split_from, v, ov);
@@ -121,7 +126,13 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // a droppable (`formal/heap.md` (`@FR-H-Move`)), unless an arm's source outlives the loop the bind
   // runs in (`arm_source_outlives_loop`): that places one name on every iteration, which
   // `@FR-H-Spent` refuses, and the lift's keep-with-the-source releases once until it does.
-  writes_out = (scope_scan::in_scope(s, v)
+  // A binding a dependent's bind registered ahead of its own (`dep_reserved`: a `??` on `t.next`
+  // reserves `t` from its temp's head null-init) is at its FIRST bind, not a reassignment: written
+  // out, each projection arm bound a view where `@FR-B-Copy` owes a copy.
+  // `LOFT_NO_RESERVED_FIRST_LIFT=1` writes it out again.
+  rebind = scope_scan::in_scope(s, v)
+      && !(reserved_first && env_variable("LOFT_NO_RESERVED_FIRST_LIFT") == null);
+  writes_out = (rebind
       || (scope_fn::has(s.multi_assigned, ov) && every_arm_tail_is_var(value))
       || (opt_vr_leaves::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f)))
     && scope_args::is_value_branch(value)
@@ -466,6 +477,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     // loft#1135 — a loop variable reserves its own slot, in its own scope.
     if !scope_scan::in_scope(s, d) && !scope_fn::was_loop_var(f, d) {
       depend += [d];
+      s.dep_reserved += [d];
       scope_scan::put_scope(s, d);
       s.var_order += [d];
       pending += scope_fn::deps(f, d);

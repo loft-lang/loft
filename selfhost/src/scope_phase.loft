@@ -74,6 +74,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     skipped_viewers: [],
     value_hoists: [],
     multi_assigned: multi_assigned_in(orig_code),
+    dep_reserved: [],
     whole_value_hoists: whole_value_hoists_in(b, orig_code, orig_vars),
     first_set: scope_fn::NONE,
     null_led: null_led_in(b, orig_code),

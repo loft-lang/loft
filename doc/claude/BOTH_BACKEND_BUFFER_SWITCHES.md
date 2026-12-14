@@ -104,6 +104,12 @@ rescan's per-arm rewrite again: the rescan reads the written-out arms as the aut
 statement finds the arm's released store — null on the interpreter, a crash natively
 (`binding/B-Scope/2687-…`).
 
+**`LOFT_NO_RESERVED_FIRST_LIFT=1`** (`@FR-B-Copy`, scope pass, BOTH backends) reads a record
+local's first bind from a value branch as a reassignment again when a dependent's bind reserved
+its slot first (a `??` on one of its fields, `t = if c { h.node } else { h.alt }; …; t.next ??
+d`): the bind is written out per arm, each projection arm binds a view, and a write into the
+chosen place after the bind is read back through `t` (`binding/B-Copy/2910-…`).
+
 **`LOFT_NO_HANDLE_RETAIN=1`** (`(G-Hold)`, default-ON, scope pass, BOTH backends) takes no
 hold for a generator handle a second holder takes while its source keeps one
 (`scopes::handles::retain_shared_handles`, `OpCoroutineRetain`): the second holder's free

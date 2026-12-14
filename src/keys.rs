@@ -3475,6 +3475,16 @@ pub fn split_join_statement_scope() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE"))
 }
 
+/// `LOFT_NO_RESERVED_FIRST_LIFT=1` — a record local's first bind from a value branch, made after
+/// a dependent's bind reserved its slot (a `??` on one of its fields), is written out per arm as
+/// a reassignment again: each projection arm then binds a VIEW the program writes through, where
+/// `@FR-B-Copy` gives the binding a copy.
+#[must_use]
+pub fn reserved_first_lift() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_RESERVED_FIRST_LIFT"))
+}
+
 /// `LOFT_NO_DELIVERED_EVERY_RETURN=1` — a callee whose TAIL hands its parameter back counts as
 /// delivering the construction it was handed even where an earlier `return` answers a record of
 /// its own, as before loft#2674.
