@@ -2258,6 +2258,14 @@ pub fn literal_host_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST"))
 }
 
+/// `LOFT_NO_LITERAL_HOST_BINDS=1` — `@FR-H-DropOnce`: the host clause admits a vector local
+/// bound after the literal's mint or off the function's own list, so the record is claimed in
+/// a store its owner's free does not release, and that store is freed twice.
+pub fn literal_host_binds_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST_BINDS"))
+}
+
 /// `LOFT_NO_ZERO_COUNT=1` (closed program, BOTH backends): `len(t) > 0` and the other
 /// comparisons of a text's character count against the zero boundary keep counting
 /// characters, instead of reading the byte count — `@FR-R-ZeroCount`'s A/B, and the first

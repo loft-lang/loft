@@ -2,3 +2,4 @@ uncarried	213
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/ir.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
+registered	@FR-H-DropOnce	the port reads LOFT_NO_LITERAL_HOST_BINDS and LOFT_NO_MOVE_ONE_BUILD where the rule is enforced, not in a switch table	selfhost/src/scope_literal_host.loft
