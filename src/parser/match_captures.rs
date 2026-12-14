@@ -379,9 +379,9 @@ impl Parser {
     /// (`Ship { carrier }` / bare `Ship`)?
     ///
     /// Peeks without consuming, so a plain binding name still falls through to the
-    /// binding branch.  Asked in the TAIL as well as the head: `(P-Rest)` counts the fixed
-    /// patterns after the rest and `(P-Point)` makes a variant one of them, so the tail
-    /// takes the forms the head does — it just reads at a negative index (loft#1419).
+    /// binding branch.  Asked in the TAIL as well as the head: `@FR-P-Rest` counts the fixed
+    /// patterns after the rest and `@FR-P-Point` makes a variant one of them, so the tail
+    /// takes the forms the head does — it just reads at a negative index.
     pub(super) fn peek_is_variant_subpattern(&mut self, elm_tp: &Type) -> bool {
         // @FR-P-Point — a plain struct `S { f… }` is a point pattern too: the element's own
         // struct name opens it, and `parse_field_sub_pattern` parses it as a field's would —
@@ -414,10 +414,10 @@ impl Parser {
     /// A tail element is read from the END (`-(tail_len - j)`), so its position is not known
     /// until the whole tail has been seen — which is why only a BARE NAME was ever accepted
     /// there.  A bare name defers trivially, because the bind loop runs after `]`; a variant
-    /// sub-pattern or a literal emits its test AS it parses and needs the index in hand
-    /// (loft#1419).  Counting first gives every branch the index it needs, so the tail admits
-    /// the element forms the head does — which is what `(P-Rest)` says, `t` being the count of
-    /// fixed patterns after the rest, with `(P-Point)` making a variant one of them.
+    /// sub-pattern or a literal emits its test AS it parses and needs the index in hand.
+    /// Counting first gives every branch the index it needs, so the tail admits the element
+    /// forms the head does — which is what `@FR-P-Rest` says, `t` being the count of fixed
+    /// patterns after the rest, with `@FR-P-Point` making a variant one of them.
     ///
     /// ONE look-ahead over the region, reverted before the real parse.  Deliberately not a
     /// second peek over ground `peek_group_kind` has already covered: that is what corrupts
@@ -682,7 +682,7 @@ impl Parser {
         }
         let append = v_block(append_ops, Type::Void, "stream append");
         // `@FR-P-IterBound` — the pull is BOUNDED by `max_lookahead`, and exceeding it is a
-        // defined runtime error, never a hang (loft#1678).  The subject is materialised before
+        // defined runtime error, never a hang.  The subject is materialised before
         // the patterns run (`35p-iterator-match.loft`), so an endless source had no ceiling and
         // filled memory on both backends — 2 GB in 18 s on `--native`.  The count is of
         // elements APPENDED, and the stop is `panic`, the language's defined error: it names

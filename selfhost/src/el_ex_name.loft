@@ -4,6 +4,7 @@
 // A name or a type as a value: `sizeof` and the sizes it reads, `type_name_of`, an `is` test
 // and its capture, a global or a local named (`global_name`, `name_expression`), a unit
 // variant.  `sizeof` / `type_name` / `typedef` read a type as the compiler does: feature @F45.
+// The `is` test is a part of pattern matching, feature @F29.
 // A part of `el_ex_assign`.
 use el_ex_base::*;
 use ir;
@@ -369,7 +370,9 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
   ex(read!, ft)
 }
 
-// `Parser::parse_is_variant`: `x is [not] V1 [{ f }] | V2 [{ f }] …`.
+// `Parser::parse_is_variant`: `x is [not] V1 [{ f }] | V2 [{ f }] …`, the variant test of
+// `@FR-E-Is`; its captures are bound forward, and a negated test whose failing side cannot
+// continue binds them for the rest of the block (`@FR-N-Guard`).
 #long "inherited"
 pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps: vector<text>, has_caps: boolean, negated: boolean = false, arms: vector<integer> = []) -> Ex {
   if ie == null {

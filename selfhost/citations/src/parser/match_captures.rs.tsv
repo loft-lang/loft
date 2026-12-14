@@ -1,2 +1,8 @@
-uncarried	29
+uncarried	18
 port	selfhost/src/el_ex_name.loft
+registered	@FR-M-Unit	the port names a pattern's enum in the elaborator's match file (`struct_enum_of`)	selfhost/src/el_ex_match.loft
+registered	@FR-M-Variant	the port names a pattern's enum in the elaborator's match file (`struct_enum_of`)	selfhost/src/el_ex_match.loft
+registered	@FR-P-IterBound	the port bounds the iterator pull in the elaborator's match file (`stream_match`)	selfhost/src/el_ex_match.loft
+registered	@FR-P-Rest	the port elaborates a slice pattern and its rest in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
+registered	@FR-P-Point	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
+registered	@PLN35	the port elaborates the PEG matching of slice and cursor patterns in the elaborator's match file, which cites the plan	selfhost/src/el_ex_match.loft
