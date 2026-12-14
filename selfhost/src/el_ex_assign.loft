@@ -1456,7 +1456,9 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   if op == "=" {
     refuse_binder_assign(e, vars, at, target);
   }
-  // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.)
+  // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.  Only locals are
+  // looked up, so a name at a binding position mints a local whatever function carries that
+  // name — `@C112`.)
   fb_known = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
   if !e.first_pass && !first_bind && fb_known >= 0 {
@@ -3055,7 +3057,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // loft#1840 — `@FR-B-Copy`: a whole-value bind of a text or a collection read out of a place
   // (`is_copied_place`) leaves the local holding a COPY — a `+=` into it that nothing reads is a
   // lost write (`mark_copy_bound`, at the text bind, `lower_vec_copy_bind` and the keyed
-  // replace alike).
+  // replace alike).  That a whole-value heap bind copies at all is `@C86`.
   amp_bind = match e.p.nodes[rhs!] { SUnary { op: ro } => ro == "&", _ => false } || x.tp is TyRefVar;
   // (`mv_field_origin`, loft#1664: a `&` link to a collection field of a local has that field as
   // its origin.)

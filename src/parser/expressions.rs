@@ -8843,7 +8843,7 @@ use a separate collection or add after the loop"
             //   * a text, a plain enum or a POINTER field holds the null;
             //   * a keyed collection's element: absence under a key is a state the collection
             //     has, so a null value removes the key, as `c[k] = null` does (`(Col-Assign)`,
-            //     `(Col-Remove)`, loft#2470);
+            //     `(Col-Remove)`);
             //   * @C163 — a DENSE record or struct-enum slot has no null to hold, so the null is
             //     the slot type's default, as `e?` gives it (`(N-Default)`); a type with no
             //     default refuses the store, as it refuses `e?`.
