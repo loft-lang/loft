@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#1196, `@FR-I-Comp` — `v += [for x in v { … }]` reads the destination it appends to: the
+// comprehension is built into a buffer of its own and then appended, so the loop walks the
+// vector as it was, not one it is growing.  Hand-computed: [1,2,3] then 2,4,6; a ranged
+// (`0..len(w)`) and a filtered spelling answer the same way.
+
+fn main() {
+  v = [1, 2, 3];
+  v += [for x in v { x * 2 }];
+  assert("{v}" == "[1,2,3,2,4,6]", "{v}");
+  w = [5, 6];
+  w += [for i in 0..len(w) { w[i] + 10 }];
+  assert("{w}" == "[5,6,15,16]", "{w}");
+  u = [1, 2, 3, 4];
+  u += [for x in u if x % 2 == 0 { x }];
+  assert("{u}" == "[1,2,3,4,2,4]", "{u}");
+  println("{v} {w} {u}");
+}
