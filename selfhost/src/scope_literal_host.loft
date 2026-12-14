@@ -78,8 +78,9 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
   out
 }
 
-// port: database/structures.rs fn has_reference_fields — some struct or variant declares a
-// `reference<T>` field (a stored reference with a target type).
+// Does some struct or variant declare a `reference<T>` field (a stored reference with a target
+// type)?  A program without one stores no reference, so the record-home analysis
+// (`@FR-H-RefHome`) has nothing to judge and no literal is refused by name.
 pub fn has_reference_fields(b: ir::Bundle) -> boolean {
   for t in b.types {
     fields: vector<ir::DbField> = [];

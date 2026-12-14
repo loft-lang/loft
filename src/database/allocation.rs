@@ -3,7 +3,7 @@
 // @I70 — Database subsystem (alloc / persistence / journal / snapshot / schema)
 //! Memory/store allocation helpers and claim management.
 
-// @PLN184 A1 exemption: store persistence keeps its OS calls; the daily windows-latest run proves them.
+// Store persistence keeps its OS calls; the daily windows-latest run proves them.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 use super::RunReport;
 use crate::btree;
@@ -17,7 +17,7 @@ use crate::vector;
 
 /// `OpClearKeyed`'s `tp` operand sets this bit when the field being cleared is a
 /// SECONDARY VIEW of a linked collection group — a second route to records a
-/// sibling field owns (loft#898).
+/// sibling field owns (DATABASE_INDEXES.md § Clearing one member of a linked group).
 ///
 /// A flag bit on the type number rather than a new operand: `OpSetKeyed` and
 /// `OpReplaceKeyed` already carry `0x8000` on theirs, so the op's arity and both
@@ -26,8 +26,8 @@ use crate::vector;
 pub const CLEAR_KEYED_VIEW: u16 = 0x8000;
 
 /// `OpFillKeyed`'s `parent_tp` operand sets this bit when the source is a KEYED collection
-/// of the destination's own type rather than a plain vector (loft#2563), so its records are
-/// listed by the module that owns its layout.  A flag bit for the reason
+/// of the destination's own type rather than a plain vector, so its records — which reach every member of
+/// a linked group (`@FR-Col-Group`) — are listed by the module that owns its layout.  A flag bit for the reason
 /// [`CLEAR_KEYED_VIEW`] is one: the op's arity and every emitter stay unchanged.
 pub const FILL_KEYED_SOURCE: u16 = 0x8000;
 
@@ -152,7 +152,7 @@ pub(super) struct OwnedChild {
     pub child_tp: u16,
     pub owning_elem: Option<u32>,
     /// This child is a SECONDARY VIEW of records a sibling field owns, so the
-    /// recursion must drop only its own spine (loft#898).  Set by the `Struct`
+    /// recursion must drop only its own spine.  Set by the `Struct`
     /// arm from `Field.other_indexes` — the one place the schema says which
     /// member of a linked group is the view.  `false` everywhere else: a child
     /// reached through a collection is an element, never a view.
@@ -336,7 +336,7 @@ impl Stores {
     }
 
     /// What a SECONDARY VIEW of a linked collection group actually owns: its own
-    /// spine, and none of the element records (loft#898).
+    /// spine, and none of the element records.
     ///
     /// The spine is per-kind, and it is exactly the `container_rec`/`extra_recs`
     /// the owning walk already names for that kind — so this reads them from the
@@ -386,8 +386,7 @@ impl Stores {
             // A trie / spatial view drops the TREE and keeps its leaves, because the
             // leaves are the primary's element records.  One block: the owning arms free
             // exactly `cur` beside the leaves they walk, so the tree's interior nodes
-            // live inside it and this releases the whole spine (loft#927 — these became
-            // reachable as views the moment a trie could join a group at all).
+            // live inside it and this releases the whole spine.
             Parts::Radix(_, _) | Parts::Trie(_, _) => {
                 let cur = self.store(rec).get_u32_raw(rec.rec, rec.pos);
                 if cur == 0 {
@@ -406,11 +405,11 @@ impl Stores {
         }
     }
 
-    /// The keystone above, plus the loft#898 `borrowed` mode: enumerate what a
-    /// SECONDARY VIEW of a linked collection group owns.
+    /// The keystone above, plus the `borrowed` mode: enumerate what a
+    /// SECONDARY VIEW of a linked collection group owns (DATABASE_INDEXES.md § Clearing one member of a linked group).
     ///
     /// Two keyed fields over one element type in one struct are two routes to a
-    /// single record set (`Field.other_indexes`, loft#843).  The records belong to
+    /// single record set (`Field.other_indexes`).  The records belong to
     /// exactly ONE of them — the primary — so releasing the view must drop its own
     /// spine (the hash table, the ordered slot list, the b-tree root) and nothing
     /// else.  Freeing them through the view is what left the primary reading
@@ -465,11 +464,11 @@ impl Stores {
                         },
                         child_tp: f.content,
                         owning_elem: None,
-                        // loft#898 — a leading `u16::MAX` in `other_indexes` marks this
+                        // A leading `u16::MAX` in `other_indexes` marks this
                         // field as a SECONDARY VIEW of records a sibling field owns
                         // (`types.rs` writes it; the JSON default-init already reads it).
                         // Tearing the struct down must free those records ONCE, through
-                        // the primary; the view contributes only its spine.
+                        // the primary; the view contributes only its spine (DATABASE_INDEXES.md § Clearing one member of a linked group).
                         borrowed: f.other_indexes.first() == Some(&u16::MAX),
                     });
                 }
@@ -897,7 +896,7 @@ impl Stores {
         // @PLN101 Slice 0 — the true heap metric: a store slot just went live.
         self.stores_allocated += 1;
         crate::store_census::note(crate::store_census::Work::StoreNew, 1);
-        // @PLN105 leak provenance — stamp the currently-executing op position so a
+        // Leak provenance: stamp the currently-executing op position so a
         // leaked store's allocation site is attributable for EVERY path (reuse/copy
         // included), not only `OpDatabase`. Read before the mutable slot borrow.
         let alloc_pc = self.alloc_pc;
@@ -1323,7 +1322,7 @@ impl Stores {
     /// `@FR-H-SwapIn` — may a root record of type `tp` move to another slot with its store's
     /// whole content?  Yes unless its tree holds a stored reference, which names a slot: the
     /// keyed collections, arrays and child records keep their own pointers as record numbers
-    /// inside the store, so they move with it (the reasoning of `(H-SwapKeyed)`); their
+    /// inside the store, so they move with it (the reasoning of `@FR-H-SwapKeyed`); their
     /// ELEMENT trees are asked the same.  The C runtime's `swap_safe` answers the same walk.
     fn tree_moves_whole(&self, tp: u16, walking: &mut Vec<u16>) -> bool {
         use crate::database::Parts;
@@ -1799,8 +1798,8 @@ impl Stores {
             crate::keys::note_stack_free_refusal();
             // Name the SITE that attempted it.  `rec`/`pos`/`var` are routinely
             // 0/0/'' here — the wrong free comes from a temp, so they identify
-            // nothing, and three attempts on loft#920 were sent down the wrong
-            // path by a message that named no site.  A bare `pc=` was not enough
+            // nothing, and a message that names no site sends the reader down the
+            // wrong path.  A bare `pc=` is not enough
             // either: it is a position in the WHOLE bytecode stream, stdlib
             // included, and `introspect` prints only the user file's, so nothing
             // a reader has in hand can resolve it.  Resolve it here through the
@@ -1809,7 +1808,7 @@ impl Stores {
             // location beats none when the alternative is a bare pc.  It is labelled
             // with the distance back to the entry, because unlabelled it reads as an
             // exact position and the map is sparse enough to be several statements
-            // out — inside the stdlib, a different file entirely (loft#1262).
+            // out — inside the stdlib, a different file entirely.
             let at = self
                 .crash
                 .nearest_source_loc_for_pc(self.alloc_pc)
@@ -2653,10 +2652,10 @@ impl Stores {
         let till = [tx, ty, tz];
         let cap = slice_cap(limit);
         // `has_till` distinguishes the two query shapes:
-        // - Closed box (loft#800): `box_range` walks the box directly rather than the
+        // - Closed box (`@FR-Slice-Box`): `box_range` walks the box directly rather than the
         //   Z-order code interval between its corners (which threads in and out of the
         //   box), seeking over gaps and bounding the walk itself by `cap`.
-        // - Open slice (loft#1002): `near_range` walks outward in both Z-order
+        // - Open slice (`@FR-Slice-Open`): `near_range` walks outward in both Z-order
         //   directions from `from` rather than taking only the `>= code` tail, so the
         //   whole neighbourhood is reachable.
         let recs = if has_till != 0 {
@@ -2825,7 +2824,7 @@ impl Stores {
         self.live_scratches = live;
     }
 
-    /// `@FR-I-Snapshot` (loft#2722) — overwrite any live snapshot slot over `coll` that names
+    /// `@FR-I-Snapshot` — overwrite any live snapshot slot over `coll` that names
     /// `old_elem` with `new_elem`, so a same-key replacement in a `hash` or `trie` (or an inline
     /// hash table rebuild/demotion) yields the replacing entry when the walk reaches that key's
     /// slot.
@@ -3734,7 +3733,8 @@ impl Stores {
         // An empty source (`0`) copies to an empty destination and an ABSENT one
         // (`DbRef::ABSENT_REC`, a `vector<vector<T>?>` element that is null) to an absent
         // one: neither names a block to copy.  Followed as a record, the absent marker sent
-        // `c = v`, `w += v` and a pass-by-value of such a vector into wild memory (loft#1739).
+        // `c = v`, `w += v` and a pass-by-value of such a vector into wild memory; a copy
+        // of an absent collection is absent (`@FR-Col-Copy`).
         if cur == 0 || Self::owned_edge_absent(cur) {
             self.store_mut(to).set_u32_raw(to.rec, to.pos, cur);
             return;
@@ -3941,7 +3941,7 @@ impl Stores {
         // because each chunk fills before the next is appended; for linked entries,
         // sorting by `(rec, pos)` preserves source record order as well.
         let mut children = self.for_each_owned_child(rec, tp).children;
-        // An inline table lists its entries in insertion order already (`(Col-Inline)`); an
+        // An inline table lists its entries in insertion order already (`@FR-Col-Inline`); an
         // arena's position order is its hand-out order.
         let src_claim = self.store(rec).get_u32_raw(rec.rec, rec.pos);
         if src_claim == 0 || !hash::is_inline(self.store(rec), src_claim) {
@@ -4184,7 +4184,7 @@ impl Stores {
     }
 
     /// Is field `i` of record type `tp` a VIEW of a linked group — a route to records a
-    /// sibling field owns (a leading `u16::MAX` in `other_indexes`, loft#898)?
+    /// sibling field owns (a leading `u16::MAX` in `other_indexes`, DATABASE_INDEXES.md § Clearing one member of a linked group)?
     fn is_group_view(&self, tp: u16, i: usize) -> bool {
         matches!(&self.types[tp as usize].parts,
             Parts::Struct(fields) | Parts::EnumValue(_, fields)
@@ -4194,7 +4194,7 @@ impl Stores {
     /// @FR-Col-Group — index every VIEW of record `to` over the records its copied owner
     /// holds, in the owner's order, as an insert through the owner would
     /// ([`Self::link_record_siblings`]): a later record under a repeated key takes the key,
-    /// which is the state the source settled to (`(Col-Group-Dup)`).  A view displaces by
+    /// which is the state the source settled to (`@FR-Col-Group-Dup`).  A view displaces by
     /// unlinking only, so nothing the owner holds is freed.  A record type with no group
     /// has no field naming a sibling and returns at once.
     fn has_group_views(&self, tp: u16) -> bool {
@@ -4693,7 +4693,7 @@ impl Stores {
         }
         {
             let s = &self.allocations[rec.store_nr as usize];
-            // The store was minted FOR this buffer: a buffer `(R-Place)` claimed inside a host's
+            // The store was minted FOR this buffer: a buffer (`@FR-R-Place`) claimed inside a host's
             // store is never that store's root at `1@8`, and its known type is the host's.
             if !s.live
                 || s.pinned
@@ -4726,7 +4726,7 @@ impl Stores {
     }
 
     /// Release a SECONDARY VIEW of a linked collection group: drop this route to
-    /// the records, never the records (loft#898).
+    /// the records, never the records.
     ///
     /// Two keyed fields over one element type in one struct are two views of a
     /// single record set, so exactly one of them owns it.  Clearing the other
@@ -5032,8 +5032,7 @@ impl Stores {
     pub fn watch_oob_text(&self, to: &DbRef, tp: u16, src: Option<&DbRef>, ctx: &str) {
         // The guard is the whole of the hot path: the facility is off unless
         // `LOFT_WATCH_STORE` names this store, and the call sites are record copies.
-        // Keeping the report out of this body is what lets the guard inline into them
-        // (loft#1508 is the same shape on the element read).
+        // Keeping the report out of this body is what lets the guard inline into them.
         if crate::keys::watch_store() != Some(to.store_nr) {
             return;
         }
@@ -5243,7 +5242,7 @@ impl Stores {
         };
 
         // A file that is not a whole image — cut short, or another format — is refused
-        // with the reason, never adopted (`(S-Frame)`, loft#2200).
+        // with the reason, never adopted (`@FR-S-Frame`).
         let mut new_store = match crate::store::Store::load(path_str) {
             Ok(s) => s,
             Err(why) => {
@@ -6129,7 +6128,7 @@ impl Stores {
             Parts::Index(c, _) => self.type_has_tree(*c, seen),
             // Spelled out rather than closed with `_`: a new collection kind that
             // can hold a trie must be named here, and the compiler is what says so.
-            // DATABASE.md § "Adding or changing a collection kind".
+            // DATABASE_INDEXES.md § "Adding or changing a collection kind".
             Parts::Base
             | Parts::Byte(..)
             | Parts::Short(..)
@@ -6574,7 +6573,7 @@ impl Stores {
     }
 
     /// [`Stores::load_bytes`] for an image whose sidecar recorded the slot it was written
-    /// from (`recorded`), so its stored references can be made to name `slot` (loft#2099).
+    /// from (`recorded`), so its stored references can be made to name `slot` (`@FR-L-Ref-Slot`).
     ///
     /// `legacy_nul`: the image's sidecar predates version 3, so a record holding one NUL byte
     /// is the null text (`schema_sidecar::nul_is_null`).
@@ -6637,7 +6636,7 @@ impl Stores {
                 None => {
                     Err("a number inside it does not hold (the lines above say which)".to_string())
                 }
-                // `(S-Inline)` — an inline table written with its entries at their buckets is
+                // `@FR-S-Inline` — an inline table written with its entries at their buckets is
                 // made dense before anything reads it through this build's placement.
                 Some(older) => older.into_iter().try_for_each(|(nr, claim)| {
                     crate::hash::inline_densify(&mut self.allocations[nr as usize], claim)
@@ -6723,7 +6722,7 @@ impl Stores {
     /// `load_key(s)` / `load_range` loaders.
     ///
     /// Available wherever [`crate::net::fetch_bytes`] can fetch — including the
-    /// browser (loft#678) — alongside [`load_url`](Stores::load_url).
+    /// browser — alongside [`load_url`](Stores::load_url).
     #[cfg(any(
         feature = "registry",
         all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm"))
@@ -6837,7 +6836,7 @@ impl Stores {
         self.load_bytes_from(slot, bytes, recorded, what, builtin, legacy_nul)
     }
 
-    /// loft#700 — does the store at `path` have the layout this program will READ it
+    /// Does the store at `path` have the layout this program will READ it
     /// with?
     ///
     /// A whole-image load keeps the target slot's `known_type` and reinterprets the
@@ -7538,7 +7537,7 @@ impl Stores {
     ///
     /// Returns whether the binding was accepted. A source that can never serve
     /// this collection's kind is refused immediately rather than failing silently
-    /// with `null` on every lookup (loft#802).
+    /// with `null` on every lookup (`@FR-S-Paged`).
     pub fn bind_lazy(&mut self, coll: &DbRef, source: &str) -> bool {
         if let Some(why) = self.unservable_kind(coll, source) {
             self.lazy_sources
@@ -8307,7 +8306,7 @@ impl Stores {
             // Both tree kinds store an element as a claimed RECORD with its payload
             // at offset 8, so the copy is the same claim; only the linker differs.
             PagedKind::Trie | PagedKind::Radix => {
-                // A record the image does not hold whole is not an entry (loft#2177).
+                // A record the image does not hold whole is not an entry (`@FR-S-Paged`).
                 let size = reader.record_extent(src_rec).unwrap_or(0);
                 if size < 2 {
                     return false;
@@ -8550,7 +8549,7 @@ impl Stores {
     ///
     /// 0 — the field reads as absent — for a source the image does not hold whole, or whose
     /// length runs past its own record: the copy never claims more than its source holds, and
-    /// the length it keeps never names bytes the copy did not take (loft#2177).  A `text`
+    /// the length it keeps never names bytes the copy did not take (`@FR-S-Paged`).  A `text`
     /// whose bytes are not UTF-8 reads as absent too (`@FR-S-Sound`, as the whole-image walk
     /// refuses it).
     #[cfg(paged_store)]
@@ -8834,8 +8833,8 @@ pub(super) fn build_padded_store_image(
         let off = (live_end as usize) * 8;
         out[off..off + 4].copy_from_slice(&size.to_le_bytes());
     }
-    // `(S-Frame)`: the image records its own length, so a reader can tell a file cut on a
-    // block boundary from a whole one (loft#2200).
+    // `@FR-S-Frame`: the image records its own length, so a reader can tell a file cut on a
+    // block boundary from a whole one.
     out[4..8].copy_from_slice(&target_words.to_le_bytes());
     Some(out)
 }
