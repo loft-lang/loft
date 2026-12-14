@@ -1,4 +1,4 @@
-uncarried	53
+uncarried	34
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_call.loft
@@ -101,3 +101,20 @@ registered	loft#1862	A keyed rebind asking the closure records built over a loca
 registered	@FR-L-CapRebind	A keyed rebind asking the closure records built over a local is the port's `rebound_capture_slots`.	selfhost/src/scope_capture_builds.loft
 registered	@FR-H-RefHome	A local collection a stored reference names is emptied in place when reassigned in the port's assignment.	selfhost/src/el_ex_assign.loft
 registered	@FR-H-Removed	A local collection a stored reference names is emptied in place when reassigned in the port's assignment, so the reference reads null.	selfhost/src/el_ex_assign.loft
+registered	loft#1828	The port's syntax parser has no recovery: a field-capture list with no body after it fails the parse once, so there is no second `{` demand to stand down.
+registered	loft#1816	The target of the `=` being lowered is taken back from its uses in the port's place module, beside the issue.	selfhost/src/el_ex_place.loft
+registered	loft#931	The implicit-narrowing warning stands down for an explicit cast in the port's conversion, beside the issue.	selfhost/src/el_convert.loft
+registered	@PLN116	The postfix `x?` default is the port's null module, which cites the plan.	selfhost/src/el_ex_null.loft
+registered	@C118	A null collection local handed by `&` is given its slot in the port's `link_argument`.	selfhost/src/el_ex_link.loft
+registered	@FR-O-Detach	A tuple rebound from its own members reads them from a snapshot in the port's `snapshot_tuple_self_read`.	selfhost/src/el_ex_tuple.loft
+registered	loft#2261	A tuple rebound from its own members reads them from a snapshot in the port's `snapshot_tuple_self_read`, beside the issue.	selfhost/src/el_ex_tuple.loft
+registered	loft#1003	The port's diagnostics carry no fix edits: the deletion span of a redundant coalesce is host tooling it does not replace.
+registered	@FR-E-Asgn-Discharge	The assignment dispatcher peels a postfix `x?` place and refuses `a ?? d` in the port's assignment.	selfhost/src/el_ex_assign.loft
+registered	loft#2025	A match arm's root capture reads the variant its pattern fixed in the port's `match_expr_inner`, beside the issue.	selfhost/src/el_ex_match.loft
+registered	@FR-G-Prec	The operator levels are the port's syntax parser's productions, one per level.	lib/loft_syntax/src/syntax.loft
+registered	@FR-G-Assoc	Each operator level's fold is the port's syntax parser's productions.	lib/loft_syntax/src/syntax.loft
+registered	@FR-G-Post-Default	`??` is the loosest level of the port's syntax parser (`coalesce_expr`).	lib/loft_syntax/src/syntax.loft
+registered	@FR-G-Lex-Coal	The port lexes through the shared C runtime's lexer (`crt::lex`), which coalesces `??`.
+registered	@FR-P-Alt	A pattern's bound is read above the `|` level in the port's syntax parser (`bound_pat`).	lib/loft_syntax/src/syntax.loft
+registered	@FR-F-Spec	A spec's radix and width are read in the port's format module.	selfhost/src/el_ex_format.loft
+registered	@C167	The advisory feed a registry parse is held against is host tooling the port does not replace.

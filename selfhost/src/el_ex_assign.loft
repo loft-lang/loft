@@ -2008,7 +2008,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     },
     _ => {}
   }
-  // loft#1205 (`@FR-E-Asgn-Discharge`): `n[i]? += 1` — the `?` is peeled to the element it
+  // `@FR-E-Asgn-Discharge`: `n[i]? += 1` — the `?` is peeled to the element it
   // reads, the compound written through that place (bound once where its index has an effect),
   // and an integer element seeded with its default where it is null first (`discharge_seed`:
   // `if !n[i] { n[i] = 0 }`), so `null? + 1` is 1.  Another element type is refused by name.

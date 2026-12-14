@@ -1657,7 +1657,8 @@ pub fn op_expr(p: Syntax) -> integer? {
 }
 
 // `??` — right-associative (`@FR-G-Assoc`): `x ?? y ?? d` is `x ?? (y ?? d)`, every operand an
-// arm of its own coalesce.
+// arm of its own coalesce.  The loosest level, so a default binds after everything it may supply
+// a default for (`@FR-G-Post-Default`).
 fn coalesce_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2626,6 +2627,8 @@ fn range_pat(p: Syntax) -> integer? {
   }
 }
 
+// A bound is an operand above the `|` level: in a pattern `|` separates alternatives and is
+// never the bitwise or (`@FR-P-Alt`).
 fn bound_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {

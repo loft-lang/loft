@@ -191,7 +191,7 @@ pub struct ArmMismatch {
     pub at: Position,
 }
 
-/// What pass 1 saw of one `&` link (loft#2433, [`Parser::slot_links`]).
+/// What pass 1 saw of one `&` link (`@FR-B-Ref-Write`, [`Parser::slot_links`]).
 #[derive(Default, Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -2038,7 +2038,7 @@ pub struct Parser {
     /// bind (`cur = &t.left`, not a step `cur = &cur.left`): a write in a deeper loop is
     /// carried across that loop's iterations, a walk.
     pub(crate) slot_bound_depth: HashMap<(u32, u16), u16>,
-    /// `@FR-B-Ref-Write` for a link to an OUT-OF-LINE field (loft#2433): per function and link
+    /// `@FR-B-Ref-Write` for a link to an OUT-OF-LINE field: per function and link
     /// name, what pass 1 saw bound to it and whether it is written whole.  A link only ever
     /// bound to such fields and written whole keeps the FIELD it names in a slot local
     /// ([`Parser::slot_vars`]), so the write lands in the field.
@@ -2060,7 +2060,7 @@ pub struct Parser {
     /// The two spellings build the SAME IR and mean different things on an assignment
     /// place: `x?` names one place and says what to read when it is null, while `a ?? d`
     /// names two values and no place at all.  Read at the assignment dispatcher, which
-    /// peels the first and leaves the second refused (loft#1205).
+    /// peels the first and leaves the second refused (`@FR-E-Asgn-Discharge`).
     pub(crate) last_place_discharge: bool,
     /// loft#1023 — definitions whose BODY has been parsed in the current second pass.
     ///
@@ -2214,7 +2214,7 @@ pub struct Parser {
     /// `(p.field + 1) ?? 0` and `if p.field != null` are
     /// under-detected today (slice 2).
     pub(crate) last_field_read_site: Option<(u32, u32)>,
-    /// @PLAN12 Phase 6.7 — dedupe set for the per-invocation advisory
+    /// The dedupe set for the per-invocation advisory
     /// check.  Once a `(name, version)` tuple has been classified
     /// against the advisory feed during this parser's lifetime, we
     /// don't re-fire the warning.  Critical-severity matches abort

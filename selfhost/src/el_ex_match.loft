@@ -410,7 +410,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           // as `w#N`, a view of the subject's own place (`OpGetField(subject, 0, T)`, borrowing
           // its source, never freed), hoisted ahead of the arm chain; the variant the arm tests
           // is proven for its body, so a field read through `w` reads that variant's own field
-          // (`capture_variant`).  The inner pattern is the arm's.
+          // (`capture_variant`, loft#2025).  The inner pattern is the arm's.
           vpats = pats;
           cap_names: vector<el_vars::VarName> = [];
           if len(pats) == 1 {
