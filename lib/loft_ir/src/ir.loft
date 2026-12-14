@@ -1,3 +1,6 @@
+// @I71 — DbRef pointers & collection keys: a collection's `Key` fields and a field's default
+// `DbContent`, as the image holds them.
+//
 // The one home of the compiler's IR types (@PLN91 S0.3).  Two readers depend on it:
 // - the Rust compiler, whose store schema `src/ir_schema_gen.rs` registers these types and is
 //   kept in step with this file by `doc_hygiene::ir_schema_gen_matches_its_loft_source`, so an
