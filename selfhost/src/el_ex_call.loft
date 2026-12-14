@@ -3061,8 +3061,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
   }
   list = conv;
-  // `copy_store_text_args` (pass 2): a text parameter handed a text that lives in a store (a
-  // field read, a slice of one) takes a `__work_p2_N` copy of it ("text argument copy").
+  // `copy_store_text_args` (pass 2, `@FR-F-ParamText`): a text parameter is bound to the
+  // argument's value at the call, so one handed a text that lives in a store (a field read, a
+  // slice of one) takes a `__work_p2_N` copy of it ("text argument copy") — a callee growing
+  // that store would move the bytes under a view.
   if !e.first_pass && def.def_type == el::DT_FUNCTION && !is_op_name(def.name) && el::def(e, e.context).def_type == el::DT_FUNCTION {
     copied: vector<ir::Node> = [];
     for arg in list {

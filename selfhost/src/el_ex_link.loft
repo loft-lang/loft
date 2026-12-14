@@ -1491,6 +1491,9 @@ fn create_stack_var_of(e: el::El, val: ir::Node) -> integer {
   }
 }
 
+// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — bind a `-> &S` out-of-line slot-place call into a
+// caller-frame slot pair, `_plink_N` and `pslot`, so reads and writes address the returned child
+// slot without dangling into the callee's frame.
 pub fn wrap_slot_place_call(e: el::El, vars: el_vars::Vars, call_in: ir::Node, param_idx: integer, ret_tp: ir::TypeT, pre_ops: vector<ir::Node>) -> Ex {
   call = call_in;
   sd = binds::out_of_line_def(e.b, ret_tp);

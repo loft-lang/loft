@@ -6,7 +6,8 @@
 // spelling joins the first in a set (`@FR-Disp-Key`): each member is keyed by its full spelling,
 // `f_<LEN><spelling>_<name>`, and the name's `Dynamic` definition carries every member as a
 // constant `Routine` labelled by that spelling.  A call of the name reaches the unique most
-// specific member that takes its argument types (`@FR-Disp-Select`).
+// specific member that takes its argument types (`@FR-Disp-Select`).  The design and its steps:
+// @PLN162.
 //
 // Carried: free functions of this program over parameters of a spelled type, and a call decided
 // at run time by an enum's variant (`Disp-Dynamic`: a synthesized dispatcher).  Refused by name:
@@ -1146,7 +1147,8 @@ fn definition_ranks(e: el::El, d: integer, args: vector<ir::TypeT>, _literals: v
 // definition's does.  Changed: `bind_template` is `el_ex_object::template_binding`, which
 // answers null where two positions bind one variable differently (Rust binds the first and the
 // second position then fails its rank, so the member is out either way).  `refused_templates` has
-// no twin (a refused header refuses the program here).
+// no twin: a refused header refuses the program here, so no call of a refused template is left to
+// answer (loft#1538).
 fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<integer>? {
   if !takes_arity(e, d, len(args)) {
     return null;

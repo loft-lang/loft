@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Expression elaboration, part: struct literals and record updates, statements and stores.
+// Expression elaboration, part: struct literals and record updates, statements and stores, and
+// a call by name — its named arguments resolved into their slots and defaults filled (@F17).
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -2943,8 +2944,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
     return iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
   }
-  // `@FR-Disp-Select`: a name that is an overload set reaches the member its argument types
-  // select; any other name, the definition `find_fn` resolves.
+  // `@FR-Disp-Select` (@PLN162): a name that is an overload set reaches the member its argument
+  // types select; any other name, the definition `find_fn` resolves.  A qualified call reaches
+  // the overload set of the package it names alone (`source_set`, `@FR-Disp-Key`).
   set = if source < 0 { el_dispatch::own_set(e, name) } else { el_dispatch::source_set(e, source, name) };
   has_dflt = len(types) > 0 && !(el_types::type_var(e, el_types::base(first)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(first))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, source, name)) > 0;
   // A dispatcher a run-time decided call makes is placed where Rust's lexer then stands: past the
@@ -3054,6 +3056,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   r = el_ex_call::call_args(e, vars, d, list, types);
   vars.arg_syntax = [];
   vars.call_at = -2;
+  // A call whose arguments were refused (`@FR-F-Arity`, or an argument that errored) answers
+  // `unknown` with no code: the report said what is wrong, and the expression around it is not
+  // reported again for a value that is not there (loft#1719, loft#2537).
   if r == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -3211,7 +3216,7 @@ pub fn keyed_field_at(coll: ir::Node, off: integer) -> ir::Node {
 
 // `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
 // bytes `x` occupies — a vector's or a sorted collection's elements times their stride
-// (`OpSizeVector`), a record's size (`OpSizeStruct`), a scalar's width (`OpSizeScalar`: an
+// (`OpSizeVector`, @PLN110; the receiver read through a `&`, loft#824), a record's size (`OpSizeStruct`), a scalar's width (`OpSizeScalar`: an
 // integer's stored width, else its stack width).  Null for any other argument.
 pub fn size_call(e: el::El, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
   wide = ir::TyInteger { spec: wide_spec() };
