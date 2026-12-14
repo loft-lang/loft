@@ -1336,7 +1336,10 @@ fn retype_absent_tuple_arm(e: el::El, arm: ir::Node, ret: ir::TypeT) -> ir::Node
   }
 }
 
-// port: monomorph.rs every_result_is_a_tuple_read
+// Is every result of `v` a tuple element read or an absent arm?  Only then does the instance
+// keep the reads as the element's reference: a result that also mints on some path would be a
+// borrow on one path and an owned record on another, which a call read without a binding does
+// not free (`@FR-O-Complete`'s join), so there every read stays unboxed and every path mints.
 pub fn every_result_is_a_tuple_read(e: el::El, v: ir::Node, tail: boolean) -> boolean {
   match v {
     NdSpan { pos: _, inner } => every_result_is_a_tuple_read(e, inner, tail),

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the second pass's writes into a place.
 //
 // Expression elaboration, part: a struct literal built INTO a place — a local, a field, a
 // vector element — a record field's defaults at a construction, and a nullable record slot
@@ -2589,7 +2590,7 @@ fn write_back_call(e: el::El, vars: el_vars::Vars, field: ir::Node, k: ir::Node,
   }
   r = el_vars::create_unique(vars, "written_back", ir::TyReference { n: d, dep: [host] });
   // (`mark_view_elided`: read by the write and the guarded release alone — the call's result
-  // is delivered to it as it is, never the bind's copy.)
+  // is delivered to it as it is, never the bind's copy, @PLN157 § V-g's elision.)
   vars.vars[r].view_elided = true;
   el_vars::set_defined(vars, r);
   el_vars::set_skip_free(vars, r, "write_back_call");
