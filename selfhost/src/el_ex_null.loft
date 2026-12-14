@@ -1021,6 +1021,11 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   }
   x = rx!;
   b = el_types::base(x.tp);
+  // `@FR-F-Order` — a `τ?` whose `τ` is declared further down is unknown inside its `?` on
+  // the first pass, as a wholly unknown subject is above: the second pass reads it.
+  if el_types::is_unknown(b) {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   // A plain struct local: the block answers the local as its read does — borrowing it, unless
   // the read is a bind's first (`parse_var`'s rule) — with `OpConvBoolFromRef` its test
   // (`handle_present`'s record arm); a slot's read is held in an `_ncr_N`.  Any other record
