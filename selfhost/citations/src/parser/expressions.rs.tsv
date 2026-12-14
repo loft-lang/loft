@@ -1,4 +1,4 @@
-uncarried	160
+uncarried	118
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -11,3 +11,45 @@ registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the deci
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@C202	the port has no shipped tier, so a marker is always checked
 registered	@FR-F-Counted	the port proves the loop where it elaborates the `while`	selfhost/src/el_loop_walk.loft
+registered	@C139	The port marks a `-> const T` producer's value foreign where it parses the function and binds the local (`parse_function`, `Parser::foreign_bound`).	selfhost/src/el_vars.loft
+registered	@C145	The port records the linked record a pointer field names where it lays the schema out (`note_stored_ref_targets`).	selfhost/src/el_schema.loft
+registered	@C192	The port's list-unlink refusal and `slot#remove` are kept beside the iterator attributes.	selfhost/src/el_ex_iter_attr.loft
+registered	@F21	The port's `&T` value-or-place census answers for the reference feature, beside the store-kind `&text` twin.	selfhost/src/el_vp_census.loft
+registered	@FR-B-Ref-AnnotationOnly	The port refuses a `&` outside a variable bind in its syntax diagnostics walk (`walk_fn_syn_diags`).	selfhost/src/el_diag.loft
+registered	@FR-B-Ref-Reshape	The port's scope pass declines a reshape under a live `&` link.	selfhost/src/scope_reshape_refusals.loft
+registered	@FR-B-View-Base	The port decides copy against view for a projection bind in `is_copyable_projection`.	lib/loft_ir/src/binds.loft
+registered	@FR-C-Int	The port's integer-to-integer conversion, width included, is `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-C-Num	The port's implicit numeric widening is `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-C-Ref	The port's `&τ` to `τ` read on an update is `judge_update_base`.	selfhost/src/el_ex_into.loft
+registered	@FR-C-Tuple	A store meets a tuple field's type in the port's `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-C-Var	A variant meets its enum's slot in the port's `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-Cap-Own	The port's sandbox admission walks the syntax tree and judges a write's provenance there, not at the assignment.	selfhost/src/sandbox.loft
+registered	@FR-Cap-Write	The port's sandbox admission walks the syntax tree and judges an append to a caller's collection there, not at the assignment.	selfhost/src/sandbox.loft
+registered	@FR-Col-Lookup	The port gives a keyed lookup its `?` in `keyed_index`.	selfhost/src/el_ex_vector.loft
+registered	@FR-E-NullArg	A null operand of a text append makes it null in the port's `concat_operand`.	selfhost/src/el_ex_vector.loft
+registered	@FR-F-ParamHeap	Whether a parameter is handed on to a `&` is the port's `argument_view`.	selfhost/src/el_ex_object.loft
+registered	@FR-F-Render	The port renders a value through `string_expression`; the assignment does not.	selfhost/src/el_ex_format.loft
+registered	@FR-G-Delegate	The port delegates to a sub-generator in `yield_from`.	selfhost/src/el_ex_loop.loft
+registered	@FR-G-Own	The port copies a yielded value in `rewrite_yield_copy_nodes`.	selfhost/src/el_ex_loop.loft
+registered	@FR-H-Copy-Lease	The port's copy lease is chosen and checked in the scope pass (`check`).	selfhost/src/scope_check.loft
+registered	@FR-H-View-Drop	The port's scope pass refuses a drop through a member view.	selfhost/src/scope_reshape_refusals.loft
+registered	@FR-H-WriteLocked-Static	The port copies a constant argument a callee writes in `constant_arg_needs_copy`.	selfhost/src/el_ex_call.loft
+registered	@FR-I-Keep	The port keeps a cursor's declared type in `convert_cursor_keeps`.	selfhost/src/el_convert.loft
+registered	@FR-I-LoopWord	The port refuses a link to a loop word in its diagnostics walk (`loop_word_of`).	selfhost/src/el_diag.loft
+registered	@FR-I-Narrow-Opt	The port's checked narrowing to a nullable narrow type is `checked_narrowing`.	selfhost/src/el_ex_cast.loft
+registered	@FR-I-Resume	The port resumes a keyed walk by key in `step_key_last_expr`.	selfhost/src/el_ex_iter_attr.loft
+registered	@FR-I-Snapshot	The port's walk snapshot is taken where the instance is filled (`fill_instance`).	selfhost/src/el_ex_call.loft
+registered	@FR-L-Tuple	The port lays a tuple out as a record where its bytecode writer sizes it.	lib/loft_bgen/src/bgen_tuple.loft
+registered	@FR-N-Coal	The port lowers `v ?? d` and bounds it in `int_range`.	selfhost/src/el_convert.loft
+registered	@FR-N-Default	A discharge through a slot takes the slot's default in the port's `place_through_discharge`.	selfhost/src/el_ex_bind.loft
+registered	@FR-N-Domain	The port gives an index read its `?` in `index`.	selfhost/src/el_ex_vector.loft
+registered	@FR-N-Index	The port's index read and its length locals answer `τ?` in `index`.	selfhost/src/el_ex_vector.loft
+registered	@FR-N-Reserve	The port bounds a nullable narrow slot by its usable range in `guard_discharge`.	selfhost/src/el_convert.loft
+registered	@FR-O-Latest	The port's scope pass learns a reassignment from the `Set` nodes it scans (`scan_set`).	selfhost/src/scope_scan_set.loft
+registered	@FR-O-Oracle	The port judges a returned record's join where it inlines the return (`inline_struct_return`).	selfhost/src/scope_inline_returns.loft
+registered	@FR-O-Owner	The port's scope pass gives every store one owner (`scan_set`).	selfhost/src/scope_scan_set.loft
+registered	@FR-O-Proxy	The port answers ownership by deps in `proxy_says_owned`.	selfhost/src/el_ex_deliver.loft
+registered	@FR-O-Witness	The port's scope pass rebuilds a binding's borrow list from its witness (`free_vars`).	selfhost/src/scope_free_vars.loft
+registered	@FR-R-Const	The port elides a read-only bind's copy after the parse, in the scope check.	selfhost/src/scope_check.loft
+registered	@FR-T-Record	The port links a tuple member as a record field in `link_argument`.	selfhost/src/el_ex_link.loft
+registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_call.loft
