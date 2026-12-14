@@ -27,10 +27,14 @@ use own;
 use binds;
 use el_ex_place;
 use el_ex_object;
+use el_ex_member;
+use el_ex_store;
 use el_ex_builtin;
 use el_ex_call;
 use el_ex_format;
 use el_ex_null;
+use el_ex_if;
+use el_ex_return;
 use el_ex_match;
 use el_ex_cast;
 use el_ex_link;
@@ -458,7 +462,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         tail_mark = e.unsettled_calls;
         outer_walk_mark = vars.walk_write_mark;
         vars.walk_write_mark = false;
-        x = el_ex_object::statement(e, vars, se ?? 0, orelse);
+        x = el_ex_store::statement(e, vars, se ?? 0, orelse);
         walk_marked = vars.walk_write_mark;
         vars.walk_write_mark = outer_walk_mark;
         // The `if` after an armed step has been read: where its condition took the fit temp,
@@ -467,8 +471,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         // nested block keeps its own `fit_at`.  Values are unchanged by construction.
         if fit_at >= 0 && s#index == fit_next {
           if vars.fit_var >= 0 && fit_at < len(l) {
-            fb = el_ex_object::range_default_bounds(l[fit_at]!);
-            tk = el_ex_object::take_range_operand(l[fit_at]!, ir::NdVar { n: vars.fit_var });
+            fb = el_ex_store::range_default_bounds(l[fit_at]!);
+            tk = el_ex_store::take_range_operand(l[fit_at]!, ir::NdVar { n: vars.fit_var });
             if tk.taken != null && fb != null {
               to = ir::TyInteger { spec: ir::IntegerSpec { min: fb!.lo, max: fb!.hi, not_null: false, forced_size: 0 } };
               cast = el_convert::dn4_cast(e, vars, tk.taken!, ir::TyInteger { spec: wide_spec() }, to);
@@ -598,7 +602,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         // loft#1496 — a branch another statement follows is a statement: an arm that dropped
         // its tail stops claiming the dropped value's type (`void_dropped_statement_arms`).
         if s#index < len(stmts) - 1 && len(l) > 0 {
-          l[-1] = el_ex_null::void_dropped_arms(l[-1]);
+          l[-1] = el_ex_if::void_dropped_arms(l[-1]);
         }
         // A statement followed by `;` (or by another statement) leaves the block no value.
         if s#index < len(stmts) - 1 || semi {
@@ -634,8 +638,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `@FR-C-Never` (loft#2260): a halt (`exit`, `panic`) where a value is wanted keeps the halt as
   // a statement and answers the wanted type's null after it, which no run reaches
   // (`give_halt_a_value`): a block tail gets the null appended, a bare call is wrapped in `halt`.
-  if (t is TyVoid || t is TyNever) && !(el_types::base(result) is TyVoid) && !(el_types::base(result) is TyNever) && !el_types::is_unknown(result) && len(l) > 0 && el_ex_null::ends_in_halt(e, l[-1]) {
-    nv = el_ex_null::halt_null(e, result);
+  if (t is TyVoid || t is TyNever) && !(el_types::base(result) is TyVoid) && !(el_types::base(result) is TyNever) && !el_types::is_unknown(result) && len(l) > 0 && el_ex_if::ends_in_halt(e, l[-1]) {
+    nv = el_ex_if::halt_null(e, result);
     if nv != null {
       last = l[-1];
       l[-1] = match last {
@@ -811,7 +815,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `lift_borrowing_call_value`: in a bind's value, a block answering a call that may hand back
   // one of its arguments answers a copy of it in a store of this frame (`@FR-F-Ret`).
   if context != "return from block" && len(l) > 0 {
-    lifted = el_ex_null::lift_borrowing_call(e, vars, l[-1] ?? ir::NdNull, t);
+    lifted = el_ex_return::lift_borrowing_call(e, vars, l[-1] ?? ir::NdNull, t);
     if lifted != null {
       l[-1] = lifted!.code;
       t = lifted!.tp;
@@ -829,7 +833,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     defined = false;
     for x in ls {
       for op in l {
-        if el_ex_null::stmt_defines_var(op, x) {
+        if el_ex_if::stmt_defines_var(op, x) {
           defined = true;
         }
       }
@@ -843,7 +847,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         t = rt;
       } else {
         w = el_vars::work_ref_p2(vars, rt);
-        copy = if tv >= 0 { el_ex_null::copy_into_buffer(e, vars, l[-1] ?? ir::NdNull, tv, w, rt) } else { el_ex_copy::copy_arms(e, vars, l[-1] ?? ir::NdNull, w, td, ir::TyReference { n: td, dep: [w] }) };
+        copy = if tv >= 0 { el_ex_return::copy_into_buffer(e, vars, l[-1] ?? ir::NdNull, tv, w, rt) } else { el_ex_copy::copy_arms(e, vars, l[-1] ?? ir::NdNull, w, td, ir::TyReference { n: td, dep: [w] }) };
         if copy != null {
           l[-1] = copy!;
           t = el_vars::tp(vars, w);
@@ -1082,7 +1086,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     },
     // (`q: &integer = a` is the link `q = &a`, annotated: `parse_assign`'s `&`-typed declaration.)
     SLet { fixed, name, amp, tfixed, tp, e: rhs } => if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else { el_ex_bind::noted_bind(e, vars, el_ex_place::declaration(e, vars, fixed || amp, name, tp, rhs, value_const: tfixed && !amp)) },
-    SCall { at, f, args } => el_ex_object::call_expression(e, vars, at, f, args),
+    SCall { at, f, args } => el_ex_member::call_expression(e, vars, at, f, args),
     SString { parts } => {
       // (`@FR-F-Target`: a template whose expected type is a struct with a `lit` method builds
       // that value, `interpolation_target` — @PLN124.  The expected type is the one set at THIS
@@ -1091,10 +1095,10 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if tg >= 0 && len(parts) >= 1 { el_ex_format::template_object(e, vars, parts, tg) } else { el_ex_format::string_expression(e, vars, parts) }
     },
     SIntrinsic { at, kind, args } => el_ex_builtin::intrinsic(e, vars, at, kind, args),
-    SMember { at, e: re, name, args, call } => tuple_field_copy(e, vars, n, el_ex_object::member(e, vars, at, re, name, args, call)),
+    SMember { at, e: re, name, args, call } => tuple_field_copy(e, vars, n, el_ex_member::member(e, vars, at, re, name, args, call)),
     SBin { at, op, l, r } => el_ex_call::binary(e, vars, at, op, l, r),
     SUnary { op, e: ue } => el_ex_vector::unary(e, vars, op, ue),
-    SIf { cond, then, other } => el_ex_null::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
+    SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
     SStructLit { at: sla, name, member, via: slv, fields, base } => if slv != "" && el_ex_name::via_enum(e, name, slv, member) < 0 {
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     } else if base == null && el_ex_object::forward_literal(e, vars, name, member, sla) {
@@ -1109,7 +1113,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SBlock { at: _ } => parse_block(e, vars, n, "block", ir::TyUnknown { n: 0 }),
     SPostfix { at, op, e: pe } => el_ex_null::postfix(e, vars, at, op, pe),
     SVarAttr { at, var, attr, arg, tp } => el_ex_null::var_attr(e, vars, var, attr, arg, tp, at: at),
-    SJump { kind, e: je } => el_ex_null::jump(e, vars, kind, je),
+    SJump { kind, e: je } => el_ex_return::jump(e, vars, kind, je),
     SIndex { at, e: ie, keys, range, inclusive, hi, limit, spatial } => {
       if range && limit == null && !spatial && len(keys) <= 1 && len(hi) <= 1 {
         el_ex_vector::slice(e, vars, n)
@@ -3604,7 +3608,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // `&text` result buffer as well — unless it reads the local, which then takes the
   // self-reference arm below.
   if !e.first_pass && (el_types::base(el_vars::tp(vars, v)) is TyText || promoted_text) && !el_ir::reads_var(x.code, v) {
-    arms = el_ex_null::text_branch_into(v, x.code);
+    arms = el_ex_if::text_branch_into(v, x.code);
     if arms != null {
       return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdText { s: "" }), arms!] }, ir::TyVoid);
     }

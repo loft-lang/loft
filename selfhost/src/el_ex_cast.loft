@@ -28,6 +28,7 @@ use el_ex_call;
 use el_op_def;
 use el_ex_format;
 use el_ex_null;
+use el_ex_if;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_for;
@@ -38,6 +39,7 @@ use el_ex_closure;
 use el_ex_into;
 use el_ex_deliver;
 use el_ex_match;
+use el_ex_member;
 
 // `handle_operator`'s `as`: the target read as a type, the value converted the way an implicit
 // store converts it (`convert` in its explicit-cast mode: a narrowing that a constant provably
@@ -417,7 +419,7 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
     return null;
   }
   checked = to is TyOptional;
-  disc = el_ex_object::variant_ord(e, vd);
+  disc = el_ex_member::variant_ord(e, vd);
   place = el_ir::unspan(x.code);
   proven = checked;
   for pv in vars.proven {
@@ -892,7 +894,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
             if open_end || last_fit || el_types::is_unknown(tx.tp) {
               item = pfb;
             } else {
-              ju = el_ex_null::int_arm_union(e, pfb, el_types::base(p_till));
+              ju = el_ex_if::int_arm_union(e, pfb, el_types::base(p_till));
               item = if ju != null { el_types::base(ju!) } else { pfb };
             }
           } else {

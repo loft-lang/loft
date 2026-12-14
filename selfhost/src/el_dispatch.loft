@@ -21,6 +21,8 @@ use el_types;
 use el_convert;
 use el_expressions;
 use el_ex_object;
+use el_ex_member;
+use el_ex_generic;
 use el_ex_base;
 use el_definitions;
 
@@ -1164,7 +1166,7 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
   if !takes_arity(e, d, len(args)) {
     return null;
   }
-  b = el_ex_object::template_binding(e, d, args);
+  b = el_ex_generic::template_binding(e, d, args);
   if b == null {
     return null;
   }
@@ -1178,7 +1180,7 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
     return null;
   }
   ab = associated_bindings(e, d, b!);
-  fb = el_ex_object::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
+  fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
   // `Box<T>` and `B.Item` rank as the concrete types the binding names (@PLN165 D5,
   // `@FR-G-Companion`): the associated bindings above, and the open instances it closes.
   el_types::open_instance_bindings(e, d, fb.vars, fb.types);
@@ -1263,7 +1265,7 @@ fn is_operator_alias(e: el::El, iface: integer, child_nr: integer, method: text)
 }
 
 // port: bounds.rs satisfies
-fn satisfies(e: el::El, d: integer, b: el_ex_object::Binding) -> boolean {
+fn satisfies(e: el::El, d: integer, b: el_ex_generic::Binding) -> boolean {
   ab = associated_bindings(e, d, b);
   for v in b.vars {
     bt = b.types[v#index] ?? ir::TyVoid;
@@ -1326,7 +1328,7 @@ fn satisfies(e: el::El, d: integer, b: el_ex_object::Binding) -> boolean {
 
 // port: bounds.rs satisfaction_failures
 #long "inherited"
-fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_tp: ir::TypeT, assoc: el_ex_object::Binding, checked_methods: &vector<text>) -> vector<text> {
+fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_tp: ir::TypeT, assoc: el_ex_generic::Binding, checked_methods: &vector<text>) -> vector<text> {
   out: vector<text> = [];
   unoverridden: vector<integer> = [];
   unoverridden_names: vector<text> = [];
@@ -1356,7 +1358,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
         continue;
       }
       if method == "OpEq" && want_arity == 2 {
-        eq_fn = el_ex_object::find_fn(e, method, concrete_type);
+        eq_fn = el_ex_member::find_fn(e, method, concrete_type);
         if (eq_fn >= 0 && el::def(e, eq_fn).source == el::STD_SOURCE) || content_comparable(e, concrete) {
           continue;
         }
@@ -1364,11 +1366,11 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       // The key finds only an `operator to_text` (`@FR-Op-Name`); a plain `fn to_text` is asked by
       // its name and fails the bound (`@FR-Op-Iface`) rather than passing as printable.
       if c.operator_form && method == "#to_text" && want_arity == 1 {
-        tt_op = el_ex_object::find_fn(e, "#to_text", concrete_type);
+        tt_op = el_ex_member::find_fn(e, "#to_text", concrete_type);
         if tt_op >= 0 && el::def(e, tt_op).operator_form {
           continue;
         }
-        tt_plain = el_ex_object::find_fn(e, "to_text", concrete_type);
+        tt_plain = el_ex_member::find_fn(e, "to_text", concrete_type);
         if tt_plain >= 0 && !el::def(e, tt_plain).operator_form {
           out += ["plain fn to_text"];
           continue;
@@ -1378,7 +1380,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
         }
       }
       // `@FR-Op-Std`: a program's `fn Op…` meets no operator member, only the stdlib's.
-      std_op = el_ex_object::find_fn(e, method, concrete_type);
+      std_op = el_ex_member::find_fn(e, method, concrete_type);
       if std_op >= 0 && el::def(e, std_op).source == el::STD_SOURCE && len(visible_params(e, std_op)) == want_arity {
         continue;
       }
@@ -1388,16 +1390,16 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     // A variant's own type first, its enum's methods the fallback (`@FR-G-Sat`).
     found = -1;
     if cdef.def_type == el::DT_ENUM_VALUE {
-      found = el_ex_object::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
+      found = el_ex_member::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
     }
     if found < 0 {
-      found = el_ex_object::find_fn(e, method, concrete_type);
+      found = el_ex_member::find_fn(e, method, concrete_type);
     }
     // @PLN25 E2 — a synth `__nullable<S>` satisfies through `S`'s methods.
     if found < 0 && cdef.name.starts_with("__nullable<") && cdef.name.ends_with(">") {
       s = el::def_nr(e, cdef.name[11..len(cdef.name) - 1]);
       if s >= 0 {
-        found = el_ex_object::find_fn(e, method, el::def(e, s).returned[0] ?? ir::TyVoid);
+        found = el_ex_member::find_fn(e, method, el::def(e, s).returned[0] ?? ir::TyVoid);
       }
     }
     if found < 0 {
@@ -1568,7 +1570,7 @@ fn resolve_assoc_var(e: el::El, p: ir::TypeT, ph: integer, a: ir::TypeT) -> ir::
 }
 
 // port: bounds.rs infer_associated — each variable's bounds name the associated types its binding supplies.
-pub fn associated_bindings(e: el::El, g: integer, b: el_ex_object::Binding) -> el_ex_object::Binding {
+pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> el_ex_generic::Binding {
   vars: vector<integer> = [];
   types: vector<ir::TypeT> = [];
   for holder in b.vars {
@@ -1594,7 +1596,7 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_object::Binding) -> e
           if method == "" {
             continue;
           }
-          imp = el_ex_object::find_fn(e, method, concrete_type);
+          imp = el_ex_member::find_fn(e, method, concrete_type);
           if imp < 0 {
             continue;
           }
@@ -1622,11 +1624,11 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_object::Binding) -> e
       }
     }
   }
-  el_ex_object::Binding { vars: vars, types: types, ok: true }
+  el_ex_generic::Binding { vars: vars, types: types, ok: true }
 }
 
 // port: none — `Type::substitute` once per binding, as `Parser::substitute_all` does.
-fn substitute_all(t: ir::TypeT, b: el_ex_object::Binding) -> ir::TypeT {
+fn substitute_all(t: ir::TypeT, b: el_ex_generic::Binding) -> ir::TypeT {
   r = t;
   for h in b.vars {
     r = el_ex_base::substitute(r, h, b.types[h#index] ?? ir::TyUnknown { n: 0 });
@@ -2065,7 +2067,7 @@ fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: intege
     // receiver ranks beside them, so a concrete override always beats a `GENERIC` default.
     if len(defaults) > 0 {
       if len(args) > 0 {
-        conc = el_ex_object::find_fn(e, name, args[0]!, only);
+        conc = el_ex_member::find_fn(e, name, args[0]!, only);
         if conc >= 0 && (el::def(e, conc).def_type == el::DT_FUNCTION || el::def(e, conc).def_type == el::DT_GENERIC) && !candidates.contains(conc) {
           candidates += [conc];
         }

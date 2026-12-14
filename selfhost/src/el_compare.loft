@@ -11,6 +11,7 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_ex_null;
+use el_ex_operator;
 use el_ex_base::*;
 
 // `Parser::tuple_compare` — two tuples compared element by element (`==`, `!=`, `<`, `<=`, `>`,
@@ -156,5 +157,5 @@ fn lex_compare(e: el::El, vars: el_vars::Vars, op: text, i: integer, left: integ
 // resolution (`builtin_op`: an element's own `operator`, content equality, then `call_op`), as
 // Rust's `call_op` resolves it.
 fn elem(e: el::El, vars: el_vars::Vars, op: text, i: integer, left: integer, right: integer, le: vector<ir::TypeT>, re: vector<ir::TypeT>) -> ir::Node {
-  el_ex_null::builtin_op(e, vars, op, ex(ir::NdTupleGet { var: left, idx: i }, le[i]!), ex(ir::NdTupleGet { var: right, idx: i }, re[i]!)).code
+  el_ex_operator::builtin_op(e, vars, op, ex(ir::NdTupleGet { var: left, idx: i }, le[i]!), ex(ir::NdTupleGet { var: right, idx: i }, re[i]!)).code
 }

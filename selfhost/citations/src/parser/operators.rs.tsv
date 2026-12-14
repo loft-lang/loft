@@ -4,7 +4,10 @@ port	selfhost/src/el_cell.loft
 port	selfhost/src/el_convert.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_cast.loft
+port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_operator.loft
+port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft
 registered	@FR-F-ParamHeap	An argument that binds without a copy is the port's `argument_view`, which sits in the field-chain file.	selfhost/src/el_ex_object.loft
