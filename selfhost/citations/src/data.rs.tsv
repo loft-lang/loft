@@ -62,7 +62,6 @@ registered	@PLN166	the plan's definition index and child links are compile-speed
 registered	tests/layout_alignment.rs	a Rust test of the Rust tuple layout functions; it does not run the port
 registered	@PLN226	Why the Rust passes keep their memos in lock-guarded cells on `Data` rather than in thread-locals; the port keeps a pass's state in the values it passes down and never had a thread-local.
 registered	tests/extraction_hygiene.rs	The guard that the Rust core layer names no type of a higher one, which is why its memo holders erase the pass's type; the port has no such layering.
-registered	@FR-R-ValueRecord	the port keeps the closed-program condition of the value-record rewrite at the rewrite itself (`b.open_world`)	selfhost/src/ir_value_record.loft
 registered	@FR-R-InlineLeaf	the port keeps the open-program and observed-entries conditions of the leaf inline at the rewrite itself	selfhost/src/ir_leaf_inline.loft
 registered	@PLN201	The ledger's fault sites are named only under the host's ledger instrument, which the port does not run.
 registered	@PLN133	The port runner fetches nothing through a lazy-store driver; a bound collection runs on the Rust host or the C backend.

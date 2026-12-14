@@ -22,7 +22,6 @@ registered	THREADING.md	it says why the duplicate names are a field and not a th
 registered	@C3	it is the threaded browser page's pool start; the port writes no browser page module (cgen.loft's entries are a program unit and a tests unit)
 registered	loft#950	it is the browser page's asyncify save region; the port writes no browser page module (cgen.loft's entries are a program unit and a tests unit)
 registered	@FR-G-Own	the port keeps the yield hand-over in its generator writer, gen_yield	lib/loft_cgen/src/cgen_gen.loft
-registered	PACKAGES_C_BINDING.md	it gives the wasm rule for a #c call; the port writes no wasm32 unit (cgen.loft's entries are a program unit and a tests unit)
 registered	@FR-C-Boundary	it belongs to the call of a prebuilt library's #native function, which the port refuses ('a call of a function without a loft body', cgen_fn.loft call)
 registered	@FR-C-Publish	it belongs to the call of a prebuilt library's #native function, which the port refuses ('a call of a function without a loft body', cgen_fn.loft call)
 registered	loft#2227	it belongs to the call of a prebuilt library's #native function, which the port refuses ('a call of a function without a loft body', cgen_fn.loft call)
