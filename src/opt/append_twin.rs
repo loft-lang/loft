@@ -15,7 +15,7 @@
 //! buffer passed as an ordinary argument, a free — reads its content, and declines.
 //!
 //! The caller's half ([`call_site`]) asks that no argument reach X: a caller never hands a
-//! buffer one of its other arguments reaches (loft#1895 closed the one rebind that did), so
+//! buffer one of its other arguments reaches (`@FR-R-AppendTwin`'s caller clause), so
 //! X's root must be the frame's own buffer or a local, and no argument may name that root or
 //! a local whose dependencies do.  Both compiled backends write the twin (the C as `f__ap`,
 //! `c::body`); the interpreter copies as before and is the
@@ -235,7 +235,7 @@ impl Scan<'_> {
                     && matches!(args.get(2).map(Value::unspan), Some(Value::Int(0)))
             }
             // Appends into the buffer: the values may not read it.  `OpSliceVector` is the
-            // `(R-ByteCopy)` append of a span of ANOTHER vector — its source a value too.
+            // `@FR-R-ByteCopy` append of a span of ANOTHER vector — its source a value too.
             // `OpInsertVector` is not among them: it inserts at an index counted from the
             // buffer's start, which in a twin holds the caller's elements.
             "OpAppendVector" | "OpAppendTextBytes" | "OpPreAllocVector" | "OpSliceVector"
