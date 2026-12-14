@@ -166,7 +166,7 @@ pub(super) fn mixed_handle_views(code: &Value, function: &Function, data: &Data)
     views.intersection(&owned).copied().collect()
 }
 
-/// `(G-Hold)`, loft#1708 — a generator handle that lands in a SECOND holder while its source
+/// `@FR-G-Hold`, loft#1708 — a generator handle that lands in a SECOND holder while its source
 /// keeps its own hold takes a hold on the frame (`OpCoroutineRetain`), so each holder releases
 /// once and the frame dies with the last of them.
 ///
@@ -174,7 +174,7 @@ pub(super) fn mixed_handle_views(code: &Value, function: &Function, data: &Data)
 /// local (the scope sweep), and a generator frame (its end, or its abandonment).  A source
 /// KEEPS its hold when it is a parameter (the caller's, or a generator frame's), a view
 /// (`skip_free`), or a member read.  A fresh call hands its one hold over, and an owned local
-/// placed in a field MOVES there (`(H-Move)`, `handle_handoff`): neither is retained.  Before
+/// placed in a field MOVES there (`@FR-H-Move`, `handle_handoff`): neither is retained.  Before
 /// this, the source released the frame while the new holder still named it, and the holder
 /// answered null — `g = gen(); wrap(g)` returned from a function, `h = g` of a parameter.
 pub(super) fn retain_shared_handles(
@@ -351,7 +351,7 @@ impl RetainCx<'_> {
             }
             // A LOCAL that will release (not a view, `skip_free`) and is bound from another handle
             // VARIABLE: a parameter, a view, or a local that releases its own hold at its own
-            // scope end (loft#2748: `held = g` inside a block, an `if` arm or a loop pass, `g`'s
+            // scope end (`@FR-G-Hold`: `held = g` inside a block, an `if` arm or a loop pass, `g`'s
             // free released the frame `held` still named; in one scope the frame was released
             // twice).  A member read into such a local is the parser's move out of the member —
             // a destructuring binder of a temp — and the local's own flag already says it owns;

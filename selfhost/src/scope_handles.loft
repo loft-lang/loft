@@ -4,7 +4,7 @@
 // @PLN91 — `src/scopes/handles.rs` transcribed: generator HANDLES — which locals and tuple
 // members own a handle, which only view a member's handle, and the retain that keeps a handle
 // alive while a second holder shares it (`@FR-G-Hold`, `retain_shared_handles`, run by `check`
-// on each body before its scan, as Rust's is).
+// on each body before its scan, as Rust's is).  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -308,7 +308,9 @@ fn wrap_link_rhs(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> i
   }
 }
 
-// port: handles.rs fn RetainCx::kept — a handle whose source keeps its own hold.
+// port: handles.rs fn RetainCx::kept — a handle whose source keeps its own hold: a parameter, a
+// view or a member read.  An owned local placed in a field MOVES there (`@FR-H-Move`) and is not
+// retained.
 fn kept(b: ir::Bundle, f: ir::Function, cx: RetainCx, val: ir::Node) -> boolean {
   match scope_fn::unspan(val) {
     NdVar { n: x } => is_handle_link(f, x) || (is_handle_var(f, x) && (scope_fn::is_argument(f, x) || scope_fn::is_skip_free(f, x))),
