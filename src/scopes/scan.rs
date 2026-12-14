@@ -1683,7 +1683,7 @@ impl Scopes<'_> {
         }
         if let Value::Call(fn_nr, _) = unspanned
             && (*fn_nr as usize) < data.definitions.len()
-            && data.def(*fn_nr).is_loft_defined()
+            && data.loft_defined(*fn_nr)
             && !data.def(*fn_nr).return_adopts_fresh_store()
             && crate::use_analysis::adopts_minted_at_bind(data, function, tmp, unspanned)
         {

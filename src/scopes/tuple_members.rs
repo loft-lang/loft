@@ -429,7 +429,7 @@ fn member_mint(m: &Value, function: &Function, data: &Data) -> Option<MemberMint
         return None;
     };
     let def = data.def(*fn_nr);
-    if !def.is_loft_defined() {
+    if !data.loft_defined(*fn_nr) {
         return None;
     }
     if let Some(i) = def.hidden_return_buffer_attr() {

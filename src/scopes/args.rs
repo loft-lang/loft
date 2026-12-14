@@ -1337,7 +1337,7 @@ impl Scopes<'_> {
             return None;
         }
         let callee = data.def(outer_call);
-        if !callee.is_loft_defined() {
+        if !data.loft_defined(outer_call) {
             return None;
         }
         if matches!(callee.returned().base(), Type::Function(..)) {
@@ -1410,7 +1410,7 @@ impl Scopes<'_> {
         // not a statement list: the hoisted ops were rendered into the argument parens and
         // `--native` rejected the call with E0277 (`((), (), (), (), &str): AsRef<str>` in
         // 875-json-absent-text-field).
-        if !callee.is_loft_defined() {
+        if !data.loft_defined(outer_call) {
             return None;
         }
         // A callee returning a CLOSURE is not a heap return, and `returns_borrowed_view`
@@ -1701,7 +1701,7 @@ impl Scopes<'_> {
         let def = data.def(*fn_nr);
         // Only user/method bodies (n_* / t_*) — native helpers and the
         // OpCreateStack/OpVar* lowering ops never own a fresh return store here.
-        if !def.is_loft_defined() {
+        if !data.loft_defined(*fn_nr) {
             return None;
         }
         match &def.returned {
@@ -1730,7 +1730,7 @@ impl Scopes<'_> {
             if d.name().starts_with("OpCursorKeep") {
                 cargs.first().is_some_and(|inner| is_fresh_gen(inner, data))
             } else {
-                d.is_loft_defined() && matches!(d.returned.base(), Type::Iterator(..))
+                data.loft_defined(*nr) && matches!(d.returned.base(), Type::Iterator(..))
             }
         }
         if !crate::use_analysis::inline_handle_needs_holder(data, outer_call)

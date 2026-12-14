@@ -631,7 +631,7 @@ impl Scopes<'_> {
             }
             Value::Call(d, _) => {
                 let def = data.def(*d);
-                if !def.is_loft_defined() {
+                if !data.loft_defined(*d) {
                     return;
                 }
                 let (returned, opt) = def.returned().peel_optional();
@@ -803,7 +803,7 @@ impl Scopes<'_> {
     /// [`Self::arm_bind`] for a CALL tail: the temp its record answer takes, if it needs one.
     fn call_arm_bind(&self, d: u32, tail: &Value, bound: u16, data: &Data) -> Option<ArmBind> {
         let def = data.def(d);
-        if !def.is_loft_defined() {
+        if !data.loft_defined(d) {
             return None;
         }
         let (returned, opt) = def.returned().peel_optional();

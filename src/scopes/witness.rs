@@ -743,7 +743,7 @@ fn choice_delivering_temps(value: &Value, function: &Function, data: &Data) -> O
                 out.push(*r);
                 true
             }
-            Value::Call(d, args) if data.def(*d).is_loft_defined() => {
+            Value::Call(d, args) if data.loft_defined(*d) => {
                 let def = data.def(*d);
                 let attrs = def.attributes();
                 let deps = def.returned().depend();
@@ -894,8 +894,7 @@ pub(super) fn witness_set_kind(
         Value::Call(_, _) | Value::CallRef(_, _) => {
             let copied_by_both =
                 crate::use_analysis::callee_of(data, d_nr, value).is_some_and(|fn_nr| {
-                    data.def(fn_nr).is_loft_defined()
-                        && !data.def(fn_nr).return_adopts_fresh_store()
+                    data.loft_defined(fn_nr) && !data.def(fn_nr).return_adopts_fresh_store()
                 });
             // Spell `Unknown` alongside `Owned` at all three `mints` tests below so an
             // inconclusive oracle result still counts as potentially minting rather than
@@ -1133,7 +1132,7 @@ pub(super) fn mints_a_store_the_target_does_not_hold(
         return false;
     };
     let def = data.def(*fn_nr);
-    if !def.is_loft_defined() || !def.return_adopts_fresh_store() {
+    if !data.loft_defined(*fn_nr) || !def.return_adopts_fresh_store() {
         return false;
     }
     let names_v = |x: &Value| matches!(x.unspan(), Value::Var(w) if *w == v || *w == ov);

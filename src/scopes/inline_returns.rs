@@ -472,7 +472,7 @@ impl Scopes<'_> {
             return false;
         };
         let subject_is_user_call = match rhs.unspan() {
-            Value::Call(fn_nr, _) => data.def(*fn_nr).is_loft_defined(),
+            Value::Call(fn_nr, _) => data.loft_defined(*fn_nr),
             Value::CallRef(_, _) => true,
             _ => false,
         };
@@ -886,7 +886,7 @@ impl Scopes<'_> {
             && matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(_, rhs))
                 if matches!(rhs.unspan(), Value::Call(f, _)
                     if !data.def(*f).name().starts_with("Op")
-                        && data.def(*f).is_loft_defined()
+                        && data.loft_defined(*f)
                         && data.def(*f).returns_borrowed_view()))
             && !crate::env_once!(std::env::var_os("LOFT_NO_NCR_LIFT").is_some())
         {
@@ -1177,7 +1177,7 @@ impl Scopes<'_> {
         // receiver = arg0).
         if let Value::Call(fn_nr, _) = val.unspan() {
             let def = data.def(*fn_nr);
-            if def.is_loft_defined() {
+            if data.loft_defined(*fn_nr) {
                 // loft#879 — peel `Optional` for the match, restore it on the temp
                 // ([`Self::reopt`]).  The dep guards keep reading the BASE's dep,
                 // which is where a borrowed view records itself.

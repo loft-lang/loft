@@ -6681,7 +6681,7 @@ impl FnWriter<'_> {
             return Some((data.def(d).known_type(), false));
         }
         let f = ua::callee_of(data, self.d, x)?;
-        if !data.def(f).is_loft_defined() {
+        if !data.loft_defined(f) {
             return None;
         }
         if data.def(f).returned_ref {
@@ -6755,7 +6755,7 @@ impl FnWriter<'_> {
             };
             return base.map(|base| (data.def(d).known_type(), base));
         };
-        if !data.def(f).is_loft_defined() || data.def(f).returned_ref {
+        if !data.loft_defined(f) || data.def(f).returned_ref {
             return None;
         }
         match ua::ownership_of(data, self.d, x) {
@@ -10692,6 +10692,7 @@ impl FnWriter<'_> {
             || self.gen_elem.is_some()
             || (d as usize) >= data.definitions.len()
             || !data.def(d).is_loft_defined()
+            || !self.cx.body_seen(self.d, d)
             || !crate::opt::ranged_call::variant_gains(
                 data,
                 d,

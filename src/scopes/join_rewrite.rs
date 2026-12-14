@@ -380,7 +380,7 @@ pub(super) fn write_out_joined_copies(code: &mut Value, function: &Function, dat
                 return None;
             };
             let def = self.data.def(*fd);
-            if !def.is_loft_defined()
+            if !self.data.loft_defined(*fd)
                 || def.returns_borrowed_view()
                 || !matches!(
                     def.returned().peel_optional().0,

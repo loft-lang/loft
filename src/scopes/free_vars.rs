@@ -1882,7 +1882,7 @@ fn branch_arm_borrows_a_frame_local(
             .is_some_and(|l| branch_arm_borrows_a_frame_local(l, d_nr, function, data)),
         Value::Call(fn_nr, _) => {
             let def = data.def(*fn_nr);
-            def.is_loft_defined()
+            data.loft_defined(*fn_nr)
                 && matches!(
                     def.returned().peel_optional().0,
                     Type::Reference(_, _) | Type::Enum(_, true, _)

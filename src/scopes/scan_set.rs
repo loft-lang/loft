@@ -1345,9 +1345,7 @@ impl Scopes<'_> {
                 let Value::Call(fn_nr, args) = call else {
                     continue;
                 };
-                if (*fn_nr as usize) >= data.definitions.len()
-                    || !data.def(*fn_nr).is_loft_defined()
-                {
+                if (*fn_nr as usize) >= data.definitions.len() || !data.loft_defined(*fn_nr) {
                     continue;
                 }
                 for arg in args {
@@ -1404,7 +1402,7 @@ impl Scopes<'_> {
             // aliased return with a plain OpFreeRef, orphaning its text fields).
             // This decision and codegen's copy-or-adopt one have to name the SAME set
             // of callees, which is why the predicate lives in one place (loft#810).
-            && data.def(fn_nr).is_loft_defined()
+            && data.loft_defined(fn_nr)
         {
             let adopts_fresh_store = data.def(fn_nr).return_adopts_fresh_store();
             // @PLN164 B1 (`@FR-O-Move`) — a plain local bound from a callee that returns
@@ -3219,7 +3217,7 @@ fn call_view_root(value: &Value, data: &Data) -> Option<u16> {
     // into its argument without copying; any other loft-defined function answers what its bind's
     // lowering decides (a copy, or a join on the argument), and the local then owns it.
     // Nor an operator: a field or element read is a projection, the other half's.
-    if (def.is_loft_defined() && !def.returned_ref) || def.name().starts_with("Op") {
+    if (data.loft_defined(*d) && !def.returned_ref) || def.name().starts_with("Op") {
         return None;
     }
     let attrs = def.attributes();
@@ -3442,7 +3440,7 @@ impl Scopes<'_> {
         }
         if matches!(unspanned, Value::Call(_, _) | Value::CallRef(_, _))
             && let Some(fn_nr) = crate::use_analysis::callee_of(data, self.d_nr, unspanned)
-            && data.def(fn_nr).is_loft_defined()
+            && data.loft_defined(fn_nr)
             && (self.displaced_owned.contains(&ov)
                 || (!data.def(fn_nr).return_adopts_fresh_store()
                     && crate::use_analysis::view_elision_bind(

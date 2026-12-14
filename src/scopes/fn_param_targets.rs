@@ -74,7 +74,7 @@ impl<'a> FnParamTargets<'a> {
         };
         (d < self.data.definitions()
             && self.data.def_type(d) == DefType::Function
-            && self.data.def(d).is_loft_defined())
+            && self.data.loft_defined(d))
         .then_some(d)
     }
 

@@ -755,7 +755,7 @@ impl BufferUses {
             op.walk(&mut |v| {
                 if let Value::Set(x, rhs) = v
                     && let Value::Call(d_nr, args) = rhs.unspan()
-                    && data.def(*d_nr).is_loft_defined()
+                    && data.loft_defined(*d_nr)
                 {
                     for a in args {
                         if let Value::Var(b) = a.unspan() {
@@ -769,7 +769,7 @@ impl BufferUses {
                 let Value::Call(d_nr, args) = v else {
                     return;
                 };
-                if !data.def(*d_nr).is_loft_defined() {
+                if !data.loft_defined(*d_nr) {
                     return;
                 }
                 handed.clear();
