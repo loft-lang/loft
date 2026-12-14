@@ -185,10 +185,10 @@ impl Parser {
         out
     }
 
-    /// @P387 / @P383 — the user-facing argument types of a fn used as a
+    /// The user-facing argument types of a fn used as a
     /// first-class `fn` value.  Excludes the SYNTHETIC return buffer the fn-ref
     /// dispatch injects: `__work_ret` / `__retbuf` while still `__`-prefixed, AND
-    /// the @PLAN59 signature-time `__retbuf` after it's renamed to the returned
+    /// the signature-time `__retbuf` after it's renamed to the returned
     /// local's name (the return type's deps still name that attr).  Without this
     /// a value-returning fn mis-types as `fn(integer, S) -> S` and can't be used
     /// as a `fn` value.
@@ -356,7 +356,7 @@ impl Parser {
         // marked `hidden`, so excluding by `hidden` drops exactly them — and,
         // unlike the old "in the return deps" test, KEEPS a genuinely-returned
         // parameter (`fn f(s: text) -> text { s }` has `s` in its return deps
-        // but `s` is a real, non-hidden arg — @P387 case 2).
+        // but `s` is a real, non-hidden arg).
         (0..n_args)
             .filter(|&a| {
                 !self.data.def(fn_d_nr).attributes()[a].hidden
@@ -1134,7 +1134,7 @@ impl Parser {
             // backends then disagreed about what that meant.  The interpreter re-typed
             // the slot per assignment and ran; native takes the Rust local's type from
             // the FIRST assignment, so `_ = delete(…); _ = flag(); _ = delete(…)` emitted
-            // a `bool` lowering into a `u8` slot and the program did not compile (E0308).
+            // a `bool` lowering into a `u8` slot and the program did not compile.
             // Three assignments were needed — two types alternating is what breaks it —
             // which is why a discard-heavy function could work for a long time and then
             // stop when one more `_` was added.
@@ -1527,7 +1527,7 @@ impl Parser {
                 DefType::Function | DefType::EnumValue
             )
         {
-            // @P335: functions are stored mangled as `n_<name>` and are reached
+            // Functions are stored mangled as `n_<name>` and are reached
             // ONLY via the `n_`+ident lookup below — never by matching the RAW
             // identifier here.  Without this guard a user variable spelled
             // `n_day` raw-matches function `day` (stored `n_day`) and the
@@ -1569,7 +1569,7 @@ impl Parser {
                 // errors.  And only when no `.` follows: that is the field/qualifier
                 // form, which has its own report.
                 //
-                // The `Unknown(0)` above is what the assignment's @P376 poison keys on,
+                // The `Unknown(0)` above is what the assignment's poison keys on,
                 // so the root error lands and the cascade it used to hide behind
                 // ("missing argument for parameter 'v1' of `OpLtInt`" — an internal
                 // opcode name reaching the user) stays suppressed.
@@ -1629,7 +1629,7 @@ impl Parser {
                         );
                     }
                     // Now that the root error is reported, poison the type so nothing
-                    // downstream re-reports it — the same `Never` @P376 uses on an
+                    // downstream re-reports it — the same `Never` the assignment uses on an
                     // errored assignment RHS.  `Unknown(0)` is what the arity check
                     // reads as "no argument supplied", which is where
                     // "missing argument for parameter 'v1' of `OpLtInt`" came from.
@@ -1755,7 +1755,7 @@ impl Parser {
                 // `@FR-F-Std`: a function the program names, not a private stdlib item.
                 let nr = self.written_def(&prefixed);
                 if nr == u32::MAX {
-                    // @P335: the RAW fallback resolves names stored un-prefixed,
+                    // The RAW fallback resolves names stored un-prefixed,
                     // but must NOT match a FUNCTION — otherwise a user identifier
                     // spelled `n_<x>` aliases function `<x>` (stored `n_<x>`).
                     // Functions are only reachable via the `n_`+ident form above.
@@ -1788,7 +1788,7 @@ impl Parser {
             // The refusal was never a namespace rule, only this path: `for turn`
             // and `fn go(turn: integer)` accepted the name throughout.
             //
-            // The typed local is what @P392 added: without it the form produced a
+            // The typed local is what makes the form parse: without it the form produced a
             // function-ref `Value::Int`, back in parse_assign the `if let
             // Value::Var(_) = code` arm did not match, the `:` was never consumed,
             // and the user saw a confusing `Expect token ;`.  Binding yields the
@@ -1796,7 +1796,7 @@ impl Parser {
             // local `peek_token(":")` beside `at_binding_name` until loft#1079,
             // where the flat-`def_nr` site ABOVE — which has only the one
             // predicate — returned first for a `both:` function and reproduced the
-            // exact `Expect token ;` @P392 had cured here.  Now all three forms
+            // exact `Expect token ;` this binding cures.  Now all three forms
             // come from `at_binding_name`, so the sites cannot disagree again.
             if fn_d_nr != u32::MAX
                 && matches!(self.data.def_type(fn_d_nr), DefType::Function)
@@ -3583,7 +3583,7 @@ impl Parser {
                     break; // no forward progress (EOF) — bail rather than spin
                 }
             }
-            // @P376 — POISON the errored construction, PASS 2 ONLY.
+            // POISON the errored construction, PASS 2 ONLY.
             //
             // Pass 1 must DEFER as `Unknown(0)`: the construction may be a
             // forward / cross-package `Cell { … }` (or `[Cell { … }]`) whose
@@ -3712,7 +3712,7 @@ impl Parser {
     }
 
     /// Report a name READ that resolves to nothing; answers whether it reported, so a caller
-    /// that goes on to use the value can poison it (@P376) instead of explaining it again.
+    /// that goes on to use the value can poison it instead of explaining it again.
     pub(crate) fn known_var_or_type(&mut self, code: &Value, pos: &Position) -> bool {
         if let Value::Var(nr) = code {
             if !self.vars.exists(*nr) {
@@ -4022,7 +4022,7 @@ impl Parser {
             // type does not reach into it: `q: SqlText = "{"seed"}"` hands "seed" to the hole as
             // a value, never builds a second `SqlText`.  The channel is CLEARED for the hole
             // rather than gated, because a call inside it sets the channel for its own
-            // arguments, and those do target (`"{take("x{n}")}"`, loft#2064).
+            // arguments, and those do target (`"{take("x{n}")}"`).
             let saved_in_fmt = self.in_format_expr;
             self.in_format_expr = true;
             let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
@@ -4055,7 +4055,7 @@ impl Parser {
             // keeps the plain op, so `"{a / b}"` and `"{v[9]}"` log their line.  A `??` inside
             // the hole still takes the silent peer.
             self.un_ref(&mut tp, &mut format);
-            // @P376 — the format expression resolved to `Unknown`: a directly
+            // The format expression resolved to `Unknown`: a directly
             // interpolated unresolved name (`print("{zzz}")`, zzz undefined)
             // whose root "Unknown variable 'zzz'" already fired.  Returning
             // `Void` here aborted mid-placeholder — the lexer never entered
@@ -4175,8 +4175,8 @@ impl Parser {
                         // accept whatever that expression produced.  `{n:0>5}` — the
                         // zero-pad-right spelling a Rust reader writes — parsed `0 > 5`
                         // as a comparison and handed a BOOLEAN to the width: no padding
-                        // at all on `--interpret`, and `E0308 expected i64, found bool`
-                        // straight from rustc on `--native`.  Neither named the spec.
+                        // at all on `--interpret`, and a type error on `--native`.
+                        // Neither named the spec.
                         //
                         // It is the residual of the defect `string_states` closed for the
                         // FLAGS.  A pad character is claimed before the flags, but only
@@ -4188,7 +4188,7 @@ impl Parser {
                         // LITERAL, which `append_data_fp` splits into width and
                         // precision; a float VARIABLE is not that spelling and is refused
                         // with the rest.
-                        // `never` is a width that already reported (@P376).
+                        // `never` is a width that already reported.
                         let width_is_a_number =
                             matches!(w_tp, Type::Integer(_) | Type::Unknown(_) | Type::Never)
                                 || (matches!(w_tp, Type::Float)
@@ -4453,7 +4453,7 @@ impl Parser {
         }
         // @FR-F-Target — `lit` is what makes the type a target, so a `lit` of another shape is
         // refused here rather than skipped: skipped, every literal run of the template was
-        // dropped and only the holes reached the target (loft#2056).
+        // dropped and only the holes reached the target.
         if self.data.attributes(d_nr) != 2 {
             // Once per template: every literal run reaches the same `lit`, so a second refusal
             // says nothing the first did not.
@@ -4529,8 +4529,8 @@ impl Parser {
                 Self::hole_kind(self.data.def(*d_nr).name())
             }
             Type::Enum(d_nr, _, _) => Self::hole_kind(self.data.def(*d_nr).name()),
-            // `Never` is a poisoned hole whose own diagnostic already fired
-            // (@P376); adding a second one would bury the root error.
+            // `Never` is a poisoned hole whose own diagnostic already fired;
+            // adding a second one would bury the root error.
             Type::Never | Type::Unknown(_) => return,
             _ => {
                 if !self.first_pass {
@@ -4572,7 +4572,7 @@ impl Parser {
         // @FR-F-Target-Kind — a hole IS a call of the target's method, so it is checked and
         // converted as one: emitted bare, a text into an `integer` parameter crashed the
         // interpreter and failed rustc, a 300 reached a `u8` parameter, and an `integer?` hole
-        // into an `integer` parameter gave no `(N-Store)` warning (loft#2056).
+        // into an `integer` parameter gave no `(N-Store)` warning.
         let self_tp = self.vars.tp(var).clone();
         let mut call = Value::Null;
         self.call_nr(
@@ -6433,8 +6433,7 @@ impl Parser {
     /// arrives through the TYPED accessors (`bx.tag` is `OpGetText(bx, 28)`), whose second
     /// argument is a field offset for some and a SIZE for others (`OpGetVector(v, size,
     /// index)`) — telling them apart needs a list of ops that reads offsets, and a list like
-    /// that drifts silently against a new op, which is the failure mode PERFORMANCE-history.md § Design
-    /// P8 records for the five mutation deny-lists.  So a sibling read spelled with a typed
+    /// that drifts silently against a new op.  So a sibling read spelled with a typed
     /// accessor stages a temp it does not need.  That is the cheap mistake, it is bounded by
     /// the literal's own field count, and closing it wants the field's declared SPAN rather
     /// than another list.
@@ -7459,7 +7458,7 @@ impl Parser {
     /// values report is reported by that second read.  `None` when a variable stays unbound
     /// or two fields bind it to two types: the first read was the literal's whole read, and
     /// on pass 2 the refusal names the variable and the annotation that cures it, unless a
-    /// value already reported (@P376: the site is poisoned, not explained twice).
+    /// value already reported (the site is poisoned, not explained twice).
     ///
     /// The first read leaves no trace, because pass 2 may not repeat it: a bound variable's
     /// pass-1 type is the literal's expected instance there.  Whatever it numbers per pass
@@ -7581,7 +7580,7 @@ impl Parser {
                     continue;
                 }
                 // `null`, a call answering nothing and a value poisoned by its own report
-                // (@P376) name no type; they bind nothing.
+                // name no type; they bind nothing.
                 let got = Self::resolve_type_var(&self.data, declared, v, value);
                 if got.is_unknown() || matches!(got.base(), Type::Null | Type::Void | Type::Never) {
                     continue;
@@ -9955,8 +9954,8 @@ impl Parser {
     /// record pointer and `0` is its absence (@FR-L-Null), so write that and say so.  Left to
     /// `to_default` it became the discriminant-shaped `Value::Enum(0, …)`, which
     /// `set_field_no_check` wrote as `OpCopyRecord(0u8, <field>)` — a record copy from a
-    /// source that is no record: an out-of-range store index on `--interpret`, and rustc
-    /// E0308 (`u8` where a `DbRef` is expected) on `--native` (loft#1782).
+    /// source that is no record: an out-of-range store index on `--interpret`, and a type
+    /// error (`u8` where a `DbRef` is expected) on `--native` (loft#1782).
     fn omitted_struct_enum_is_absent(
         &mut self,
         list: &mut Vec<Value>,
@@ -10215,15 +10214,11 @@ impl Parser {
         }
     }
 
-    /// @P308 — the specific keyed-collection db type id (the id
+    /// The specific keyed-collection db type id (the id
     /// `OpReplaceKeyed` / `copy_claims` need) to deep-copy a `hash`/`sorted`/
     /// `index` field from an expression, else `None` (the caller keeps the
-    /// bare-push).  `spatial` is excluded (`copy_claims` unimplemented, per
-    /// @P295).  Mirrors the keyed-LOCAL `keyed_kt` logic in
-    /// `expressions.rs::parse_assign_op`.  (Sorted/index were briefly
-    /// HASH-only while @P309 — a deep-copy data-loss/hang when `index<T>`
-    /// grew the shared element struct — was open; now fixed in
-    /// `copy_claims_array_body`.)
+    /// bare-push).  `spatial` is excluded (`copy_claims` unimplemented).  Mirrors the
+    /// keyed-LOCAL `keyed_kt` logic in `expressions.rs::parse_assign_op`.
     ///
     /// Asks through `.base()`, the reading [`crate::parser::vectors::is_keyed`] already
     /// takes: a `hash<E[k]>?` field is stored as the hash it names plus one reserved null,
@@ -10504,7 +10499,7 @@ impl Parser {
                 && !self.first_pass
                 && !matches!(value, Value::Insert(_) | Value::Null)
             {
-                // @P308 — a keyed-collection field (hash/sorted/index)
+                // A keyed-collection field (hash/sorted/index)
                 // initialised from an EXPRESSION (`F{ h: build() }` /
                 // `F{ h: c }`) must be DEEP-COPIED into the field, exactly
                 // like the Vector branch above deep-copies via OpAppendVector.
@@ -10517,7 +10512,7 @@ impl Parser {
                 // copied.  The `0x8000` bit frees a fresh-storage call source.
                 // An empty/literal `[]` keeps the bare push (field stays
                 // empty — correct).  Radix is excluded by `keyed_field_kt`
-                // (copy_claims panics for it, per @P295).
+                // (copy_claims panics for it).
                 let pos = self
                     .database
                     .position(self.data.def(td_nr).known_type(), field);
@@ -10580,14 +10575,14 @@ impl Parser {
                 list.push(o.clone());
             }
         } else {
-            // @P279 — when pass-1 sees an Unknown value being assigned
+            // When pass-1 sees an Unknown value being assigned
             // to a typed field, suppress the diagnostic.  Unknown
             // values in pass-1 almost always come from a forward fn
             // ref whose return type hasn't been registered yet;
             // pass-2 re-runs this check with all defs visible and
             // fires the diagnostic for any GENUINE mismatch.  Mirrors
             // the pass-1 tolerance in `field()` / `parse_index()`
-            // that closed @P281 / @P278 (same architectural fix:
+            // (same architectural fix:
             // pass-1 mustn't emit errors pass-2 will naturally
             // resolve).  `set_field_no_check` still runs so codegen
             // stays consistent with pass-2.

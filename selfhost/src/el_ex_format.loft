@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Expression elaboration, part: format strings — a template's holes, each hole's spec and its
-// width, and the appends that render a value into the text (`@FR-F-Spec`, `@FR-F-Target`).
+// width, and the appends that render a value into the text (`@FR-F-Spec`, `@FR-F-Target`).  A
+// string literal with `{expr}` holes is feature @F35.
 // The calls and operators beside them are `el_ex_call`.
 use el_ex_base::*;
 use ir;
@@ -110,7 +111,8 @@ pub fn type_method(e: el::El, d: integer, name: text) -> integer {
 
 // `Parser::hole_kind`: the hole kind a value of type `name` asks for, its name in the case a
 // method is written in — a word starts at a capital after a lower-case letter or a digit, or
-// at the last capital of an acronym run (`SQLIdent` -> `sql_ident`, `Name` -> `name`).
+// at the last capital of an acronym run (`SQLIdent` -> `sql_ident`, `Name` -> `name`).  A value of
+// the library's own type is a hole kind of its own, which it takes inline (@PLN124 H6).
 pub fn hole_kind(name: text) -> text {
   out = "";
   cs: vector<character> = [for c in name { c }];
@@ -139,6 +141,7 @@ pub fn hole_kind(name: text) -> text {
 // block answers the record ("Formatted object").  A hole's kind is its type's (`text`, `int`,
 // `float`, …, a struct or enum by its name); nullability is not a kind.  A format spec on such
 // a hole, a kind the target has no method for, and a `lit` of another shape are refused by name.
+// The record is the accumulator the template builds into (@PLN124).
 pub fn template_object(e: el::El, vars: el_vars::Vars, parts: vector<integer>, target: integer) -> Ex {
   rt = ir::TyReference { n: target, dep: [] };
   var = el_vars::work_format(vars, rt);
@@ -207,7 +210,9 @@ fn template_lit(e: el::El, vars: el_vars::Vars, target: integer, var: integer, s
   true
 }
 
-// `format_hole`: `hole_<kind>(var, v)`, the kind the hole's type names.
+// `format_hole`: `hole_<kind>(var, v)`, the kind the hole's type names — a call of the target's
+// method, its argument checked and converted as any call's; a kind the target defines no method
+// for is refused (`@FR-F-Target-Kind`).
 fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, x: Ex, list: vector<ir::Node>) -> boolean {
   t = el_types::base(x.tp);
   kind = match t {
@@ -250,7 +255,8 @@ fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, 
 // `__work_N` text — set to the text before the first hole, each hole's value formatted onto it
 // (`append_data`), each literal part after a hole appended — and the block answers the work
 // text, typed as text that depends on it.  A hole's format spec (`{x:>8.2}`) tunes how its value
-// renders (`hole_spec`); a spec this port does not read yet is refused by name.
+// renders (`hole_spec`); a spec this port does not read yet is refused by name.  A hole holds an
+// expression (`@FR-F-Interp`): an empty one is refused.
 #long "inherited"
 pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>) -> Ex {
   last = parts[-1];
@@ -1142,7 +1148,8 @@ fn owned_spec_text(e: el::El, from: integer, to: integer) -> text {
 
 // `field_shape` with `owned_spec_text` and `spec_is_data`: the spec a type's own `to_text`
 // takes, its field-shaping front — a fill before an alignment, the alignment, a width that does
-// not start with `0` — taken off and applied to the text it answers (`@FR-F-Spec`); the rest
+// not start with `0`, since a leading `0` pads the number (`@FR-F-Spec-Zero`) — taken off and
+// applied to the text it answers (`@FR-F-Spec`); the rest
 // reaches the operator as written.  `:j` is the built-in JSON whatever the type defines
 // (`@FR-F-Mode`), so the built-in grammar reads it.
 fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt? {

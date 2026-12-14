@@ -1074,7 +1074,8 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SCall { at, f, args } => el_ex_object::call_expression(e, vars, at, f, args),
     SString { parts } => {
       // (`@FR-F-Target`: a template whose expected type is a struct with a `lit` method builds
-      // that value, `interpolation_target`.)
+      // that value, `interpolation_target`.  The expectation is the one node's a bind reads, so a
+      // hole, another node, never builds one, `@FR-F-Target-Pos`.)
       tg = if n == vars.expect_node { el_ex_format::interpolation_target(e, vars.expect) } else { -1 };
       if tg >= 0 && len(parts) >= 1 { el_ex_format::template_object(e, vars, parts, tg) } else { el_ex_format::string_expression(e, vars, parts) }
     },

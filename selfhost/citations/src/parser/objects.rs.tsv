@@ -1,4 +1,4 @@
-uncarried	165
+uncarried	138
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -14,3 +14,5 @@ port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_ex_pattern.loft
 port	selfhost/src/el_ex_vector.loft
+registered	@C80	The null a fault in a hole yields, and its plain `null` rendering, come from the shared runtime's ops; the port emits the same appends.
+registered	@FR-R-FormatAppend	Writing a format string appended to a text into that text is the port's `format_append`.	selfhost/src/el_expressions.loft
