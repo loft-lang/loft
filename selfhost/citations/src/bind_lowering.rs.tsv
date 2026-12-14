@@ -1,7 +1,6 @@
 uncarried	1
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_ir/src/binds.loft
-registered	@FR-L-Null	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
 registered	@FR-C-Ref	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
 registered	@PLN25	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
 registered	loft#1248	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft

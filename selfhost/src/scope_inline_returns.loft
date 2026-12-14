@@ -408,7 +408,7 @@ fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir
 
 // ── the fn-ref call ──
 
-// port: use_analysis.rs fn callref_capture_blocks
+// Can what this fn-ref call returns be one of the closure's captures (loft#1485)?
 pub fn callref_capture_blocks(s: scope_scan::Scopes, b: ir::Bundle, call: ir::Node) -> boolean {
   v = match scope_fn::unspan(call) { NdCallRef { var } => var, _ => return false };
   if !binds::callref_captures(b, s.d_nr, scope_fn::unspan(call)) {

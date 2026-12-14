@@ -102,7 +102,8 @@ pub fn ret_promo_peels(t: ir::TypeT) -> boolean {
 }
 
 // src/use_analysis.rs:3870 fn first_bind_shape — the shape a FIRST bind of a call's answer is
-// lowered by: a `τ?` as its `τ` twin (`LOFT_NO_NULLABLE_RETBUF` unset, default ON).
+// lowered by: a `τ?` as its `τ` twin (`LOFT_NO_NULLABLE_RETBUF` unset, default ON), since a
+// record callee delivers through the same buffer in either spelling (`@FR-N-Road`).
 pub fn first_bind_shape(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner } => inner,
@@ -929,7 +930,8 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
 // src/use_analysis.rs fn is_copyable_projection — a projection a record COPY can be read from:
 // one rooted at a variable (`projection_container_var`), or one rooted at a top-level constant
 // (`projection_of_constant`).  Both are places a plain bind views (`@FR-B-View-Base`), and the
-// arms that take the copy ask here, so the two roots cannot drift apart.
+// arms that take the copy ask here, so the two roots cannot drift apart.  A part of a constant
+// handed to a writing parameter is a copy, as the whole is (`@FR-H-WriteLocked-Static`).
 pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
   projection_container_var(b, value) != null || projection_of_constant(b, value)
 }
@@ -1003,7 +1005,8 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
         return slot_read_var(b, vc!, slot_vars, slot_reads);
       }
       // A tagged `__nullable<S>` slot's read is the slot's payload when present
-      // (`@FR-L-Null-Tag`): the walk goes on into it.
+      // (`@FR-L-Null-Tag`): the walk goes on into it, a place inside the slot's holder that a
+      // write to the slot disturbs as it does any field (`@FR-B-Disturb`).
       if tag_read_payload(b, cond, t, f) {
         return projection_container_walk(b, t, slot_vars, slot_reads);
       }
@@ -1145,7 +1148,9 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
 
 // src/use_analysis.rs:3225 fn protectable_ref_args — which ref-typed arguments of this call the
 // store-lock bracket can protect, and do they cover every one?  `defs` is the calling function's
-// `own::function_defs`.
+// `own::function_defs`.  Both call spellings are read: a fn-ref site read as no call would get
+// an empty, incomplete witness set (loft#1245).  The copy's COVERAGE question (loft#981,
+// loft#982): a set read as complete while protecting nothing frees a parameter's store.
 pub fn protectable_ref_args(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
   r = ProtectableArgs { slots: [], covers_all: false };
   match call {
@@ -1215,7 +1220,10 @@ fn protectable_args_of(b: ir::Bundle, defs: own::Defs, call: ir::Node, args: vec
     if returns_record && scalar_vector {
       continue;
     }
-    // src/use_analysis.rs fn is_protectable_store_type — `is_dbref(tp.base())`.
+    // A store the bracket can protect is a DbRef once its `τ?` is peeled: a `τ?` value is the
+    // same DbRef (`@FR-L-Null`), so a nullable parameter is protected as its dense twin is.  A
+    // hash parameter's element is protected through its container, as
+    // `tests/scripts/882-keyed-element-read-borrows-its-container` guards.
     protectable = own::base_is_dbref(t);
     // The arms match the argument AS GIVEN, spans included; only `view_root_slots` peels them.
     match arg {
@@ -1445,7 +1453,9 @@ fn fnref_return_borrows_closure(d: ir::Definition) -> boolean {
 // src/use_analysis.rs:4821 fn callee_of — the definition this call reaches, in EITHER spelling;
 // null for `None` (not a call, or a fn-ref whose target is unresolved, ambiguous, or a nullable
 // struct return borrowing its closure).  `defs` is the calling function's `own::function_defs`:
-// a `CallRef` resolves through `fnref_target_of(defs.rhs[v])`.
+// a `CallRef` resolves through `fnref_target_of(defs.rhs[v])`.  A nullable struct return, read
+// in both spellings (loft#1114), is admitted where it borrows a VISIBLE argument, which the
+// reassign copy's bracket protects (loft#1353).
 pub fn callee_of(b: ir::Bundle, defs: own::Defs, value: ir::Node) -> integer? {
   pc = own::place_ref_call_inner(value);
   if pc != null {
@@ -1754,7 +1764,8 @@ fn buffer_only_minted(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
 
 // src/use_analysis.rs:3764 fn call_return_frees_source — may this call site set
 // `OpCopyRecord`'s `0x8000` source-free bit on the store the call returned?  `d` is the calling
-// function, `defs` its `own::function_defs`.
+// function, `defs` its `own::function_defs`.  A capturing fn-ref whose capture can be returned
+// never does: the store may be a live variable's (loft#1114).
 pub fn call_return_frees_source(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::Defs, call: ir::Node) -> boolean {
   if call_of(call) == null && callref_var(call) == null {
     return false;
@@ -1792,13 +1803,16 @@ pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::D
 
 // src/use_analysis.rs:4367 fn adopts_minted_at_bind — does `v = value` ADOPT the record the
 // callee minted?  `LOFT_NO_ADOPT_FIRST_BIND` unset (`keys::adopt_first_bind_enabled`, default
-// ON), so it is the shape half alone.
+// ON), so it is the shape half alone (@PLN164 B1).  The answer holds whichever way the bind is lowered: the
+// adopt takes the callee's store, and the `@FR-R-Switch` off form copies it into one `v` owns.
+// Only a direct call adopts: a fn-ref call's empty deps cannot license it (`@FR-O-Opaque`).
 pub fn adopts_minted_at_bind(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   binds_the_callees_minted_store(b, ops, f, v, value)
 }
 
 // src/use_analysis.rs:4386 fn binds_the_callees_minted_store — a direct call to a loft-defined
 // callee returning exactly its promoted buffer, bound to a plain local that is not that buffer.
+// A `-> S?` return is read by its nullability marker, never by a missing arm (`@FR-N-Shape`).
 fn binds_the_callees_minted_store(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   match value {
     NdSpan { pos: _, inner } => binds_the_callees_minted_store(b, ops, f, v, inner),

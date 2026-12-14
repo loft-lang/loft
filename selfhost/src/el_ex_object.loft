@@ -571,7 +571,8 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
 // names the instance its field values bind: each type variable, in header order, takes the
 // first field whose declared type mentions it and whose value resolves it (`resolve_type_var`),
 // and the instance is minted (`instance_def`) — the literal names the instance it builds
-// (@PLN165 D4).
+// (@PLN165 D4).  A place's declared type (`expected`) is the context a generic literal standing
+// there takes its instance from (loft#2731).
 #long "inherited"
 pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }, base: integer? = null) -> integer {
   if d < 0 {

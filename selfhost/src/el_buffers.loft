@@ -610,7 +610,8 @@ fn answer_can_hold(t: ir::TypeT, i: integer) -> boolean {
 }
 
 // `dead_store_accesses`' decline, read conservatively: `v` named only by its trio and as the
-// destination of writes (`OpSet…`), never read.
+// destination of writes (`OpSet…`), never read — the per-variable access classification of
+// @PLN107 S1.
 fn dead_store(e: el::El, code: ir::Node, v: integer) -> boolean {
   // `appended_copy` (loft#1840): a local a bind filled by one whole copy, which the program then
   // appends to — the append's own ops write into it and observe nothing of its content.

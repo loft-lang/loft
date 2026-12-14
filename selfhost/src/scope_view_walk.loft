@@ -1759,7 +1759,9 @@ pub struct VPlace {
 }
 
 // `use_analysis::view_source_place_depth`: `projection_walk` counting the two nullable element
-// reads as projections; null for no place.
+// reads as projections, since `v[i]` is typed `τ?` (`@FR-N-Index`); null for no place.  The
+// depth tells a view a growth of `vv[0]` moves (`vv[0][0]`) from the element slot `a = vv[0]`
+// that re-reads the repointed handle (`@FR-B-View-Depth`).
 pub fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
   view_source_place_depth_at(b, value, 0)
 }
@@ -2462,6 +2464,9 @@ fn is_null_node(b: ir::Bundle, x: ir::Node) -> boolean {
   }
 }
 
+// A write through a link reaches the place it names: a written compiler temp, `&` binding,
+// `RefVar` or loop variable (a view of the element it was given, `@FR-I-Item`) adds the
+// variables its type depends on, to a fixpoint.
 fn links_reach_their_places(f: ir::Function, written: vector<integer>) {
   n = scope_fn::count(f);
   more = true;
@@ -2672,6 +2677,8 @@ fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_m
   written
 }
 
+// The locals of `body` written through, a closure built in it counting as a write through each
+// capture its lambda writes (`@FR-L-CapWrite`).
 fn written_through_locals(b: ir::Bundle, body: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   written: vector<integer> = [];
   scope_value_struct::find_field_written_vars(b, body, written);
@@ -3000,6 +3007,8 @@ fn walk_lambda_written(b: ir::Bundle, n: ir::Node, cp: integer, cw_done: vector<
   }
 }
 
+// The `__closure` field offsets lambda `d_nr` writes through; a capture rebound in the lambda
+// (an `OpSetDbRef` INTO the record) is no write through it (`@FR-L-CapRebind`).
 fn lambda_written_fields(b: ir::Bundle, d_nr: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>) -> vector<integer> {
   if d_nr < 0 || d_nr >= len(b.data.definitions) || scope_fn::has(visiting, d_nr) {
     return [];

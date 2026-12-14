@@ -72,6 +72,7 @@ pub struct CopySite {
 pub struct Uses {
   pos: integer,
   loop_depth: integer,
+  // Inside a `yield`'s value: a record copy there is one `@FR-G-Own` requires, never a move.
   in_yield: boolean,
   last_use_pos: vector<integer>,
   other_max_pos: vector<integer>,
@@ -343,7 +344,8 @@ fn handed_vars(b: ir::Bundle, n: ir::Node, out: vector<boolean>) {
   }
 }
 
-// port: use_analysis.rs fn caller_stores_stable
+// Can nothing in this function write a store its CALLER holds by a route the per-variable
+// `written` fact does not name?  Only then may a copy off a parameter elide (`@FR-H-Elide`).
 fn caller_stores_stable(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, written: vector<boolean>) -> boolean {
   if opaque(code) {
     return false;
@@ -444,6 +446,8 @@ pub fn elision_plans(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir
     if source_base < 0 {
       continue;
     }
+    // The vars that borrow `v`, read off deps with the nullability marker peeled: deps are a
+    // lifetime property, agnostic to `Optional` (@PLN25).
     borrowers: vector<integer> = [];
     for e in 0..n {
       if e != v && scope_fn::has(scope_fn::depend(scope_fn::base(scope_fn::tp(f, e))), v) {
@@ -487,7 +491,9 @@ pub struct MovePlan {
 
 // The source a construction or record copy may MOVE instead of copying, -1 for none: a
 // parameter's store is the caller's, and a source read after the copy keeps its copy — aliasing
-// is only a last-use elision (`@C86`).
+// is only a last-use elision (`@C86`).  A store var that is ALSO handed a value, or a view of a
+// user record's field, has no build to retarget: moving it would drop the copy with nothing in
+// its place (loft#2148).
 fn move_elidable_source(u: Uses, f: ir::Function, src: integer, end: integer) -> integer {
   if src < 0 || scope_fn::is_argument(f, src) {
     return -1;

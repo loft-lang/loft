@@ -143,9 +143,9 @@ fn unspan_path(n: ir::Node, path: text) -> text {
   p
 }
 
-// port: use_analysis.rs fn read_only_record_locals — `read_only_uses` with `marked` false and
-// `through` false: per variable, whether its one `Set` is the only write and every read is under
-// a scalar getter.
+// The record locals of a body that are only ever READ (@PLN157 § V-g) — `read_only_uses` with
+// `marked` false and `through` false: per variable, whether its one `Set` is the only write and
+// every read is under a scalar getter.
 pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer) -> vector<boolean> {
   oks: vector<boolean> = [for _ in 0..n_vars { true }];
   sets: vector<integer> = [for _ in 0..n_vars { 0 }];

@@ -564,7 +564,9 @@ fn tuple_returned_walk(n: ir::Node, copy_d: integer, roots: vector<integer>) {
   }
 }
 
-// port: use_analysis.rs Census::emit (the `lease_sites` half)
+// The `lease_sites` half of the census's emit: a move of a copy whose record leases the whole
+// value and owns no droppable gets its cascade call — a type that owns none holds no lease
+// (`@FR-H-Lease`).
 fn emit_site(b: ir::Bundle, cx: Census, node: ir::Node, dst: ir::Node, rec_d: integer, from_vars: vector<integer>, fresh_src: boolean, lease: integer) {
   if rec_d < 0 {
     return;
@@ -632,7 +634,8 @@ fn all_lifts(f: ir::Function, vars: vector<integer>) -> boolean {
   true
 }
 
-// port: use_analysis.rs Census::scan
+// The census walk over one body: every copy of a record with a release, with the verdict the
+// copy-lease rules give it (@PLN163), which the lease calls are emitted from.
 #long "inherited"
 fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
   node = scope_fn::unspan(raw_node);

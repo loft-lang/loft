@@ -1,4 +1,4 @@
-uncarried	98
+uncarried	15
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
@@ -17,3 +17,28 @@ registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is 
 registered	@PLN166	Names the hasher the Rust pass's own maps use; the port's maps are the runtime's and have no hasher to choose.
 registered	COPY_DIAGNOSTICS.md	The copy diagnostic rows and their report (`--report-copies`, `LOFT_WARN_COPIES`) are host tooling the port does not replace, as its header says.
 registered	@PLN131	The copy-site locations and the fixes' tiers serve the diagnostic rows and suggestions, host tooling the port does not replace: its diagnostics carry no fixes.
+registered	@FR-B-Ref-Alias	The in-versus-to fact `view_source_place_indexed` answers is read in the port by the reshape refusal itself, from the view depth.	selfhost/src/scope_reshape_refusals.loft
+registered	@FR-B-View-Depth	The view depth is computed by the port's view walk, which keeps `view_source_place_depth`.	selfhost/src/scope_view_walk.loft
+registered	@FR-N-Index	The nullable element reads counted as projections are counted in the port's view walk, which keeps `view_source_place_depth`.	selfhost/src/scope_view_walk.loft
+registered	@FR-I-Item	The port keeps `links_reach_their_places` in its view walk.	selfhost/src/scope_view_walk.loft
+registered	@FR-L-CapWrite	The port keeps `written_through_locals` in its view walk.	selfhost/src/scope_view_walk.loft
+registered	@FR-R-FlatCopy	`copy_allocates_nothing` serves the copy survival split, a diagnostic the port does not carry, as its header says.
+registered	@PLN102	The transparent-link widening it builds (`LOFT_LINK_WIDEN`) is refused by the port's scope check where the switch is set; the fold lint it also names is a port gap.	selfhost/src/scope_check.loft
+registered	@PLN107	The port keeps the dead-store access classification only as the work-buffer decline that reads it.	selfhost/src/el_buffers.loft
+registered	loft#1840	The port keeps the appended-copy case of the access classification in the work-buffer decline.	selfhost/src/el_buffers.loft
+registered	@PLN101	Cited at the copy survival split, which the port does not carry as its header says, and in the dead-store lint, a port gap.
+registered	@PLN35	Names the static return-source-free detector of the introspect overlay, which the port's ownership report leaves out as own.loft's header says.
+registered	@PLN89	Names the differential oracle that validates the Rust verdicts; the port's are held to them by the loft-in-loft gate instead.
+registered	@PLN94	`classifies_structurally` serves the dataflow oracle of src/ownership_cfg.rs, which the port has not ported (NONE.tsv).
+registered	@PLN229	Names why the view binds are memoised per `DefsMemoScope`; the port keeps no such memo and has no scope to drop it with.
+registered	DIAGNOSTICS.md	Points at the copy diagnostics' bucket and fix lines (`COPY_DIAGNOSTICS.md`, `DIAGNOSTICS.md` § Fix lines), host tooling the port does not replace: its diagnostics carry no fixes.
+registered	formal/rewrites.md	Cited at the link observability oracle of the transparent-link widening, which the port refuses where `LOFT_LINK_WIDEN` is set.	selfhost/src/scope_check.loft
+registered	tests/link_obs_oracle.rs	The guard of the report-only link observability oracle, a widening the port refuses where `LOFT_LINK_WIDEN` is set.	selfhost/src/scope_check.loft
+registered	tests/link_safe_oracle.rs	The guard of the report-only link safety oracle, a widening the port refuses where `LOFT_LINK_WIDEN` is set.	selfhost/src/scope_check.loft
+registered	loft#2620	Names why the Rust callee summaries are computed once per program; the port keeps its own per-function mask memo in the view walk (`callee_written_mask`).
+registered	loft#2039	Inside `warn_copies`, the copy diagnostic rows, host tooling the port does not replace.
+registered	loft#2342	Inside `warn_copies`, the copy diagnostic rows, host tooling the port does not replace.
+registered	loft#759	The `&`-publish detector of the introspect overlay, which the port's ownership report leaves out as own.loft's header says.
+registered	loft#1190	Inside `survival_class`, the copy survival split, which the port does not carry as its header says.
+registered	loft#1460	`root_element_index`'s literal-index sparing is left out of the port's view walk, which answers a superset of the Rust as its header says.	selfhost/src/scope_view_walk.loft
+registered	loft#1697	Names why `function_defs` is memoised per `DefsMemoScope`; the port keeps no such memo.

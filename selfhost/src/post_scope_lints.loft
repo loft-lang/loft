@@ -256,6 +256,8 @@ fn is_captured_var(f: ir::Function, name: text) -> boolean {
   false
 }
 
+// The copy refusal `@FR-H-Copy-Refuse` states: a copy of a droppable takes its own lease or is
+// refused (@C121), worded by what was copied.
 fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
   twice = "so the copy releases it a second time";
   it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };
@@ -1118,7 +1120,7 @@ fn walk_fn_lints(
     }
     SAssign { at, op, target, e: rhs } => {
       tnd = cx.p.nodes[target]!;
-      // Check lost write into a non-`&` call return temporary (`get_item().x = 1`):
+      // Check lost write into a non-`&` call return temporary (`get_item().x = 1`, loft#894):
       match tnd {
         SMember { e: recv, call: tcall } => {
           if !tcall && recv != null {
@@ -1385,6 +1387,9 @@ fn check_routine_lengths(e: el::El, items: vector<integer>) {
   }
 }
 
+// The post-scope lint family in one place, so every path that loads a program runs the same
+// set (loft#985).  An aborting error gates the whole set: the lints read resolved types, and an
+// unresolved one reads as owned and reports writes that are not lost (loft#883).
 pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if tree >= 0 && tree < len(e.p.nodes) {
     check_routine_lengths(e, match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] });
