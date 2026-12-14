@@ -303,6 +303,8 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     _ => false,
   };
   if is_null && vector_dep_free && !cgen_lazy::table_dead_buf(w, var) {
+    // A lazy buffer's first null init writes only the sentinel, and its later null bind, which
+    // the scope pass placed behind a null test, makes the store (`@FR-O-LazyBuffer`).
     mints = if first {
       plain_vector = match tp {
         TyVector { inner: _, dep: _ } => true,

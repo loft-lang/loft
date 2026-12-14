@@ -5,7 +5,9 @@
 // The FACTS the bytecode writer's binds decide on (doc/claude/plans/91-self-host/1b-s3.md
 // § "Binds and frees — the bytecode writer's, ported", step B-1a): one function per Rust fact,
 // named as it is and beside its home, read off the program image (`ir.loft`) as the Rust reads
-// its warm-loaded `Data`.  Every helper a fact calls is ported too, transitively.
+// its warm-loaded `Data`.  Every helper a fact calls is ported too, transitively.  They are the
+// scope and lifetime tracker's facts (@I60), and the arm a reassignment takes from them is the
+// one lowering decision doc/claude/STORE_RECORDS_LOWERING.md gives its store meaning.
 //
 // The ownership ORACLE (`use_analysis::ownership_of`, `return_ownership`) is `own.loft`'s port,
 // and so are the helpers the two share (`depend`, `heap_def_nr`, `record_copy_source`,
@@ -801,7 +803,9 @@ fn is_null_sentinel_detach(b: ir::Bundle, f: ir::Function, v: integer, value: ir
 // ── the bytecode writer's own facts (src/state/codegen.rs, `generate_set_inner`) ──
 
 // src/state/codegen.rs:2573 `s1_substituted` — the right-hand CALL is handed `v` itself at a
-// HIDDEN parameter position, the buffer `nrvo_collapse_tail_set` substitutes.
+// HIDDEN parameter position, the buffer `nrvo_collapse_tail_set` substitutes.  A VISIBLE `v`
+// argument (`s = grow(s)`, `s` passed as plain data) is not that buffer: read as one, the bind
+// skipped both the pre-set free and the copy and adopted the call-site buffer (loft#290).
 pub fn s1_substituted(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
   match value {
     NdSpan { pos: _, inner } => s1_substituted(b, v, inner),
@@ -838,7 +842,10 @@ fn is_hidden_buf_arg(b: ir::Bundle, d: integer, f: ir::Function, v: integer, s1:
 
 // src/state/codegen.rs:2651 `rhs_may_alias_v` — may the value name `v`'s OWN store?  The
 // oracle's borrow base (`ownership_of` = `Borrowed`/`Join { base }`, `rhs_base` at :2643); a
-// base of `u16::MAX` names no variable, so it may be `v` exactly when the value reads `v`.
+// base of `u16::MAX` names no variable (a borrow of one of several arguments, loft#1550), so it
+// may be `v` exactly when the value reads `v`.  The answer orders the displaced store's release
+// after every read of it the value makes (`@FR-O-Detach`): a value that may name it is copied
+// into a fresh store, not into `v`'s own in place.
 fn rhs_may_alias_v(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   rhs_base = own::base_of(own::ownership_of(b, ops, d, value));
   if rhs_base == null {
@@ -858,7 +865,9 @@ pub fn rhs_is_new_record(b: ir::Bundle, value: ir::Node) -> boolean {
 }
 
 // src/state/codegen.rs:2770 `nullable_local` — `v`'s own type is the nullability marker (no
-// peel: the marker IS the question).
+// peel: the marker IS the question).  Such a slot may hold the null sentinel or a stack record
+// instead of a store of its own, so its displaced free is the guarded one, which `@FR-H-Free`'s
+// `store(r) ≠ 0` side condition separates from the plain free.
 pub fn nullable_local(f: ir::Function, v: integer) -> boolean {
   is_optional(tp(f, v))
 }
@@ -2698,17 +2707,23 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   alias_v = rhs_may_alias_v(b, own_ops, d, f, v, value);
   entry_w = entry_witness(f, v);
   owned_r = owned_ref(b, own_ops, d, f, v, value);
+  // An argument frees what it displaces only with an entry witness: a renamed return buffer
+  // holds its caller's store (the `decode` of
+  // tests/scripts/a-value-read-and-dropped-is-built-outside-the-store.loft).
   frees_displaced = owned_r && (!var.argument || entry_w != null);
   new_record = rhs_is_new_record(b, value);
   nullable_loc = nullable_local(f, v);
+  // A local whose owner witness releases its stores (`@FR-O-Witness`) takes no free here, but
+  // still takes the copy arms below, each into a fresh store.
   witnessed = owner_witness(f, v) != null;
   buffer_kept = !reads_v && rebind_keeps_displaced(f, v) && owns_its_binding(b, f, v, value);
   buffer_w = displaced_buffer_witness(b, f, v, value);
   temp_null_reset = is_compiler_generated(f, v) && is_null_value(b, value);
   free = "none";
   pre_witness = -1;
-  // @PLN239 P4 S4 — the call MOVES `v` in: the callee owns the store `v` held and frees it on
-  // every exit that does not answer it, so this assignment displaces nothing.
+  // @PLN239 P4 S4 — the call MOVES `v` in (`@FR-F-ParamHeap`): the callee owns the store `v`
+  // held and frees it on every exit that does not answer it, so this assignment displaces
+  // nothing.
   if temp_null_reset || moves_in(b, value, v) {
     free = "none";
   } else if owned_r && (reads_v || new_record || nullable_loc || rhs_reads_a_view_of(f, value, v)) {
@@ -2759,6 +2774,8 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
       return rb;
     }
   }
+  // A captured local owns nothing by the proxy, yet its projection rebind still copies, into a
+  // fresh store, freeing nothing (`@FR-L-CapHeap`): bound plainly it aliased the container.
   if copies_captured_projection(f, v) && has_no_deps(tp) && !own::is_skip_free(f, v)
       && !owned_r && !buffer_kept && !s1 && !reads_v && !new_record {
     hd0 = own::heap_def_nr(tp);
@@ -2772,6 +2789,9 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     return rb;
   }
   promoted = is_promoted_return_buffer(b, d, f, v);
+  // A closure call whose target is unresolved: copied when its answer predates the call,
+  // adopted when the call minted it (`@FR-O-Unknown`), into any local or a renamed return
+  // buffer whose entry witness tells the caller's store apart.
   if owned_r && !witnessed && (!var.argument || (promoted && entry_w != null)) && !var.view_elided {
     opaque = opaque_callref_bind(b, defs, tp, value);
     if opaque != null {

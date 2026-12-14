@@ -1,3 +1,17 @@
-uncarried	41
+uncarried	1
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_ir/src/binds.loft
+registered	@FR-L-Null	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
+registered	@FR-C-Ref	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
+registered	@PLN25	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
+registered	loft#1248	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
+registered	loft#1245	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
+registered	loft#810	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
+registered	@PLN85	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
+registered	@PLN157	the port's first-bind decision is the records' `first_arm_of`, which keeps it	selfhost/src/store_records_state.loft
+registered	@FR-H-SwapRebind	the port decides the rebind's exchange in the records' `sr_re_bind`	selfhost/src/store_records_state.loft
+registered	@PLN160	the port reads the null-only stash in the records' `sr_re_bind`	selfhost/src/store_records_state.loft
+registered	loft#2669	the port asks whether a first bind holds its own store in the witness pass's `!`-discharge test, which refuses where it cannot decide	selfhost/src/scope_witness.loft
+registered	loft#1106	the nullable join arms (F7) fire only under `LOFT_NO_NULLABLE_RETBUF`, which the port reads at its default, so it has no F7 arm
+registered	tests/bind_census.rs	the test toggles `LOFT_DISCHARGE_BLOCK_JOIN`, which the port reads at its default, so it has one `join_base` and no C writer's twin
+registered	STORE_RECORDS.md	the port writes no lowering census rows; its bind table is the one `lib/loft_vm/src/run.loft` writes for the layer compare
