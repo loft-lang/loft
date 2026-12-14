@@ -239,7 +239,7 @@ fn source_def(b: ir::Bundle, nm: text) -> integer {
 }
 
 // port: data.rs fn type_def_nr — -1 for `u32::MAX`.
-fn type_def_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
+pub fn type_def_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
   match t {
     TyRewritten { inner } => type_def_nr(b, inner),
     TyOptional { inner } => type_def_nr(b, inner),

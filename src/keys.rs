@@ -2258,6 +2258,15 @@ pub fn literal_host_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST"))
 }
 
+/// `LOFT_NO_OPERAND_HEAP_COPY=1` — `@FR-E-Left`, C24-R1: a struct or vector operand of an
+/// operator is read where it stands even when a later operand writes it (`v == step(v)`
+/// compares the vector as `step` left it), and a struct argument a later argument rebinds is
+/// handed over as the new record (`seep(p, { p = P { … }; 1 })`).
+pub fn operand_heap_copy_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_OPERAND_HEAP_COPY"))
+}
+
 /// `LOFT_NO_OPERAND_LINK_WRITE=1` — `@FR-E-Left`: an operand read through a `&` link (`r = &x`)
 /// is read where it stands even when a later operand writes the place by its own name, so the
 /// operand answers the new value (`r + wi(x)` on the C backend, `see(r, wt(s))` on the

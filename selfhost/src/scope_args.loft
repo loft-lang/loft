@@ -24,6 +24,7 @@ use opt_names;
 use scope_handoff;
 use scope_backings;
 use ir_fill_loop;
+use scope_place_result;
 
 
 // The type of the value a node answers, where the node says it: a variable, a call, a call
@@ -1777,9 +1778,116 @@ fn read_compound_place_first(s: scope_scan::Scopes, b: ir::Bundle, callee: integ
   postamble += [scope_fn::op(b, "OpAppendVector", [place, copy!, tp])];
 }
 
+// port: args.rs fn copy_heap_operand — `@FR-E-Left` for a struct or vector operand `ls[j]` read
+// by value: is it taken into a copy of its own before `writers` run?  An OPERATOR's operand (a
+// content comparison or a written `operator`) is a value, copied where a writer changes it
+// (C24-R1); a CALL's struct argument shares the caller's store (`@FR-F-ParamHeap`) and is
+// copied only where a writer rebinds it or re-mints its store (@PLN236 P15-D6).
+// `LOFT_NO_OPERAND_HEAP_COPY=1` copies none.
+fn copy_heap_operand(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, j: integer, ls: vector<ir::Node>, writers: vector<ir::Node>, preamble: vector<ir::Node>, f: ir::Function) -> boolean {
+  if callee < 0 || callee >= len(b.data.definitions) || len(writers) == 0 || env_variable("LOFT_NO_OPERAND_HEAP_COPY") != null {
+    return false;
+  }
+  d = b.data.definitions[callee]!;
+  is_op = d.name == "OpEqContent" || d.name == "OpNeContent" || d.operator_form;
+  if !is_op && d.name.starts_with("Op") {
+    return false;
+  }
+  at = d.attributes[j];
+  if at == null || scope_fn::base(at!.typedef[0] ?? ir::TyVoid) is TyRefVar {
+    return false;
+  }
+  operand = ls[j]!;
+  root = place_root(b, operand);
+  if root < 0 {
+    return false;
+  }
+  rt = operand_raw_type(b, operand, f);
+  if rt == null {
+    return false;
+  }
+  pt = scope_fn::base(rt!);
+  match pt {
+    TyRefVar { inner } => { pt = scope_fn::base(inner); },
+    _ => {}
+  }
+  match pt {
+    TyVector { inner } => {
+      if !is_op {
+        return false;
+      }
+      hit = false;
+      for w in writers {
+        if writes_vector(b, w, root) || remints_var(b, w, root) {
+          hit = true;
+        }
+      }
+      if !hit {
+        return false;
+      }
+      ed = scope_place_result::type_def_nr(b, inner);
+      if ed < 0 {
+        return false;
+      }
+      copy = copy_vector_into_lift(s, b, operand, inner, ir::NdInt { n: b.data.definitions[ed]!.known_type }, preamble, f);
+      if copy == null {
+        return false;
+      }
+      ls[j] = copy!;
+      true
+    },
+    TyReference { n: sd } => {
+      hit = false;
+      for w in writers {
+        if remints_var(b, w, root) || rebinds_var(w, root) || (is_op && writes_vector(b, w, root)) {
+          hit = true;
+        }
+      }
+      if !hit {
+        return false;
+      }
+      kt = ir::NdInt { n: b.data.definitions[sd]!.known_type };
+      tmp = scope_scan::new_lift_var(s, f, ir::TyReference { n: sd, dep: [] });
+      preamble += [scope_fn::op(b, "OpDatabase", [ir::NdVar { n: tmp }, kt])];
+      preamble += [scope_fn::op(b, "OpCopyRecord", [operand, ir::NdVar { n: tmp }, kt])];
+      ls[j] = ir::NdVar { n: tmp };
+      true
+    },
+    _ => false
+  }
+}
+
+// Does `n` re-mint variable `x`'s store (`OpDatabase(x, …)`, a struct rebind in place)?
+fn remints_var(b: ir::Bundle, n: ir::Node, x: integer) -> boolean {
+  match n {
+    NdCall { def_nr, args } => if def_name(b, def_nr) == "OpDatabase" && len(args) > 0 && match scope_fn::unspan(args[0]!) { NdVar { n: y } => y == x, _ => false } { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if remints_var(b, c, x) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does `n` rebind variable `x` to a value other than null?
+fn rebinds_var(n: ir::Node, x: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => if var == x && !(scope_fn::unspan(inner) is NdNull) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if rebinds_var(c, x) {
+      return true;
+    }
+  }
+  false
+}
+
 // port: args.rs fn keep_operand_order — `@FR-E-Left`: an earlier argument a hoisted operation
 // could change is evaluated into a temp before it.
-fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::Node>, hoisted_from: vector<integer>, ls: vector<ir::Node>, f: ir::Function) {
+fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, preamble: vector<ir::Node>, hoisted_from: vector<integer>, ls: vector<ir::Node>, f: ir::Function) {
   if !evaluates(preamble) || len(ls) < 2 {
     return;
   }
@@ -1790,7 +1898,16 @@ fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir:
     ops: vector<ir::Node> = [for x in hoisted[hoisted_from[i]!..hoisted_from[i + 1]!] { x }];
     if evaluates(ops) {
       for j in 0..i {
-        if kept[j]! || reads_no_state(s, b, ls[j]!, ops, f) {
+        if kept[j]! {
+          continue;
+        }
+        // A struct or vector operand a hoisted writer changes: `reads_no_state` answers yes
+        // for every heap operand, which no value temp can hold.
+        if copy_heap_operand(s, b, callee, j, ls, ops, preamble, f) {
+          kept[j] = true;
+          continue;
+        }
+        if reads_no_state(s, b, ls[j]!, ops, f) {
           continue;
         }
         kept[j] = true;
@@ -2024,10 +2141,13 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       hoisted_from += [0];
     }
     hoisted_from += [len(preamble)];
-    keep_operand_order(s, b, preamble, hoisted_from, ls, f);
+    keep_operand_order(s, b, outer_call, preamble, hoisted_from, ls, f);
   }
   if outer_call >= 0 && len(ls) == len(args) {
     copy_written_text_operands(s, b, outer_call, preamble, ls, f);
+    for j in 0..len(ls) - 1 {
+      copy_heap_operand(s, b, outer_call, j, ls, [for x in ls[j + 1..] { x }], preamble, f);
+    }
     lift_rebound_place(s, b, outer_call, preamble, ls, f);
     read_compound_place_first(s, b, outer_call, preamble, ls, postamble, f);
     // `copy_written_vector_operands`: a vector operand of an element read that a later

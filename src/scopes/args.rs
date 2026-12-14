@@ -897,10 +897,29 @@ impl Scopes<'_> {
         if !preamble.is_empty() && ls.len() == args.len() {
             hoisted_from.resize(args.len(), 0);
             hoisted_from.push(preamble.len());
-            self.keep_operand_order(&mut preamble, &hoisted_from, &mut ls, function, data);
+            self.keep_operand_order(
+                outer_call,
+                &mut preamble,
+                &hoisted_from,
+                &mut ls,
+                function,
+                data,
+            );
         }
         if outer_call != u32::MAX && ls.len() == args.len() {
             self.copy_written_text_operands(outer_call, &mut preamble, &mut ls, function, data);
+            for j in 0..ls.len().saturating_sub(1) {
+                let (head, later) = ls.split_at_mut(j + 1);
+                self.copy_heap_operand(
+                    outer_call,
+                    j,
+                    &mut head[j],
+                    later,
+                    &mut preamble,
+                    function,
+                    data,
+                );
+            }
             if !is_place {
                 self.copy_written_vector_operands(
                     outer_call,
@@ -997,6 +1016,7 @@ impl Scopes<'_> {
     /// expression is never written a second time.
     fn keep_operand_order(
         &mut self,
+        callee: u32,
         preamble: &mut Vec<Value>,
         hoisted_from: &[usize],
         ls: &mut [Value],
@@ -1016,7 +1036,17 @@ impl Scopes<'_> {
             let ops = &hoisted[hoisted_from[i]..hoisted_from[i + 1]];
             if evaluates(ops) {
                 for j in 0..i {
-                    if kept[j] || Self::reads_no_state(&ls[j], ops, function, data) {
+                    if kept[j] {
+                        continue;
+                    }
+                    // A struct or vector operand a hoisted writer changes: `reads_no_state`
+                    // answers yes for every heap operand, which no value temp can hold.
+                    if self.copy_heap_operand(callee, j, &mut ls[j], ops, preamble, function, data)
+                    {
+                        kept[j] = true;
+                        continue;
+                    }
+                    if Self::reads_no_state(&ls[j], ops, function, data) {
                         continue;
                     }
                     kept[j] = true;
@@ -1036,6 +1066,118 @@ impl Scopes<'_> {
                 }
             }
             preamble.extend(ops.iter().cloned());
+        }
+    }
+
+    /// `@FR-E-Left` for a struct or vector operand read by value (its parameter is no `&`): is
+    /// operand `j` of `callee` taken into a copy of its own before `writers`, the operands
+    /// evaluated after it, run?  For an OPERATOR — a content comparison (`OpEqContent`,
+    /// `OpNeContent`) or a written `operator` — an operand is a value (C24-R1): it is copied
+    /// where a writer changes it (`writes_vector`, or a re-mint of its store), so
+    /// `v == step(v)` compares the vector as it was (@PLN236 P15 `alias/b05`, `b14`).  For a
+    /// CALL the parameter shares the caller's store (`@FR-F-ParamHeap`), and a write through it
+    /// is seen; only a REBIND of a struct is not a write to that store — a plain name rebinds
+    /// (P4-R1) — and a struct rebind re-mints the variable's store in place, so the operand is
+    /// copied where a writer rebinds it: `seep(p, { p = P { … }; 1 })` hands over the old
+    /// record (@PLN236 P15-D6).  The copy is a fresh store freed at scope exit as every lift
+    /// is; a vector the program never minted a `main_vector<T>` for stays in place.
+    /// `LOFT_NO_OPERAND_HEAP_COPY=1` copies none.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_heap_operand(
+        &mut self,
+        callee: u32,
+        j: usize,
+        operand: &mut Value,
+        writers: &[Value],
+        preamble: &mut Vec<Value>,
+        function: &mut Function,
+        data: &Data,
+    ) -> bool {
+        if callee == u32::MAX
+            || (callee as usize) >= data.definitions.len()
+            || writers.is_empty()
+            || !crate::keys::operand_heap_copy_enabled()
+        {
+            return false;
+        }
+        let def = data.def(callee);
+        let operator = matches!(def.name(), "OpEqContent" | "OpNeContent") || def.operator_form();
+        if !operator && def.name().starts_with("Op") {
+            return false;
+        }
+        if def
+            .attributes
+            .get(j)
+            .is_none_or(|p| matches!(p.typedef.base(), Type::RefVar(_)))
+        {
+            return false;
+        }
+        let Some(root) = place_root(operand, data) else {
+            return false;
+        };
+        let remints = |w: &Value| {
+            w.any_node(&mut |n| {
+                matches!(n, Value::Call(d, a) if data.def(*d).name() == "OpDatabase"
+                    && matches!(a.first().map(Value::unspan), Some(Value::Var(y)) if *y == root))
+            })
+        };
+        let rebinds = |w: &Value| {
+            w.any_node(&mut |n| matches!(n, Value::Set(y, v) if *y == root && !matches!(v.unspan(), Value::Null)))
+        };
+        let Some(tp) = Self::operand_raw_type(operand, function, data) else {
+            return false;
+        };
+        match tp.peel_link() {
+            Type::Vector(elem, _) if operator => {
+                if !writers
+                    .iter()
+                    .any(|w| writes_vector(w, root, data) || remints(w))
+                {
+                    return false;
+                }
+                let elem = elem.as_ref().clone();
+                let elem_def = data.type_def_nr(&elem);
+                if elem_def == u32::MAX {
+                    return false;
+                }
+                let kt = Value::Int(i32::from(data.def(elem_def).known_type()));
+                match self.copy_vector_into_lift(
+                    operand.clone(),
+                    &elem,
+                    kt,
+                    preamble,
+                    function,
+                    data,
+                ) {
+                    Some(field) => {
+                        *operand = field;
+                        true
+                    }
+                    None => false,
+                }
+            }
+            Type::Reference(d, _) => {
+                let written = |w: &Value| {
+                    remints(w) || rebinds(w) || (operator && writes_vector(w, root, data))
+                };
+                if !writers.iter().any(written) {
+                    return false;
+                }
+                let d = *d;
+                let kt = Value::Int(i32::from(data.def(d).known_type()));
+                let tmp = self.new_lift_var(function, &Type::Reference(d, Deps::none()));
+                preamble.push(Value::Call(
+                    data.def_nr("OpDatabase"),
+                    vec![Value::Var(tmp), kt.clone()],
+                ));
+                preamble.push(Value::Call(
+                    data.def_nr("OpCopyRecord"),
+                    vec![operand.clone(), Value::Var(tmp), kt],
+                ));
+                *operand = Value::Var(tmp);
+                true
+            }
+            _ => false,
         }
     }
 
