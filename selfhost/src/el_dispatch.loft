@@ -2392,6 +2392,61 @@ fn one_implementation_per_variant(e: el::El, nrs: vector<integer>) -> vector<int
   kept
 }
 
+// port: refuse_uncovered_variants — @PLN162 `Disp-Exhaustive` over @F20's
+// dispatcher `dispatcher`, at a call that reaches it (`call_args`, Rust's `call_nr`): the call
+// is the `match` the dispatcher stands for, so a variant with no implementation is that match
+// missing an arm, and implementations returning different types are refused — the dispatcher is
+// one function with one return type.  Which variant an implementation is for is
+// `receiver_def_nr`'s answer (@FR-F-Recv).
+pub fn refuse_uncovered_variants(e: el::El, dispatcher: integer, at: integer) {
+  dd = el::def(e, dispatcher);
+  if len(dd.attributes) == 0 {
+    return;
+  }
+  en = match el_types::peel_link(dd.attributes[0]!.typedef[0] ?? ir::TyVoid) {
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  if en < 0 {
+    return;
+  }
+  name = original_name(dd.name);
+  enum_name = el::def(e, en).name;
+  impls: vector<integer> = [];
+  implemented: vector<integer> = [];
+  for d in e.b.data.definitions {
+    if d.def_type != el::DT_FUNCTION || d.synthetic != "" || original_name(d.name) != name {
+      continue;
+    }
+    v = receiver_def_nr(e, d#index);
+    if v >= 0 && el::def(e, v).def_type == el::DT_ENUM_VALUE && el::def(e, v).parent == en {
+      impls += [d#index];
+      implemented += [v];
+    }
+  }
+  if len(impls) > 0 {
+    first = impls[0]!;
+    fr = el::def(e, first);
+    for o in impls[1..] {
+      od = el::def(e, o);
+      if identity(e, od.returned[0] ?? ir::TyVoid) != identity(e, fr.returned[0] ?? ir::TyVoid) || od.returned_ref != fr.returned_ref {
+        el::diag_error(e, at, "call of `{name}` on `{enum_name}` is decided by the runtime variant, but its implementations return different types — {returns_shown(e, name, first)} and {returns_shown(e, name, o)}; give them one return type, or call it on a value held at the variant");
+        break;
+      }
+    }
+  }
+  missing: vector<text> = [];
+  for v in e.b.data.definitions {
+    if v.def_type == el::DT_ENUM_VALUE && v.parent == en && !implemented.contains(v#index) {
+      missing += [v.name];
+    }
+  }
+  if len(missing) == 0 {
+    return;
+  }
+  el::diag_error(e, at, "call of `{name}` on `{enum_name}` is not exhaustive — missing: {join(missing, ", ")}; add `fn {name}(self: …)` for each missing variant, or a fallback `fn {name}(self: {enum_name})` that every variant without one reaches");
+}
+
 // The dispatcher @F20 builds, `t_<n><Enum>_<m>` over the variants'
 // implementations: `self` the enum, the parameters every implementation shares, the hidden ones
 // of the first implementation that has any; one `if tag == k { return <variant's m>(self, …) }`
