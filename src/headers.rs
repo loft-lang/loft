@@ -663,6 +663,18 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
     }
 }
 
+/// What a placed file's bodies do, which a caller asks and a declaration cannot answer: which
+/// functions have loft code (`Data::has_loft_body`) and which parameters each writes through
+/// (`use_analysis::callee_written_params`).  `placed` maps a header's place to its definition.
+fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
+    data.bodied_elsewhere
+        .extend(header.bodied.iter().map(|&i| placed[i as usize]));
+    for (i, w) in &header.writes {
+        data.written_elsewhere
+            .insert(placed[*i as usize], w.iter().copied().collect());
+    }
+}
+
 /// [`Header::writes`]: by place among the file's declarations, each loft function's written
 /// parameters, in order.
 fn written_params(data: &Data, own: &[u32]) -> Vec<(u32, Vec<u16>)> {
@@ -1157,12 +1169,7 @@ pub fn place(
         d.source = source;
         data.definitions.push(d);
     }
-    data.bodied_elsewhere
-        .extend(header.bodied.iter().map(|&i| placed[i as usize]));
-    for (i, w) in &header.writes {
-        data.written_elsewhere
-            .insert(placed[*i as usize], w.iter().copied().collect());
-    }
+    note_bodies(data, header, &placed);
     data.rebuild_indices();
     // The tuples the declarations name, made as the parser makes them: innermost first,
     // which is last in the header (a tuple's fields name the tuples inside it after it).
