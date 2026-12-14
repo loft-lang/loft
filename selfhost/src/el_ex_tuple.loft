@@ -41,6 +41,28 @@ use el_ex_closure;
 use el_ex_name;
 use el_ex_bind;
 use el_ex_into;
+use opt_lease;
+
+// `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
+// copy takes a lease (its type, or a member's, declares `operator copy`).
+fn leases_whole_type(e: el::El, tp: ir::TypeT) -> boolean {
+  hd = match el_types::base(tp) {
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  hd >= 0 && opt_lease::leases_whole(e.b, hd)
+}
+
+// A tuple type with a `fn(…)` member at any depth: the declared type a nested tuple literal
+// passes on, so a short lambda inside it can read its parameter types.
+fn seeds_a_fn(t: ir::TypeT) -> boolean {
+  match t {
+    TyFunction { args: _ } => true,
+    TyTuple { elems } => len([for m in elems if seeds_a_fn(el_types::base(m)) { 1 }]) > 0,
+    _ => false
+  }
+}
 
 // A tuple literal whose members are scalars, texts, record or vector locals (copied) or struct
 // literals (`@FR-T-Cons`): a stack tuple, typed by its members.  Any other member — nullable,
@@ -82,6 +104,13 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       vars.lambda_node = n;
       vars.lambda_hint = el_types::base(want_elems[n#index]!);
     }
+    // (LOFT_LITERALS.md § Closures: a NESTED tuple literal takes its member's declared
+    // type as its own expected type, so a `|x|` inside it reads its parameter types too — only on
+    // the way to a `fn(…)`: member types are not threaded in general.)
+    if n#index < len(want_elems) && e.p.nodes[n] is STupleLit && seeds_a_fn(el_types::base(want_elems[n#index]!)) {
+      vars.expect_node = n;
+      vars.expect = want_elems[n#index]!;
+    }
     saved_itm = vars.in_tuple_member;
     vars.in_tuple_member = !in_boxed_tail;
     x = el_ex_assign::expression(e, vars, n);
@@ -103,7 +132,10 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       _ = el_vars::work_ref_p2(vars, el_types::with_deps(x.tp, []));
     }
     // (A member read off a PARAMETER is left alone, `@FR-B-Ref-Alias`: the tuple holds a view.)
-    param_member = match el_ir::unspan(x.code) { NdVar { n: pmv } => vars.vars[pmv].argument, _ => false };
+    // (…but a parameter of a type that declares `OpCopy` is copied like any other source: the
+    // member takes a lease of its own, `@FR-H-Copy-Lease` — `Parser::tuple_member_copy`'s
+    // `leases_whole` test.)
+    param_member = match el_ir::unspan(x.code) { NdVar { n: pmv } => vars.vars[pmv].argument && !leases_whole_type(e, x.tp), _ => false };
     // (…and so is a FIELD of one, `(d.items, k)`: a projection rooted at a local.  Rooted at a
     // PARAMETER it is a view of the parameter, as the parameter member itself is.  A `&S?`
     // parameter is the link outside its `?`, so the bare `TyRefVar` test sees it, `@FR-N-Shape`.)
@@ -146,7 +178,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     match x.tp {
       TyEnum { n: en, is_ref } => {
         pv = match el_ir::unspan(x.code) { NdVar { n: v0 } => v0, _ => -1 };
-        if is_ref && pv >= 0 && vars.vars[pv].argument {
+        if is_ref && pv >= 0 && vars.vars[pv].argument && !leases_whole_type(e, x.tp) {
           items += [x.code];
           tps += [ir::TyEnum { n: en, is_ref: true, dep: [pv] }];
           continue;

@@ -174,6 +174,20 @@ pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
   }
 }
 
+// port: `ConstParams::stands_for` (loft#1540) — may a function of type `have` stand where
+// the slot's function type `want` is expected?  Every parameter `want` promises `const` is
+// `const` in `have` (bits 0..31 of `consts`), the `&` return agrees (bit 32), and a `const`
+// return stands only where `want` has one (bit 33).  `is_equal` compares the shapes alone, so a
+// plain-parameter function handed to a `fn(const …)` slot would let the caller's read-only
+// value be written.  True where either side is no function.
+pub fn fn_stands_for(have: ir::TypeT, want: ir::TypeT) -> boolean {
+  hc = match have { TyFunction { consts } => consts, _ => { return true; } };
+  wc = match want { TyFunction { consts } => consts, _ => { return true; } };
+  pm = (1 << 32) - 1;
+  missing = (wc & pm) & (pm - (hc & pm));
+  missing == 0 && ((hc >> 32) & 1) == ((wc >> 32) & 1) && (((hc >> 33) & 1) == 0 || ((wc >> 33) & 1) == 1)
+}
+
 fn all_equal(e: el::El, a: vector<ir::TypeT>, b: vector<ir::TypeT>) -> boolean {
   for x in a {
     if !is_equal(e, x, b[x#index] ?? ir::TyVoid) {

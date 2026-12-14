@@ -373,6 +373,28 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     return ex(tw!, ir::TyVoid);
   }
+  // loft#821 (`@FR-T-Cons`): a whole tuple written into a `vector<(…)>` element is set
+  // member by member in the element's record (`emit_tuple_set_ops` at the element), whichever
+  // spelling — the stack tuple or the stored `__tuple<…>` — the slot carries.
+  if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetVector") {
+    velems: vector<ir::TypeT> = match el_types::base(p.tp) {
+      TyTuple { elems: vte } => vte,
+      TyReference { n: vtd } => if starts_with(el::def(e, vtd).name, "__tuple<") { [for va in el::def(e, vtd).attributes { va.typedef[0] ?? ir::TyVoid }] } else { [] },
+      _ => []
+    };
+    if len(velems) > 0 {
+      vx = el_ex_assign::expression(e, vars, rhs);
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      vw = el_ex_object::tuple_field_set(e, vars, velems, el_ir::unspan(p.code), 0, vx.code, vx.tp, "tuple_elem_set");
+      if vw == null {
+        el::refuse(e, "a tuple element given something other than a tuple of plain scalars and texts");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      return ex(vw!, ir::TyVoid);
+    }
+  }
   vars.last_place = [el_ir::unspan(p.code)];
   check_key_field_write(e, place_host, match e.p.nodes[target] { SMember { name: kmn } => kmn, _ => "" });
   note_key_write(e, vars, p.code);

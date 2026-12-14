@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	selfhost/src/el_par.loft
 registered	@PLN25	the port refuses a `par` loop over a `__nullable<S>` element (`par_for`: "a `par` loop over this element"), so it has no dense-`S` wrapper
 registered	loft#1803	the port refuses a `self` function written in its function spelling as a worker (`par_for`: "a `par` worker that is no function called by name")

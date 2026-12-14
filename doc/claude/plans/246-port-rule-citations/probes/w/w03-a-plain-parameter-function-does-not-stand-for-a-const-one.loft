@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Const-Value`: a function whose parameter is plain cannot stand where the slot's
+// `fn(const …)` promises that parameter is read-only (loft#1540, `ConstParams::stands_for`): a caller trusting the
+// promise hands it a `const` value, which the function would then write.  The argument is
+// refused as the ordinary call refuses a mismatch.
+//
+// Plan 246 W3: the self-hosted front end compared function types by shape, without `const`,
+// so `apply(grow, w)` compiled and `grow` grew the read-only `w` (len=2).
+//
+// CHANNEL: the expected error.
+
+fn grow(v: vector<integer>) { v += [1]; }
+fn apply(f: fn(const vector<integer>), v: const vector<integer>) { f(v); }
+
+// @EXPECT_ERROR: expected fn(const vector<integer>), got fn(vector<integer>) on argument 1 of call to apply
+#test
+fn test_a_plain_parameter_function_is_refused() {
+  w = [17];
+  apply(grow, w);
+  assert(len(w) == 1, "len={len(w)}");
+}

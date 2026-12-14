@@ -3095,6 +3095,14 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if !e.first_pass {
       refuse_variant_for_compound_param(e, d, a#index, arg, at, pt);
     }
+    // loft#1540 (`Parser::convert`, reported as `validate_convert` reports a mismatch): a
+    // function value meets a function-typed parameter only in the direction `const` allows
+    // (`ConstParams::stands_for`) — asked before every accept below, which compare the shapes.
+    if !e.first_pass && !el_types::fn_stands_for(el_types::base(at), el_types::base(pt)) {
+      el::diag_error(e, -1, "expected {fn_type_source(e, pt)}, got {fn_type_source(e, at)} on argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}");
+      conv += [arg];
+      continue;
+    }
     // `@FR-B-Ref-Source` — a binder handed whole to a `&` parameter: no link is made of it.
     if pt is TyRefVar && !(a.hidden) && !a.value_const && el_ex_assign::refuse_binder_link(e, vars, match el_ir::unspan(arg) { NdVar { n: rv } => rv, _ => -1 }, if a.name == "self" { "receiver" } else { "arg" }, -1, callee: el_dispatch::original_name(el::def(e, d).name), param: a.name) {
       conv += [arg];
@@ -3498,6 +3506,18 @@ pub fn store_text_view(e: el::El, v: ir::Node) -> boolean {
       nm == "OpGetText" || (nm == "OpGetTextSub" && len(args) > 0 && store_text_view(e, args[0]))
     },
     _ => false
+  }
+}
+
+// `Type::source_name` of a function type: each `const` parameter says so, and a `void` result
+// is not written (`fn(const vector<integer>)`).  Any other type as `display_type_name`.
+fn fn_type_source(e: el::El, t: ir::TypeT) -> text {
+  match el_types::base(t) {
+    TyFunction { args, result, consts } => {
+      ps = join([for a in args { if ((consts >> a#index) & 1) == 1 { "const {display_type_name(e, a)}" } else { display_type_name(e, a) } }], ", ");
+      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {display_type_name(e, result)}" }
+    },
+    _ => display_type_name(e, t)
   }
 }
 

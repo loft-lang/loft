@@ -1079,6 +1079,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   }
   conv: vector<Ex> = [];
   for x in xs {
+    // `@FR-N-Dense`, loft#1416 (`Parser::parse_item`): a `null` into a DENSE plain-enum element
+    // is a real precision loss — the slot packs the discriminant byte, and the author asked for a
+    // vector that holds a value, not its absence.  A `vector<E?>` element takes the typed null.
+    if !e.first_pass && x.tp is TyNull && el_convert::plain_enum(in_t) {
+      enm = el_convert::source_type_name(e, in_t);
+      el::diag_error(e, -1, "cannot store null elements in a vector<{enm}> (would lose precision); declare the element nullable (`vector<{enm}?>`), or cast each element explicitly with 'as {enm}'");
+      conv += [x];
+      continue;
+    }
     // (`narrow_store_checks` at each item: `@FR-W-Store`, then `@FR-I-Narrow-U32`'s guard of a
     // value a non-null `u32` element may not hold.)
     if !e.first_pass && !(in_t is TyOptional) && el_types::base(in_t) is TyInteger && el_types::base(x.tp) is TyInteger && el_convert::narrowing_store(el_types::base(x.tp), in_t) {
@@ -1115,6 +1124,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
       }
       if x.tp is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(in_t)), el_types::without_deps(el_types::base(x.tp))) {
+        // `@FR-N-Dense` / `@FR-N-Store` at the element (`Parser::parse_item`, loft#1232): the
+        // store face is LENIENT here (`convert_store_lenient`) — a nullable value into a non-null
+        // element warns at every width, a narrow one too, and the store proceeds.
+        if !e.first_pass && !(in_t is TyOptional) {
+          ew = "element {x#index} of this vector literal";
+          ecure = el_convert::null_cure(e, vars, x.code, ew, el_convert::source_type_name(e, el_types::base(x.tp)), false);
+          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, e.at, cure_for: ecure, never_error: true);
+        }
         conv += [ex(x.code, in_t)];
         continue;
       }

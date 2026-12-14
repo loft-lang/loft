@@ -326,6 +326,42 @@ pub fn dn4_cast(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, 
   el_ir::v_block([el_ir::v_set(tmp, code), outer], res, "dn4cast")
 }
 
+// `Parser::refuse_unfitting_coalesce_default` (`@FR-I-Narrow`): the default of a `??` stored
+// into a narrow slot owes the slot's check itself — a constant must fit, and any other default
+// must not be WIDER than the slot, asked of the type it had where the `??` was built
+// (`El.coalesce_defaults`).  A default of the slot's own width (`v[3] ?? s.f`, two `i32`s) fits.
+fn default_fits_slot(e: el::El, vars: el_vars::Vars, f: ir::Node, should: ir::TypeT) -> boolean {
+  if value_fits(e, vars, f, should) || el_ir::is_null(f) {
+    return true;
+  }
+  if const_int(e, f) != null {
+    return false;
+  }
+  uf = el_ir::unspan(f);
+  for i in rev(0..len(e.coalesce_defaults)) {
+    cd = e.coalesce_defaults[i];
+    if el_ir::unspan(cd.node) == uf {
+      return !narrowing_int_store(el_types::base(cd.tp), should);
+    }
+  }
+  true
+}
+
+// `Parser::is_narrowing_int_store`: `narrowing_int`, or the full integer (whose bounds
+// under-report its value) into a narrower fixed width.
+fn narrowing_int_store(src: ir::TypeT, dst: ir::TypeT) -> boolean {
+  if narrowing_int(src, dst) {
+    return true;
+  }
+  match src {
+    TyInteger { spec: s } => match dst {
+      TyInteger { spec: d } => d.forced_size != 0 && full_integer(s) && 8 > d.forced_size,
+      _ => false
+    },
+    _ => false
+  }
+}
+
 // `Parser::range_guard_inside_discharge` (@PLN152): a `??` discharge stored into a non-nullable
 // narrow slot is guarded INSIDE the discharge — its subject takes the checked cast, so a value
 // that does not fit falls to the author's default — whether or not a range proves it fits.
@@ -364,7 +400,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
           chained = guard_discharge(e, vars, f, should);
           if chained != null {
             default = chained!;
-          } else if !value_fits(e, vars, f, should) && !el_ir::is_null(f) {
+          } else if !default_fits_slot(e, vars, f, should) {
             el::refuse(e, "a `??` default that may not fit its narrow slot");
           }
           pick = el_ir::v_if(cond, t, default);
@@ -387,7 +423,7 @@ pub fn guard_discharge(e: el::El, vars: el_vars::Vars, code: ir::Node, should: i
                 bchained = guard_discharge(e, vars, f, should);
                 if bchained != null {
                   bdefault = bchained!;
-                } else if !value_fits(e, vars, f, should) && !el_ir::is_null(f) {
+                } else if !default_fits_slot(e, vars, f, should) {
                   el::refuse(e, "a `??` default that may not fit its narrow slot");
                 }
                 bwide = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
@@ -706,6 +742,12 @@ pub fn cast(e: el::El, code: ir::Node, src: ir::TypeT, should: ir::TypeT) -> ir:
   for d in el::possible(e, "OpCast") {
     def = el::def(e, d);
     if len(def.attributes) == 1 && el_types::is_same(def.attributes[0].typedef[0], src) && el_types::is_same(def.returned[0], should) {
+      // `@FR-W-Name` (`Parser::cast`) — in a file under the 32-bit regime the `integer` a
+      // cast names is the `i32`: a float or a single that does not fit one reads null AT the
+      // cast, not at whatever later stores the result (@PLN217).
+      if el_types::regime32(e) && (el_types::base(src) is TyFloat || el_types::base(src) is TySingle) && el_types::width32_int(should) {
+        return el::cl(e, "OpNarrow32", [ir::NdCall { def_nr: d, args: [code] }]);
+      }
       return ir::NdCall { def_nr: d, args: [code] };
     }
   }
@@ -967,7 +1009,9 @@ pub fn nstore_narrow(tp: ir::TypeT) -> boolean {
 // junction every `τ? ⤳ τ` peel passes (@PLN153 phase 3): a nullable value into a non-null slot warns (the store proceeds and the slot holds null), and into a narrow
 // integer width, which has no bit pattern left for null, is refused.  Answers whether it was.
 // A declared `x: τ` is a commitment (`@FR-N-Decl`): this split is where its promise is kept.
-pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what: text, at: integer, consequence: text = "it becomes null there", cure_for: text = "") -> boolean {
+// `never_error` is the lenient seam's (`convert_store_lenient`, loft#1232: a collection-literal
+// element) — it warns at every width (`nstore_narrow(…, never_error)`).
+pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what: text, at: integer, consequence: text = "it becomes null there", cure_for: text = "", never_error: boolean = false) -> boolean {
   if !nstore_asked(e, should) {
     return false;
   }
@@ -977,7 +1021,7 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
   if len(members) > 0 && len(members) == len(tuple_members(e, inner)) && len([for m in members if !is_nullable_slot(e, m) { 1 }]) == 0 {
     return false;
   }
-  narrow_target = nstore_narrow(should);
+  narrow_target = !never_error && nstore_narrow(should);
   nm = source_type_name(e, inner);
   dst_nm = source_type_name(e, should);
   decl_clause = if !what.starts_with("parameter") && what != "the yielded value" && what != "the index" && !dst_nm.starts_with("(") {
@@ -1475,6 +1519,13 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       }
     }
   }
+  // loft#1540 (`Parser::convert`): a function value meets a function-typed slot only in the
+  // direction `const` allows (`ConstParams::stands_for`) — asked before every accept below,
+  // because `is_equal` compares function types by shape.  Pass 2 only: on pass 1 a function
+  // declared further down has not yet said which of its parameters are `const`.
+  if !e.first_pass && !el_types::fn_stands_for(el_types::base(src), el_types::base(should)) {
+    return null;
+  }
   match should {
     TyOptional { inner } => {
       if src is TyNull {
@@ -1529,6 +1580,21 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
       return null_of(e, should);
     }
     return null;
+  }
+  // @FR-L-Ref (`Parser::convert`): a `reference<E>` over a STRUCT enum is a record pointer, and a value
+  // of that enum is a record, so it meets the slot as the pointer to its own record — the
+  // relation a struct value has with `reference<S>`.  A plain enum's value is a discriminant
+  // with no record to point at; a nullable side is the `?` arms' (above and below).
+  match should {
+    TyReference { n: rn } => match src {
+      TyEnum { n: sen, is_ref: sref } => {
+        if sref && sen == rn {
+          return code;
+        }
+      },
+      _ => {}
+    },
+    _ => {}
   }
   // `@FR-C-Var`: a variant's record is a value of the enum it belongs to, stored as it is.
   match should {

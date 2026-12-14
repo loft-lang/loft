@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-Const-Foreign, loft#1540 — `x#remove` deletes from the collection the loop walks, so
+// over a `const` parameter it is a write through a read-only name, as `v.remove(i)` is, and
+// is refused.
+//
+// Plan 246 W39: the self-hosted front end removed from the const value (f=2).
+//
+// CHANNEL: the expected error.
+
+fn drop_const(v: const vector<integer>) -> integer {
+  for x in v {
+    if x == 2 {
+      x#remove;
+    }
+  }
+  len(v)
+}
+
+// @EXPECT_ERROR: Cannot remove with 'x#remove': the loop walks const parameter 'v', whose value is read-only; remove 'const' there, or build a filtered copy
+#test
+fn test_a_remove_on_a_const_walk_is_refused() {
+  assert(drop_const([1, 2, 3]) == 3, "f={drop_const([1, 2, 3])}");
+}

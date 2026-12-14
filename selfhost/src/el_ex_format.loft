@@ -100,6 +100,48 @@ fn bound_declares(e: el::El, tv: integer, key: text) -> boolean {
   false
 }
 
+// port: `Parser::append_data`'s L9 checks — a spec part that can never have an effect on the
+// value's type (`ck`, its data shape) is a compile error, one per hole.  `@FR-F-Spec-Radix`: an
+// integer renders the radixes `b`, `o`, `d`, `x`, `X`; a heap value its default and the JSON
+// form `j`; every other type only the default — `e` on an integer reached the renderer's
+// "unknown radix" abort.  `@FR-F-Spec-Exec`: `0N` zero-pads a NUMBER (a word, a record or a
+// collection has no digits for the zeros), and `.N` sets fractional digits, which only `float`
+// and `single` have.
+fn spec_checks(e: el::El, ck: ir::TypeT, f: Fmt) {
+  if e.first_pass {
+    return;
+  }
+  // (A precision arrives in two spellings: a bare `.P` sets `float`, the dotted `W.P` is one
+  // float width.)
+  has_precision = f.float || f.width is NdFloat;
+  heap = ck is TyVector || ck is TyReference || ck is TyEnum || ck is TySorted || ck is TyIndex || ck is TyHash || ck is TyRadix || ck is TyTrie;
+  radix_ok = if ck is TyInteger { f.radix == 2 || f.radix == 8 || f.radix == 10 || f.radix == 16 || f.radix == 17 } else if heap { f.radix == 10 || f.radix == -1 } else { f.radix == 10 };
+  letter = if f.radix == -1 { "j" } else if f.radix == 1 { "e" } else if f.radix == 2 { "b" } else if f.radix == 8 { "o" } else if f.radix == 16 { "x" } else { "X" };
+  if ck is TyInteger && !radix_ok {
+    el::diag_error(e, -1, "`{letter}` is not an integer format — use `x`, `X`, `b`, `o` or `d`");
+  } else if !radix_ok {
+    el::diag_error(e, -1, "`{letter}` has no effect on {el_convert::source_type_name(e, ck)}");
+  } else if f.pad == 48 && f.width != ir::NdInt { n: 0 } && (ck is TyText || ck is TyBoolean || ck is TyCharacter || heap) {
+    el::diag_error(e, -1, "Zero-padding has no effect on {el_convert::source_type_name(e, ck)}");
+  } else if has_precision && !(ck is TyFloat) && !(ck is TySingle) {
+    el::diag_error(e, -1, "a precision has no effect on {el_convert::source_type_name(e, ck)} — `.N` sets fractional digits, which only `float` and `single` have");
+  }
+}
+
+// port: `Parser::has_bound_for_method`(TO_TEXT_KEY, tv, None) — does a bound of `tv` (else of
+// the function being read), its interfaces expanded, declare `operator to_text` at any arity?
+fn bound_renders(e: el::El, tv: integer) -> boolean {
+  direct = if len(el::def(e, tv).bounds) > 0 { el::def(e, tv).bounds } else if e.context >= 0 { el::def(e, e.context).bounds } else { [] };
+  for iface in el::expand_interface_bounds(e, direct) {
+    for c in e.b.data.definitions {
+      if c.parent == iface && el_definitions::interface_method_name(c.name) == el::op_key("to_text") {
+        return true;
+      }
+    }
+  }
+  false
+}
+
 // `Parser::type_method`: the method `name` of type `d` (`t_<LEN><Type>_<name>`), looked up in the
 // type's own source first; -1 for none.
 pub fn type_method(e: el::El, d: integer, name: text) -> integer {
@@ -780,11 +822,22 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
   // (A type variable's value is the instance's to compose — `resolve_pending_formats` lowers it
   // at each monomorph's bound type with the hole's full spec, `@FR-G-Mono`.)
   if el_types::type_var(e, b) >= 0 {
+    // `@FR-G-Gen` (`Parser::append_data`): an UNBOUNDED type variable has no `to_text` to render
+    // through — inside a generic only the bounds may be relied on, and formatting is no
+    // exception, so the hole is refused rather than lowered to a renderer chosen off the
+    // template's view of the variable.
+    if !e.first_pass && !bound_renders(e, el_types::type_var(e, b)) {
+      tvn = el::def(e, el_types::type_var(e, b)).name;
+      tvn = tvn[0..(tvn.find("#") ?? len(tvn))];
+      el::diag_error(e, -1, "generic type {tvn} cannot be formatted — `\"{{…}}\"` needs a bound that renders it; write `<{tvn}: Printable>` (every built-in satisfies it, and a user type does by defining `operator to_text(self: {tvn}) -> text`)");
+      return;
+    }
     tv_db = (if f.note { 1 } else { 0 }) + (if f.radix < 0 { 2 } else { 0 });
     tv_kt = el::def(e, el_types::type_var(e, b)).known_type;
     list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: tv_kt }, ir::NdInt { n: tv_db }, f.width, ir::NdInt { n: f.pad }, ir::NdInt { n: f.radix }, ir::NdInt { n: f.dir }, ir::NdBoolean { b: f.plus }, ir::NdBoolean { b: f.note }, ir::NdBoolean { b: f.float }, ir::NdText { s: f.spec }])];
     return;
   }
+  spec_checks(e, el_types::peel_link(tp), f);
   if !e.first_pass && f.width != ir::NdInt { n: 0 } && (b is TyCharacter || b is TyVector || b is TyReference || b is TyEnum) {
     wv = el_vars::work_text(vars);
     inner = f;
