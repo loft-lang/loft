@@ -10,7 +10,8 @@
 // The second pass records, per body, every walk with the places it reads, every `=` write with
 // its place, and every statement that may replace an enclosing walk's source (bracketed in two
 // empty `walk replace` blocks by `parse_block`).  Once every body exists
-// (`isolate_replaced_walk_sources`, `Parser::after_pass2`), a vector walk replaced only by such
+// (`isolate_replaced_walk_sources`, `Parser::after_pass2`, so a callee declared below its caller
+// is read from its real body, `@FR-F-Order`), a vector walk replaced only by such
 // statements copies its vector at the first one that runs (`walk switch`); a keyed walk switches
 // its steps onto a copy there; any other walk whose source is replaced copies it at its start.
 // Cursors (`c as iterator<T>`) are not recorded here.
@@ -1836,8 +1837,8 @@ fn guard_finishes(n: ir::Node, g: SwitchGuard, op_finish: integer) -> ir::Node {
   with_kids(n, [for c in el_ir::children(n) { guard_finishes(c, g, op_finish) }])
 }
 
-// port: parser/walk_replace.rs fn isolate_keyed_at_the_replace — a keyed walk resumes by key and
-// reads its collection at every step: at the first marked replace the collection is copied into
+// port: parser/walk_replace.rs fn isolate_keyed_at_the_replace — a keyed walk resumes by key
+// (`@FR-I-Resume`, `OpStepKey`) and reads its collection at every step: at the first marked replace the collection is copied into
 // a store of the walk's own (`OpReplaceKeyed`), and every later step reads the copy.
 fn isolate_keyed_at_the_replace(e: el::El, f: &ir::Function, code: ir::Node, rw: WalkRewrite, src: vector<ReplacePlace>, marks: vector<MarkedWrite>, links: vector<el_walk_places::LinkEntry>, seq: &integer) -> ir::Node? {
   base_tp = el_types::without_deps(el_types::peel_link(rw.coll_tp));

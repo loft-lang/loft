@@ -608,6 +608,9 @@ fn walk_fnref_sets(
   }
 }
 
+// The functions each called local can hold: a local is answered only where EVERY bind of it
+// names a function (or copies a local answered so); one bound from anything else may hold any
+// function and is left out, so a call through it stays opaque (@C187's reading).
 pub fn collect_fnref_targets(code: ir::Node) -> vector<FnRefEntry> {
   called: vector<integer> = [];
   walk_called_fnvars(code, called);

@@ -3802,6 +3802,9 @@ fn walk_cursor_replace_calls(
   }
 }
 
+// `@FR-I-Replace`, `@FR-B-Ref-Reshape` (`Parser::report_cursor_replace_cross_args`): a call
+// handed both a cursor viewing `c` and `c` (or its holder) at a parameter the callee replaces
+// with `=` is refused.
 fn check_cursor_replace_cross_args(e: el::El) {
   any_cursor = false;
   fn_links: vector<FnLinkTable> = [];
