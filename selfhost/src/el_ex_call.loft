@@ -695,7 +695,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   e.b.data.definitions[d].code = [code];
   // `push_deferred_fnref_buffers`: a call through a function value that answers a text is
   // handed its work buffers here, where the instance knows the value answers one — each a
-  // `__work_cN` of the instance's own, set empty at the body's head.
+  // `__work_cN` of the instance's own, set empty at the body's head.  Not from the shared
+  // `__work_N` counter: minted after both passes, they would shift every later `__work_N`
+  // (loft#662).
   dv = el_vars::load(el::def(e, d).variables);
   made: vector<integer> = [];
   code = defer_fnref_buffers(e, dv, code, made);
@@ -1175,6 +1177,9 @@ pub fn tv_lowered(e: el::El, bound: ir::TypeT) -> boolean {
   el_ex_object::scalar_type(b) || b is TyText || b is TyTuple || b is TyEnum || b is TyVector || keyed_kind(b) || (rn >= 0 && rn < len(e.b.data.definitions) && (struct_ref(e, b) >= 0 || el::def(e, rn).def_type == el::DT_ENUM_VALUE))
 }
 
+// A deferred `x?` default at the bound type `b`, `construct_default` of it (`@FR-N-Default`).
+// `b` is the binding with its `?` peeled, so `T? = integer?` answers the integer's `0`, not a
+// record built for `integer?` (`@FR-N-Idem`).
 fn monomorph_default(e: el::El, vars: el_vars::Vars, b: ir::TypeT) -> ir::Node {
   match b {
     TyCharacter => el::cl(e, "OpConvCharacterFromInt", [ir::NdInt { n: 0 }]),
@@ -2177,6 +2182,8 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
       // (`user_only`: a standard-library template's call is skipped — on an unfilled body it may
       // be one Rust's fill builds in place, `filter` / `map`, and mints no instance for.)
       ph = if cd.def_type == el::DT_GENERIC { -1 } else { el_ex_base::placeholder_instance_template(e, def_nr) };
+      // (A bound-method stub no type overrides is aimed at the default body its interface gives
+      // it, instantiated as any template is: `@FR-G-Default`.)
       dflt = if cd.def_type == el::DT_GENERIC || ph >= 0 { -1 } else { el_ex_base::bound_stub_default_fn(e, def_nr) };
       tmpl_t = if cd.def_type == el::DT_GENERIC { def_nr } else if ph >= 0 { ph } else { dflt };
       if tmpl_t >= 0 && !seen && !(user_only && el::def(e, tmpl_t).source == el::STD_SOURCE) {

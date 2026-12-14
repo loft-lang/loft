@@ -490,9 +490,10 @@ pub fn next_operands(step: ir::TypeT) -> vector<ir::Node> {
   r
 }
 
-// `retarget_parametric_coroutine_next` (monomorph.rs:238-277): re-derive `OpCoroutineNext`'s
-// packed `(tag << 8) | width` and tuple slot kinds once the generator variable's `iterator<T>`
-// becomes concrete.
+// `retarget_parametric_coroutine_next`: re-derive `OpCoroutineNext`'s packed `(tag << 8) |
+// width` and tuple slot kinds once the generator variable's `iterator<T>` becomes concrete —
+// constants derived from the yielded type, which the instance takes at the bound type
+// (`@FR-G-Mono`).
 pub fn retarget_coroutine_next(e: el::El, f: ir::Function, n: ir::Node) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_coroutine_next(e, f, inner) },
