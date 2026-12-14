@@ -1,0 +1,947 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F47, @F77 — Declarations, part: a file's `use` region — the library each `use`
+// names, found beside the program, on the `--lib` path, through the package's `loft.toml`
+// and lock file or in the registry, loaded once — and the imports the region queues.
+use ir;
+use el_vp_census;
+use lex::*;
+use syntax::*;
+use el;
+use el_vars;
+use el_types;
+use el_retpromo;
+use el_expressions;
+use el_ex_object;
+use el_ex_member;
+use el_ex_generic;
+use el_ex_closure;
+use el_ex_base;
+use consts;
+use el_ex_assign;
+use el_dispatch;
+use el_op_def;
+use el_schema;
+use el_cell;
+use el_trace;
+use el_ex_deliver;
+use el_ex_tuple;
+use el_ex_link;
+use el_walk_replace;
+use el_ir;
+use own;
+use el_definitions;
+
+// `parse_file`'s use region: a library is loaded the first time a `use` names it — elaborated
+// under a source of its own, ahead of this file's definitions, as the Rust parser switches to
+// it and resumes this file afterwards — and every `use` queues the import it makes, applied
+// once the region is read (`apply_pending_imports`).
+pub fn use_region(e: el::El, items: vector<integer>) {
+  for it in items {
+    match e.p.nodes[it] {
+      SUse { at } => { use_decl(e, it); },
+      _ => {}
+    }
+  }
+  apply_pending_imports(e);
+}
+
+#long "inherited"
+fn use_decl(e: el::El, it: integer) {
+  public = false;
+  own = false;
+  lib = "";
+  alias = "";
+  star = false;
+  names: vector<integer> = [];
+  match e.p.nodes[it] {
+    SUse { public: pb, own: ow, lib: lb, alias: al, star: st, names: ns } => {
+      public = pb;
+      own = ow;
+      lib = lb;
+      alias = al;
+      star = st;
+      names = ns;
+    },
+    _ => { return; }
+  }
+  root = package_root(e.file);
+  pkg = if root != "" { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
+  if own {
+    if pkg == "" || (!star && len(names) == 0 && alias == "") {
+      el::refuse(e, "a `use self::` of a package's own module");
+      return;
+    }
+    own_mod = own_module_file(e, lib, root);
+    if own_mod == "" {
+      el::refuse(e, "a `use self::` of a package's own module");
+      return;
+    }
+    key = "{pkg}::{lib}";
+    if !el::use_exists(e, key) {
+      load_library(e, key, alias, own_mod);
+    } else if alias != "" {
+      el::use_alias(e, alias, el::get_source(e, key));
+    }
+    if !el::use_exists(e, key) {
+      return;
+    }
+    ksrc = el::get_source(e, key);
+    kimports: vector<el::ImportName> = [];
+    for kn in names {
+      match e.p.nodes[kn] {
+        SImport { name: kin, alias: kbind } => { kimports += [el::ImportName { name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
+        _ => {}
+      }
+    }
+    e.pending += [el::PendingImport { for_source: e.source, lib_source: ksrc, star: star, names: kimports, public: public }];
+    return;
+  }
+  // loft#976 (`bind_own_module`): inside a package, a bare `use <module>` that is neither the
+  // package's own name nor a declared dependency binds the package's own `<module>.loft`, keyed
+  // `<pkg>::<module>`; the short name stays a qualifier for it (an alias, a name of its own in
+  // the table — so the next library's source number is one further on, as Rust's).
+  if pkg != "" && lib != pkg && toml_raw("{root}/loft.toml", "[dependencies]", 0, lib) == "" {
+    own_mod = own_module_file(e, lib, root);
+    if own_mod != "" {
+      key = "{pkg}::{lib}";
+      if !el::use_exists(e, key) {
+        load_library(e, key, if alias != "" { alias } else { lib }, own_mod);
+      } else if !el::use_exists(e, lib) || alias != "" {
+        el::use_alias(e, if alias != "" { alias } else { lib }, el::get_source(e, key));
+      }
+      if !el::use_exists(e, key) {
+        return;
+      }
+      ksrc = el::get_source(e, key);
+      kimports: vector<el::ImportName> = [];
+      for kn in names {
+        match e.p.nodes[kn] {
+          SImport { name: kin, alias: kbind } => { kimports += [el::ImportName { name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
+          _ => {}
+        }
+      }
+      e.pending += [el::PendingImport { for_source: e.source, lib_source: ksrc, star: star, names: kimports, public: public }];
+      return;
+    }
+  }
+  if root != "" && !el::use_exists(e, lib) {
+    own_entry = package_lib_path(e, lib, root);
+    if own_entry == "" {
+      el::refuse(e, "a `use` inside a package (its manifest resolves it)");
+      return;
+    }
+    load_library(e, lib, alias, own_entry);
+    if !el::use_exists(e, lib) {
+      return;
+    }
+  }
+  if !el::use_exists(e, lib) {
+    f = lib_path(e, lib);
+    if f == "" {
+      el::refuse(e, "a library found only by a manifest or the registry");
+      return;
+    }
+    load_library(e, lib, alias, f);
+    if !el::use_exists(e, lib) {
+      return;
+    }
+  }
+  src = el::get_source(e, lib);
+  if alias != "" {
+    el::use_alias(e, alias, src);
+  }
+  imports: vector<el::ImportName> = [];
+  for n in names {
+    match e.p.nodes[n] {
+      SImport { name, alias: bind } => { imports += [el::ImportName { name: name, bind: if bind == "" { name } else { bind } }]; },
+      _ => {}
+    }
+  }
+  e.pending += [el::PendingImport { for_source: e.source, lib_source: src, star: star, names: imports, public: public }];
+}
+
+fn source_loaded_from(e: el::El, f: text) -> integer {
+  canon = el::absolute(f);
+  for sf in e.source_files {
+    if el::absolute(sf.name) == canon {
+      for u in e.use_names {
+        if u.source == sf.source {
+          return sf.source;
+        }
+      }
+    }
+  }
+  -1
+}
+
+// The library `id` read from `f` and elaborated (this pass) under a new source, then this
+// file's state back.
+fn load_library(e: el::El, id: text, alias: text, f: text) {
+  existing = source_loaded_from(e, f);
+  if existing >= 0 {
+    el::use_alias(e, id, existing);
+    if alias != "" {
+      el::use_alias(e, alias, existing);
+    }
+    return;
+  }
+  src = file(f).content() ?? "";
+  p = syntax::prepare(lex(src));
+  tree = syntax::parse_file(p);
+  if tree == null {
+    el::refuse(e, "a library that does not parse");
+    return;
+  }
+  // A copy (a record update), not `keep_p = e.p`: a struct field's plain bind views its place,
+  // which the library's tree is about to overwrite (`@FR-B-View`).
+  keep_p = syntax::Syntax { ..e.p };
+  keep_file = e.file;
+  keep_lines = e.lines;
+  keep_source = e.source;
+  keep_line = e.line;
+  e.loading += [keep_source];
+  el::use_add(e, id);
+  el::note_source_file(e, e.source, f);
+  if alias != "" {
+    el::use_alias(e, alias, e.source);
+  }
+  e.p = p;
+  e.file = f;
+  e.lines = [];
+  for ln in src.split('\n') {
+    e.lines += [ln];
+  }
+  e.line = 0;
+  e.decl_line = 0;
+  el_definitions::elab_file(e, tree!);
+  name_only_types(e, e.source);
+  e.p = keep_p;
+  e.file = keep_file;
+  e.lines = keep_lines;
+  e.source = keep_source;
+  e.line = keep_line;
+  e.loading = [for l in e.loading if l != keep_source { l }];
+}
+
+fn file_items(p: syntax::Syntax, tree: integer) -> vector<integer> {
+  match p.nodes[tree] {
+    SFile { items } => items,
+    _ => []
+  }
+}
+
+// `api_surface::name_only_defs` for library `lib`: the closure of the types its `pub`
+// definitions' signatures name (a result, a visible parameter, a `pub` field of a record, a
+// variant's `pub` field), within the library's own source; those not `pub` are NAME-ONLY and
+// pass on to an importer (`Data::passes_on`, @C140).
+fn name_only_types(e: el::El, lib: integer) {
+  work: vector<integer> = [for d in e.b.data.definitions if d.source == lib && d.pub_visible && surface_kind(d) { d#index }];
+  seen = work;
+  #ends "each round pops one; a definition is pushed only when it first enters `seen`"
+  while len(work) > 0 {
+    d = work[-1]!;
+    work = work[0..len(work) - 1];
+    for r in referenced_types(e, d) {
+      if r >= 0 && r < len(e.b.data.definitions) && el::def(e, r).source == lib && surface_kind(el::def(e, r)) && !seen.contains(r) {
+        seen += [r];
+        if !el::def(e, r).pub_visible && !e.name_only.contains(r) {
+          e.name_only += [r];
+        }
+        work += [r];
+      }
+    }
+  }
+}
+
+// `api_surface::classify` answers a kind: not a variant, a vector, a stub or an instance.
+fn surface_kind(d: ir::Definition) -> boolean {
+  d.instance_of < 0 && d.def_type != el::DT_ENUM_VALUE && d.def_type != el::DT_VECTOR && d.def_type != el::DT_UNKNOWN
+}
+
+// `referenced_defs_of(…, pub_fields_only)`.
+fn referenced_types(e: el::El, d: integer) -> vector<integer> {
+  def = el::def(e, d);
+  out: vector<integer> = [];
+  for t in def.returned {
+    type_defs(t, out);
+  }
+  record = def.def_type == el::DT_STRUCT || def.def_type == el::DT_ENUM_VALUE;
+  for a in def.attributes {
+    if !a.hidden && (!record || a.pub_field) {
+      type_defs(a.typedef[0] ?? ir::TyVoid, out);
+    }
+  }
+  if def.def_type == el::DT_ENUM {
+    for v in e.b.data.definitions {
+      if v.parent == d && v.def_type == el::DT_ENUM_VALUE {
+        for a in v.attributes {
+          if !a.hidden && a.pub_field {
+            type_defs(a.typedef[0] ?? ir::TyVoid, out);
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+// `collect_type_defs`.
+fn type_defs(t: ir::TypeT, out: &vector<integer>) {
+  match t {
+    TyReference { n } => { out += [n]; },
+    TyEnum { n } => { out += [n]; },
+    TyOptional { inner } => type_defs(inner, out),
+    TyVector { inner } => type_defs(inner, out),
+    TyRefVar { inner } => type_defs(inner, out),
+    TyRewritten { inner } => type_defs(inner, out),
+    TyTuple { elems } => { for m in elems { type_defs(m, out); } },
+    TySorted { n } => { out += [n]; },
+    TyIndex { n } => { out += [n]; },
+    TyRadix { n } => { out += [n]; },
+    TyHash { n } => { out += [n]; },
+    TyTrie { n } => { out += [n]; },
+    TyIterator { step, inner } => { type_defs(step, out); type_defs(inner, out); },
+    TyFunction { args, result } => { for m in args { type_defs(m, out); } type_defs(result, out); },
+    _ => {}
+  }
+}
+
+fn names_private_type(e: el::El, t: ir::TypeT, lib: integer) -> boolean {
+  match t {
+    TyReference { n } => private_type(e, n, lib),
+    TyEnum { n } => private_type(e, n, lib),
+    TyOptional { inner } => names_private_type(e, inner, lib),
+    TyVector { inner } => names_private_type(e, inner, lib),
+    _ => false
+  }
+}
+
+fn private_type(e: el::El, n: integer, lib: integer) -> boolean {
+  n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).source == lib && !el::def(e, n).pub_visible && (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM || el::def(e, n).def_type == el::DT_TYPE)
+}
+
+// `Parser::apply_pending_imports`: the imports queued for this source.
+fn apply_pending_imports(e: el::El) {
+  cur = e.source;
+  now: vector<el::PendingImport> = [];
+  later: vector<el::PendingImport> = [];
+  for pi in e.pending {
+    if pi.for_source == cur {
+      now += [pi];
+    } else {
+      later += [pi];
+    }
+  }
+  e.pending = later;
+  if len(now) > 0 {
+    el::note_source_file(e, cur, e.file);
+  }
+  for pi in now {
+    e.applied_imports += [pi];
+    el::import_operators(e, pi.lib_source, cur);
+    if pi.star {
+      el::import_all(e, pi.lib_source, cur, pi.public);
+    } else {
+      suspended = e.loading.contains(pi.lib_source);
+      for n in pi.names {
+        if !el::import_name(e, pi.lib_source, cur, n.name, n.bind, pi.public) {
+          if suspended {
+            if e.first_pass {
+              e.deferred_imports += [el::PendingImport { for_source: cur, lib_source: pi.lib_source, star: false, names: [n], public: pi.public }];
+            }
+          } else {
+            el::refuse(e, "an imported name the library does not pass on");
+          }
+        }
+      }
+    }
+  }
+}
+
+// One `key = value` line of the TOML file at `path`: the raw value (quotes kept, trimmed) of the
+// first `key` in a section named `section` (`[package]`, or `[[package]]` with `at` the index of
+// the block among those of that name), "" where there is none.  Only the shapes a manifest and a
+// lock are written in: one key per line, `#` comments, no multi-line values.
+pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
+  cur = "";
+  block = -1;
+  for raw in (file(path).content() ?? "").split('\n') {
+    ln = raw.trim();
+    if starts_with(ln, "[") {
+      cur = ln;
+      if cur == section {
+        block += 1;
+      }
+      continue;
+    }
+    eq = ln.find("=");
+    if cur == section && block == at && eq != null && !starts_with(ln, "#") && ln[..eq!].trim() == key {
+      return ln[eq! + 1..].trim();
+    }
+  }
+  ""
+}
+
+// A raw TOML string value without its quotes ("" for no quoted string).
+pub fn toml_unquote(v: text) -> text {
+  q = v.find("\"");
+  if q == null {
+    return "";
+  }
+  rest = v[q! + 1..];
+  r = rest.find("\"");
+  if r == null { "" } else { rest[..r!] }
+}
+
+// `manifest::inline_field`: one `field = "…"` of an inline-table dependency value, "".
+fn inline_field(v: text, field: text) -> text {
+  body = v.trim();
+  if starts_with(body, "{{") {
+    body = body[1..];
+  }
+  if body.ends_with("}}") {
+    body = body[..len(body) - 1];
+  }
+  for part in body.split(',') {
+    eq = part.find("=");
+    if eq != null && part[..eq!].trim() == field {
+      return toml_unquote(part[eq! + 1..]);
+    }
+  }
+  ""
+}
+
+// `Parser::probe_own_package`: the entry file of the package at `root` when its manifest's
+// `[package] name` is `id`, where that file exists; else "".
+// `Parser::own_module_path`: the package's own `<id>.loft` beside the file, in its `lib/`, or in
+// the package's `src/`; "" where none is.
+fn own_module_file(e: el::El, id: text, root: text) -> text {
+  cur_dir = script_dir(e.file);
+  if cur_dir == "" {
+    return "";
+  }
+  for c in ["{cur_dir}/{id}.loft", "{cur_dir}/lib/{id}.loft", "{root}/src/{id}.loft"] {
+    if exists(c) {
+      return c;
+    }
+  }
+  ""
+}
+
+fn own_package_entry(root: text, id: text) -> text {
+  if toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) != id {
+    return "";
+  }
+  package_entry(root, id)
+}
+
+// `Parser::lib_path_manifest_resolve`'s entry: the package directory `dir`'s `[library] entry`,
+// else `src/<id>.loft` (`id` as the caller names the directory), where that file exists; else "".
+fn package_entry(dir: text, id: text) -> text {
+  entry = toml_unquote(toml_raw("{dir}/loft.toml", "[library]", 0, "entry"));
+  f = if entry != "" { "{dir}/{entry}" } else { "{dir}/src/{id}.loft" };
+  if exists(f) { f } else { "" }
+}
+
+// `Parser::probe_flag_lib_dirs`: the first `--lib` directory (`e.flag_lib_dirs`, then
+// `LOFT_ELAB_LIB`, in order) that answers `id` — its flat `<dir>/<id>.loft`, else the package
+// there (`lib_path_manifest`); "".
+fn flag_lib_entry(e: el::El, id: text) -> text {
+  for dir in e.flag_lib_dirs {
+    if dir != "" {
+      if exists("{dir}/{id}.loft") {
+        return "{dir}/{id}.loft";
+      }
+      pe = manifest_entry_in(dir, id);
+      if pe != "" {
+        return pe;
+      }
+    }
+  }
+  for dir in (env_variable("LOFT_ELAB_LIB") ?? "").split(':') {
+    if dir != "" {
+      if exists("{dir}/{id}.loft") {
+        return "{dir}/{id}.loft";
+      }
+      pe = manifest_entry_in(dir, id);
+      if pe != "" {
+        return pe;
+      }
+    }
+  }
+  ""
+}
+
+// `Parser::lib_path_manifest_resolve`: the entry of package `id` found in `dir` — `dir` itself
+// when it is that package (its last name is `id` and it holds a manifest, loft#408), else
+// `<dir>/<id>` — where that directory and its entry exist; "".
+fn manifest_entry_in(dir: text, id: text) -> text {
+  last = if script_dir(dir) == "" { dir } else { dir[len(script_dir(dir)) + 1..] };
+  pkg = if last == id && exists("{dir}/loft.toml") { dir } else { "{dir}/{id}" };
+  if !exists(pkg) {
+    return "";
+  }
+  package_entry(pkg, id)
+}
+
+// `Parser::lib_path` for a `use` in a file inside the package at `root`, in its order (`@C173`):
+// the package's own name; a `--lib` directory (unless a module sits beside the file); a
+// `{ path = … }` dependency of the nearest manifest, then of the program's root manifest
+// (`probe_manifest_path_dep`, `probe_root_path_dep`); then, for a name the governing lock pins,
+// a module beside the file or that version's registry install (`resolve_pinned`); for any other
+// name the directory probes and the flat module beside the file.  Every candidate inside the
+// package passes the dependency-shadow guard (`blocked`).  "" where nothing answers, and where
+// a road this port does not carry could (`LOFT_LIB`, an installed package, an auto-install or
+// the registry cache's newest version) — the `use` is then refused.
+fn package_lib_path(e: el::El, id: text, root: text) -> text {
+  cur_dir = script_dir(e.file);
+  base_dir = tests_base_dir(cur_dir);
+  prog = if e.entry != "" { e.entry } else { e.file };
+  f = own_package_entry(root, id);
+  if f == "" && !exists("{beside_dir(e.file)}/{id}.loft") {
+    f = flag_lib_entry(e, id);
+  }
+  if f == "" {
+    f = path_dep_entry(root, id);
+  }
+  if f == "" && package_root(prog) != "" {
+    f = path_dep_entry(package_root(prog), id);
+  }
+  if shadowed(f, id, root) {
+    f = "";
+  }
+  if lock_pin_in_force(e, id) != "" {
+    beside = "{beside_dir(e.file)}/{id}.loft";
+    if f == "" && exists(beside) && !shadowed(beside, id, root) {
+      f = beside;
+    }
+    if f == "" {
+      f = pinned_entry(e, id);
+    }
+    return f;
+  }
+  if f != "" {
+    return f;
+  }
+  c = if exists("lib/{id}.loft") { "lib/{id}.loft" } else { "{id}.loft" };
+  if !exists(c) && cur_dir != "" {
+    c = "{cur_dir}/lib/{id}.loft";
+  }
+  if !exists(c) && base_dir != "" {
+    c = "{base_dir}/lib/{id}.loft";
+  }
+  if shadowed(c, id, root) {
+    c = "";
+  }
+  if !exists(c) {
+    sib = sibling_file(script_dir(root), id);
+    if sib != "" {
+      c = sib;
+    }
+  }
+  if !exists(c) && len(e.file) >= 5 {
+    c = "{e.file[..len(e.file) - 5]}/{id}.loft";
+  }
+  if shadowed(c, id, root) {
+    c = "";
+  }
+  dirs = program_lib_dirs(e, prog);
+  if !exists(c) {
+    for l in dirs {
+      if !exists(c) && exists("{l}/{id}.loft") {
+        c = "{l}/{id}.loft";
+      }
+    }
+  }
+  if shadowed(c, id, root) {
+    c = "";
+  }
+  if !exists(c) {
+    for l in dirs {
+      if !exists(c) {
+        pe = manifest_entry_in(l, id);
+        if pe != "" {
+          c = pe;
+        }
+      }
+    }
+  }
+  if !exists(c) && ((env_variable("LOFT_LIB") ?? "") != "" || exists("{home_dir()}/.loft/lib/{id}") || exists("{home_dir()}/.loft/lib/{id}.loft")) {
+    return "";
+  }
+  if !exists(c) && cur_dir != "" {
+    c = "{cur_dir}/{id}.loft";
+  }
+  if shadowed(c, id, root) {
+    c = "";
+  }
+  if !exists(c) && registry_has(id) {
+    return "";
+  }
+  if !exists(c) && base_dir != "" {
+    c = "{base_dir}/{id}.loft";
+  }
+  if shadowed(c, id, root) {
+    c = "";
+  }
+  if exists(c) { c } else { "" }
+}
+
+// `Parser::probe_manifest_path_dep` at the manifest in `dir`: where it declares `id` as a
+// `{ path = … }` dependency, that package's `[library] entry`, else `src/<id>.loft`; "".
+fn path_dep_entry(dir: text, id: text) -> text {
+  rel = inline_field(toml_raw("{dir}/loft.toml", "[dependencies]", 0, id), "path");
+  if rel == "" {
+    return "";
+  }
+  pkg = "{dir}/{rel}";
+  entry = toml_unquote(toml_raw("{pkg}/loft.toml", "[library]", 0, "entry"));
+  file = if entry != "" { "{pkg}/{entry}" } else { "{pkg}/src/{id}.loft" };
+  if exists(file) { file } else { "" }
+}
+
+// `lib_path`'s dependency-shadow guard (`blocked`): a candidate inside the package at `root` is
+// refused for a name its manifest declares as a dependency — that name must resolve as the
+// dependency, never as a same-named file of the package — unless it lies inside the directory
+// a `{ path = … }` declaration of it names (loft#963).
+fn shadowed(cand: text, id: text, root: text) -> boolean {
+  if cand == "" || toml_raw("{root}/loft.toml", "[dependencies]", 0, id) == "" {
+    return false;
+  }
+  c = el::absolute(cand);
+  rel = inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
+  if rel != "" && starts_with(c, "{el::absolute("{root}/{rel}")}/") {
+    return false;
+  }
+  starts_with(c, "{el::absolute(root)}/")
+}
+
+// `Parser::find_sibling_file`: package `id` beside the package, `<parent>/<id>/src/<id>.loft`,
+// else a flat `<parent>/<id>.loft`; "".
+fn sibling_file(parent: text, id: text) -> text {
+  if parent == "" {
+    return "";
+  }
+  if exists("{parent}/{id}/src/{id}.loft") {
+    return "{parent}/{id}/src/{id}.loft";
+  }
+  if exists("{parent}/{id}.loft") { "{parent}/{id}.loft" } else { "" }
+}
+
+// The run's `lib_dirs`, one answer however the run was spelled — a single file, a test file, a
+// test directory — so each finds the package's own modules the same way (loft#2010):
+// `e.lib_dirs`, `LOFT_ELAB_LIB`, then, from the program's own manifest, its source directory —
+// the `[library] entry`'s directory, else `src` (`Manifest::source_dir`) — and the package's
+// parent where it declares dependencies.
+fn program_lib_dirs(e: el::El, prog: text) -> vector<text> {
+  out: vector<text> = [];
+  for d in e.lib_dirs {
+    if d != "" && !out.contains(d) {
+      out += [d];
+    }
+  }
+  for d in (env_variable("LOFT_ELAB_LIB") ?? "").split(':') {
+    if d != "" && !out.contains(d) {
+      out += [d];
+    }
+  }
+  pr = package_root(prog);
+  if pr == "" {
+    return out;
+  }
+  entry = toml_unquote(toml_raw("{pr}/loft.toml", "[library]", 0, "entry"));
+  sd = if entry == "" { "src" } else { script_dir(entry) };
+  out += [if sd == "" { pr } else { "{pr}/{sd}" }];
+  if toml_has_keys("{pr}/loft.toml", "[dependencies]") && script_dir(pr) != "" {
+    out += [script_dir(pr)];
+  }
+  out
+}
+
+// Whether the TOML file at `path` has a `key = value` line in section `section`.
+fn toml_has_keys(path: text, section: text) -> boolean {
+  cur = "";
+  for raw in (file(path).content() ?? "").split('\n') {
+    ln = raw.trim();
+    if starts_with(ln, "[") {
+      cur = ln;
+    } else if cur == section && ln.find("=") != null && !starts_with(ln, "#") {
+      return true;
+    }
+  }
+  false
+}
+
+// `LOFT_HOME`, else `HOME` (`registry_index::cache_dir`'s home).
+fn home_dir() -> text {
+  h = env_variable("LOFT_HOME") ?? "";
+  if h == "" { env_variable("HOME") ?? "." } else { h }
+}
+
+// Whether the registry cache holds any version of `id` (`<home>/.loft/registry/<id>-<v>`), which
+// Rust's `probe_cache_newest` / `probe_auto_install` would answer and this port does not.
+fn registry_has(id: text) -> boolean {
+  for ent in file("{home_dir()}/.loft/registry").files() {
+    if starts_with(file_name_of(ent.path), "{id}-") {
+      return true;
+    }
+  }
+  false
+}
+
+// The last name of a path.
+fn file_name_of(p: text) -> text {
+  d = script_dir(p);
+  if d == "" { p } else { p[len(d) + 1..] }
+}
+
+// `Parser::beside_dir`: the importing file's directory, `.` for a file named without one.
+fn beside_dir(f: text) -> text {
+  d = script_dir(f);
+  if d == "" { "." } else { d }
+}
+
+// `resolution_scope::resolution_scope(..).governing_lock()`: the lock that decides the program's
+// registry versions — a `<program>.lock` beside it (`PinnedScript`), else its package root's
+// `loft.lock` (`Package`); "" in `Bare` scope, where nothing does.  Answered for the PROGRAM
+// (`Parser::program_entry`), never for the file that says `use`.
+fn governing_lock(e: el::El) -> text {
+  prog = if e.entry != "" { e.entry } else { e.file };
+  if exists("{prog}.lock") {
+    return "{prog}.lock";
+  }
+  root = package_root(prog);
+  if root == "" { "" } else { "{root}/loft.lock" }
+}
+
+// `ResolutionScope::pinned_version`: the version the governing lock records for `id`, "".
+fn pinned_version(e: el::El, id: text) -> text {
+  lock = governing_lock(e);
+  if lock == "" || !exists(lock) {
+    return "";
+  }
+  b = 0;
+  #ends "b counts the lock's [[package]] blocks: past the last one the name reads empty and the loop returns"
+  while true {
+    name = toml_raw(lock, "[[package]]", b, "name");
+    if name == "" {
+      return "";
+    }
+    if toml_unquote(name) == id {
+      return toml_unquote(toml_raw(lock, "[[package]]", b, "version"));
+    }
+    b += 1;
+  }
+  ""
+}
+
+// `manifest::extract_version_req` of `id`'s `[dependencies]` value in the manifest of the
+// package holding `f` ("" for none: no package, no declaration, or a declaration with no range).
+fn declared_range(f: text, id: text) -> text {
+  root = package_root(f);
+  if root == "" {
+    return "";
+  }
+  v = toml_raw("{root}/loft.toml", "[dependencies]", 0, id);
+  if starts_with(v, "{{") { inline_field(v, "version") } else { toml_unquote(v) }
+}
+
+// `Parser::lock_pin_in_force`: the pinned version while every declaration in force still
+// accepts it (`install::constraint_for` answers the pin) — the program root's range
+// (`root_dep_constraint`) and that of the package whose file says `use` (`declaring_range`).
+fn lock_pin_in_force(e: el::El, id: text) -> text {
+  pinned = pinned_version(e, id);
+  if pinned == "" {
+    return "";
+  }
+  root_range = declared_range(if e.entry != "" { e.entry } else { e.file }, id);
+  here_range = declared_range(e.file, id);
+  if (root_range == "" || satisfies(pinned, root_range)) && (here_range == "" || satisfies(pinned, here_range)) { pinned } else { "" }
+}
+
+// `Parser::probe_governing_lock` + `resolve_registry_installed`: the entry of the registry install
+// of the version the lock pins (`registry_index::extract_dir`: `<home>/.loft/registry/<id>-<v>`,
+// `<home>` = `LOFT_HOME`, else `HOME`), where it is installed; else "".  Rust's later legs
+// (`probe_auto_install`, `probe_cache_newest`) are not carried: they install or pick the newest.
+fn pinned_entry(e: el::El, id: text) -> text {
+  version = lock_pin_in_force(e, id);
+  if version == "" {
+    return "";
+  }
+  package_entry("{home_dir()}/.loft/registry/{id}-{version}", "{id}-{version}")
+}
+
+// `registry_index::compare_semver`'s parts: major, minor and patch (a patch's `-…` suffix
+// dropped), an unparseable part read as 0.
+fn semver_parts(v: text) -> vector<integer> {
+  out: vector<integer> = [];
+  i = 0;
+  for p in v.split('.') {
+    if i < 3 {
+      t = if i == 2 && p.find("-") != null { p[..p.find("-")!] } else { p };
+      out += [(t as integer?) ?? 0];
+    }
+    i += 1;
+  }
+  #decreases 3 - len(out)
+  while len(out) < 3 {
+    out += [0];
+  }
+  out
+}
+
+// `registry_index::compare_semver`: -1, 0 or 1.
+fn semver_cmp(a: text, b: text) -> integer {
+  pa = semver_parts(a);
+  pb = semver_parts(b);
+  for i in 0..3 {
+    if pa[i] < pb[i] {
+      return -1;
+    }
+    if pa[i] > pb[i] {
+      return 1;
+    }
+  }
+  0
+}
+
+// `registry_index::satisfies`: whether `version` meets `constraint` — empty or `*`, a comma list
+// (every part), `^x.y[.z]` and `~x.y[.z]` (both `[x.y.z, x.(y+1).0)`), `>=`, `>`, `<=`, `<`,
+// `=`, and a bare version (exact).
+fn satisfies(version: text, constraint: text) -> boolean {
+  c = constraint.trim();
+  if c == "" || c == "*" {
+    return true;
+  }
+  if c.find(",") != null {
+    for part in c.split(',') {
+      if !satisfies(version, part.trim()) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if starts_with(c, "^") || starts_with(c, "~") {
+    ps: vector<integer> = [];
+    for p in c[1..].split('.') {
+      n = p as integer?;
+      if n != null {
+        ps += [n!];
+      }
+    }
+    if len(ps) < 2 {
+      return false;
+    }
+    lo = "{ps[0]}.{ps[1]}.{if len(ps) > 2 { ps[2] } else { 0 }}";
+    hi = "{ps[0]}.{ps[1] + 1}.0";
+    return semver_cmp(version, lo) >= 0 && semver_cmp(version, hi) < 0;
+  }
+  if starts_with(c, ">=") {
+    return semver_cmp(version, c[2..].trim()) >= 0;
+  }
+  if starts_with(c, ">") {
+    return semver_cmp(version, c[1..].trim()) > 0;
+  }
+  if starts_with(c, "<=") {
+    return semver_cmp(version, c[2..].trim()) <= 0;
+  }
+  if starts_with(c, "<") {
+    return semver_cmp(version, c[1..].trim()) < 0;
+  }
+  if starts_with(c, "=") {
+    return version == c[1..].trim();
+  }
+  version == c
+}
+
+// The directory holding a `loft.toml` at or above `f`'s, or "".
+pub fn package_root(f: text) -> text {
+  d = script_dir(f);
+  #decreases len(d)
+  while d != "" {
+    if exists("{d}/loft.toml") {
+      return d;
+    }
+    d = script_dir(d);
+  }
+  ""
+}
+
+// `packages::script_dir`: everything before the last `/`.
+fn script_dir(f: text) -> text {
+  i = len(f) - 1;
+  while i >= 0 && f[i] != '/' {
+    i -= 1;
+  }
+  if i < 0 { "" } else { f[..i] }
+}
+
+// `packages::tests_base_dir`: the directory above a `/tests/` in `dir`, or "".
+fn tests_base_dir(dir: text) -> text {
+  i = dir.find("/tests/");
+  if i == null { "" } else { dir[..i!] }
+}
+
+// `Parser::lib_path`'s probes a program outside a package reaches: the project's `lib/`, the
+// `lib/` beside the file and above its `tests/`, the directory named after the file, the file's
+// own directory, and the one above `tests/`.  "" where only a probe this port does not carry —
+// `LOFT_LIB`, an installed package, the registry — could answer.
+fn lib_path(e: el::El, id: text) -> text {
+  cur_dir = script_dir(e.file);
+  base_dir = tests_base_dir(cur_dir);
+  // `@C173` — `--lib` flag directories outrank `lib/` unless a module sits beside `e.file`.
+  f = "";
+  if !exists("{beside_dir(e.file)}/{id}.loft") {
+    f = flag_lib_entry(e, id);
+  }
+  if f == "" {
+    f = if exists("lib/{id}.loft") { "lib/{id}.loft" } else { "{id}.loft" };
+  }
+  if cur_dir != "" && !exists(f) {
+    f = "{cur_dir}/lib/{id}.loft";
+  }
+  if base_dir != "" && !exists(f) {
+    f = "{base_dir}/lib/{id}.loft";
+  }
+  if !exists(f) && len(e.file) >= 5 {
+    f = "{e.file[..len(e.file) - 5]}/{id}.loft";
+  }
+  if !exists(f) {
+    for l in e.lib_dirs {
+      if !exists(f) && exists("{l}/{id}.loft") {
+        f = "{l}/{id}.loft";
+      }
+    }
+  }
+  if !exists(f) {
+    for l in e.lib_dirs {
+      if !exists(f) {
+        pe = manifest_entry_in(l, id);
+        if pe != "" {
+          f = pe;
+        }
+      }
+    }
+  }
+  if !exists(f) {
+    fl = flag_lib_entry(e, id);
+    if fl != "" {
+      f = fl;
+    }
+  }
+  if !exists(f) && ((env_variable("LOFT_LIB") ?? "") != "" || exists("{home_dir()}/.loft/lib/{id}") || exists("{home_dir()}/.loft/lib/{id}.loft")) {
+    return "";
+  }
+  if cur_dir != "" && !exists(f) {
+    f = "{cur_dir}/{id}.loft";
+  }
+  if !exists(f) && registry_has(id) {
+    return "";
+  }
+  if base_dir != "" && !exists(f) {
+    f = "{base_dir}/{id}.loft";
+  }
+  if exists(f) { f } else { "" }
+}
