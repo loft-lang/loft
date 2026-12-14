@@ -171,6 +171,26 @@ fn may_write(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
+// The text locals of `d` nothing uses: never placed in a scope by the scope pass and never
+// named in the body (a text is named only by `NdVar` and `NdSet`; the other carriers of a
+// variable number are a tuple's, a function value's and an iterator's).  A shipped build
+// leaves such a local behind for each assertion it strips (`@FR-E-Assert`, @C202): the work
+// text its condition or message was formatted into.  Declared, held and freed, it is a cost
+// with nothing to show for it, so it is not declared at all.
+fn unused_texts(d: ir::Definition) -> vector<boolean> {
+  named = [for _ in 0..len(d.variables.variables) { false }];
+  opt_non_sentinel::walk(d.code[0]!, fn(n: ir::Node) {
+    match n {
+      NdVar { n: y } => { named[y] = true; },
+      NdSet { var: y, inner: _ } => { named[y] = true; },
+      _ => {},
+    }
+  });
+  [for v in d.variables.variables {
+    !v.argument && v.scope == 65535 && !named[v#index]! && cgen_types::base(v.type_def[0] ?? ir::TyVoid) is TyText
+  }]
+}
+
 // Does `v` name variable `x` — read it, assign it — or call through a function value?
 fn names_var(v: ir::Node, x: integer) -> boolean {
   hit = [false];
@@ -4303,7 +4323,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     filed_path: "",
     filed_next_path: "",
     cold: [],
-    undeclared: [for _ in 0..len(d.variables.variables) { false }],
+    undeclared: unused_texts(d),
     frees_old_tuple: false,
     rec_ptrs: [],
     headers: [],
