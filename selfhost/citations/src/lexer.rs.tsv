@@ -1,4 +1,4 @@
-uncarried	3
+uncarried	1
 port	lib/loft_syntax/src/lex.loft
 port	lib/loft_syntax/src/lex_syntax_diag.loft
 registered	@C54	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
@@ -27,3 +27,5 @@ registered	loft#2584	Rust's pass 1 counts the calls a right side makes because p
 registered	loft#1923	The port keeps a subscripted literal out of its destination in the elaboration of an assignment.	selfhost/src/el_ex_assign.loft
 registered	@F17	The port reads a named argument in its call-argument production.	lib/loft_syntax/src/syntax.loft
 registered	@PLN102	The port files a coded diagnostic in its diagnostics collector.	lib/loft_syntax/src/diagnostics.loft
+registered	@PLN131	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1003	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91

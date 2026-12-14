@@ -1,4 +1,4 @@
-uncarried	12
+uncarried	11
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
@@ -56,3 +56,4 @@ registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules
 registered	loft#2089	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-CapWrite/two-closures-reassigning-one-scalar-are-refused.loft shows it
 registered	loft#2163	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-LongRef/a-reference-taken-in-an-append-names-the-destinations-record-through-a-parameter-too.loft shows it
 registered	loft#2678	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Comp/2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft shows it
+registered	loft#1146	the port owes it: a missing error cure (the `1.0f` suffix for a float item in a `vector<single>`); the program's answer is the same — loft-in-loft parity, @PLN91

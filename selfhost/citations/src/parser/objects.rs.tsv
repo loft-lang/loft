@@ -1,4 +1,4 @@
-uncarried	8
+uncarried	5
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -56,3 +56,6 @@ registered	@FR-D-Json	the port owes it: the loft-in-loft holdout loft-suite/rule
 registered	@FR-D-NoRef	the port owes it: the loft-in-loft holdout loft-suite/rules/types/D-NoRef/1931-a-bare-pointer-field-has-no-default.loft shows it
 registered	@FR-F-Spec-Exec	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Spec/zero-padding-is-refused-on-a-record-or-a-collection.loft shows it
 registered	@FR-F-Visible	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Visible/an-update-naming-a-private-field-outside-its-file-is-refused-as-the-write.loft shows it
+registered	DIAGNOSTICS.md	the port owes it: a missing advice (`omitted-field-zero`); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1805	the port owes it: a missing error wording (a radix letter in the wrong case, `{42:B}`); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#926	the port owes it: a missing advice (one literal filling two members of a linked collection group); the program's answer is the same — loft-in-loft parity, @PLN91

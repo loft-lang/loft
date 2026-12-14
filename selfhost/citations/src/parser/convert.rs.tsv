@@ -1,4 +1,4 @@
-uncarried	7
+uncarried	5
 port	selfhost/src/el_convert.loft
 registered	@C118	A null collection local handed by `&` is given its slot in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@C130	A condition that answers nothing has no truth in the port's `condition`, and the `if` or `while` refuses it by name.	selfhost/src/el_ex_pattern.loft
@@ -38,3 +38,5 @@ registered	loft#808	The port's `convert_store` stores a tuple only when every me
 registered	loft#848	The port's `el_vars` keeps a second-pass mint from taking a name another site holds on the first.	selfhost/src/el_vars.loft
 registered	@FR-I-Break	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Break/a-break-with-no-loop-to-end-is-refused.loft shows it
 registered	loft#2435	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Key/2435-another-modules-type-of-one-name-is-refused-naming-both.loft shows it
+registered	@C101	the port owes it: a missing error cure (`write std::X` where a program type shadows the standard library's); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1094	the port owes it: a missing error wording (`expected X, got Y` does not tell same-named definitions apart); the program's answer is the same — loft-in-loft parity, @PLN91

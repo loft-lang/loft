@@ -1,4 +1,4 @@
-uncarried	10
+uncarried	5
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_cell.loft
 port	selfhost/src/el_convert.loft
@@ -65,3 +65,8 @@ registered	loft#2302	the port owes it: the loft-in-loft holdout loft-suite/rules
 registered	loft#2738	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it
 registered	loft#2739	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it
 registered	loft#2754	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Coal/2754-a-coalesce-of-a-whole-test-is-warned.loft shows it
+registered	@C185	the port owes it: a missing advice (`slow-reference-parameter`); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@FR-F-ParamRef	the port owes it: a missing advice (`slow-reference-parameter`, with its forwarder exemption); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1003	the port owes it: a missing warning (`redundant-coalesce`, with its deletion edit); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1593	the port owes it: a missing warning (`redundant-coalesce`); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#2441	the port owes it: a missing error wording (a `&` link to a field the variants lay out at different offsets); the program's answer is the same — loft-in-loft parity, @PLN91
