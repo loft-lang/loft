@@ -3849,6 +3849,20 @@ pub fn is_projection_op(data: &Data, d_nr: u32) -> bool {
     )
 }
 
+/// `@FR-B-View` — does op `d_nr` answer a place inside its first argument?  The projections of
+/// [`is_projection_op`] and the NULLABLE element reads a discharged `v[i]!` / `v[i]?` /
+/// `v[i] ?? d` lowers to.  For a walk that only NAMES the place (which variable does this
+/// reach?); the strict list stays for the readers that drive the deps proxy, which strands a
+/// store on the nullable read.
+#[must_use]
+pub fn names_a_place(data: &Data, d_nr: u32) -> bool {
+    is_projection_op(data, d_nr)
+        || matches!(
+            data.def(d_nr).name(),
+            "OpGetVectorNullable" | "OpVectorRefNullable"
+        )
+}
+
 /// The container VARIABLE a projection chain ultimately reads out of — the ONE derivation of
 /// *which container did this view come out of?*
 ///
@@ -4230,8 +4244,11 @@ fn projection_walk_depth(
                 depth + 1,
             );
         }
-        let projects = is_projection_op(data, *d)
-            || (nullable_reads && matches!(name, "OpGetVectorNullable" | "OpVectorRefNullable"));
+        let projects = if nullable_reads {
+            names_a_place(data, *d)
+        } else {
+            is_projection_op(data, *d)
+        };
         if !projects {
             return None;
         }
@@ -10959,7 +10976,9 @@ fn collect_arg_roots<'a>(
                 None => out.push(*v),
             }
         }
-        Value::Call(op, items) if is_projection_op(data, *op) => {
+        // A discharged element (`k[0]!`) names the same place as the plain one: a callee that
+        // writes it writes `k` (`@FR-B-Copy`: `k` must then be a copy, not a view).
+        Value::Call(op, items) if names_a_place(data, *op) => {
             if let Some(a) = items.first() {
                 collect_arg_roots(data, a, env, depth + 1, out);
             }
