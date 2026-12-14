@@ -21,7 +21,7 @@ use crate::variables::Function;
 /// One home for the three sentences, because the copy itself has two mechanisms and the report
 /// must not differ between them: the deps STRIP materialises a plain projection bind, and the
 /// per-ARM lift materialises a branch- or discharge-valued one.  A reader cannot tell which
-/// route their binding took, and `(H-Materialise)`'s promise — "the author is told" — is about
+/// route their binding took, and `@FR-H-Materialise`'s promise — "the author is told" — is about
 /// the copy, not about how it was arranged.
 /// `via` is the CALLEE that did it, where this frame's own statements did not (@PLN164 C3).
 /// It is the same principle the `Grown` arm's note below already states: a reader sent looking
@@ -91,7 +91,7 @@ pub(super) fn report_materialised_view(
         ViewCause::Reshaped => {
             crate::copy_manifest::note_materialised_view(data, vname, cname, fname, via, at);
         }
-        // loft#1373 — the fourth invalidator: the container GREW, so the elements may
+        // `@FR-B-Disturb`'s growth: the container GREW, so the elements may
         // have moved to a larger record. Same materialise, different sentence: a
         // reader told "removing an element renumbers the others" goes looking for a
         // `remove` that is not in the function.
@@ -156,7 +156,7 @@ pub(super) fn disturbance_via(data: &Data, cause: &Disturbance) -> Option<String
 /// other names it at arg 0.  Both renumber the positions inside the container's store, which
 /// is what invalidates an element view.
 ///
-/// GROWING is the fourth event, and the one this list was short by (loft#1373).  A vector
+/// GROWING is the fourth event (`@FR-B-Disturb`).  A vector
 /// that outgrows its allocation is copied into a larger record — `Store::resize` answers a
 /// NEW record number when it cannot absorb the free block beside it, `vector_append` repoints
 /// the container's handle at it, and the old record is freed — so every element moves and a
@@ -185,9 +185,9 @@ pub(super) fn disturbance_via(data: &Data, cause: &Disturbance) -> Option<String
 /// The half that is still deliberately absent is the `&` PARAMETER VIEW: a callee holding
 /// `target: &Box` while another parameter reshapes the container around it writes through a
 /// reference that no longer reaches its source, and the write is silently lost (@PLN130 probe
-/// 38 cell A1, [loft#779](https://github.com/loft-lang/loft/issues/779)). A parameter has no
-/// bind in the callee, so there is nothing to materialise AT, and copying behind the author's
-/// back is not what `&` asked for (@PLN87) — the decided answer there is to REFUSE the program,
+/// 38 cell A1).  A parameter has no bind in the callee, so there is nothing to materialise AT,
+/// and copying behind the author's back is not what `&` asked for (@PLN87) — the decided answer
+/// there is to REFUSE the program (`@FR-B-Ref-Reshape`),
 /// which is `reshape_refusals`' side of this file.
 pub(super) fn reshaped_containers(
     code: &Value,
@@ -225,7 +225,7 @@ pub(super) fn reshaped_containers_except_slot(
     // vector's does, and `@FR-Col-RemoveDense` names the two by-value kinds together.
     //
     // The same split `Stores::remove_vector_at`'s `is_linked` gate makes for the LEAK half of
-    // this rule (loft#1402): one `sorted` leaked through `#remove` and not through
+    // this rule: one `sorted` leaked through `#remove` and not through
     // `[key] = null`, and here it goes stale through `[key] = null` where `hash` does not.
     // Two symptoms, one boundary.
     //
@@ -647,7 +647,7 @@ pub(super) fn grown_containers(
         // Without the store the conversion cannot be made, and the field-qualified growth is
         // left UNCOLLECTED rather than widened to the parent: reading the parent alone shakes
         // every view rooted at it whichever field it names, which silently emptied
-        // `moros_editor`'s undo stack when loft#1373 first shipped.
+        // `moros_editor`'s undo stack when growth first counted as a disturbance.
         let fld = match fld_arg.map(Value::unspan) {
             Some(Value::Int(f)) => *f,
             _ => return,
@@ -808,8 +808,7 @@ pub(super) fn named_place(arg: &Value, data: &Data) -> Option<(u16, u32)> {
 /// The mirror of [`reassigned_ref_params`], and needed for the same reason: a `&` parameter
 /// is a double indirection into the CALLER's variable, so `all.remove(0)` in the callee
 /// renumbers the caller's container. Nothing at the call site says so, which is why the
-/// caller needs this fact about the callee rather than a guess from the argument's shape
-/// ([loft#779](https://github.com/loft-lang/loft/issues/779)).
+/// caller needs this fact about the callee rather than a guess from the argument's shape.
 ///
 /// Answered from the callee's IR: an `OpRemoveVector` / `OpRemove` whose container argument
 /// is an argument slot declared `RefVar`. Argument slots lead the variable numbering, so the
@@ -920,7 +919,7 @@ pub enum ViewCause {
     /// The container is RESHAPED — `v.remove(i)` / `e#remove` renumbers its positions (F2).
     Reshaped,
     /// The container GROWS — an append, an insert or a keyed add can move every element to a
-    /// larger record (@FR-B-Disturb's fourth event, loft#1373).
+    /// larger record (@FR-B-Disturb's growth).
     Grown,
     /// The container VARIABLE is re-established, so the name stops meaning the store (F8).
     Reassigned,
@@ -928,7 +927,7 @@ pub enum ViewCause {
     /// view names (`@FR-B-OutOfLine`).
     Released,
     /// A whole record is written into a place, which releases what the old value owned
-    /// (@FR-B-Disturb's fifth event, loft#2391).
+    /// (@FR-B-Disturb's fifth event).
     Overwritten,
     /// `@FR-B-Copy` — the place a plain bind names is written by another route while the
     /// binding is live: the binding holds the value AT THE BIND, so it takes its copy there.
@@ -1089,7 +1088,7 @@ fn record_param(
 /// RETURN BUFFER is an argument slot too, so without that test every record-returning function
 /// that builds a vector field reports a disturbance — `fn mk() -> Sc { Sc { els: […] } }` grows
 /// `__retbuf.els`, which is the callee BUILDING its result, not a place the caller was already
-/// viewing (`(O-Buffer)`: the buffer is the caller's store, and the value only becomes the
+/// viewing (`@FR-O-Buffer`: the buffer is the caller's store, and the value only becomes the
 /// caller's at the bind).
 fn disturbed_param_places(
     data: &Data,
@@ -1187,7 +1186,7 @@ fn disturbed_param_places(
         }
     }
     // A whole record written into a field of a parameter releases what the old value owned,
-    // as the same write inline does (`(B-Disturb)`'s fifth event, loft#2391).
+    // as the same write inline does (`@FR-B-Disturb`'s fifth event).
     for w in overwritten_records(&def.code, data, database) {
         if visible(w.place.0) {
             let d = ParamDisturbance::event(ViewCause::Overwritten, w.at, w.size);
