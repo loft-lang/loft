@@ -467,7 +467,10 @@ pub fn drop_handoff_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
 }
 
 // port: handoff.rs fn copy_record_handoff — the variable whose RELEASE a whole-value
-// `OpCopyRecord(src, dst, tp)` hands over: -1 for none.
+// `OpCopyRecord(src, dst, tp)` hands over: -1 for none.  A copy into a return buffer (a
+// `__ref`, a lambda's `__retbuf`, a local promoted onto the buffer) is a move (`@FR-H-Move`), so
+// the release goes with the value instead of running at the function's end (@PLN163: a leased
+// capture copy returned from a lambda was released twice).
 pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> integer {
   src = scope_scan::drop_bearing_source(s, args[0]!, f);
   dst = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };

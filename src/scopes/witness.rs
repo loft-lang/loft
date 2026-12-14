@@ -39,13 +39,14 @@ fn contains_callref(node: &Value) -> bool {
 /// out EMPTY — the owned arm contributes none and the join drops the borrow's — so @FR-O-Proxy
 /// answers "owned" and the displacement free releases a store the borrow arm only borrowed.
 /// Measured: `if c { r = field_of(q) } else { r = fnref(7) }` in a loop freed `q`'s store on
-/// the iteration that took the other arm, on both backends (loft#1333).
+/// the iteration that took the other arm, on both backends — the mix `@FR-O-Witness` names.
 ///
 /// **A FOREIGN base is the borrow that counts, not any non-owned verdict.** `x: vector<τ> = []`
 /// followed by `x = fnref(i)` also reads as non-owned on its first assignment, and there the
 /// base is the `__vdb_N` that very literal minted — storage `x` is the sole user of, released
-/// by that temp's own scope-exit free.  Marking such a binding withdraws the strip loft#1329
-/// needs, and every cell of its guard then exhausted the store table.  What separates them is
+/// by that temp's own scope-exit free.  Marking such a binding withdraws the strip a fn-ref
+/// rebind of a vector needs to free what it displaces (`@FR-O-NoDiverge`), and every cell of
+/// its guard then exhausted the store table.  What separates them is
 /// whether the base is the binding's own literal backing
 /// ([`crate::variables::owns_literal_backing_store`]) or storage reached through somebody
 /// else — a call's return buffer carrying a view of the callee's argument, which is the c3i
@@ -149,7 +150,7 @@ pub(super) fn mixed_ownership_locals(
 /// &c) or a tuple element — ALIASES its base (@FR-B-View / @FR-B-View-Depth): the local
 /// holds a store it does not own.  A whole-value bind of a heap variable COPIES (@FR-B-Copy,
 /// pE) and a CALL that returns a borrowed view is COPIED into the local by the set-lowering
-/// (@FR-F-Ret, loft#1346) — both mint the local a store of its own, so neither is matched
+/// (@FR-F-Ret) — both mint the local a store of its own, so neither is matched
 /// here; the set is exactly the ops in [`crate::use_analysis`]'s projection set plus a tuple
 /// read.  The mixed-ownership shapes that own a store are excluded by the caller: a
 /// solely-owned minting call by the loft#1200 runtime flag ([`nullable_locals_that_displace`]),
@@ -178,7 +179,7 @@ pub(super) fn nullable_view_locals(code: &Value, function: &Function, data: &Dat
             && !out.contains(t)
             // A DIRECT projection that ALIASES: a tuple element, or one of the projection
             // reads.  NOT a bare `Var` (copies, @FR-B-Copy) and NOT a user/native call
-            // returning a borrow (copied into the local, @FR-F-Ret / loft#1346).
+            // returning a borrow (copied into the local, @FR-F-Ret).
             // A tagged slot read through its tag (`if <present> { <projection> } else {
             // nullref }`, the bind of `x = o.opt`) is the projection its present arm is.
             && match crate::use_analysis::through_null_arm(data, val).unspan() {
@@ -210,9 +211,8 @@ pub(super) fn nullable_view_locals(code: &Value, function: &Function, data: &Dat
             // Classifying on the defining SHAPE alone saw the projection and marked it
             // never-free, so no copy was made, the key write reached the collection, and the
             // element was left reachable by NO key — the exact defect F4 exists to prevent.
-            // It stayed invisible while these locals were non-null; `@FR-Col-Lookup` giving a
-            // keyed lookup its `?` (loft#1450) brought them into this classifier for the first
-            // time and the shape test could not tell an owner from a view.
+            // A keyed lookup is nullable (`@FR-Col-Lookup`), which brings these locals into
+            // this classifier, and the shape test cannot tell an owner from a view.
             && !function.tp(v).depend().is_empty()
     });
     out
@@ -224,7 +224,7 @@ pub(super) fn nullable_locals_that_displace(
     data: &Data,
     null_led_first: &HashSet<u16>,
 ) -> Vec<u16> {
-    // loft#1934, `@FR-N-Road` — while a `τ?` record return takes the buffer, a nullable local's
+    // `@FR-N-Road` — while a `τ?` record return takes the buffer, a nullable local's
     // bind takes the dense arm (`use_analysis::first_bind_shape`), which answers this question
     // by store identity.  A flag beside it is a second release mechanism whose writes that arm
     // never emits: two `y: S?` loops shared one stale flag and freed a buffer still in use.
@@ -649,7 +649,7 @@ pub(super) fn owner_witness_locals(
 /// call answering a borrow, a join?  The `viewed` half of [`owner_witness_locals`].
 ///
 /// A CONSTRUCTION into its own work-ref is NOT one, and answering `true` for it fabricated the
-/// VIEW half of a mix that does not exist (loft#1517, `formal/heap-history.md` D-heap-6).  The work-ref
+/// VIEW half of a mix that does not exist (`formal/heap-history.md` D-heap-6).  The work-ref
 /// is the compiler's own temp for this very literal, so no other BINDING owns what it names, and
 /// the local adopts the store outright ([`Scopes::scan_set`]'s hand-off disarm) — which is also
 /// `@FR-O-Owner`'s single owner, and it only holds once the local is NOT witnessed.
@@ -1026,9 +1026,9 @@ fn ncr_tail_holds_own_store(
 /// buffer (`__ref_N`, `__ref_p2_N`, `__rref_N`, `__vdb_N`) or a `??` subject (`__ncc_N`) — reached
 /// through projections, block tails and both arms of a branch?  Such a temp releases its own
 /// store at its own scope exit (`@FR-O-Buffer`: by store identity against the call's buffer),
-/// so a binding of it is a VIEW of that temp, never a store the local owns: read as a mint,
-/// the witness adopted the temp's store and released it a second time (loft#2045), and read
-/// as a mint beside a real one it hid the mix the witness exists for (loft#2041).
+/// so a binding of it is a VIEW of that temp, never a store the local owns (`@FR-O-Witness`):
+/// read as a mint, the witness adopted the temp's store and released it a second time, and
+/// read as a mint beside a real one it hid the mix the witness exists for.
 pub(super) fn held_by_compiler_temp(value: &Value, function: &Function, data: &Data) -> bool {
     match value.unspan() {
         Value::Var(r) => {
@@ -1085,7 +1085,7 @@ pub(super) fn held_by_compiler_temp(value: &Value, function: &Function, data: &D
 /// witness left naming a freed store would release whatever the allocator hands that slot
 /// next.
 pub(super) fn release_witness(w: u16, hook: Option<Value>, data: &Data) -> Value {
-    // loft#1510 / `(H-Drop)` — the witness releases a store the FRAME minted, so the type's
+    // `@FR-H-Drop` — the witness releases a store the FRAME minted, so the type's
     // cascade runs first: the bare free released the resource without its hook.  Guarded on
     // the witness holding a record (`ConvBoolFromRef` reads the sentinel's `rec == 0` as
     // false), so a witness that took no store hooks nothing.  Exactly one mechanism claims a

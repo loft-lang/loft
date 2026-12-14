@@ -4,7 +4,8 @@
 //
 // @PLN91 — the part of `src/scopes/buffers.rs` a record binding asks: the calls at the value
 // positions of a branch, the call a diverging `??` block delivers, and `reuse_record_buffers`.
-// `lazy_buffer_mints` acts on vector buffers, whose bindings refuse.
+// `lazy_buffer_mints` acts on vector buffers, whose bindings refuse.  Part of the scope and
+// lifetime tracker (@I60).
 
 use ir;
 use own;
@@ -14,7 +15,8 @@ use scope_scan;
 use scope_args;
 use ir_pass_tree;
 
-// port: buffers.rs fn tail_calls — the calls at the VALUE positions of a branch.
+// port: buffers.rs fn tail_calls — the calls at the VALUE positions of a branch, whose buffers
+// the binding adopts (`@FR-O-Buffer`).
 pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
   u = scope_fn::unspan(v);
   match u {
@@ -32,7 +34,8 @@ pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
   }
 }
 
-// port: buffers.rs fn coalesce_tail_calls — `{ t = call(…); if !t { return }; t }`.
+// port: buffers.rs fn coalesce_tail_calls — `{ t = call(…); if !t { return }; t }`, the call a
+// diverging `??` block delivers, adopted as a branch's tail call is (loft#2219).
 pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   ops: vector<ir::Node> = [];
   match scope_fn::unspan(v) {
@@ -58,8 +61,16 @@ pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
 
 // port: buffers.rs fn reuse_record_buffers — `@FR-R-Reuse`: a call's hidden RECORD buffer an
 // inner-scoped local adopts (`witness_buffer`) is minted once per activation and refilled,
-// minted lazily in front of its uses (`@FR-O-LazyBuffer`).  `code` is the body with its head
-// inits; answers the rewritten body.
+// minted lazily in front of its uses (`@FR-O-LazyBuffer`; every exit's free tolerates the
+// sentinel a path that never made the call leaves, `@FR-H-FreeNull`).  `code` is the body with
+// its head inits; answers the rewritten body.  The witness it reads is `@FR-O-Buffer`, and it
+// declines: a buffer with a dep, a view that gets no store of its own (`@FR-O-Proxy`); one whose
+// call answers an optional record with a hook, as a placeholder never built would run it at
+// exit (`@FR-H-Drop`); a result local reassigned (counted per split copy, loft#1954) unless its
+// rebind keeps what it displaces; one handed to a `&` parameter whose write-back can rebind it
+// (`@FR-B-Ref-Write`); and a witnessed one, whose witness releases by identity, never against
+// the buffer (`@FR-O-Witness`).  A buffer refilled releases what the previous call left in it
+// first (`@FR-H-ClearRelease`).
 #long "inherited"
 pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   ops: vector<ir::Node> = [];
@@ -321,7 +332,8 @@ fn null_init_at(ops: vector<ir::Node>, av: integer) -> integer {
   -1
 }
 
-// port: buffers.rs fn releases_what_it_held
+// port: buffers.rs fn releases_what_it_held — does a refilled buffer of type `t` hold anything to
+// release?  Read on the base type: a nullable buffer has the record's shape (`@FR-N-Shape`).
 fn releases_what_it_held(b: ir::Bundle, t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyReference { n } => {
