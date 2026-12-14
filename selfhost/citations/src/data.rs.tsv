@@ -1,4 +1,4 @@
-uncarried	172
+uncarried	130
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_ir/src/binds.loft
@@ -50,3 +50,24 @@ registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the
 registered	@FR-F-Bound	the port keeps a #bound loop's round check in el_vars (LoopRound) and builds it in el_ex_assign::bound_check	selfhost/src/el_vars.loft
 registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
 registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
+registered	@PLN226	Why the Rust passes keep their memos in lock-guarded cells on `Data` rather than in thread-locals; the port keeps a pass's state in the values it passes down and never had a thread-local.
+registered	tests/extraction_hygiene.rs	The guard that the Rust core layer names no type of a higher one, which is why its memo holders erase the pass's type; the port has no such layering.
+registered	@FR-R-ValueRecord	the port keeps the closed-program condition of the value-record rewrite at the rewrite itself (`b.open_world`)	selfhost/src/ir_value_record.loft
+registered	@FR-R-InlineLeaf	the port keeps the open-program and observed-entries conditions of the leaf inline at the rewrite itself	selfhost/src/ir_leaf_inline.loft
+registered	@PLN201	The ledger's fault sites are named only under the host's ledger instrument, which the port does not run.
+registered	@PLN133	The port runner fetches nothing through a lazy-store driver; a bound collection runs on the Rust host or the C backend.
+registered	@PLN129	The port runner fetches nothing through a lazy-store driver; a bound collection runs on the Rust host or the C backend.
+registered	@FR-Fact-Twin	the port's C writer keeps one twin per key where it writes the unit (`request_twin`)	lib/loft_cgen/src/cgen.loft
+registered	loft#2158	A twin's sandbox profile is read through the Rust twin registry; the port makes its twins only in the C writer, after its admission walk (`sandbox.loft`) has run.
+registered	@FR-Op-Conv	the port answers a conversion's name and the `x as T` lookup in its operator-definition file (`conversion_name`)	selfhost/src/el_op_def.loft
+registered	@FR-L-Upgrade-Source	The default sources are read only by the `loft layout accept` command (`layout_schema.rs`), host tooling the port does not replace.
+registered	@PLN196	The surviving types feed the `loft layout` command (`layout_schema.rs`), host tooling; the port's part of the plan, the upgrade drain, is in its own file	selfhost/src/el_upgrade.loft
+registered	loft#907	The remap is filled from the cdylibs the Rust host loads (`extensions::resolve_native_impl_symbols`); the port loads no cdylib, and its C writer forwards only loft's own in-binary natives (`cgen_clibs::in_binary`).
+registered	@PLN146	The fonts and embedded files an `--html` page carries; the port builds no page.
+registered	@PLN12	The REPL's rollback of a statement's definitions; the port has no REPL and parses whole programs only.
+registered	@FR-B-Ref-StoredRef	the port asks whether a type can hold a stored reference where its walk checks keep two places apart (`type_holds_stored_ref`)	selfhost/src/el_walk_places.loft
+registered	@FR-I-RangeNull	the port builds a counted range's null guard, and names its block, where it lowers the `for`	selfhost/src/el_ex_for.loft
+registered	@FR-R-Callee	the port's all-scalar-record test is kept beside the write summaries that read it (`all_scalar_record`)	lib/loft_opt/src/opt_writes.loft
+registered	@FR-R-ForwardWalk	the port's all-scalar-record test is kept beside the write summaries that read it (`all_scalar_record`)	lib/loft_opt/src/opt_writes.loft
+registered	@C103	the port suggests a newcomer's type name where it reports an unknown type	selfhost/src/el_diag.loft
+registered	DESIGN_DECISIONS.md	the port suggests a newcomer's type name where it reports an unknown type	selfhost/src/el_diag.loft

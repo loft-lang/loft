@@ -305,7 +305,8 @@ fn is_function(t: ir::TypeT) -> boolean {
   }
 }
 
-// src/data.rs:6032 fn is_dbref — on the type as given, no peel.
+// Does a value of `t` travel as a store handle: the store-backed set `@FR-Col-Store` names,
+// the complement of `@FR-L-Scalar`'s scalars.  On the type as given, no peel.
 pub fn is_dbref(t: ir::TypeT) -> boolean {
   match t {
     TyReference { n: _, dep: _ } => true,

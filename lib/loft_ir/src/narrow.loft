@@ -21,7 +21,11 @@ pub fn byte_width(spec: ir::IntegerSpec, nullable: boolean) -> integer {
 }
 
 // `NarrowSlot::of_slot`: the kind of a slot `width` bytes wide (an op's suffix: "Byte",
-// "ShortRaw", "Int4", "Int", …) and its `min`; `narrow_vec` for a narrow-vector element.
+// "ShortRaw", "Int4", "Int", …) and its `min`; `narrow_vec` for a narrow-vector element.  A
+// non-nullable range that leaves a code spare in its width takes the plain kind
+// (`@FR-L-Narrow-Spare`): such a value takes its type's default before it reaches a slot
+// (`@FR-E-Uncomp-NN`); a nullable kind whose range fills its width gives up its bottom code to
+// null (`@FR-N-Reserve`).
 pub fn slot_of(spec: ir::IntegerSpec, nullable: boolean, width: integer, narrow_vec: boolean) -> Slot {
   unsigned_wide = spec.min >= 0 && spec.max > 2147483647;
   kind = if width == 1 {

@@ -5998,13 +5998,13 @@ impl Definition {
         self.closure_record
     }
 
-    /// @PLAN22 — names of captured bindings mutated inside this lambda body.
+    /// The names of captured bindings mutated inside this lambda body.
     #[must_use]
     pub fn mutated_captures(&self) -> &[String] {
         &self.mutated_captures
     }
 
-    /// @PLAN22 — local scalar bindings captured-and-mutated by an inner lambda.
+    /// The local scalar bindings captured-and-mutated by an inner lambda.
     #[must_use]
     pub fn scalars_to_box(&self) -> &[String] {
         &self.scalars_to_box
@@ -6168,7 +6168,7 @@ impl Clone for LazyDriverCache {
 ///
 /// Keyed by COUNT rather than computed once, because the first question arrives while
 /// the definition table is still growing: pinning the answer to that moment made every
-/// later question a miss (measured: 7.5 M rebuilds over the `tests/scripts` corpus).
+/// later question a miss (measured: 7.5 M rebuilds over the script corpus).
 /// The count settles before the analysis phase, so re-keying costs a handful of builds
 /// and then hits for the rest of the run.
 ///
@@ -6201,10 +6201,10 @@ impl Clone for NameOnlyCache {
 
 /// `@PLN226` — a pass's memo or scratch about THIS program, kept with it rather than in a
 /// thread-local: a thread-local outlived the program it was about, and the next program a
-/// process compiled read its answers by the same definition numbers and addresses (loft#2122,
-/// loft#2142).  Behind a lock, so the `Data` stays shareable with the threads that read it;
-/// each access is one short closure, never held across a call that asks again.  A clone starts
-/// EMPTY, as [`OpSetCache`] does: its definitions diverge from the original's.
+/// process compiled read its answers by the same definition numbers and addresses.  Behind a
+/// lock, so the `Data` stays shareable with the threads that read it; each access is one short
+/// closure, never held across a call that asks again.  A clone starts EMPTY, as [`OpSetCache`]
+/// does: its definitions diverge from the original's.
 #[derive(Default)]
 pub struct PassCell<T: Default>(std::sync::Mutex<T>);
 
@@ -6751,7 +6751,7 @@ pub fn ref_tuple_record_element_ok(tp: &Type) -> bool {
 }
 
 /// `@FR-T-Ref-Rep` — is a `&(…)` over these members the `__tuple<…>` RECORD?  Every `&(…)` the
-/// record can lay out is (loft#1883): a scalar-only one as much as one with a heap member, so a
+/// record can lay out is: a scalar-only one as much as one with a heap member, so a
 /// link names a tuple local, a vector element and a struct field the same way, as a `&S` names
 /// a record.  What the record cannot spell ([`ref_tuple_record_element_ok`]) is refused where
 /// the `&` is written.  The ONE answer: the type, the local's build and the link bind ask it.
@@ -7111,8 +7111,7 @@ pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
 /// them: `generation`'s two copies included `Enum(_, false, _)` and the stack reference
 /// tuple's element list did not, so `&(Col, Col)` over a value enum was refused while
 /// `&(boolean, boolean)` was admitted — with an identical 1-byte layout
-/// (`element_stack_size`: `Boolean | Enum(_, false, _) => 1`).  Two spellings of one list
-/// disagreeing is the shape loft#1006 was.
+/// (`element_stack_size`: `Boolean | Enum(_, false, _) => 1`).
 ///
 /// A value enum is a scalar; a STRUCT-enum (`Enum(_, true, _)`) is not — it carries a
 /// `DbRef` like a `Reference`.  `text` is not: its stack form is a 16-byte `Str` borrow
@@ -7146,16 +7145,15 @@ impl NarrowSlot {
     /// bytes pass through, and for the `min` they are handed.
     ///
     /// `width` is the caller's, because a field's width comes from the alias's `forced_size`
-    /// before the spec's own range (loft#1036), and `narrow_vec` says the place is a
+    /// before the spec's own range (`@C83`), and `narrow_vec` says the place is a
     /// narrow-vector ELEMENT, whose stride/value contract is the raw one rather than the
     /// field-sentinel one.
     ///
     /// ⚠ A NON-nullable type that leaves a code spare inside its width — `limit(-100, 100)
     /// size(1)`, 201 values in 256 — takes the PLAIN kind here, exactly as one that fills its
-    /// width does.  Between loft#1615 and C127 it took a `spare` encoding that decoded that
-    /// code as null, so an overflow read absent; C127 retired it, because whether `hi - lo + 1`
-    /// falls short of `2^(8*width)` is arithmetic the author did not do, and two declarations
-    /// one value apart answered differently.  Such a value now takes the type's DEFAULT
+    /// width does.  No `spare` encoding decodes that code as null: whether `hi - lo + 1` falls
+    /// short of `2^(8*width)` is arithmetic the author did not do, and two declarations one
+    /// value apart would answer differently.  Such a value now takes the type's DEFAULT
     /// before it reaches any slot (`parser::expressions::uncomputable_default`), so no slot
     /// here needs a code for it (`@FR-L-Narrow-Spare`, `@FR-N-Reserve`, `@FR-E-Uncomp-NN`).
     ///
@@ -7272,7 +7270,7 @@ pub fn v_set(var: u16, value: Value) -> Value {
     Value::Set(var, Box::new(value))
 }
 
-/// The name of the one-statement block `(I-RangeNull)`'s guard occupies in a counted range's
+/// The name of the one-statement block `@FR-I-RangeNull`'s guard occupies in a counted range's
 /// prelude: a rewrite that matches that prelude by shape steps over a block of this name.
 pub const RANGE_NULL_GUARD: &str = "Range null guard";
 
@@ -7383,7 +7381,7 @@ impl Data {
 
     /// Refuse definition `d_nr`'s frame as past [`crate::limits::Limits`]'s frame cap — at its
     /// position, by its name (`crate::limits::frame_too_large`, which names no `Data`: the
-    /// runtime set stays free of the IR, @PLN191 R2).
+    /// runtime set stays free of the IR).
     pub fn frame_too_large(&self, d_nr: u32) -> ! {
         let d = self.def(d_nr);
         crate::limits::frame_too_large(d.position(), d.display_name(), self.limits)
@@ -7418,8 +7416,7 @@ impl Data {
     /// `integer` def serves all seven widths, so a def cannot carry one: asking it answers the
     /// 8-byte base for `u8` as readily as for `integer`.  This is the ONE home for the
     /// question, so the layout [`narrow_vector_content`] registers and the stride
-    /// [`Parser::element_store_size`] measures are decided by the same code and cannot drift
-    /// (loft#1420, where they had).
+    /// [`Parser::element_store_size`] measures are decided by the same code and cannot drift.
     #[must_use]
     pub fn narrow_vector_element(content: &Type) -> Option<(&IntegerSpec, bool, u8)> {
         let (spec, nullable) = match content {
@@ -7455,7 +7452,7 @@ impl Data {
             return NarrowIntKind::of(n, nullable, true, spec.unsigned_wide())
                 .part(database, m, nullable);
         }
-        // Plan-06 ARC.md A6.c — fn-ref vector elements are 4-byte
+        // Fn-ref vector elements are 4-byte
         // d_nrs (`element_stack_size(Type::Function) = 4`).  The previous
         // routing via `vector_of` → `type_elm(Function)` →
         // `def_nr("i32").known_type` lands on a placeholder type
@@ -7492,13 +7489,12 @@ impl Data {
     /// the point: the three independent derivations this replaces agreed only
     /// when the element happened to be 8 bytes wide, so a declared
     /// `vector<vector<u16>>` REGISTERED as `vector<vector<integer>>` and the
-    /// renderer read two 2-byte elements as one 8-byte slot (loft#624 nested,
-    /// the named remainder of the plan-58 / loft#437 / #457 / #483 family —
-    /// `doc/claude/plans/nested-narrow-width/`).
+    /// renderer read two 2-byte elements as one 8-byte slot
+    /// (`doc/claude/plans/nested-narrow-width/`).
     /// The db element type a vector's storage is registered with — the ONE home for
     /// @FR-H-Stride on the vector side.  A site that derives the element from a DEFINITION
     /// instead loses the declared width of every narrow integer, because one `integer` def
-    /// serves seven widths (loft#1378 the write, loft#1412 the removal).
+    /// serves seven widths.
     pub fn vector_element_type(
         &self,
         content: &Type,
@@ -7759,7 +7755,7 @@ impl Data {
         }
     }
 
-    /// @PLAN28 Step 2 (C3) — rebuild the derived lookup indices from
+    /// Rebuild the derived lookup indices from
     /// `definitions` alone, for the startup-cache load path.
     ///
     /// These indices are pure functions of `definitions` and are never
@@ -12629,7 +12625,7 @@ impl Data {
     ///
     /// A `Type::Reference` carries a dep list, and four sites read a NON-EMPTY one as
     /// *"this attribute holds a 12-byte `DbRef` sharing the source record"* rather than the
-    /// record inline. That marker belongs to @PLAN22's closure-record attributes, whose own
+    /// record inline. That marker belongs to the closure-record attributes, whose own
     /// comment says user code always has empty deps — which stopped being true when a tuple
     /// member could be inferred from a local, since the inferred member type carries a dep on
     /// that local while the ANNOTATED spelling of the same tuple carries none.
