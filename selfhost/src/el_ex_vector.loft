@@ -311,7 +311,8 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
     // `parse_in_range_body`'s naming (loft#1521, `objects.rs:5225-5249`): any subject that is no
     // repeatable place is named once.  A projection of a call's answer (`held(c, h).v[1..3]`) or
     // block (`v[1..][1..]`, `db.bags["m"]!.items[1..4]`) borrows its container (skip-free, inline);
-    // a non-projection call whose answer borrows nothing (`j.keys()`) hands back a fresh store the name owns.
+    // a non-projection call whose answer borrows nothing (`j.keys()`) hands back a fresh store the name owns
+    // (`@FR-O-Owner`).
     named = x.code;
     fresh = !vec_lit && ssubj == 2;
     match el_ir::unspan(x.code) {

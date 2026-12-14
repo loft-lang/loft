@@ -1,4 +1,4 @@
-uncarried	144
+uncarried	69
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -14,3 +14,15 @@ port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_ex_pattern.loft
 port	selfhost/src/el_ex_vector.loft
+registered	@FR-R-FormatAppend	Writing a format string appended to a text into that text is the port's `format_append`.	selfhost/src/el_expressions.loft
+registered	loft#1408	A boxed local's value read keeps its `?` in the port's cell module.	selfhost/src/el_cell.loft
+registered	@FR-L-Narrow-Enc	The 4-byte encoding a narrow integer is written and read with is picked by the port's schema module.	selfhost/src/el_schema.loft
+registered	loft#1796	The port elaborates only programs the Rust front end accepts: a constant landing on a nullable narrow field's null code is a Rust error with no image, which the port's checked-narrow conversion states and does not ask.	selfhost/src/el_convert.loft
+registered	@FR-R-ElemFirst	Named only for the store-viewer question its window shares; the window is the port's elem-first pass.	selfhost/src/ir_elem_first.loft
+registered	@FR-I-Text	A format string's `for` over a text, which ends on its position, is the port's loop module.	selfhost/src/el_ex_loop.loft
+registered	@FR-I-NullSrc	The refusal of a nullable collection as a walk's source, `rev(…)` and `unordered(…)` included, is the port's `nullable_collection_refusal`.	selfhost/src/el_ex_loop.loft
+registered	@FR-Col-Unordered	The `unordered(c)` walk is read by the port's loop module.	selfhost/src/el_ex_loop.loft
+registered	@C151	The `unordered(c)` walk and the keyed snapshot it skips are the port's loop module.	selfhost/src/el_ex_loop.loft
+registered	@FR-R-Switch	Cited for the `LOFT_NO_NEXT_COUNTER` A/B switch, which the port does not have; the counter form it switches is the Rust's.
+registered	@PLN115	The port records no resolution index: recording a read of a local for the index is host tooling it does not replace.
+registered	formal/IMPLEMENTATIONS.md	The one home of the collection question is the port's `el_types::is_collection`.	selfhost/src/el_types.loft

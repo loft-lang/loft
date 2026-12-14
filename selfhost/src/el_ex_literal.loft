@@ -2194,7 +2194,8 @@ pub fn io_rows(e: el::El, t: ir::TypeT) {
   }
 }
 
-// Whether `t` is the standard library's `File` record, through a `&` (`is_file_var_type`).
+// Whether `t` is the standard library's `File` record, through a `&` too (`is_file_var_type`):
+// every `File` operation works through a `&File` parameter (loft#753).
 pub fn is_file(e: el::El, t: ir::TypeT) -> boolean {
   match t {
     TyRefVar { inner } => is_file(e, inner),

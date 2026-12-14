@@ -602,8 +602,11 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     } else {
       lv
     };
+    // A `rev(…)` walk's remove rewinds the cursor backwards (loft#903), and the tail slides by
+    // the element's own stride, a narrow one's included (`@FR-Col-RemoveDense`).
     von = if vars.reversed.contains(lv) { 64 } else { 0 };
     vrem = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: von }, ir::NdInt { n: row }]);
+    // A member of a linked group: the element leaves every sibling first (`@FR-Col-Group`).
     if len(vmembers) >= 2 {
       gops: vector<ir::Node> = [];
       for vm in vmembers {

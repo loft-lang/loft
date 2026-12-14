@@ -1476,7 +1476,8 @@ fn assign_op(p: Syntax) -> integer? {
   }
 }
 
-// A control head: `if` / `while` condition, `for` source, `match` subject.
+// A control head: `if` / `while` condition, `for` source, `match` subject; the `{` after it
+// opens the body (loft#986).
 fn head_expr(p: Syntax) -> integer? {
   was = p.head;
   p.head = true;

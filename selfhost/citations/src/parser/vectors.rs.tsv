@@ -36,7 +36,6 @@ registered	loft#2658	The port's `map_call` and `filter_call` walk a vector only 
 registered	loft#1213	The runtime materialises an absent keyed FIELD in place (`collection_rec`); the port runs that on the shared C runtime and builds nothing for it at the append.
 registered	loft#2008	The port's keyed field append builds no vector copy and takes no snapshot (`field_append`'s `keyed_field`), so its lookups read the keyed store.	selfhost/src/el_ex_append.loft
 registered	loft#1689	The port's field append takes the plain form for a vector that is a tuple member of a field (`field_append`'s `tuple_member_vec`, the field access naming no field).	selfhost/src/el_ex_append.loft
-registered	@FR-H-LongRef	The port lays a pointer target's collection out as linked records, each element a record of its own, in `el_schema`.	selfhost/src/el_schema.loft
 registered	STORE_RECORDS.md	The home doc of the LOFT_NO_TUPLE_FN_LOCAL and LOFT_NO_APPEND_SOURCE_DISARM switches, which the port does not have.
 registered	@C90	The nullable scalar cell (`__cell_opt_<stem>`) is named in the port's cell module, not in the files that port vectors.rs.	selfhost/src/el_cell.loft
 registered	@FR-L-CapBox	A narrow integer cell keeps its whole spec in the port's cell module (`cell_value_type`, `int_cell_stem`).	selfhost/src/el_cell.loft

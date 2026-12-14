@@ -1,4 +1,4 @@
-uncarried	38
+uncarried	37
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -48,7 +48,6 @@ registered	@FR-O-Owner	The port's scope pass gives every store one owner (`scan_
 registered	@FR-O-Proxy	The port answers ownership by deps in `proxy_says_owned`.	selfhost/src/el_ex_deliver.loft
 registered	@FR-O-Witness	The port's scope pass rebuilds a binding's borrow list from its witness (`free_vars`).	selfhost/src/scope_free_vars.loft
 registered	@FR-R-Const	The port elides a read-only bind's copy after the parse, in the scope check.	selfhost/src/scope_check.loft
-registered	@FR-T-Record	The port links a tuple member as a record field in `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_call.loft
 registered	loft#1009	The port clamps a compound assignment's result to a narrow alias's range in `guard_compound`.	selfhost/src/el_convert.loft
 registered	loft#1023	A generic instantiated before its body exists takes the pass-2 body in the port's `has_body`.	selfhost/src/el_ex_call.loft
@@ -60,14 +59,12 @@ registered	loft#906	The port's return buffer, released once per loop iteration, 
 registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound in its length-locals pass.	selfhost/src/el_length.loft
 registered	@PLN152	The port's range guard and the `??` that answers an unfitting value are `guard_discharge`.	selfhost/src/el_convert.loft
 registered	@PLN163	The copy census (`copy_manifest`) is a Rust-side tool the port does not have.
-registered	@PLN164	The port hands a call the destination place as its return buffer where it delivers the call.	selfhost/src/el_ex_deliver.loft
 registered	@PLN167	The port binds a `&` to a text field or element by its store kind in `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@PLN199	The port marks a `use`d library's functions for the bridge where it numbers them (`fn_number_write`).	selfhost/src/el_ex_object.loft
 registered	@PLN219	The port's slot-link argument is built in `call_expression_inner`.	selfhost/src/el_ex_object.loft
 registered	@C127	The port's uncomputable default for a narrow slot without `?` is chosen in the conversion (`uncomputable_default`).	selfhost/src/el_convert.loft
 registered	@C85	The families that keep the in-band sentinel are told apart in the port's conversion (`uncomputable_default`).	selfhost/src/el_convert.loft
 registered	@FR-E-Uncomp	The port's uncomputable result is chosen in the conversion (`uncomputable_default`).	selfhost/src/el_convert.loft
-registered	@FR-E-Uncomp-NN	The port's default for a slot that cannot hold null is chosen in the conversion (`uncomputable_default`).	selfhost/src/el_convert.loft
 registered	@C80	An overrun read answers null in the port's `index`, and the range guard logs its miss in `guard_discharge`.	selfhost/src/el_convert.loft
 registered	@C64	The port refuses a destructured member that is not a plain scalar, by name, in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	@C65	The port refuses a destructured member that is not a plain scalar, by name, in `destructure_assign`.	selfhost/src/el_ex_object.loft

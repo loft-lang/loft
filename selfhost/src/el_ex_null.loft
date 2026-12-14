@@ -608,7 +608,9 @@ pub fn file_read(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, tp:
 }
 
 // The read itself, of type `rt` — the cast's, or (`read_target_type`) the type its destination
-// expects.
+// expects.  A struct read allocates its record (`OpDatabase`) before `OpReadFile` fills it
+// (@PLN47 W9); a type binary I/O cannot serialise is refused here rather than baked into the op
+// (loft#708).
 pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, rt: ir::TypeT, at: integer = 0) -> Ex {
   // `f#read(n) as vector<T>` of a plain scalar `T`: `n` bytes into a fresh vector local, by the
   // vector's store type, its definitions already made (`vector_def`).
@@ -756,7 +758,8 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       return ex(ir::NdCall { def_nr: pf, args: [ir::NdVar { n: fv }] }, el::def(e, pf).returned[0] ?? ir::TyUnknown { n: 0 });
     }
   }
-  // (`x#after` likewise: a text walk's position past `x`, the loop's own local `x#next`.)
+  // (`x#after` likewise: a text walk's position past `x`, the loop's own local `x#next`;
+  // `@FR-I-After`.)
   // `@FR-I-Cursor` (C23-R9): `c#next` steps the cursor `c` holds — a generator, or a type with
   // `operator next` (through a bound too); on anything else `el_diag` refuses it, naming `#after`.
   if attr == "next" && arg == null && tp == null {
@@ -843,6 +846,8 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     }
     return ex(ir::NdInt { n: 0 }, count_type(e));
   }
+  // `@FR-I-Count` — `x#count`, the passes of the loop `x` binds before this one, read from an
+  // inner loop's body too; `x#first`, that count against 0.
   if (attr == "count" || attr == "first") && arg == null && tp == null {
     lv = el_vars::var(vars, var);
     c = if lv >= 0 { el_vars::loop_count(vars, lv) } else { -1 };

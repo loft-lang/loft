@@ -308,7 +308,8 @@ fn value_may_hold(e: el::El, vars: el_vars::Vars, arg: ir::Node, goals: vector<i
   }
 }
 
-// `Parser::disturbance_in` (`@FR-I-Item`).
+// `Parser::disturbance_in` (`@FR-I-Item`): may the body disturb a collection or container while a
+// loop item view is open, which would leave a view to materialise (`@FR-H-Materialise`)?
 pub fn disturbance_in(e: el::El, vars: el_vars::Vars, body: ir::Node, walked: ir::TypeT) -> boolean {
   wb = el_types::base(walked);
   concrete = wb is TyVector || keyed_kind(wb);
@@ -624,7 +625,8 @@ pub fn prepend_to_filter(fc: ir::Node, reads: vector<ir::Node>) -> ir::Node {
   ir::NdInsert { items: reads + [fc] }
 }
 
-// `Parser::item_absent`: the loop-end absence test for variable `lv` of type `tp`.
+// `Parser::item_absent`: the loop-end absence test for variable `lv` of type `tp` — the type's
+// null test, never its truthiness: a boolean's null is the three-state `255` (@C73).
 pub fn item_absent_node(e: el::El, lv: integer, tp: ir::TypeT) -> ir::Node {
   cur = tp;
   #ends "cur loses one TyRefVar wrapper per round, and a type is a finite tree"

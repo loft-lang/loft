@@ -1,7 +1,6 @@
 uncarried	11
 port	selfhost/src/el_ex_into.loft
 registered	@PLN165	A field of an open instance is deferred to the monomorph (`tvfield`) by the port's `field_get`.	selfhost/src/el_ex_base.loft
-registered	loft#1072	The port records a lambda assigned to a field by the field's name (`deferred_lambda_fields`), never by a byte offset.	selfhost/src/el_definitions.loft
 registered	@PLN114	A fn-ref field's split read (its closure child, else the null sentinel) is the port's `field_get`.	selfhost/src/el_ex_base.loft
 registered	loft#1869	A closure record's fn-ref capture reads its `<name>__clos` half in the port's `el_ex_closure`.	selfhost/src/el_ex_closure.loft
 registered	@C86	An out-of-line field's read, the child record as a view in the host's store, is the port's `field_get`.	selfhost/src/el_ex_base.loft
@@ -25,8 +24,6 @@ registered	@FR-F-Ret	A keyed tuple member is copied in (`OpReplaceKeyed`) or cle
 registered	loft#1675	A keyed tuple member given a vector value is filled record by record (`OpFillKeyed`) in the port's `el_expressions`.	selfhost/src/el_expressions.loft
 registered	@FR-L-Narrow	A narrow integer member or field is written through its slot's op (`int_slot`) in the port's `el_ex_object`.	selfhost/src/el_ex_object.loft
 registered	@FR-N-Shape	A tuple member write is the port's `el_ex_object` (`tuple_field_set`).	selfhost/src/el_ex_object.loft
-registered	loft#698	A keyed element of a tuple is copied in with `OpReplaceKeyed` in the port's `el_expressions`.	selfhost/src/el_expressions.loft
-registered	@FR-H-Copy-Refuse	The refusal of a copy of a type that owns a release is the port's scope lints.	selfhost/src/post_scope_lints.loft
 registered	@C75	The refusal of a copy of a type that owns a release is the port's scope lints.	selfhost/src/post_scope_lints.loft
 registered	@FR-H-Move	A stored reference's owned field taking the record is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
 registered	@FR-L-CapRebind	A closure's capture record sharing the local it captures is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft

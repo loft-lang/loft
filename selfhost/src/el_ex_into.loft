@@ -4,7 +4,9 @@
 //
 // Expression elaboration, part: a struct literal built INTO a place — a local, a field, a
 // vector element — a record field's defaults at a construction, and a nullable record slot
-// written; split out of `el_ex_place` (assignments to places), which it reads through.
+// written; split out of `el_ex_place` (assignments to places), which it reads through.  What an
+// omitted field takes is LOFT.md § constructors; a linked collection group's members are
+// DATABASE.md § Clearing one member.
 use el_ex_base::*;
 use el_vp_census;
 use binds;
@@ -303,7 +305,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   }
   // `rebuild_watch` (`arm_rebuild_watch`): a collection field whose value names the local, or a
   // local viewing its store, would read what the in-place re-init clears — the literal is then
-  // parsed again built apart, and this attempt's work refs are abandoned (below).  Watched on
+  // parsed again built apart, and this attempt's work refs are abandoned (below, loft#1574).  Watched on
   // the second pass, for a literal of the local's own record or a variant of its enum.
   watch_hit = false;
   p1_watch_hit = false;
@@ -460,7 +462,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // `self_read_root` of an in-place build into a local the program names: a field value that
   // reads the local, or anything that may view its store (for a parameter, every other heap
   // parameter — the caller may hand one store twice), is computed into a `__ref_N` before the
-  // record is made; a collection or nested-literal field is built in place and never staged.
+  // record is made; a collection or nested-literal field is built in place and never staged
+  // (@PLN164 C6).
   staged: vector<ir::Node> = [];
   if !e.first_pass && !el_vars::is_compiler_generated(vars, v) {
     viewers = el_ex_copy::store_viewers(vars, v) + [v];
@@ -897,7 +900,9 @@ pub fn syntax_names(e: el::El, n: integer, name: text) -> boolean {
 
 // `abandon_work_refs`: the work refs minted since the marks belong to a construction given up
 // (`clean_work_refs`), so none is freed; the counters keep their place.  A name that is an
-// argument (the return buffer the counter stepped over) is the caller's.
+// argument (the return buffer the counter stepped over) is the caller's.  The second pass has a
+// mark of its own, so what it abandons is this attempt's and never an earlier temporary
+// (loft#2371).
 pub fn abandon_work_refs(vars: el_vars::Vars, ref_mark: integer, p2_mark: integer) {
   for w in ref_mark..vars.work_ref {
     skip_free_named(vars, "__ref_{w + 1}");
@@ -1263,7 +1268,9 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         // A keyed field given a keyed VALUE or a plain vector (`set_field_check`'s keyed arm):
         // the header zeroed in the field's written position, then the value replaced in — a
         // place deep-copied, a fresh call's store given away (the type's 32768 bit) — or the
-        // vector's elements filled in.
+        // vector's elements filled in.  The store type is asked through `base`, so a nullable
+        // keyed field is written as its dense twin (loft#1207); a `spatial` one is keyed like
+        // the others (@PLN48).
         if kd >= 0 && !(at is TyOptional) {
           vars.expect_node = fe!;
           vars.expect = at;
@@ -1584,7 +1591,11 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         // or text initialiser of a literal written into a field or an element that reads the
         // place's root — or a local viewing its store — is evaluated into a `__ref_N` of the
         // value's type ahead of the first field write.  A read of the root through an
-        // `OpGetField` at another field's offset than the destination's is spared.
+        // `OpGetField` at another field's offset than the destination's is spared.  A RECORD read
+        // of a projection place is copied into a backing of its own, since bound it would be a view
+        // the field writes overwrite (`@FR-B-View-Base`); a pointer keeps its read, as assigning one
+        // re-points it (`@FR-H-RefSet`), and so does a record owning a droppable, which a copy
+        // would leave in two records (`@FR-H-Copy-Refuse`), and a nullable field.
         if !e.first_pass && len(vars.lit_place) == 1 {
           lroot0 = if vars.lit_root >= 0 { vars.lit_root } else { v };
           lplace0 = vars.lit_place[0]!;
@@ -2699,7 +2710,8 @@ pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer,
 
 // `object_init` for one omitted field at `base` bytes into the record `r`: a plain field its
 // type's default; a vector field its handle zeroed (twice: the prime, then the default's own
-// write); a struct field each of ITS fields' defaults, inline at its offset.
+// write); a struct field each of ITS fields' defaults, inline at its offset.  A number's default
+// is 0, never null (`tests/scripts/06-structs.loft`).
 #long "inherited"
 pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: ir::Node, base: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -2752,7 +2764,8 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           return null;
         }
         hw = el_vars::work_ref(vars, el_types::without_deps(ft));
-        // (`add_defaults`: the hidden buffer a callee answers into is the caller's.)
+        // (`add_defaults`: the hidden buffer a callee answers into is the caller's — this frame,
+        // not the struct the default was written in, loft#698.)
         el_vars::mark_caller_hidden_buf(vars, hw, "add_defaults");
         return [
           el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]),
@@ -2781,7 +2794,8 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
     z = el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]);
     return [z, z];
   }
-  // An omitted `vector<T>?` field defaults to null: its handle primed, then marked absent.
+  // An omitted `vector<T>?` field defaults to null: its handle primed, then marked absent — as
+  // the mentioned `null` marks it, since zero is the empty vector (loft#917).
   if ft is TyOptional && el_types::base(ft) is TyVector {
     return [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]), el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: -1 }])];
   }
@@ -2835,7 +2849,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   // unit-variant default is the `EnumUnitLit` block built in the struct's table; each
   // construction re-homes its work ref to a FRESH one of this frame and copies the record into
   // the field.  (Only the block's reads are re-homed: its type keeps the dep it was built with,
-  // as Rust's map over the nodes leaves it.)
+  // as Rust's map over the nodes leaves it.)  The enum-scoped variant default is @PLN22 Phase 1.
   if !e.first_pass {
     match el_ir::unspan(at.value[0] ?? ir::NdNull) {
       NdBlock { block: ub } => {
@@ -2857,7 +2871,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   // Assigned per arm rather than as an `if` value: a call that may answer either of two
   // parameters, as an `if`-expression arm, leaked its record on both backends (loft#2660).
   // `@FR-D-NoEnumF`: an omitted BARE enum field has no zero to take — its 0 is its null — so
-  // the literal is the program's error (`object_init`), the field left as it is.
+  // the literal is the program's error (`object_init`), the field left as it is (@PLN116).
   // (`JsonValue`, whose zero is `JNull`, is not carried.)
   if (at.value[0] ?? ir::NdNull) is NdNull && !(ft is TyOptional) && match ft { TyEnum { n: oen } => !starts_with(el::def(e, oen).name, "__") && el::def(e, oen).name != "JsonValue", _ => false } {
     if !e.first_pass {
@@ -2926,6 +2940,9 @@ fn fresh_vector_arms(vars: el_vars::Vars, code: ir::Node) -> boolean {
   }
 }
 
+// A vector field written from a vector value: copied in, never shared.  A source whose type is not
+// the field's `vector<T>` — an element stored at another width — is refused, as the assignment of
+// the field refuses it (loft#1072).
 #long "inherited"
 pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fname: text, inner: ir::TypeT, n: integer) -> vector<ir::Node>? {
   // A comprehension fills the field in place (`parse_vector_for` with `is_field`): its pushes

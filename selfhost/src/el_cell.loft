@@ -155,6 +155,8 @@ fn value_of(e: el::El, cd: integer) -> ir::TypeT {
   el::def(e, cd).attributes[0]!.typedef[0] ?? ir::TyVoid
 }
 
+// The read op of a cell's value by its type; a boolean is read as its byte, null and all
+// (@PLN17).
 fn op_suffix(t: ir::TypeT) -> text {
   match el_types::base(t) {
     TyInteger { spec: _ } => "Int",
@@ -168,7 +170,9 @@ fn op_suffix(t: ir::TypeT) -> text {
   }
 }
 
-// `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value (its `?` kept).
+// `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value.  A nullable
+// value is stored in-band (@C90), so the op is its dense twin's; the type keeps its `?`, so the
+// ordinary discharge rules apply to the read (loft#1408).
 pub fn read(e: el::El, place: ir::Node, cd: integer) -> Ex {
   vt = value_of(e, cd);
   ex(el::cl(e, "OpGet{op_suffix(vt)}", [place, ir::NdInt { n: 0 }]), vt)

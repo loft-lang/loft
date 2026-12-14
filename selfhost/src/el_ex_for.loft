@@ -175,7 +175,8 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     _ => {}
   }
   // (`lo..`, an open range, counts to the largest integer, inclusive — the walk stops at it rather
-  // than stepping past it, `i#index == max` tested first.)
+  // than stepping past it, `i#index == max` tested first: an inclusive range stops on the value it
+  // yielded, never representing `till + 1`, `@FR-I-RangeIncl`.)
   open = whole_enum >= 0 || (lo_n != null && hi_n == null);
   if whole_enum < 0 && (lo_n == null || (hi_n == null && !open)) {
     el::refuse(e, "a range that is open, inclusive or starts at no literal");

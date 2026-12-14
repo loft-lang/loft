@@ -3,7 +3,7 @@
 //
 // A name or a type as a value: `sizeof` and the sizes it reads, `type_name_of`, an `is` test
 // and its capture, a global or a local named (`global_name`, `name_expression`), a unit
-// variant.
+// variant.  `sizeof` / `type_name` / `typedef` read a type as the compiler does: feature @F45.
 // A part of `el_ex_assign`.
 use el_ex_base::*;
 use ir;
@@ -706,7 +706,8 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
   // A plain enum's value: its ordinal under the enum's store type (the attribute's value).
   d = el_ex_object::look(e, source, name);
   // (An expected enum declaring the name takes it first: `enum_hint` — also where the reading
-  // source declares no such name, a used library's enum's variant, `level == Fatal`.)
+  // source declares no such name, a used library's enum's variant, `level == Fatal`.  Variants
+  // are scoped to their enum, @PLN22 Phase 1.)
   if d < 0 && vars.enum_hint >= 0 && source < 0 {
     d = el::variant_of(e, vars.enum_hint, name);
   }
@@ -957,6 +958,10 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         }
         // A shared record or vector reads as the captured value's own type; a NULLABLE one as
         // its closure-record field, the dense pointer borrowing `__closure` (`closure_capture_read`).
+        // A heap capture is shared as its dense twin is (`@FR-L-CapHeap`), a collection through the
+        // record's pointer (@PLN93), and the body sees the collection the source wrote, never the
+        // attribute's element reference — a `vector<T>?` through `base` (loft#1209), a `&vector<T>`
+        // because the capture holds its pointee (`@FR-L-CapRef`).
         if el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
           if c.tp is TyOptional {
             return ex(got!, el_types::with_deps(el_types::without_deps(el_types::base(c.tp)), [e.closure_var]));
