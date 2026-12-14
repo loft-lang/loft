@@ -7965,7 +7965,7 @@ impl Data {
             .collect()
     }
 
-    /// @P379 — a library-qualified database name for a struct/enum-value
+    /// A library-qualified database name for a struct/enum-value
     /// definition, e.g. `"moros_map::Chunk"`.  Used by database type
     /// registration to disambiguate two libraries that each define a
     /// struct of the same bare name (function access is already namespaced
@@ -7999,9 +7999,9 @@ impl Data {
         }
     }
 
-    /// @P379 — the native backend emits each loft function as a flat
+    /// The native backend emits each loft function as a flat
     /// `n_<name>` Rust symbol.  Two libraries that each define a function of
-    /// the same name would produce duplicate-definition Rust (`E0428`).
+    /// the same name would produce duplicate-definition Rust.
     /// Rename the higher-source duplicates to a source-qualified symbol
     /// (`n_s<N>_<name>`) so generated code has unique names.  Calls resolve
     /// by `d_nr` → `def.name`, so renaming the definition keeps every call
@@ -8043,7 +8043,7 @@ impl Data {
         }
     }
 
-    /// @PLN26 phase 1 — body-less `#native` symbols declared by 2+ distinct
+    /// Body-less `#native` symbols declared by 2+ distinct
     /// sources (libraries).  Unlike a wrapper *name* (which
     /// `namespace_colliding_native_fns` renames), a `#native` *symbol* lives in
     /// the package's cdylib and cannot be renamed by the consumer.  The C-ABI
@@ -8604,7 +8604,7 @@ impl Data {
     /// ([`Self::params_fit`]) — `None` when the name has no set or no member fits.  What
     /// [`Self::possible_with_signature`] asks by arity and receiver, asked of the whole
     /// parameter list, so a set overloaded on a LATER operand is not answered by whichever
-    /// member was declared first (`@FR-F-Recv`, loft#1817).
+    /// member was declared first (`@FR-F-Recv`).
     #[must_use]
     pub fn overload_with_params(&self, start: &str, params: &[Type]) -> Option<u32> {
         // A CONCRETE member only (`@FR-G-Sat`): a template takes any list at its variables,
@@ -8716,7 +8716,7 @@ impl Data {
         }
         let ordering = self.def_nr("Ordering");
         // `@FR-G-Sat` — a bound is met by a CONCRETE member of its signature; a template member
-        // (`operator plus<U>`) is reached by the operator, never bound (loft#1826).
+        // (`operator plus<U>`) is reached by the operator, never bound.
         candidates.into_iter().find(|&d| {
             self.def(d).operator_form
                 && self.def(d).def_type != DefType::Generic
@@ -10011,7 +10011,7 @@ impl Data {
                     // A genuinely nullable field defaults to `null`.  `@FR-D-NoRef` — a
                     // `reference<T>` POINTER field keeps `nullable` set whatever it is spelled
                     // (#328's layout), so its flag says nothing: only `reference<T>?` defaults
-                    // to null, and a bare one has no default (loft#1931).
+                    // to null, and a bare one has no default.
                     let pointer =
                         matches!(ftp.base(), Type::Reference(_, deps) if deps.is_pointer_marker());
                     if (at.nullable && !pointer) || matches!(ftp, Type::Optional(_)) {
@@ -10337,7 +10337,7 @@ impl Data {
     /// dispatcher cannot say: it kept one definition per variant, took the later parameters
     /// from those, and bound the method spelling to the result — so `a.hits(b)` was refused
     /// on argument 2 while `hits(a, b)` dispatched, and a declaration order that kept arms
-    /// with different later parameters refused the whole set (loft#1780, @FR-F-Recv).  The
+    /// with different later parameters refused the whole set (@FR-F-Recv).  The
     /// `self: V` / `self: V?` pair is ONE definition per variant for this question, and so is
     /// a pair differing only in a later parameter's nullability, so neither is compared.
     #[must_use]
@@ -10612,7 +10612,7 @@ impl Data {
         // declaration would be renamed and no interface would resolve at all (measured — a
         // one-method `Sizable` answered garbage and the stdlib's `sum<T: Addable>` panicked).
         // A DECLARATION keyed here is a concrete function; only the stubs a BOUND mints are
-        // keyed per signature (loft#1275).
+        // keyed per signature (`formal/interfaces.md` `(G-Iface)`).
         let sig = Self::sig_type_name(&self.key_type_name(type_nr), &arguments[0].typedef);
         Some(Self::mangle_method(&sig, fn_name))
     }
@@ -10896,7 +10896,7 @@ impl Data {
     /// a set of SIGNATURES, and a name is not a signature.  `-` desugars to `OpMin` at both
     /// arities, so a name-only key let a bound set hold only one of unary negation and binary
     /// subtraction — no built-in bound could offer `a - b`, and an interface declaring both was
-    /// refused (loft#1275, `D-gen-4`).  It is the SAME pair `has_bound_for_method` compares at
+    /// refused (`D-gen-4`).  It is the SAME pair `has_bound_for_method` compares at
     /// the use site, and the visible count on both sides: a stub carries hidden parameters (a
     /// return buffer) that an interface method does not, so the raw counts disagree by design
     /// (loft#1299).
@@ -11559,7 +11559,7 @@ impl Data {
         // keeps the refusal of @C95.  Without this a lone consumer member registered beside the
         // set as a plain `n_<name>` that selection never ranked — `hit(b)` with `b: u8`
         // answered the library's `hit(integer)` in silence — and a third definition re-read
-        // every body against that `n_` (loft#2071).
+        // every body against that `n_`.
         let library_set = o_nr != u32::MAX
             && self.def(o_nr).def_type == DefType::Dynamic
             && self.def(o_nr).source != STD_SOURCE
@@ -11605,7 +11605,7 @@ impl Data {
                 // two spellings, and the set decides between them only if it carries both: the
                 // `τ?` twin has a key of its own, so no collision admits it, and left outside
                 // the set a `τ?` receiver ranked the dense member LOSSY and ran it with
-                // `self == null` (loft#2114).  A `both` twin is a member already.
+                // `self == null`.  A `both` twin is a member already.
                 if is_self || is_both {
                     let twin = self
                         .def(d_nr)
@@ -11664,8 +11664,8 @@ impl Data {
             // found by its receiver key and the generic never asked, so `describe(sq)` reached
             // a two-parameter method and was refused for its missing argument while the
             // one-parameter generic took it.  The method keeps its `t_` key (both spellings of
-            // a call still reach it — `(F-OneBody)`); the generic joins under its full
-            // spelling.  A method on the generic's own pattern stays `(F-OneBody)`'s refusal,
+            // a call still reach it — `@FR-F-OneBody`); the generic joins under its full
+            // spelling.  A method on the generic's own pattern stays `@FR-F-OneBody`'s refusal,
             // reported above.
             if !(is_self || is_both) && newcomer_is_template {
                 let methods = self.methods_named(fn_name, self.source);
@@ -11694,7 +11694,7 @@ impl Data {
         }
         // `@FR-F-Recv` — the other order: a `self` method whose receiver's nullability twin is
         // already a member of this source's set joins it under its own receiver key, as the
-        // twin would have admitted it had the set formed after both (loft#2114).
+        // twin would have admitted it had the set formed after both.
         if is_self
             && d_nr == u32::MAX
             && overload_label.is_none()
@@ -11789,11 +11789,11 @@ impl Data {
             // reads — never the choice between the two overloads; that choice is `find_fn`'s,
             // and both call spellings ask it.  So the pair is admitted in EITHER order and the
             // DENSE definition owns the slot whenever one exists, which is the definition
-            // `one_implementation_per_variant` (loft#1427) prefers.
+            // `one_implementation_per_variant` prefers.
             //
             // Keying the collision on "is the new one Optional" instead made the same two
             // declarations one method or two depending on which was written first: dense-first
-            // was accepted, nullable-first was refused as a redefinition (loft#1432).  A true
+            // was accepted, nullable-first was refused as a redefinition.  A true
             // duplicate — the same nullability twice — is caught by the mangled-name check
             // above, and the two arms below are what that check's own reporting leaves.
             let new_is_optional = arguments[0].typedef.link_nullable();
@@ -12085,7 +12085,7 @@ impl Data {
                 type_nr = parent;
             }
         }
-        // A bound HOLDER's stubs are keyed per SIGNATURE (loft#1275), and this entry point has
+        // A bound HOLDER's stubs are keyed per SIGNATURE (`bound_stub_name`), and this entry point has
         // no arity to offer, so every arity the language admits is probed — `Walkable::children`
         // included.  Where a bound set declares one name at two arities the yield has two
         // members, and nothing here can choose.
@@ -12123,7 +12123,7 @@ impl Data {
         // BOTH directions, not one.  With only `m(τ?)` declared, `x.area()` on a dense `x`
         // answered through the attribute table while the free `area(x)` asked here and was
         // refused as an unknown function — the two spellings of one call disagreeing in the
-        // opposite direction from loft#1432's headline, and a fallback list that named only
+        // other direction, and a fallback list that named only
         // the nullable receiver's could not see it.
         //
         // The type's own source is consulted ONLY to replace a candidate this scope

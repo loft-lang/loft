@@ -1604,7 +1604,9 @@ pub fn generic_holder(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
-// `Data::bound_stub_name`: a bound holder's method keyed per signature.
+// `Data::bound_stub_name`: a bound holder's method keyed per SIGNATURE, its arity in the key, as
+// `formal/interfaces.md` makes an interface a set of signatures (`@FR-G-Iface`); under the holder's
+// `#g` mark, which no loft identifier can spell, so no user type's method shares it (loft#1153).
 pub fn bound_stub_name(holder: text, method: text, arity: integer) -> text {
   h = "{holder}#g{arity}";
   "t_{len(h)}{h}_{method}"

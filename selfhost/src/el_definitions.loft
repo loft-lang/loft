@@ -2526,6 +2526,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             // is the minted function's return buffer, no parameter (`@FR-T-Syn`).
             if !e.first_pass {
               md = el::made_nr(e, "n_{dflt_nm}");
+              // A default inside a method may be a method too: a miss on the plain key asks
+              // the key `fn_key` gives it (loft#1086).
               if md < 0 && len(arguments) > 0 {
                 mk = fn_key(e, dflt_nm, [arguments[0]]);
                 if mk != "" {
@@ -2655,7 +2657,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     e.context = if e.first_pass { add_op(e, name, arguments, el::pos_at(e, after)) } else { el::def_nr(e, name) };
   } else if e.first_pass {
     // (`Data::add_def`'s dual-definition guard is per source: a library's or the program's
-    // own `chr` beside the standard library's is a definition of its own.)
+    // own `chr` beside the standard library's is a definition of its own.  A library's names
+    // are module-scoped, so the standard library can grow without breaking one (@C97).)
     if el::source_nr(e, e.source, el::made_key(key, made)) >= 0 {
       el::refuse(e, "a function over an existing name: {name}");
       return "";

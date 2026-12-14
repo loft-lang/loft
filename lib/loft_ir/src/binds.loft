@@ -189,6 +189,7 @@ fn inline_field_defs(t: ir::TypeT, out: vector<integer>) {
     }
     TyRewritten { inner } => inline_field_defs(inner, out),
     TyTuple { elems } => {
+      // A tuple is its members' bytes (`formal/tuples.md` T-Absent): each embeds as a field does.
       for e in elems {
         inline_field_defs(e, out);
       }

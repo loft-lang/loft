@@ -395,7 +395,8 @@ pub fn returns_borrowed_view(d: ir::Definition) -> boolean {
   false
 }
 
-// src/data.rs:13809 fn copies_as.
+// A record copies into a variable of its own definition, and a variant and its enum into each
+// other: the narrowing a variant cast proves (`@FR-N-Cast`, @C131) binds as a copy like any other.
 pub fn copies_as(b: ir::Bundle, dst: integer, src: integer) -> boolean {
   s = b.data.definitions[src]!;
   t = b.data.definitions[dst]!;

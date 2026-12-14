@@ -1,4 +1,4 @@
-uncarried	130
+uncarried	103
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_ir/src/binds.loft
@@ -71,3 +71,10 @@ registered	@FR-R-Callee	the port's all-scalar-record test is kept beside the wri
 registered	@FR-R-ForwardWalk	the port's all-scalar-record test is kept beside the write summaries that read it (`all_scalar_record`)	lib/loft_opt/src/opt_writes.loft
 registered	@C103	the port suggests a newcomer's type name where it reports an unknown type	selfhost/src/el_diag.loft
 registered	DESIGN_DECISIONS.md	the port suggests a newcomer's type name where it reports an unknown type	selfhost/src/el_diag.loft
+registered	loft#789	The packages a compilation resolved keep a registry hint apart from the build; the port has no registry: a library found only by a manifest or the registry is refused (`el_def_package`).
+registered	tests/issues.rs	The staleness guards of the Rust interpreter's generated `fill.rs` tables; the port numbers its operators from the image and has no generated table.
+registered	@FR-R-OpPriority	the port lays the operators out in slot order where it creates the runner's tables (`slots`)	selfhost/src/create.loft
+registered	@FR-D-Json	the port gives a non-null `JsonValue` its `JNull` default where it writes a type's default	lib/loft_ir/src/types.loft
+registered	tests/scripts/850	the port owes it: the loft-in-loft holdout tests/scripts/850-cross-package-method-name-collision.loft shows it
+registered	tests/lib/dupmethod_a	the port owes it: the loft-in-loft holdout tests/scripts/850-cross-package-method-name-collision.loft shows it
+registered	loft#2086	The port refuses a method whose name its receiver already carries (`el_definitions::add_fn`: "a method whose name its receiver already carries"), so it has no second report and no parse to continue past it.
