@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks.
 // @PLN91 — `src/opt/fill_loop.rs` transcribed (`@FR-R-PushFill`'s fill form): a counted loop
 // whose whole body is ONE push of a simple invariant onto a plain local vector variable —
 // `for _ in a..b { v += [c] }` — is one fill of the vector's tail: the push of `c`, then
