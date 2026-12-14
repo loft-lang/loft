@@ -1,3 +1,6 @@
-uncarried	38
+uncarried	28
 port	lib/loft_ir/src/show.loft
 port	selfhost/src/debug_log.loft
+registered	@C177	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
+registered	@FR-F-Mode	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
+registered	@PLN226	Why the Rust render state lives in `Stores` rather than a thread-local; the port passes its render state down as a `Ctx` value and never had one.
