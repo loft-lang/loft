@@ -706,6 +706,12 @@ pub fn cast(e: el::El, code: ir::Node, src: ir::TypeT, should: ir::TypeT) -> ir:
   for d in el::possible(e, "OpCast") {
     def = el::def(e, d);
     if len(def.attributes) == 1 && el_types::is_same(def.attributes[0].typedef[0], src) && el_types::is_same(def.returned[0], should) {
+      // `@FR-W-Name` (`Parser::cast`) — in a file under the 32-bit regime the `integer` a
+      // cast names is the `i32`: a float or a single that does not fit one reads null AT the
+      // cast, not at whatever later stores the result (@PLN217).
+      if el_types::regime32(e) && (el_types::base(src) is TyFloat || el_types::base(src) is TySingle) && el_types::width32_int(should) {
+        return el::cl(e, "OpNarrow32", [ir::NdCall { def_nr: d, args: [code] }]);
+      }
       return ir::NdCall { def_nr: d, args: [code] };
     }
   }
