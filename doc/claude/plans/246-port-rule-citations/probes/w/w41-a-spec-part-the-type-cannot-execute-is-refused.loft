@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Spec-Exec — a spec part the value's type cannot execute is refused: `0N` zero-pads a
+// NUMBER, so `{b:05}` on a boolean has no digits to put the zeros in front of; `.N` sets
+// fractional digits, which only `float` and `single` have, so `{t:.2}` on a text is refused.
+//
+// Plan 246 W41: the self-hosted front end rendered `[true0]` and `[xyz]`.
+//
+// CHANNEL: the expected errors.
+
+// @EXPECT_ERROR: Zero-padding has no effect on boolean
+#test
+fn test_zero_padding_on_a_boolean_is_refused() {
+  b = true;
+  assert("[{b:05}]" == "[true]", "unreachable");
+}
+
+// @EXPECT_ERROR: a precision has no effect on text — `.N` sets fractional digits, which only `float` and `single` have
+#test
+fn test_a_precision_on_text_is_refused() {
+  t = "xyz";
+  assert("[{t:.2}]" == "[xyz]", "unreachable");
+}
