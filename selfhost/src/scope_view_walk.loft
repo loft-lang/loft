@@ -146,7 +146,15 @@ struct VW {
   // has none to hand, and then a call through a function value disturbs nothing here.
   defs: own::Defs,
   // `@C190` — the moves followed beside a walk's re-aim (`index_proof.rs`).
-  proven: scope_index_proof::Proven
+  proven: scope_index_proof::Proven,
+  // `param_aliases` (`@FR-F-ParamHeap`): pairs (`alias_p[i]`, `alias_q[i]`) — heap parameter
+  // `alias_q[i]` may name the same store as `alias_p[i]` (`scope_fn::store_sharing_params`), so a
+  // removal or growth through one ends the element views of the other.
+  alias_p: vector<integer>,
+  alias_q: vector<integer>,
+  // Whether `alias_q[i]` can hold what a write to the whole collection `alias_p[i]` moves (its
+  // element: `collection_element`), true where `alias_p[i]` is no collection.
+  alias_moved: vector<boolean>
 }
 
 // The state an `if` arm or a loop's second walk starts from and leaves.
@@ -316,6 +324,20 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
   nd = len(b.data.definitions);
   cw_done: vector<boolean> = [for _ in 0..nd { false }];
   cw_mask: vector<integer> = [for _ in 0..nd { 0 }];
+  alias_p: vector<integer> = [];
+  alias_q: vector<integer> = [];
+  alias_moved: vector<boolean> = [];
+  d_nr = scope_fn::fn_def_nr(b, f);
+  for v in 0..n {
+    if scope_fn::is_argument(f, v) {
+      moved = collection_element(scope_fn::tp(f, v));
+      for q in scope_fn::store_sharing_params(b, d_nr, v) {
+        alias_p += [v];
+        alias_q += [q];
+        alias_moved += [moved == null || scope_fn::type_may_hold(b, scope_fn::tp(f, q), [moved!])];
+      }
+    }
+  }
   crule: vector<boolean> = [for _ in 0..n { false }];
   if copy_on {
     for v in copy_rule_set(b, code, f, cw_done, cw_mask) {
@@ -357,7 +379,10 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     cw_mask: cw_mask,
     steps: loop_step_view_places(b, code, f),
     defs: own::new_defs(),
-    proven: scope_index_proof::of(b, code, f)
+    proven: scope_index_proof::of(b, code, f),
+    alias_p: alias_p,
+    alias_q: alias_q,
+    alias_moved: alias_moved
   }
 }
 
@@ -731,9 +756,43 @@ fn vdepth(w: VW, v: integer) -> integer {
 }
 
 // `shake_places_at` (`shake_places_keyed` at a minimum depth): every open view of `(c, f)` at
-// least `min` element reads below its root is shaken; a record made at the loop head is
-// provisional (`record_cause`).
+// least `min` element reads below its root is shaken (`shake_here`), and then
+// (`@FR-F-ParamHeap`, `@FR-I-Write`: the route never matters) a removal, growth or re-key
+// through a heap parameter is one through every parameter that may name the same store
+// (`g(buf, buf)`), so their element views end too.  Where in the other parameter the shared
+// store sits is not known, so its whole place below the parameter itself is taken.  A
+// reassignment rebinds a NAME and writes nothing the sibling reaches.  Narrowed by what moved: a
+// write to a WHOLE collection moves its elements only, so a sibling that cannot hold such an
+// element has no view among them (loft#2500).
 fn shake_at(w: VW, c: integer, f: integer, min: integer, reassigned: boolean) {
+  shake_here(w, c, f, min, reassigned);
+  if w.cause == REASSIGNED || len(w.alias_p) == 0 {
+    return;
+  }
+  for p in w.alias_p {
+    if p == c && (f != ANY || w.alias_moved[p#index]!) {
+      shake_here(w, w.alias_q[p#index]!, ANY, if min < 1 { 1 } else { min }, false);
+    }
+  }
+}
+
+// `collection_element` — what a write to a whole collection moves: a
+// vector's elements, a keyed collection's records; null for any other type.
+fn collection_element(t: ir::TypeT) -> ir::TypeT? {
+  match opt_names::peel_link(t) {
+    TyVector { inner } => inner,
+    TySorted { n } => ir::TyReference { n: n, dep: [] },
+    TyIndex { n } => ir::TyReference { n: n, dep: [] },
+    TyHash { n } => ir::TyReference { n: n, dep: [] },
+    TyRadix { n } => ir::TyReference { n: n, dep: [] },
+    TyTrie { n } => ir::TyReference { n: n, dep: [] },
+    _ => null
+  }
+}
+
+// `shake_places_keyed_here` — `shake_at` for `(c, f)` alone, without the parameters that may
+// share its store; a record made at the loop head is provisional (`record_cause`).
+fn shake_here(w: VW, c: integer, f: integer, min: integer, reassigned: boolean) {
   for e in w.open {
     // `names_container_itself`: a binding of the container itself is not inside it.
     if w.vlink[e.view]! && w.wc_c[e.view]! == c || !reassigned && w.wc_c[e.view]! == c && w.wc_f[e.view]! == f {
@@ -2783,6 +2842,14 @@ fn shake_written_by_calls(w: VW, b: ir::Bundle, stmt: ir::Node) {
   for e in w.open {
     if scope_fn::has(roots, e.view) && !scope_fn::has(containers, e.c) {
       containers += [e.c];
+    }
+  }
+  // `@FR-F-ParamHeap`: a write through one heap parameter is one through every parameter that
+  // may name the same store (`param_aliases`).
+  for p in w.alias_p {
+    q = w.alias_q[p#index]!;
+    if scope_fn::has(roots, p) && !scope_fn::has(containers, q) {
+      containers += [q];
     }
   }
   for e in w.open {

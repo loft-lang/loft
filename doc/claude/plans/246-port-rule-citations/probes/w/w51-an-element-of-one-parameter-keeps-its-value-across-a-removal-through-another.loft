@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-ParamHeap`, `@FR-B-Copy` — AN ELEMENT OF ONE HEAP PARAMETER KEEPS ITS VALUE ACROSS A
+// REMOVAL THROUGH ANOTHER PARAMETER BOUND TO THE SAME VECTOR (plan 246 W51).
+//
+// `g(buf, buf)` binds both parameters to one store, so `b.remove(0)` is a removal from `a`
+// (`@FR-I-Write`: the route never matters): the plain bind `e = a[1]` holds the value it was
+// bound to, `S { n: 2 }`, and reads 2 after the removal — not the element that moved into slot 1.
+// The scope pass's view walk names the parameters that may share a store (`param_aliases`,
+// `store_sharing_params`); without them the view of `a` was left open and read 3.  Controls: two
+// distinct stores (nothing moves under `e`), a removal through the same name, and a parameter
+// whose type cannot hold the moved element (`vector<T>` beside `vector<S>`: no alias).
+//
+// Axes this file MOVES:  the route (sibling, same name), the stores (one, two), the sibling's
+//                        element type (same, unrelated).
+// Axes it HOLDS FIXED:   the element read `a[1]`, a removal at index 0, `--interpret`/`--native`.
+//
+// CHANNEL: the printed values and the asserts.
+// WITNESS: the port read `g=3` before the fix (the element that moved into slot 1).
+
+struct S { n: integer }
+struct T { m: integer }
+
+fn g(a: vector<S>, b: vector<S>) -> integer {
+  e = a[1];
+  b.remove(0);
+  e.n
+}
+
+fn same(a: vector<S>) -> integer {
+  e = a[1];
+  a.remove(0);
+  e.n
+}
+
+fn other(a: vector<S>, t: vector<T>) -> integer {
+  e = a[1];
+  t.remove(0);
+  e.n
+}
+
+fn main() {
+  buf = [S { n: 1 }, S { n: 2 }, S { n: 3 }];
+  one = g(buf, buf);
+  two = [S { n: 1 }, S { n: 2 }, S { n: 3 }];
+  apart = g(two, [S { n: 5 }, S { n: 6 }]);
+  self_rm = same([S { n: 1 }, S { n: 2 }, S { n: 3 }]);
+  ts = [T { m: 1 }, T { m: 2 }];
+  unrelated = other([S { n: 1 }, S { n: 2 }], ts);
+  println("g={one} apart={apart} same={self_rm} other={unrelated} left={len(buf)}");
+  assert(one == 2, "an aliased removal moved the element under e: {one}");
+  assert(apart == 2 && self_rm == 2 && unrelated == 2, "controls: {apart} {self_rm} {unrelated}");
+}
