@@ -4,7 +4,8 @@
 //
 // `src/scopes/free_vars.rs` transcribed: a scope EXIT — the releases a block, a loop pass or a
 // return runs on the way out, around the value leaving with it — with the return helpers it calls
-// from `returns.rs` and `insert_free.rs`.  Unhandled exit shapes call `scope_scan::refuse` by name.
+// from `returns.rs` and `insert_free.rs`: the release half of the scope and lifetime tracker
+// `@I60`.  Unhandled exit shapes call `scope_scan::refuse` by name.
 
 use ir;
 use scope_fn;
@@ -48,7 +49,8 @@ pub fn unless_moved(s: scope_scan::Scopes, b: ir::Bundle, d: Delivered, h: integ
 
 // port: free_vars.rs fn text_buffer_in_frame — `tp` with a dep on the hidden TEXT buffer
 // renumbered from the attribute index to the argument variable it is; `tp` itself where no dep
-// names it (Rust's `None`).
+// names it (Rust's `None`).  The sweep to the frame's own scope is handed the declared return
+// type, whose deps number attributes, and every reader takes them as frame variables (loft#2282).
 fn text_buffer_in_frame(d: ir::Definition, tp: ir::TypeT, f: ir::Function) -> ir::TypeT {
   bufs: vector<integer> = [];
   for a in d.attributes {
@@ -132,7 +134,9 @@ fn capture_slots_walk(n: ir::Node, record: integer, set_dbref: integer, out: vec
   }
 }
 
-// port: free_vars.rs fn free_vars
+// port: free_vars.rs fn free_vars — the releases of one scope exit around the value leaving
+// with it.  Free placement is derived, not decided: a local is freed if it owns its store and
+// does not hand it out, once, at its scope's exit (`@FR-O-Derived`).
 #long "inherited"
 pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_in: ir::Node, f: ir::Function, tp0: ir::TypeT, to_scope: integer) -> vector<ir::Node> {
   expr = expr_in;
@@ -185,7 +189,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   }
   // loft#1515 shape 2 — a join-return's source HOOKS move into its arms, where the arm is the
   // path (`move_join_hooks_into_arms`); D-heap-7 a return copying a whole local moves its
-  // release (`return_copies_whole_local`); loft#1623 the temps a joined binding borrows
+  // release to the copy (`return_copies_whole_local`, `@FR-H-Move`); loft#1623 the temps a joined binding borrows
   // (`return_copies_view_holders`); loft#1628 the holders of a witnessed local's record
   // (`return_moved_holders`).
   arm_dropped: vector<integer> = [];
@@ -218,7 +222,9 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   ret_var = returned_var_null_unified(expr, s.ops.null_ref_sentinel);
   sources: vector<integer> = [];
   // Record sources whose free is decided at run time against the value returned
-  // (`null_arm_record_sources`).
+  // (`null_arm_record_sources`): a source with a reachable null arm, or one of several mixing an
+  // owned arm with views, is handed to the caller on one path and owned by nobody on the other
+  // (@PLN85 P4-records, F2).
   null_arm: vector<integer> = [];
   // loft#2671 — the members of `null_arm` that are a source's backing rather than a source, and
   // the sources of a join return that own nothing.
@@ -229,6 +235,9 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     collect_return_sources(s, expr, sources);
     collect_tuple_fn_members(s, f, expr, sources);
     if return_has_null_arm(expr, s.ops.null_ref_sentinel) {
+      // Asked through `base()`: `@FR-L-Null` gives `t?` the storage of `t`, so a source that may
+      // be absent owns its store the same way.  The free lands where the return is, so it names
+      // only a variable live there (loft#1415).
       live_here = scope_scan::variables(s, to_scope);
       for v in sources {
         if scope_fn::is_record(scope_fn::tp(f, v))
@@ -237,6 +246,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
           null_arm += [v];
         }
       }
+      // A collection source is the same run-time join one level down: the backing record owns
+      // the store (loft#936).
       for v in sources {
         if !is_collection(scope_fn::tp(f, v)) {
           continue;
@@ -248,6 +259,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
         }
       }
     }
+    // Several sources: an owned record arm is a run-time join without a null arm too, the
+    // promoted return buffer among them (loft#1078).
     if len(sources) > 1 {
       for v in sources {
         if joins_as_record(scope_fn::tp(f, v)) && owns_freeable_store(s, b, f, v) && !scope_fn::has(null_arm, v) {
@@ -274,7 +287,9 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       }
     }
     // loft#688 — the promoted NRVO buffer (an argument whose hidden attribute was renamed off
-    // `__retbuf`) is a candidate source too; not for a collection return (loft#1096).
+    // `__retbuf`) is a candidate source too; not for a collection return (loft#1096), whose
+    // buffer arrives alive from the caller, so the store a free would reach is the caller's
+    // (`@FR-O-Owner`: a free is for a store the value owns).
     collection_return = is_collection(def_ret);
     for v in 0..scope_fn::count(f) {
       if scope_fn::is_argument(f, v) && !scope_fn::has(sources, v) && !scope_fn::has(null_arm, v) && joins_as_record(scope_fn::tp(f, v)) {
@@ -311,6 +326,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
         null_arm += [v];
       }
     }
+    // A rebound buffer parameter this return may hand out is this leg's to release, on the runs
+    // where the value returned is another store (`@FR-O-Buffer`, loft#1871).
     if is_return && to_scope == 1 {
       for v in 0..scope_fn::count(f) {
         orig = scope_fn::rebind_orig(f, v);
@@ -349,6 +366,9 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
     scope_scan::set_scope_of(s, tmp, s.scope);
     s.var_order += [tmp];
+    // Where the published return names its `__closure`, callers borrow the result, so the
+    // not-distinct leg hands the store up with an owner (`OpFreeRefOrHandUp`, loft#1186,
+    // @PLN150).
     free_if = if return_borrows_closure(def) { scope_fn::def_nr(b, "OpFreeRefOrHandUp") } else { s.ops.free_if_distinct };
     // @PLN239 P2 S3 — the sources released in the arms that do not hand them up, where nothing
     // below reads one; the guarded releases otherwise.
@@ -364,9 +384,11 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       result = bind_return_temp(s, b, tmp, expr, f);
     }
     if scope_fn::is_record(tp) {
+      // Any record local's store may be the value returned — a lifted argument a callee answers
+      // (`@FR-O-Derived`, loft#2295) — so each is freed only where it is not.
       distinct_frees(s, f, ls, tmp, true);
       // loft#2671 — a buffer kept where a source that owns nothing still names it is keyed on
-      // the value returned instead.
+      // the value returned instead (`@FR-O-Buffer`, `@FR-O-Move`).
       for k in 0..len(ls) {
         ls[k] = rekey_guard(ls[k]!, view_sources, tmp, s.ops.free_if_distinct);
       }
@@ -409,6 +431,9 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     result += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
     return result;
   }
+  // @PLN85 poison-green — a `&τ` place-ref tail is hoisted ahead of the frees, which would
+  // release the store its return dereferences (the @PLN87 L3/L4 live reads); a `&text` tail is
+  // the promoted buffer and stays.
   var_is_place_ref = len(ls) > 0 && match expr {
     NdVar { n: v } => match scope_fn::tp(f, v) { TyRefVar { inner } => !scope_fn::is_text(inner), _ => false },
     _ => false
@@ -417,6 +442,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     NdCall { def_nr, args } => len(args) == 0 && scope_args::def_name(b, def_nr) == "OpConvTextFromNull",
     _ => false
   };
+  // An owned text local returned while a hidden `&text` buffer exists is delivered through it
+  // and freed (`@FR-F-Ret`, `@FR-F-Call`).
   if is_return {
     match scope_fn::unspan(expr) {
       NdVar { n: v } => {
@@ -431,6 +458,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       _ => {}
     }
   }
+  // A view into an argument's store outlives the frees: with no buffer it is returned as it
+  // stands (loft#2032).
   expr_is_argument_text_view = is_return && scope_fn::is_text(tp) && is_argument_text_view(b, expr, f) && any_text_return_buffer(b, f, s.d_nr) < 0;
   plain_expr = expr is NdNull || expr is NdVar || expr is NdText;
   if len(ls) == 0 || ((plain_expr || expr_is_null_text_sentinel || expr_is_argument_text_view) && !var_is_place_ref) {
@@ -499,6 +528,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     result += [ir::NdReturn { inner: ir::NdVar { n: tmp } }];
     return result;
   }
+  // An owned text return is delivered through the caller's hidden `&text` buffer, each arm
+  // written into it, and the frame frees every local it owns (`@FR-F-Ret`, `@FR-F-Call`).
   if is_return && scope_fn::is_text(tp) && !(scope_fn::unspan(expr) is NdNull) {
     buf = text_return_buffer_for(b, expr, f, s.d_nr);
     if buf >= 0 {
@@ -621,9 +652,10 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       NdInsert { items } => len(items) > 0 && (scope_fn::unspan(items[len(items) - 1]!) is NdCall || scope_fn::unspan(items[len(items) - 1]!) is NdCallRef),
       _ => false
     };
-    // loft#1097 — a null arm folded onto a COLLECTION (or a var the caller hands in) cannot
-    // carry the sentinel: the tail's value is hoisted to a temp (not registered — it holds the
-    // value the caller adopts), the frees run, the temp is returned.
+    // loft#1097 — a null arm folded onto a COLLECTION (or a var the caller hands in, loft#1934)
+    // cannot carry the sentinel, which is a real observable value (`@FR-E-Null`) the tail
+    // returns (`@FR-F-Return`): the tail's value is hoisted to a temp (not registered — it
+    // holds the value the caller adopts), the frees run, the temp is returned.
     null_arm_needs_the_value = ret_var != scope_fn::NONE && frees_follow && ret_var < scope_fn::count(f)
       && (is_collection(scope_fn::tp(f, ret_var)) || scope_fn::is_argument(f, ret_var))
       && return_has_null_arm(expr, s.ops.null_ref_sentinel);
@@ -636,6 +668,9 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       out += [ir::NdReturn { inner: wrapped }];
     } else if ret_var != scope_fn::NONE {
       out += [ir::NdReturn { inner: wrap_ret_var(s, b, ret_var, f) }];
+    // A tail call — bodiless native (loft#957), behind a lifted argument's preamble
+    // (loft#2383) — or any fn-ref return (a lambda's def-number, loft#1470) is hoisted ahead of
+    // the frees rather than run as a dropped statement before a fabricated `null`.
     } else if frees_follow && !(tp is TyVoid) && (call_tail || scope_fn::base(tp) is TyFunction) && !(scope_fn::base(tp) is TyIterator) {
       s.ret_temp_counter += 1;
       tmp = scope_fn::add_temp_var(f, "__ret_tail_{s.ret_temp_counter}", tp);
@@ -678,6 +713,8 @@ fn bare_record(t: ir::TypeT) -> boolean {
   match t { TyReference => true, TyEnum { is_ref } => is_ref, _ => false }
 }
 
+// A join of `t` owns a record the free must reach: a struct or struct-enum, and its `t?` as `t`
+// (`@FR-L-Null`).
 fn joins_as_record(t: ir::TypeT) -> boolean {
   scope_fn::is_record(t) && (len(env_variable("LOFT_NO_NULLABLE_JOIN_SOURCE")) == 0 || !(t is TyOptional))
 }
@@ -739,7 +776,9 @@ fn rekey_guard(op: ir::Node, witnesses: vector<integer>, ret: integer, free_if: 
   }
 }
 
-// port: free_vars.rs fn owns_freeable_store
+// port: free_vars.rs fn owns_freeable_store — the scope-exit sweep's licence: the proxy and its
+// veto asked as one (`@FR-O-Proxy`, @PLN155 phase 1), and a user parameter belongs to the
+// caller unless it is the promoted return buffer.
 fn owns_freeable_store(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   scope_fn::proxy_says_owned(f, v) && (!scope_fn::is_argument(f, v) || scope_drops::is_promoted_ret_buffer(s, b, f, v))
 }
@@ -750,7 +789,9 @@ fn owned_keyed_source(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: 
 }
 
 // The null-arm leg's `store_is_the_callers`: a parameter (not the promoted buffer), or a view
-// of one.
+// of one — the same for `τ` and `τ?` (`@FR-N-Road`).  The promoted buffer is the one argument
+// this frame mints into (loft#1078), and a `-> S?` local renamed onto it keeps its conditional
+// free (loft#1934).
 fn store_is_the_callers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   if scope_fn::is_argument(f, v) && !scope_drops::is_promoted_ret_buffer(s, b, f, v) {
     return true;
@@ -1193,7 +1234,10 @@ fn free_text(s: scope_scan::Scopes, v: integer) -> ir::Node {
 }
 
 // port: free_vars.rs fn bind_return_temp — a value branch an arm of which borrows a frame
-// local is written out per arm (`sink_return_branch`), behind the temp's null.
+// local is written out per arm (`sink_return_branch`), behind the temp's null, so each arm's
+// bind is the call bind that copies a borrowed result (`@FR-O-Complete`, loft#2021).  A lifted
+// argument's preamble is hoisted out first, giving a mid-body return the body tail's shape,
+// whose bind adopts a mint by the callee's own facts (`@FR-F-Ret`, loft#2016).
 fn bind_return_temp(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, expr: ir::Node, f: ir::Function) -> vector<ir::Node> {
   if scope_args::is_value_branch(expr) && branch_arm_borrows_a_frame_local(s, b, expr, f) && sinkable(s, expr) {
     return [scope_fn::v_set(tmp, ir::NdNull), sink(s, expr, tmp)];
@@ -1225,7 +1269,10 @@ fn bind_return_temp(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, expr: ir
   [scope_fn::v_set(tmp, expr)]
 }
 
-// port: free_vars.rs fn branch_arm_borrows_a_frame_local
+// port: free_vars.rs fn branch_arm_borrows_a_frame_local — an arm ends in a call the oracle
+// reads as a borrow of a local this frame owns, so the branch handed up whole would be a view of
+// a store freed at exit (loft#2021); a parameter's borrow is copied by the caller's bind
+// (`@FR-F-Ret`).
 fn branch_arm_borrows_a_frame_local(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
   u = scope_fn::unspan(n);
   match u {
@@ -1257,7 +1304,8 @@ fn branch_arm_borrows_a_frame_local(s: scope_scan::Scopes, b: ir::Bundle, n: ir:
   }
 }
 
-// port: free_vars.rs fn sink_return_branch's `sinkable`
+// port: free_vars.rs fn sink_return_branch's `sinkable` — a block result is asked through
+// `base()`, as every shape test is (`@FR-N-Shape`).
 fn sinkable(s: scope_scan::Scopes, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
   match u {
@@ -1852,7 +1900,8 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
 
 // port: free_vars.rs fn join_released_per_arm — @PLN239 P2 S3: a return join whose sources are
 // released in its arms, where the arm is the path: each arm releases, hook then store, every
-// source it does not hand up, ahead of the value it yields, so no release asks which arm ran.
+// source it does not hand up, ahead of the value it yields, so no release asks which arm ran
+// (loft#2194: a sweep witnessed by the buffer must not read it after its release).
 // Taken only where every arm is a source local or `null`, every source is a record of this
 // frame's own (or the promoted return buffer), no source or arm views another source, no two
 // sources may name one store (the alias partition over the body and this return), and the
@@ -2061,7 +2110,9 @@ fn arm_releases(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, sources: 
 }
 
 // port: free_vars.rs fn release_in_arms — the join with each arm's releases placed just ahead
-// of the value it hands up; null where an arm's value is not the last operator of a block.
+// of the value it hands up; null where an arm's value is not the last operator of a block.  The
+// join stays one value, bound once: a bind per arm would be a reassignment, which copies
+// (`@FR-B-Copy`).
 fn released_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, node: ir::Node, sources: vector<integer>, arm_dropped: vector<integer>) -> ir::Node? {
   match node {
     NdSpan { pos, inner } => {
