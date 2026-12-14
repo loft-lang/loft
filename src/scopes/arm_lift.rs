@@ -432,7 +432,7 @@ impl Scopes<'_> {
                 self.arm_bind_types(t, bound, function, data, out);
                 self.arm_bind_types(f, bound, function, data, out);
             }
-            Value::Block(bl) if !matches!(bl.result, Type::Void | Type::Null) => {
+            Value::Block(bl) if !matches!(bl.result.base(), Type::Void | Type::Null) => {
                 if let Some(last) = bl.operators.last() {
                     self.arm_bind_types(last, bound, function, data, out);
                 }
