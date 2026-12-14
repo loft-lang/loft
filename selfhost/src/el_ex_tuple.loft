@@ -166,6 +166,14 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       tps += [el_types::without_deps(el_types::unrewritten(x.tp))];
       continue;
     }
+    // A struct enum's UNIT variant (`(Eof, 9)`) is the `EnumUnitLit` record it builds, held as it
+    // is (`tuple_member_owned_copy` answers `None` for it): a fresh value with no source.
+    unit_lit = if e.first_pass { e.p.nodes[n] is SName && el_types::struct_enum_def(el_types::base(x.tp)) >= 0 } else { match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false } };
+    if unit_lit && el_types::base(x.tp) is TyEnum && !(x.tp is TyOptional) {
+      items += [x.code];
+      tps += [el_types::without_deps(x.tp)];
+      continue;
+    }
     // A call of a loft function answering a fresh record (its hidden buffer) is the member as it
     // is, typed as the bare record: the tuple owns what the call made.
     if el_types::base(x.tp) is TyReference && !(x.tp is TyOptional) && el_ex_link::gives_away_its_store(e, x.code) && el_ir::unspan(x.code) is NdCall {
