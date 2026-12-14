@@ -3369,7 +3369,7 @@ impl Parser {
     /// as a failed assertion does (`@FR-E-Assert`).
     fn loop_mark_fail(&mut self, message: &str, at: &crate::lexer::Position) -> Value {
         Value::Call(
-            self.data.def_nr("n_assert"),
+            self.data.def_nr("n___loop_check"),
             vec![
                 Value::Boolean(false),
                 Value::str(message),
@@ -3427,7 +3427,7 @@ impl Parser {
     pub(crate) fn loop_mark_shipped(&mut self, e: Value, at: &crate::lexer::Position) -> Value {
         let test = self.cl("OpLeInt", &[Value::Int(0), e]);
         Value::Call(
-            self.data.def_nr("n_assert"),
+            self.data.def_nr("n___loop_check"),
             vec![
                 test,
                 Value::str("a loop marker"),

@@ -47,8 +47,10 @@ impl Parser {
 
 /// Remove the assertions of every body (module doc).
 pub(crate) fn strip(data: &mut Data) {
-    let assert_nr = data.def_nr("n_assert");
-    if assert_nr == u32::MAX {
+    // `@FR-E-Assert` — an `assert`, and a loop marker's check (@C203), which is one by
+    // another name.
+    let assert_nr = [data.def_nr("n_assert"), data.def_nr("n___loop_check")];
+    if assert_nr[0] == u32::MAX {
         return;
     }
     let fns: Vec<u32> = (0..data.definitions())
@@ -133,9 +135,9 @@ fn drop_unused_work_buffers(data: &Data, f: u32, code: &mut Value) {
 }
 
 /// Does `code` hold an assertion: a call of `n_assert` or of a helper found so far?
-fn holds_assertion(data: &Data, code: &Value, assert_nr: u32, helpers: &HashSet<u32>) -> bool {
+fn holds_assertion(data: &Data, code: &Value, assert_nr: [u32; 2], helpers: &HashSet<u32>) -> bool {
     code.any_node(
-        &mut |n| matches!(n, Value::Call(d, _) if *d == assert_nr || is_helper(data, *d, helpers)),
+        &mut |n| matches!(n, Value::Call(d, _) if assert_nr.contains(d) || is_helper(data, *d, helpers)),
     )
 }
 
@@ -171,7 +173,7 @@ fn strip_body(
     data: &Data,
     f: u32,
     code: &mut Value,
-    assert_nr: u32,
+    assert_nr: [u32; 2],
     helpers: &HashSet<u32>,
     effectful: &HashSet<u32>,
 ) {
@@ -208,7 +210,7 @@ fn stripped(
     data: &Data,
     f: u32,
     v: &Value,
-    assert_nr: u32,
+    assert_nr: [u32; 2],
     helpers: &HashSet<u32>,
     effectful: &HashSet<u32>,
 ) -> Option<Value> {
@@ -218,7 +220,7 @@ fn stripped(
     let Value::Call(d, args) = v else {
         return None;
     };
-    if *d == assert_nr {
+    if assert_nr.contains(d) {
         // The passing and failing calls inside an `"assert"` block test a constant; the block
         // itself is replaced before its calls are reached.
         return args.first().map(|test| kept(data, f, test, effectful));

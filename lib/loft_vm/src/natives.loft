@@ -114,6 +114,8 @@ N_GET_STORE_LOCK = 226;
 pub fn native_handler(name: text) -> integer {
   match name {
     "n_assert" => N_ASSERT,
+    // @C203 — a loop marker's check: `assert`'s, under a name `@FR-WF-Pure` admits.
+    "n___loop_check" => N_ASSERT,
     "n_stack_trace" => N_STACK_TRACE,
     "n_kernel_listen" => N_KERNEL + 0,
     "n_kernel_pump" => N_KERNEL + 1,

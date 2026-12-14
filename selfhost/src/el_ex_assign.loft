@@ -334,7 +334,7 @@ fn bound_check(e: el::El, vars: el_vars::Vars, at: integer, bound: ir::Node, bod
 // `Parser::loop_mark_fail` — a loop marker's failed check: `assert(false, …)` at the loop's line.
 fn mark_fail(e: el::El, at: integer, message: text) -> ir::Node {
   pos = el::pos_at(e, at);
-  el::cl(e, "n_assert", [ir::NdBoolean { b: false }, ir::NdText { s: message }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }])
+  el::cl(e, "n___loop_check", [ir::NdBoolean { b: false }, ir::NdText { s: message }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }])
 }
 
 // `@FR-F-Decreases` (@C203), `Parser::loop_decreases_check` — `#decreases e` is checked: each round, where

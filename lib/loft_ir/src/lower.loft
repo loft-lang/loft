@@ -961,6 +961,7 @@ fn emit(l: Lowering, code: Code, kind: Kind, a: integer, b: integer) {
 pub fn native_index(name: text) -> integer? {
   match name {
     "n_assert" => 0,
+    "n___loop_check" => 0,
     "n_env_variable" => 1,
     "n_vector_sum_int" => 2,
     "t_4text_starts_with" => 3,

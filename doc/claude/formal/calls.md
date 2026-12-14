@@ -527,7 +527,8 @@ DESIGN_DECISIONS.md @C123.
               loop, `--production` logs it and goes on.  So a loop that passes its checks
               runs at most its first measure plus one rounds.  A `continue` ends a round; the
               test that ends a `while` is none.  `e` of another type is refused, an
-              `integer?` among them.  A loop INVARIANT is an `assert` that starts the body:
+              `integer?` among them.  A sub-rule may hold it, though no other check (WF-Pure).
+              A loop INVARIANT is an `assert` that starts the body:
               it is checked where each round starts, and costs a shipped build nothing
               (E-Assert).
 

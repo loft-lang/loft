@@ -1205,18 +1205,18 @@ fn void_if_ahead(p: Syntax) -> integer? {
   if !(p.src[i] is KwIf) {
     return null;
   }
-  #ends "each round consumes one if, its condition and its block, so i grows until the chain ends or runs past len(p.src)"
+  #decreases len(p.src) - i
   while i < len(p.src) && p.src[i] is KwIf {
     // (The condition: up to the `{` at bracket depth 0, skipping any capture / literal `{ … }`
     // followed by `{`, `|` or another condition operator.)
     i += 1;
     depth = 0;
-    #ends "i grows every round, by one token or past a capture block, toward len(p.src); the brace that opens its block breaks"
+    #decreases len(p.src) - i
     while i < len(p.src) {
       if depth == 0 && p.src[i] is LBrace {
         bd0 = 0;
         k = i;
-        #ends "k steps one token per round toward len(p.src); the matching close brace breaks"
+        #decreases len(p.src) - k
         while k < len(p.src) {
           if p.src[k] is LBrace {
             bd0 += 1;
@@ -1264,7 +1264,7 @@ fn void_if_ahead(p: Syntax) -> integer? {
 fn void_block_end(p: Syntax, i: integer) -> integer {
   bd = 0;
   j = i;
-  #ends "j steps one token per round toward len(p.src); the matching close brace returns"
+  #decreases len(p.src) - j
   while j < len(p.src) {
     if p.src[j] is LBrace {
       bd += 1;
@@ -1288,7 +1288,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
   i = p.pos + 1;
   // (The subject: up to the `{` at depth 0 that opens the arms.)
   depth = 0;
-  #ends "i steps one token per round toward len(p.src), up to the brace that opens the arms"
+  #decreases len(p.src) - i
   while i < len(p.src) && !(depth == 0 && p.src[i] is LBrace) {
     if p.src[i] is LParen || p.src[i] is LBracket {
       depth += 1;
@@ -1303,7 +1303,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
   i += 1;
   arms = 0;
   depth = 0;
-  #ends "i grows every round, by one token or past an arm's block, toward len(p.src); the closing brace returns"
+  #decreases len(p.src) - i
   while i < len(p.src) {
     t = p.src[i];
     if depth == 0 && t is RBrace {
@@ -1316,7 +1316,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
       // The arm's block: its matching `}`.
       j = i + 1;
       bd = 0;
-      #ends "j steps one token per round toward len(p.src); the arm block's matching close brace breaks"
+      #decreases len(p.src) - j
       while j < len(p.src) {
         if p.src[j] is LBrace {
           bd += 1;
@@ -1352,7 +1352,7 @@ fn void_ahead(p: Syntax) -> integer? {
   }
   depth = 0;
   i = p.pos;
-  #ends "i steps one token per round toward len(p.src); the matching close brace returns"
+  #decreases len(p.src) - i
   while i < len(p.src) {
     if p.src[i] is LBrace {
       depth += 1;

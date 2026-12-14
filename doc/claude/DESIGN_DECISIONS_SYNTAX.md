@@ -588,7 +588,9 @@ halts a development run at the loop's line and is logged by `--production`, as a
 is.  A `while` the compiler proves ends — one counter stepped by a constant toward a fixed
 bound in every round, nothing else writing either — needs no marker, and one over it is
 warned stale.  A loop invariant is an `assert` that starts the body, not a marker of its own.
-A shipped build pays for none of it (@C202).
+A shipped build pays for none of it (@C202).  A cursor `match`'s sub-rule may carry a
+`#decreases` or `#bound`, though no other check (`@FR-WF-Pure`): the marker states a fact of the
+loop that ran, so trying the arm on input it rejects makes it no less true (owner, option B).
 **Why.** A marker that only names a reason makes no loop safer; a measure the program checks
 does, and it proves the end: a loop that passes its checks runs at most its first measure plus
 one rounds.  A proof the compiler can make needs no text from the programmer, and a marker
