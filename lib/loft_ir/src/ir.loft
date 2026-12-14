@@ -1,5 +1,10 @@
 // @I71 — DbRef pointers & collection keys: a collection's `Key` fields and a field's default
 // `DbContent`, as the image holds them.
+// @I62 — the IR data model: `TypeT` the static types, `Node` the values, `Data` the
+// definitions.  Among the types are the scalars (@F3), `vector<T>` (@F6), `hash` (@F7),
+// `sorted` (@F8), `index` (@F9), `iterator<T>` (@F10) and tuples (@F11); among the values a
+// function reference (@F23) and a `yield` (@F34); an attribute keeps whether a parameter is
+// `const` (@F18).
 //
 // The one home of the compiler's IR types (@PLN91 S0.3).  Two readers depend on it:
 // - the Rust compiler, whose store schema `src/ir_schema_gen.rs` registers these types and is
@@ -94,6 +99,8 @@ pub enum TypeT {
   TyIndex { pub n: integer, pub keys: vector<SortKey>, pub dep: vector<integer> },
   TyRadix { pub n: integer, pub names: vector<NameRef>, pub dep: vector<integer> },
   TyHash { pub n: integer, pub names: vector<NameRef>, pub dep: vector<integer> },
+  // `consts`: bit `i` set when parameter `i` is value-const (formal/binding.md D-bind-45), kept
+  // beside the parameter types rather than as a wrapper on them.
   TyFunction { pub args: vector<TypeT>, pub result: TypeT, pub dep: vector<integer>, pub consts: integer },
   TyRewritten { pub inner: TypeT },
   TyTuple { pub elems: vector<TypeT> },

@@ -2716,8 +2716,8 @@ pub fn out_of_line_init(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer,
 }
 
 // `object_init` for one omitted field at `base` bytes into the record `r`: a plain field its
-// type's default; a vector field its handle zeroed (twice: the prime, then the default's own
-// write); a struct field each of ITS fields' defaults, inline at its offset.  A number's default
+// type's default; a collection field its handle zeroed, the empty collection (`@FR-D-Coll`;
+// twice: the prime, then the default's own write); a struct field each of ITS fields' defaults, inline at its offset.  A number's default
 // is 0, never null (`tests/scripts/06-structs.loft`).
 #long "inherited"
 pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: ir::Node, base: integer) -> vector<ir::Node>? {

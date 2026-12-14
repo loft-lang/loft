@@ -2632,7 +2632,8 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
 }
 
 // A folded integer constant as the IR spells it: `Value::Int` where it fits 32 bits, else
-// `Value::Long`.
+// `Value::Long`, so a user value is never truncated to 32 bits (@PLN88's compact-or-wide
+// encoding).
 pub fn int_node(n: integer) -> ir::Node {
   if n >= -2147483648 && n <= 2147483647 { ir::NdInt { n: n } } else { ir::NdLong { n: n } }
 }

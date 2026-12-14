@@ -120,7 +120,8 @@ pub fn is_same(a: ir::TypeT, b: ir::TypeT) -> boolean {
 // `Type::is_equal`: the same type for a conversion or a variable's retype — an integer of any
 // width, a text with any deps, an enum or a record by definition, a `&` and a `τ?` through
 // their inner type where that carries deps, a vector by its element; anything else by its whole
-// value.
+// value.  A scalar `τ?` is not peeled: its spec is its width, which is layout-bearing
+// (loft#663), so `u8?` and `integer?` stay two types.
 pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
   match a {
     TyRewritten { inner } => return is_equal(e, inner, b),
@@ -451,7 +452,8 @@ pub fn without_deps(t: ir::TypeT) -> ir::TypeT {
 }
 
 // `Type::depend`: the variables a type borrows — through a `&` and a `τ?`, a tuple's the union of
-// its elements', without the share marker.
+// its elements', without the share marker.  Which index space an entry lives in, frame variables
+// or a callee's attributes, and what the markers mean: DEPS_INVENTORY.md.
 pub fn deps(t: ir::TypeT) -> vector<integer> {
   r: vector<integer> = match t {
     TyText { dep } => dep,
@@ -1360,7 +1362,8 @@ pub fn is_open_instance(e: el::El, d: integer) -> boolean {
 
 // port: data.rs element_stack_size (`element_stack_size_in`, not owned)
 // A member's width on the eval stack: an integer 8 bytes whatever its range, a text the `Str`
-// it is passed as (16), any heap value one `DbRef` (12), a nested tuple an 8-byte step per member.
+// it is passed as (16), any heap value one `DbRef` (12: `@FR-O-One-Kind`, @C125), a nested tuple
+// an 8-byte step per member.
 pub fn element_stack_size(t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => element_stack_size(inner),

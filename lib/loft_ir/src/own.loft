@@ -381,6 +381,10 @@ pub fn tp_depend(f: ir::Function, v: integer) -> vector<integer> {
 }
 
 // src/data.rs:4906 fn returns_borrowed_view.
+// Does a call's answer borrow a store it was handed: a `&` return, or a dep naming a visible
+// parameter or no attribute at all; a dep on a hidden buffer the callee filled is owned.  One
+// answer for every reader, so the backends cannot diverge on it (STABILITY_REDFLAGS.md,
+// Cluster A).
 pub fn returns_borrowed_view(d: ir::Definition) -> boolean {
   if d.returned_ref {
     return true;

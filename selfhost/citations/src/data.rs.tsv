@@ -1,4 +1,4 @@
-uncarried	168
+uncarried	102
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_ir/src/binds.loft
@@ -50,3 +50,13 @@ registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the
 registered	@FR-F-Bound	the port keeps a #bound loop's round check in el_vars (LoopRound) and builds it in el_ex_assign::bound_check	selfhost/src/el_vars.loft
 registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
 registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
+registered	@PLN88	the port spells a folded integer constant in its vector lowering	selfhost/src/el_ex_vector.loft
+registered	@FR-D-Coll	the port zeroes an omitted collection field's handle where it lowers the field's default	selfhost/src/el_ex_into.loft
+registered	@FR-R-LiftReuse	the port renumbers a merged lift's dep lists in its shared tree pass	selfhost/src/ir_pass_tree.loft
+registered	@FR-C-Refl	the port asks whether two scalar elements share one storage in its push-window pass	lib/loft_opt/src/opt_window.loft
+registered	tests/scripts	the port picks a corpus entry point where it decides which functions take a buffer	selfhost/src/el_buffers.loft
+registered	@C71	the port reads a bufferless text return in its contract report	selfhost/src/el_contract.loft
+registered	@FR-I-NullSrc	the port refuses a nullable collection as a loop source in its loop lowering (nullable_collection_refusal)	selfhost/src/el_ex_loop.loft
+registered	@FR-D-Enum	the port refuses a bare enum's default: el_ex_object::to_default's catch-all arm raises "an omitted field of this type"
+registered	@PLN166	the plan's definition index and child links are compile-speed structures of the Rust table; the port's el.loft looks a name up in its keyed names and walks the table for a variant, with the same answers
+registered	tests/layout_alignment.rs	a Rust test of the Rust tuple layout functions; it does not run the port

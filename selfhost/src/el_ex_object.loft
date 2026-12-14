@@ -853,16 +853,19 @@ pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<i
 }
 
 
-// `data::to_default` for the field types a plain struct holds.
+// `data::to_default` for the field types a plain struct holds: `construct_default` of
+// `formal/types.md`.  Any other type is refused here.
 pub fn to_default(e: el::El, t: ir::TypeT) -> ir::Node {
   match t {
     TyBoolean => ir::NdBoolean { b: false },
+    // An integer's default is its RANGE's: zero, or `min` when the range lies wholly above
+    // zero (`@FR-E-Uncomp-NN`).
     TyInteger { spec } => ir::NdInt { n: if spec.min > 0 { spec.min } else { 0 } },
     TySingle => ir::NdSingle { f: 0.0f },
     TyFloat => ir::NdFloat { f: 0.0 },
     TyCharacter => ir::NdInt { n: 0 },
-    TyText { dep: _ } => ir::NdText { s: "" },
-    // A nullable number or plain enum is absent: its type's own null.
+    TyText { dep: _ } => ir::NdText { s: "" }, // `@FR-D-Text`
+    // A nullable number or plain enum is absent: its type's own null (`@FR-D-Opt`).
     TyOptional { inner } => {
       // (An absent plain enum is ordinal 0 of its store type.)
       en = match inner { TyEnum { n: en0, is_ref } => if is_ref { -1 } else { en0 }, _ => -1 };
