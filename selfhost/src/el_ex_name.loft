@@ -3,7 +3,7 @@
 //
 // A name or a type as a value: `sizeof` and the sizes it reads, `type_name_of`, an `is` test
 // and its capture, a global or a local named (`global_name`, `name_expression`), a unit
-// variant.
+// variant.  `sizeof` / `type_name` / `typedef` read a type as the compiler does: feature @F45.
 // A part of `el_ex_assign`.
 use el_ex_base::*;
 use ir;
@@ -706,7 +706,8 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
   // A plain enum's value: its ordinal under the enum's store type (the attribute's value).
   d = el_ex_object::look(e, source, name);
   // (An expected enum declaring the name takes it first: `enum_hint` — also where the reading
-  // source declares no such name, a used library's enum's variant, `level == Fatal`.)
+  // source declares no such name, a used library's enum's variant, `level == Fatal`.  Variants
+  // are scoped to their enum, @PLN22 Phase 1.)
   if d < 0 && vars.enum_hint >= 0 && source < 0 {
     d = el::variant_of(e, vars.enum_hint, name);
   }

@@ -1,4 +1,4 @@
-uncarried	82
+uncarried	77
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -27,3 +27,5 @@ registered	@FR-I-NullSrc	The refusal of a nullable collection as a walk's source
 registered	@FR-Col-Unordered	The `unordered(c)` walk is read by the port's loop module.	selfhost/src/el_ex_loop.loft
 registered	@C151	The `unordered(c)` walk and the keyed snapshot it skips are the port's loop module.	selfhost/src/el_ex_loop.loft
 registered	@FR-R-Switch	Cited for the `LOFT_NO_NEXT_COUNTER` A/B switch, which the port does not have; the counter form it switches is the Rust's.
+registered	@PLN115	The port records no resolution index: recording a read of a local for the index is host tooling it does not replace.
+registered	formal/IMPLEMENTATIONS.md	The one home of the collection question is the port's `el_types::is_collection`.	selfhost/src/el_types.loft

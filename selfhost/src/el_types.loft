@@ -533,7 +533,8 @@ pub fn key_names(t: ir::TypeT) -> vector<text> {
   }
 }
 
-// `is_collection`: a vector or a keyed collection, through a `&`.
+// `is_collection`: a vector or a keyed collection, through a `&` — the one home of the question
+// (formal/IMPLEMENTATIONS.md, checklist #4).
 pub fn is_collection(t: ir::TypeT) -> boolean {
   match t {
     TyRefVar { inner } => is_collection(inner),

@@ -304,7 +304,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   }
   // `rebuild_watch` (`arm_rebuild_watch`): a collection field whose value names the local, or a
   // local viewing its store, would read what the in-place re-init clears — the literal is then
-  // parsed again built apart, and this attempt's work refs are abandoned (below).  Watched on
+  // parsed again built apart, and this attempt's work refs are abandoned (below, loft#1574).  Watched on
   // the second pass, for a literal of the local's own record or a variant of its enum.
   watch_hit = false;
   p1_watch_hit = false;
@@ -899,7 +899,9 @@ pub fn syntax_names(e: el::El, n: integer, name: text) -> boolean {
 
 // `abandon_work_refs`: the work refs minted since the marks belong to a construction given up
 // (`clean_work_refs`), so none is freed; the counters keep their place.  A name that is an
-// argument (the return buffer the counter stepped over) is the caller's.
+// argument (the return buffer the counter stepped over) is the caller's.  The second pass has a
+// mark of its own, so what it abandons is this attempt's and never an earlier temporary
+// (loft#2371).
 pub fn abandon_work_refs(vars: el_vars::Vars, ref_mark: integer, p2_mark: integer) {
   for w in ref_mark..vars.work_ref {
     skip_free_named(vars, "__ref_{w + 1}");
