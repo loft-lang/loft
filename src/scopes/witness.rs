@@ -1288,6 +1288,14 @@ pub(super) fn coalesce_subject_temp(value: &Value, function: &Function) -> Optio
 
 /// The locals bound before a loop and rebound inside it from a `??` that reads them — the shape
 /// whose subject temp hands its store to the local's witness ([`coalesce_subject_temp`]).
+///
+/// "Bound before the loop" is read as: some bind earlier in program order sits at a SHALLOWER
+/// loop depth than the rebind, so the local's store reaches the rebind's loop from outside it
+/// and lives across its passes.  The depth of the FIRST bind is not that fact: a local first
+/// bound inside an earlier sibling loop (`for … { x = S { … } }`), then bound again before this
+/// one (`x = if c { mk() } else { p }`), had its first bind at the rebind's own depth, went
+/// unwitnessed, and the temp's re-entry free released the store `x` held.
+/// `LOFT_NO_COALESCE_SHALLOW_BIND=1` reads the first bind's depth again.
 fn loop_coalesce_locals(code: &Value, function: &Function) -> Vec<u16> {
     fn walk(
         node: &Value,
@@ -1298,6 +1306,9 @@ fn loop_coalesce_locals(code: &Value, function: &Function) -> Vec<u16> {
     ) {
         if let Value::Set(t, val) = node.unspan() {
             let at = *first.entry(*t).or_insert(depth);
+            if !crate::env_once!(std::env::var_os("LOFT_NO_COALESCE_SHALLOW_BIND").is_some()) {
+                first.insert(*t, at.min(depth));
+            }
             if at < depth
                 // @FR-O-Proxy asks alloc — decides whether the local gets a witness, not a release
                 && coalesce_subject_temp(val, function)

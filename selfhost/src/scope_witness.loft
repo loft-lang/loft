@@ -326,6 +326,11 @@ fn loop_coalesce_walk(node: ir::Node, f: ir::Function, depth: integer, first: ve
         scope_scan::put(first, t, depth);
         at = depth;
       }
+      // The shallowest bind seen so far, not the first: a local first bound in an earlier
+      // sibling loop and bound again before this one outlives this loop's passes too.
+      if depth < at && env_variable("LOFT_NO_COALESCE_SHALLOW_BIND") == null {
+        scope_scan::put(first, t, depth);
+      }
       if at < depth {
         ct = coalesce_subject_temp(val, f);
         if ct >= 0 && scope_fn::proxy_says_owned(f, ct) && scope_fn::reads_var(val, t) && !scope_fn::has(out, t) {
