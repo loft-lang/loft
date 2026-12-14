@@ -35,7 +35,6 @@ registered	@FR-L-CapOwn	Store runtime code (claims, frees, copies and walks of r
 registered	@FR-L-Null-Text	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-L-OutOfLine	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-L-Ref-Slot	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
-registered	@FR-L-Sound	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-R-Apart	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-R-Cold	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	@FR-R-FieldAppend	Stores::zero_default's answer, which the port gives in ptypes.loft's zero_default for the C runtime's type rows.	lib/loft_ir/src/ptypes.loft
