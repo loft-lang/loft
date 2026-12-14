@@ -1541,7 +1541,11 @@ pub fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> int
   -1
 }
 
-// port: insert_free.rs fn is_scope_exit_cleanup
+// port: insert_free.rs fn is_scope_exit_cleanup — a free of a local, a free of a tuple local's
+// member and the sentinel reset that marks a freed reference dead (a tuple comparison's block ends
+// in the last two, loft#2055), and the free of a store a closure record may have taken over,
+// `if <distinct> { null } else { <release> }` (loft#2519, guarded by
+// `tests/scripts/2519-a-tail-match-over-a-call-answers-its-arm-past-a-captured-release.loft`).
 pub fn is_scope_exit_cleanup(s: scope_scan::Scopes, op: ir::Node) -> boolean {
   if scope_scan::scope_free_op_var(s, op) >= 0 {
     return true;
@@ -1761,7 +1765,14 @@ fn push_text_arms(b: ir::Bundle, n: ir::Node, av: integer) -> ir::Node {
   }
 }
 
-// port: insert_free.rs fn insert_free — the frees placed around a block's value.
+// port: insert_free.rs fn insert_free — the frees placed around a block's value.  The block's
+// result is its last op that is not a scope-exit free, and a heap-record, vector or fn-ref result
+// is hoisted to a `__ret` temp so an arm that allocates runs before the frees (@PLN35 sub-class
+// A; the fn-ref result is the fourth member of that list, loft#1469).  A `&text` branch that
+// would need the frees pushed into its arms (@PLN35 sub-class B) is refused.  A void tail that
+// may still complete runs before the frees, so an arm that does not return reads nothing
+// released (loft#992); in a nested value block a free of a local the tail still reads follows
+// the tail (loft#2353).
 #long "inherited"
 fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vector<ir::Node>, is_return: boolean, f: ir::Function) -> vector<ir::Node> {
   ls: vector<ir::Node> = [];
