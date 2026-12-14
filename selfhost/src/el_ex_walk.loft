@@ -72,7 +72,7 @@ pub fn body_and_filter(body: ir::Node, fc: ir::Node?) -> vector<ir::Node> {
   out
 }
 
-// `Parser::reads_or_computes` (`src/parser/collections.rs`).
+// `Parser::reads_or_computes`.
 pub fn reads_or_computes(name: text) -> boolean {
   for p in ["OpGet", "OpAdd", "OpMin", "OpMul", "OpDiv", "OpEq", "OpLt", "OpLe", "OpConv", "OpCast", "OpFormat", "OpAbs", "OpNot", "OpMath", "OpPow", "OpSize"] {
     if starts_with(name, p) {
@@ -192,7 +192,7 @@ fn scalar_data_type(t: ir::TypeT) -> boolean {
   }
 }
 
-// `data::type_may_hold` (`src/data.rs`).
+// `data::type_may_hold`.
 pub fn type_may_hold(e: el::El, from: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
   seen: vector<integer> = [];
   work: vector<ir::TypeT> = [from];

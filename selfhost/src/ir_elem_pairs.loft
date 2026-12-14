@@ -404,7 +404,7 @@ fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: 
   view_place_in(b, ops[k]!, f, inner, depth + 1, out);
 }
 
-// port: hoist.rs fn destination_views — the variables that may VIEW an element of `out`'s
+// The variables that may VIEW an element of `out`'s
 // collection (`@FR-B-Disturb`, loft#1553), less the locals that view only another field of a
 // destination field `dest` (-1: `out` is the vector itself).
 fn destination_views(b: ir::Bundle, body: ir::Node, f: ir::Function, out: integer, dest: integer) -> vector<boolean> {
@@ -456,7 +456,7 @@ fn sibling_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: integer, dest:
 
 // ---- the pairing --------------------------------------------------------------------------
 
-// port: hoist.rs fn lazy_buffer_guard — `if OpRefIsNull(buf) { buf = null }`, a lazy hidden
+// `if OpRefIsNull(buf) { buf = null }`, a lazy hidden
 // buffer's mint (`@FR-O-LazyBuffer`) in front of the call it serves, answered as `buf` (-1 none).
 fn lazy_buffer_guard(b: ir::Bundle, stmt: ir::Node) -> integer {
   match scope_fn::unspan(stmt) {
@@ -491,7 +491,7 @@ fn only_null_set(ops: vector<ir::Node>, buf: integer) -> boolean {
   }
 }
 
-// port: hoist.rs fn fills_its_buffer — does `g` fill the buffer it is handed, as
+// Does `g` fill the buffer it is handed, as
 // `@FR-R-Place`'s buffer-is-the-place clause asks: a loft-defined body with no `OpDatabase` into
 // any argument slot.
 fn fills_its_buffer(b: ir::Bundle, g: integer) -> boolean {
@@ -521,7 +521,7 @@ fn mints_into_argument(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
   false
 }
 
-// port: hoist.rs fn jumps_out — a `return`, or a `break`/`continue` aimed past the loops `v`
+// A `return`, or a `break`/`continue` aimed past the loops `v`
 // itself holds.
 pub fn jumps_out(v: ir::Node) -> boolean {
   jump_walk(v, 0)
@@ -560,7 +560,7 @@ struct Cx {
   set_counts: vector<integer>,
 }
 
-// port: hoist.rs fn element_first — pair the temps with their one consuming append.
+// Pair the temps with their one consuming append.
 pub fn element_first(b: ir::Bundle, d: integer) -> ElemFirstMap {
   def = b.data.definitions[d]!;
   f = def.variables;
@@ -1144,7 +1144,7 @@ struct RowGroup {
   has_size: boolean,
 }
 
-// port: hoist.rs fn comprehension_rows — a vector built by a block and appended as a WHOLE
+// A vector built by a block and appended as a WHOLE
 // element of a local vector of vectors is built in that element.
 fn comprehension_rows(b: ir::Bundle, cx: Cx, body: ir::Node, out_map: ElemFirstMap) {
   found: vector<ElemFirst> = [];
@@ -1206,7 +1206,7 @@ fn rows_walk(b: ir::Bundle, cx: Cx, n: ir::Node, found: vector<ElemFirst>, comps
   }
 }
 
-// port: hoist.rs fn comprehension_block — the block a bind's value descends to, when its value
+// The block a bind's value descends to, when its value
 // is a vector declared through a `__vdb` buffer.
 fn comprehension_block(b: ir::Bundle, f: ir::Function, value: ir::Node) -> RowBlock? {
   inner = scope_fn::unspan(value);
@@ -1266,7 +1266,7 @@ fn comprehension_block(b: ir::Bundle, f: ir::Function, value: ir::Node) -> RowBl
   RowBlock { inner: inner, vec: vec, vdb: vdb, vtp: vtp }
 }
 
-// port: hoist.rs fn row_append_group — the append group that consumes the row bound to `comp`.
+// The append group that consumes the row bound to `comp`.
 fn row_append_group(b: ir::Bundle, ops: vector<ir::Node>, idx: vector<integer>, ki: integer, comp: integer, vtp: integer) -> RowGroup? {
   gi = ki + 1;
   size = 0;
@@ -1341,7 +1341,7 @@ fn decl_and_free_mentions(b: ir::Bundle, n: ir::Node, w: integer) -> integer {
   c
 }
 
-// port: hoist.rs fn admit_row — the comprehension clause's admission.
+// The comprehension clause's admission.
 fn admit_row(b: ir::Bundle, cx: Cx, bind: ir::Node, row: RowBlock, group: RowGroup, comp: integer) -> boolean {
   if !(cgen_types::base(tp(cx.f, group.out)) is TyVector) || is_argument(cx.f, group.out) {
     return false;

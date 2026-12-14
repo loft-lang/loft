@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN237 — `Graph` primitives, `Story` store-fact accumulation & formatting, debugging
-// path rendering, and heap-graph vetoes (`src/store_records/shapes.rs` second half).
+// path rendering, and heap-graph vetoes.
 
 use ir;
 use binds;

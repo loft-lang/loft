@@ -3,7 +3,7 @@
 //
 // @I60 — the deps tracker: a guard whose answer the compiler knows; the guards are
 // `RUNTIME_LIFETIME.md` M3.
-// @PLN91 / @PLN239 P1 S5 + P4 S1/S3 — `src/opt/buffer_guards.rs` transcribed: simplify or remove
+// @PLN91 / @PLN239 P1 S5 + P4 S1/S3 — this pass simplifies or removes
 // `OpFreeRefIfDistinct` call-buffer guards whose answer is statically known (answer-is-buffer,
 // live-buffer summary, always-null caller hidden buffer, and minted-pair slots).
 

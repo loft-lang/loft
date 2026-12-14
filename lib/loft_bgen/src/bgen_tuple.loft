@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // The bytecode writer in loft, its tuples (@PLN91,
-// doc/claude/plans/91-self-host/rust-dependencies.md step 1): the port of the tuple arms of
-// `src/state/codegen.rs` — a tuple value, a member read and stored (`TupleGet`, `TuplePut`),
+// doc/claude/plans/91-self-host/rust-dependencies.md step 1): writes each tuple shape the Rust
+// writer has an arm for — a tuple value, a member read and stored (`TupleGet`, `TuplePut`),
 // a tuple local read, stored, first bound and nulled, and its text members freed.  A tuple
 // local lies in its frame slot one stepped slot per member (`@FR-L-Tuple`,
 // `frame::member_step`); a local owns its text members and an argument borrows them

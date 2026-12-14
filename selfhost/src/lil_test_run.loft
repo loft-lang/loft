@@ -191,7 +191,7 @@ fn resolve_libs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_tes
   ResolvedLibs { lib_dirs: lib_dirs, flag_lib_dirs: flag_dirs }
 }
 
-// `src/test_runner.rs::leading_use_region` (`loft#925`): verbatim optional top-of-file `#directive`
+// `leading_use_region` (`loft#925`): verbatim optional top-of-file `#directive`
 // plus complete `;`-terminated `use` statements, or `""` when the file must parse on its own.
 pub fn leading_use_region(source: text) -> text {
   region = "";
@@ -390,7 +390,7 @@ fn env_store_limit() -> integer {
   if ev == "" { 0 } else { ev.trim() as integer ?? 0 }
 }
 
-// Normalize `.` and `..` segments in an absolute POSIX path (`src/file_access.rs::plain_canonical_str`).
+// Normalize `.` and `..` segments in an absolute POSIX path (`plain_canonical_str`).
 fn normalize_abs_path(p: text) -> text {
   segs: vector<text> = [];
   for part in p.split('/') {
@@ -1253,7 +1253,7 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
   if files_failed > 0 { worse_exit(worst, 1) } else { 0 }
 }
 
-// port: exit_code.rs rank/worst — the code a run with outcomes `a` and `b` exits with (@C200,
+// The code a run with outcomes `a` and `b` exits with (@C200,
 // @F48).
 fn exit_rank(code: integer) -> integer {
   if code == 0 { 0 } else if code == 101 { 6 } else if code == 3 { 5 } else if code == 4 { 4 } else if code == 124 { 3 } else if code == 2 { 2 } else { 1 }

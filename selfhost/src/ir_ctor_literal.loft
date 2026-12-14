@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/ctor_literal.rs` transcribed (`@FR-R-CtorLiteral`): a call of a CONSTRUCTOR — a
+// @PLN91 — `@FR-R-CtorLiteral`: a call of a CONSTRUCTOR — a
 // function whose body is one record literal over its parameters — that declares a local is
 // replaced by the literal the callee would have built, written into that local; a vector-literal
 // argument is built in its field.  Inside a loop the literal is kept only where the local is a
@@ -82,7 +82,7 @@ fn non_line_unspanned(ops: vector<ir::Node>) -> vector<ir::Node> {
   out
 }
 
-// port: ctor_literal.rs fn scalar_expr — an operator over variables and literals that neither
+// An operator over variables and literals that neither
 // writes nor reads a store.
 fn scalar_expr(b: ir::Bundle, v: ir::Node, pre_inline: boolean) -> boolean {
   u = scope_fn::unspan(v);
@@ -131,7 +131,7 @@ fn scalar_expr(b: ir::Bundle, v: ir::Node, pre_inline: boolean) -> boolean {
   }
 }
 
-// port: ctor_literal.rs fn mentions — a `Var(x)` or `Set(x, _)` in `v`.
+// A `Var(x)` or `Set(x, _)` in `v`.
 fn mentions(v: ir::Node, x: integer) -> boolean {
   match v {
     NdVar { n } => if n == x { return true; },
@@ -163,7 +163,7 @@ fn is_vector(t: ir::TypeT) -> boolean {
   cgen_types::base(t) is TyVector
 }
 
-// port: ctor_literal.rs fn mint_type — the type the prologue `if <present> {} else
+// The type the prologue `if <present> {} else
 // OpDatabase(buf, tp)` mints; null where it is no such mint.
 fn mint_type(b: ir::Bundle, prologue: ir::Node, buf: integer) -> integer? {
   match scope_fn::unspan(prologue) {
@@ -205,7 +205,7 @@ fn any_foreign_var(v: ir::Node, allowed: vector<integer>) -> boolean {
   false
 }
 
-// port: ctor_literal.rs fn check_writes — the literal group's writes.
+// The literal group's writes.
 fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: vector<integer>, fv: ir::Function, pre_inline: boolean) -> boolean {
   scalar_params: vector<integer> = [];
   for p in params {
@@ -270,7 +270,7 @@ fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: v
   true
 }
 
-// port: ctor_literal.rs fn admit — the constructor a call of `d` is replaced by; null where it
+// The constructor a call of `d` is replaced by; null where it
 // is none.
 fn admit(b: ir::Bundle, d: integer, pre_inline: boolean) -> Ctor? {
   def = b.data.definitions[d]!;
@@ -360,7 +360,7 @@ struct Pushes {
   out: vector<ir::Node>,
 }
 
-// port: ctor_literal.rs fn literal_pushes — the pushes of a vector-literal argument, retargeted
+// The pushes of a vector-literal argument, retargeted
 // at `field`; null for any other shape.
 fn literal_pushes(b: ir::Bundle, blk: ir::Node, field: ir::Node, vtp: integer, target: integer) -> Pushes? {
   bops = match scope_fn::unspan(blk) {
@@ -434,7 +434,7 @@ struct Map {
   to: vector<ir::Node>,
 }
 
-// port: ctor_literal.rs fn remap — a copy of a constructor's write over the call's names.
+// A copy of a constructor's write over the call's names.
 fn remap(v: ir::Node, m: Map, scope: integer) -> ir::Node {
   match v {
     NdVar { n } => {
@@ -457,7 +457,7 @@ fn remap(v: ir::Node, m: Map, scope: integer) -> ir::Node {
   }
 }
 
-// port: ctor_literal.rs fn prep_of — `if OpRefIsNull(buf) { OpDatabase(buf, tp) } else
+// `if OpRefIsNull(buf) { OpDatabase(buf, tp) } else
 // OpClear(buf, tp)`.
 fn prep_of(b: ir::Bundle, cond: ir::Node, then: ir::Node, other: ir::Node, buf: integer) -> boolean {
   call_on(b, cond, "OpRefIsNull", buf) && call_on(b, then, "OpDatabase", buf) && call_on(b, other, "OpClear", buf)
@@ -476,7 +476,7 @@ fn call_on(b: ir::Bundle, arm: ir::Node, want: text, buf: integer) -> boolean {
   }
 }
 
-// port: ctor_literal.rs fn buffer_only_pooled — every mention of the pooled buffer is its
+// Every mention of the pooled buffer is its
 // declaration, its prep, a free, or the one call being rewritten.
 fn buffer_only_pooled(b: ir::Bundle, body: ir::Node, buf: integer, target: integer) -> boolean {
   st = [0, 1];
@@ -524,7 +524,8 @@ fn pool_walk(b: ir::Bundle, node: ir::Node, buf: integer, target: integer, st: v
   }
 }
 
-// port: ctor_literal.rs fn vdb_only_literal.
+// Is vector buffer `vdb` used by nothing but its declaration, its block and its free, which
+// the rewrite leaves dead?
 fn vdb_only_literal(b: ir::Bundle, body: ir::Node, vdb: integer) -> boolean {
   vdb_uses(b, body, vdb) == 1
 }
@@ -568,7 +569,7 @@ fn ctor_at(ctors: vector<Ctor>, d: integer) -> integer {
   -1
 }
 
-// port: ctor_literal.rs fn site_of; null for none.
+// The constructor call site `stmt` is, among `ctors`; null for none.
 fn site_of(stmt: ir::Node, ctors: vector<Ctor>) -> Site? {
   match scope_fn::unspan(stmt) {
     NdSet { var: x, inner: rhs } => {
@@ -588,7 +589,7 @@ fn site_of(stmt: ir::Node, ctors: vector<Ctor>) -> Site? {
   }
 }
 
-// port: ctor_literal.rs fn expand — the statements that replace `stmt`, null where the call stays.
+// The statements that replace `stmt`, null where the call stays.
 fn expand(b: ir::Bundle, stmt: ir::Node, c: Ctor, site: Site, scope: integer, body: ir::Node) -> vector<ir::Node>? {
   args = match scope_fn::unspan(stmt) {
     NdSet { inner } => match scope_fn::unspan(inner) { NdCall { args } => args, _ => return null },
@@ -663,7 +664,7 @@ fn expand(b: ir::Bundle, stmt: ir::Node, c: Ctor, site: Site, scope: integer, bo
   out
 }
 
-// port: ctor_literal.rs fn retire_buffer — the pooled buffer's prep dropped, the target's
+// The pooled buffer's prep dropped, the target's
 // skip-the-buffer free turned into its own.
 fn retire_buffer(b: ir::Bundle, v: ir::Node, target: integer, buf: integer, free_ref: integer) -> ir::Node {
   kids = scope_fn::children(v);
@@ -733,7 +734,8 @@ fn has_pair(p: Pairs, t: integer, buf: integer) -> boolean {
   false
 }
 
-// port: ctor_literal.rs fn admitted_sites.
+// The call sites in `caller` whose target and buffer pass the whole-body checks, as
+// `(target, buffer)` pairs.
 fn admitted_sites(b: ir::Bundle, caller: integer, body: ir::Node, ctors: vector<Ctor>) -> Pairs {
   f = b.data.definitions[caller]!.variables;
   sets: vector<integer> = [for _ in f.variables { 0 }];
@@ -798,9 +800,9 @@ fn blocked(n: ir::Node) -> boolean {
   false
 }
 
-// port: ctor_literal.rs fn rewrite_program — `@FR-R-CtorLiteral` over the whole program; answers
+// `@FR-R-CtorLiteral` over the whole program; answers
 // the number of calls rewritten.
-// port: ctor_literal.rs fn is_constructor — would a call of `d` become its literal?  The
+// Would a call of `d` become its literal?  The
 // variant pass asks it on the parser's bodies (`scope_variants::loop_kept`).
 pub fn is_constructor(b: ir::Bundle, d: integer) -> boolean {
   runs(b) && admit(b, d, true) != null
@@ -863,7 +865,7 @@ fn loop_record_off() -> boolean {
   (env_variable("LOFT_NO_LOOP_RECORD") ?? "0") != "0" || (env_variable("LOFT_NO_LOOP_RECORD_REFILL") ?? "0") != "0"
 }
 
-// port: ctor_literal.rs fn rewrite_gated — the rewrite of `caller`, kept only where it pays:
+// The rewrite of `caller`, kept only where it pays:
 // inside a loop the literal pays only as a loop record.
 fn rewrite_gated(b: ir::Bundle, caller: integer, body_in: ir::Node, ctors: vector<Ctor>, ok_in: Pairs, free_ref: integer) -> vector<Done> {
   // Rust's `body.clone()`: the caller's body as it came in, held apart from the definition,
@@ -918,7 +920,7 @@ fn rewrite_gated(b: ir::Bundle, caller: integer, body_in: ir::Node, ctors: vecto
   []
 }
 
-// port: ctor_literal.rs fn rewrite_in — every admitted site under `node` rewritten (children
+// Every admitted site under `node` rewritten (children
 // first).
 fn rewrite_in(b: ir::Bundle, w: Walk, node: ir::Node, in_loop: boolean) -> ir::Node {
   inner = in_loop || (node is NdLoop);

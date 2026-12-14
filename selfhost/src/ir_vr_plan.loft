@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/value_record.rs` transcribed, its ADMISSION half: an admitted callee's shape
+// @PLN91 — the value-record pass's ADMISSION half: an admitted callee's shape
 // (`callee_shape`), a tuple parameter's (`param_shape`), and the per-function walk that decides
 // which locals and parameters carry a tuple against the admitted sets (`plan_function`, `scan`).
 
@@ -168,7 +168,7 @@ fn refuse(why: text) -> Shape {
   Shape { ok: false, why: why, callee: Callee { d: -1, record: 0, buf: -1, forwards: [], delivered: [], tail_calls: [], leaves: [] } }
 }
 
-// port: value_record.rs fn callee_shape — the callee half of the shape.  `views` is the
+// The callee half of the shape.  `views` is the
 // analysis' view offsets of `tp`.
 #long "inherited"
 pub fn callee_shape(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, d: integer, tp: integer) -> Shape {
@@ -340,7 +340,7 @@ fn element_stride(b: ir::Bundle, ptp: integer, fld: integer) -> integer {
   if elem < 0 || elem >= len(b.types) { 0 } else { b.types[elem]!.size }
 }
 
-// port: value_record.rs fn view_leaves — each literal's view values, in the order
+// Each literal's view values, in the order
 // `literals_to_tuples` meets the literals: the leaf the view plan proved for that exit (keyed
 // by the exit block's node number on this very IR).  False when an exit has no leaf.
 fn view_leaves(b: ir::Bundle, code: ir::Node, buf: integer, l: ir_vr_shape::Layout, ops: ir_vr_shape::Ops, vr: opt_vr_layout::ValueRecords, d: integer, out: vector<ir::Node>) -> boolean {
@@ -399,7 +399,7 @@ fn opt_vr_locals_view_offs(vr: opt_vr_layout::ValueRecords, tp: integer) -> vect
   out
 }
 
-// port: value_record.rs fn param_shape — parameter `idx` of `d` as a tuple of type `tp`, when
+// Parameter `idx` of `d` as a tuple of type `tp`, when
 // its record is flat and its function may change its signature: the layout key, -1 none.
 pub fn param_shape(b: ir::Bundle, w: World, d: integer, idx: integer, tp: integer) -> integer {
   def = b.data.definitions[d]!;
@@ -518,7 +518,8 @@ fn count_call(s: Scan, d: integer) {
   s.cc_n += [1];
 }
 
-// port: value_record.rs fn scan_args
+// The arguments of a call of `d`: one handed to an admitted parameter is recorded as handed
+// when it is a variable, the rest are scanned as values.
 fn scan_args(b: ir::Bundle, d: integer, a: vector<ir::Node>, upto: integer, w: World, s: Scan) {
   for x in a {
     i = x#index;
@@ -559,7 +560,7 @@ fn scan_args(b: ir::Bundle, d: integer, a: vector<ir::Node>, upto: integer, w: W
   }
 }
 
-// port: value_record.rs fn scan_result — a value in a RESULT position.
+// A value in a RESULT position.
 fn scan_result(b: ir::Bundle, n: ir::Node, w: World, s: Scan) {
   u = scope_fn::unspan(n);
   if s.own_buf >= 0 && ir_vr_shape::literal(b, u, s.own_buf, layout(w, s.own_rec), w.ops) != null {
@@ -596,7 +597,8 @@ fn tuple_var(n: ir::Node) -> integer {
   }
 }
 
-// port: value_record.rs fn scan
+// Records into `s` what node `n` does with the function's record locals and buffers: reads,
+// writes, hand-overs, frees and returns.
 #long "inherited"
 fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
   ops = w.ops;
@@ -897,7 +899,7 @@ fn bound_local(s: Scan, p: integer) -> boolean {
   scope_fn::has(s.b_l, p)
 }
 
-// port: value_record.rs fn plan_function — the plan for `f`'s body and what it decides against
+// The plan for `f`'s body and what it decides against
 // the admitted sets; `tuple` says `f` itself returns the tuple.
 #long "inherited"
 pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: integer, tuple: boolean, v: Verdict) -> Plan {

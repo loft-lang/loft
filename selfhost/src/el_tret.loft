@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The text-return promotion (@PLN104, src/parser/control.rs `targeted_tret_promotion`): a text
+// The text-return promotion (@PLN104, `targeted_tret_promotion`): a text
 // function with no buffer of its own whose answer this frame owns — a literal, a call's buffer,
 // a local's text — would hand back text that dies with the frame.  After the second pass each
 // function of the program the ownership oracle finds so (`report_tret_promotions`,
@@ -59,7 +59,6 @@ pub fn promote_text_returns(e: el::El) {
 // which `text_return` makes the hidden `&text` parameter, renumbered onto its argument slot.
 // The renumbering makes the buffer's attribute index and variable index one number: its return
 // dep is read in both spaces, and were they to differ the owned text would orphan (loft#568).
-// port: control.rs promote_text_return_def
 // Only a text function whose body IS a block with statements is promoted — matched as it
 // stands, as Rust matches it.  Any other one (an interface's method declaration has no body)
 // keeps its signature, and `patch_callers` leaves its calls alone: they already pass every

@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // The bytecode writer in loft, its text calls that answer into a destination (@PLN91,
-// doc/claude/plans/91-self-host/rust-dependencies.md step 1): the port of
+// doc/claude/plans/91-self-host/rust-dependencies.md step 1): writes them as
 // `try_text_dest_pass`, `gen_text_dest_call`, `gen_cdylib_text_dest_call` and `set_var`'s
-// text-call arms (`src/state/codegen.rs`), on the predicates of `src/text_calls.rs`.
+// text-call arms do, on the same text-call predicates.
 use ir;
 use bgen;
 use bgen_natives;

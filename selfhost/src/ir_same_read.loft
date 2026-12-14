@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/same_read.rs` transcribed (`@FR-R-SameRead`): two equal discharged reads in one
+// @PLN91 — `@FR-R-SameRead`: two equal discharged reads in one
 // statement are one read, with the guard, get-or-insert, sequence and match clauses.  `pure`,
 // `discharge` and `plain_read` are also what `single_use` asks.
 // Part of the scope and lifetime tracker (`@I60`).
@@ -99,7 +99,7 @@ pub fn plain_read(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
-// port: same_read.rs fn pure — can evaluating `v` change what a plain read answers?  Every call
+// Can evaluating `v` change what a plain read answers?  Every call
 // must be a pure operator; any other node that is not a value is refused.
 pub fn pure(b: ir::Bundle, v: ir::Node) -> boolean {
   match v {
@@ -134,7 +134,7 @@ pub fn pure(b: ir::Bundle, v: ir::Node) -> boolean {
 
 // ---- the statement clause ------------------------------------------------------------------
 
-// port: same_read.rs fn collect — the discharge blocks of `v` a binding before the statement may
+// The discharge blocks of `v` a binding before the statement may
 // replace: not inside an `if` arm or another statement block.
 fn collect(v: ir::Node, out: vector<ir::Node>) {
   match scope_fn::unspan(v) {
@@ -148,7 +148,7 @@ fn collect(v: ir::Node, out: vector<ir::Node>) {
   }
 }
 
-// port: same_read.rs fn same_read — two plain reads, their source positions ignored.
+// Two plain reads, their source positions ignored.
 fn same_read(a: ir::Node, c: ir::Node) -> boolean {
   ua = scope_fn::unspan(a);
   uc = scope_fn::unspan(c);
@@ -187,7 +187,7 @@ struct Bound {
   n: integer,
 }
 
-// port: same_read.rs fn bind_statement — the repeated reads of one statement's expression bound.
+// The repeated reads of one statement's expression bound.
 fn bind_statement(b: ir::Bundle, f: ir::Function, scope: integer, stmt: ir::Node) -> Bound {
   none = Bound { stmt: stmt, before: [], n: 0 };
   match stmt {
@@ -268,7 +268,7 @@ fn bind_expr(b: ir::Bundle, f: ir::Function, scope: integer, expr: ir::Node) -> 
   Bound { stmt: e, before: before, n: bound }
 }
 
-// port: same_read.rs fn replace.
+// `v` with block `blk` replaced by a read of local `t`.
 fn replace(v: ir::Node, blk: ir::Node, t: integer) -> ir::Node {
   if same(v, blk) {
     return ir::NdVar { n: t };
@@ -282,7 +282,7 @@ fn replace(v: ir::Node, blk: ir::Node, t: integer) -> ir::Node {
 
 // ---- the guard clause ----------------------------------------------------------------------
 
-// port: same_read.rs fn leaves — a `return`, `break` or `continue`, or a block whose last
+// A `return`, `break` or `continue`, or a block whose last
 // statement is one.
 fn leaves(v: ir::Node) -> boolean {
   match scope_fn::unspan(v) {
@@ -302,7 +302,7 @@ fn leaves(v: ir::Node) -> boolean {
   }
 }
 
-// port: same_read.rs fn empty_arm — absent, or an empty block.
+// Absent, or an empty block.
 fn empty_arm(v: ir::Node) -> boolean {
   match scope_fn::unspan(v) {
     NdNull => true,
@@ -336,7 +336,7 @@ fn is_step(args: vector<ir::Node>) -> boolean {
   var && lit
 }
 
-// port: same_read.rs fn computed — the pure computations of `v` evaluated on every evaluation of
+// The pure computations of `v` evaluated on every evaluation of
 // `v`, outermost first.
 fn computed(b: ir::Bundle, v: ir::Node, out: vector<ir::Node>) {
   match scope_fn::unspan(v) {
@@ -358,7 +358,7 @@ fn computed(b: ir::Bundle, v: ir::Node, out: vector<ir::Node>) {
   }
 }
 
-// port: same_read.rs fn evaluates — does `v` evaluate `e` on every evaluation?
+// Does `v` evaluate `e` on every evaluation?
 fn evaluates(v: ir::Node, e: ir::Node) -> boolean {
   if same_read(v, e) {
     return true;
@@ -378,7 +378,7 @@ fn evaluates(v: ir::Node, e: ir::Node) -> boolean {
 
 struct Count { n: integer }
 
-// port: same_read.rs fn replace_expr.
+// `v` with each plain read the same as `e` replaced by local `t`, counted in `c`.
 fn replace_expr(v: ir::Node, e: ir::Node, t: integer, c: Count) -> ir::Node {
   if same_read(v, e) {
     c.n += 1;
@@ -420,7 +420,7 @@ struct Rewritten {
   n: integer,
 }
 
-// port: same_read.rs fn bind_guards — THE GUARD CLAUSE over one block's statements.
+// THE GUARD CLAUSE over one block's statements.
 fn bind_guards(b: ir::Bundle, f: ir::Function, scope: integer, ops: vector<ir::Node>) -> Rewritten {
   out: vector<ir::Node> = [];
   bound = 0;
@@ -515,7 +515,7 @@ fn replace_in_set(s: ir::Node, e: ir::Node, t: integer, c: Count) -> ir::Node {
 
 // ---- the get-or-insert clause --------------------------------------------------------------
 
-// port: same_read.rs fn absent_test — `if !L { … }` with no `else` and a block for its arm, `L` a
+// `if !L { … }` with no `else` and a block for its arm, `L` a
 // plain keyed read: answers `L` (`NdNull` none).
 fn absent_read(b: ir::Bundle, v: ir::Node) -> ir::Node {
   match scope_fn::unspan(v) {
@@ -587,7 +587,7 @@ fn with_guard(g: ir::Node, read: ir::Node, bv: integer, arm: ir::Node) -> ir::No
   }
 }
 
-// port: same_read.rs fn bind_get_or_insert — THE GET-OR-INSERT CLAUSE over one block's
+// THE GET-OR-INSERT CLAUSE over one block's
 // statements.
 fn bind_get_or_insert(b: ir::Bundle, ops: vector<ir::Node>) -> Rewritten {
   out: vector<ir::Node> = [];
@@ -639,7 +639,7 @@ fn text_count(b: ir::Bundle, op: integer) -> boolean {
   n == "t_4text_len" || n == "t_4text_size"
 }
 
-// port: same_read.rs fn seq_pure — `pure`, with a text's count admitted.
+// `pure`, with a text's count admitted.
 fn seq_pure(b: ir::Bundle, v: ir::Node) -> boolean {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => {
@@ -670,7 +670,7 @@ fn reads_store(b: ir::Bundle, n: ir::Node) -> boolean {
   false
 }
 
-// port: same_read.rs fn seq_computed — the pure computations of `v` that read a store.
+// The pure computations of `v` that read a store.
 fn seq_computed(b: ir::Bundle, v: ir::Node, out: vector<ir::Node>) {
   match scope_fn::unspan(v) {
     NdCall { args } => {
@@ -701,7 +701,8 @@ struct Step {
   vals: vector<ir::Node>,
 }
 
-// port: same_read.rs fn step.
+// What statement `s` does in a sequence: a line mark, a pure assignment, a finished record, or
+// none of these.
 fn step(b: ir::Bundle, s: ir::Node) -> Step {
   none = Step { kind: STEP_NONE, v: -1, vals: [] };
   match scope_fn::unspan(s) {
@@ -746,7 +747,7 @@ fn step(b: ir::Bundle, s: ir::Node) -> Step {
   }
 }
 
-// port: same_read.rs fn record_of — the record type a local names, -1 none.
+// The record type a local names, -1 none.
 fn record_of(t: ir::TypeT) -> integer {
   match cgen_types::base(t) {
     TyReference { n } => n,
@@ -754,7 +755,7 @@ fn record_of(t: ir::TypeT) -> integer {
   }
 }
 
-// port: same_read.rs fn plain_value — a scalar or a text.
+// A scalar or a text.
 fn plain_value(t: ir::TypeT) -> boolean {
   match cgen_types::base(t) {
     TyInteger { spec: _ } => true,
@@ -767,7 +768,8 @@ fn plain_value(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: same_read.rs fn untouched.
+// Can no write into a fresh record of a `minted` type change what a read through local `l`
+// answers?  `l` holds a plain value, or a record of another type whose fields are all plain.
 fn untouched(b: ir::Bundle, f: ir::Function, l: integer, minted: vector<integer>) -> boolean {
   t = f.variables[l]!.type_def[0] ?? ir::TyVoid;
   if plain_value(t) {
@@ -823,7 +825,7 @@ fn has(list: vector<integer>, x: integer) -> boolean {
   false
 }
 
-// port: same_read.rs fn bind_sequences — THE SEQUENCE CLAUSE over one block's statements.
+// THE SEQUENCE CLAUSE over one block's statements.
 #long "inherited"
 fn bind_sequences(b: ir::Bundle, f: ir::Function, scope: integer, ops_in: vector<ir::Node>) -> Rewritten {
   ops = [for o in ops_in { o }];
@@ -944,7 +946,7 @@ fn bind_sequences(b: ir::Bundle, f: ir::Function, scope: integer, ops_in: vector
   Rewritten { ops: out, n: len(bind_at) }
 }
 
-// port: same_read.rs fn run_users — the statements of `ops[from..]` that evaluate `cand` again
+// The statements of `ops[from..]` that evaluate `cand` again
 // before anything can change it, as indexes from `from`.
 fn run_users(b: ir::Bundle, ops: vector<ir::Node>, from: integer, cand: ir::Node, reads: vector<integer>, live_in: vector<integer>) -> vector<integer> {
   live = live_in;
@@ -981,7 +983,7 @@ fn run_users(b: ir::Bundle, ops: vector<ir::Node>, from: integer, cand: ir::Node
   users
 }
 
-// port: same_read.rs fn replace_in_step — `e` replaced by local `t` in the values of statement
+// `e` replaced by local `t` in the values of statement
 // `s`.
 fn replace_in_step(s: ir::Node, e: ir::Node, t: integer, c: Count) -> ir::Node {
   match s {
@@ -1011,7 +1013,7 @@ struct Proved {
   k: integer,
 }
 
-// port: same_read.rs fn elem_read — `OpGetVector(subject, size, index)` as its `(base, k)`.
+// `OpGetVector(subject, size, index)` as its `(base, k)`.
 fn elem_read(b: ir::Bundle, v: ir::Node, subject: integer) -> Proved? {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => {
@@ -1024,7 +1026,7 @@ fn elem_read(b: ir::Bundle, v: ir::Node, subject: integer) -> Proved? {
   }
 }
 
-// port: same_read.rs fn index_of — `k` or `base + k` with `k >= 0`.
+// `k` or `base + k` with `k >= 0`.
 fn index_of(b: ir::Bundle, idx: ir::Node) -> Proved? {
   match scope_fn::unspan(idx) {
     NdInt { n } => if n >= 0 { Proved { base: -1, k: n } } else { null },
@@ -1040,7 +1042,7 @@ fn index_of(b: ir::Bundle, idx: ir::Node) -> Proved? {
   }
 }
 
-// port: same_read.rs fn is_len — is `v` `len(subject)`?
+// Is `v` `len(subject)`?
 fn is_len(b: ir::Bundle, v: ir::Node, subject: integer) -> boolean {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => ir_pass_tree::def_name(b, def_nr) == "OpLengthVector" && len(args) == 1 && (scope_fn::unspan(args[0]!) is NdVar) && (ir_pass_tree::var_of(args[0]!) ?? -1) == subject,
@@ -1048,7 +1050,7 @@ fn is_len(b: ir::Bundle, v: ir::Node, subject: integer) -> boolean {
   }
 }
 
-// port: same_read.rs fn proves — the lengths a TRUE `c` proves.
+// The lengths a TRUE `c` proves.
 fn proves(b: ir::Bundle, c: ir::Node, subject: integer, out: vector<Proved>) {
   match scope_fn::unspan(c) {
     NdIf { cond, t, f } => {
@@ -1083,7 +1085,7 @@ fn proves(b: ir::Bundle, c: ir::Node, subject: integer, out: vector<Proved>) {
   }
 }
 
-// port: same_read.rs fn one_elem — the one element `v` reads, when every element read inside it
+// The one element `v` reads, when every element read inside it
 // is the same one.
 fn one_elem(b: ir::Bundle, v: ir::Node, subject: integer) -> Proved? {
   seen: vector<Proved> = [];
@@ -1123,7 +1125,7 @@ struct Groups {
   temps: vector<integer>,
 }
 
-// port: same_read.rs fn visit — the outermost integer computations of a single element in
+// The outermost integer computations of a single element in
 // `node`, each with whether the tests enclosing it prove the element in range.  With `replace`,
 // a computation a group holds is replaced by that group's local; without, it is counted.
 fn visit(b: ir::Bundle, node: ir::Node, subject: integer, facts: vector<Proved>, g: Groups, replace: boolean) -> ir::Node {
@@ -1180,7 +1182,7 @@ fn visit(b: ir::Bundle, node: ir::Node, subject: integer, facts: vector<Proved>,
   }
 }
 
-// port: same_read.rs fn arm_tests — the condition of each `if` down a chain's else-spine.
+// The condition of each `if` down a chain's else-spine.
 fn arm_tests(chain: ir::Node, out: vector<ir::Node>) {
   match chain {
     NdSpan { inner } => arm_tests(inner, out),
@@ -1209,7 +1211,7 @@ fn count_len(b: ir::Bundle, n: ir::Node, subject: integer) -> integer {
   c
 }
 
-// port: same_read.rs fn replace_len.
+// `v` with each `len(subject)` replaced by local `l`.
 fn replace_len(b: ir::Bundle, v: ir::Node, subject: integer, l: integer) -> ir::Node {
   if is_len(b, v, subject) {
     return ir::NdVar { n: l };
@@ -1221,7 +1223,7 @@ fn replace_len(b: ir::Bundle, v: ir::Node, subject: integer, l: integer) -> ir::
   ir_pass_tree::with_children(v, [for k in kids { replace_len(b, k, subject, l) }])
 }
 
-// port: same_read.rs fn bind_match_reads — THE MATCH CLAUSE; answers the block's new statements
+// THE MATCH CLAUSE; answers the block's new statements
 // and how many it bound.
 fn bind_match_reads(b: ir::Bundle, f: ir::Function, block: ir::Block) -> Rewritten {
   ops = block.operators;
@@ -1322,7 +1324,7 @@ fn bind_match_reads(b: ir::Bundle, f: ir::Function, block: ir::Block) -> Rewritt
 
 // ---- the pass ------------------------------------------------------------------------------
 
-// port: same_read.rs fn rewrite_in — the repeated reads of every statement of every block in `v`
+// The repeated reads of every statement of every block in `v`
 // bound (children first); `c` counts them.
 fn rewrite_in(b: ir::Bundle, f: ir::Function, v: ir::Node, c: Count) -> ir::Node {
   kids = scope_fn::children(v);
@@ -1377,7 +1379,7 @@ fn precheck(b: ir::Bundle, n: ir::Node, p: Pre) {
   }
 }
 
-// port: same_read.rs fn rewrite_program — the repeated reads of every statement in the program
+// The repeated reads of every statement in the program
 // bound; answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_SAME_READ") ?? "0") != "0" {

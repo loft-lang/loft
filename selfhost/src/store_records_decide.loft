@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/decide.rs` transcribed: branch condition narrowing (`decide`,
+// @PLN237 — the store records' branch condition narrowing (`decide`,
 // `null_test`, `live_test`, `decide_distinct`, `slot_present_test`, `copied_from`, `equate`).
 // Part of the scope and dependency/lifetime tracker (`@I60`).
 

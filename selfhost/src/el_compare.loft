@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Comparison and equality over compound values (`@FR-E-Eq`), the port of
-// `src/parser/compare.rs`: what `call_op_as` asks before its builtin candidates.  Tuples compare
+// Comparison and equality over compound values (`@FR-E-Eq`):
+// what `call_op_as` asks before its builtin candidates.  Tuples compare
 // element by element.  A construct not carried yet is refused by name (`el::refuse`).
 
 use ir;

@@ -1,6 +1,5 @@
 // The `for … par(b = f(e, …), threads)` loop (`Parser::parse_parallel_for_loop` and
-// `build_parallel_for_ir`, src/parser/collections.rs; the worker by `parse_parallel_worker_fn`,
-// src/parser/builtins.rs).
+// `build_parallel_for_ir`; the worker by `parse_parallel_worker_fn`).
 // @I58 — Parser (two-pass recursive descent to IR): the `par` loop and its worker.
 use ir;
 use syntax::*;
@@ -284,7 +283,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_vars::set_defined(vars, idx);
   len_var = el_vars::create_unique(vars, "par_len", int_t);
   el_vars::set_defined(vars, len_var);
-  // port: collections.rs par_result_borrows (`@FR-O-Borrow-Final`)
+  // The result's deps, each worker parameter read as the root it views here (`@FR-O-Borrow-Final`).
   b_tp = par_result_borrows(vars, if el_types::base(ret) is TyText { el_types::with_deps(ret, []) } else { ret }, lv, extras);
   bv = el_vars::add_variable(vars, "_{result}_par{w.loop_nr}", b_tp, el_vars::Made);
   if el_types::without_deps(el_vars::tp(vars, bv)) == el_types::without_deps(b_tp) {
@@ -364,7 +363,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
       }
     }
   }
-  // port: collections.rs lower_whole_binds (loft#2670, `@FR-B-Copy`)
+  // A whole record bind of the element becomes its own copy (loft#2670, `@FR-B-Copy`).
   views: vector<integer> = [];
   code = lower_whole_binds(e, vars, code, lv, acc, views);
   code = el_ir::replace_var(code, lv, acc);
@@ -385,7 +384,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_ex_base::Ex { code: el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"), tp: ir::TyVoid }
 }
 
-// `elem_borrow_bindings` (src/parser/collections.rs): every local a `Set` in the body binds to
+// `elem_borrow_bindings`: every local a `Set` in the body binds to
 // the element variable itself, once each, in the order the walk meets them.
 fn elem_borrow_bindings(n: ir::Node, elem_var: integer, out: &vector<integer>) {
   match n {
@@ -834,7 +833,8 @@ fn worker_label(e: el::El, worker: integer, is_method: boolean) -> text {
   }
 }
 
-// port: builtins.rs synth_narrow_int_par_wrapper
+// Makes the `__par_narrow_w_…` wrapper a `par` loop over narrow-stored integer elements calls,
+// so each element is decoded the way a sequential `for` reads it.
 fn synth_narrow_int_par_wrapper(e: el::El, par: integer, worker: integer, is_method: boolean, elem: ir::TypeT, worker_d_nr: integer, ret: ir::TypeT) -> integer {
   pos = el::pos_at(e, par_comma_tok(e, par));
   label = worker_label(e, worker, is_method);
@@ -878,7 +878,8 @@ fn synth_narrow_int_par_wrapper(e: el::El, par: integer, worker: integer, is_met
   w_d_nr
 }
 
-// port: collections.rs parse_destructure_par_worker
+// Makes the `__par_destructure_w_…` wrapper a destructuring `par` loop calls with the tuple
+// element: each destructured argument of `work(…)` becomes a read of its tuple member.
 fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, worker: integer, work_d_nr: integer, tuple_tp: ir::TypeT, members: vector<ir::TypeT>, destr_vars: vector<integer>, user_vals: vector<ir::Node>, user_tps: vector<ir::TypeT>, ret: ir::TypeT, extras: &vector<ir::Node>, extra_tps: &vector<ir::TypeT>) -> integer {
   pos = el::pos_at(e, par_comma_tok(e, par));
   work_id = worker_label(e, worker, false);
@@ -1060,7 +1061,8 @@ fn replace_deferred_par_sites(n: ir::Node, marker: integer, ids: vector<integer>
   }
 }
 
-// port: generics.rs expand_deferred_par (loft#1040)
+// In instance `d_nr` of a generic, each `par` loop the template deferred (loft#1040) is built
+// now that its types are bound: the worker instantiated and the deferred site replaced.
 #long "inherited"
 pub fn expand_deferred_par(e: el::El, d_nr: integer, h: integer, bound: ir::TypeT) {
   marker = el::made_nr(e, "n___par_template");

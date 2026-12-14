@@ -194,7 +194,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   kt = ir::NdInt { n: el::def(e, td).known_type };
   b = ir::NdVar { n: rb };
   copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [src, b, kt]), b], owned, "materialized_view_return");
-  // port: control.rs unless_source_is_buffer (loft#2673)
+  // A source that may be the buffer itself is copied only when it is another store (loft#2673).
   if may_alias && (el_ir::unspan(n) is NdVar) && len(binds) == 0 {
     copy = el_ir::v_if(el::cl(e, "OpDistinctStore", [x, b]), copy, b);
   }

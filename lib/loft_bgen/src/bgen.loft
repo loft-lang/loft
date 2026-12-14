@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 — the bytecode writer in loft (1b-frame.md F-2), the bytecode code generator (@I65): a port of the Rust interpreter's
-// writer (`src/state/codegen.rs`, `State::def_code`), from the stored IR (`ir.loft`'s
-// `Bundle`) to the bytes the bytecode runner executes.  The gate is the bytes themselves:
+// @PLN91 — the bytecode writer in loft (1b-frame.md F-2), the bytecode code generator (@I65):
+// it turns the stored IR (`ir.loft`'s `Bundle`) into the bytes the bytecode runner executes,
+// the bytes the Rust writer's `State::def_code` writes.  The gate is the bytes themselves:
 // each function must be written byte for byte as Rust writes it
 // (`selfhost/bench/bgen_check.loft`).  What is not ported yet is answered as null — a function
 // this writer does not write — never as bytes that differ.
@@ -30,8 +30,8 @@ pub struct Out {
   pub code: vector<u8>,
 }
 
-// Whole-image state for `OpConstStoreText` (`src/state/codegen.rs::gen_text`,
-// `src/ir_store.rs::run_image_consts`): `mode` 0 refuses per-function (`bgen_check`),
+// Whole-image state for `OpConstStoreText` (`State::gen_text`,
+// `ir_store::run_image_consts`): `mode` 0 refuses per-function (`bgen_check`),
 // 1 counts record numbers on pass 1, 2 writes the constant-store bytes on pass 2.
 pub struct ConstTexts {
   pub mode: integer,
@@ -101,7 +101,7 @@ fn arguments_size(def: ir::Definition) -> integer {
   total
 }
 
-// One function while it is written (`Stack` and the writer's own state in `codegen.rs`).
+// One function while it is written (`Stack` and the Rust writer's own state).
 // `position` is the evaluation position: the bytes of frame and pending values under the next
 // push.  `slots` holds each variable's frame position (65535: none).  `why` names what stopped
 // the writer, "" while the function is still being written whole.
@@ -229,7 +229,7 @@ fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
   }
 }
 
-// `codegen.rs:5749-5764`: `OpVarVector` over a keyed collection notes `Stores::vector(u16::MAX)`
+// `OpVarVector` over a keyed collection notes `Stores::vector(u16::MAX)`
 // (`"vector"`), minting that `PtVector` row in `b.types` if no earlier vector created it.
 fn var_debug_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
   bt = base(tp);
@@ -255,7 +255,7 @@ fn var_debug_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
   known_type_of(b, tp)
 }
 
-// `data.def(data.type_def_nr(tp)).known_type` (`src/data.rs:15922`).
+// `data.def(data.type_def_nr(tp)).known_type`.
 fn type_def_known(b: ir::Bundle, tp: ir::TypeT) -> integer {
   match tp {
     TyRewritten { inner } => type_def_known(b, inner),
@@ -1000,7 +1000,7 @@ fn add_const(g: Gen, tp: ir::TypeT, p: ir::Node, before: integer) {
 
 // `State::code_add_str`: a text's byte count and its bytes.
 // A text's bytes, length first, as the Rust writer puts them.  The text null IS a text of one
-// NUL byte (`STRING_NULL`, src/store.rs: nullity is read from the content), so a constant
+// NUL byte (`STRING_NULL`: nullity is read from the content), so a constant
 // `"\0"` reaches here as the null text, whose `size()` is 0: its bytes are that one NUL.
 fn put_str(o: Out, s: text) {
   if s == null {
@@ -1686,7 +1686,7 @@ fn format_only_walk(n: ir::Node, v: integer) -> boolean {
   true
 }
 
-// `State::mark_text_views` (`src/state/codegen.rs:1958`, `@FR-R-TextBorrow`, `@FR-R-SliceBorrow`).
+// `State::mark_text_views` (`@FR-R-TextBorrow`, `@FR-R-SliceBorrow`).
 fn mark_text_views(b: ir::Bundle, d: integer) -> vector<boolean> {
   def = b.data.definitions[d]!;
   vars = def.variables.variables;
@@ -2889,7 +2889,7 @@ fn vec_wrapper_field_pos(b: ir::Bundle, tp: integer) -> integer {
   }
 }
 
-// `clear_before_mint` (`src/state/codegen.rs:5913`): `OpClearVector(x)` followed immediately
+// `clear_before_mint`: `OpClearVector(x)` followed immediately
 // (past line markers) by `OpDatabase(x, wrapper_tp)`.
 fn block_clear_before_mint(g: Gen, ops: vector<ir::Node>, k: integer) -> boolean {
   no_drop = env_variable("LOFT_NO_PROLOGUE_CLEAR_DROP") ?? "";
@@ -2922,7 +2922,7 @@ fn block_clear_before_mint(g: Gen, ops: vector<ir::Node>, k: integer) -> boolean
   false
 }
 
-// `@FR-H-KeepRoom` (`src/state/codegen.rs:5934`): elide `OpSetInt4(w, off, 0)` right after
+// `@FR-H-KeepRoom`: elide `OpSetInt4(w, off, 0)` right after
 // `OpDatabase(w, wrapper_tp)` (with only line markers and `v = OpGetField(w, ...)` between).
 fn keep_room_step(g: Gen, n: ir::Node, room_vars: &vector<integer>, room_tps: &vector<integer>) -> boolean {
   match n {
@@ -3275,7 +3275,7 @@ fn put_fn_ref(g: Gen, v: integer) {
 
 // `State::generate_call_ref`: a call through a function value, skipped — its arguments
 // dropped and the null of its result pushed — where the value is absent.
-// src/data.rs fn store_text_mask — the positions among `params` where a `&text` parameter is
+// The positions among `params` where a `&text` parameter is
 // handed the STORE kind of a text link (`is_store_text_arg`: a call answering a reference that
 // is not `OpCreateStack` — a place in a record), as a bit mask; 0 when every one is the stack kind.
 fn store_text_mask(g: Gen, params: vector<ir::TypeT>, args: vector<ir::Node>) -> integer {
@@ -3297,7 +3297,8 @@ fn store_text_mask(g: Gen, params: vector<ir::TypeT>, args: vector<ir::Node>) ->
   mask
 }
 
-// src/data.rs fn is_store_text_arg.
+// Is `arg` the STORE kind of a text link: a call answering a reference that is not
+// `OpCreateStack`?
 fn is_store_text_arg(g: Gen, arg: ir::Node) -> boolean {
   match unspan(arg) {
     NdCall { def_nr, args: _ } => {

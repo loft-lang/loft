@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/tail_frame.rs` transcribed: `@FR-R-TailSelf`'s PREDICATE — which self-calls sit
+// @PLN91 — `@FR-R-TailSelf`'s PREDICATE — which self-calls sit
 // in tail position (`tail_calls`), and whether the frame can be reused by a jump
 // (`admit_frame_clause`) — read here on the lowered shape the rewrite (`ir_tail_self`) sees.
 // The refusal's text and position are the parser's; this side keeps the clause.

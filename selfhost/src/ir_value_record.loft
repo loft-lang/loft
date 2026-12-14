@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/value_record.rs` transcribed (`@FR-R-ValueRecord`, `@FR-R-ValueLocal`), the
+// @PLN91 — `@FR-R-ValueRecord`, `@FR-R-ValueLocal`: the
 // bytecode compiler's value-record pass at its top (@I64), decided in the IR phase for both
 // backends (@PLN180 slices 1 and 3): a
 // small record of scalars that only travels between loft functions is carried as a TUPLE — a
@@ -47,7 +47,7 @@ fn def_named(b: ir::Bundle, name: text) -> boolean {
   false
 }
 
-// port: value_record.rs fn add_copy — a copy of function `d` named `<d>_<suffix>`: no `pub`
+// A copy of function `d` named `<d>_<suffix>`: no `pub`
 // API, no native symbol.
 fn add_copy(b: ir::Bundle, d: integer, suffix: text, why: text) -> integer {
   base = b.data.definitions[d]!.name;
@@ -68,7 +68,7 @@ fn add_copy(b: ir::Bundle, d: integer, suffix: text, why: text) -> integer {
   t
 }
 
-// port: value_record.rs fn redirect_calls
+// Every `Call(d, …)` below `n` with a target in `to` calls that target instead.
 fn redirect_calls(n: ir::Node, to: vector<integer>) -> ir::Node {
   kids = scope_fn::children(n);
   m = n;
@@ -100,7 +100,7 @@ fn calls_any(n: ir::Node, to: vector<integer>) -> boolean {
   false
 }
 
-// port: value_record.rs fn split_public — every `pub` function the analysis admits is split:
+// Every `pub` function the analysis admits is split:
 // the API keeps its record, every loft call reaches an internal copy `<f>_in`.
 fn split_public(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> boolean {
   public: vector<integer> = [];
@@ -160,7 +160,7 @@ pub fn answers_a_parameter(d: ir::Definition) -> boolean {
   false
 }
 
-// port: value_record.rs fn value_param_answer
+// Does `d` answer a value struct whose deps name one of its parameters?
 fn value_param_answer(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
   record = returned_record(def);
@@ -287,7 +287,7 @@ fn param_read_only(b: ir::Bundle, body: ir::Node, a: integer, lent: vector<integ
   s.ok
 }
 
-// port: value_record.rs fn lendable_params — the plain record PARAMETERS a carrier can be LENT
+// The plain record PARAMETERS a carrier can be LENT
 // to as a record: no `&`, no tuple, only read by the callee, its result not depending on them.
 // `[d, i, rec, …]`.
 fn lendable_params(b: ir::Bundle) -> vector<integer> {
@@ -355,7 +355,7 @@ struct Planned {
   plan: ir_vr_plan::Plan,
 }
 
-// port: value_record.rs fn rewrite_program — every admitted function, parameter and call site
+// Every admitted function, parameter and call site
 // rewritten; answers the functions it refuses by name.
 #long "inherited"
 pub fn rewrite_program(b: ir::Bundle) -> vector<text> {

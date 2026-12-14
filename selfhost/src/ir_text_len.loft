@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/text_len.rs` transcribed (`@FR-R-TextLen`): a loop counts a text's length once,
+// @PLN91 — `@FR-R-TextLen`: a loop counts a text's length once,
 // until the text is written.
 //
 //   while i < len(t) { … }     →   m = -1;
@@ -320,7 +320,7 @@ fn is_text(f: ir::Function, v: integer) -> boolean {
   cgen_types::base(scope_fn::tp(f, v)) is TyText
 }
 
-// port: text_len.rs fn rewrite_program — the text counts of every loop of every function
+// The text counts of every loop of every function
 // memoised.
 pub fn rewrite_program(b: ir::Bundle) {
   if (env_variable("LOFT_NO_TEXT_LEN") ?? "") != "" {

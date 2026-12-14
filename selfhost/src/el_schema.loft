@@ -4,9 +4,9 @@
 // @I59 — the type resolver: forward references resolved, and each definition's store type
 // registered and laid out.
 //
-// The store schema a file's definitions register (src/typedef.rs `fill_all` / `fill_database`,
-// src/database/types.rs `Stores::structure` / `field` / `finish_type`, src/calc.rs
-// `calculate_positions`), over the image's `types`.  A type's number is its position in that
+// The store schema a file's definitions register (`fill_all` / `fill_database`,
+// `Stores::structure` / `field` / `finish_type`, `calculate_positions`), over the image's
+// `types`.  A type's number is its position in that
 // table, so registering in the Rust order is what makes the numbers agree.  What a struct field
 // needs beyond a scalar, a text or an already laid-out record is refused by name.
 // @I70 — the database subsystem's schema: the store types, their fields and their layout.
@@ -509,7 +509,7 @@ fn register_enum(e: el::El, d: integer) {
   e.b.data.definitions[d].known_type = num;
 }
 
-// `@FR-H-Removed`, `@C145` (`src/data.rs:8981` `note_stored_ref_targets`): record structs named by
+// `@FR-H-Removed`, `@C145`: record structs named by
 // any non-closure stored `reference<T>` field.
 pub fn note_stored_ref_targets(e: el::El) {
   targets: vector<integer> = [];

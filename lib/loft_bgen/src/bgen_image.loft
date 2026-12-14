@@ -492,7 +492,7 @@ pub fn install(b: ir::Bundle, img: ir::RunImage, natives: vector<text>, st: Stre
   img.lines = st.lines;
 }
 
-// ── generators (`src/gen_facts.rs`, `ir_store::run_image_gens`) ──
+// ── generators (`ir_store::run_image_gens`) ──
 
 // `data::holds_dbref`: a reference, or a tuple holding one anywhere.
 fn holds_dbref(t: ir::TypeT) -> boolean {
@@ -787,7 +787,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
   out
 }
 
-// ── `par` workers (`src/par_facts.rs`, `ir_store::run_image_workers`) ──
+// ── `par` workers (`ir_store::run_image_workers`) ──
 
 fn par_worker_arg_at(name: text) -> integer {
   if name == "n_parallel_queue"

@@ -4,8 +4,7 @@
 // @I70 — the database subsystem's binary form of a value in a file.
 //
 // @PLN91 S6 — a value's binary form in a file: `OpWriteFile` and `OpReadFile` (`State::write_file`,
-// `State::read_file`, src/state/io.rs) with `Stores::read_data` / `write_data`
-// (src/database/io.rs) ported over the bundle's types.  The walk is loft's; every byte is the C
+// `State::read_file`) with `Stores::read_data` / `write_data` over the bundle's types.  The walk is loft's; every byte is the C
 // runtime's — the shim gathers the pieces (`crt::ser_*`) and writes them with `loft_write_file`,
 // or reads them with `loft_read_file` and decodes each piece into its place (`crt::de_*`).  The C
 // backend emits a writer and a reader per type instead (`loft_ser<tp>`, `loft_de<tp>`).

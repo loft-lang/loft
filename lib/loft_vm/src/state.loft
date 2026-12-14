@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 — the bytecode executor's (@I66) loft runner state, the counterpart of `src/state/mod.rs::State` that the
+// @PLN91 — the bytecode executor's (@I66) loft runner state, the counterpart of the Rust `State` that the
 // generated operator table (`fill.loft`, from the `#loft` templates) runs on: the bytecode, the
 // single stack, and their positions.  The accessors are named and stepped as the Rust ones the
 // `#rust` templates call (`s.code::<u16>()` is `s.code_u16()` here, `s.get_stack::<i64>()` is
@@ -891,7 +891,7 @@ pub fn reserve_frame(self: State, size: integer) {
   self.stack_pos += step;
 }
 
-// ── Texts (`src/state/text.rs`): a local text is a C-runtime text in its frame slot, an
+// ── Texts: a local text is a C-runtime text in its frame slot, an
 // argument and a value on the stack a 16-byte view (`Str`). ───────────────────────────────
 
 // `State::string_from_code`: a constant text — its length byte, then its bytes — read from the

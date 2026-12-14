@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I58 — a name's OVERLOAD SET (src/parser/dispatch.rs, `Data::admit_overload_set` in src/data.rs; the
+// @I58 — a name's OVERLOAD SET (`Data::admit_overload_set`; the
 // rules in doc/claude/formal/dispatch.md).  A second definition of a name with another parameter
 // spelling joins the first in a set (`@FR-Disp-Key`): each member is keyed by its full spelling,
 // `f_<LEN><spelling>_<name>`, and the name's `Dynamic` definition carries every member as a
@@ -166,7 +166,6 @@ fn declared(e: el::El, d: integer) -> text {
 // `Data::full_spelling`: every declared parameter's identity joined with `#` — the spelling a
 // member of a set is keyed and labelled by.  "" when a parameter has no identity here.
 pub fn full_spelling(e: el::El, types: vector<ir::TypeT>) -> text {
-  // port: data.rs full_spelling
   // A template's type variables are written as their position among the variables in order of
   // first appearance, with the bound set (`$0`, `$0:Ordered`), so `f<T>(v: T)` and `f<U>(v: U)`
   // are one key and `f<T: A>` and `f<T: B>` two.
@@ -462,7 +461,7 @@ fn carry(e: el::El, set: integer, label: text, d: integer) {
   e.b.data.definitions[set].attributes += [m];
 }
 
-// ── variant dispatch (src/parser/definitions.rs `enum_fn`, @F20) ──
+// ── variant dispatch (`enum_fn`, @F20) ──
 
 // After the first pass over a file: definitions of one name on an enum and on its variants are
 // made one overload set (`join_enum_lattice_sets`); a variant method whose enum answers the name
@@ -640,7 +639,6 @@ fn sorted_groups(groups: vector<LatticeGroup>) -> vector<LatticeGroup> {
   out
 }
 
-// port: data.rs admit_overload_set
 // Member `incumbent` carried in the set `name` (made here when there is none), labelled by its
 // receiver spelling when it is that receiver's own method, else by its full spelling.  A free
 // incumbent moves to its full key, which this port reaches only through `definition_key`:
@@ -668,7 +666,7 @@ fn admit_overload_set(e: el::El, name: text, incumbent: integer, pos: ir::Positi
   carry(e, set, label, incumbent);
 }
 
-// port: data.rs type_spelling — the key name of a type, `?` for a nullable one; "" for none.
+// The key name of a type, `?` for a nullable one; "" for none.
 fn type_spelling(e: el::El, t: ir::TypeT) -> text {
   ut = el_types::unlink(t);
   tn = el_ex_base::type_def_nr(e, el_types::peel_link(t));
@@ -679,7 +677,7 @@ fn type_spelling(e: el::El, t: ir::TypeT) -> text {
   if ut is TyOptional { "{base}?" } else { base }
 }
 
-// port: data.rs receiver_def_nr — the definition a first parameter of reference type names.
+// The definition a first parameter of reference type names.
 fn receiver_def_nr(e: el::El, d: integer) -> integer {
   if len(el::def(e, d).attributes) == 0 {
     return -1;
@@ -690,7 +688,7 @@ fn receiver_def_nr(e: el::El, d: integer) -> integer {
   }
 }
 
-// port: data.rs find_fn(u16::MAX, name, Enum(en)) != u32::MAX — the enum's own method under either
+// Does `find_fn` find `name` on enum `en`: the enum's own method under either
 // receiver spelling, else the free function of the name.
 fn enum_answers(e: el::El, name: text, en: integer) -> boolean {
   base = el::def(e, en).name;
@@ -720,7 +718,7 @@ fn holds(members: vector<ir::NameNr>, en: integer, name: text) -> boolean {
   false
 }
 
-// port: data.rs overload_routines — the members a set named `name` carries.
+// The members a set named `name` carries.
 fn overload_routines(e: el::El, name: text) -> vector<integer> {
   set = el::def_nr(e, name);
   if set < 0 || el::def(e, set).def_type != el::DT_DYNAMIC {
@@ -737,7 +735,9 @@ fn overload_routines(e: el::El, name: text) -> vector<integer> {
   out
 }
 
-// port: data.rs overload_set_owns_dispatch
+// Does the overload set `name` on enum `en` dispatch by its own members, so no dispatcher is
+// made beside it: a member is a free function (`f_…`) or takes the enum as its first parameter,
+// or the set dispatches past its receiver.
 fn overload_set_owns_dispatch(e: el::El, name: text, en: integer) -> boolean {
   for r in overload_routines(e, name) {
     if el::def(e, r).name.starts_with("f_") {
@@ -751,7 +751,7 @@ fn overload_set_owns_dispatch(e: el::El, name: text, en: integer) -> boolean {
   dispatches_past_receiver(e, name, en)
 }
 
-// port: data.rs dispatches_past_receiver — two members on one variant of `en` that differ after
+// Two members on one variant of `en` that differ after
 // the receiver.
 fn dispatches_past_receiver(e: el::El, name: text, en: integer) -> boolean {
   seen_v: vector<integer> = [];
@@ -813,7 +813,7 @@ pub fn file_has_pending_fn(e: el::El, name: text) -> boolean {
   declared > reached
 }
 
-// port: data.rs original_name (`source_name_of_key`) — the name a definition key was written as:
+// The name a definition key was written as (`source_name_of_key`):
 // a method's or a free overload's rest, an instance key's template key read again.
 pub fn original_name(key: text) -> text {
   k = key;
@@ -846,9 +846,8 @@ pub fn original_name(key: text) -> text {
   if len(k) > 2 { k[2..] } else { k }
 }
 
-// ── argument hints (control.rs `free_call_hint`, fields.rs method hint) ──
+// ── argument hints (`free_call_hint`, the method call's hint) ──
 
-// port: control.rs free_call_hint
 // The definition that types a bare call's arguments before the call is selected: the one free
 // function of the name, else — from the first argument's type — the receiver's own method,
 // unless that receiver is shared by more than one member of the name's set.  -1 for none.
@@ -864,7 +863,6 @@ pub fn free_call_hint(e: el::El, name: text, types: vector<ir::TypeT>) -> intege
   method_hint(e, name, types[0]!, -1)
 }
 
-// port: fields.rs (the method call's `hint_nr`)
 // For `x.name(…)`: no hint where the receiver is shared in the set (`@FR-Disp-Hint`, @PLN162: a
 // set's first member would type an untyped `|x|` by declaration order), the one method
 // `candidates` finds, else `fallback` (the receiver type's own slot).
@@ -879,7 +877,6 @@ pub fn method_hint(e: el::El, name: text, receiver: ir::TypeT, fallback: integer
   fallback
 }
 
-// port: data.rs candidates (source = the caller's scope)
 // The definitions a call of `name` on `tp` may reach, without asking for a refusal: the
 // receiver's method under its own nullability spelling first, a variant's or its enum's, a
 // bound holder's stubs, else the free function, else an operator taking exactly `tp`.
@@ -949,7 +946,6 @@ pub fn candidates(e: el::El, name: text, tp0: ir::TypeT) -> vector<integer> {
   []
 }
 
-// port: data.rs receiver_shared_in_set
 // Is the receiver taken by more than one member of the set of `name` it would choose among?
 fn receiver_shared_in_set(e: el::El, name: text, receiver: ir::TypeT) -> boolean {
   main = el::def_nr(e, name);
@@ -987,7 +983,7 @@ fn receiver_shared_in_set(e: el::El, name: text, receiver: ir::TypeT) -> boolean
   n > 1
 }
 
-// port: data.rs param_fits — the same type definition, or a variant and its enum either way; a
+// The same type definition, or a variant and its enum either way; a
 // type variable or an unknown fits anything.
 fn param_fits(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
   if el_types::is_unknown(want) || el_definitions::mentions_type_var(e, want) || el_definitions::mentions_type_var(e, have) {
@@ -1002,7 +998,7 @@ fn variant_of(e: el::El, v: integer, en: integer) -> boolean {
   v >= 0 && el::def(e, v).def_type == el::DT_ENUM_VALUE && el::def(e, v).parent == en
 }
 
-// ── selection (src/parser/dispatch.rs) ──
+// ── selection ──
 
 // `Rank`: how far an argument is from a parameter, per position; smaller is more specific.  A
 // concrete rank is its base step plus its nullability step, and carries `CONVERSION` when the
@@ -1132,7 +1128,6 @@ fn no_worse(a: integer, b: integer) -> boolean {
   order(a) <= order(b)
 }
 
-// port: dispatch.rs definition_ranks
 // How far each routed argument is from member `d`'s parameter, or null when `d` does not take the
 // call (`@FR-Disp-Applicable`): more arguments than parameters, a trailing parameter with no
 // default, or an argument its parameter cannot accept.
@@ -1155,7 +1150,6 @@ fn definition_ranks(e: el::El, d: integer, args: vector<ir::TypeT>, _literals: v
   r
 }
 
-// port: dispatch.rs template_ranks
 // `@FR-D-Rank` for a template member: it takes the call where every variable binds and the bound
 // types satisfy the bounds.  A position whose parameter names a variable ranks `GENERIC` where the
 // argument takes the parameter AS BOUND without a conversion; any other ranks as a concrete
@@ -1266,7 +1260,8 @@ fn is_operator_alias(e: el::El, iface: integer, child_nr: integer, method: text)
   false
 }
 
-// port: bounds.rs satisfies
+// Does every type that binding `b` gives template `d` satisfy its variable's bounds, and every
+// associated type its declared bounds?  A template member whose bounds fail is no candidate.
 fn satisfies(e: el::El, d: integer, b: el_ex_generic::Binding) -> boolean {
   ab = associated_bindings(e, d, b);
   for v in b.vars {
@@ -1397,7 +1392,8 @@ fn shown_def_name(e: el::El, d: integer) -> text {
   if el_types::is_type_var_placeholder(e, d) { type_var_spelling(el::def(e, d).name) } else { el::def(e, d).name }
 }
 
-// port: bounds.rs satisfaction_failures
+// Why `concrete` does not satisfy interface `iface`: one line per member it lacks or gets wrong
+// (missing, arity, parameter or answer mismatch); empty when it satisfies it.
 #long "inherited"
 fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_tp: ir::TypeT, assoc: el_ex_generic::Binding, checked_methods: &vector<text>) -> vector<text> {
   out: vector<text> = [];
@@ -1602,7 +1598,6 @@ fn has_default_cycle(e: el::El, children: vector<integer>, names: vector<text>, 
   false
 }
 
-// port: bounds.rs var_bounds
 // The bounds of template `d`'s variable `holder`: the variable's own, recorded on its
 // placeholder, or for the first variable whose placeholder carries none, the template's list.
 fn var_bounds(e: el::El, d: integer, holder: integer, first: boolean) -> vector<integer> {
@@ -1651,7 +1646,7 @@ fn resolve_assoc_var(e: el::El, p: ir::TypeT, ph: integer, a: ir::TypeT) -> ir::
   }
 }
 
-// port: bounds.rs infer_associated — each variable's bounds name the associated types its binding supplies.
+// Each variable's bounds name the associated types its binding supplies.
 pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> el_ex_generic::Binding {
   vars: vector<integer> = [];
   types: vector<ir::TypeT> = [];
@@ -1718,7 +1713,6 @@ fn substitute_all(t: ir::TypeT, b: el_ex_generic::Binding) -> ir::TypeT {
   r
 }
 
-// port: data.rs mentions_type_var (its placeholder half)
 // The type-variable placeholders `t` names anywhere, appended to `out`.  An open instance is not
 // carried by this port.
 fn collect_placeholders(e: el::El, t: ir::TypeT, out: &vector<integer>) {
@@ -1731,7 +1725,6 @@ fn collect_placeholders(e: el::El, t: ir::TypeT, out: &vector<integer>) {
   }
 }
 
-// port: data.rs Type::for_each_child
 // A type's child types in order; none for a leaf (a definition-numbered head carries none).
 fn type_children(t: ir::TypeT) -> vector<ir::TypeT> {
   out: vector<ir::TypeT> = [];
@@ -1748,7 +1741,6 @@ fn type_children(t: ir::TypeT) -> vector<ir::TypeT> {
   out
 }
 
-// port: data.rs Type::zip_children (the shape test)
 // Do two types with children have the same former: the same variant, and for a function or a
 // tuple the same number of children?
 fn same_former(a: ir::TypeT, b: ir::TypeT) -> boolean {
@@ -1779,7 +1771,6 @@ fn takes_arity(e: el::El, d: integer, given: integer) -> boolean {
   true
 }
 
-// port: dispatch.rs strictly_better
 // Is member `b` strictly better than `a` for the call both were ranked on: no worse at any
 // position and better at one (`@FR-Disp-Specific`)?  Where both rank `GENERIC` at a position,
 // `generic_position_order` orders them; elsewhere the ranks' own order does.
@@ -1811,7 +1802,6 @@ const ORD_EQUAL = 0;
 const ORD_GREATER = 1;
 const ORD_NONE = 2;
 
-// port: dispatch.rs generic_position_order
 // `D-Specific` between two templates at position `i` where both rank `GENERIC`: LESS when `a`'s
 // parameter admits strictly fewer types than `b`'s, GREATER the reverse, EQUAL when they admit the
 // same, NONE when neither contains the other.  The PATTERN order (`vector<T>` admits fewer than
@@ -1862,7 +1852,6 @@ fn superset(a: vector<text>, b: vector<text>) -> boolean {
   true
 }
 
-// port: dispatch.rs pattern_instance
 // Is `specific` a substitution instance of `general`: does some assignment of `general`'s type
 // variables make it `specific`?  A variable in `specific` is an opaque atom; a variable of
 // `general` met twice must meet the same type twice.  Changed: Rust's `binds` pairs are two
@@ -1910,7 +1899,6 @@ fn pattern_instance(e: el::El, general: ir::TypeT, specific: ir::TypeT, vars: &v
   true
 }
 
-// port: data.rs key_identity
 // `identity` with a type variable spelled by its placeholder's name, as Rust spells any declared
 // type: the opaque atom `pattern_instance` compares.  Changed: `identity` answers "" for a
 // variable, which this port uses to mean "no key".
@@ -1932,7 +1920,6 @@ fn atom_identity(e: el::El, t: ir::TypeT) -> text {
   }
 }
 
-// port: dispatch.rs position_bounds
 // The interfaces bounding the type variables a parameter type mentions, by name, appended to
 // `out`.  Changed: Rust reads `type_var_bound_keys`; the elaborator keeps a variable's bounds on
 // its placeholder, which is the same set.
@@ -1995,7 +1982,7 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
         el_ex_base::display_type_name(e, t)
       }
     },
-    // port: data.rs `Type::render` (source) — `hash` and `spatial` carry no direction, so their
+    // As `Type::render` writes the source spelling: `hash` and `spatial` carry no direction, so their
     // keys are plain names.
     TyHash { n: hn } => "hash<{el::def(e, hn).name}[{join(el_types::key_names(t), ", ")}]>",
     TyRadix { n: rn } => "spatial<{el::def(e, rn).name}[{join(el_types::key_names(t), ", ")}]>",
@@ -2109,7 +2096,7 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
   if one < 0 { -1 } else { one }
 }
 
-// port: data.rs select (`select_fn`) — the name's ladder, where the overload set cannot decide:
+// The name's ladder (`select_fn`), where the overload set cannot decide:
 // the one candidate of the routed first argument (a `null` first asks for the free function), or -1.
 pub fn ladder(e: el::El, name: text, types: vector<ir::TypeT>) -> integer {
   r = routed(types);
@@ -2183,7 +2170,6 @@ fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: intege
   minimal
 }
 
-// port: dispatch.rs dynamic_positions
 // Each argument held at a struct enum where some member names one of that enum's variants at that
 // position — the positions whose run-time variant decides the call (`@FR-Disp-Dynamic`).  A
 // nullable position counts only with a fallback (`nullable`), the member its null reaches.
@@ -2448,7 +2434,7 @@ fn visible_attr(e: el::El, d: integer, i: integer) -> ir::Attribute? {
   null
 }
 
-// port: definitions.rs one_implementation_per_variant — one definition per variant, the dense
+// One definition per variant, the dense
 // receiver spelling (`self: V`) taking the place of a nullable one (`self: V?`).
 fn one_implementation_per_variant(e: el::El, nrs: vector<integer>) -> vector<integer> {
   kept: vector<integer> = [];

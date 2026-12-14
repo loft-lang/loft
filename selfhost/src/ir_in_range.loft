@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/in_range.rs` transcribed (`@FR-R-InRange`): a record element its loop proves in
+// @PLN91 — `@FR-R-InRange`: a record element its loop proves in
 // range needs no null discharge.  `v[i]?` over a vector of records lowers to a discharge block;
 // inside `for i in 0..len(v)` whose body can neither resize `v` nor assign `i` (the check
 // `@FR-R-ForwardWalk` makes, `ir_forward_walk::check_body`), every `i` is in range, so the
@@ -31,7 +31,7 @@ struct FieldWalk {
   lv: integer
 }
 
-// port: in_range.rs fn field_decline — why the body might resize `d.f` or move the counter, or
+// Why the body might resize `d.f` or move the counter, or
 // "".  `d` is named only through its fields, never assigned, handed bare to a call or captured;
 // the walked field is named only as the vector a read operator reads; a `&` parameter that could
 // be `d` itself declines, and so does any vector local that is a view into `d`.
@@ -477,7 +477,7 @@ fn sets(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: in_range.rs fn rewrite_for — one `for` block: its in-range discharges dropped when the
+// One `for` block: its in-range discharges dropped when the
 // range and the body allow.
 fn rewrite_for(b: ir::Bundle, ops: Ops, f: ir::Function, bl: ir::Block, alias: LenBind, c: Count) -> ir::Block {
   r = match_range(ops, bl, alias);
@@ -573,7 +573,7 @@ fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, own: vector<integer>, no
   ir::NdBlock { block: [rewrite_for(b, ops, f, ir_pass_tree::with_operators(bl, st), LenBind { n: -1, s: no_src() }, c)] }
 }
 
-// port: in_range.rs fn rewrite_program — the discharge of every in-range record element read
+// The discharge of every in-range record element read
 // dropped; answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_IN_RANGE") ?? "0") != "0" {

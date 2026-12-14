@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — the reimplementation contract's per-function facts (src/parser/contract.rs): how a
+// @PLN91 — the reimplementation contract's per-function facts: how a
 // function behaves as its callers and the later passes see it, beyond its code, asked of each
 // function by the predicate this front end acts on.  `LOFT_REPORT_CONTRACT=1` prints one
 // `[contract]` line per program function in the Rust line's format, and `elab_gate.py` /

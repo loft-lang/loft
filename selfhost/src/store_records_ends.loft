@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/ends.rs` transcribed: `end`, `end_only`, `hold`,
+// @PLN237 — where the store records end a store: `end`, `end_only`, `hold`,
 // `end_record_slots`, `end_slots`, `hand_on`, `leaving`, `exit`, and `normalize`.  Part of the
 // scope and dependency/lifetime tracker (`@I60`).
 
@@ -751,7 +751,7 @@ pub fn hand_on_var(st: State, x: integer?, val: Val) {
   }
 }
 
-// port: ends.rs fn holds_own — whether a store `pts` names holds, in a record's slot or through
+// Whether a store `pts` names holds, in a record's slot or through
 // a record such a slot names (a fn field's record by its `field_captures`), a store of this
 // frame live here or handed to the record that captured it.
 pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
@@ -792,7 +792,7 @@ pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
   false
 }
 
-// port: ends.rs fn held_in_answer — the stores a call's answer `x` names holds for its callee.
+// The stores a call's answer `x` names holds for its callee.
 pub fn held_in_answer(st: State, x: integer) -> vector<integer> {
   out: vector<integer> = [];
   for k in stores_of(state_pts(st, x)) {
@@ -809,7 +809,7 @@ pub fn held_in_answer(st: State, x: integer) -> vector<integer> {
   out
 }
 
-// port: ends.rs fn end_held — the free of `x`, whose store holds `held` for a callee: a held store
+// The free of `x`, whose store holds `held` for a callee: a held store
 // no path released before it (the answer's cascade) is lost with the record that held it.
 pub fn end_held(r: Run, st: State, x: integer, held: vector<integer>) {
   for h in held {

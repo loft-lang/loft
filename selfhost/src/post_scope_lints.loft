@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — post-scope diagnostics and lints (`src/use_analysis.rs::post_scope_lints`,
-// `src/lease.rs`, `src/spent.rs`), checking `@FR-H-Copy-Refuse`, `@FR-H-Spent`, `lost-write`, and
+// @PLN91 — post-scope diagnostics and lints (`post_scope_lints`, the lease and spent checks),
+// checking `@FR-H-Copy-Refuse`, `@FR-H-Spent`, `lost-write`, and
 // `#superseded` steer diagnostics over the settled program definitions.
 // Part of the scope and lifetime tracker (`@I60`); the spent and lease rules' home is `formal/heap.md`.
 
