@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks.
 // @PLN91 — `src/opt/elem_first.rs` transcribed (`@FR-R-ElemFirst`): a local vector built by a
 // literal and consumed once as a field of an appended record is built INSIDE the appended
 // element.  The pairing is `ir_elem_pairs::element_first`'s (`opt::hoist::element_first`); this
@@ -146,7 +147,9 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
       continue;
     }
     b.data.definitions[d#index].code = [code];
-    // Each paired temp now IS its element's field: it depends on the element.
+    // Each paired temp now IS its element's field: it depends on the element, the store it
+    // lives in, so no store-distinctness verdict reads a push into it as another store's growth
+    // and holds an `@FR-R-RecPtr` address across it.
     f = &b.data.definitions[d#index].variables;
     if f == null {
       continue;
@@ -225,7 +228,9 @@ fn ftp_walk(n: ir::Node, ops: Ops, plan: Plan, pi: integer, bd: ir_elem_pairs::E
   }
 }
 
-// port: elem_first.rs fn merge_arms — a joined append's other arms name the minted element.
+// port: elem_first.rs fn merge_arms — a joined append's other arms name the minted element
+// (@PLN164 E-2b): renamed, not aliased, since a `Set` of one record from another binds a copy
+// (`@FR-B-Copy`) and the arm would write and file that copy.
 fn merge_arms(code: ir::Node, pairs: vector<ir_elem_pairs::ElemFirst>) -> ir::Node {
   c = code;
   for p in pairs {
