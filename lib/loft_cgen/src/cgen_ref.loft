@@ -2533,7 +2533,8 @@ fn clear_releases_nothing(b: ir::Bundle, w: W, v: ir::Node) -> boolean {
 }
 
 // `clear_before_mint`: statement `i` of `ops[..end]` clears a vector local the next statement
-// mints a new room for.
+// mints a new room for — that mint empties the vector and releases what its elements owned
+// (`@FR-H-KeepRoom`'s prologue clause), so the clear is not written.
 pub fn clear_before_mint(b: ir::Bundle, w: W, ops: vector<ir::Node>, i: integer, end: integer) -> boolean {
   if (env_variable("LOFT_NO_PROLOGUE_CLEAR_DROP") ?? "0") != "0" {
     return false;

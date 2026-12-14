@@ -510,7 +510,8 @@ pub fn mover(b: ir::Bundle, name: text, args: vector<ir::Node>) -> boolean {
 }
 
 // `keep_range_path`: the path a self-slice pop `OpKeepRange(v, lo, hi, tp)` keeps, "" for any
-// other operator.
+// other operator — `@FR-R-Refresh`'s keep-range clause: the pop keeps the record and writes
+// the length, a refresh of the path's holder.
 pub fn keep_range(b: ir::Bundle, name: text, args: vector<ir::Node>, root: &integer) -> text {
   if name != "OpKeepRange" || len(args) != 4 || (env_variable("LOFT_NO_KEEP_RANGE_REFRESH") ?? "0") != "0" {
     return "";
@@ -570,7 +571,9 @@ fn scalar_type(t: ir::TypeT) -> boolean {
 // path (in `path`, root in `root`), its schema type (in `vector_tp`) and the expression that
 // names it; `path` "" for any other call.  A plain vector field of a plain record is the
 // container `@FR-R-Mint`'s field clause grows: never one in a linked group, whose records
-// `record_finish` hands to its siblings.
+// `record_finish` hands to its siblings.  A field's path is its parent's extended by the
+// field's position, the key a read of that field has, so the append and the reads share one
+// holder (`@FR-R-State`).
 pub fn mint_target(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir::Node>, path: &text, root: &integer, vector_tp: &integer) -> ir::Node {
   path = "";
   arity = if name == "OpNewRecord" || name == "OpNewRecordNP" { 3 } else if name == "OpFinishRecord" { 4 } else { 0 };

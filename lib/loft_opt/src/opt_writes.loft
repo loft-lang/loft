@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// @I64 — the analyses every backend asks: may a statement write a store?
 // @PLN91 strand 12 — the store-write question of `src/opt/writes.rs`: `may_write_store`,
 // `writes_store` (`blocks_header_hoist` with no tier on and no owned buffers),
 // `call_writes_store` with the memo and cycle guard of `src/opt/facts.rs`, and the allowances
@@ -49,10 +50,14 @@ pub fn new_writes(b: ir::Bundle) -> Writes {
   Writes { free: [for _ in 0..count { false }], active: [for _ in 0..count { false }], skip_sets: [], skip_bufs: [], in_place: [for _ in 0..count { false }], buffer_guard: [for _ in 0..count { false }], wstate: [], wsets: [], istate: [], inputs: [] }
 }
 
+// Is the `LOFT_NO_*` switch `name` set?  Each rewrite tier is switched off on its own
+// (`@FR-R-Switch`).
 fn env_on(name: text) -> boolean {
   (env_variable(name) ?? "0") != "0"
 }
 
+// The operators that touch no store: the constants, and the math dispatchers whose `const`
+// first operand selects a function, not a slot (@PLN157 P4a).
 fn pure_nullary(name: text) -> boolean {
   for n in ["OpConvIntFromNull", "OpConvBoolFromNull", "OpConvCharacterFromNull", "OpConvSingleFromNull", "OpConvFloatFromNull", "OpConvTextFromNull", "OpConvEnumFromNull", "OpConvRefFromNull", "OpNullRefSentinel", "OpConstTrue", "OpConstFalse", "OpMathPiFloat", "OpMathEFloat", "OpMathFuncFloat", "OpMathFuncSingle", "OpMathFunc2Float", "OpMathFunc2Single", "OpSizeScalar", "OpRangeDefault"] {
     if n == name {
@@ -62,6 +67,10 @@ fn pure_nullary(name: text) -> boolean {
   false
 }
 
+// The operators that only READ a collection or a reference: a reference's own identity
+// (`OpRefIsNull` in every buffer-building body, @PLN157 § V-c; the copy of one, which the entry
+// witness snapshots every promoted buffer with, @PLN164 B1b), and a text field read through
+// a reference (`@FR-R-TextBorrow`).
 fn read_only_collection(name: text) -> boolean {
   for n in ["OpVectorIsNull", "OpWalkBegin", "OpWalkVec", "OpWalkStep", "OpWalkIsLast", "OpWalkReordered", "OpCursorStageVecRemove", "OpCursorStageKeyedRemove", "OpRefIsNull", "OpConvBoolFromRef", "OpDistinctStore", "OpRefAlias", "OpEqRef", "OpNeRef", "OpGetVector", "OpGetVectorNullable", "OpVectorRef", "OpVectorRefNullable", "OpLengthVector", "OpLengthSorted", "OpLengthHash", "OpLengthIndex", "OpLengthSpatial", "OpLengthTrie", "OpSizeVector", "OpSizeHash", "OpSizeIndex", "OpSizeSpatial", "OpSizeTrie", "OpSizeStruct", "OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum", "OpGetRef", "OpGetField", "OpGetDbRef", "OpGetText"] {
     if n == name {
@@ -71,6 +80,8 @@ fn read_only_collection(name: text) -> boolean {
   false
 }
 
+// The operators that write or release a text VARIABLE (`@FR-R-TextBorrow`'s text-value
+// clause): that variable is no store, so none of them moves a record.
 fn text_variable(name: text) -> boolean {
   for n in ["OpAppendText", "OpAppendCharacter", "OpPutText", "OpClearText", "OpFreeText", "OpFormatText", "OpFormatInt", "OpFormatSingle", "OpFormatFloat", "OpAppendStackText", "OpAppendStackCharacter", "OpClearStackText", "OpFormatStackText", "OpFormatStackInt", "OpFormatStackSingle", "OpFormatStackFloat"] {
     if n == name {
@@ -110,7 +121,8 @@ fn is_text(t: ir::TypeT) -> boolean {
 }
 
 // `native_op_is_store_free`: a native that reaches no store — one of the named operators, or
-// one whose every operand and whose answer is a scalar or a text value.
+// one whose every operand and whose answer is a scalar or a text value (a text value is no
+// store, `@FR-R-TextBorrow`).
 pub fn native_op_is_store_free(def: ir::Definition) -> boolean {
   if pure_nullary(def.name) || read_only_collection(def.name) || text_variable(def.name) {
     return true;
@@ -153,7 +165,9 @@ fn plain_record(b: ir::Bundle, t: ir::TypeT) -> boolean {
   }
 }
 
-// `frees_a_record`: a release of a record variable.
+// `frees_a_record`: a release of a record variable, which moves no other store (@PLN157 § V-c).
+// A vector operand — a per-iteration vector, or a vector work-ref paired by loft#1201 — stays
+// a writer.
 fn frees_a_record(d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
   if name != "OpFreeRef" && name != "OpFreeRefIfDistinct" {
     return false;
@@ -183,7 +197,9 @@ fn discharge_buffer(b: ir::Bundle, d: ir::Definition, args: vector<ir::Node>) ->
 
 // `callee_allowance` (and the allowances `blocks_header_hoist` gives a native call of function
 // `d`'s body): a null-discharge buffer's allocation or field set, a lazy buffer's mint, a
-// record's release.
+// record's release — what an admitted callee may run beside its own sets (`@FR-R-Callee`).
+// A lazy buffer's mint takes a fresh store from the null sentinel, so no live store's memory
+// moves (`@FR-R-Base`).
 pub fn allowed(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir::Node>) -> boolean {
   mint = name == "OpDatabase" || name == "OpDatabaseNP";
   if (mint || name.starts_with("OpSet")) && discharge_buffer(b, d, args) >= 0 {
@@ -429,7 +445,8 @@ fn writes_beyond_buffer(b: ir::Bundle, w: Writes, d: integer, node: ir::Node, bu
   }
 }
 
-// `retbuf_only_writer`: a body whose only writes land in its own scalar return buffer.
+// `retbuf_only_writer`: a body whose only writes land in its own scalar return buffer
+// (@PLN157 § V-c), `@FR-R-Callee`'s return-buffer half.
 pub fn retbuf_only_writer(b: ir::Bundle, w: Writes, d: integer) -> boolean {
   def = b.data.definitions[d]!;
   for a in def.attributes {
@@ -461,7 +478,8 @@ pub fn retbuf_only_writer(b: ir::Bundle, w: Writes, d: integer) -> boolean {
 }
 
 // `call_writes_store`: may a call of definition `d` write a store?  A native by its operands;
-// a function by its body, a recursion cycle answering yes.
+// a function by its body, a recursion cycle answering yes — a MAY kind (`@FR-Fact-Kind`), so
+// only a `false` is kept.
 pub fn call_writes_store(b: ir::Bundle, w: Writes, d: integer) -> boolean {
   if d < 0 || d >= len(b.data.definitions) {
     return true;
@@ -573,7 +591,7 @@ fn not_in_place(b: ir::Bundle, w: Writes, d: integer, node: ir::Node) -> boolean
 
 // `in_place_only_writer`: does function `d` write stores only in place — a scalar field set,
 // never a growth, a mint or a free?  A native answers no, and so does a recursion cycle; a
-// body's yes is kept.
+// body's yes is kept — a MUST kind (`@FR-Fact-Kind`), `@FR-R-Callee`'s in-place half.
 pub fn in_place_only_writer(b: ir::Bundle, w: Writes, d: integer) -> boolean {
   if d < 0 || d >= len(b.data.definitions) {
     return false;
