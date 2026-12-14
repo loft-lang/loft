@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-N-Dense, loft#1416 — a `null` into a DENSE plain-enum element is refused: the slot packs
+// the discriminant byte and the author asked for a vector that holds a `Color`, not the
+// absence of one.  (A NULLABLE element, `vector<Color?>`, holds the null.)
+//
+// Plan 246 W13: the self-hosted front end stored the null (`len=2 [Red,null]`).
+//
+// CHANNEL: the expected error.
+
+enum Color { Red, Green }
+
+// @EXPECT_ERROR: cannot store null elements in a vector<Color> (would lose precision)
+#test
+fn test_a_null_into_a_dense_enum_vector_is_refused() {
+  v: vector<Color> = [Red, null];
+  assert(len(v) == 2, "len={len(v)}");
+}
