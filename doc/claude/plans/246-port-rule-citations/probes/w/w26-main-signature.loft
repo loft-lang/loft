@@ -1,0 +1,6 @@
+// @FR-F-Args — the arguments a call fills are its parameters; the entry point's are filled by
+// the runner, which fills one shape alone (loft#1172): `main` takes nothing, or the invocation
+// arguments as one `vector<text>`.  Any other signature is refused, never read empty or worse.
+// @falsified-at: none — plan 246 W26: the port compiled it (I: a capacity overflow, C: not carried).
+// @EXPECT_ERROR: `main` takes no parameters, or one `vector<text>`
+fn main(who: text) { println("[{who}]"); }
