@@ -301,22 +301,7 @@ impl Scopes<'_> {
         // A `Join` whose base the bracket can NAME is exactly *"this may be that caller
         // variable"*.  The `Reference` / `Enum` arms may still lift it, because
         // `OpBindOrCopy` settles it per execution; a collection has no such guard, so here
-        // the answer is to decline.
-        //
-        // ⚠ THIS IS A TRADE AND THE COST IS MEASURED: the MINT arm of the same closure goes
-        // back to leaking one store per call (peak 4 -> 403 at N=400), which at scale is a
-        // store-table abort.  Taken deliberately — a leak announces itself and a container
-        // silently emptied does not, which is why `silent-wrong` outranks `sev:`
-        // (`.github/LABELS.md`).  It costs only the JOIN shape: a pure mint classifies
-        // `Owned`, or `Borrowed` of a hidden buffer with no nameable base, and loft#1177's
-        // cells are all pure mints and keep their lift.
-        //
-        // The closure is a WITNESSED lift, and `OpFreeRefIfDistinct` is the right shape for
-        // it — built and measured here.  It fixes `--native` and leaves the interpreter
-        // wrong, because on that side the damage is not the free but the RE-SET: one
-        // iteration is correct, two are not, so the transition-free on `__lift_N`'s
-        // reassignment releases the borrowed store before any scope-exit free runs.  Both
-        // halves are needed, and only the decline is correct on both backends today.
+        // the owner is decided by store identity instead (the `Join` route below).
         //
         // The fn-ref variable's own type is the declared shape; the definition is
         // the authority on what it returns.
@@ -936,12 +921,12 @@ impl Scopes<'_> {
             *self.pending_extra_witnesses.borrow_mut() = bases[1..].to_vec();
             return Some(bl.result.with_deps(&Deps::frame(bases)));
         }
-        // @P297 — a USER struct-returning call (`n_*` with a body) passed
+        // A USER struct-returning call (`n_*` with a body) passed
         // directly as a call argument is wrapped in `Value::Span` by
         // `parse_call` (and re-wrapped by `scan`), so the argument reaching
         // here is `Span(Call(...))`.  Unspan before matching this branch or the
         // lift never fires and the call-result temporary leaks — the same
-        // pitfall `scan_set` was patched for under @P198 (`value.unspan()`).
+        // pitfall `scan_set` reads past with `value.unspan()`.
         if let Value::Call(fn_nr, _) = val.unspan() {
             let def = data.def(*fn_nr);
             // loft#879 — peel `Optional` before asking the shape question; see
@@ -990,7 +975,7 @@ impl Scopes<'_> {
             // it is.  Unlifted, an inline `idg(q).a = 99` wrote straight through the returned
             // DbRef into the caller's own record, where the concrete twin — lifted through
             // the `__retbuf` exemption below — copies at its `Set` and stays independent
-            // (`(F-Ret)`: *the concrete twin is the oracle for the instance*).
+            // (`@FR-F-Ret`: *the concrete twin is the oracle for the instance*).
             let monomorph_returns_a_borrow =
                 (def.name.starts_with("t_") || def.is_instance()) && def.returns_borrowed_view();
             let lift_owned_return = if def.has_fnref_return_site() {
@@ -1159,7 +1144,7 @@ impl Scopes<'_> {
                 return Some(Self::reopt(opt, Type::Reference(*d_nr, Deps::none())));
             }
         }
-        // @P393 (t9) — a loft-source fn OR `t_` method returning an OWNED vector
+        // A loft-source fn OR `t_` method returning an OWNED vector
         // BY VALUE (empty dep) is de-NRVO'd when its body builds the result with
         // >=2 distinct element-temps (`01a3f24f` in `ref_return`): the signature
         // is `n_f() -> vector<T>` / `t_..split() -> vector<text>`, with no hidden

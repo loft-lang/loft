@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `src/scopes/inline_returns.rs` transcribed: whether a call's struct or collection
-// result is fresh and owned, so the argument or arm that holds it can be lifted into a temp that
+// `src/scopes/inline_returns.rs` transcribed (the scope and lifetime tracker `@I60`): whether a
+// call's struct or collection result is fresh and owned, so the argument or arm that holds it can be lifted into a temp that
 // frees it.  `inline_struct_return` answers the lifted temp's type, null for `None`; the
 // `Definition` facts it reads off a callee's body (`monomorph_return_is_fresh` and its
 // siblings, `data.rs`) come along.  A callee body this pass refused is its parser body, not the
@@ -43,7 +43,9 @@ pub fn optional(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// port: inline_returns.rs fn reopt
+// port: inline_returns.rs fn reopt — the shape question is asked of the base type, `τ?` being a
+// compile-time wrapper over `τ`'s own layout (@PLN25), and the wrapper is put back on the lifted
+// temp's type, as the bound form has it (loft#879).
 pub fn reopt(opt: boolean, t: ir::TypeT) -> ir::TypeT {
   if !opt {
     return t;
@@ -334,7 +336,11 @@ fn monomorph_direct_call_return_targets(d: ir::Definition, null_ref: integer) ->
   targets
 }
 
-// port: inline_returns.rs fn delegated_return_is_fresh_at
+// port: inline_returns.rs fn delegated_return_is_fresh_at — a monomorph whose return sites are
+// direct calls delivers a fresh store when every callee does (loft#1273): each target has a body,
+// returns no borrowed view and is itself proven fresh, chained through instances to
+// `DELEGATION_DEPTH`.  A target returning a borrow of a parameter is fresh here too, because the
+// instance copies what it is handed (loft#1820).
 fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Definition, depth: integer) -> boolean {
   null_ref = s.ops.null_ref_sentinel;
   targets = monomorph_direct_call_return_targets(d, null_ref);
@@ -366,7 +372,11 @@ fn delegated_return_is_fresh_at(s: scope_scan::Scopes, b: ir::Bundle, d: ir::Def
   true
 }
 
-// port: inline_returns.rs fn monomorph_fnref_return_is_fresh
+// port: inline_returns.rs fn monomorph_fnref_return_is_fresh — a monomorph whose tail is a call
+// through a fn-ref is asked at the call site, where the caller's closure resolves it (loft#1176).
+// The target must pass both reads: the deps proxy, and the body-shaped proof, which refuses a
+// capture read through the hidden `__closure` the proxy reads as no borrow (loft#1114,
+// `formal/closures.md` D-clo-9).
 fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, d: ir::Definition) -> boolean {
   null_ref = s.ops.null_ref_sentinel;
   slots = monomorph_fnref_return_slots(d, null_ref);
@@ -433,13 +443,21 @@ fn lift_deps(base_witness: integer) -> vector<integer> {
   [base_witness]
 }
 
-// port: inline_returns.rs fn callref_owned_return
+// port: inline_returns.rs fn callref_owned_return — may a `CallRef`'s aggregate result be lifted
+// and freed?  Only where the callee minted it (loft#1245): a fn-ref borrows from its arguments,
+// which can be witnessed, and its captures, which cannot.  A `??` return is decided per run where
+// the oracle names a witness and the statement binds (the @P290 bracket, `OpBindOrCopy`,
+// loft#1248), since the deps proxy (`@FR-O-Proxy`) is right about one arm only; a collection
+// `Join` is decided by store identity against its base (loft#1257), and a collection result is
+// owned as a record is (loft#1177).
 fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function, outer_call: integer) -> ir::TypeT? {
   v_nr = match scope_fn::unspan(val) { NdCallRef { var } => var, _ => return null };
   defs = scope_scan::defs(s, b);
   target = own::fnref_target(defs, v_nr);
   if target == null || target! == own::UMAX {
-    // loft#1659 — an unresolved target: a record result binds through `OpBindFnRefResult`.
+    // loft#1659 — an unresolved target: nothing static says whose store its result is
+    // (`@FR-O-Unknown`), so a record result binds through `OpBindFnRefResult`, adopting or
+    // copying, and the temp owns on both arms (`@FR-O-Owner`).
     r = match scope_fn::base(scope_fn::tp(f, v_nr)) { TyFunction { result } => result, _ => return null };
     s.pending_join_witness = MAX;
     returned = peeled(r);
@@ -502,12 +520,16 @@ fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: 
 
 // ── the `??` blocks ──
 
-// port: inline_returns.rs fn join_is_witnessed
+// port: inline_returns.rs fn join_is_witnessed — a `Join` whose borrow arm the @P290 bracket can
+// name, so the bind after a lift is the run-time guard rather than a static bet.
 fn join_is_witnessed(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node) -> boolean {
   !env_set("LOFT_NO_JOIN_OWN") && is_named_join(scope_scan::ownership(s, b, val))
 }
 
-// port: inline_returns.rs fn ncc_join_is_witnessed
+// port: inline_returns.rs fn ncc_join_is_witnessed — an `ncc` block that carries a dep is lifted
+// where its subject is a loft call whose borrow arrives through it (loft#1118): a returned value,
+// fresh to the caller (`@FR-F-Ret`).  An owned subject with a default that is a place of this frame
+// is a view (`@FR-B-View`) the consumer shares (`@FR-F-ParamHeap`), and declines.
 fn ncc_join_is_witnessed(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node) -> boolean {
   if env_set("LOFT_NO_JOIN_OWN") {
     return false;
@@ -561,7 +583,8 @@ pub fn ncc_tail_arms(val: ir::Node, out: vector<ir::Node>) {
   }
 }
 
-// port: inline_returns.rs fn ncc_flat_arms — the arms in `out`, whether each is the block's
+// port: inline_returns.rs fn ncc_flat_arms — a chain of `??` read arm by arm, never whole, which
+// looked owned (loft#2647): the arms in `out`, whether each is the block's
 // SUBJECT (its value standing in for the `__ncc_N` name) in `subj`.
 fn ncc_flat_arms(ops: vector<ir::Node>, out: vector<ir::Node>, subj: vector<boolean>) -> boolean {
   k = len(ops);
@@ -615,7 +638,8 @@ fn ncc_flat_arms(ops: vector<ir::Node>, out: vector<ir::Node>, subj: vector<bool
   true
 }
 
-// port: inline_returns.rs fn ncc_arms_are_all_owned
+// port: inline_returns.rs fn ncc_arms_are_all_owned — no arm is one the @P290 bracket can name,
+// a view of something a variable still holds.
 pub fn ncc_arms_are_all_owned(b: ir::Bundle, ops: vector<ir::Node>) -> boolean {
   arms: vector<ir::Node> = [];
   subj: vector<boolean> = [];
@@ -645,7 +669,10 @@ fn add_base(bases: vector<integer>, v: integer) {
   }
 }
 
-// port: inline_returns.rs fn ncc_local_arm_bases — null for `None`.
+// port: inline_returns.rs fn ncc_local_arm_bases — null for `None`.  Every variable an arm's store
+// may be: a borrowed default and each further one (loft#2648), a projection subject's root
+// (loft#2649), and a default the parser gave its own buffer or a record literal's buffer, which
+// frees itself (loft#2650, loft#2736).
 fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> vector<integer>? {
   arms: vector<ir::Node> = [];
   subj: vector<boolean> = [];
@@ -752,6 +779,8 @@ pub fn ncc_fallback_holders(ops: vector<ir::Node>) -> vector<integer> {
 // port: inline_returns.rs fn inline_struct_return — the lifted temp's type, null for `None`.
 #long "inherited"
 pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
+  // `@FR-B-RefType-Return` — a place-returning call yields a DbRef into a caller store, never a
+  // temporary to lift and free.
   place_ret = match scope_fn::unspan(val) {
     NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref,
     NdCallRef { var: fv } => match scope_fn::base(scope_fn::tp(f, fv)) {
@@ -784,6 +813,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     },
     _ => {}
   }
+  // loft#721 — a closure call is lifted only when its target is known and returns no borrowed view.
   cr = callref_owned_return(s, b, val, f, outer_call);
   if cr != null {
     return cr;
@@ -814,6 +844,8 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
         _ => {}
       }
     }
+    // A subject its own block already owns is freed there; a lift beside it would free it a
+    // second time (`@FR-H-FreeTwice`), which STORE_RECORDS.md § The checks reports.
     if !env_set("LOFT_NCC_LIFT_BESIDE_OWNER") {
       for op in bops {
         t = match scope_fn::unspan(op) { NdSet { var } => var, _ => -1 };
@@ -826,6 +858,9 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   }
   bpeel = peeled(bres);
   bopt = bres is TyOptional;
+  // loft#879 — a `??` lowers to an `ncc` block whose temp is the subject: a reference result is
+  // lifted (a text one is freed by the @PLN85 skip-free orphan pass); a `CallRef` subject skips the
+  // empty-dep test, since its view would be freed under the live variable (loft#1114).
   if bname == "ncc" && !subject_owned {
     match bpeel {
       TyReference { n, dep } => if (len(dep) == 0 && !subject_is_call_ref) || ncc_join_is_witnessed(s, b, val) {
@@ -910,6 +945,13 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   }
   kind = binds::split_key_kind(def.name);
   is_inst = kind == KEY_INSTANCE;
+  // The monomorph gates: a monomorph with no `__retbuf` still delivers a fresh store its body
+  // minted (loft#1066); a fn-ref tail is decided at the call (loft#1176); a monomorph returning
+  // a borrow of a visible parameter copies at its `Set` (loft#1484, `@FR-F-Ret`: the concrete
+  // twin is the oracle for the instance); a free overload member lifts as a free function
+  // (@PLN162); a delegating tail (loft#1273) and a one-path borrow, the oracle's `Join`
+  // (loft#1881).  Past the deps proxy (`@FR-O-Proxy`), the oracle decides, and lifting names an
+  // unbound result so the sweep can free it (@PLN155 phase 2; loft#1202).
   if binds::is_loft_defined(def) {
     guard_body(s, fn_nr);
   }
