@@ -103,7 +103,12 @@ through a `&` argument naming the local is no such evidence: the callee's releas
 store (a `&R?` written null) happens where the graphs do not look, so a finding about that
 local at that line is kept (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it).  Guard:
 `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft`
-reads clean only with the veto.  The graphs also veto a records LEAK of a store of site `s` (`ShapeRun::vetoes_leak`;
+reads clean only with the veto.  A finding about a STORED REFERENCE is never vetoed — one
+leaving the frame and one read through its holder after its record ended (`Run::points_found`):
+the graphs follow no stored reference, so the holder's read at that line is one they judge
+clean whatever the reference names (`LOFT_RECORDS_VETO_POINT_READS=1` vetoes the reads; guard
+`rules/heap/H-RefHome/a-reference-kept-past-the-loop-pass-that-ended-its-record-is-refused.loft`
+under `LOFT_NO_REF_HOME=1`).  The graphs also veto a records LEAK of a store of site `s` (`ShapeRun::vetoes_leak`;
 `LOFT_RECORDS_NO_LEAK_VETO=1` vetoes none): where they made stores of `s`, never let one go
 while live (no name, argument or slot reaches it, `ShapeRun::lost`), and at every exit reach
 each live one from the answer or a parameter (`exit_live`; `exit_unsure` where an unknown
