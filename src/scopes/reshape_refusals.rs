@@ -59,12 +59,12 @@ pub(super) fn walk_lined(code: &Value, line: u32, f: &mut impl FnMut(&Value, u32
 /// - **written into the call** (`f(v[2], v)`) — the parser does not leave that inline. It lifts
 ///   the projection into a temp first, so the argument is
 ///   `Insert([Set(t, OpGetVector(v, …)), OpCreateStack(t)])` and the alias is a `Set` INSIDE the
-///   argument expression. Reading only the argument's value misses it, which is how loft#779's
-///   own repro (`shift(v[2], v)`) went unreported while `t = v[2]; shift(t, v)` did not;
+///   argument expression. Reading only the argument's value misses it, which is how
+///   `shift(v[2], v)` went unreported while `t = v[2]; shift(t, v)` did not;
 /// - **not a variable at all** — a `?`-discharged element is a block whose tail names the temp
 ///   the block bound, and the NULLABLE element read a format string passes
 ///   (`OpGetVectorNullable`) is a second spelling of the same projection.  Both are answered by
-///   [`names_element_in`] over the WHOLE argument, not its tail (loft#1554).
+///   [`names_element_in`] over the WHOLE argument, not its tail.
 ///
 /// The lifted `Set` is looked up by the temp the argument actually passes rather than by
 /// searching the expression for any projection of the container: `f(w[v[0].n], v)` mentions
@@ -406,7 +406,7 @@ pub struct ReshapeRefusal {
     pub message: String,
 }
 
-/// @PLN130 F9 / [loft#779](https://github.com/loft-lang/loft/issues/779) — the shapes where a
+/// @PLN130 F9 — the shapes where a
 /// container is reshaped while a reference into it is still live, which loft REFUSES.
 ///
 /// **B-Ref-Alias is unconditional** — a `&` binding is a live link to the source, so every
@@ -637,7 +637,7 @@ pub(super) fn def_reshape_hazards(
     // (1) — a `&` link this frame holds, still live where its container is disturbed. Every
     // cause the walk reports is refused: each one ends the place the reference names, and a
     // reference that cannot reach its source is not what `&` asked for.  That includes the
-    // GROWTH the walk learned in loft#1373 — `c = &v[0]; v += [x]; c.n` names an element the
+    // GROWTH (`@FR-B-Disturb`) — `c = &v[0]; v += [x]; c.n` names an element the
     // growth may have moved, which is the same reason the other three are refused.
     //
     // @FR-B-Ref-Reshape — the walk is handed the STORE, because a growth names its container
@@ -691,7 +691,7 @@ pub(super) fn def_reshape_hazards(
         // must get one or the program is refused.  A PLAIN view of a member that owns a
         // droppable is refused for a different reason, and one the author cannot escape by
         // dropping the `&`: `(B-View)` would hand it a COPY, and a copy of a droppable is a
-        // second structure holding one resource, which `(H-Lease)` does not allow.  Every other
+        // second structure holding one resource, which `@FR-H-Lease` does not allow.  Every other
         // type keeps the materialise-and-tell answer `(B-View)` gives it.
         //
         // No further type test belongs here, because the walk's own answer is the rest of the
@@ -738,10 +738,8 @@ pub(super) fn def_reshape_hazards(
         // could check it and find it false.  What ends their place is that the removal
         // FREES a record, which a later insert may reuse.
         //
-        // ⚠ loft#1458 was filed on the wording BEFORE the set widened and closed as
-        // invalid, correctly — the same wording is wrong in the other direction now.  Which
-        // way it is wrong depends on which kinds reach the site, so the two must move
-        // together.
+        // ⚠ Which way the wording is wrong depends on which kinds reach the site, so the two
+        // must move together.
         //
         // `peel_link`, because the container may be a `&` one or a `τ?` one: the question is
         // what it IS, not how it is spelled or reached.
@@ -827,7 +825,7 @@ pub(super) fn def_reshape_hazards(
         // keeps a view of a droppable a view, because the copy `(B-View)` would otherwise hand
         // it is a second structure holding one resource.  A reader given the other population's
         // reason could check it and find it false, which is the `(Col-RemoveKeyed)` mistake
-        // loft#1458 already paid for once.
+        // above.
         let why = if amp {
             why
         } else {
@@ -838,7 +836,7 @@ pub(super) fn def_reshape_hazards(
             )
         };
         // The way out differs too, and the `&` one is WRONG here: "bind without `&` to work on a
-        // copy" names exactly the copy `(H-Copy-Refuse)` rejects, so offering it would send the
+        // copy" names exactly the copy `@FR-H-Copy-Refuse` rejects, so offering it would send the
         // author from a refused program to one that releases a resource twice.
         let cure = if amp {
             "or bind without `&` to work on a copy".to_string()
@@ -904,7 +902,7 @@ pub(super) fn def_reshape_hazards(
     //
     // The callee's half is `disturbed` (@PLN164 C3's fact): every place it grows or removes
     // from through a parameter — a plain or a `&` one, a field inside one, at any depth.  This
-    // half read `removed` alone until loft#1554, which carries one spelling of one event (a
+    // half once read `removed` alone, which carries one spelling of one event (a
     // removal through a bare `&vector` parameter), so a plain vector, a struct field and every
     // GROWTH compiled and read the element that moved.  `removed` is still unioned in: it is
     // what `LOFT_NO_CALLEE_DISTURB=1` leaves, and a removal both facts carry is one place.
