@@ -308,9 +308,9 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
   sp_text = 0;
   // The entry's frame at the foot of the stack store: its visible arguments the given integers,
   // a hidden vector buffer handed in as a caller hands it — minted before the call
-  // (`owned_vector_null`) and released after it.  A frame's locals are not started: each
-  // first assignment's positional init writes its slot, as the Rust interpreter's do
-  // (`OpReserveFrame` moves the top only).
+  // (`owned_vector_null`, the entry's hidden return buffer of @PLAN59) and released after it.
+  // A frame's locals are not started: each first assignment's positional init writes its
+  // slot, as the Rust interpreter's do (`OpReserveFrame` moves the top only).
   if first.frame_bytes > stk_cap {
     stk_cap = first.frame_bytes * 2;
     crt::stack_grow(stk, stk_cap);
