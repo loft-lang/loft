@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	selfhost/src/el_dispatch.loft
 registered	@FR-G-Iface	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Default/two-unranked-default-methods-are-refused.loft shows it
 registered	@FR-C-Ref	The type-variable bind peels a `&` argument to its referent (`bind_type_vars`).	selfhost/src/el_ex_generic.loft
@@ -15,3 +15,4 @@ registered	loft#945	A short lambda's hint leaves a callback return no argument h
 registered	loft#1349	The type-variable bind unboxes a boxed tuple to the tuple (`bind_type_vars`).	selfhost/src/el_ex_object.loft
 registered	@PLN236	The variant-literal argument binds through its enum's arguments in the port's bind_type_vars (P2-G1), in a file being split and not edited now.	selfhost/src/el_ex_object.loft
 registered	@FR-G-Type	A variant of an instance binds through its enum's arguments in the port's bind_type_vars, in a file being split and not edited now.	selfhost/src/el_ex_object.loft
+registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it

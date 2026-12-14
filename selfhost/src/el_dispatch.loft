@@ -2534,7 +2534,9 @@ pub fn refuse_uncovered_variants(e: el::El, dispatcher: integer, at: integer) {
 // reaches (`@FR-M-Variant`).  Made at the end of the first pass, numbered after every source
 // definition.  A hidden parameter is a work buffer of ONE implementation: it is not counted
 // among the shared ones, and only an arm that declares one is handed the dispatcher's
-// (loft#1430).
+// (loft#1430).  A forwarded buffer keeps the implementation's name, a user's one included (a
+// returned text local, `acc`): it is marked `hidden`, and arity reads that flag, never a `__`
+// spelling, so it is not counted as one argument too many (`@FR-F-Arity`, loft#2780).
 #long "inherited"
 fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   if en < 0 || len(nrs) == 0 {

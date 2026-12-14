@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	selfhost/src/el_compare.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_expressions.loft
@@ -15,3 +15,4 @@ registered	loft#1151	The `<=` derived from a bound's `<`, and the refusal naming
 registered	loft#1794	An operator member answers only at the use's arity in the port's `operator_def`.	selfhost/src/el_ex_operator.loft
 registered	loft#1807	The port hands a prefix operator to `call_op` as its token and renames it inside, so a refusal names the token with no second spelling to carry.
 registered	tests/issues/inconsistencies.rs	A Rust test of the Rust parser's two first-pass deferrals; it does not run the port.
+registered	@FR-F-Recv	An operator over a program's type is one call of its `operator` member, chosen in the form's overload set as the call spelling chooses and a template member instantiated by `call_args`, in the port's `operator_member`; the suite cell F-Recv/1826-an-operator-reaches-a-template-member-as-its-call-does passes loft-in-loft.	selfhost/src/el_ex_operator.loft

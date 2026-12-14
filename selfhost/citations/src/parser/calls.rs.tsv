@@ -1,4 +1,4 @@
-uncarried	3
+uncarried	0
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_expressions.loft
 registered	@F17	named arguments are resolved in the call by name, ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
@@ -28,3 +28,6 @@ registered	@PLN131	the port owes it: a missing advice (a call of a `#superseded`
 registered	loft#850	the port owes it: a missing error hint (`did you mean the method x.name(…)`, naming who declares it); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@PLN115	the resolution index is the language server's side table; the port serves no language server and records no resolutions
 registered	loft#788	A bare CALL two imports bind is refused as a bare name is, keyed as a function is (`n_<name>`), in the port's call resolution.	selfhost/src/el_ex_member.loft
+registered	@FR-F-OneBody	A bare call reaches the receiver type's method, a method template included, which the call instantiates as `a.head()` does, in the port's `find_fn`; p3/settle/mc/onebody.loft (`head(a)` over `fn head<T>(self: vector<T>)`) answers as Rust on both halves.	selfhost/src/el_ex_member.loft
+registered	@FR-Slice-Value	A vector slice in any value position, a call's receiver included, is the fresh vector its range copies (`___iter_vec_N`) in the port's `slice`, so `len(v[a..b])` resolves for a vector; the suite cell Slice-Value/a-slice-is-a-fresh-vector-at-every-vector-position passes loft-in-loft.	selfhost/src/el_ex_vector.loft
+registered	loft#1728	A vector slice in any value position, a call's receiver included, is the fresh vector its range copies (`___iter_vec_N`) in the port's `slice`, so `len(v[a..b])` resolves for a vector; the suite cell Slice-Value/a-slice-is-a-fresh-vector-at-every-vector-position passes loft-in-loft.	selfhost/src/el_ex_vector.loft

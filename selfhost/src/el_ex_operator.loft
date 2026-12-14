@@ -79,7 +79,10 @@ pub fn op_left_enum(e: el::El, form: text, tp: ir::TypeT) -> ir::TypeT {
 // `operator <form>` of the LEFT (or only) operand's own record or enum type taking `arity`
 // operands, or -1.  An operand is asked under its `&` link (`el_types::unlink`): the link is how
 // it is BOUND, not what it holds (P5-G3).  A plain method of the name backs nothing
-// (`@FR-Op-Mark`), which Rust refuses; a template member and an overload set are not carried.
+// (`@FR-Op-Mark`), which Rust refuses.  `a ⊕ b` is a third spelling of the call `OpAdd(a, b)`
+// (`@FR-F-Recv`): an overload set of the form is chosen among as that call chooses, and a
+// TEMPLATE member found is handed to `call_args`, which instantiates it at the operand types as
+// the call spelling does.
 pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> integer {
   if el_types::is_unknown(rt) {
     return -1;
