@@ -4,7 +4,8 @@
 // Expression elaboration, part: a struct literal built INTO a place — a local, a field, a
 // vector element — a record field's defaults at a construction, and a nullable record slot
 // written; split out of `el_ex_place` (assignments to places), which it reads through.  What an
-// omitted field takes is LOFT.md § constructors.
+// omitted field takes is LOFT.md § constructors; a linked collection group's members are
+// DATABASE.md § Clearing one member.
 use el_ex_base::*;
 use el_vp_census;
 use binds;
@@ -460,7 +461,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // `self_read_root` of an in-place build into a local the program names: a field value that
   // reads the local, or anything that may view its store (for a parameter, every other heap
   // parameter — the caller may hand one store twice), is computed into a `__ref_N` before the
-  // record is made; a collection or nested-literal field is built in place and never staged.
+  // record is made; a collection or nested-literal field is built in place and never staged
+  // (@PLN164 C6).
   staged: vector<ir::Node> = [];
   if !e.first_pass && !el_vars::is_compiler_generated(vars, v) {
     viewers = el_ex_copy::store_viewers(vars, v) + [v];
@@ -1586,7 +1588,11 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         // or text initialiser of a literal written into a field or an element that reads the
         // place's root — or a local viewing its store — is evaluated into a `__ref_N` of the
         // value's type ahead of the first field write.  A read of the root through an
-        // `OpGetField` at another field's offset than the destination's is spared.
+        // `OpGetField` at another field's offset than the destination's is spared.  A RECORD read
+        // of a projection place is copied into a backing of its own, since bound it would be a view
+        // the field writes overwrite (`@FR-B-View-Base`); a pointer keeps its read, as assigning one
+        // re-points it (`@FR-H-RefSet`), and so does a record owning a droppable, which a copy
+        // would leave in two records (`@FR-H-Copy-Refuse`), and a nullable field.
         if !e.first_pass && len(vars.lit_place) == 1 {
           lroot0 = if vars.lit_root >= 0 { vars.lit_root } else { v };
           lplace0 = vars.lit_place[0]!;
@@ -2931,6 +2937,9 @@ fn fresh_vector_arms(vars: el_vars::Vars, code: ir::Node) -> boolean {
   }
 }
 
+// A vector field written from a vector value: copied in, never shared.  A source whose type is not
+// the field's `vector<T>` — an element stored at another width — is refused, as the assignment of
+// the field refuses it (loft#1072).
 #long "inherited"
 pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fname: text, inner: ir::TypeT, n: integer) -> vector<ir::Node>? {
   // A comprehension fills the field in place (`parse_vector_for` with `is_field`): its pushes

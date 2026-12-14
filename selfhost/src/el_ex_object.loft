@@ -564,7 +564,8 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
 // A literal of a generic struct, or of a generic enum's variant (`Grid { cells: [m], w: 1 }`),
 // names the instance its field values bind: each type variable, in header order, takes the
 // first field whose declared type mentions it and whose value resolves it (`resolve_type_var`),
-// and the instance is minted (`instance_def`).
+// and the instance is minted (`instance_def`) — the literal names the instance it builds
+// (@PLN165 D4).
 #long "inherited"
 pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }, base: integer? = null) -> integer {
   if d < 0 {

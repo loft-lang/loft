@@ -1,4 +1,4 @@
-uncarried	111
+uncarried	99
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -20,3 +20,5 @@ registered	@C90	A boxed local's value is read by the port's cell module, the op 
 registered	loft#1408	A boxed local's value read keeps its `?` in the port's cell module.	selfhost/src/el_cell.loft
 registered	@PLN17	A boxed boolean is read as its byte in the port's cell module.	selfhost/src/el_cell.loft
 registered	@FR-L-Narrow-Enc	The 4-byte encoding a narrow integer is written and read with is picked by the port's schema module.	selfhost/src/el_schema.loft
+registered	loft#1796	The port elaborates only programs the Rust front end accepts: a constant landing on a nullable narrow field's null code is a Rust error with no image, which the port's checked-narrow conversion states and does not ask.	selfhost/src/el_convert.loft
+registered	@FR-R-ElemFirst	Named only for the store-viewer question its window shares; the window is the port's elem-first pass.	selfhost/src/ir_elem_first.loft

@@ -740,7 +740,8 @@ pub fn sentinel_value(t: ir::TypeT) -> boolean {
 // a value narrowing into a NULLABLE narrow slot takes the checked cast (`dn4_cast`: the value if
 // it fits, else the null) in place of a refusal; a non-nullable narrow slot is still refused.
 // Null where it does not apply.  The constant that does not fit the slot's usable range is a Rust
-// error (`nullable_narrow_constant_refusal`): such a program has no image, so it is not asked.
+// error (`nullable_narrow_constant_refusal`, loft#1796): such a program has no image, so it is not
+// asked.
 fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) -> ir::Node? {
   inner = match should { TyOptional { inner: i } => i, _ => { return null; } };
   if !narrowing_store(el_types::base(src), el_types::base(inner)) {

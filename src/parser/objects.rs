@@ -6922,13 +6922,13 @@ impl Parser {
             }
             let td = self.data.attr_type(td_nr, nr);
             // @PLN25 — whether the field carries a record-pointer HEADER is a question
-            // about its storage, and `Optional(τ)` shares τ's storage exactly.  Peel the
+            // about its storage, and `Optional(τ)` shares τ's storage exactly (`@FR-L-Null`).  Peel the
             // marker for that question only; the checks further down (`n_store_violation`,
             // `convert`, the sentinel hint) read `td` itself, because those ARE about
             // nullability.  Unpeeled, a nullable collection field was not recognised as one:
             // it built through a standalone temp instead of in place, and that temp — minted
             // with a dep on the struct it sits in — skipped the `vector_db` that would have
-            // defined it, so it reached codegen with no stack slot at all (loft#909).
+            // defined it, so it reached codegen with no stack slot at all.
             let td_base = td.base().clone();
             let pos = self.field_position(td_nr, &field);
             found_fields.insert(field.clone());
@@ -9638,7 +9638,7 @@ impl Parser {
         groups
     }
 
-    /// loft#2563 — a whole KEYED value a literal (or a field default) writes into a member
+    /// A whole KEYED value a literal (or a field default) writes into a member
     /// of a linked group reaches the group's other members (`@FR-Col-Group`): the member's
     /// `OpReplaceKeyed` becomes the group's fill ([`Parser::keyed_group_fill`]).
     ///
@@ -10279,7 +10279,7 @@ impl Parser {
         // @PLN25 — how a value REACHES the field (a deep copy for a collection, a plain
         // store otherwise) follows the field's storage, which `Optional(τ)` shares with τ.
         // The sibling classification in `parse_object_field` peels the same way; the
-        // nullability checks at the bottom of this function keep `td` itself (loft#909).
+        // nullability checks at the bottom of this function keep `td` itself.
         let td_base = td.base().clone();
         // @PLN25 — null-source convert: a nullable struct SOURCE (a call / variable
         // of type `Reference(S)`, possibly the null sentinel) assigned to a synthetic
@@ -10394,8 +10394,8 @@ impl Parser {
             // struct's field so the data is independent of the source store.
             //
             // @FR-N-Store — this lowering never reaches `convert`, so it asks for itself:
-            // `H { f: w[i] }` with `w[i]: vector<integer>?` was the one struct-field cell of
-            // loft#1366's matrix that said nothing.
+            // `H { f: w[i] }` with `w[i]: vector<integer>?` was the one struct-field write
+            // that said nothing.
             self.n_store_violation(exp_tp, &td, "the field", value_at);
             //
             // the same holds for any non-Insert vector-typed
