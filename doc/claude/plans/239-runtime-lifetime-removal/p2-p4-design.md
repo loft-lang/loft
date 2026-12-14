@@ -905,8 +905,9 @@ carries every clause, loft#2698's temp-held view and loft#2737's owned-join chai
 - **An arm naming the local it rebinds** (5198de5239): after an ended binding of its name,
   `x = alt(x) ?? x` compared the unmapped arm with the split bound, copied `x` and dropped
   the record `x` still held (`@FR-H-Drop`, `LOFT_NO_SELF_REBIND_MAPPED`).
-- **A local renamed at a mid-body `return` and bound from a `??`** (`d8`, the third r-family
-  seq line).  `if k { return x; } x = alt(x) ?? y` renames `x` onto the return buffer at the
+- **A local renamed at a mid-body `return` and bound from a `??`** (ef2cebae8a, `d8`, the
+  third r-family seq line; `LOFT_NO_MIXED_MID_RETURN_UNRENAME`).  Guard `O-Witness/a-local-a-
+  return-answers-before-a-coalesce-binds-it-is-copied-into-the-buffer`.  `if k { return x; } x = alt(x) ?? y` renames `x` onto the return buffer at the
   `return` on pass 1, before the `??` bind is parsed.  The bind types `x` as a view of the
   `??` temp, so no rebind frees what it displaces (a leak), and on a run where `x` takes the
   temp's store the exit frees it through both (twice; a read after free in a loop).  Matrix
@@ -920,6 +921,9 @@ carries every clause, loft#2698's temp-held view and loft#2737's owned-join chai
   name back, and pass 2 refuses that rename by (function, name), so the return copies the
   local into the buffer and the scope pass witnesses it (the shape the non-renamed loop case
   already takes).  No delivery is lost: pass 2 already copied such a tail into a fresh store.
+  Built so: all 23 matrix programs are clean on both backends, values hand-checked.  The port
+  reads the `??` bind off the syntax (its pass-1 IR binds the local from `NdNull`, not an
+  `ncc` block), and its `MaterializeView` tail copies into the buffer that kept its name.
 - Port gaps left, older than these: a vector `x = alt(x) ?? x` keeps `x` on null in the port
   (Rust binds the `??` value), and a tail `alt(x) ?? x` record return is not materialised.
   Both run alike; the final IR differs.

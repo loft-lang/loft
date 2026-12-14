@@ -213,3 +213,12 @@ the name (`@FR-H-Drop`, `arm_bind`).  **`LOFT_NO_SELF_REBIND_MAPPED=1`** compare
 number, so the arm reads as another local: the record is copied and the one the local held is
 dropped while it still holds the copy.  Guards
 `loft-suite/rules/heap/H-Drop/a-coalesce-that-keeps-the-local-it-rebinds-drops-nothing.loft`.
+A local a `return` answers before a `??` binds it (`if k { return x; } x = alt(x) ?? y`) is never
+the return buffer: its binds mix ownership, so it is witnessed and every copy into it lands in a
+fresh store, while the buffer is written in place (`@FR-O-Witness`, `@FR-O-Buffer`).  Pass 1
+renames it onto the buffer at the `return`, before it has read the bind, so it takes the rename
+back once the body is whole and pass 2 copies the local into the buffer at each return
+(`Parser::unrename_mixed_mid_return_locals`).  **`LOFT_NO_MIXED_MID_RETURN_UNRENAME=1`** keeps the
+rename: the store a bind displaces leaks, and a run that took the subject temp's store frees it
+twice or reads it after its release.  Guards
+`loft-suite/rules/ownership/O-Witness/a-local-a-return-answers-before-a-coalesce-binds-it-is-copied-into-the-buffer.loft`.
